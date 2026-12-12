@@ -49,14 +49,14 @@ impl PlayerState {
             }
             let mut full: Vec<String> = path.iter().map(|key| (*key).to_owned()).collect();
             if rest.is_empty() {
-                modified.insert(&full, part.client_encoded());
+                modified.insert(full, part.client_encoded());
             } else if let Some(bytes) = part
                 .tree_ref()
                 .ok()
                 .and_then(|tree| tree.value_bytes(&full[1..]))
             {
                 project_appearance_path(&mut full);
-                modified.insert(&full, bytes);
+                modified.insert(full, bytes);
             }
         }
         out.extend_from_slice(b"\"modified\":");
@@ -121,19 +121,26 @@ impl PlayerState {
             }
             if part.whole {
                 let bytes = part.client_encoded();
-                node.insert(std::slice::from_ref(&part.key.name), bytes);
+                node.insert([part.key.name.clone()], bytes);
                 continue;
             }
-            let mut path = vec![part.key.name.clone()];
+            let section = part.key.name.clone();
             let paths = std::mem::take(&mut part.paths);
             let Ok(tree) = part.tree_ref() else { continue };
-            for segments in paths {
-                if let Some(bytes) = tree.value_bytes(&segments) {
-                    path.truncate(1);
-                    path.extend(segments);
-                    project_appearance_path(&mut path);
-                    node.insert(&path, bytes);
+            let mut fields = paths.into_iter().filter_map(|segments| {
+                tree.value_bytes(&segments).map(|bytes| (segments, bytes))
+            }).peekable();
+            // 已删除的路径可能没有对应值，避免输出空的 modified 分区。
+            if fields.peek().is_none() {
+                continue;
+            }
+            let appearance = section == CHAR_ROTATION;
+            let target = node.child(section);
+            for (mut segments, bytes) in fields {
+                if appearance {
+                    project_appearance_field(&mut segments);
                 }
+                target.insert(segments, bytes);
             }
         }
         node
@@ -202,7 +209,7 @@ impl PlayerState {
         let mut deleted = DeltaNode::default();
         for (parent, keys) in groups {
             deleted.insert(
-                &parent,
+                parent,
                 serde_json::to_vec(&keys).expect("string keys are JSON"),
             );
         }
@@ -231,8 +238,16 @@ impl PlayerState {
 }
 
 fn project_appearance_path(path: &mut [String]) {
-    if let [section, field] = path {
-        if section == CHAR_ROTATION && field == STORED_PRESET_RANDOM {
+    if let [section, rest @ ..] = path {
+        if section == CHAR_ROTATION {
+            project_appearance_field(rest);
+        }
+    }
+}
+
+fn project_appearance_field(path: &mut [String]) {
+    if let [field] = path {
+        if field == STORED_PRESET_RANDOM {
             CLIENT_PRESET_RANDOM.clone_into(field);
         }
     }
