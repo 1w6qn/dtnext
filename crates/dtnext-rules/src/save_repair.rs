@@ -407,19 +407,25 @@ pub fn prepare(
     plan(state, package, uid, &original)
 }
 
-/// 首次建档直接将修复结果合入待冻结的快照，原状态只用于读取修复依据。
+/// 账号只影响 status.uid 和原值备份。原 UID 本人不会生成该备份，不能共用其他账号的模板。
+pub struct InitialSnapshot {
+    pub snapshot: Value,
+    pub seed_uid: Option<String>,
+}
+
 pub fn initial_snapshot(
     state: &mut PlayerState,
     package: Option<&Package>,
     uid: &str,
-) -> Result<Value> {
+) -> Result<InitialSnapshot> {
     let mut snapshot = read_snapshot(state)?;
+    let seed_uid = snapshot.pointer("/status/uid").and_then(Value::as_str).map(str::to_owned);
     let repair = plan(state, package, uid, &snapshot)?;
     for (key, value) in repair.partitions {
         PlayerState::validate_restored_partition(&key, &value)?;
         snapshot[key] = value;
     }
-    Ok(snapshot)
+    Ok(InitialSnapshot { snapshot, seed_uid })
 }
 
 fn plan(

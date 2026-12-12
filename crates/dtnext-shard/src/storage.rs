@@ -12,12 +12,14 @@ use dtnext_store::PlayerStore as PlayerDb;
 
 use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
 
-use crate::partition_wal::{self, EncodedSnapshot, PendingState, OP_APPLIED};
+use crate::partition_wal::{self, EncodedSnapshot, PendingState, SeedTemplate, OP_APPLIED};
 use crate::persist;
 use crate::{replay, PlayerSeed, PlayerWorker, ShardWorker};
 
 /// 分片持久化状态：状态库 + WAL 尾部 + WAL 写入器。
 pub(super) struct ShardStore {
+    // 分片生命周期内种子和内容包固定；只供无存档且无 WAL 的新账号使用。
+    seed_template: Option<SeedTemplate>,
     dir: PathBuf,
     shard_id: u32,
     /// 玩家状态库（按分区分行；只写被改过的分区）。
@@ -108,6 +110,7 @@ impl ShardStore {
             .unwrap_or(0);
         let recovery = wal::recover(&dir, shard_id as u32, snapshot_seq)?;
         Ok(Some(Self {
+            seed_template: None,
             dir,
             shard_id: shard_id as u32,
             db,
@@ -501,6 +504,32 @@ impl ShardStore {
         Ok(state)
     }
 
+    fn initial_snapshot(
+        &mut self,
+        seed: &PlayerSeed,
+        context: &replay::Context<'_>,
+        uid: &str,
+    ) -> Result<EncodedSnapshot> {
+        if let Some(template) = &self.seed_template {
+            if let Some(snapshot) = template.instantiate(uid)? {
+                return Ok(snapshot);
+            }
+        }
+        let mut initial = seed.load().with_context(|| format!("load initial seed for uid {uid}"))?;
+        if matches!(seed, PlayerSeed::Minimal) {
+            dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut initial)?;
+            dtnext_rules::onboarding::mark_new(&mut initial)?;
+        }
+        let repaired = dtnext_rules::save_repair::initial_snapshot(
+            &mut initial, context.initial_package(), uid,
+        )?;
+        let snapshot = EncodedSnapshot::new(repaired.snapshot)?;
+        if repaired.seed_uid.as_deref() != Some(uid) {
+            self.seed_template = SeedTemplate::new(&snapshot, repaired.seed_uid)?;
+        }
+        Ok(snapshot)
+    }
+
     fn rebuild_player(
         &mut self,
         seed: &PlayerSeed,
@@ -515,15 +544,7 @@ impl ShardStore {
                 (base_seq, Some(state))
             }
             None if records.is_empty() => {
-                let mut initial = seed.load().with_context(|| format!("load initial seed for uid {uid}"))?;
-                if matches!(seed, PlayerSeed::Minimal) {
-                    dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut initial)?;
-                    dtnext_rules::onboarding::mark_new(&mut initial)?;
-                }
-                let snapshot = dtnext_rules::save_repair::initial_snapshot(
-                    &mut initial, context.initial_package(), uid,
-                )?;
-                let snapshot = EncodedSnapshot::new(snapshot)?;
+                let snapshot = self.initial_snapshot(seed, context, uid)?;
                 let state = snapshot.player()?;
                 // 物化完成前保留首帧，后续步骤失败时不得从种子重新初始化。
                 self.append_snapshot(uid, persist::OP_GACHA_FRESH_ORIGIN, snapshot, false, AppendDurability::Flush)?;

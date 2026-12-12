@@ -30,7 +30,7 @@ impl Operation for AccountSync {
     ) {
         let accept_gzip = matches!(self, Self::Data { accept_gzip: true });
         let result = self.run(worker, uid, now);
-        let slot = if accept_gzip {
+        let slot = if accept_gzip && matches!(&result, Ok(response) if !response.gzip) {
             worker.players.get(uid).and_then(|p| p.sync_gzip_slot(false, now))
         } else {
             None
