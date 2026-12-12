@@ -75,10 +75,12 @@ impl PlayerState {
         out.extend_from_slice(b",\"event\":{\"building\":");
         write_i64(out, event_ts);
         out.push(b'}');
-        let other = self.dirty_entries(&["building", "event"]);
-        if !other.is_empty() {
-            out.push(b',');
-            other.encode_entries(out);
+        if !reusable {
+            let other = self.dirty_entries(&["building", "event"]);
+            if !other.is_empty() {
+                out.push(b',');
+                other.encode_entries(out);
+            }
         }
         out.push(b'}');
         self.finish_delta(out, &DeltaNode::default());
