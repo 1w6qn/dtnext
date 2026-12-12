@@ -41,7 +41,7 @@ pub(super) fn refresh_mission(
     {
         return Ok(false);
     }
-    let mut value = saved_value(state, meta);
+    let mut value = saved_value(state, meta).max(0);
     // 首开的指定关任务读关卡星级。复刻继承关卡，但指定关任务和累计场次数均需重新作战。
     if meta.mission_group == ORIGINAL && meta.template == "CompleteAnyStage" {
         value = value.max(evaluate_value(state, pkg, meta));
@@ -72,7 +72,7 @@ pub(crate) fn record_informant_battle(
         {
             continue;
         }
-        let value = saved_value(state, &meta);
+        let value = saved_value(state, &meta).max(0);
         let value = match (meta.template.as_str(), param_at(&meta, 0)) {
             ("CompleteAnyStage", "0") if rank >= int_or(param_at(&meta, 2), 2) => value.max(1),
             ("CompleteStageAct", "0") => value.saturating_add(1),
@@ -84,12 +84,6 @@ pub(crate) fn record_informant_battle(
         write_node(state, &meta, MISSION_STATE_ACTIVE, target_of(&meta), value)?;
     }
     Ok(())
-}
-
-fn saved_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value.max(0))
 }
 
 pub(super) fn rerun_rewards(

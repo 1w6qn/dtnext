@@ -196,9 +196,7 @@ fn update_mission(
     let Some((value, target)) = mission_progress(state, meta) else {
         return Ok(false);
     };
-    let previous = progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value);
+    let previous = saved_value(state, meta);
     set_node(
         state,
         meta,
@@ -402,10 +400,7 @@ pub(super) fn confirm_mission(
             state.set_value(&path, json!(unlocked))?;
         }
     }
-    state.set_i64(
-        &["mission", "missions", &meta.ty, &meta.id, "state"],
-        MISSION_STATE_CLAIMED,
-    )?;
+    mark_claimed(state, &meta.ty, &meta.id)?;
     complete_rewardless_activity_group(state, id, group)?;
     settle_multiplay_v3_medals(state, pkg, now, id, None)?;
     out.changed = true;

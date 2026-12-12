@@ -2,7 +2,7 @@
 
 use super::{
     activity_missions, activity_reward_window_open, conditions_met, confirm_activity_group,
-    evaluate_value, group_unlocked, param_at, progress_of,
+    evaluate_value, group_unlocked, param_at, saved_value,
     set_node, stage_state, state_of, target_of, ActivityClaim, GroupDef, MissionDef,
     MissionOutcome, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
@@ -92,7 +92,7 @@ impl StageMissionActivity {
             {
                 continue;
             }
-            let progress = saved_progress(state, &meta).saturating_add(1);
+            let progress = saved_value(state, &meta).max(0).saturating_add(1);
             set_node(
                 state,
                 &meta,
@@ -147,12 +147,6 @@ fn active(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
     state_of(state, &meta.ty, &meta.id) != MISSION_STATE_CLAIMED && conditions_met(state, pkg, meta)
 }
 
-fn saved_progress(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value.max(0))
-}
-
 pub(super) fn refresh_mission(
     state: &mut PlayerState,
     pkg: &Package,
@@ -161,7 +155,7 @@ pub(super) fn refresh_mission(
     if !active(state, pkg, meta) {
         return Ok(false);
     }
-    let mut progress = saved_progress(state, meta);
+    let mut progress = saved_value(state, meta).max(0);
     // 复刻继承关卡星级，只有首开任务可以用关卡存档回算通关。
     if matches!(
         meta.mission_group.as_str(),

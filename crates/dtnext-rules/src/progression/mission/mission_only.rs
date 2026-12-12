@@ -100,8 +100,7 @@ fn update(
         {
             delta = 0;
         }
-        let saved = progress_of(state, meta);
-        let value = saved.first().map_or(0, |(_, value)| *value).max(0);
+        let value = saved_value(state, meta).max(0);
         let next = value.max(value.saturating_add(delta.max(0)).min(target));
         write_node(state, meta, MISSION_STATE_ACTIVE, target, next)?;
     }
@@ -194,9 +193,7 @@ pub fn record_char_exp(
 
 pub(super) fn objective_complete(state: &mut PlayerState, meta: &MissionDef) -> bool {
     objective(meta).is_some_and(|(_, target)| {
-        progress_of(state, meta)
-            .first()
-            .is_some_and(|(_, value)| *value >= target)
+        first_progress(state, meta).is_some_and(|(_, value)| value >= target)
     })
 }
 

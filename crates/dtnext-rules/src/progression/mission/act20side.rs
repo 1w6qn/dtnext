@@ -35,13 +35,6 @@ fn target(meta: &MissionDef) -> i64 {
     }
 }
 
-fn prior_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    progress_of(state, meta)
-        .first()
-        .map(|(_, value)| *value)
-        .unwrap_or(0)
-}
-
 fn owned_count(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     let ids: BTreeSet<_> = param_at(meta, 1)
         .split(';')
@@ -74,7 +67,7 @@ pub(super) fn refresh_claim(
     if target <= 0 {
         return Ok(false);
     }
-    let mut value = prior_value(state, meta);
+    let mut value = saved_value(state, meta);
     if meta.template == "Act20sideGainAccessories" && param_at(meta, 0) == "0" {
         value = value.max(owned_count(state, meta));
     }
@@ -245,7 +238,7 @@ fn update_on_event(
         return Ok(());
     }
     let target = target(meta);
-    let prior = prior_value(state, meta);
+    let prior = saved_value(state, meta);
     let value = advance.apply(prior);
     if target > 0 && value > prior {
         write_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;

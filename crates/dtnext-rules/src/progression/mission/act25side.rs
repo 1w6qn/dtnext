@@ -54,9 +54,7 @@ pub(crate) fn record_lone_trail_battle(
         {
             continue;
         }
-        let previous = progress_of(state, &meta)
-            .first()
-            .map_or(0, |&(_, value)| value);
+        let previous = saved_value(state, &meta);
         set_node(
             state,
             &meta,

@@ -258,7 +258,7 @@ pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), R
             }
             let Some(target) = target(meta) else { continue };
             if auto_train && training_template(meta) {
-                let value = progress(state, meta).max(target);
+                let value = saved_value(state, meta).max(0).max(target);
                 write_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
             } else if !state.contains(&state_path(ACTIVITY_MISSION_TYPE, &meta.id)) {
                 write_node(state, meta, MISSION_STATE_ACTIVE, target, 0)?;
@@ -418,12 +418,6 @@ fn available(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool 
         && conditions_met(state, pkg, meta)
 }
 
-fn progress(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    progress_of(state, meta)
-        .first()
-        .map_or(0, |(_, value)| (*value).max(0))
-}
-
 pub(crate) fn advance(
     state: &mut PlayerState,
     pkg: &Package,
@@ -476,7 +470,7 @@ fn advance_matching(
                 continue;
             }
             let Some(target) = target(meta) else { continue };
-            let value = progress(state, meta);
+            let value = saved_value(state, meta).max(0);
             if value < target
                 && write_node(
                     state,
@@ -569,7 +563,7 @@ pub(crate) fn record_operator(
                 continue;
             }
             let Some(target) = target(meta) else { continue };
-            let value = progress(state, meta);
+            let value = saved_value(state, meta).max(0);
             let seen = [
                 FAMILY,
                 edition.id.as_str(),
@@ -653,7 +647,7 @@ pub(super) fn confirm_mission(
     {
         return Ok(());
     }
-    let mut value = progress(state, meta);
+    let mut value = saved_value(state, meta).max(0);
     if edition.id == "act9d4"
         && value < target
         && training_template(meta)

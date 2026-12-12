@@ -97,12 +97,11 @@ fn content_count(value: Option<i64>, label: &str) -> Result<i64, RuleError> {
         .ok_or_else(|| RuleError::internal(format!("回溯内容数量非法：{label}")))
 }
 
-/// 04:00 UTC+8 的游戏周序号，1970-01-01 为星期四，故加三日对齐星期一。
 fn week(now: i64) -> Result<i64, RuleError> {
     if now < 0 {
         return Err(RuleError::bad_request("回溯刷新时间不能早于 Unix epoch"));
     }
-    Ok(((i128::from(now) + 4 * 3600 + 3 * 86_400) / (7 * 86_400)) as i64)
+    Ok(crate::reset::game_week_key(now))
 }
 
 fn partition(state: &PlayerState, key: &str) -> Result<Option<Value>, RuleError> {

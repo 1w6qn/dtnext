@@ -84,9 +84,7 @@ fn update_mission(
         return Ok(false);
     }
     let param = |index| param_at(meta, index);
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value);
+    let saved = saved_value(state, meta);
     let stage_hit = |ctx: &BossRushBattleMissionCtx<'_>, index| {
         param(index).split('^').any(|stage| stage == ctx.stage_id)
     };
@@ -433,16 +431,7 @@ pub(super) fn confirm_mission(
         }));
     }
     crate::boss_rush::unlock_mission_relics(state, pkg, activity_id, &meta.id)?;
-    state.set_i64(
-        &[
-            "mission",
-            "missions",
-            ACTIVITY_MISSION_TYPE,
-            &meta.id,
-            "state",
-        ],
-        MISSION_STATE_CLAIMED,
-    )?;
+    mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
     complete_rewardless_activity_group(state, activity_id, group)?;
     crate::medal_progress::settle_ungrouped_activity_medals(state, pkg, now, activity_id)?;
     out.changed = true;

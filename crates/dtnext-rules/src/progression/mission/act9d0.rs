@@ -67,9 +67,7 @@ pub(super) fn update_mission(
     {
         return Ok(false);
     }
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value.max(0));
+    let saved = saved_value(state, meta).max(0);
     let matching_battle =
         battle.filter(|ctx| param_at(meta, 1).split('^').any(|id| id == ctx.stage_id));
     let number = |index| param_at(meta, index).parse::<i64>().ok();

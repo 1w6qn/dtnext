@@ -25,9 +25,7 @@ fn refresh_nodes(state: &mut PlayerState, missions: &[MissionDef]) -> Result<(),
             }
             _ => continue,
         };
-        let saved = progress_of(state, meta)
-            .first()
-            .map_or(0, |(_, value)| *value);
+        let saved = saved_value(state, meta);
         write_node(state, meta, MISSION_STATE_ACTIVE, 1, value.max(saved))?;
     }
     Ok(())

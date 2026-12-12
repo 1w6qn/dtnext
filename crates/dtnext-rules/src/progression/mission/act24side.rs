@@ -100,9 +100,7 @@ pub(super) fn update_mission(
     {
         return Ok(false);
     }
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |(_, value)| (*value).max(0));
+    let saved = saved_value(state, meta).max(0);
     let (target, value) = match (meta.template.as_str(), param_at(meta, 0)) {
         ("CompleteAnyStage", "0") => (target_of(meta), saved.max(evaluate_value(state, pkg, meta))),
         ("CompleteStageAct", "1") => {

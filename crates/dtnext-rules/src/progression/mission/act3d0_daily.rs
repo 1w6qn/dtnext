@@ -2,7 +2,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use super::{
-    game_day_key, last_refresh_ts, meta_of, param_at, progress_of, state_of, target_of, write_node,
+    game_day_key, last_refresh_ts, meta_of, param_at, saved_value, state_of, target_of, write_node,
     GroupDef, MissionDef, PeriodRewardDef, RewardBundle, RuleError, MISSION_STATE_ACTIVE,
 };
 use crate::ext::{ext_get_i64, ext_remove, ext_set_i64};
@@ -263,9 +263,7 @@ pub(super) fn advance(
         else {
             return Ok(0);
         };
-        let progress = progress_of(state, &meta)
-            .first()
-            .map_or(0, |(_, value)| *value);
+        let progress = saved_value(state, &meta);
         current = current.max(progress);
         cap = cap.max(target_of(&meta));
         if state_of(state, DAILY, &id) == MISSION_STATE_ACTIVE {
