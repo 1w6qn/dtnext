@@ -2,7 +2,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::RuleError;
-use crate::activities::shared::sidestory;
+use crate::activities::shared::sidestory::{self, SideStoryStages};
 use crate::battle::{COMPLETE_STATE, StandardBattleStage};
 use crate::grant::RewardBundle;
 
@@ -14,29 +14,25 @@ use super::{
 const PREFIX: &str = "act44side_";
 
 pub fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with(PREFIX)
+    STAGES.belongs(stage)
 }
 
 pub(super) fn archive_open(package: &Package, now: i64) -> bool {
     sidestory::archive_open(package, RETRO, now)
 }
 
+const STAGES: SideStoryStages = SideStoryStages {
+    prefix: PREFIX,
+    zone_prefixes: [ORIGINAL, RERUN],
+    retro: RETRO,
+};
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage)
-        && edition_at(package, now, false).is_none()
-        && sidestory::archived_stage(package, RETRO, stage, now)
+    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage) {
-        return None;
-    }
-    let Some(edition) = edition_at(package, now, false) else {
-        return Some(retro_stage(package, stage, now));
-    };
-    Some(sidestory::edition_zone_open(
-        package, stage, edition, ORIGINAL, RERUN, now,
-    ))
+    STAGES.open(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn player_stage_open(
@@ -58,7 +54,7 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    crate::activities::shared::sidestory::seed_stage_entries(
+    sidestory::seed_open_entries(
         state,
         package,
         now,
@@ -68,9 +64,8 @@ pub(crate) fn seed_stage_entries(
             "act44side_s01",
             "act44side_sp01",
         ],
-        |state, id| {
-            stage_open(package, id, now) == Some(true) && player_stage_open(state, package, id, now)
-        },
+        stage_open,
+        player_stage_open,
     )
 }
 

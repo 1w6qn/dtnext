@@ -3,7 +3,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
-use crate::activities::shared::sidestory::stage_cleared as cleared;
+use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::act32side::TrapUnlock;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::template_trap::{trap_count, valid_template_squad};
@@ -80,8 +80,7 @@ pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
 }
 
 fn zone_suffix(zone: &str) -> Option<&str> {
-    zone.strip_prefix(ORIGINAL)
-        .or_else(|| zone.strip_prefix(RERUN))
+    sidestory::edition_suffix(zone, ORIGINAL, RERUN)
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
@@ -91,18 +90,9 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
     let Some(edition) = edition_at(package, now, false) else {
         return Some(retro_stage(package, stage, now));
     };
-    let open = package
-        .record("stage_table", "Stages", stage)
-        .and_then(|row| row.str("ZoneId"))
-        .and_then(zone_suffix)
-        .and_then(|suffix| {
-            package.record("zone_table", "ZoneValidInfo", &format!("{edition}{suffix}"))
-        })
-        .is_some_and(|row| {
-            matches!((row.i64("StartTs"), row.i64("EndTs")),
-                (Some(start), Some(end)) if (start..=end).contains(&now))
-        });
-    Some(open)
+    Some(sidestory::edition_zone_open(
+        package, stage, edition, ORIGINAL, RERUN, now,
+    ))
 }
 
 pub(crate) fn player_stage_open(
@@ -122,14 +112,13 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    crate::activities::shared::sidestory::seed_stage_entries(
+    sidestory::seed_open_entries(
         state,
         package,
         now,
         ["act46side_st01", "act46side_ex01", "act46side_s01"],
-        |state, id| {
-            stage_open(package, id, now) == Some(true) && player_stage_open(state, package, id, now)
-        },
+        stage_open,
+        player_stage_open,
     )
 }
 

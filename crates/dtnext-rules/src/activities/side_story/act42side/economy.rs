@@ -4,6 +4,7 @@ use serde_json::json;
 
 pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
+use crate::activities::shared::sidestory::SideStoryStages;
 use crate::battle::{COMPLETE_STATE, StandardBattleStage};
 use crate::{RewardBundle, RuleError};
 
@@ -89,39 +90,18 @@ fn credit_currency(
     Ok(())
 }
 
+const STAGES: SideStoryStages = SideStoryStages {
+    prefix: STAGE_PREFIX,
+    zone_prefixes: [RERUN, ORIGINAL],
+    retro: RETRO,
+};
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage.starts_with(STAGE_PREFIX)
-        && edition_at(package, now, false).is_none()
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
-        && package.record("retro_table", "StageList", stage).is_some()
+    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage.starts_with(STAGE_PREFIX) {
-        return None;
-    }
-    let Some(edition) = edition_at(package, now, false) else {
-        return Some(retro_stage(package, stage, now));
-    };
-    Some(
-        package
-            .record("stage_table", "Stages", stage)
-            .and_then(|row| row.str("ZoneId"))
-            .and_then(|zone| {
-                zone.strip_prefix(RERUN)
-                    .or_else(|| zone.strip_prefix(ORIGINAL))
-            })
-            .and_then(|suffix| {
-                package.record("zone_table", "ZoneValidInfo", &format!("{edition}{suffix}"))
-            })
-            .is_some_and(|row| {
-                matches!((row.i64("StartTs"), row.i64("EndTs")),
-                    (Some(start), Some(end)) if (start..=end).contains(&now))
-            }),
-    )
+    STAGES.open(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {
