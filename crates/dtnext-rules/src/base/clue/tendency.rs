@@ -432,9 +432,7 @@ fn choose(
                     let paired = buff.buff_id != "meet_spd&bd[999]"
                         || meeting.iter().any(|other| {
                             other.inst != worker.inst
-                                && package
-                                    .record("character_table", "Characters", &other.char_id)
-                                    .and_then(|row| row.str("Name"))
+                                && crate::base::skill_text::character_name(package, &other.char_id)
                                     == Some(partner_name)
                         });
                     if paired {

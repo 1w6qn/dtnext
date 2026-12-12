@@ -629,12 +629,9 @@ fn meeting_special_speed(
             else {
                 return Ok(None);
             };
-            let matched = room_char_ids(state, "DORMITORY").iter().any(|id| {
-                package
-                    .record("character_table", "Characters", id)
-                    .and_then(|record| record.str("Name"))
-                    == Some(name)
-            });
+            let matched = super::skill_text::room_has_name(
+                package, &room_char_ids(state, "DORMITORY"), name,
+            );
             let Some(value) = percent_values(desc).first().copied() else {
                 return Ok(None);
             };

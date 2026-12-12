@@ -69,6 +69,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use super::skill_text::{character_name, room_has_name, term_member_names};
 use crate::RuleError;
 pub use crate::building_skills::{
     active_buffs, buff_group_key, normalize_room_type, room_flag_of, ActiveBuff,
@@ -462,7 +463,7 @@ fn split_dorm_buffs_with_scope_fix(
         }
         if let Some(package) = scope_package.filter(|_| group == "dorm_rec_toone") {
             if let Some((term, value)) = group_term_id(desc).zip(parse_vup_values(desc).first().copied()) {
-                let names = crate::room_speed::term_member_names(package, &term);
+                let names = term_member_names(package, &term);
                 if !names.is_empty() {
                     out.individuals.push(DormIndividualEntry {
                         group,
@@ -670,7 +671,7 @@ impl DormTeamRate {
                 "cc.tag.dungeon" => laios = true,
                 // 狩猎小队跨 TeamId，不能把行动组或预备组全员算进去。
                 "cc.tag.mh" | "cc.tag.mh2" | "cc.g.sm" | "cc.g.laterano" | "cc.gvial" => {
-                    named_members.extend(crate::room_speed::term_member_names(package, term));
+                    named_members.extend(term_member_names(package, term));
                 }
                 _ => {}
             }
@@ -1034,7 +1035,7 @@ fn recompute_char_scales_inner(
         .filter(|value| *value > f64::MIN)
         .sum();
     let elite_dorm_names = if elite_dorm_recovery > 0.0 {
-        crate::room_speed::term_member_names(package, "cc.g.elite")
+        term_member_names(package, "cc.g.elite")
     } else {
         Vec::new()
     };
@@ -1313,8 +1314,7 @@ fn recompute_char_scales_inner(
         for target in info.members.iter().filter(|_| !individual_entries.is_empty()) {
             let target_name = char_ids
                 .get(target)
-                .and_then(|id| package.record("character_table", "Characters", id))
-                .and_then(|record| record.str("Name"));
+                .and_then(|id| character_name(package, id));
             let mut best = std::collections::BTreeMap::<&str, f64>::new();
             for (owner, entry) in &individual_entries {
                 let applies = match &entry.target {
@@ -1615,8 +1615,7 @@ fn recompute_char_scales_inner(
                         }
                         let name = char_ids
                             .get(&inst)
-                            .and_then(|id| package.record("character_table", "Characters", id))
-                            .and_then(|record| record.str("Name"));
+                            .and_then(|id| character_name(package, id));
                         for (other, _) in control_members.iter().filter(|(other, _)| *other != inst)
                         {
                             for buff in active.get(other).into_iter().flatten() {
@@ -1751,8 +1750,7 @@ fn recompute_char_scales_inner(
                                 + dorm_global;
                             if char_ids
                                 .get(&inst)
-                                .and_then(|id| package.record("character_table", "Characters", id))
-                                .and_then(|record| record.str("Name"))
+                                .and_then(|id| character_name(package, id))
                                 .is_some_and(|name| {
                                     elite_dorm_names.iter().any(|elite| elite == name)
                                 })
@@ -1909,16 +1907,7 @@ fn recompute_char_scales_inner(
                                                                     char_ids.get(other)
                                                                 })
                                                                 .any(|id| {
-                                                                    package
-                                                                        .record(
-                                                                            "character_table",
-                                                                            "Characters",
-                                                                            id,
-                                                                        )
-                                                                        .and_then(|record| {
-                                                                            record.str("Name")
-                                                                        })
-                                                                        == Some(name)
+                                                                    character_name(package, id) == Some(name)
                                                                 })
                                                         },
                                                     );
@@ -1962,16 +1951,7 @@ fn recompute_char_scales_inner(
                                                             .filter(|other| **other != inst)
                                                             .filter_map(|other| char_ids.get(other))
                                                             .any(|id| {
-                                                                package
-                                                                    .record(
-                                                                        "character_table",
-                                                                        "Characters",
-                                                                        id,
-                                                                    )
-                                                                    .and_then(|record| {
-                                                                        record.str("Name")
-                                                                    })
-                                                                    == Some(partner)
+                                                                character_name(package, id) == Some(partner)
                                                             })
                                                     });
                                             }
@@ -2341,13 +2321,7 @@ fn control_room_products(
             let target = room_product_family(buff, local_trade_threshold)?;
             let desc = buff.description.as_str();
             let (kind, term) = parse_faction_term(desc)?;
-            let tag = match kind {
-                FactionKind::Group => "g",
-                FactionKind::Nation => "nation",
-                FactionKind::Tag => "tag",
-            };
-            let names = crate::room_speed::term_member_names(package, &format!("cc.{tag}.{term}"));
-            Some((target, names, kind, term, buff))
+            Some((target, faction_matcher(package, kind, term), buff))
         })
         .collect();
     if modifiers.is_empty() {
@@ -2356,23 +2330,14 @@ fn control_room_products(
     let mut result = HashMap::new();
     for (slot, room, _, members) in slots {
         let mut products = ControlRoomProducts::default();
-        for (target, names, kind, term, buff) in &modifiers {
+        for (target, matches, buff) in &modifiers {
             if room != target {
                 continue;
             }
             let count = members
                 .iter()
                 .filter_map(|inst| char_ids.get(inst))
-                .filter(|id| {
-                    if names.is_empty() {
-                        char_in_faction(package, id, *kind, term)
-                    } else {
-                        package
-                            .record("character_table", "Characters", id)
-                            .and_then(|row| row.str("Name"))
-                            .is_some_and(|name| names.iter().any(|candidate| candidate == name))
-                    }
-                })
+                .filter(|id| matches(id))
                 .count();
             if count == 0 {
                 continue;
@@ -2556,7 +2521,7 @@ impl RoomOccupancy {
     fn matches_faction(&self, package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
         // “异格”按档案标记，其他技能名单有定义时不扩大到整国或整队。
         if self.faction_roster && !(kind == FactionKind::Group && term.eq_ignore_ascii_case("sp")) {
-            matches_faction_roster(package, char_id, kind, term)
+            faction_matcher(package, kind, term)(char_id)
         } else {
             char_in_faction(package, char_id, kind, term)
         }
@@ -2727,13 +2692,7 @@ fn control_coefficient_value(
             .slots
             .iter()
             .filter(|(room, _)| room == "MEETING")
-            .flat_map(|(_, chars)| chars)
-            .any(|id| {
-                package
-                    .record("character_table", "Characters", id)
-                    .and_then(|record| record.str("Name"))
-                    == Some(name)
-            });
+            .any(|(_, chars)| room_has_name(package, chars, name));
         return Some((target, if present { *percentages.first()? } else { 0.0 }));
     }
     if current_control_scope && buff.buff_id.starts_with("control_meeting&mp_cost") {
@@ -2758,12 +2717,7 @@ fn control_coefficient_value(
         let matched = members
             .iter()
             .filter(|(inst, _)| *inst != self_inst)
-            .any(|(_, id)| {
-                package
-                    .record("character_table", "Characters", id)
-                    .and_then(|record| record.str("Name"))
-                    == Some(partner)
-            });
+            .any(|(_, id)| character_name(package, id) == Some(partner));
         return Some((target, if matched { *percentages.first()? } else { 0.0 }));
     }
     if buff.buff_id.starts_with("control_prod_bd_spd") {
@@ -2918,23 +2872,27 @@ fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &s
 
 pub(crate) fn matches_described_faction(package: &Package, char_id: &str, desc: &str) -> bool {
     parse_faction_term(desc)
-        .is_some_and(|(kind, term)| matches_faction_roster(package, char_id, kind, term))
+        .is_some_and(|(kind, term)| faction_matcher(package, kind, term)(char_id))
 }
 
-fn matches_faction_roster(package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
+fn faction_matcher<'a>(
+    package: &'a Package,
+    kind: FactionKind,
+    term: &'a str,
+) -> impl Fn(&str) -> bool + 'a {
     let namespace = match kind {
         FactionKind::Group => "g",
         FactionKind::Nation => "nation",
         FactionKind::Tag => "tag",
     };
-    let names = crate::room_speed::term_member_names(package, &format!("cc.{namespace}.{term}"));
-    if names.is_empty() {
-        char_in_faction(package, char_id, kind, term)
-    } else {
-        package
-            .record("character_table", "Characters", char_id)
-            .and_then(|row| row.str("Name"))
-            .is_some_and(|name| names.iter().any(|candidate| candidate == name))
+    let names = term_member_names(package, &format!("cc.{namespace}.{term}"));
+    move |char_id| {
+        if names.is_empty() {
+            char_in_faction(package, char_id, kind, term)
+        } else {
+            character_name(package, char_id)
+                .is_some_and(|name| names.iter().any(|candidate| candidate == name))
+        }
     }
 }
 
@@ -2976,7 +2934,7 @@ fn control_projection_from_active(
     let mut lonely = false;
     let mut expanded = 0.0_f64;
     let expandable = if expand_control_skills {
-        crate::room_speed::term_member_names(package, "cc.c.skill")
+        term_member_names(package, "cc.c.skill")
     } else {
         Vec::new()
     };
@@ -3013,10 +2971,7 @@ fn control_projection_from_active(
                     let Some(partner) = partner else { continue };
                     let paired = members.iter().any(|(other_inst, other_id)| {
                         other_inst != inst
-                            && package
-                                .record("character_table", "Characters", other_id)
-                                .and_then(|record| record.str("Name"))
-                                == Some(partner)
+                            && character_name(package, other_id) == Some(partner)
                     });
                     if !paired {
                         continue;
@@ -3145,13 +3100,7 @@ fn control_projection_from_active(
             if current_control_scope && buff.buff_id.starts_with("control_pow_bot") {
                 if let Some(name) = keyword_text(desc) {
                     if occupancy.slots.iter().any(|(room, chars)| {
-                        room == "POWER"
-                            && chars.iter().any(|id| {
-                                package
-                                    .record("character_table", "Characters", id)
-                                    .and_then(|record| record.str("Name"))
-                                    == Some(name)
-                            })
+                        room == "POWER" && room_has_name(package, chars, name)
                     }) {
                         if let Some(count) = parse_vup_values(desc).first() {
                             extra_power_facilities = extra_power_facilities.max(*count as i64);

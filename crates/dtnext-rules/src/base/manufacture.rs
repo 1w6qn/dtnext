@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use dtnext_data::{record::Record, Package};
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::RuleError;
@@ -25,8 +25,6 @@ pub(crate) fn has_manufacture_reservation(state: &mut PlayerState, slot: &str) -
 /// 制造配方所在表与容器字段（manifest 里的字段名）。
 pub const BUILDING_TABLE: &str = "building_data";
 pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
-/// 物品类型枚举名（与 item_table 相同）。
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 /// building_data 的根记录类名。
 pub const BUILDING_DATA_CLASS: &str = "clz_Torappu_BuildingData";
 /// 加速单位（秒/架无人机）缺省值；官方 `building_data.ManufactReduceTimeUnit = 180`。
@@ -90,72 +88,26 @@ pub struct ManufactFormula {
 
 /// 读入全部制造配方；内容包缺失/损坏时返回空表（调用方退回旧行为）。
 pub fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactFormula> {
-    let mut out = HashMap::new();
-    let Some(table) = package.table(BUILDING_TABLE) else {
-        return out;
-    };
-    let Some(container) = table.containers.get(MANUFACT_FORMULAS_FIELD) else {
-        return out;
-    };
-    let Some(class_name) = container.class.as_deref() else {
-        return out;
-    };
-    let Some(class) = package.schema.class(class_name) else {
-        return out;
-    };
-    let Some(index) = table.indexes.get(MANUFACT_FORMULAS_FIELD) else {
-        return out;
-    };
-    let Some(fbo) = table.fbo.as_ref() else {
-        return out;
-    };
-    for (key, offset) in index.iter() {
-        let Some(record) = Record::new(fbo, offset as usize, class, &package.schema) else {
-            continue;
-        };
-        if let Some(formula) = parse_formula(package, &record) {
-            out.insert(formula.formula_id.clone(), formula);
-        } else if let Ok(key) = std::str::from_utf8(key) {
-            tracing::warn!(formula_id = key, "skip malformed manufacture formula");
-        }
-    }
-    out
-}
-
-fn parse_formula(package: &Package, record: &Record<'_>) -> Option<ManufactFormula> {
-    let formula_id = record.str("FormulaId")?.to_string();
-    let item_id = record.str("ItemId")?.to_string();
-    let mut costs = Vec::new();
-    if let Some(list) = record.list("Costs") {
-        for i in 0..list.len() {
-            let Some(bundle) = list.table(i) else {
-                continue;
-            };
-            let Some(id) = bundle.str("Id") else {
-                continue;
-            };
-            let ty_num = bundle.i64("Type").unwrap_or(0);
-            let ty = package
-                .enum_name(ITEM_TYPE_ENUM, ty_num)
-                .unwrap_or("MATERIAL")
-                .to_string();
-            costs.push(ManufactCost {
-                id: id.to_string(),
-                ty,
-                count: bundle.i64("Count").unwrap_or(0),
-            });
-        }
-    }
-    Some(ManufactFormula {
-        formula_id,
-        item_id,
-        count: record.i64("Count").unwrap_or(1),
-        cost_point: record.i64("CostPoint").unwrap_or(0),
-        output_weight: record.i64("Weight").unwrap_or(0),
-        costs,
-        require_rooms: crate::formula_unlock::parse_room_requirements(record),
-        require_stages: crate::formula_unlock::parse_stage_requirements(record),
-    })
+    super::formula::load(
+        package,
+        MANUFACT_FORMULAS_FIELD,
+        "skip malformed manufacture formula",
+        |id, ty, count| ManufactCost {
+            id,
+            ty: package.enum_name(crate::item::ITEM_TYPE_ENUM, ty).unwrap_or("MATERIAL").to_owned(),
+            count,
+        },
+        |fields, row| ManufactFormula {
+            formula_id: fields.formula_id,
+            item_id: fields.item_id,
+            count: fields.count,
+            cost_point: row.i64("CostPoint").unwrap_or(0),
+            output_weight: row.i64("Weight").unwrap_or(0),
+            costs: fields.costs,
+            require_rooms: fields.require_rooms,
+            require_stages: fields.require_stages,
+        },
+    )
 }
 
 /// 一次生产累计的结果。
@@ -173,12 +125,6 @@ pub struct ManufactureAccrual {
 
 fn path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
     ["building", "rooms", "MANUFACTURE", slot_id, field]
-}
-
-fn get_str(state: &mut PlayerState, slot_id: &str, field: &str) -> Option<String> {
-    state
-        .get(&path(slot_id, field))
-        .and_then(|value| value.as_str().map(str::to_string))
 }
 
 const WAREHOUSE_ENABLED_AT: &[&str] = &["building", "manufactureWarehouseAt"];
@@ -326,7 +272,7 @@ pub(crate) fn refresh_staffing_state(
         return Ok(false);
     };
     let planned = state.get_i64(&path(slot_id, "remainSolutionCnt")).is_some_and(|count| count > 0)
-        && get_str(state, slot_id, "formulaId").is_some_and(|id| !id.is_empty());
+        && state.get_str(&path(slot_id, "formulaId")).is_some_and(|id| !id.is_empty());
     let staffed = staffed(state, slot_id);
     if !staffed {
         set_field(state, slot_id, "completeWorkTime", -1)?;
@@ -564,7 +510,7 @@ pub(crate) fn formula_for(
     if let Some(reservation) = reservation::read(state, slot_id)? {
         return Ok(Some(reservation.formula()));
     }
-    Ok(get_str(state, slot_id, "formulaId")
+    Ok(state.get_str(&path(slot_id, "formulaId"))
         .filter(|id| !id.is_empty())
         .and_then(|id| formulas.get(&id).cloned()))
 }
@@ -834,7 +780,7 @@ fn change_manufacture_plan(
     out.found = true;
     let cancel = target_formula_id.is_empty() && solution_count == 0;
     let count = solution_count.clamp(0, input_capacity.max(1));
-    let same = get_str(state, room_slot_id, "formulaId").as_deref() == Some(target_formula_id);
+    let same = state.get_str(&path(room_slot_id, "formulaId")).as_deref() == Some(target_formula_id);
     let had_prepaid = reservation::exists(state, room_slot_id);
     let target = if cancel {
         None

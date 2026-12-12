@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 
-use dtnext_data::record::Record;
 use dtnext_state::PlayerState;
 
 use crate::construction::room_type_flag;
@@ -39,46 +38,6 @@ pub struct RoomUnlockSnapshot {
     pub counts: HashMap<i64, i64>,
     /// 房间类型位标志 → 曾达最高等级。
     pub max_levels: HashMap<i64, i64>,
-}
-
-/// 解析 `RequireRooms`（缺字段/非法条目跳过；RoomLevel 缺省 1、RoomCount 缺省 1）。
-pub fn parse_room_requirements(record: &Record<'_>) -> Vec<RoomRequirement> {
-    let mut out = Vec::new();
-    let Some(list) = record.list("RequireRooms") else {
-        return out;
-    };
-    for i in 0..list.len() {
-        let Some(item) = list.table(i) else {
-            continue;
-        };
-        out.push(RoomRequirement {
-            room_flag: item.i64("RoomId").unwrap_or(0),
-            room_level: item.i64("RoomLevel").unwrap_or(1),
-            room_count: item.i64("RoomCount").unwrap_or(1),
-        });
-    }
-    out
-}
-
-/// 解析 `RequireStages`（缺 StageId 的条目跳过；Rank 缺省 2，与参考实现 `_paramNum` 缺省一致）。
-pub fn parse_stage_requirements(record: &Record<'_>) -> Vec<StageRequirement> {
-    let mut out = Vec::new();
-    let Some(list) = record.list("RequireStages") else {
-        return out;
-    };
-    for i in 0..list.len() {
-        let Some(item) = list.table(i) else {
-            continue;
-        };
-        let Some(stage_id) = item.str("StageId") else {
-            continue;
-        };
-        out.push(StageRequirement {
-            stage_id: stage_id.to_string(),
-            rank: item.i64("Rank").unwrap_or(2),
-        });
-    }
-    out
 }
 
 /// 聚合同一玩家的房间数量与曾达等级（dnExt 里的曾达等级并入，取较大者）。
