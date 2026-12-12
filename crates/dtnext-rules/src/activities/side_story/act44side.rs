@@ -9,6 +9,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::RuleError;
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::milestone;
 use crate::activities::shared::sidestory::ActivityPeriod;
 use crate::ext::{ext_get, ext_set};
@@ -102,7 +103,7 @@ fn initialize(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<
     }
     if let Some((shop, coin)) = shop_currency(id) {
         let amount = currency_balance(state, id, coin, shop);
-        set_shop_balance(state, id, shop, amount)?;
+        ShopCoin::new(shop, ["activity", TYPE, id, "coin"]).write(state, amount)?;
     }
     state.set_value(
         &["activity", TYPE, id, "favorList"],
@@ -277,24 +278,10 @@ pub(crate) fn currency_balance(
 ) -> i64 {
     state
         .get_i64(&["inventory", item_id])
-        .or_else(|| state.get_i64(&["tshop", shop, "coin"]))
-        .or_else(|| state.get_i64(&["activity", TYPE, activity_id, "coin"]))
-        .unwrap_or(0)
+        .unwrap_or_else(|| {
+            ShopCoin::new(shop, ["activity", TYPE, activity_id, "coin"]).balance(state)
+        })
         .max(0)
-}
-
-fn set_shop_balance(
-    state: &mut PlayerState,
-    id: &str,
-    shop: &str,
-    amount: i64,
-) -> Result<(), RuleError> {
-    if !state.contains(&["tshop", shop]) {
-        state.set_value(&["tshop", shop], json!({"info": [], "progressInfo": {}}))?;
-    }
-    state.set_i64(&["tshop", shop, "coin"], amount)?;
-    state.set_i64(&["activity", TYPE, id, "coin"], amount)?;
-    Ok(())
 }
 
 pub(crate) fn grant_currency(
@@ -306,7 +293,7 @@ pub(crate) fn grant_currency(
         if let Some((shop, coin)) = shop_currency(id).filter(|(_, coin)| *coin == item) {
             let amount = currency_balance(state, id, coin, shop).saturating_add(reward.count);
             state.inventory_set(coin, amount)?;
-            set_shop_balance(state, id, shop, amount)?;
+            ShopCoin::new(shop, ["activity", TYPE, id, "coin"]).write(state, amount)?;
             return Ok(true);
         }
     }

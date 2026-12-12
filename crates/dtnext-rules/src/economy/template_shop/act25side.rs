@@ -214,22 +214,13 @@ pub(crate) fn grant_currency(
 
 fn credit_currency(state: &mut PlayerState, shop: &str, count: i64) -> Result<(), RuleError> {
     let mirror = coin_mirror(shop).expect("孤星商店活动币路径");
-    let balance = state
-        .get_i64(&[super::ROOT, shop, "coin"])
-        .or_else(|| state.get_i64(&mirror))
-        .unwrap_or_default()
+    let wallet = crate::activities::shared::currency::ShopCoin::new(shop, mirror);
+    let balance = wallet
+        .balance(state)
         .max(0)
         .checked_add(count)
         .ok_or_else(|| RuleError::internal("孤星商店余额溢出"))?;
-    if !state.contains(&[super::ROOT, shop]) {
-        state.set_value(
-            &[super::ROOT, shop],
-            json!({"info": [], "progressInfo": {}}),
-        )?;
-    }
-    state.set_i64(&[super::ROOT, shop, "coin"], balance)?;
-    state.set_i64(&mirror, balance)?;
-    Ok(())
+    wallet.write(state, balance)
 }
 
 /// 复刻商店与指令目录使用相同的家具持有上限和情报凭证档位。
@@ -242,19 +233,9 @@ pub(crate) fn replicate_furniture(
     else {
         return Ok(vec![reward.clone()]);
     };
-    let owned = state
-        .get_i64(&["building", "furniture", &reward.id, "count"])
-        .unwrap_or_default()
-        .max(0);
-    let retained = reward.count.min(limit.saturating_sub(owned).max(0));
-    let intel = value
-        .checked_mul(reward.count - retained)
-        .ok_or_else(|| RuleError::internal("孤星复刻家具兑换数量溢出"))?;
-    Ok([
-        RewardBundle::new(&reward.id, retained, "FURN"),
-        RewardBundle::new("REP_COIN", intel, "REP_COIN"),
-    ]
-    .into_iter()
-    .filter(|reward| reward.count > 0)
-    .collect())
+    crate::grant::split_furniture(state, reward, limit, |duplicates| {
+        value
+            .checked_mul(duplicates)
+            .ok_or_else(|| RuleError::internal("孤星复刻家具兑换数量溢出"))
+    })
 }

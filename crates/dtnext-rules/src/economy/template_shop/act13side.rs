@@ -256,15 +256,13 @@ pub(super) fn convert_rewards(
             .get_i64(&["building", "furniture", &reward.id, "count"])
             .unwrap_or(0);
         let purchased = original_purchases(state, original_shop, &reward.id);
-        let available = cap.saturating_sub(owned.max(purchased)).max(0);
-        let to_convert = reward.count.saturating_sub(available).max(0);
+        let to_convert = crate::grant::duplicate_count(reward.count, owned.max(purchased), cap);
         if to_convert == 0 {
             continue;
         }
         let replacement = row
             .table("ReplicateTokenItem")
-            .map(|item| RewardBundle::from_record(package, item))
-            .filter(|item| item.id == "REP_COIN" && item.item_type == "REP_COIN" && item.count > 0)
+            .and_then(|item| super::replication_voucher(package, item))
             .ok_or_else(|| RuleError::internal("长夜临光家具的情报凭证配置无效"))?;
         let amount = replacement
             .count
