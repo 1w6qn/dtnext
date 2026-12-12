@@ -159,6 +159,6 @@ impl PlayerState {
             }
             _ => {}
         }
-        self.set_leaf(&[key], Val::from_json(&value))
+        self.replace_partition(key, serde_json::to_vec(&value)?)
     }
 }

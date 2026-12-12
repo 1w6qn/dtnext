@@ -24,7 +24,7 @@ pub(crate) enum Val {
     /// 浮点数（服务端写入的 f64；编码时按 serde_json 的 f64 格式写出）。
     Float(f64),
     /// 其它值的原始紧凑 JSON 字节（保序、保转义、零解析）。
-    Raw(Vec<u8>),
+    Raw(Arc<[u8]>),
     /// 候选状态写入时只复制路径上的对象，兄弟子树继续共享。
     Obj(Arc<Obj>),
 }
@@ -168,13 +168,13 @@ impl Obj {
             Some(b'"') => {
                 let start = *i;
                 scan_string_end(b, i)?;
-                Ok(Val::Raw(b[start..*i].to_vec()))
+                Ok(Val::Raw(Arc::from(&b[start..*i])))
             }
             Some(b'[') => {
                 let start = *i;
                 let mut info = ScanInfo::default();
                 scan_value(b, i, &mut info)?;
-                Ok(Val::Raw(b[start..*i].to_vec()))
+                Ok(Val::Raw(Arc::from(&b[start..*i])))
             }
             Some(_) => {
                 let start = *i;
@@ -183,7 +183,7 @@ impl Obj {
                 let token = &b[start..*i];
                 match parse_int_token(token) {
                     Some(n) => Ok(Val::Int(n)),
-                    None => Ok(Val::Raw(token.to_vec())),
+                    None => Ok(Val::Raw(Arc::from(token))),
                 }
             }
             None => bail!("unexpected end of json"),
@@ -320,7 +320,7 @@ impl Val {
         if value.is_finite() {
             Val::Float(value)
         } else {
-            Val::Raw(b"null".to_vec())
+            Val::Raw(Arc::from(&b"null"[..]))
         }
     }
 
@@ -346,12 +346,12 @@ impl Val {
                         return Val::Float(v);
                     }
                 }
-                Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()))
+                Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()).into())
             }
             // 对象要建成槽树而不是原始字节：否则后续对它的嵌套路径写入会命中
             // 「state path ... hits a non-object」（战斗凭证写 settled 就是这种用法）。
             Value::Object(map) => Val::Obj(Arc::new(Obj::from_json_map(map))),
-            _ => Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec())),
+            _ => Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()).into()),
         }
     }
 
@@ -367,12 +367,12 @@ impl Val {
             (Val::Int(a), Val::Raw(b)) | (Val::Raw(b), Val::Int(a)) => {
                 let mut tmp = Vec::new();
                 write_i64(&mut tmp, *a);
-                tmp == *b
+                tmp.as_slice() == b.as_ref()
             }
             (Val::Float(a), Val::Raw(b)) | (Val::Raw(b), Val::Float(a)) => {
                 let mut tmp = Vec::new();
                 write_f64(&mut tmp, *a);
-                tmp == *b
+                tmp.as_slice() == b.as_ref()
             }
             _ => {
                 let mut a = Vec::new();
