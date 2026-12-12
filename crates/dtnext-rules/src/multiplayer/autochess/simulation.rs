@@ -941,6 +941,7 @@ struct SoloCombatPolicy {
 /// runs the battle; the server only supplies the countdown/clock boundary.
 fn regulation_solo_combat_seconds(
     package: &Package,
+    season: &Value,
     version: &str,
     mode: &str,
     round: u8,
@@ -949,11 +950,29 @@ fn regulation_solo_combat_seconds(
     if !super::data::is_regulation_version(version) {
         return Ok(None);
     }
-    let fast = mode == "mode_single_funny";
-    let graded = mode.strip_prefix("mode_single_")
-        .and_then(|level| level.parse::<u8>().ok()).is_some_and(|level| (1..=20).contains(&level));
+    let groups = &season["modeGroupDataDict"];
+    let contains_mode = |group: &str| -> Result<bool, RuleError> {
+        let ids = groups[group]["modeIds"]
+            .as_array()
+            .filter(|ids| {
+                !ids.is_empty()
+                    && ids.iter().all(|id| id.as_str().is_some_and(|id| !id.is_empty()))
+            })
+            .ok_or_else(|| {
+                RuleError::internal(format!("missing or invalid AutoChess mode group {group}"))
+            })?;
+        Ok(ids.iter().any(|id| id.as_str() == Some(mode)))
+    };
+    let fast = contains_mode("GROUP_FAST")?;
+    let graded = contains_mode("GROUP_SINGLE")?;
     if !fast && !graded {
         return Ok(None);
+    }
+    if (fast && graded)
+        || !enum_is(package, &season["modeDataDict"][mode]["modeType"],
+            "enum__Torappu_ActAutoChessModeType", "SINGLE")
+    {
+        return Err(RuleError::internal("invalid AutoChess solo combat mode membership"));
     }
     if boss {
         return Ok(Some(120));
@@ -1002,7 +1021,7 @@ fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
     let round = run.rounds.get_mut(&run.round)
         .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
     let combat_seconds = regulation_solo_combat_seconds(
-        package, &run.version_id, &run.mode_id, run.round, !round.boss_id.is_empty(),
+        package, season, &run.version_id, &run.mode_id, run.round, !round.boss_id.is_empty(),
     )?;
     if !round.boss_id.is_empty() {
         if let Some(seconds) = combat_seconds {
