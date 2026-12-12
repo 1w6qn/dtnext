@@ -57,9 +57,10 @@ pub(super) fn ensure_period(
                 record[flag] = json!(now >= detail.sweep_start && best >= sweep_open(&detail, hard));
             }
         }
+        let mut saved = root["season"].take();
+        ensure_season_missions(package, info, &mut saved, &root["outer"]["towers"], now);
+        root["season"] = saved;
     }
-    let tower_history = root["outer"]["towers"].clone();
-    ensure_season_missions(package, &mut root["season"], &tower_history, now);
     Ok(())
 }
 
@@ -569,15 +570,13 @@ pub fn season_mission_award(
     Ok(granted)
 }
 
-pub(super) fn ensure_season_missions(
+fn ensure_season_missions(
     package: Option<&Package>,
+    info: &SeasonInfo,
     season: &mut Value,
     tower_history: &Value,
     now: i64,
 ) {
-    let Some(info) = current_season(package, now) else {
-        return;
-    };
     if at_str(season, "id") != info.id {
         season["id"] = json!(info.id);
         season["missions"] = json!({});
@@ -588,12 +587,9 @@ pub(super) fn ensure_season_missions(
     if !season["missions"].is_object() {
         season["missions"] = json!({});
     }
-    for mission_id in mission_ids_of_group(package, &info.id) {
-        let Some(def) = mission_def(package, &mission_id) else {
-            continue;
-        };
-        let target = mission_target(&def);
-        let entry = &mut season["missions"][&mission_id];
+    for (mission_id, def) in &info.missions {
+        let target = mission_target(def);
+        let entry = &mut season["missions"][mission_id];
         if !entry.is_object() {
             *entry = json!({ "value": 0, "target": target, "hasRecv": false });
         } else {
@@ -602,8 +598,8 @@ pub(super) fn ensure_season_missions(
             entry["hasRecv"] = json!(at_bool(entry, "hasRecv"));
         }
         if def.template == "TowerSettlePass" {
-            let tower = param(&def, 1);
-            if uses_historical_records(package, &info, tower, now) {
+            let tower = param(def, 1);
+            if uses_historical_records(package, info, tower, now) {
                 let total = tower_levels(package, tower, false).len() as i64;
                 if total > 0 && at_i64(&tower_history[tower], "best") >= total {
                     entry["value"] = json!(target);
