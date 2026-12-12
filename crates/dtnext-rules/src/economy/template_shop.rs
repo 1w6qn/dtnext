@@ -37,7 +37,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use crate::grant::{matching_replication_items, replication_entries};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -938,23 +938,28 @@ impl TemplateShopTables {
         if converted == 0 {
             return Ok(None);
         }
-        let mut tokens = RewardBundle::from_record(
-            package,
-            row.table("ReplicateTokenItem")
-                .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置缺失"))?,
-        );
+        let token = row
+            .table("ReplicateTokenItem")
+            .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置缺失"))?;
+        let mut tokens = replication_voucher(package, token)
+            .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置无效"))?;
         tokens.count = tokens
             .count
             .checked_mul(converted)
             .filter(|count| (1..=i64::from(i32::MAX)).contains(count))
-            .filter(|_| tokens.id == "REP_COIN" && tokens.item_type == "REP_COIN")
             .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置无效"))?;
         Ok(Some((converted, tokens)))
     }
 
 }
 
-// These two shops skip incomplete exchange rows, rather than rejecting the purchase.
+fn replication_voucher(package: &Package, token: Record<'_>) -> Option<RewardBundle> {
+    let reward = RewardBundle::from_record(package, token);
+    (reward.id == "REP_COIN" && reward.item_type == "REP_COIN" && reward.count > 0)
+        .then_some(reward)
+}
+
+// 这两家商店只校验凭证 ID 和数量，跳过不完整的行。
 fn positive_replication_exchange(
     package: &Package,
     edition: &str,

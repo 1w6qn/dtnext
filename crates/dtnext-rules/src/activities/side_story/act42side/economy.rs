@@ -1,6 +1,6 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::json;
+use crate::activities::shared::currency::ShopCoin;
 
 pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
@@ -39,18 +39,6 @@ pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> Result<()
     Ok(())
 }
 
-fn currency_balance(state: &mut PlayerState, edition: &str) -> Result<i64, RuleError> {
-    let shop = shop(edition).ok_or_else(|| RuleError::internal("甜梦会堂活动期无效"))?;
-    let shop_balance = state.get_i64(&["tshop", shop, "coin"]);
-    let activity_balance = state.get_i64(&["activity", TYPE, edition, "coin"]);
-    // 甜梦会堂负责扣款，导入存档已有商店余额时据此修正活动镜像。
-    let balance = shop_balance.or(activity_balance).unwrap_or(0);
-    if balance < 0 {
-        return Err(RuleError::internal("甜梦会堂余额无效"));
-    }
-    Ok(balance)
-}
-
 pub(crate) fn grant_currency(
     state: &mut PlayerState,
     reward: &RewardBundle,
@@ -70,25 +58,16 @@ fn credit_currency(
     shop: &str,
     count: i64,
 ) -> Result<(), RuleError> {
-    let shop_path = ["tshop", shop, "coin"];
-    let activity_path = ["activity", TYPE, edition, "coin"];
-    let balance = currency_balance(state, edition)?
+    let wallet = ShopCoin::new(shop, ["activity", TYPE, edition, "coin"]);
+    let balance = wallet.balance(state);
+    if balance < 0 {
+        return Err(RuleError::internal("甜梦会堂余额无效"));
+    }
+    let balance = balance
         .checked_add(count)
         .filter(|&balance| balance >= 0)
         .ok_or_else(|| RuleError::internal("甜梦会堂余额无效"))?;
-    if !state.contains(&["tshop", shop]) {
-        state.set_value(&["tshop", shop], json!({"info": [], "progressInfo": {}}))?;
-    }
-    if state.get_i64(&shop_path) != Some(balance) {
-        state.set_i64(&shop_path, balance)?;
-    }
-    // 开战后先发关卡奖励，再初始化完整的工坊状态。
-    if state.get_i64(&activity_path) != Some(balance)
-        && state.contains(&["activity", TYPE, edition])
-    {
-        state.set_i64(&activity_path, balance)?;
-    }
-    Ok(())
+    wallet.sync_existing_activity(state, balance, false)
 }
 
 const STAGES: SideStoryStages = SideStoryStages {

@@ -182,16 +182,16 @@ pub(crate) fn rerun_rewards(
     else {
         return vec![reward];
     };
-    let retained = reward.count.min(limit.saturating_sub(owned).max(0));
-    let Some(intel) = (reward.count - retained)
+    let duplicates = crate::grant::duplicate_count(reward.count, owned, limit);
+    let Some(intel) = duplicates
         .checked_mul(unit_value)
         .filter(|value| *value > 0)
     else {
         return vec![reward];
     };
     let mut rewards = Vec::new();
-    reward.count = retained;
-    if retained > 0 {
+    reward.count -= duplicates;
+    if reward.count > 0 {
         rewards.push(reward);
     }
     rewards.push(RewardBundle::new("REP_COIN", intel, "REP_COIN"));

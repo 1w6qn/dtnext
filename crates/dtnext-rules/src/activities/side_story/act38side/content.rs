@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
-use serde_json::json;
+use crate::activities::shared::currency::ShopCoin;
 
 use super::{Board, Cell, Mask, PlateSlot, ACTIVITY_TYPE, ORIGINAL, RERUN};
 use crate::{RewardBundle, RuleError};
@@ -33,34 +33,19 @@ pub(crate) fn currency_balance(state: &mut PlayerState, edition: &str) -> i64 {
     let Some((shop, _)) = shop_currency(edition) else {
         return 0;
     };
-    state
-        .get_i64(&["tshop", shop, "coin"])
-        .or_else(|| state.get_i64(&["activity", ACTIVITY_TYPE, edition, "coin"]))
-        .unwrap_or(0)
+    ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]).balance(state)
 }
 
 fn write_currency(state: &mut PlayerState, edition: &str, count: i64) -> Result<(), RuleError> {
     let (shop, _) =
         shop_currency(edition).ok_or_else(|| RuleError::internal("狂欢夜集市期次无效"))?;
-    let balance = currency_balance(state, edition)
+    let wallet = ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]);
+    let balance = wallet
+        .balance(state)
         .checked_add(count)
         .filter(|&balance| balance >= 0)
         .ok_or_else(|| RuleError::internal("狂欢夜集市余额无效"))?;
-    let shop_path = ["tshop", shop];
-    let coin_path = ["tshop", shop, "coin"];
-    if state.get(&shop_path).is_none_or(|value| value.is_null()) {
-        state.set_value(
-            &shop_path,
-            json!({"coin": balance, "info": [], "progressInfo": {}}),
-        )?;
-    } else if state.get_i64(&coin_path) != Some(balance) {
-        state.set_i64(&coin_path, balance)?;
-    }
-    let activity_path = ["activity", ACTIVITY_TYPE, edition, "coin"];
-    if state.contains(&activity_path[..3]) && state.get_i64(&activity_path) != Some(balance) {
-        state.set_i64(&activity_path, balance)?;
-    }
-    Ok(())
+    wallet.sync_existing_activity(state, balance, true)
 }
 
 pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {

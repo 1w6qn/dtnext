@@ -97,7 +97,66 @@ impl ActivityWallet<'_> {
     }
 }
 
-/// 商店优先，活动分区只作余额镜像；这类代币不从仓库迁入。
+/// 商店扣款后以商店为准，活动余额只用于补全导入档。
+pub(crate) struct ShopCoin<'a> {
+    coin: [&'a str; 3],
+    mirror: [&'a str; 4],
+}
+
+impl<'a> ShopCoin<'a> {
+    pub fn new(shop: &'a str, mirror: [&'a str; 4]) -> Self {
+        Self {
+            coin: ["tshop", shop, "coin"],
+            mirror,
+        }
+    }
+
+    pub fn balance(&self, state: &mut PlayerState) -> i64 {
+        state
+            .get_i64(&self.coin)
+            .or_else(|| state.get_i64(&self.mirror))
+            .unwrap_or_default()
+    }
+
+    fn ensure_shop(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+        if !state.contains(&self.coin[..2]) {
+            state.set_value(&self.coin[..2], json!({"info": [], "progressInfo": {}}))?;
+        }
+        Ok(())
+    }
+
+    pub fn write(&self, state: &mut PlayerState, balance: i64) -> Result<(), RuleError> {
+        self.ensure_shop(state)?;
+        state.set_i64(&self.coin, balance)?;
+        state.set_i64(&self.mirror, balance)?;
+        Ok(())
+    }
+
+    // 关卡可能先发币，再初始化完整活动。此时不能提前创建只有余额的活动记录。
+    pub fn sync_existing_activity(
+        &self,
+        state: &mut PlayerState,
+        balance: i64,
+        repair_null_shop: bool,
+    ) -> Result<(), RuleError> {
+        if repair_null_shop && state.get(&self.coin[..2]).is_none_or(|value| value.is_null()) {
+            state.set_value(
+                &self.coin[..2],
+                json!({"coin": balance, "info": [], "progressInfo": {}}),
+            )?;
+        } else {
+            self.ensure_shop(state)?;
+            if state.get_i64(&self.coin) != Some(balance) {
+                state.set_i64(&self.coin, balance)?;
+            }
+        }
+        if state.contains(&self.mirror[..3]) && state.get_i64(&self.mirror) != Some(balance) {
+            state.set_i64(&self.mirror, balance)?;
+        }
+        Ok(())
+    }
+}
+
 pub(in crate::activities) fn credit_shop_coin(
     state: &mut PlayerState,
     activity_type: &str,
@@ -105,18 +164,7 @@ pub(in crate::activities) fn credit_shop_coin(
     shop: &str,
     added: i64,
 ) -> Result<(), RuleError> {
-    let coin = ["tshop", shop, "coin"];
-    let mirror = ["activity", activity_type, edition, "coin"];
-    let balance = state
-        .get_i64(&coin)
-        .or_else(|| state.get_i64(&mirror))
-        .unwrap_or_default()
-        .max(0)
-        .saturating_add(added);
-    if !state.contains(&coin[..2]) {
-        state.set_value(&coin[..2], json!({"info": [], "progressInfo": {}}))?;
-    }
-    state.set_i64(&coin, balance)?;
-    state.set_i64(&mirror, balance)?;
-    Ok(())
+    let wallet = ShopCoin::new(shop, ["activity", activity_type, edition, "coin"]);
+    let balance = wallet.balance(state).max(0).saturating_add(added);
+    wallet.write(state, balance)
 }

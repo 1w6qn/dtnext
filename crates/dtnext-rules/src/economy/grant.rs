@@ -787,6 +787,11 @@ fn furniture_conversion<'a>(
     matching_replication_items(replication_entries(package, activity_id)?, item_id).next()
 }
 
+pub(crate) fn duplicate_count(count: i64, owned: i64, limit: i64) -> i64 {
+    let available = limit.saturating_sub(owned).max(0);
+    count.saturating_sub(available).max(0)
+}
+
 pub(crate) fn split_furniture(
     state: &mut PlayerState,
     reward: &RewardBundle,
@@ -797,8 +802,8 @@ pub(crate) fn split_furniture(
         .get_i64(&["building", "furniture", &reward.id, "count"])
         .unwrap_or(0)
         .max(0);
-    let furniture = reward.count.min(limit.saturating_sub(owned).max(0));
-    let duplicates = reward.count - furniture;
+    let duplicates = duplicate_count(reward.count, owned, limit);
+    let furniture = reward.count - duplicates;
     let mut rewards = Vec::with_capacity(2);
     if furniture > 0 {
         rewards.push(RewardBundle::new(&reward.id, furniture, "FURN"));
