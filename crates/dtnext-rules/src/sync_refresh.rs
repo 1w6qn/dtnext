@@ -31,6 +31,7 @@ pub struct SyncCache {
     sarkaz: Option<Arc<CheckedSarkaz>>,
     roster: Option<Arc<RosterMedals>>,
     missions: Option<Arc<RosterMissions>>,
+    checked: Option<Arc<mission::CheckedMissions>>,
 }
 
 struct RosterMissions {
@@ -54,12 +55,12 @@ impl SyncCache {
                 _ => false,
             };
             if same_equipment && last.chars.matches(chars) && last.package.as_ptr() == Arc::as_ptr(pkg) {
-                mission::refresh_with_operators(state, pkg, now, &last.operators)?;
+                mission::refresh_with_operators(state, pkg, now, &last.operators, &mut self.checked)?;
                 return Ok(());
             }
         }
         let operators = mission::owned_special_operators(state, pkg);
-        mission::refresh_with_operators(state, pkg, now, &operators)?;
+        mission::refresh_with_operators(state, pkg, now, &operators, &mut self.checked)?;
         let added = crate::equipment_mission::seed_owned_missions(state, pkg)?;
         self.missions = chars.filter(|_| added == 0).map(|chars| Arc::new(RosterMissions {
             package: Arc::downgrade(pkg),
