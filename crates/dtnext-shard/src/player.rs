@@ -37,6 +37,7 @@ pub(super) struct PlayerWorker {
 struct BodyCache {
     ts: i64,
     version: u64,
+    building_settled: bool,
     bytes: Bytes,
     compressed: Option<Arc<crate::response_gzip::GzipSlot>>,
 }

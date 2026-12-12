@@ -550,14 +550,20 @@ impl ShardWorker {
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
     fn building_sync(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
-        let mut staged = self.player_mut(uid).map_err(anyhow_to_shard)?.fork_request();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if let Some(reply) = player.settled_building_reply(ts, accept_gzip) {
+            return Ok(reply);
+        }
+        let mut staged = player.fork_request();
+        let version = staged.player.version();
         let resources = &self.resources;
-        building::tick_elapsed(&mut staged.player, building::BuildingTickResources {
+        let advanced = building::tick_elapsed(&mut staged.player, building::BuildingTickResources {
             formulas: &resources.manufact_formulas, constants: &resources.building_constants,
             trading: &resources.trading, clue: &resources.clue, package: resources.package.as_deref(),
         }, ts, dtnext_rules::building_timeline::CURRENT_VERSION).map_err(anyhow_to_shard)?;
         dtnext_rules::clue::refresh_received_clue_day(&mut staged.player, ts)?;
-        let reply = staged.building_sync_response(ts, accept_gzip);
+        let settled = !advanced && staged.player.version() == version;
+        let reply = staged.building_sync_response(ts, accept_gzip, settled);
         self.append_player_result(uid, ts, persist::OP_BUILDING_ELAPSED_RECYCLE, &mut staged.player)?;
         self.players.get_mut(uid).expect("prepared building player").publish_request(staged);
         Ok(reply)
