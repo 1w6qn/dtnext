@@ -243,7 +243,11 @@ impl Obj {
 
     /// 按存档插入顺序借用对象成员，不构造子树的 JSON 副本。
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &Val)> {
-        self.entries.iter().map(|entry| (entry.key.as_ref(), &entry.val))
+        self.shared_entries().map(|(key, value)| (key.as_ref(), value))
+    }
+
+    pub(crate) fn shared_entries(&self) -> impl ExactSizeIterator<Item = (&Arc<str>, &Val)> {
+        self.entries.iter().map(|entry| (&entry.key, &entry.val))
     }
 
     fn position(&self, key: &str) -> Option<usize> {

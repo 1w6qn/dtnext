@@ -16,18 +16,22 @@ use serde_json::Value;
 /// 服务端扩展分区名（与 dtnext-state 的常量保持一致）。
 pub const EXT: &str = dtnext_state::EXT_PARTITION;
 
-fn ext_path(path: &[&str]) -> Vec<String> {
-    let mut out = Vec::with_capacity(path.len() + 1);
-    out.push(EXT.to_string());
-    out.extend(path.iter().map(|seg| (*seg).to_string()));
-    out
+fn with_ext_path<T>(path: &[&str], visit: impl FnOnce(&[&str]) -> T) -> T {
+    let mut keys = [EXT; 8];
+    if path.len() < keys.len() {
+        keys[1..=path.len()].copy_from_slice(path);
+        visit(&keys[..=path.len()])
+    } else {
+        let mut keys = Vec::with_capacity(path.len() + 1);
+        keys.push(EXT);
+        keys.extend_from_slice(path);
+        visit(&keys)
+    }
 }
 
 /// 读 `dnExt` 下的路径（不存在返回 None）。
 pub fn ext_get(state: &mut PlayerState, path: &[&str]) -> Option<Value> {
-    let owned = ext_path(path);
-    let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-    state.get(&refs)
+    with_ext_path(path, |keys| state.get(keys))
 }
 
 /// 写 `dnExt` 下的路径（中间缺失的键按空对象补齐）。
@@ -36,19 +40,15 @@ pub fn ext_set(
     path: &[&str],
     value: Value,
 ) -> Result<bool, crate::RuleError> {
-    let owned = ext_path(path);
-    let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-    Ok(state.set_value(&refs, value)?)
+    Ok(with_ext_path(path, |keys| state.set_value(keys, value))?)
 }
 
 /// 删除 `dnExt` 下的路径。
 pub fn ext_remove(state: &mut PlayerState, path: &[&str]) -> Result<bool, crate::RuleError> {
-    let owned = ext_path(path);
-    let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-    Ok(state.remove_value(&refs)?)
+    Ok(with_ext_path(path, |keys| state.remove_value(keys))?)
 }
 
-/// 读 `dnExt` 下的整数（缺省 0）。
+/// 读 `dnExt` 下的整数。
 pub fn ext_get_i64(state: &mut PlayerState, path: &[&str]) -> Option<i64> {
     ext_get(state, path).and_then(|value| value.as_i64())
 }

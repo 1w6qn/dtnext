@@ -1508,9 +1508,9 @@ fn recompute_char_scales_inner(
         write_control_projection(state, control_slot, projection)?;
     }
 
-    let Some(char_keys) = state.object_keys(&["building", "chars"]) else {
+    if state.object_len(&["building", "chars"]).is_none() {
         return Ok(MoodOutcome::default());
-    };
+    }
     let control = control_projection.as_ref().map(|(_, projection)| projection);
     let refresh_outputs = |state: &mut PlayerState| -> Result<(), RuleError> {
         if project_room_outputs {
@@ -1538,11 +1538,19 @@ fn recompute_char_scales_inner(
     let hire_idle_mood = crate::accrue::hire_idle_mood_enabled(state);
     let mut changed = 0_usize;
     let mut considered = 0_usize;
-    for key in char_keys {
-        let Ok(inst) = key.parse::<i64>() else {
-            continue;
-        };
-        considered += 1;
+    let mut pending = Vec::new();
+    if let Some(rows) = state.object_rows(&["building", "chars"]) {
+        for (key, row) in rows {
+            let Ok(inst) = key.parse::<i64>() else { continue };
+            considered += 1;
+            let stored = row.get_i64("changeScale").unwrap_or_default();
+            if stored != 0 || assigned.contains_key(&inst) {
+                pending.push((key.clone(), inst, stored));
+            }
+        }
+    }
+    pending.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    for (key, inst, stored) in pending {
         let scale = match assigned.get(&inst) {
             None => 0,
             Some(index) => {
@@ -1997,12 +2005,9 @@ fn recompute_char_scales_inner(
                 }
             }
         };
-        let stored = state
-            .get_i64(&["building", "chars", key.as_str(), "changeScale"])
-            .unwrap_or_default();
         if stored != scale {
             state
-                .set_i64(&["building", "chars", key.as_str(), "changeScale"], scale)
+                .set_i64(&["building", "chars", &key, "changeScale"], scale)
                 .map_err(|err| RuleError::internal(err.to_string()))?;
             changed += 1;
         }
