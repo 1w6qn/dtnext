@@ -141,13 +141,12 @@ impl Activity {
         beijing_time(self.start).map(|time| time.year())
     }
 
-    pub(super) fn matches_filters(&self, query: &str, category: Option<Category>, edition: Option<bool>, year: Option<i32>) -> bool {
+    pub(super) fn matches_filters(&self, query: &crate::search_select::SearchQuery, category: Option<Category>, edition: Option<bool>, year: Option<i32>) -> bool {
         category.is_none_or(|value| self.category() == value)
             && year.is_none_or(|value| self.start_year() == Some(value))
             // Older activity tables may not specify an edition. Unknown is not original.
             && edition.is_none_or(|value| self.is_replicate == Some(value))
-            && (query.trim().is_empty()
-                || crate::search_select::matches(query, &self.id, &self.search_label()))
+            && (query.is_empty() || query.matches(&self.id, &self.search_label()))
     }
 
     pub(super) fn category(&self) -> Category {
@@ -216,11 +215,12 @@ impl HistoryPage {
     }
 
     pub(super) fn matching_activities<'a>(&'a self, query: &'a str) -> impl Iterator<Item = &'a Activity> + 'a {
+        let query = crate::search_select::SearchQuery::new(query);
         self.catalog
             .rows()
             .into_iter()
             .flatten()
-            .filter(move |row| row.matches_filters(query, self.category, self.edition, self.year))
+            .filter(move |row| row.matches_filters(&query, self.category, self.edition, self.year))
     }
 
     pub(crate) fn search_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {

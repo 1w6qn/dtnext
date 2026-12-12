@@ -6,6 +6,7 @@ use bytes::Bytes;
 use clap::Parser;
 use hdrhistogram::Histogram;
 use http_body_util::{BodyExt, Full};
+use hyper::header::HeaderValue;
 use hyper::Request;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
@@ -105,18 +106,47 @@ fn default_true() -> bool {
 
 struct Op {
     name: String,
-    method: String,
-    uri: String,
-    body: Bytes,
     auth: bool,
-    headers: Vec<(String, String)>,
+    template: Option<Request<Full<Bytes>>>,
 }
 
-fn parse_headers(raw: &[String]) -> Vec<(String, String)> {
-    raw.iter()
-        .filter_map(|item| item.split_once(':'))
-        .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
-        .collect()
+impl Op {
+    fn request(
+        &self,
+        uid_prefix: &str,
+        uid_no: Option<u64>,
+        secret: Option<&HeaderValue>,
+    ) -> Option<Request<Full<Bytes>>> {
+        let mut req = self.template.clone()?;
+        if let Some(uid_no) = uid_no {
+            let uid = HeaderValue::try_from(format!("{uid_prefix}{uid_no}")).ok()?;
+            let headers = req.headers_mut();
+            headers.try_append("uid", uid).ok()?;
+            headers.try_append("secret", secret?.clone()).ok()?;
+        }
+        Some(req)
+    }
+}
+
+fn request_template(
+    method: &str,
+    uri: &str,
+    headers: &[String],
+    body: Bytes,
+) -> Option<Request<Full<Bytes>>> {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in headers.iter().filter_map(|item| item.split_once(':')) {
+        builder = builder.header(name.trim(), value.trim());
+    }
+    // 无效请求仍在轮到该操作时按连接计入失败。
+    builder.body(Full::new(body)).ok()
+}
+
+async fn drain_body(mut body: hyper::body::Incoming) -> Result<(), hyper::Error> {
+    while let Some(frame) = body.frame().await {
+        frame?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -225,11 +255,8 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
         let method = args.method.to_uppercase();
         let op = Op {
             name: format!("{method} {}", args.url),
-            method,
-            uri: args.url.clone(),
-            body,
+            template: request_template(&method, &args.url, &args.headers, body),
             auth: true,
-            headers: parse_headers(&args.headers),
         };
         return Ok((vec![op], vec![0]));
     };
@@ -249,11 +276,13 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
         };
         ops.push(Op {
             name: req.name.clone(),
-            method: req.method.to_uppercase(),
-            uri: format!("{base}{}", req.path),
-            body,
+            template: request_template(
+                &req.method.to_uppercase(),
+                &format!("{base}{}", req.path),
+                &req.headers,
+                body,
+            ),
             auth: req.auth,
-            headers: parse_headers(&req.headers),
         });
         for _ in 0..req.weight {
             schedule.push(idx);
@@ -333,6 +362,7 @@ async fn run_phase(
     );
     let uid_seq = Arc::new(AtomicU64::new(0));
     let uid_count = (args.uid_count > 0).then_some(args.uid_count);
+    let secret = HeaderValue::try_from(args.secret.as_str()).ok();
     let start = Instant::now();
     let scheduled = (args.rate > 0).then(|| {
         let count = duration.as_nanos().saturating_mul(args.rate as u128).div_ceil(1_000_000_000);
@@ -358,29 +388,17 @@ async fn run_phase(
         let requests = Arc::clone(&requests);
         let uid_seq = Arc::clone(&uid_seq);
         let uid_prefix = args.uid_prefix.clone();
-        let secret = args.secret.clone();
+        let secret = secret.clone();
         tasks.push(tokio::spawn(async move {
             while let Some((seq, slot)) = requests.next().await {
                 let op_idx = schedule[(seq as usize) % schedule.len()];
                 let op = &ops[op_idx];
-                let mut builder = Request::builder().method(op.method.as_str()).uri(&op.uri);
-                for (name, value) in &op.headers {
-                    builder = builder.header(name.as_str(), value.as_str());
-                }
-                if let Some(count) = uid_count {
-                    if op.auth {
-                        let uid_no = uid_seq.fetch_add(1, Ordering::Relaxed) % count;
-                        builder = builder
-                            .header("uid", format!("{uid_prefix}{uid_no}"))
-                            .header("secret", secret.as_str());
-                    }
-                }
-                let req = match builder.body(Full::new(op.body.clone())) {
-                    Ok(req) => req,
-                    Err(_) => {
-                        failed[op_idx].fetch_add(1, Ordering::Relaxed);
-                        break;
-                    }
+                let uid_no = uid_count
+                    .filter(|_| op.auth)
+                    .map(|count| uid_seq.fetch_add(1, Ordering::Relaxed) % count);
+                let Some(req) = op.request(&uid_prefix, uid_no, secret.as_ref()) else {
+                    failed[op_idx].fetch_add(1, Ordering::Relaxed);
+                    break;
                 };
                 let Some(started) = requests.start_time() else {
                     break;
@@ -388,7 +406,7 @@ async fn run_phase(
                 match client.request(req).await {
                     Ok(resp) => {
                         let status = resp.status();
-                        let complete = resp.into_body().collect().await.is_ok();
+                        let complete = drain_body(resp.into_body()).await.is_ok();
                         if status.is_success() && complete {
                             ok[op_idx].fetch_add(1, Ordering::Relaxed);
                             if record {

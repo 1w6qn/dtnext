@@ -105,9 +105,10 @@ struct OverviewSource {
 
 impl Library {
     pub(super) fn stage_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
-        use crate::search_select::{Candidate, matches};
+        use crate::search_select::{Candidate, SearchQuery};
+        let query = SearchQuery::new(query);
         self.catalog.stage_names.iter()
-            .filter(|(id, title)| matches(query, id, title))
+            .filter(|(id, title)| query.matches(id, title))
             .take(128)
             .map(|(id, title)| Candidate::new(id.clone(), format!("{title} · {id}")))
             .collect()

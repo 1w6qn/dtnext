@@ -52,29 +52,40 @@ impl Candidate {
     }
 }
 
-pub(crate) fn matches(query: &str, value: &str, label: &str) -> bool {
-    if query.trim().is_empty() {
-        return true;
+pub(crate) struct SearchQuery(Vec<String>);
+
+impl SearchQuery {
+    pub(crate) fn new(query: &str) -> Self {
+        Self(query.split_whitespace().map(str::to_lowercase).collect())
     }
-    let value = value.to_lowercase();
-    let label = label.to_lowercase();
-    query.split_whitespace().all(|part| {
-        let token = part.to_lowercase();
-        value.contains(&token) || label.contains(&token)
-    })
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn matches(&self, value: &str, label: &str) -> bool {
+        self.is_empty() || self.matches_lowercase(&value.to_lowercase(), &label.to_lowercase())
+    }
+
+    fn matches_lowercase(&self, value: &str, label: &str) -> bool {
+        self.0.iter().all(|token| value.contains(token) || label.contains(token))
+    }
 }
 
 fn filtered(query: &str, candidates: Vec<Candidate>) -> (Vec<Candidate>, usize) {
+    let terms = SearchQuery::new(query);
     let query = query.trim().to_lowercase();
     let mut seen = BTreeSet::new();
-    let mut candidates: Vec<_> = candidates
-        .into_iter()
-        .filter(|row| matches(&query, &row.value, &row.label) && seen.insert(row.value.clone()))
-        .collect();
-    if !query.is_empty() {
-        candidates.sort_by_key(|row| {
+    let mut groups = [Vec::new(), Vec::new(), Vec::new()];
+    for row in candidates {
+        let rank = if terms.is_empty() {
+            0
+        } else {
             let value = row.value.to_lowercase();
             let label = row.label.to_lowercase();
+            if !terms.matches_lowercase(&value, &label) {
+                continue;
+            }
             if value == query || label == query {
                 0
             } else if value.starts_with(&query) || label.starts_with(&query) {
@@ -82,11 +93,13 @@ fn filtered(query: &str, candidates: Vec<Candidate>) -> (Vec<Candidate>, usize) 
             } else {
                 2
             }
-        });
+        };
+        if seen.insert(row.value.clone()) && groups[rank].len() < ROWS {
+            groups[rank].push(row);
+        }
     }
-    let count = candidates.len();
-    candidates.truncate(ROWS);
-    (candidates, count)
+    let rows = groups.into_iter().flatten().take(ROWS).collect();
+    (rows, seen.len())
 }
 
 #[derive(Default)]

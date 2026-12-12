@@ -166,22 +166,19 @@ pub struct Container {
     pub keys: Vec<Vec<u8>>,
 }
 
-fn key_from_record(buf: &[u8], record_pos: usize, fields: &[Field]) -> Option<(String, String)> {
-    // 字符串键：优先 *Id/id 字段，其次第一个 string 字段。
+fn record_key_fields(fields: &[Field]) -> Vec<&Field> {
     let mut candidates: Vec<&Field> = fields.iter().filter(|f| f.ty == "string").collect();
-    candidates.sort_by_key(|f| {
-        let lower = f.name.to_ascii_lowercase();
-        if lower == "id" || lower.ends_with("id") {
-            0
-        } else {
-            1
-        }
-    });
+    // 优先尝试以 id 结尾的字段，同优先级保留 schema 声明顺序。
+    candidates.sort_by_key(|f| !f.name.to_ascii_lowercase().ends_with("id"));
+    candidates
+}
+
+fn key_from_record(buf: &[u8], record_pos: usize, candidates: &[&Field]) -> Option<String> {
     for f in candidates {
         if let Some(off) = field_pos(buf, record_pos, f.slot) {
             if let Some(key) = index_string(buf, off) {
                 if !key.is_empty() {
-                    return Some((key, f.name.clone()));
+                    return Some(key);
                 }
             }
         }
@@ -220,22 +217,20 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
         let mut record_offsets: Vec<u32> = Vec::new();
         let mut keys: Vec<Vec<u8>> = Vec::new();
         let mut key_kind = "utf8";
+        let fields = schema.tables.get(ty).map(Vec::as_slice).unwrap_or_default();
+        let (dict_fields, candidates) = if is_dict {
+            let key = fields.iter().find(|f| f.name == "Key");
+            let value = fields.iter().find(|f| f.name == "Value");
+            (key.zip(value), Vec::new())
+        } else {
+            (None, record_key_fields(fields))
+        };
 
         for i in 0..len {
             let Some(elem_pos) = read_table(fbo, base + 4 * i) else {
                 continue;
             };
-            if is_dict {
-                let dict_name = ty;
-                let dict_fields = match schema.tables.get(dict_name) {
-                    Some(f) => f,
-                    None => continue,
-                };
-                let key_field = dict_fields.iter().find(|f| f.name == "Key");
-                let value_field = dict_fields.iter().find(|f| f.name == "Value");
-                let (Some(kf), Some(vf)) = (key_field, value_field) else {
-                    continue;
-                };
+            if let Some((kf, vf)) = dict_fields {
                 let Some(key_off) = field_pos(fbo, elem_pos, kf.slot) else {
                     continue;
                 };
@@ -262,12 +257,7 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
                 keys.push(key_bytes);
                 record_offsets.push(record_pos as u32);
             } else {
-                // vec:clz_X：键来自记录自身字段（记录内字符串记录 id）
-                let record_type = ty;
-                let Some(fields) = schema.tables.get(record_type) else {
-                    continue;
-                };
-                let Some((key, _)) = key_from_record(fbo, elem_pos, fields) else {
+                let Some(key) = key_from_record(fbo, elem_pos, &candidates) else {
                     continue;
                 };
                 keys.push(key.into_bytes());
@@ -278,7 +268,7 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
         // 排序（按 key 字节序），并同步 record_offsets。
         let mut order: Vec<usize> = (0..keys.len()).collect();
         order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
-        let keys: Vec<Vec<u8>> = order.iter().map(|&i| keys[i].clone()).collect();
+        let keys: Vec<Vec<u8>> = order.iter().map(|&i| std::mem::take(&mut keys[i])).collect();
         let record_offsets: Vec<u32> = order.iter().map(|&i| record_offsets[i]).collect();
 
         out.push(Container {

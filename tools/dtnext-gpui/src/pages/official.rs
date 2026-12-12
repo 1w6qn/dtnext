@@ -66,14 +66,15 @@ impl OfficialPage {
     pub(crate) fn workspace_section(&self) -> usize { self.tab as usize }
 
     pub(crate) fn replay_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
-        use crate::search_select::{Candidate, matches};
+        use crate::search_select::{Candidate, SearchQuery};
+        let query = SearchQuery::new(query);
         self.account.as_ref().and_then(|account| account["replays"].as_array())
             .into_iter().flatten().filter_map(|stage| {
                 let id = stage["stageId"].as_str()?;
                 let code = stage["code"].as_str().unwrap_or(id);
                 let name = stage["name"].as_str().unwrap_or("");
                 let label = [code, name, id].into_iter().filter(|value| !value.is_empty()).collect::<Vec<_>>().join(" · ");
-                matches(query, id, &label).then(|| Candidate::new(id, label))
+                query.matches(id, &label).then(|| Candidate::new(id, label))
             }).take(128).collect()
     }
 
