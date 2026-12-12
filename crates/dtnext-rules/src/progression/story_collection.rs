@@ -41,14 +41,17 @@ fn in_window(basic: &Record<'_>, end_key: &str, now: i64) -> bool {
         (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
 }
 
+fn reward_window(package: &Package, id: &str) -> Option<std::ops::RangeInclusive<i64>> {
+    let basic = package.record(TABLE, "BasicInfo", id)?;
+    let start = basic.i64("StartTime")?;
+    if start <= 0 || package.enum_name(DISPLAY_TYPE, basic.i64("DisplayType")?) != Some(TYPE) {
+        return None;
+    }
+    Some(start..=basic.i64("RewardEndTime")?)
+}
+
 pub(crate) fn reward_open(package: &Package, id: &str, now: i64) -> bool {
-    package.record(TABLE, "BasicInfo", id).is_some_and(|basic| {
-        basic
-            .i64("DisplayType")
-            .and_then(|ty| package.enum_name(DISPLAY_TYPE, ty))
-            == Some(TYPE)
-            && in_window(&basic, "RewardEndTime", now)
-    })
+    reward_window(package, id).is_some_and(|window| window.contains(&now))
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
@@ -59,11 +62,12 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 }
 
 pub fn has_open_rewards(package: &Package, now: i64) -> bool {
-    legacy::has_open_rewards(package, now)
-        || detail_rows(package).any(|row| {
-            row.str("Key")
-                .is_some_and(|id| reward_open(package, id, now))
-        })
+    struct RewardWindows(Vec<std::ops::RangeInclusive<i64>>);
+    let windows = package.cached_projection(|| {
+        let ids = legacy::ACTIVITY_IDS.into_iter().chain(detail_rows(package).filter_map(|row| row.str("Key")));
+        RewardWindows(ids.filter_map(|id| reward_window(package, id)).collect())
+    });
+    windows.0.iter().any(|window| window.contains(&now))
 }
 
 fn modern_basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {

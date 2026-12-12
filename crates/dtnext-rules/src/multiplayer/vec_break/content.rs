@@ -128,18 +128,21 @@ fn entry<'a>(root: Record<'a>, field: &str, id: &str) -> Option<Record<'a>> {
     key_values(root.list(field)).find_map(|(key, row)| (key == id).then_some(row))
 }
 
-pub(super) fn seasons(package: &Package) -> impl Iterator<Item = Season<'_>> {
+pub(super) fn seasons(package: &Package, refresh_at: Option<i64>) -> impl Iterator<Item = Season<'_>> {
     let v2 = package
         .root_record(TABLE, "clz_Torappu_ActivityTable")
         .and_then(|row| row.table("Activity"))
         .into_iter()
         .flat_map(|row| key_values(row.list("TypeActVecBreakV2Data")))
-        .filter_map(|(id, battle)| {
+        .filter_map(move |(id, battle)| {
             let basic = package.record(TABLE, "BasicInfo", id)?;
             let constants = battle.table("ConstData")?;
             let start = basic.i64("StartTime")?;
             let end = basic.i64("EndTime")?;
             let reward_end = basic.i64("RewardEndTime").unwrap_or(end);
+            if refresh_at.is_some_and(|now| !(start..=reward_end).contains(&now)) {
+                return None;
+            }
             let stages = key_values(battle.list("OffenseStageDict"))
                 .filter_map(|(stage, row)| Some((stage, StageKind::Offense(row.i64("Level")?))))
                 .chain(key_values(battle.list("HardStageDict")).map(|(stage, _)| (stage, StageKind::Hard)))
@@ -162,7 +165,7 @@ pub(super) fn seasons(package: &Package) -> impl Iterator<Item = Season<'_>> {
 }
 
 pub(super) fn find_season<'a>(package: &'a Package, id: &str) -> Option<Season<'a>> {
-    seasons(package).find(|season| season.id == id)
+    seasons(package, None).find(|season| season.id == id)
 }
 
 impl<'a> Season<'a> {

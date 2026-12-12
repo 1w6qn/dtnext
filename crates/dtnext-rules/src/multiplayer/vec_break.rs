@@ -318,7 +318,7 @@ fn update_available_stages(
     }
     for &(id, kind) in &season.stages {
         let path = ["dungeon", "stages", id];
-        if state.get(&path).is_none() && stage_open(state, package, season, node, id, kind, now) {
+        if !state.contains(&path) && stage_open(state, package, season, node, id, kind, now) {
             state.seed_dungeon_stage(id)?;
             unlocked.push(id.to_owned());
         }
@@ -327,7 +327,8 @@ fn update_available_stages(
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
-    for season in seasons(package) {
+    // 初代赛季过期后仍需清理存档，只有 V2 可在展开关卡前排除。
+    for season in seasons(package, Some(now)) {
         if now > season.reward_end && season.version() == Version::Original {
             state.remove_value_with_delta(&[
                 "activity",
@@ -879,7 +880,7 @@ pub fn season_record(state: &mut PlayerState, package: Option<&Package>, now: i6
     let mut records = Map::new();
     for season in package
         .into_iter()
-        .flat_map(seasons)
+        .flat_map(|package| seasons(package, None))
         .filter(|season| season.version() == Version::V2)
     {
         if season.start > now {
