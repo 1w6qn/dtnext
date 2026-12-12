@@ -1060,11 +1060,11 @@ pub fn record_battle_stats(
             let Some(target) = target else {
                 continue;
             };
-            let base = baselines.get(&key).copied().unwrap_or(0);
+            let base = baselines.get(key.as_str()).copied().unwrap_or(0);
             let progress = base
                 .saturating_add(counter_value(state, &key))
                 .max(saved_progress(state, &def.id));
-            let exists = state.get(&["medal", "medals", &def.id]).is_some();
+            let exists = state.contains(&["medal", "medals", &def.id]);
             if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side && !snow && !act_dp && !taichi {
                 continue;
             }

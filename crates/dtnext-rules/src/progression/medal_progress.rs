@@ -187,7 +187,7 @@ struct Ctx<'a> {
     /// 危机合约赛季 id → (常驻行动地点分数, 轮换行动地点分数)。
     crisis_points: Option<HashMap<String, (i64, i64)>>,
     /// 事件累计类模板的存档基线（同一模板族里存档 val 的最高进度）。
-    baselines: HashMap<String, i64>,
+    baselines: HashMap<&'a str, i64>,
     /// 已集齐（完整收集）的家具主题数（BuildingGotFurnitureThemeCount；惰性计算）。
     themes: Option<i64>,
     /// 危机合约 V2 赛季快照（crisisV2.seasons；CrisisV2* 勋章用；惰性加载）。
@@ -913,25 +913,28 @@ fn baseline_keys(
 /// `dnExt.medal.baseline.<key>`，之后一律用该值。
 ///
 /// 回算会把基线与计数器的和写回 val。再次从 val 推导基线会重复累计（活动代币实测从 150 变为 300）。
-fn freeze_baselines(
+fn freeze_baselines<'a>(
     state: &mut PlayerState,
-    defs: &MedalDefs,
+    defs: &'a MedalDefs,
     consumption: &activity_consumption::Targets,
-) -> HashMap<String, i64> {
-    let mut derived = None;
+) -> HashMap<&'a str, i64> {
     let mut out = HashMap::with_capacity(defs.baseline_keys.len());
-    for key in &defs.baseline_keys {
-        let stored = crate::ext::ext_get_i64(state, &["medal", "baseline", key.as_str()]);
-        let value = match stored {
-            Some(value) => value,
-            None => {
-                let historical = derived.get_or_insert_with(|| additive_baselines(state, defs, consumption));
-                let value = historical.get(key).copied().unwrap_or(0);
-                let _ = crate::ext::ext_set_i64(state, &["medal", "baseline", key.as_str()], value);
-                value
+    if let Some(row) = state.object_row(&[crate::ext::EXT, "medal", "baseline"]) {
+        for key in &defs.baseline_keys {
+            if let Some(value) = row.get_i64(key) {
+                out.insert(key.as_str(), value);
             }
-        };
-        out.insert(key.clone(), value);
+        }
+    }
+    if out.len() < defs.baseline_keys.len() {
+        let historical = additive_baselines(state, defs, consumption);
+        for key in &defs.baseline_keys {
+            out.entry(key.as_str()).or_insert_with(|| {
+                let value = historical.get(key).copied().unwrap_or(0);
+                let _ = crate::ext::ext_set_i64(state, &["medal", "baseline", key], value);
+                value
+            });
+        }
     }
     out
 }
@@ -1253,7 +1256,7 @@ fn counter_progress(
         workshop_group_progress(state, param.get(1).map(String::as_str).unwrap_or(""))
     } else {
         ctx.baselines
-            .get(&key)
+            .get(key.as_str())
             .copied()
             .unwrap_or(0)
             .saturating_add(counter_value(state, &key))
@@ -1752,7 +1755,7 @@ fn evaluate(
                 return None;
             };
             let shop_id = activity_template_shop(pkg, activity)?;
-            let base = ctx.baselines.get(&key).copied().unwrap_or(0);
+            let base = ctx.baselines.get(key.as_str()).copied().unwrap_or(0);
             let mut spent = counter_value(state, &format!("ActivityCoinCost|{shop_id}"));
             if activity == crate::act19side::RERUN {
                 let original = ctx.baselines
@@ -1794,7 +1797,7 @@ fn evaluate(
             };
             if let Some(original) = original {
                 let original_key = format!("ActivityCoinCost|{original}");
-                let original_base = ctx.baselines.get(&original_key).copied().unwrap_or(0);
+                let original_base = ctx.baselines.get(original_key.as_str()).copied().unwrap_or(0);
                 if let Some(original_shop) = activity_template_shop(pkg, original) {
                     let original_spent = counter_value(state, &format!("ActivityCoinCost|{original_shop}"));
                     progress = progress.max(original_base.saturating_add(original_spent));
@@ -3087,9 +3090,40 @@ struct MedalDef {
 
 struct MedalDefs {
     rows: Vec<MedalDef>,
+    positions: HashMap<String, usize>,
     baseline_keys: Vec<String>,
     tower_levels: HashMap<String, (i64, i64)>,
     crisis_perm_maps: HashMap<String, String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum SavedMedal {
+    Missing,
+    Pending,
+    Finished,
+}
+
+impl MedalDefs {
+    fn saved_entries(&self, state: &mut PlayerState) -> Vec<SavedMedal> {
+        // 重复定义会在同一轮观察先前的写入，保留逐条读取。
+        if self.positions.len() != self.rows.len() {
+            return Vec::new();
+        }
+        let mut entries = vec![SavedMedal::Missing; self.rows.len()];
+        if let Some(rows) = state.object_rows(&["medal", "medals"]) {
+            for (id, row) in rows {
+                if let Some(&index) = self.positions.get(id.as_ref()) {
+                    // 进度达标但尚无完成时间的勋章仍需结算和通知。
+                    entries[index] = if row.get_i64("fts").is_some_and(|fts| fts > 0) {
+                        SavedMedal::Finished
+                    } else {
+                        SavedMedal::Pending
+                    };
+                }
+            }
+        }
+        entries
+    }
 }
 
 impl std::ops::Deref for MedalDefs {
@@ -3186,6 +3220,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
     let defs = Arc::new(MedalDefs {
         tower_levels: load_tower_levels(package),
         crisis_perm_maps: crisis_v2_permanent_maps(&defs),
+        positions: defs.iter().enumerate().map(|(i, def)| (def.id.clone(), i)).collect(),
         rows: defs,
         baseline_keys,
     });
@@ -3197,7 +3232,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
 
 /// 存档里还没有这条勋章时，按官方条目形状建一条空条目（val 空、未达成）。
 fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> Result<(), RuleError> {
-    if state.get(&["medal", "medals", medal_id]).is_some() {
+    if state.contains(&["medal", "medals", medal_id]) {
         return Ok(());
     }
     state.set_value(
@@ -3960,10 +3995,14 @@ fn refresh_medals_inner(
     let gunsmith_edition = crate::act42side::content::edition_at(pkg, now, true);
     let ruin_edition = crate::act44side::edition_at(pkg, now, true);
     let snow_edition = crate::act46side::edition_at(pkg, now, true);
-    for def in defs
-        .iter()
-        .filter(|def| !def.template.is_empty() && scope.includes(pkg, def, &consumption))
-    {
+    let saved = if scope.is_full() { defs.saved_entries(state) } else { Vec::new() };
+    for (index, def) in defs.iter().enumerate() {
+        let entry = saved.get(index).copied();
+        if def.template.is_empty() || entry == Some(SavedMedal::Finished)
+            || !scope.includes(pkg, def, &consumption)
+        {
+            continue;
+        }
         let medal_id = &def.id;
         if !casimir_open && medal_id.starts_with("medal_activity_13d5_") {
             continue;
@@ -4013,7 +4052,8 @@ fn refresh_medals_inner(
         };
         let param = params.as_deref().unwrap_or(&def.params);
         let dossoles = medal_id.starts_with("medal_activity_12side_");
-        let derived = if let Some(policy) = consumption.get(def) {
+        let policy = if template == "ActivityCoinCost" { consumption.get(def) } else { None };
+        let derived = if let Some(policy) = policy {
             let baseline = ctx.baselines.get(policy.baseline_key()).copied().unwrap_or(0);
             policy.evaluate(pkg, state, baseline, now, |state| {
                 evaluate(pkg, &mut ctx, state, def, param, now)
@@ -4043,7 +4083,10 @@ fn refresh_medals_inner(
         let Some(derived) = derived else {
             continue;
         };
-        let current = state.object_row(&["medal", "medals", medal_id.as_str()]);
+        let current = match entry {
+            Some(SavedMedal::Missing) => None,
+            _ => state.object_row(&["medal", "medals", medal_id.as_str()]),
+        };
         // 官服勋章达成后冻结进度，包括 66/30 等超额值。
         if current.as_ref().and_then(|row| row.get_i64("fts")).is_some_and(|fts| fts > 0) {
             continue;
