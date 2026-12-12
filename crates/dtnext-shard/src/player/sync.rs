@@ -46,15 +46,26 @@ impl PlayerWorker {
         reply
     }
 
+    /// 同一秒内，只有已验证时间线和线索刷新均无变更的版本才能跳过候选态。
+    pub(crate) fn settled_building_reply(&self, ts: i64, gzip: bool) -> Option<ShardReply> {
+        let cache = self.building_cache.as_ref()?;
+        if cache.building_settled && cache.ts == ts && cache.version == self.player.version() {
+            return cache.reply(gzip);
+        }
+        None
+    }
+
     /// 客户端用完整 building 和 event.building 更新倒计时并调度下次同步。
     pub(crate) fn building_sync_response(
         &mut self,
         ts: i64,
         accept_gzip: bool,
+        settled: bool,
     ) -> ShardReply {
         let version = self.player.version();
-        if let Some(cache) = &self.building_cache {
+        if let Some(cache) = &mut self.building_cache {
             if cache.ts == ts && cache.version == version {
+                cache.building_settled = settled;
                 if let Some(reply) = cache.reply(accept_gzip) { return reply; }
             }
         }
@@ -66,7 +77,9 @@ impl PlayerWorker {
         body.extend_from_slice(b"}}");
         let reply = ShardReply::plain(body);
         if reusable {
-            self.cache_response(self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, true), true);
+            let mut cache = self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, true);
+            cache.building_settled = settled;
+            self.cache_response(cache, true);
         } else {
             self.building_cache = None;
         }
@@ -80,6 +93,7 @@ impl PlayerWorker {
         BodyCache {
             ts,
             version,
+            building_settled: false,
             bytes: if gzip { Bytes::new() } else { body.clone() },
             compressed,
         }
