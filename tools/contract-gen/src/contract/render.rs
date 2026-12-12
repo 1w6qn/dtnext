@@ -78,10 +78,6 @@ impl Contracts {
         ));
         out.push_str("pub static ENDPOINTS: &[Endpoint] = &[\n");
         for r in &self.rows {
-            let req = match &r.request {
-                Some(s) => format!("Some({s:?})"),
-                None => "None".to_string(),
-            };
             let route = r.handler.as_ref().map_or_else(|| "None".to_string(), |h| match h.input {
                 HandlerInput::Get(_) => format!("Some(Route::Get(GetRoute::{}))", h.variant),
                 HandlerInput::Post(_) => format!(
@@ -89,10 +85,11 @@ impl Contracts {
                     handler_variant(&h.domain), h.variant
                 ),
             });
-            out.push_str(&format!(
-                "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, status: {}, implemented: {}, source: {:?}, route: {}, auth: {}, client_surface: {}, client_types: {} }},\n",
-                r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.status, r.implemented, r.source, route, r.auth, r.client_surface, r.type_source == "client"
-            ));
+            writeln!(
+                out,
+                "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {:?}, response: {:?}, envelope: {}, priority: {}, status: {}, implemented: {}, source: {:?}, route: {}, auth: {}, client_surface: {}, client_types: {} }},",
+                r.service, r.path, r.method.rust(), r.request, r.response, r.envelope.rust(), r.priority, r.status, r.implemented, r.source, route, r.auth, r.client_surface, r.type_source == "client"
+            ).unwrap();
         }
         out.push_str("];\n\n");
         out.push_str("/// 全部端点。\n");
@@ -488,6 +485,10 @@ fn render_requests(contracts: &Contracts, out: &mut String) {
 
 /// 生成 response 模块：每个声明了 response_layout 的端点得到一个
 /// `<handler>_body(...) -> Vec<u8>` 编码函数（字段顺序与种类来自契约）。
+fn response_param(field: &ResponseFieldRow) -> &str {
+    if field.kind == RespKind::Delta { "delta" } else { &field.name }
+}
+
 fn render_responses(contracts: &Contracts, out: &mut String) {
     let functions = &contracts.declarations.response_functions;
     if functions.is_empty() {
@@ -499,34 +500,24 @@ fn render_responses(contracts: &Contracts, out: &mut String) {
     for (index, func) in functions {
         let row = &contracts.rows[*index];
         let layout = row.response_layout.as_ref().expect("validated response layout");
-        out.push_str(&format!(
-            "\n    /// {} 的响应体（成功状态 {}）。\n",
+        write!(
+            out,
+            "\n    /// {} 的响应体（成功状态 {}）。\n    pub fn {func}(",
             row.path, row.status
-        ));
-        let params: Vec<String> = layout
-            .iter()
-            .map(|field| {
-                let param = if field.kind == RespKind::Delta {
-                    "delta".to_string()
-                } else {
-                    field.name.clone()
-                };
-                format!("{param}: {}", field.kind.rust_type())
-            })
-            .collect();
-        out.push_str(&format!(
-            "    pub fn {func}({}) -> Vec<u8> {{\n",
-            params.join(", ")
-        ));
-        out.push_str("        body(&[\n");
+        ).unwrap();
+        for (i, field) in layout.iter().enumerate() {
+            if i != 0 {
+                out.push_str(", ");
+            }
+            write!(out, "{}: {}", response_param(field), field.kind.rust_type()).unwrap();
+        }
+        out.push_str(") -> Vec<u8> {\n        body(&[\n");
         for field in layout {
-            let param = if field.kind == RespKind::Delta {
-                "delta".to_string()
-            } else {
-                field.name.clone()
-            };
-            let part = format!("{}({param})", field.kind.part());
-            out.push_str(&format!("            ({:?}, {}),\n", field.wire, part));
+            writeln!(
+                out,
+                "            ({:?}, {}({})),",
+                field.wire, field.kind.part(), response_param(field)
+            ).unwrap();
         }
         out.push_str("        ])\n");
         out.push_str("    }\n");

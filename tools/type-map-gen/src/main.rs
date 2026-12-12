@@ -553,26 +553,37 @@ struct Candidate<'a> {
     words: Vec<String>,
 }
 
-fn candidates<'a>(
-    classes: &'a BTreeMap<String, ClassInfo>,
-    suffix: &str,
-) -> Vec<Candidate<'a>> {
-    classes
-        .iter()
-        .filter(|(name, _)| name.ends_with(suffix))
-        .filter_map(|(name, info)| {
-            let mut words = split_words(name);
-            if words.len() < 2 {
-                return None;
-            }
-            words.pop();
-            Some(Candidate { name, root_protocol: info.root_protocol, words })
-        })
-        .collect()
+// 所有匹配规则都对齐末词。短词必须相等，允许前缀匹配时至少前四个字节相同。
+fn match_key(words: &[String]) -> &[u8] {
+    let last = words.last().map_or(&[][..], |word| word.as_bytes());
+    &last[..last.len().min(4)]
 }
 
-fn best_match(words: &[String], candidates: &[Candidate<'_>]) -> Option<(String, Tier)> {
+type Candidates<'a> = BTreeMap<Vec<u8>, Vec<Candidate<'a>>>;
+
+fn candidates<'a>(classes: &'a BTreeMap<String, ClassInfo>, suffix: &str) -> Candidates<'a> {
+    let mut index = Candidates::new();
+    for (name, info) in classes {
+        if !name.ends_with(suffix) {
+            continue;
+        }
+        let mut words = split_words(name);
+        if words.len() < 2 {
+            continue;
+        }
+        words.pop();
+        index.entry(match_key(&words).to_vec()).or_default().push(Candidate {
+            name,
+            root_protocol: info.root_protocol,
+            words,
+        });
+    }
+    index
+}
+
+fn best_match(words: &[String], candidates: &Candidates<'_>) -> Option<(String, Tier)> {
     candidates
+        .get(match_key(words))?
         .iter()
         .filter_map(|candidate| {
             let tier = tier_for(&candidate.words, words, false)
@@ -690,9 +701,10 @@ fn apply_overrides(
             );
         }
         let path = normalize_path(&def.path);
-        let Some(index) = mappings.iter().position(|mapping| mapping.path == path) else {
+        let index = mappings.partition_point(|mapping| mapping.path < path);
+        if mappings.get(index).is_none_or(|mapping| mapping.path != path) {
             bail!("type override for {} is not a service path", path);
-        };
+        }
         let request = match def.request.as_deref() {
             None => mappings[index].request.clone(),
             Some(class) => Some(override_type_ref(
