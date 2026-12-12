@@ -2,10 +2,20 @@
 use super::super::*;
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 use std::collections::BTreeMap;
+use std::sync::{Arc, Weak};
+use dtnext_state::{ObjectStamp, PartitionStamp};
 
 const THEME: &str = "rogue_6";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
 pub(crate) const FAILURE_SUPPORT: &str = "rogue_6_legacy_10";
+
+/// 通关与编目条件只依赖历史和投资记录，不展开整份收藏品。
+pub(super) fn saved_records(state: &mut PlayerState) -> Value {
+    let mut outer = Value::Null;
+    outer["record"] = state.get(&["rlv2", "outer", THEME, "record"]).unwrap_or_default();
+    outer["bank"] = state.get(&["rlv2", "outer", THEME, "bank"]).unwrap_or_default();
+    outer
+}
 
 fn opened(detail: &Record<'_>, enroll: Option<&str>, now: i64) -> bool {
     enroll.filter(|id| !id.is_empty()).is_none_or(|id| {
@@ -52,11 +62,10 @@ pub(in crate::rlv2) fn check_entry(
     grade: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    let outer = state.get(OUTER).unwrap_or(Value::Null);
+    let outer = saved_records(state);
     let unlocked = grade == 0
         || highest_clear(&outer).is_some_and(|cleared| grade <= cleared.saturating_add(1))
-        || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"]
-            .as_i64()
+        || state.get_i64(&["rlv2", "outer", THEME, "collect", "modeGrade", "NORMAL", &grade.to_string(), "state"])
             .is_some_and(|s| s > 0);
     if !normal_grades(detail)
         .any(|(id, row)| id == grade && opened(detail, row.str("EnrollId"), now))
@@ -166,12 +175,12 @@ pub(crate) fn ending_clears(
 }
 
 pub(in crate::rlv2) fn has_clear(state: &mut PlayerState, mode: &str, ending: &str) -> bool {
-    let outer = state.get(OUTER).unwrap_or(Value::Null);
+    let outer = saved_records(state);
     ending_clears(state, &outer, mode).contains_key(ending)
 }
 
 pub(in crate::rlv2) fn has_clear_since(state: &mut PlayerState, release: i64) -> bool {
-    let outer = state.get(OUTER).unwrap_or(Value::Null);
+    let outer = saved_records(state);
     completed_since(&ending_clears(state, &outer, "NORMAL"), release)
 }
 
@@ -217,7 +226,63 @@ fn sync_grid_zone_ids(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub struct CheckedBlackstream {
+    package: Weak<Package>,
+    rlv2: PartitionStamp,
+    troop: PartitionStamp,
+    progress: Option<ObjectStamp>,
+    checked_at: i64,
+    next_enroll: Option<i64>,
+}
+
+pub(crate) fn sync_cached(
+    state: &mut PlayerState,
+    pkg: &Arc<Package>,
+    now: i64,
+    checked: &mut Option<Arc<CheckedBlackstream>>,
+) -> Result<(), RuleError> {
+    let progress = state.object_stamp(&["dnExt", "rlv2"]);
+    if let Some(last) = checked.as_ref() {
+        if last.package.as_ptr() == Arc::as_ptr(pkg)
+            && now >= last.checked_at
+            && last.next_enroll.is_none_or(|start| now < start)
+            && state.partition_stamp("rlv2").is_some_and(|stamp| last.rlv2.matches(&stamp))
+            && state.partition_stamp("troop").is_some_and(|stamp| last.troop.matches(&stamp))
+            && match (&last.progress, &progress) {
+                (Some(a), Some(b)) => a.matches(b),
+                (None, None) => true,
+                _ => false,
+            }
+        {
+            return Ok(());
+        }
+    }
+    let version = state.version();
+    sync(state, pkg, now)?;
+    if state.version() != version || state.object_len(OUTER).is_none() {
+        return Ok(());
+    }
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
+        return Ok(());
+    };
+    if pkg.record(RLV2_TABLE, "Topics", THEME)
+        .and_then(|topic| topic.i64("StartTime"))
+        .is_some_and(|start| now >= start)
+    {
+        if let (Some(rlv2), Some(troop)) = (state.partition_stamp("rlv2"), state.partition_stamp("troop")) {
+            let next_enroll = dtnext_data::record::key_values(detail.list("Enrolls"))
+                .filter_map(|(_, row)| row.i64("EnrollTime"))
+                .filter(|&start| start > now)
+                .min();
+            *checked = Some(Arc::new(CheckedBlackstream {
+                package: Arc::downgrade(pkg), rlv2, troop, progress, checked_at: now, next_enroll,
+            }));
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
     sync_grid_zone_ids(state)?;
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
@@ -237,16 +302,19 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
         };
         ensure_outer_theme(state, pkg, THEME, &detail, &init)?;
     }
-    let Some(mut outer) = state.get(OUTER) else {
-        return Ok(());
-    };
+    let mut outer = saved_records(state);
+    for field in ["modeGrade", "mode", "band"] {
+        if let Some(value) = state.get(&["rlv2", "outer", THEME, "collect", field]) {
+            outer["collect"][field] = value;
+        }
+    }
     let grades = outer["collect"]["modeGrade"].clone();
     let bands = outer["collect"]["band"].clone();
     if super::opening::practitioner_unlocked(state, &outer) {
         super::opening::unlock_practitioner(&mut outer);
     }
-    if training_effects::account_band(state, pkg, THEME, "rogue_6_band_3").is_some()
-        && !unlocked_band(&outer, "rogue_6_band_22")
+    if !unlocked_band(&outer, "rogue_6_band_22")
+        && training_effects::account_band(state, pkg, THEME, "rogue_6_band_3").is_some()
     {
         outer["collect"]["band"]["rogue_6_band_22"] = json!({"state":1,"progress":null});
     }
@@ -254,10 +322,15 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
     let endings = ending_clears(state, &outer, "NORMAL");
     open_clear_bands(&mut outer, &detail, now, &endings);
     if outer["collect"]["modeGrade"] != grades || outer["collect"]["band"] != bands {
-        state.set_value(
-            &["rlv2", "outer", THEME, "collect"],
-            outer["collect"].clone(),
-        )?;
+        // 保留 collect 的增量粒度及未参与计算的字段。
+        let path = ["rlv2", "outer", THEME, "collect"];
+        let mut collect = state.get(&path).unwrap_or_default();
+        for field in ["modeGrade", "band"] {
+            if let Some(value) = outer["collect"].get_mut(field) {
+                collect[field] = value.take();
+            }
+        }
+        state.set_value(&path, collect)?;
     }
     if let Some(archive) = super::relic_archive::Archive::load(pkg, now) {
         archive.sync_outer(state, &outer, &endings, now)?;

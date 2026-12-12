@@ -5,7 +5,7 @@ use super::super::{RLV2_DETAILS, RLV2_TABLE, scrap};
 use crate::RuleError;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
 use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_state::{ObjectRow, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +34,32 @@ pub(super) struct Archive<'a> {
     pkg: &'a Package,
     detail: Record<'a>,
     entries: Record<'a>,
+}
+
+// 同步和开局可直接借用槽树；结算必须读取尚未提交的局末候选态。
+enum Relics<'a> {
+    Saved(Option<ObjectRow<'a>>),
+    Candidate { entries: &'a Value, seen: &'a Value },
+}
+
+impl Relics<'_> {
+    fn is_object(&self) -> bool {
+        match self {
+            Self::Saved(row) => row.as_ref().is_some_and(ObjectRow::is_object),
+            Self::Candidate { entries, .. } => entries.is_object(),
+        }
+    }
+
+    fn copy_entries(&self) -> Map<String, Value> {
+        match self {
+            Self::Saved(Some(row)) => match row.to_value() {
+                Value::Object(entries) => entries,
+                _ => Map::new(),
+            },
+            Self::Saved(None) => Map::new(),
+            Self::Candidate { entries, .. } => entries.as_object().cloned().unwrap_or_default(),
+        }
+    }
 }
 
 impl<'a> Archive<'a> {
@@ -97,7 +123,8 @@ impl<'a> Archive<'a> {
     ) -> Result<(), RuleError> {
         let totals = Totals::read(state);
         let facts = Facts::from_saved(self, outer, &totals, endings, now);
-        if let Some(projection) = self.project(&facts, &Value::Null, now, None) {
+        let previous = Relics::Saved(state.object_row(RELICS));
+        if let Some(projection) = self.project(&facts, previous, now, None) {
             state.set_value(RELICS, Value::Object(projection))?;
         }
         Ok(())
@@ -106,20 +133,33 @@ impl<'a> Archive<'a> {
     fn project(
         &self,
         facts: &Facts<'_>,
-        seen: &Value,
+        previous: Relics<'_>,
         now: i64,
         mut open: Option<&mut BTreeSet<String>>,
     ) -> Option<Map<String, Value>> {
-        let previous = &facts.outer["collect"]["relic"];
         let mut projection = (!previous.is_object()).then(Map::new);
         for rule in self.rules().iter() {
             if now < rule.start {
                 continue;
             }
             let id = rule.id.as_str();
-            let old = &previous[id];
+            let saved;
+            let (old, attained) = match &previous {
+                Relics::Candidate { entries, seen } => (&entries[id], count(seen, id) > 0),
+                Relics::Saved(rows) => {
+                    let row = rows.as_ref().and_then(|rows| rows.member(id));
+                    if matches!(row.as_ref().and_then(|r| r.get_i64("state")), Some(UNATTAINED | ATTAINED)) {
+                        if let Some(open) = open.as_deref_mut() {
+                            open.insert(id.to_owned());
+                        }
+                        continue;
+                    }
+                    saved = row.map(|row| row.to_value()).unwrap_or_default();
+                    (&saved, false)
+                }
+            };
             let status = old["state"].as_i64().unwrap_or(LOCKED);
-            let next = if count(seen, id) > 0 && status != ATTAINED {
+            let next = if attained && status != ATTAINED {
                 Some(json!({"state": ATTAINED, "progress": null}))
             } else if matches!(status, UNATTAINED | ATTAINED) {
                 None
@@ -143,7 +183,7 @@ impl<'a> Archive<'a> {
                 }
             } else if let Some(next) = next.filter(|next| next != old) {
                 // 首个变更才复制原编目，保留未知条目和尚未开放的记录。
-                projection.get_or_insert_with(|| previous.as_object().cloned().unwrap_or_default())
+                projection.get_or_insert_with(|| previous.copy_entries())
                     .insert(id.to_owned(), next);
             }
         }
@@ -366,9 +406,7 @@ pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) ->
         };
         super::super::ensure_outer_theme(state, pkg, THEME, &archive.detail, &init)?;
     }
-    let Some(outer) = state.get(OUTER) else {
-        return Ok(());
-    };
+    let outer = progress::saved_records(state);
     let endings = progress::ending_clears(state, &outer, "NORMAL");
     archive.sync_outer(state, &outer, &endings, now)
 }
@@ -382,12 +420,13 @@ pub(in crate::rlv2) fn unlock_snapshot(
     let Some(archive) = Archive::load(pkg, now) else {
         return BTreeSet::new();
     };
-    let outer = state.get(OUTER).unwrap_or(Value::Null);
+    let outer = progress::saved_records(state);
     let totals = Totals::read(state);
     let endings = progress::ending_clears(state, &outer, "NORMAL");
     let facts = Facts::from_saved(&archive, &outer, &totals, &endings, now);
     let mut open = BTreeSet::new();
-    archive.project(&facts, &Value::Null, now, Some(&mut open));
+    let previous = Relics::Saved(state.object_row(RELICS));
+    archive.project(&facts, previous, now, Some(&mut open));
     for (id, base) in archive.variants() {
         if open.contains(base) {
             open.insert(id.to_owned());
@@ -461,7 +500,8 @@ pub(crate) fn settle(
             now >= time && progress::has_clear_since(state, time)
         }),
     };
-    let projection = archive.project(&facts, &run["relicsSeen"], now, None);
+    let previous = Relics::Candidate { entries: &outer["collect"]["relic"], seen: &run["relicsSeen"] };
+    let projection = archive.project(&facts, previous, now, None);
     ext_set(state, TOTALS, json!(totals))?;
     if let Some(projection) = projection {
         outer["collect"]["relic"] = Value::Object(projection);
