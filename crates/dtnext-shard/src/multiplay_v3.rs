@@ -39,8 +39,7 @@ impl ShardWorker {
                 Action::InviteReceive | Action::RecordOutcome
             ) {
                 let delta: Value =
-                    dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))
-                        .map_err(|error| ShardError::internal(error.to_string()))?;
+                    dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
                 let fields = response
                     .as_object_mut()
                     .ok_or_else(|| ShardError::internal("无效的促融共竞响应"))?;
@@ -49,8 +48,7 @@ impl ShardWorker {
                     |path| path == "multiplayerV3NewUnlock")?;
                 crate::activities::push::merge(&mut response, push)?;
             }
-            let bytes = serde_json::to_vec(&response)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let bytes = serde_json::to_vec(&response)?;
             Self::tower_bytes(bytes)
         })
     }

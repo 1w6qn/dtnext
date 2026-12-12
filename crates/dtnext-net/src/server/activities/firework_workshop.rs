@@ -3,11 +3,9 @@ use crate::server::{bad_request, PostContext};
 use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::FireworkWorkshopCommand;
 
-pub(crate) async fn firework_change_animal(
-    ctx: PostContext<'_>,
-    request: request::FireworkChangeAnimalRequest,
-) -> PlayerResponse {
-    ctx.player().execute(FireworkWorkshopCommand::ChangeAnimal(request.animal)).await
+crate::bindings::player_commands! {
+    firework_change_animal(request: request::FireworkChangeAnimalRequest) =>
+        FireworkWorkshopCommand::ChangeAnimal(request.animal);
 }
 
 pub(crate) async fn firework_save_plate_slots(

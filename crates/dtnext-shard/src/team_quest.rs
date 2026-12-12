@@ -13,9 +13,6 @@ use crate::{
 mod journal;
 pub(crate) use journal::Journal;
 
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
-}
 
 pub(super) fn refresh_player(
     state: &mut PlayerState,
@@ -190,7 +187,7 @@ impl ShardWorker {
                     TeamQuestCommand::Confirm { mission_ids } => {
                         let items = rules::confirm(&mut player.player, content, &mission_ids)?;
                         response::team_quest_confirm_mission_list_body(
-                            &serde_json::to_vec(&items).map_err(json_error)?,
+                            &serde_json::to_vec(&items)?,
                             player.take_delta_part().as_bytes(),
                         )
                     }
@@ -204,13 +201,13 @@ impl ShardWorker {
                             milestone_id.as_deref(),
                             now,
                         )?;
-                        let items = serde_json::to_vec(&claim.items).map_err(json_error)?;
+                        let items = serde_json::to_vec(&claim.items)?;
                         let delta = player.take_delta_part();
                         if milestone_id.is_some() {
                             response::activity_reward_milestone_body(&items, None, delta.as_bytes())
                         } else {
                             response::activity_reward_all_milestone_body(
-                                &serde_json::to_vec(&claim.milestones).map_err(json_error)?,
+                                &serde_json::to_vec(&claim.milestones)?,
                                 &items,
                                 None,
                                 delta.as_bytes(),

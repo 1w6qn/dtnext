@@ -14,8 +14,7 @@ impl ShardWorker {
         edition: &str,
         command: Command,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT25SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("孤星内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT25SIDE, "孤星内容包不可用", |player, package| {
             let encode: fn(act25side::Response, &[u8]) -> Result<Vec<u8>, ShardError> =
                 match &command {
                     Command::DailyRefresh => |out, delta| {
@@ -43,7 +42,7 @@ impl ShardWorker {
                     },
                 };
             let result = act25side::execute(&mut player.player, package, now, edition, command)?;
-            Self::tower_bytes(encode(result, player.take_delta_part().as_bytes())?)
+            encode(result, player.take_delta_part().as_bytes())
         })
     }
 }

@@ -119,7 +119,7 @@ impl ShardWorker {
                     let delta = player.take_delta_part();
                     response::activity_arcade_battle_start_body(
                         0,
-                        &serde_json::to_vec(&battle_id).map_err(json_error)?,
+                        &serde_json::to_vec(&battle_id)?,
                         0,
                         0,
                         false,
@@ -163,7 +163,7 @@ impl ShardWorker {
                         finish.milestone_before,
                         finish.milestone_add,
                         finish.is_milestone_max,
-                        &serde_json::to_vec(&finish.unlock_badges).map_err(json_error)?,
+                        &serde_json::to_vec(&finish.unlock_badges)?,
                         delta.as_bytes(),
                     )
                 }
@@ -183,8 +183,7 @@ impl ShardWorker {
                                 serde_json::to_vec(&[json!({
                                     "path": "medalFinish",
                                     "payload": {"idList": claim.medals},
-                                })])
-                                .map_err(json_error)?,
+                                })])?,
                             );
                         }
                         (claim.milestones, claim.items)
@@ -230,7 +229,7 @@ impl ShardWorker {
                         )?;
                         (claim.milestone_list, claim.items)
                     };
-                    let items = serde_json::to_vec(&items).map_err(json_error)?;
+                    let items = serde_json::to_vec(&items)?;
                     let delta = player.take_delta_part();
                     if milestone_id.is_some() {
                         response::activity_reward_milestone_body(
@@ -240,7 +239,7 @@ impl ShardWorker {
                         )
                     } else {
                         response::activity_reward_all_milestone_body(
-                            &serde_json::to_vec(&milestones).map_err(json_error)?,
+                            &serde_json::to_vec(&milestones)?,
                             &items,
                             push.as_deref(),
                             delta.as_bytes(),
@@ -251,8 +250,4 @@ impl ShardWorker {
             Self::tower_bytes(bytes)
         })
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

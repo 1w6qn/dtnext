@@ -21,9 +21,7 @@ impl ShardWorker {
             Act42SideCommand::AcceptTask { task_id } => Action::AcceptTask(task_id),
             Act42SideCommand::ConfirmTask { task_id } => Action::ConfirmTask(task_id),
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT42SIDE, |player, package| {
-            let package =
-                package.ok_or_else(|| ShardError::unavailable("制铳师之夜内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT42SIDE, "制铳师之夜内容包不可用", |player, package| {
             let out = act42side::apply(&mut player.player, package, now, activity_id, action)?;
             let delta = if matches!(command, Act42SideCommand::GetDailyTrustedItem) {
                 player.take_delta_part_with_forced(&[&[
@@ -56,7 +54,7 @@ impl ShardWorker {
                     )
                 }
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
 }

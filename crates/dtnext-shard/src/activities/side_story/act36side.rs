@@ -14,13 +14,11 @@ impl ShardWorker {
         now: i64,
         activity_id: &str,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT36SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("泰拉饭内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT36SIDE, "泰拉饭内容包不可用", |player, package| {
             let reward = act36side::claim(&mut player.player, package, now, activity_id)?;
-            let reward = serde_json::to_vec(&reward)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let reward = serde_json::to_vec(&reward)?;
             let delta = player.take_delta_part();
-            Self::tower_bytes(response::act36side_confirm_dex_nav_reward_body(
+            Ok(response::act36side_confirm_dex_nav_reward_body(
                 &reward,
                 delta.as_bytes(),
             ))

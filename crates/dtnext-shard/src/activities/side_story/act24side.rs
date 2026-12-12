@@ -73,8 +73,7 @@ impl ShardWorker {
             }
             command => command,
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT24SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("狩猎活动内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT24SIDE, "狩猎活动内容包不可用", |player, package| {
             let state = &mut player.player;
             let body = match command {
                 Act24SideCommand::Eat { meal } => {
@@ -89,14 +88,12 @@ impl ShardWorker {
                     let seed = crate::training_battle_id(now, uid);
                     let items =
                         act24side::alchemy(state, package, id, now, &gacha_box, &items, &seed)?;
-                    let rewards = serde_json::to_vec(&items)
-                        .map_err(|error| ShardError::internal(error.to_string()))?;
+                    let rewards = serde_json::to_vec(&items)?;
                     response::act24side_alchemy_body(&rewards, player.take_delta_part().as_bytes())
                 }
                 Act24SideCommand::GetHuntCollectRewards => {
                     let items = act24side::collect_hunt_rewards(state, package, id, now)?;
-                    let rewards = serde_json::to_vec(&items)
-                        .map_err(|error| ShardError::internal(error.to_string()))?;
+                    let rewards = serde_json::to_vec(&items)?;
                     response::act24side_get_hunt_collect_rewards_body(
                         &rewards,
                         player.take_delta_part().as_bytes(),
@@ -106,7 +103,7 @@ impl ShardWorker {
                     unreachable!()
                 }
             };
-            Self::tower_bytes(body)
+            Ok(body)
         })
     }
 }

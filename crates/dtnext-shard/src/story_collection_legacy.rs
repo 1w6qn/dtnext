@@ -23,14 +23,14 @@ impl ShardWorker {
                     StoryCollectionLegacyCommand::ClaimReward { reward_id } => {
                         let reward =
                             legacy::claim_reward(state, package, now, activity_id, &reward_id)?;
-                        let reward = serde_json::to_vec(&reward).map_err(json_error)?;
+                        let reward = serde_json::to_vec(&reward)?;
                         let delta = player.take_delta_part();
                         response::story_collection_legacy_get_reward_body(&reward, delta.as_bytes())
                     }
                     StoryCollectionLegacyCommand::UnlockStory { reward_id } => {
                         let story =
                             legacy::unlock_story(state, package, now, activity_id, &reward_id)?;
-                        let story = serde_json::to_vec(&story).map_err(json_error)?;
+                        let story = serde_json::to_vec(&story)?;
                         let delta = player.take_delta_part();
                         response::story_collection_legacy_unlock_story_body(
                             &story,
@@ -47,8 +47,4 @@ impl ShardWorker {
             },
         )
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

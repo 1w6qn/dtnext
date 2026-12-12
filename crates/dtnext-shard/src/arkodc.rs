@@ -18,8 +18,7 @@ impl ShardWorker {
         now: i64,
         command: ArkOdcCommand,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ARKODC, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("旅行小记内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ARKODC, "旅行小记内容包不可用", |player, package| {
             let state = &mut player.player;
             let bytes = match command {
                 ArkOdcCommand::BattleStart {
@@ -30,7 +29,7 @@ impl ShardWorker {
                     let id = arkodc::start_battle(
                         state, package, now, uid, &group_id, &topic_id, &stage_id,
                     )?;
-                    let id = serde_json::to_vec(&id).map_err(json_error)?;
+                    let id = serde_json::to_vec(&id)?;
                     let delta = player.take_delta_part();
                     response::ark_odc_battle_start_body(
                         0,
@@ -108,7 +107,7 @@ impl ShardWorker {
                         avg_id.as_deref(),
                         award_id.as_deref(),
                     )?;
-                    let items = serde_json::to_vec(&items).map_err(json_error)?;
+                    let items = serde_json::to_vec(&items)?;
                     let delta = player.take_delta_part();
                     response::ark_odc_trigger_interaction_body(&items, delta.as_bytes())
                 }
@@ -118,11 +117,7 @@ impl ShardWorker {
                     encode::body(&[("playerDataDelta", Part::Delta(delta.as_bytes()))])
                 }
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

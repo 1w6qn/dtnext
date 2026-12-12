@@ -52,6 +52,20 @@ impl ShardWorker {
         Ok(())
     }
 
+    pub(super) fn commit_package_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        missing_package: &'static str,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult<Vec<u8>>,
+    ) -> ShardResult {
+        self.commit_user_request_checked(uid, now, operation, |player, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable(missing_package))?;
+            Self::tower_bytes(action(player, package)?)
+        })
+    }
+
     pub(super) fn commit_user_request_checked(&mut self, uid: &str, now: i64, operation: u16, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
         self.commit_user_partitions(uid, now, operation, AppendDurability::Flush, action)
     }

@@ -12,9 +12,9 @@ pub(crate) fn attach(
     if push.is_empty() {
         return Ok(bytes);
     }
-    let mut body: Value = dtnext_json::from_slice(&bytes).map_err(json_error)?;
+    let mut body: Value = dtnext_json::from_slice(&bytes)?;
     merge(&mut body, push)?;
-    serde_json::to_vec(&body).map_err(json_error)
+    serde_json::to_vec(&body).map_err(ShardError::from)
 }
 
 pub(crate) fn merge(body: &mut Value, push: Vec<Value>) -> Result<(), ShardError> {
@@ -44,13 +44,8 @@ pub(crate) fn append_encoded(
     let mut messages: Vec<Value> = push
         .as_deref()
         .map(dtnext_json::from_slice)
-        .transpose()
-        .map_err(json_error)?
+        .transpose()?
         .unwrap_or_default();
     messages.extend(added);
-    serde_json::to_vec(&messages).map(Some).map_err(json_error)
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
+    serde_json::to_vec(&messages).map(Some).map_err(ShardError::from)
 }

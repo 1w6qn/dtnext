@@ -18,8 +18,7 @@ impl ShardWorker {
         activity_id: &str,
         command: Act12D6Command,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT12D6, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("灰蕈迷境内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT12D6, "灰蕈迷境内容包不可用", |player, package| {
             let encoder = Reply::for_command(&command);
             let nonce = match command {
                 Act12D6Command::Create { .. } | Act12D6Command::BattleStart { .. } => {
@@ -35,7 +34,7 @@ impl ShardWorker {
                 command,
                 &nonce,
             )?;
-            Self::tower_bytes(encoder.encode(&value, player.take_delta_part().as_bytes())?)
+            encoder.encode(&value, player.take_delta_part().as_bytes())
         })
     }
 }

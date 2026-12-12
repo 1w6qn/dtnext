@@ -492,8 +492,7 @@ impl ShardWorker {
                     &mut player.player, package, now, totem_index, node_index,
                 ).map_err(ShardError::from)?;
                 let pushes = (!outcome.pushes.is_empty()).then(|| rlv2_push_bytes(&outcome.pushes));
-                let targets = serde_json::to_vec(&outcome.targets)
-                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                let targets = serde_json::to_vec(&outcome.targets)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply {
                     bytes: Bytes::from(response::rlv2_use_totem_body(
@@ -1335,8 +1334,7 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?;
                 let part = player.take_delta_part();
-                let battle_id_bytes = serde_json::to_vec(&battle_id)
-                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                let battle_id_bytes = serde_json::to_vec(&battle_id)?;
                 Ok(ShardReply {
                     bytes: Bytes::from(response::rlv2_grid_zone_move_and_battle_start_body(
                         &rlv2_push_bytes(&pushes),

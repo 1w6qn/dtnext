@@ -128,8 +128,7 @@ impl ShardWorker {
             .or_default();
         *counter = counter.saturating_add(increment);
         if let Some(store) = self.store.as_mut() {
-            let bytes = serde_json::to_vec(&counters)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let bytes = serde_json::to_vec(&counters)?;
             store
                 .save_player_and_aux_durable(uid, state, (COUNTERS_KEY.to_owned(), bytes))
                 .map_err(anyhow_to_shard)?;

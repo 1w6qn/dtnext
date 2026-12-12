@@ -28,6 +28,15 @@ pub(crate) struct PlayerContext<'a> {
     pub status: u16,
 }
 
+macro_rules! player_commands {
+    ($($name:ident($arg:tt: $input:ty) => $command:expr;)*) => {
+        $(pub(crate) async fn $name(ctx: PostContext<'_>, $arg: $input) -> PlayerResponse {
+            ctx.player().execute($command).await
+        })*
+    };
+}
+pub(crate) use player_commands;
+
 impl PlayerContext<'_> {
     pub(crate) async fn execute(self, operation: impl PlayerOperation<Output = ShardReply>) -> PlayerResponse {
         let result = self.shard.execute(self.uid, self.now, operation).await;

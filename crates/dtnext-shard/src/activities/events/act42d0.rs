@@ -18,8 +18,7 @@ impl ShardWorker {
         activity_id: &str,
         command: Act42D0Command,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT42D0, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("纷争演绎内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT42D0, "纷争演绎内容包不可用", |player, package| {
             let state = &mut player.player;
             let bytes = match command {
                 Act42D0Command::Start {
@@ -44,8 +43,7 @@ impl ShardWorker {
                             assist_friend: &assist_friend,
                         },
                     )?;
-                    let battle_id = to_vec(if started { battle_id.as_str() } else { "" })
-                        .map_err(json_error)?;
+                    let battle_id = to_vec(if started { battle_id.as_str() } else { "" })?;
                     let delta = player.take_delta_part();
                     let reply = if challenge {
                         response::act42d0_challenge_start_body
@@ -68,11 +66,10 @@ impl ShardWorker {
                         &data,
                         &battle_data,
                     )?;
-                    let stage_id = to_vec(&out.stage_id).map_err(json_error)?;
+                    let stage_id = to_vec(&out.stage_id)?;
                     let push = (!out.push.is_empty())
                         .then(|| to_vec(&out.push))
-                        .transpose()
-                        .map_err(json_error)?;
+                        .transpose()?;
                     let delta = player.take_delta_part();
                     if challenge {
                         response::act42d0_challenge_finish_body(
@@ -95,7 +92,7 @@ impl ShardWorker {
                             delta.as_bytes(),
                         )
                     } else {
-                        let buffs = to_vec(&out.buffs).map_err(json_error)?;
+                        let buffs = to_vec(&out.buffs)?;
                         response::act42d0_battle_finish_body(
                             0,
                             0,
@@ -120,13 +117,12 @@ impl ShardWorker {
                 }
                 Act42D0Command::Claim { milestones } => {
                     let out = act42d0::claim(state, package, now, activity_id, &milestones)?;
-                    let items = to_vec(&out.items).map_err(json_error)?;
+                    let items = to_vec(&out.items)?;
                     let push = (!out.medals.is_empty())
                         .then(|| {
                             to_vec(&[json!({"path":"medalFinish","payload":{"idList":out.medals}})])
                         })
-                        .transpose()
-                        .map_err(json_error)?;
+                        .transpose()?;
                     response::act42d0_recv_milestone_body(
                         &items,
                         push.as_deref(),
@@ -134,11 +130,7 @@ impl ShardWorker {
                     )
                 }
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

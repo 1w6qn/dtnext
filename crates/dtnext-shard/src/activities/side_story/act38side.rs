@@ -29,21 +29,19 @@ impl ShardWorker {
             FireworkWorkshopCommand::ChangeAnimal(animal) => workshop::Action::ChangeAnimal(animal),
             FireworkWorkshopCommand::SaveSlots(slots) => workshop::Action::SaveSlots(slots),
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT38SIDE, |player, package| {
-            let package =
-                package.ok_or_else(|| ShardError::unavailable("烟花装配工坊内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT38SIDE, "烟花装配工坊内容包不可用", |player, package| {
             workshop::apply(&mut player.player, package, now, action)?;
             let delta = player.take_delta_part();
             let body = match &command {
                 FireworkWorkshopCommand::ChangeAnimal(animal) => {
-                    let animal = serde_json::to_vec(animal).map_err(json_error)?;
+                    let animal = serde_json::to_vec(animal)?;
                     response::firework_change_animal_body(&animal, delta.as_bytes())
                 }
                 FireworkWorkshopCommand::SaveSlots(_) => {
                     response::firework_save_plate_slots_body(delta.as_bytes())
                 }
             };
-            Self::tower_bytes(body)
+            Ok(body)
         })
     }
 }
@@ -66,8 +64,4 @@ pub(crate) fn with_unlock_push(
         messages.push(json!({"path": "fireworkAnimalUnlock", "payload": {"animalId": animal}}));
     }
     crate::activities::push::append_encoded(push, messages)
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

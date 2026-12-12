@@ -44,13 +44,11 @@ impl ShardWorker {
                 )?;
                 if !matches!(action, Action::RecordOutcome | Action::QueryMatch) {
                     let delta: Value =
-                        dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))
-                            .map_err(|error| ShardError::internal(error.to_string()))?;
+                        dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
                     response["playerDataDelta"] = delta;
                 }
                 Self::tower_bytes(
-                    serde_json::to_vec(&response)
-                        .map_err(|error| ShardError::internal(error.to_string()))?,
+                    serde_json::to_vec(&response)?,
                 )
             },
         )

@@ -30,8 +30,7 @@ impl ShardWorker {
             .ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
         let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
         let shop = default_activity::get_shop(state, &package, now, activity_id)?;
-        let shop = serde_json::to_vec(&shop)
-            .map_err(|error| ShardError::internal(error.to_string()))?;
+        let shop = serde_json::to_vec(&shop)?;
         Self::tower_bytes(response::default_activity_shop_info_body(&shop))
     }
 
@@ -43,8 +42,7 @@ impl ShardWorker {
         good_id: &str,
         count: i64,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_DEFAULT_ACTIVITY, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_DEFAULT_ACTIVITY, "活动内容包不可用", |player, package| {
             let item = default_activity::buy(
                 &mut player.player,
                 package,
@@ -55,10 +53,9 @@ impl ShardWorker {
             )?;
             let mut item = item.to_json();
             item["charGet"] = serde_json::Value::Null;
-            let item = serde_json::to_vec(&item)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let item = serde_json::to_vec(&item)?;
             let delta = player.take_delta_part();
-            Self::tower_bytes(response::default_activity_exchange_shop_body(
+            Ok(response::default_activity_exchange_shop_body(
                 &item,
                 delta.as_bytes(),
             ))

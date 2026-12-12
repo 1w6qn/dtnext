@@ -1,9 +1,8 @@
 use crate::player_ops::activity::MainlineBpClaim;
-use bytes::Bytes;
 use dtnext_rules::mainline_bp::{self, Claim};
 
 use super::{
-    ShardError, ShardReply, ShardResult, ShardWorker, persist,
+    ShardError, ShardResult, ShardWorker, persist,
     response,
 };
 
@@ -34,20 +33,15 @@ impl ShardWorker {
                 response::mainline_bp_reward_inf_body,
             ),
         };
-        self.commit_user_request_checked(uid, now, persist::OP_MAINLINE_BP, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_MAINLINE_BP, "活动内容包不可用", |player, package| {
             let items = mainline_bp::claim(&mut player.player, package, now, activity_id, claim)?;
             let rewards: Vec<_> = items
                 .iter()
                 .map(dtnext_rules::GrantedItem::to_json)
                 .collect();
-            let rewards = serde_json::to_vec(&rewards)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let rewards = serde_json::to_vec(&rewards)?;
             let delta = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(encode(&rewards, delta.as_bytes())),
-                gzip: false,
-            })
+            Ok(encode(&rewards, delta.as_bytes()))
         })
     }
 }

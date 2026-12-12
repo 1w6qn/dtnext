@@ -468,11 +468,9 @@ impl PlayerWorker {
         let serde_json::Value::Object(mut response) = fields else {
             return Err(ShardError::internal("活动签到规则返回了非对象响应"));
         };
-        let delta = dtnext_json::from_str(&format!("{{{part}}}"))
-            .map_err(|error| ShardError::internal(error.to_string()))?;
+        let delta = dtnext_json::from_str(&format!("{{{part}}}"))?;
         response.insert("playerDataDelta".to_string(), delta);
-        let bytes = serde_json::to_vec(&serde_json::Value::Object(response))
-            .map_err(|error| ShardError::internal(error.to_string()))?;
+        let bytes = serde_json::to_vec(&serde_json::Value::Object(response))?;
         Ok(ShardReply {
             bytes: Bytes::from(bytes),
             gzip: false,

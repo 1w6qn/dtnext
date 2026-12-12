@@ -28,8 +28,7 @@ impl ShardWorker {
                 multiplay::validate_client_log(player, now, args)?
             };
             return Self::tower_bytes(
-                serde_json::to_vec(&response)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
+                serde_json::to_vec(&response)?,
             );
         }
         // The matchmaking outbox removes this result only after the player's receipt survives a crash.
@@ -52,12 +51,10 @@ impl ShardWorker {
                     | Action::BattleFinish
                     | Action::StartMatch
             ) {
-                let delta = dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))
-                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                let delta = dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
                 response["playerDataDelta"] = delta;
             }
-            let bytes = serde_json::to_vec(&response)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let bytes = serde_json::to_vec(&response)?;
             Self::tower_bytes(bytes)
         })
     }

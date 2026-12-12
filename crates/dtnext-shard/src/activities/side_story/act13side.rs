@@ -40,8 +40,7 @@ impl ShardWorker {
             Action::CommitLong { .. } => ResponseShape::Long,
             Action::CommitGroup { .. } => ResponseShape::Group,
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT13SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("长夜临光内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT13SIDE, "长夜临光内容包不可用", |player, package| {
             let outcome = act13side::apply(&mut player.player, package, now, activity_id, action)?;
             let delta = player.take_delta_part();
             let delta = delta.as_bytes();
@@ -65,7 +64,7 @@ impl ShardWorker {
                     delta,
                 ),
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
 }

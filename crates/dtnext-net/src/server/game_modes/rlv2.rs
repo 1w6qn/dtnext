@@ -7,15 +7,7 @@ use dtnext_shard::player_ops::rlv2::{NodeMissionAction, Rlv2Command, Rlv2SarkazC
 use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, assist, bad_request};
 
-macro_rules! commands {
-    ($($name:ident($arg:tt: $input:ty) => $command:expr;)*) => {
-        $(pub(crate) async fn $name(ctx: PostContext<'_>, $arg: $input) -> PlayerResponse {
-            ctx.player().execute($command).await
-        })*
-    };
-}
-
-commands! {
+crate::bindings::player_commands! {
     create_game(req: request::RoguelikeTopicCreateGameRequest) => Rlv2Command::CreateGame {
         theme: req.theme,
         mode: req.mode,

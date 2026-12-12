@@ -15,17 +15,10 @@ use crate::state::{AuthMode, ServerState};
 const REAL_CONTESTANTS: usize = 4;
 const CANDIDATE_PROBES: usize = 12;
 
-pub(crate) async fn battle_car(ctx: PostContext<'_>, req: request::CarConfirmRequest) -> PlayerResponse {
-    ctx.player().execute(Act20SideCommand::BattleCar { car: req.car }).await
-}
-
-pub(crate) async fn exhibition_car(
-    ctx: PostContext<'_>,
-    req: request::ExhibitionCarConfirmRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act20SideCommand::ExhibitionCar { activity_id: req.activity_id, car: req.car })
-        .await
+crate::bindings::player_commands! {
+    battle_car(req: request::CarConfirmRequest) => Act20SideCommand::BattleCar { car: req.car };
+    exhibition_car(req: request::ExhibitionCarConfirmRequest) =>
+        Act20SideCommand::ExhibitionCar { activity_id: req.activity_id, car: req.car };
 }
 
 pub(crate) async fn judge(
@@ -58,70 +51,33 @@ pub(crate) async fn pick(
     shard_reply(out, ctx.endpoint.status)
 }
 
-pub(crate) async fn claim_packs(
-    ctx: PostContext<'_>,
-    req: request::ClaimMilestoneAwardRequest,
-) -> PlayerResponse {
-    ctx.player().execute(Act20SideCommand::ClaimPacks { activity_id: req.activity_id }).await
-}
-
-pub(crate) async fn recycle(
-    ctx: PostContext<'_>,
-    req: request::RecycleExtraPartsRequest,
-) -> PlayerResponse {
-    ctx.player().execute(Act20SideCommand::Recycle { activity_id: req.activity_id }).await
-}
-
-pub(crate) async fn competition_start(
-    ctx: PostContext<'_>,
-    req: request::CarCompetitionStartRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act20SideCommand::CompetitionStart {
-            scope: Act20SideScope::Activity(req.activity_id),
-            stage_id: req.stage_id,
-            car: req.car,
-        })
-        .await
-}
-
-pub(crate) async fn competition_finish(
-    ctx: PostContext<'_>,
-    req: request::CarCompetitionFinishRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act20SideCommand::CompetitionFinish {
-            scope: Act20SideScope::Activity(req.activity_id),
-            data: req.data,
-            battle_data: req.battle_data,
-        })
-        .await
-}
-
-pub(crate) async fn retro_competition_start(
-    ctx: PostContext<'_>,
-    req: request::RetroCarCompetitionStartRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act20SideCommand::CompetitionStart {
+crate::bindings::player_commands! {
+    claim_packs(req: request::ClaimMilestoneAwardRequest) =>
+        Act20SideCommand::ClaimPacks { activity_id: req.activity_id };
+    recycle(req: request::RecycleExtraPartsRequest) =>
+        Act20SideCommand::Recycle { activity_id: req.activity_id };
+    competition_start(req: request::CarCompetitionStartRequest) => Act20SideCommand::CompetitionStart {
+        scope: Act20SideScope::Activity(req.activity_id),
+        stage_id: req.stage_id,
+        car: req.car,
+    };
+    competition_finish(req: request::CarCompetitionFinishRequest) => Act20SideCommand::CompetitionFinish {
+        scope: Act20SideScope::Activity(req.activity_id),
+        data: req.data,
+        battle_data: req.battle_data,
+    };
+    retro_competition_start(req: request::RetroCarCompetitionStartRequest) =>
+        Act20SideCommand::CompetitionStart {
             scope: Act20SideScope::Retro(req.retro_id),
             stage_id: req.stage_id,
             car: req.car,
-        })
-        .await
-}
-
-pub(crate) async fn retro_competition_finish(
-    ctx: PostContext<'_>,
-    req: request::RetroCarCompetitionFinishRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act20SideCommand::CompetitionFinish {
+        };
+    retro_competition_finish(req: request::RetroCarCompetitionFinishRequest) =>
+        Act20SideCommand::CompetitionFinish {
             scope: Act20SideScope::Retro(req.retro_id),
             data: req.data,
             battle_data: req.battle_data,
-        })
-        .await
+        };
 }
 
 async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i64) -> Vec<Value> {

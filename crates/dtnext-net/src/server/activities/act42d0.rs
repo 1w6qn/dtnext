@@ -105,14 +105,9 @@ pub(crate) async fn challenge_finish(
         .await
 }
 
-pub(crate) async fn recv_milestone(
-    ctx: PostContext<'_>,
-    req: request::Act42D0RecvMilestoneRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act42D0 {
-            activity_id: req.act_id,
-            command: Act42D0Command::Claim { milestones: req.milestones },
-        })
-        .await
+crate::bindings::player_commands! {
+    recv_milestone(req: request::Act42D0RecvMilestoneRequest) => Act42D0 {
+        activity_id: req.act_id,
+        command: Act42D0Command::Claim { milestones: req.milestones },
+    };
 }

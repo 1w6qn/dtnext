@@ -22,17 +22,12 @@ pub(crate) async fn activity_arcade_battle_start(
         .await
 }
 
-pub(crate) async fn activity_arcade_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::ArcadeFinishBattleRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(ArcadeCommand::Finish {
-            activity_id: req.activity_id,
-            data: req.data,
-            battle_data: req.battle_data,
-        })
-        .await
+crate::bindings::player_commands! {
+    activity_arcade_battle_finish(req: request::ArcadeFinishBattleRequest) => ArcadeCommand::Finish {
+        activity_id: req.activity_id,
+        data: req.data,
+        battle_data: req.battle_data,
+    };
 }
 
 pub(crate) async fn activity_reward_milestone(

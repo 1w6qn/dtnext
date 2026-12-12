@@ -314,6 +314,12 @@ fn business_error(def: errors::ErrorDef) -> ShardError {
     }
 }
 
+impl From<serde_json::Error> for ShardError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::internal(error.to_string())
+    }
+}
+
 impl From<RuleError> for ShardError {
     fn from(err: RuleError) -> Self {
         let def = match &err {
@@ -1464,14 +1470,13 @@ impl ShardWorker {
     }
 
     fn confirm_share_mission(&mut self, uid: &str, now: i64, share_mission_id: &str) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_CONFIRM_SHARE_MISSION, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("分享任务数据未加载"))?;
+        self.commit_package_request(uid, now, persist::OP_CONFIRM_SHARE_MISSION, "分享任务数据未加载", |player, package| {
             let items = dtnext_rules::share::confirm_share_mission(
                 &mut player.player, package, now, share_mission_id,
             )?;
             let items = serde_json::to_vec(&items).map_err(|err| ShardError::internal(err.to_string()))?;
             let part = player.take_delta_part();
-            Self::tower_bytes(response::confirm_share_mission_body(&items, part.as_bytes()))
+            Ok(response::confirm_share_mission_body(&items, part.as_bytes()))
         })
     }
 
@@ -1956,8 +1961,7 @@ impl ShardWorker {
             )
             .unwrap_or_default();
             *wal_payload = Some(
-                dtnext_json::from_slice(&payload)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
+                dtnext_json::from_slice(&payload)?,
             );
             tracing::info!(slot_id, tags = tags.len(), "cancelNormalGacha");
             let player = &mut *staged;
@@ -1987,8 +1991,7 @@ impl ShardWorker {
             )
             .unwrap_or_default();
             *wal_payload = Some(
-                dtnext_json::from_slice(&payload)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
+                dtnext_json::from_slice(&payload)?,
             );
             tracing::info!(slot_id, "buyRecruitSlot");
             let player = &mut *staged;
@@ -2039,8 +2042,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             *wal_payload = Some(
-                dtnext_json::from_slice(&payload)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
+                dtnext_json::from_slice(&payload)?,
             );
             tracing::info!(slot_id, duration, tags = start_record.tags.len(), "normalGacha");
             let player = &mut *staged;
@@ -2064,8 +2066,7 @@ impl ShardWorker {
                 serde_json::to_vec(&serde_json::json!({ "gachaVersion": 3, "slotId": slot_id }))
                     .unwrap_or_default();
             *wal_payload = Some(
-                dtnext_json::from_slice(&payload)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
+                dtnext_json::from_slice(&payload)?,
             );
             tracing::info!(slot_id, "boostNormalGacha");
             let player = &mut *staged;
@@ -2106,8 +2107,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             *wal_payload = Some(
-                dtnext_json::from_slice(&payload)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
+                dtnext_json::from_slice(&payload)?,
             );
             tracing::info!(
                 slot_id,
@@ -2587,8 +2587,7 @@ impl ShardWorker {
                 }))
                 .unwrap_or_default();
                 *wal_payload = Some(
-                    dtnext_json::from_slice(&payload)
-                        .map_err(|error| ShardError::internal(error.to_string()))?,
+                    dtnext_json::from_slice(&payload)?,
                 );
             }
             tracing::info!(pool = pool_id, applied, "choosePoolUp");
@@ -2639,8 +2638,7 @@ impl ShardWorker {
                 )
                 .unwrap_or_default();
                 *wal_payload = Some(
-                    dtnext_json::from_slice(&payload)
-                        .map_err(|error| ShardError::internal(error.to_string()))?,
+                    dtnext_json::from_slice(&payload)?,
                 );
             }
             tracing::info!(pool = pool_id, claimed = outcome.is_some(), "getFreeChar");
@@ -2811,7 +2809,7 @@ impl ShardWorker {
 
     fn depot_plain_body(body: serde_json::Value) -> ShardResult {
         let bytes =
-            serde_json::to_vec(&body).map_err(|error| ShardError::internal(error.to_string()))?;
+            serde_json::to_vec(&body)?;
         Ok(ShardReply {
             bytes: Bytes::from(bytes),
             gzip: false,

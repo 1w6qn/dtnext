@@ -13,13 +13,11 @@ impl ShardWorker {
         group_id: &str,
         command: Act17SideCommand,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT17SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("愚人号内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT17SIDE, "愚人号内容包不可用", |player, package| {
             let outcome = act17side::apply(&mut player.player, package, now, group_id, command)?;
             let delta = player.take_delta_part();
             let response = if let Some(items) = outcome.items {
-                let items = serde_json::to_vec(&items)
-                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                let items = serde_json::to_vec(&items)?;
                 response::deep_sea_treasure_body(&items, delta.as_bytes())
             } else {
                 let push = outcome.landmark.map(|landmark| {
@@ -34,7 +32,7 @@ impl ShardWorker {
                     ("playerDataDelta", Part::Delta(delta.as_bytes())),
                 ])
             };
-            Self::tower_bytes(response)
+            Ok(response)
         })
     }
 

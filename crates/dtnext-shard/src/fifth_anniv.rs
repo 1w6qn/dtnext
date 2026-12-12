@@ -1,8 +1,7 @@
-use bytes::Bytes;
 use dtnext_rules::fifth_anniv::{self, Command, Outcome};
 use serde_json::to_vec;
 
-use super::{persist, response, ShardError, ShardReply, ShardResult, ShardWorker};
+use super::{persist, response, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_fifth_anniv(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -17,8 +16,7 @@ impl ShardWorker {
         now: i64,
         command: &Command,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_FIFTH_ANNIV, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("慈悲灯塔内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_FIFTH_ANNIV, "慈悲灯塔内容包不可用", |player, package| {
             let seed = rand::random::<u64>();
             let outcome = fifth_anniv::handle(&mut player.player, package, now, command, seed)?;
             let delta = player.take_delta_part();
@@ -27,10 +25,7 @@ impl ShardWorker {
             let bytes = crate::activities::push::attach(&mut player.player, bytes, |path| {
                 matches!(path, "exploreUnlock" | "exploreUnlockNewStage")
             })?;
-            Ok(ShardReply {
-                bytes: Bytes::from(bytes),
-                gzip: false,
-            })
+            Ok(bytes)
         })
     }
 }

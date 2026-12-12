@@ -14,8 +14,7 @@ impl ShardWorker {
         group_id: &str,
         command: Command,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT21SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("叙拉古人内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT21SIDE, "叙拉古人内容包不可用", |player, package| {
             let delta_body: Option<fn(&[u8]) -> Vec<u8>> = match &command {
                 Command::AvgItemCardGain { .. } => {
                     Some(response::siracusa_map_avg_item_card_gain_body)
@@ -35,12 +34,11 @@ impl ShardWorker {
             let bytes = if let Some(encode) = delta_body {
                 encode(delta.as_bytes())
             } else {
-                let items = serde_json::to_vec(&items)
-                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                let items = serde_json::to_vec(&items)?;
                 response::siracusa_map_task_ring_gain_reward_body(&items, delta.as_bytes())
             };
-            Self::tower_bytes(crate::activities::push::attach(&mut player.player, bytes,
-                |path| path.starts_with("siracusaMap"))?)
+            crate::activities::push::attach(&mut player.player, bytes,
+                |path| path.starts_with("siracusaMap"))
         })
     }
 }

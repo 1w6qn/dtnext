@@ -159,8 +159,7 @@ impl RoomJournal {
         if removed {
             removals.push(room_key);
         } else {
-            let bytes = serde_json::to_vec(room)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let bytes = serde_json::to_vec(room)?;
             upserts.push((room_key, bytes));
             upserts.extend(
                 room.active_member_ids()
@@ -212,7 +211,7 @@ impl RoomJournal {
             format!("{MATCH}{}:{}:{id}", previous.activity(), previous.mode()),
         ];
         let switch = SingleSwitch { previous, receipt, now };
-        let bytes = serde_json::to_vec(&switch).map_err(|error| ShardError::internal(error.to_string()))?;
+        let bytes = serde_json::to_vec(&switch)?;
         self.commit(&RoomChanges {
             upserts: vec![(format!("{SINGLE_SWITCH}{uid}"), bytes)],
             removals: removals.into(),
