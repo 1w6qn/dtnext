@@ -28,14 +28,8 @@ where
     let mut changed = Map::new();
     for key in keys {
         let key = key.as_ref();
-        if current.shares_partition(staged, key) {
-            continue;
-        }
-        let value = staged.get(&[key]);
-        if value != current.get(&[key]) {
-            if let Some(value) = value {
-                changed.insert(key.to_owned(), value);
-            }
+        if let Some(value) = staged.changed_partition(current, key) {
+            changed.insert(key.to_owned(), value);
         }
     }
     changed
