@@ -7,7 +7,8 @@ use std::{io, path::Path, sync::Arc};
 use bytes::Bytes;
 use dtnext_rules::social::{SocialState, MAX_STAR_FRIENDS};
 use dtnext_shard::player_ops::social::{FriendRequestFlag, SocialFriendAccess, SocialFriendLimit};
-use dtnext_shard::{PlayerOperation, ShardError, ShardRouter};
+use dtnext_shard::player_ops::sync::SyncStatusIfReady;
+use dtnext_shard::{PlayerOperation, ShardDispatchError, ShardError, ShardResult, ShardRouter};
 use tokio::sync::Mutex;
 
 pub use dtnext_rules::social::SocialReject;
@@ -187,6 +188,23 @@ impl SocialStore {
 
     async fn friend_limit(&self, uid: &str, now: i64) -> Result<usize, EditError> {
         self.player_query(uid, now, SocialFriendLimit {}).await
+    }
+
+    /// 保持分片投递顺序，仅在无需红点写入和跨玩家投递时合并状态同步。
+    pub async fn try_sync_status(
+        &self,
+        uid: &str,
+        now: i64,
+    ) -> Result<Option<ShardResult>, ShardDispatchError> {
+        let _delivery = self.delivery_locks[self.router.shard_id_for(uid)].lock().await;
+        let (flag, pending) = self.relations.flag(uid);
+        if pending {
+            return Ok(None);
+        }
+        let result = self.router.handle_for(uid)
+            .execute(uid, now, SyncStatusIfReady { flag })
+            .await?;
+        Ok(result.transpose())
     }
 
     /// 全量同步也校正已有存档中的红点，保留该账号尚未领取的 delta。

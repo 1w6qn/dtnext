@@ -44,7 +44,14 @@ pub(crate) async fn sync_data(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
     sync(ctx, SyncData { accept_gzip }).await
 }
 pub(crate) async fn sync_status(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
-    sync(ctx, SyncStatus {}).await
+    let player = ctx.player();
+    match ctx.state.social().try_sync_status(player.uid, player.now).await {
+        Ok(Some(result)) => return shard_reply(Some(result), player.status),
+        Err(_) => return shard_reply(None, player.status),
+        Ok(None) => {}
+    }
+    social::social_reconcile(&ctx.state, player.uid, player.now).await;
+    player.execute(SyncStatus {}).await
 }
 pub(crate) async fn sync_push_message(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
     sync(ctx, SyncPushMessage {}).await

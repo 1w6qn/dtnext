@@ -154,6 +154,14 @@ impl ShardWorker {
         Ok(dtnext_rules::social_profile::social_profile_context(&mut player.player, uid, now))
     }
 
+    pub(super) fn social_ready(&mut self, uid: &str, flag: bool) -> bool {
+        self.players.get_mut(uid).is_some_and(|player| {
+            let state = &mut player.player;
+            state.get_i64(&["pushFlags", "hasFriendRequest"]).unwrap_or(0) == i64::from(flag)
+                && state.object_len(&["dnExt", "socialOutbox"]).unwrap_or(0) == 0
+        })
+    }
+
     pub(super) fn social_outbox(&mut self, uid: &str) -> ShardResult<Vec<SocialOutboxEntry>> {
         // 首次同步先尝试排空发件箱，角色尚未建立时没有可投递事件。
         let Some(player) = self.find_social_player(uid)? else {
