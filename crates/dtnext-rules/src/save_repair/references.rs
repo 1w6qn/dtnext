@@ -39,7 +39,7 @@ pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
         character.insert("instId".into(), Value::from(inst));
         repair_character(character, &char_id, package);
     }
-    let roster = chars.clone();
+    let roster = std::mem::take(chars);
     if let Some(next) = highest.checked_add(1) {
         if troop
             .get("curCharInstId")
@@ -68,6 +68,7 @@ pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
     if let Some(package) = package {
         repair_secretary(root, &roster, package);
     }
+    root.get_mut("troop").unwrap()["chars"] = Value::Object(roster);
 }
 
 fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Option<&Package>) {

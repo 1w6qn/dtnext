@@ -520,9 +520,9 @@ impl ShardStore {
                     dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut initial)?;
                     dtnext_rules::onboarding::mark_new(&mut initial)?;
                 }
-                let projection = dtnext_rules::save_repair::prepare(&mut initial, context.initial_package(), uid)?;
-                projection.apply(&mut initial)?;
-                let snapshot = dtnext_json::from_slice(&initial.storage_bytes())?;
+                let snapshot = dtnext_rules::save_repair::initial_snapshot(
+                    &mut initial, context.initial_package(), uid,
+                )?;
                 let state = replay::snapshot_state(&snapshot)?;
                 // 物化完成前保留首帧，后续步骤失败时不得从种子重新初始化。
                 self.append_snapshot(uid, persist::OP_GACHA_FRESH_ORIGIN, snapshot, false, AppendDurability::Flush)?;
