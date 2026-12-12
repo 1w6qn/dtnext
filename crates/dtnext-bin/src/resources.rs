@@ -216,10 +216,13 @@ pub fn with_custom_content(package: Package, custom_content_path: Option<&Path>)
 }
 
 pub fn with_rule_data(package: Package, rule_data_dir: Option<&Path>) -> Result<Package> {
-    match rule_data_dir {
-        Some(dir) => package.with_rule_data_dir(dir),
-        None => Ok(package),
-    }
+    let package = match rule_data_dir {
+        Some(dir) => package.with_rule_data_dir(dir)?,
+        None => package,
+    };
+    dtnext_rules::construction::validate_first_base_rule(&package)
+        .context("validate startup rule data: building-first-unlock")?;
+    Ok(package)
 }
 
 pub fn load_runtime_package(
