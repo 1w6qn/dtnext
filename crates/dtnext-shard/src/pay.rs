@@ -140,17 +140,17 @@ impl ShardWorker {
                 Vec::new()
             }
         };
-        let part = self.tower_part(uid);
+        let part = self.take_player_delta_part(uid);
         let list = serde_json::to_vec(&ids).unwrap_or_default();
         tracing::info!(
             uid = uid_num,
             count = ids.len(),
             "pay getUnconfirmedOrderIdList"
         );
-        Self::tower_bytes(response::pay_get_unconfirmed_order_id_list_body(
+        Ok(ShardReply::plain(response::pay_get_unconfirmed_order_id_list_body(
             &list,
             part.as_bytes(),
-        ))
+        )))
     }
 
     pub(super) fn pay_create_order(
@@ -214,14 +214,14 @@ impl ShardWorker {
         let encode = |value: &str| {
             serde_json::to_vec(value).map_err(|err| ShardError::internal(err.to_string()))
         };
-        Self::tower_bytes(response::pay_create_order_body(
+        Ok(ShardReply::plain(response::pay_create_order_body(
             result,
             &encode(order_id)?,
             &encode(extension)?,
             b"[]",
             false,
             &encode(err_msg)?,
-        ))
+        )))
     }
 
     /// 确认订单：订单状态与本次玩家发货在同一个存储事务中落盘。
@@ -261,7 +261,7 @@ impl ShardWorker {
                 self.pay_orders_save(orders)?;
             }
             self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let part = self.tower_part(uid);
+            let part = self.take_player_delta_part(uid);
             return Ok((
                 dtnext_rules::PayConfirmOutcome {
                     result: 0,
@@ -344,7 +344,7 @@ impl ShardWorker {
                 .publish_state(staged.player);
             part
         } else if emit_delta {
-            self.tower_part(uid)
+            self.take_player_delta_part(uid)
         } else {
             "{}".to_string()
         };
@@ -364,12 +364,12 @@ impl ShardWorker {
         .map_err(|err| ShardError::internal(err.to_string()))?;
         let good_id =
             serde_json::to_vec(good_id).map_err(|err| ShardError::internal(err.to_string()))?;
-        Self::tower_bytes(response::pay_confirm_order_body(
+        Ok(ShardReply::plain(response::pay_confirm_order_body(
             result,
             &good_id,
             &receive_items,
             part.as_bytes(),
-        ))
+        )))
     }
 
     pub(super) fn shop_cash_purchase_result(&mut self, uid: &str) -> ShardResult {
@@ -394,11 +394,11 @@ impl ShardWorker {
         if !goods.is_empty() {
             self.pay_orders_save(&orders)?;
         }
-        let part = self.tower_part(uid);
-        Self::tower_bytes(Self::depot_merged_body(
+        let part = self.take_player_delta_part(uid);
+        Ok(ShardReply::plain(Self::depot_merged_body(
             serde_json::json!({"receiveCashGoodResult":goods}),
             &part,
-        )?)
+        )?))
     }
 
     /// 直购请求没有订单号，只能领取当前账号同 SKU 尚未展示的已付款收据。
@@ -678,7 +678,7 @@ impl ShardWorker {
         };
         let data = serde_json::to_vec(&orders[index])
             .map_err(|err| ShardError::internal(format!("encode external order: {err}")))?;
-        Self::tower_bytes(data)
+        Ok(ShardReply::plain(data))
     }
 
     fn external_pay_try_deliver(

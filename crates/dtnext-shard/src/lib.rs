@@ -277,8 +277,12 @@ pub struct ShardReply {
 }
 
 impl ShardReply {
-    fn plain(bytes: Vec<u8>) -> Self {
-        Self { bytes: Bytes::from(bytes), gzip: false }
+    fn json(value: &(impl serde::Serialize + ?Sized)) -> ShardResult {
+        Ok(Self::plain(serde_json::to_vec(value)?))
+    }
+
+    fn plain(bytes: impl Into<Bytes>) -> Self {
+        Self { bytes: bytes.into(), gzip: false }
     }
 }
 
@@ -438,10 +442,7 @@ impl ShardWorker {
         if !dtnext_rules::mission::mission_period_due(&mut player.player, now) {
             return Ok(());
         }
-        self.commit_current_mission_request(uid, now, persist::OP_MISSION_PERIOD_REFRESH, |_, _| {
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_current_mission_request(uid, now, persist::OP_MISSION_PERIOD_REFRESH, |_, _| Ok(()))
     }
 
     fn equipment_mission_push(missions: &[dtnext_rules::EquipMissionAdvance]) -> Option<Vec<u8>> {
@@ -497,15 +498,14 @@ impl ShardWorker {
             return Ok(());
         }
         self.commit_user_request_checked(uid, now, persist::OP_BACKFLOW, |worker, package| {
-            let Some(package) = package else { return Self::tower_bytes(Vec::new()); };
+            let Some(package) = package else { return Ok(()); };
             let before = worker.player.version();
             dtnext_rules::backflow::refresh_online(&mut worker.player, package, now, login)?;
             if before != worker.player.version() && dtnext_rules::backflow::projects_campaign(&mut worker.player) {
                 dtnext_rules::campaign::refresh(&mut worker.player, package, now)?;
             }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     fn backflow_claim(
@@ -521,7 +521,7 @@ impl ShardWorker {
             let result = i64::from(out.reward_items.is_empty());
             let reward = serde_json::to_vec(&out.reward_items)?;
             let delta = worker.take_delta_part();
-            Self::tower_bytes(response_body(result, &reward, delta.as_bytes()))
+            Ok(ShardReply::plain(response_body(result, &reward, delta.as_bytes())))
         })
     }
 
@@ -537,7 +537,7 @@ impl ShardWorker {
                 persist::OP_CAMPAIGN_RETURN_TRAINING,
                 |player, _| {
                     dtnext_rules::campaign::refresh(&mut player.player, &package, now)?;
-                    Self::tower_bytes(Vec::new())
+                    Ok(())
                 },
             )?;
         }
@@ -1435,8 +1435,7 @@ impl ShardWorker {
     fn bind_birthday(&mut self, uid: &str, now: i64, month: i64, day: i64) -> ShardResult {
         self.commit_user_request_checked(uid, now, persist::OP_BIND_BIRTHDAY, |player, _| {
             dtnext_rules::birthday::bind_birthday(&mut player.player, month, day)?;
-            let part = player.take_delta_part();
-            Self::tower_bytes(response::bind_birthday_body(part.as_bytes()))
+            Ok(player.delta_reply(response::bind_birthday_body))
         })
     }
 
@@ -1454,8 +1453,7 @@ impl ShardWorker {
     fn set_friend_private(&mut self, uid: &str, now: i64, enabled: bool) -> ShardResult {
         self.commit_user_request_checked(uid, now, persist::OP_SET_FRIEND_PRIVATE, |player, _| {
             dtnext_rules::social_profile::set_friend_private(&mut player.player, enabled)?;
-            let part = player.take_delta_part();
-            Self::tower_bytes(response::set_friend_private_body(part.as_bytes()))
+            Ok(player.delta_reply(response::set_friend_private_body))
         })
     }
 
@@ -1652,7 +1650,7 @@ impl ShardWorker {
         };
         let cg_list =
             serde_json::to_vec(&list)?;
-        let part = self.tower_part(uid);
+        let part = self.take_player_delta_part(uid);
         Ok(ShardReply::plain(response::cg_get_collection_body(&cg_list, part.as_bytes())))
     }
 
@@ -1761,8 +1759,7 @@ impl ShardWorker {
             let changed = dtnext_rules::special_operator::pin(&mut player.player, package, inst_id)
                 .map_err(ShardError::from)?;
             tracing::info!(inst_id, changed, "pinSpecialOperator");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::troop_pin_special_operator_body(part.as_bytes())))
+            Ok(player.delta_reply(response::troop_pin_special_operator_body))
         })
     }
 
@@ -1862,8 +1859,7 @@ impl ShardWorker {
                 rand::random(),
             )?;
             tracing::info!(changed, "syncNormalGacha");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::sync_normal_gacha_body(part.as_bytes())))
+            Ok(player.delta_reply(response::sync_normal_gacha_body))
         })
     }
 
@@ -1901,8 +1897,7 @@ impl ShardWorker {
             dtnext_rules::buy_recruit_slot(&mut staged.player, package, slot_id, seed, None)?;
             tracing::info!(slot_id, "buyRecruitSlot");
             let player = &mut *staged;
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::buy_recruit_slot_body(part.as_bytes())))
+            Ok(player.delta_reply(response::buy_recruit_slot_body))
         })
     }
 
@@ -1935,8 +1930,7 @@ impl ShardWorker {
             };
             tracing::info!(slot_id, duration, tags = start_record.tags.len(), "normalGacha");
             let player = &mut *staged;
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::normal_gacha_body(part.as_bytes())))
+            Ok(player.delta_reply(response::normal_gacha_body))
         })
     }
 
@@ -2035,9 +2029,8 @@ impl ShardWorker {
         }
         self.commit_user_request_checked(uid, now, persist::OP_RECRUIT_ONLY, |player, _| {
             dtnext_rules::recruit::refresh_recruit_only(&mut player.player, &package, now)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// 模块 #12：/gacha/refreshTags（WAL op=116）。
@@ -2150,7 +2143,7 @@ impl ShardWorker {
             response.extend_from_slice(part.as_bytes());
             response.extend_from_slice(b"}}");
             tracing::info!(?trap_domain_id, applied = outcome.applied, changed = outcome.changed, "setTrapSquad");
-            Self::tower_bytes(response)
+            Ok(ShardReply::plain(response))
         })
     }
 
@@ -2188,7 +2181,7 @@ impl ShardWorker {
     }
 
     /// 取玩家 delta 内层（无脏分区时空增量）。
-    fn tower_part(&mut self, uid: &str) -> String {
+    fn take_player_delta_part(&mut self, uid: &str) -> String {
         let player = self
             .players
             .get_mut(uid)
@@ -2196,9 +2189,6 @@ impl ShardWorker {
         player.take_delta_part()
     }
 
-    fn tower_bytes(bytes: Vec<u8>) -> ShardResult {
-        Ok(ShardReply::plain(bytes))
-    }
     /// 可轮转商店在同一候选态上刷新货架并生成列表。
     fn shop_list(
         &mut self,
@@ -2218,7 +2208,7 @@ impl ShardWorker {
         let render = |player: &mut PlayerWorker| {
             let body = tables.list_body(kind, package.as_deref(), &mut player.player, now, gacha.as_deref());
             let bytes = Self::depot_merged_body(body, &player.take_delta_part())?;
-            Self::tower_bytes(bytes)
+            Ok(ShardReply::plain(bytes))
         };
         use dtnext_rules::ShopListKind as Kind;
         if !matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra | Kind::Gp | Kind::Social) {
@@ -2290,7 +2280,7 @@ impl ShardWorker {
             gacha.extend(restrictions.gacha.iter());
             shop.extend(restrictions.shop.iter());
         }
-        Self::tower_bytes(serde_json::to_vec(&serde_json::json!({"gacha":gacha,"shop":shop}))?)
+        ShardReply::json(&serde_json::json!({"gacha":gacha,"shop":shop}))
     }
 
     /// 模块 #19：/shop/decomposePotentialItem|decomposeClassicPotentialItem（潜能道具 → 转换物）。
@@ -2314,7 +2304,7 @@ impl ShardWorker {
             } else {
                 response::shop_decompose_potential_item_body(&items, part.as_bytes())
             };
-            Self::tower_bytes(body)
+            Ok(ShardReply::plain(body))
         })
     }
 
@@ -2334,8 +2324,7 @@ impl ShardWorker {
             dtnext_rules::use_voucher_skin(
                 &mut player.player, package, now, &tables, good_id, skin_id, item_id, inst_id,
             )?.require_accepted()?;
-            let part = player.take_delta_part();
-            Self::tower_bytes(response::shop_use_voucher_skin_body(part.as_bytes()))
+            Ok(player.delta_reply(response::shop_use_voucher_skin_body))
         })
     }
 
@@ -2377,12 +2366,12 @@ impl ShardWorker {
         let part = player.take_delta_part();
         let body =
             serde_json::to_vec(&detail)?;
-        Self::tower_bytes(response::get_pool_detail_body(
+        Ok(ShardReply::plain(response::get_pool_detail_body(
             &body,
             group_type.unwrap_or(0),
             has_rate_up,
             part.as_bytes(),
-        ))
+        )))
     }
 
     /// 模块 #21：/gacha/choosePoolUp（选择卡池 UP；WAL op=184）。
@@ -2412,10 +2401,10 @@ impl ShardWorker {
             tracing::info!(pool = pool_id, applied, "choosePoolUp");
             let player = &mut *staged;
             let part = player.take_delta_part();
-            Self::tower_bytes(response::choose_pool_up_body(
+            Ok(ShardReply::plain(response::choose_pool_up_body(
                 if applied { 0 } else { 1 },
                 part.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -2450,11 +2439,11 @@ impl ShardWorker {
             tracing::info!(pool = pool_id, claimed = outcome.is_some(), "getFreeChar");
             let player = &mut *staged;
             let part = player.take_delta_part();
-            Self::tower_bytes(response::get_free_char_body(
+            Ok(ShardReply::plain(response::get_free_char_body(
                 result,
                 &items,
                 part.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -2473,11 +2462,11 @@ impl ShardWorker {
         let data = serde_json::to_vec(&outcome.data)?;
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let part = player.take_delta_part();
-        Self::tower_bytes(response::template_shop_get_good_list_body(
+        Ok(ShardReply::plain(response::template_shop_get_good_list_body(
             &data,
             outcome.next_sync_time,
             part.as_bytes(),
-        ))
+        )))
     }
 
     fn recal_rune_battle_start(
@@ -2501,11 +2490,11 @@ impl ShardWorker {
                 "recalRune battleStart"
             );
             let battle_id = serde_json::to_vec(Self::CRISIS_BATTLE_ID).unwrap_or_default();
-            Self::tower_bytes(response::recal_rune_battle_start_body(
+            Ok(ShardReply::plain(response::recal_rune_battle_start_body(
                 0,
                 &battle_id,
                 part.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -2527,7 +2516,7 @@ impl ShardWorker {
             let season_id = serde_json::to_vec(&outcome.season_id).unwrap_or_default();
             let stage_id = serde_json::to_vec(&outcome.stage_id).unwrap_or_default();
             let runes = serde_json::to_vec(&outcome.runes).unwrap_or_default();
-            Self::tower_bytes(response::recal_rune_battle_finish_body(
+            Ok(ShardReply::plain(response::recal_rune_battle_finish_body(
                 &season_id,
                 &stage_id,
                 outcome.state,
@@ -2537,7 +2526,7 @@ impl ShardWorker {
                 outcome.hp,
                 outcome.ts,
                 part.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -2562,10 +2551,10 @@ impl ShardWorker {
                 "recalRune gainSeasonReward"
             );
             let items = Self::granted_items_json(&outcome.items)?;
-            Self::tower_bytes(response::recal_rune_gain_season_reward_body(
+            Ok(ShardReply::plain(response::recal_rune_gain_season_reward_body(
                 &items,
                 part.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -2578,7 +2567,7 @@ impl ShardWorker {
                     self.resources.package.as_deref(), tables, now,
                 )
             }).unwrap_or_else(|| serde_json::json!({}));
-            return Self::depot_plain_body(detail);
+            return ShardReply::json(&detail);
         }
         let body = dtnext_rules::voucher_info(
             self.resources.package.as_deref(),
@@ -2587,7 +2576,7 @@ impl ShardWorker {
         )
         .map(|info| dtnext_rules::detail_json(&info))
         .unwrap_or_else(|| serde_json::json!({}));
-        Self::depot_plain_body(body)
+        ShardReply::json(&body)
     }
 
     fn depot_char_gacha_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
@@ -2598,7 +2587,7 @@ impl ShardWorker {
             item_id,
         )
         .unwrap_or(serde_json::Value::Null);
-        Self::depot_plain_body(serde_json::json!({ "info": info }))
+        ShardReply::json(&serde_json::json!({ "info": info }))
     }
 
     fn depot_material_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
@@ -2609,13 +2598,7 @@ impl ShardWorker {
             item_id,
         )
         .unwrap_or(serde_json::Value::Null);
-        Self::depot_plain_body(serde_json::json!({ "info": info }))
-    }
-
-    fn depot_plain_body(body: serde_json::Value) -> ShardResult {
-        let bytes =
-            serde_json::to_vec(&body)?;
-        Ok(ShardReply::plain(bytes))
+        ShardReply::json(&serde_json::json!({ "info": info }))
     }
 
     /// 在独立状态上完成规则和响应编码；成功发生变更后才记 WAL、提交。
@@ -2822,7 +2805,7 @@ impl ShardWorker {
                 let items: Vec<_> = outcome.items.iter().map(|item| item.to_json()).collect();
                 let part = player.take_delta_part();
                 let body = Self::depot_merged_body(serde_json::json!({"itemGet":items}), &part)?;
-                Self::tower_bytes(body)
+                Ok(ShardReply::plain(body))
             });
         }
         let voucher = self.resources.voucher.clone();

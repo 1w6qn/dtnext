@@ -1,5 +1,4 @@
 use crate::player_ops::activity::ActivityMissionClaim;
-use bytes::Bytes;
 use dtnext_rules::mission::{ActivityClaim, collection, confirm_activity_missions, main_buff, mission_only};
 
 use crate::{
@@ -135,10 +134,7 @@ impl ShardWorker {
                 let bytes = encode(&items, delta.as_bytes());
                 let bytes = crate::activities::push::attach(&mut player.player, bytes,
                     |path| matches!(path, "act24sideUnlockHuntInfoBook" | "act1halfidleGetItem"))?;
-                Ok(ShardReply {
-                    bytes: Bytes::from(bytes),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(bytes))
             },
         )
     }

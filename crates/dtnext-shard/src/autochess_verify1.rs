@@ -3,7 +3,7 @@ use dtnext_rules::autochess_verify1;
 use serde_json::{Value, json};
 
 use super::{
-    ShardError, ShardResult, ShardWorker, anyhow_to_shard, persist, random_battle_id, response,
+    ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist, random_battle_id, response,
 };
 
 impl ShardWorker {
@@ -45,13 +45,13 @@ impl ShardWorker {
                     .map_err(anyhow_to_shard)?
                     .unwrap_or(false);
                 if !known {
-                    return Self::tower_bytes(b"null".to_vec());
+                    return Ok(ShardReply::plain(b"null".to_vec()));
                 }
             }
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let value =
                 autochess_verify1::assist_candidate(&mut player.player, &package, uid, now, args)?;
-            return Self::tower_bytes(encode(&value)?);
+            return ShardReply::json(&value);
         }
         self.commit_user_request_checked(
             uid,
@@ -89,7 +89,7 @@ impl ShardWorker {
                 ]]);
                 reply["playerDataDelta"] =
                     dtnext_json::from_str(&format!("{{{delta}}}"))?;
-                Self::tower_bytes(encode(&reply)?)
+                ShardReply::json(&reply)
             },
         )
     }
@@ -134,7 +134,7 @@ impl ShardWorker {
                         delta.as_bytes(),
                     )
                 };
-                Self::tower_bytes(body)
+                Ok(ShardReply::plain(body))
             },
         )
     }

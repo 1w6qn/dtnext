@@ -14,9 +14,8 @@ impl ShardWorker {
                 act38side::refresh(&mut player.player, package, now, None)?;
             }
             dtnext_rules::template_shop::refresh_firework_exchange(&mut player.player)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(crate) fn firework_workshop_command(

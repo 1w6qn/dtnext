@@ -62,7 +62,7 @@ impl ShardWorker {
                 tracing::warn!(uid, error = %e, "building fast-forward rolled back");
                 ShardError::internal("基建快进未提交")
             })?;
-            Self::tower_bytes(Vec::new())
+            Ok(())
         })
         .map_err(|_| Error::Unavailable)?;
         Ok(json!({"uid": uid, "deltaTime": edit.delta_time, "serial": serial,

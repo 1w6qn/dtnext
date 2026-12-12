@@ -93,7 +93,7 @@ impl ShardWorker {
                 if metadata_only {
                     row.as_object_mut().expect("pixel record").remove("data");
                 }
-                Self::tower_bytes(encode(&row)?)
+                ShardReply::json(&row)
             }
             ArkhubCommand::ReviewPixel { id, status, check_only } => {
                 self.arkhub_review_pixel(uid, id, status, check_only)
@@ -115,7 +115,7 @@ impl ShardWorker {
                 self.commit_user_request_checked(uid, now, persist::OP_ARKHUB, |player, package| {
                     // TCP results have their own projection. Pending HTTP delta stays on the player.
                     let value = arkhub::execute(&mut player.player, package, now, action, &args)?;
-                    Self::tower_bytes(encode(&value)?)
+                    ShardReply::json(&value)
                 })
             }
             ArkhubCommand::Http { action, args } => {
@@ -161,7 +161,7 @@ impl ShardWorker {
                         ]),
                         _ => return Err(ShardError::internal("unknown ArkHub HTTP command")),
                     };
-                    Self::tower_bytes(bytes)
+                    Ok(ShardReply::plain(bytes))
                 })
             }
         }
@@ -205,7 +205,7 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, persist::OP_ARKHUB, |player, _| {
             let value = json!({"id": id, "token": token, "md5": md5.to_ascii_lowercase(), "expires": now.saturating_add(300)});
             player.player.set_value(UPLOAD, value.clone()).map_err(anyhow_to_shard)?;
-            Self::tower_bytes(encode(&value)?)
+            ShardReply::json(&value)
         })
     }
 
@@ -249,7 +249,7 @@ impl ShardWorker {
         let delta = staged.take_delta_part();
         let result = response::arkhub_save_pixel_art_body(id as i64, delta.as_bytes());
         self.arkhub_commit_pixel(uid, id, staged.player, &row)?;
-        Self::tower_bytes(result)
+        Ok(ShardReply::plain(result))
     }
 
     fn arkhub_publish_or_delete(
@@ -288,7 +288,7 @@ impl ShardWorker {
             }
         }
         self.arkhub_commit_pixel(uid, id, prepared, &row)?;
-        Self::tower_bytes(bytes)
+        Ok(ShardReply::plain(bytes))
     }
 
     fn arkhub_review_pixel(
@@ -300,7 +300,7 @@ impl ShardWorker {
         let mut player = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
         let image = arkhub::review_pixel_art(&mut player, uid, id, status)?;
         if check_only {
-            return Self::tower_bytes(b"{}".to_vec());
+            return Ok(ShardReply::plain(b"{}".to_vec()));
         }
         let previous = arkhub::pixel_status(&pixel);
         if previous != status {
@@ -312,7 +312,7 @@ impl ShardWorker {
             pixel["downloadKey"] = json!(format!("{:016x}{:016x}", OsRng.next_u64(), OsRng.next_u64()));
         }
         self.arkhub_commit_pixel(uid, id, player, &pixel)?;
-        Self::tower_bytes(encode(&json!({"image": image, "changed": previous != status}))?)
+        ShardReply::json(&json!({"image": image, "changed": previous != status}))
     }
 
     fn arkhub_pixel(&self, id: u64) -> Result<Option<Value>, ShardError> {

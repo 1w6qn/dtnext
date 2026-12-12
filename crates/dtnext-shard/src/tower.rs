@@ -97,7 +97,7 @@ impl ShardWorker {
             let part = player.take_delta_part();
             tracing::info!(stage_id, "towerBattleStart");
             let battle_id_json = serde_json::to_vec(&battle_id)?;
-            Self::tower_bytes(response::tower_battle_start_body(
+            Ok(ShardReply::plain(response::tower_battle_start_body(
                 0,
                 &battle_id_json,
                 0,
@@ -106,7 +106,7 @@ impl ShardWorker {
                 false,
                 part.as_bytes(),
                 None,
-            ))
+            )))
         })
     }
 
@@ -147,7 +147,7 @@ impl ShardWorker {
             let reward_json = serde_json::to_vec(&outcome.reward.to_json())
                 .map_err(|err| ShardError::internal(err.to_string()))?;
             let part = player.take_delta_part();
-            Self::tower_bytes(response::tower_battle_finish_body(
+            Ok(ShardReply::plain(response::tower_battle_finish_body(
                 &drop_json,
                 outcome.is_new_record,
                 &trap_json,
@@ -156,7 +156,7 @@ impl ShardWorker {
                 b"\"\"",
                 part.as_bytes(),
                 None,
-            ))
+            )))
         })
     }
 
@@ -211,7 +211,7 @@ impl ShardWorker {
                 granted = outcome.granted.len(),
                 "towerSettleGame"
             );
-            Self::tower_bytes(response::tower_settle_game_body(now, part.as_bytes(), None))
+            Ok(ShardReply::plain(response::tower_settle_game_body(now, part.as_bytes(), None)))
         })
     }
 
@@ -233,7 +233,7 @@ impl ShardWorker {
                 "towerLayerReward"
             );
             let js = Self::granted_items_json(&items)?;
-            Self::tower_bytes(response::tower_layer_reward_body(&js, part.as_bytes(), None))
+            Ok(ShardReply::plain(response::tower_layer_reward_body(&js, part.as_bytes(), None)))
         })
     }
 
@@ -255,11 +255,11 @@ impl ShardWorker {
                 "towerSeasonMissionAward"
             );
             let js = Self::granted_items_json(&items)?;
-            Self::tower_bytes(response::tower_season_missons_award_body(
+            Ok(ShardReply::plain(response::tower_season_missons_award_body(
                 &js,
                 part.as_bytes(),
                 None,
-            ))
+            )))
         })
     }
 
@@ -292,7 +292,7 @@ impl ShardWorker {
                 .map_err(|err| ShardError::internal(err.to_string()))?;
             let tower_json = serde_json::to_vec(&outcome.tower)
                 .map_err(|err| ShardError::internal(err.to_string()))?;
-            Self::tower_bytes(response::tower_sweep_game_body(
+            Ok(ShardReply::plain(response::tower_sweep_game_body(
                 &reward,
                 now,
                 &tower_json,
@@ -300,7 +300,7 @@ impl ShardWorker {
                 outcome.best,
                 part.as_bytes(),
                 None,
-            ))
+            )))
         })
     }
     fn commit_tower_request(

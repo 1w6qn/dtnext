@@ -2,7 +2,7 @@ use crate::player_ops::activity::Act3D0Command;
 use dtnext_rules::act3d0;
 
 use crate::{
-    anyhow_to_shard, persist, response, ShardError, ShardResult, ShardWorker,
+    anyhow_to_shard, persist, response, ShardError, ShardReply, ShardResult, ShardWorker,
 };
 
 impl ShardWorker {
@@ -32,7 +32,7 @@ impl ShardWorker {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let info = act3d0::gacha_info(&mut player.player, &package, now, activity_id)?;
         let info = serde_json::to_vec(&info)?;
-        Self::tower_bytes(response::act3d0_get_gacha_info_body(&info))
+        Ok(ShardReply::plain(response::act3d0_get_gacha_info_body(&info)))
     }
 
     pub(crate) fn act3d0_command(

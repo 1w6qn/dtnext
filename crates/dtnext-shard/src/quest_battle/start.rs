@@ -228,7 +228,7 @@ impl ShardWorker {
         let part = self.quest_reply_delta(uid, cached_delta);
         let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
         if act24 {
-            return Self::tower_bytes(response::act24side_battle_start_body(
+            return Ok(ShardReply::plain(response::act24side_battle_start_body(
                 outcome.result,
                 &battle_id,
                 outcome.ap_fail_return,
@@ -236,9 +236,9 @@ impl ShardWorker {
                 outcome.in_ap_protect_period,
                 outcome.notify_power_score_not_enough_if_failed,
                 part.as_bytes(),
-            ));
+            )));
         }
-        Self::tower_bytes(response::quest_battle_start_body(
+        Ok(ShardReply::plain(response::quest_battle_start_body(
             outcome.result,
             &battle_id,
             outcome.ap_fail_return,
@@ -246,6 +246,6 @@ impl ShardWorker {
             outcome.in_ap_protect_period,
             outcome.notify_power_score_not_enough_if_failed,
             part.as_bytes(),
-        ))
+        )))
     }
 }

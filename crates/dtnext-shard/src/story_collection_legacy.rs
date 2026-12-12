@@ -1,6 +1,6 @@
 use dtnext_rules::story_collection::legacy;
 
-use super::{ShardError, ShardResult, ShardWorker, persist, response};
+use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist, response};
 use crate::player_ops::activity::StoryCollectionLegacyCommand;
 
 impl ShardWorker {
@@ -43,7 +43,7 @@ impl ShardWorker {
                         response::story_collection_legacy_finish_story_body(delta.as_bytes())
                     }
                 };
-                Self::tower_bytes(body)
+                Ok(ShardReply::plain(body))
             },
         )
     }

@@ -2,7 +2,6 @@
 
 use super::PlayerWorker;
 use crate::{ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
 use dtnext_rules::char_growth::with_building_growth;
@@ -39,11 +38,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "setDefaultSkill"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_default_skill_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::set_default_skill_body))
     }
 
     /// 模块 #5：/charBuild/upgradeSkill 的规则处理（逐档累计扣费）。
@@ -63,11 +58,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "upgradeSkill"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_skill_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::upgrade_skill_body))
     }
 
     /// 模块 #5：/charBuild/changeCharSkin 的规则处理。
@@ -86,11 +77,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "changeCharSkin"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_char_skin_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_char_skin_body))
     }
 
     /// 模块 #5：/charBuild/changeCharTemplate 的规则处理。
@@ -107,11 +94,7 @@ impl PlayerWorker {
             changed,
             "changeCharTemplate"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_char_template_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_char_template_body))
     }
 
     /// 模块 #5：/charBuild/changeSkinSpState 的规则处理。
@@ -130,11 +113,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "changeSkinSpState"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_skin_sp_state_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_skin_sp_state_body))
     }
 
     /// 模块 #5：/charBuild/boostPotential 的规则处理（result 字段 + delta）。
@@ -162,13 +141,10 @@ impl PlayerWorker {
             "boostPotential"
         );
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::boost_potential_body(
-                outcome.result,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::boost_potential_body(
+            outcome.result,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #5：/charBuild/setCharVoiceLan 的规则处理。
@@ -187,11 +163,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "setCharVoiceLan"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_char_voice_lan_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::set_char_voice_lan_body))
     }
 
     /// 模块 #5：/charBuild/batchSetCharVoiceLan 的规则处理。
@@ -203,11 +175,7 @@ impl PlayerWorker {
         let outcome = dtnext_rules::batch_set_char_voice_lan(&mut self.player, package, voice_lan)
             .map_err(ShardError::from)?;
         tracing::info!(voice_lan = %voice_lan, changed = outcome.changed, "batchSetCharVoiceLan");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::batch_set_char_voice_lan_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::batch_set_char_voice_lan_body))
     }
 
     /// 模块 #5：/char/changeMarkStar 的规则处理。
@@ -222,11 +190,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "changeMarkStar"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_mark_star_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_mark_star_body))
     }
 
     /// 模块 #6：/charBuild/upgradeChar 的规则处理。
@@ -247,11 +211,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "upgradeChar"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_char_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::upgrade_char_body))
     }
 
     /// 模块 #6：/charBuild/evolveChar 的规则处理。
@@ -272,11 +232,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "evolveChar"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::evolve_char_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::evolve_char_body))
     }
 
     /// 模块 #6：/charBuild/evolveCharUseItem 的规则处理。
@@ -300,11 +256,7 @@ impl PlayerWorker {
         })
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "evolveCharUseItem");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::evolve_char_use_item_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::evolve_char_use_item_body))
     }
 
     /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem 的规则处理。
@@ -329,12 +281,9 @@ impl PlayerWorker {
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "upgradeCharLevelMaxUseItem");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_char_level_max_use_item_body(
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::upgrade_char_level_max_use_item_body(
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem 的规则处理。
@@ -365,12 +314,9 @@ impl PlayerWorker {
             "upgradeSpecializedSkillUseItem"
         );
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_specialized_skill_use_item_body(
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::upgrade_specialized_skill_use_item_body(
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #6：/charBuild/setEquipment 的规则处理。
@@ -390,11 +336,7 @@ impl PlayerWorker {
         )
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, equip = %equip_id, changed = outcome.changed, "setEquipment");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_equipment_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::set_equipment_body))
     }
 
     /// 模块 #6：/charBuild/unlockEquipment 的规则处理。
@@ -420,13 +362,10 @@ impl PlayerWorker {
             return Err(dtnext_rules::RuleError::bad_request("无法解锁该模组：请检查干员、解锁条件与材料").into());
         }
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::unlock_equipment_body(
-                outcome.result,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::unlock_equipment_body(
+            outcome.result,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #6：/charBuild/upgradeEquipment 的规则处理。
@@ -454,34 +393,23 @@ impl PlayerWorker {
             return Err(dtnext_rules::RuleError::bad_request("无法升级该模组：请检查目标等级、信赖与材料").into());
         }
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_equipment_body(
-                outcome.result,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::upgrade_equipment_body(
+            outcome.result,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #5：/charBuild/lockChar 的校验（空操作，恒空增量）。
     pub(crate) fn lock_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
         dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
             .map_err(ShardError::from)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::lock_char_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::lock_char_body))
     }
 
     /// 模块 #5：/charBuild/sellChar 的校验（空操作，恒空增量）。
     pub(crate) fn sell_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
         dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
             .map_err(ShardError::from)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::sell_char_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::sell_char_body))
     }
 }

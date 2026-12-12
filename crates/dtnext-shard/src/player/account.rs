@@ -2,7 +2,6 @@
 
 use super::PlayerWorker;
 use crate::{ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
 
@@ -16,11 +15,7 @@ impl PlayerWorker {
         let changed = dtnext_rules::set_home_theme(&mut self.player, package, theme_id)
             .map_err(ShardError::from)?;
         tracing::info!(theme = %theme_id, changed, "homeThemeChange");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::home_theme_change_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::home_theme_change_body))
     }
 
     /// 模块 #7：/background/setBackground 的规则处理。
@@ -32,11 +27,7 @@ impl PlayerWorker {
         let changed = dtnext_rules::set_background(&mut self.player, package, bg_id)
             .map_err(ShardError::from)?;
         tracing::info!(background = %bg_id, changed, "setBackground");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_background_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::set_background_body))
     }
 
     /// 模块 #7：/setting/perf/setLowPower 的规则处理。
@@ -44,11 +35,7 @@ impl PlayerWorker {
         let changed =
             dtnext_rules::set_low_power(&mut self.player, new_value).map_err(ShardError::from)?;
         tracing::info!(new_value, changed, "setLowPower");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_low_power_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::set_low_power_body))
     }
 
     /// 模块 #7：/npcAudio/changeLan 的规则处理（未知干员回 result:1）。
@@ -63,24 +50,17 @@ impl PlayerWorker {
                 .map_err(ShardError::from)?;
         tracing::info!(char_id = %char_id, voice_lan = %voice_lan, result = outcome.result, changed = outcome.changed, "npcAudioChangeLan");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::npc_audio_change_lan_body(
-                outcome.result,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::npc_audio_change_lan_body(
+            outcome.result,
+            part.as_bytes(),
+        )))
     }
 
     pub(crate) fn char_rotation_set_preset_random_response(
         &mut self, enabled: bool, preset_id: &str, package: Option<&Package>,
     ) -> ShardResult {
         dtnext_rules::set_preset_random(&mut self.player, package, enabled, preset_id)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::char_rotation_set_preset_random_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::char_rotation_set_preset_random_body))
     }
 
     /// 模块 #7：/charRotation/setCurrent 的规则处理。
@@ -92,11 +72,7 @@ impl PlayerWorker {
         let changed = dtnext_rules::set_current(&mut self.player, package, preset_id)
             .map_err(ShardError::from)?;
         tracing::info!(inst_id = %preset_id, changed, "charRotationSetCurrent");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::char_rotation_set_current_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::char_rotation_set_current_body))
     }
 
     /// 模块 #7：/charRotation/createPreset 的规则处理（回新 instId）。
@@ -109,13 +85,10 @@ impl PlayerWorker {
         tracing::info!(inst_id = %inst_id, "charRotationCreatePreset");
         let part = self.take_delta_part();
         let inst_bytes = serde_json::to_vec(&inst_id).unwrap_or_default();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::char_rotation_create_preset_body(
-                &inst_bytes,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::char_rotation_create_preset_body(
+            &inst_bytes,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #7：/charRotation/deletePreset 的规则处理。
@@ -123,11 +96,7 @@ impl PlayerWorker {
         let changed =
             dtnext_rules::delete_preset(&mut self.player, preset_id).map_err(ShardError::from)?;
         tracing::info!(inst_id = %preset_id, changed, "charRotationDeletePreset");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::char_rotation_delete_preset_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::char_rotation_delete_preset_body))
     }
 
     /// 模块 #7：/charRotation/updatePreset 的规则处理。
@@ -142,13 +111,10 @@ impl PlayerWorker {
             .map_err(ShardError::from)?;
         tracing::info!(inst_id = %preset_id, changed = outcome.changed, result = outcome.result, "charRotationUpdatePreset");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::char_rotation_update_preset_body(
-                outcome.result,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::char_rotation_update_preset_body(
+            outcome.result,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #9：/businessCard/editNameCard 的规则处理（仅 delta）。
@@ -161,11 +127,7 @@ impl PlayerWorker {
         let changed = dtnext_rules::edit_name_card(&mut self.player, package, flag, content)
             .map_err(ShardError::from)?;
         tracing::info!(flag, changed, "editNameCard");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::business_card_edit_name_card_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::business_card_edit_name_card_body))
     }
 
     pub(crate) fn use_item_response(
@@ -197,11 +159,7 @@ impl PlayerWorker {
         )
         .map_err(ShardError::from)?;
         tracing::info!(count = outcome.count, "setAssistCharList");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_assist_char_list_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::set_assist_char_list_body))
     }
 
     /// 社交：写勋章展示列表并回传 delta 信封。
@@ -222,10 +180,7 @@ impl PlayerWorker {
         } else {
             self.take_delta_part()
         };
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_card_show_medal_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::set_card_show_medal_body(part.as_bytes())))
     }
 
     /// 社交：领取昨日信用并返回原生 RewardItemModel 列表。
@@ -242,13 +197,10 @@ impl PlayerWorker {
         let reward =
             serde_json::to_vec(&reward).map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::receive_social_point_body(
-                &reward,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::receive_social_point_body(
+            &reward,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #3：/user/changeSecretary 响应（只回 delta）。
@@ -269,11 +221,7 @@ impl PlayerWorker {
             char_inst_id = char_inst_id,
             "changeSecretary"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_secretary_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_secretary_body))
     }
 
     /// 模块 #3：/user/changeAvatar 响应（只回 delta）。
@@ -290,11 +238,7 @@ impl PlayerWorker {
             avatar_id = avatar_id,
             "changeAvatar"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_avatar_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_avatar_body))
     }
 
     /// 模块 #3：/user/changeResume 响应（result 恒 0 + delta）。
@@ -302,10 +246,7 @@ impl PlayerWorker {
         dtnext_rules::change_resume(&mut self.player, resume).map_err(ShardError::from)?;
         tracing::info!("changeResume");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_resume_body(0, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::change_resume_body(0, part.as_bytes())))
     }
 
     /// 模块 #3：/user/bindNickName 响应（result = evaluateNickName，非 0 不写）。
@@ -314,10 +255,7 @@ impl PlayerWorker {
             dtnext_rules::bind_nick_name(&mut self.player, nick_name).map_err(ShardError::from)?;
         tracing::info!(result, "bindNickName");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::bind_nick_name_body(result, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::bind_nick_name_body(result, part.as_bytes())))
     }
 
     /// 模块 #3：/user/useRenameCard 响应（昵称被拒时 result 非 0 且不消耗改名卡）。
@@ -342,13 +280,10 @@ impl PlayerWorker {
         .map_err(ShardError::from)?;
         tracing::info!(item_id, result = outcome.result, "useRenameCard");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::use_rename_card_body(
-                outcome.result,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::use_rename_card_body(
+            outcome.result,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #3：/user/buyAp 响应（额度耗尽回 result:1 + 空增量）。
@@ -358,10 +293,7 @@ impl PlayerWorker {
         let result = if outcome.allowed { 0 } else { 1 };
         tracing::info!(allowed = outcome.allowed, ap = outcome.ap, "buyAp");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::buy_ap_body(result, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::buy_ap_body(result, part.as_bytes())))
     }
 
     /// 模块 #3：/user/exchangeDiamondShard 响应（余额不足回业务 result，不写增量）。
@@ -381,18 +313,11 @@ impl PlayerWorker {
                 });
                 let bytes = serde_json::to_vec(&body)
                     .map_err(|err| ShardError::internal(err.to_string()))?;
-                Ok(ShardReply {
-                    bytes: Bytes::from(bytes),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(bytes))
             }
             dtnext_rules::DiamondShardOutcome::Ok { shard } => {
                 tracing::info!(count = count, shard = shard, "exchangeDiamondShard");
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::exchange_diamond_shard_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::exchange_diamond_shard_body))
             }
         }
     }
@@ -419,10 +344,7 @@ impl PlayerWorker {
         let granted = serde_json::to_vec(&outcome.items)
             .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(body(&granted, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(body(&granted, part.as_bytes())))
     }
 }
 

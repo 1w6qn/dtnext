@@ -1,7 +1,7 @@
 use dtnext_rules::multiplay_verify2::{self, Action};
 use serde_json::Value;
 
-use super::{ShardError, ShardResult, ShardWorker, persist};
+use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
 
 impl ShardWorker {
     pub(super) fn refresh_multiplay_verify2(
@@ -47,9 +47,7 @@ impl ShardWorker {
                         dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
                     response["playerDataDelta"] = delta;
                 }
-                Self::tower_bytes(
-                    serde_json::to_vec(&response)?,
-                )
+                ShardReply::json(&response)
             },
         )
     }

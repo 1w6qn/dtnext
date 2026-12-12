@@ -11,62 +11,47 @@ impl ShardWorker {
         action: &str,
         args: &Value,
     ) -> ShardResult {
-        let state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let mut staged = PlayerWorker::new(state, self.resources.package.clone());
-        // 序号随本次开战一同落 WAL，冻结时钟和进程重启均不会复用已接受的战斗号。
-        let sequence = staged
-            .player
-            .get_i64(&["dnExt", "aprilFool", "sequence"])
-            .unwrap_or(0);
-        let battle_id = format!("april:{uid}:{sequence}");
-        let mut result = dtnext_rules::april_fool::execute(
-            &mut staged.player,
-            self.resources.package.as_deref(),
-            now,
-            family,
-            action,
-            args,
-            &battle_id,
-        )
-        .map_err(ShardError::from)?;
-        if action == "battleFinish" {
-            // 所有族的结算基类均为 DefaultFinishBattleResponse；派生字段保留覆盖值。
-            for (key, value) in json!({"result":0,"apFailReturn":0,"itemReturn":[],"rewards":[],
-                "unusualRewards":[],"overrideRewards":[],"additionalRewards":[],
-                "diamondMaterialRewards":[],"furnitureRewards":[],"goldScale":1,"expScale":1,
-                "firstRewards":[],"unlockStages":[],"pryResult":[],"alert":[],"suggestFriend":false})
-                .as_object().unwrap() {
-                result.as_object_mut().ok_or_else(|| ShardError::internal("无效的活动响应"))?
-                    .entry(key.clone()).or_insert_with(|| value.clone());
-            }
-        }
-        let current = self.players.get_mut(uid).expect("april player prepared");
-        let partitions = persist::changed_partitions(&mut current.player, &mut staged.player)?;
-        let delta = if action == "liveSettle" {
-            // 重送同一直播结算时，客户端也要拿到首次提交的任务和档案进度。
-            staged.take_delta_part_with_forced(&[&["aprilFool", "act4fun"]])
+        // 重送同一直播结算时，客户端也要拿到首次提交的任务和档案进度。
+        let forced: &[&[&str]] = if action == "liveSettle" {
+            &[&["aprilFool", "act4fun"]]
         } else {
-            staged.take_delta_part()
+            &[]
         };
-        let delta: Value = dtnext_json::from_str(&format!("{{{delta}}}"))?;
-        result
-            .as_object_mut()
-            .ok_or_else(|| ShardError::internal("无效的活动响应"))?
-            .insert("playerDataDelta".to_owned(), delta);
-        let bytes =
-            serde_json::to_vec(&result)?;
-        if !partitions.is_empty() {
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("愚人节活动写入需要持久化日志"))?
-                .append_checked(now, uid, persist::OP_APRIL_FOOL_COMMIT, partitions)
-                .map_err(anyhow_to_shard)?;
-        }
-        let current = self.players.get_mut(uid).expect("april player prepared");
-        current.publish_state(staged.player);
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        self.commit_logged_object(
+            uid,
+            now,
+            persist::OP_APRIL_FOOL_COMMIT,
+            "愚人节活动写入需要持久化日志",
+            "无效的活动响应",
+            forced,
+            |player, package| {
+                // 序号随本次开战一同落 WAL，冻结时钟和进程重启均不会复用已接受的战斗号。
+                let sequence = player
+                    .get_i64(&["dnExt", "aprilFool", "sequence"])
+                    .unwrap_or(0);
+                let battle_id = format!("april:{uid}:{sequence}");
+                let mut result = dtnext_rules::april_fool::execute(
+                    player,
+                    package,
+                    now,
+                    family,
+                    action,
+                    args,
+                    &battle_id,
+                )?;
+                if action == "battleFinish" {
+                    // 所有族的结算基类均为 DefaultFinishBattleResponse；派生字段保留覆盖值。
+                    for (key, value) in json!({"result":0,"apFailReturn":0,"itemReturn":[],"rewards":[],
+                        "unusualRewards":[],"overrideRewards":[],"additionalRewards":[],
+                        "diamondMaterialRewards":[],"furnitureRewards":[],"goldScale":1,"expScale":1,
+                        "firstRewards":[],"unlockStages":[],"pryResult":[],"alert":[],"suggestFriend":false})
+                        .as_object().unwrap() {
+                        result.as_object_mut().ok_or_else(|| ShardError::internal("无效的活动响应"))?
+                            .entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+                Ok(result)
+            },
+        )
     }
 }

@@ -73,7 +73,7 @@ impl ShardWorker {
             self.commit_user_request_checked(uid, ts, persist::OP_NEW_ROLE_SYNC, |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("开局内容包不可用"))?;
                 dtnext_rules::onboarding::initialize(&mut player.player, package, ts)?;
-                Self::tower_bytes(Vec::new())
+                Ok(())
             })?;
         }
         self.refresh_backflow(uid, ts, true)?;

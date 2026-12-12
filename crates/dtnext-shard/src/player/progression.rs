@@ -6,7 +6,6 @@ use crate::activities::{
     side_story::{act35side, act38side, act44side, act55side},
 };
 use crate::{ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
 use dtnext_rules::activity_checkin::CheckinAction;
@@ -40,11 +39,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "confirmMission"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::confirm_mission_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::confirm_mission_body))
     }
 
     /// 模块 #4：/mission/confirmMissionList 响应（批量领取，items 已按 id 合并）。
@@ -71,10 +66,7 @@ impl PlayerWorker {
         );
         let items = Self::granted_items_json(&outcome.items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::confirm_mission_list_body(&items, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::confirm_mission_list_body(&items, part.as_bytes())))
     }
 
     /// 模块 #4：/mission/autoConfirmMissions 响应（按类型批量领取）。
@@ -101,13 +93,10 @@ impl PlayerWorker {
         );
         let items = Self::granted_items_json(&outcome.items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::auto_confirm_missions_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::auto_confirm_missions_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     /// /mission/confirmMissionGroup：items 对应 C# MissionGroupRewards（含 charGet）。
@@ -135,13 +124,10 @@ impl PlayerWorker {
         let items = serde_json::to_vec(&outcome.group_rewards)
             .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::confirm_mission_group_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::confirm_mission_group_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #4：/mission/confirmMultiGroupMissionList 响应（先逐条确认任务、再逐组领取，合并 items）。
@@ -172,13 +158,10 @@ impl PlayerWorker {
         let items = serde_json::to_vec(&outcome.reward_items)
             .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::confirm_multi_group_mission_list_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::confirm_multi_group_mission_list_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     /// /mission/exchangeMissionRewards：C# ExchangeMissionRewardsResponse 只声明增量信封。
@@ -203,11 +186,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "exchangeMissionRewards"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::exchange_mission_rewards_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::exchange_mission_rewards_body))
     }
 
     /// 模块 #9：/reslock/* 的规则处理（四方向共用一个响应形状：仅 delta）。
@@ -246,10 +225,7 @@ impl PlayerWorker {
                 response::reslock_unlock_consumable_body(part.as_bytes())
             }
         };
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
 
     /// 模块 #9：/medal/rewardMedal 的规则处理（items + delta）。
@@ -272,13 +248,10 @@ impl PlayerWorker {
         );
         let items = Self::granted_items_json(&outcome.items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::medal_reward_medal_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::medal_reward_medal_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #9：/medal/setCustomData 的规则处理（仅 delta）。
@@ -290,11 +263,7 @@ impl PlayerWorker {
         let changed = dtnext_rules::medal::set_custom_data_v2(&mut self.player, index, data)
             .map_err(ShardError::from)?;
         tracing::info!(changed, "setMedalCustomData");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::medal_set_custom_data_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::medal_set_custom_data_body))
     }
 
     /// 模块 #9：/user/checkIn 的规则处理（签到奖励 + 订阅奖励 + delta）。
@@ -323,14 +292,11 @@ impl PlayerWorker {
         let sign_in = Self::granted_items_json(&outcome.sign_in)?;
         let subscription = Self::granted_items_json(&outcome.subscription)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::user_check_in_body(
-                &sign_in,
-                &subscription,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::user_check_in_body(
+            &sign_in,
+            &subscription,
+            part.as_bytes(),
+        )))
     }
 
     pub(crate) fn chain_login_reward_response(
@@ -346,13 +312,10 @@ impl PlayerWorker {
         tracing::info!(index, claimed = reward.is_some(), "getChainLogInReward");
         let reward = single_item_json(reward.as_ref())?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::activity_get_chain_log_in_reward_body(
-                &reward,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::activity_get_chain_log_in_reward_body(
+            &reward,
+            part.as_bytes(),
+        )))
     }
 
     pub(crate) fn chain_login_final_rewards_response(
@@ -367,13 +330,10 @@ impl PlayerWorker {
         tracing::info!(items = rewards.len(), "getChainLogInFinalRewards");
         let rewards = Self::granted_items_json(&rewards)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::activity_get_chain_log_in_final_rewards_body(
-                &rewards,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::activity_get_chain_log_in_final_rewards_body(
+            &rewards,
+            part.as_bytes(),
+        )))
     }
 
     pub(crate) fn open_server_checkin_reward_response(
@@ -394,13 +354,10 @@ impl PlayerWorker {
         );
         let reward = single_item_json(reward.as_ref())?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::activity_get_open_server_check_in_reward_body(
-                &reward,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::activity_get_open_server_check_in_reward_body(
+            &reward,
+            part.as_bytes(),
+        )))
     }
 
     pub(crate) fn activity_checkin_response(
@@ -456,14 +413,11 @@ impl PlayerWorker {
             };
             let awards = encode("awards")?;
             let zone_awards = encode("zoneAwards")?;
-            return Ok(ShardReply {
-                bytes: Bytes::from(response::activity_float_parade_raffle_body(
-                    &awards,
-                    &zone_awards,
-                    part.as_bytes(),
-                )),
-                gzip: false,
-            });
+            return Ok(ShardReply::plain(response::activity_float_parade_raffle_body(
+                &awards,
+                &zone_awards,
+                part.as_bytes(),
+            )));
         }
         let serde_json::Value::Object(mut response) = fields else {
             return Err(ShardError::internal("活动签到规则返回了非对象响应"));
@@ -471,10 +425,7 @@ impl PlayerWorker {
         let delta = dtnext_json::from_str(&format!("{{{part}}}"))?;
         response.insert("playerDataDelta".to_string(), delta);
         let bytes = serde_json::to_vec(&serde_json::Value::Object(response))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
 
     /// 模块 #9：/user/recvLongTermCheckInReward 的规则处理（一次性奖励 + 领取记录）。
@@ -492,13 +443,10 @@ impl PlayerWorker {
         tracing::info!(group_id, rewards = items.len(), "recvLongTermCheckInReward");
         let rewards = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::user_recv_long_term_check_in_reward_body(
-                &rewards,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::user_recv_long_term_check_in_reward_body(
+            &rewards,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #9：/user/receiveTeamCollectionReward 的规则处理（items + delta）。
@@ -519,13 +467,10 @@ impl PlayerWorker {
         );
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::user_receive_team_collection_reward_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::user_receive_team_collection_reward_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #10：/storyreview/markStoryAcceKnown 的规则处理（只回增量）。
@@ -533,11 +478,7 @@ impl PlayerWorker {
         let changed =
             dtnext_rules::mark_story_acce_known(&mut self.player).map_err(ShardError::from)?;
         tracing::info!(changed, "markStoryAcceKnown");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::storyreview_mark_acce_known_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::storyreview_mark_acce_known_body))
     }
 
     /// 模块 #10：/storyreview/readStory 的规则处理（readCount + delta）。
@@ -551,13 +492,10 @@ impl PlayerWorker {
             .map_err(ShardError::from)?;
         tracing::info!(story_id, read_count, "readStory");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::storyreview_read_story_body(
-                read_count.unwrap_or(0),
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::storyreview_read_story_body(
+            read_count.unwrap_or(0),
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #10：/storyreview/unlockStoryByCoin 的规则处理（unlockTs + delta）。
@@ -572,13 +510,10 @@ impl PlayerWorker {
                 .map_err(ShardError::from)?;
         tracing::info!(story_id, unlock_ts, "unlockStoryByCoin");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::storyreview_unlock_story_by_coin_body(
-                unlock_ts.unwrap_or(0),
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::storyreview_unlock_story_by_coin_body(
+            unlock_ts.unwrap_or(0),
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #10：/storyreview/rewardGroup 的规则处理（items + delta）。
@@ -593,13 +528,10 @@ impl PlayerWorker {
         tracing::info!(group_id, items = items.len(), "rewardGroup");
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::storyreview_reward_group_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::storyreview_reward_group_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     pub(crate) fn story_review_trail_reward_response(
@@ -614,14 +546,11 @@ impl PlayerWorker {
         let items = Self::granted_items_json(&outcome.items)?;
         let push = push::append_encoded(None, outcome.push_messages)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::storyreview_trail_reward_body(
-                &items,
-                push.as_deref(),
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::storyreview_trail_reward_body(
+            &items,
+            push.as_deref(),
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #10：/story/finishStory 的内容包奖励、引导进度与 delta。
@@ -636,10 +565,7 @@ impl PlayerWorker {
         tracing::info!(story_id, items = items.len(), "finishStory");
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::story_finish_story_body(&items, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::story_finish_story_body(&items, part.as_bytes())))
     }
 
     /// 模块 #11：/charBuild/getSpCharMissionReward 的规则处理（items + delta）。
@@ -669,13 +595,10 @@ impl PlayerWorker {
         );
         let items = Self::granted_items_json(&outcome.items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::char_build_get_sp_char_mission_reward_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::char_build_get_sp_char_mission_reward_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #11：/charBuild/addonStory/unlock 的规则处理（rewards 恒 null + pushMessage + delta）。
@@ -700,14 +623,11 @@ impl PlayerWorker {
             .unwrap_or_else(|_| b"[]".to_vec())
         };
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::char_build_addon_story_unlock_body(
-                b"null",
-                &push,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::char_build_addon_story_unlock_body(
+            b"null",
+            &push,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #8：/quest/squadFormation 的规则处理（编队槽位覆盖）。
@@ -721,11 +641,7 @@ impl PlayerWorker {
             dtnext_rules::squad_formation(&mut self.player, package.as_deref(), squad_id, slots)
                 .map_err(ShardError::from)?;
         tracing::info!(squad_id, changed, "squadFormation");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_squad_formation_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::quest_squad_formation_body))
     }
 
     /// 模块 #8：/quest/changeSquadName 的规则处理。
@@ -736,13 +652,10 @@ impl PlayerWorker {
                 .map_err(ShardError::from)?;
         tracing::info!(squad_id, changed, "changeSquadName");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_change_squad_name_body(
-                b"0",
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::quest_change_squad_name_body(
+            b"0",
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #8：/quest/unlockHideStage 的规则处理（未知关卡 400）。
@@ -755,11 +668,7 @@ impl PlayerWorker {
         let changed = dtnext_rules::unlock_hide_stage(&mut self.player, package, now, stage_id)
             .map_err(ShardError::from)?;
         tracing::info!(stage_id, changed, "unlockHideStage");
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_unlock_hide_stage_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::quest_unlock_hide_stage_body))
     }
 
     /// 模块 #8：/quest/editStageSixStarTag 的规则处理（六星词条保存）。
@@ -775,12 +684,9 @@ impl PlayerWorker {
             .map_err(ShardError::from)?;
         tracing::info!(stage_id, runes = selected.len(), "editStageSixStarTag");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_edit_stage_six_star_tag_body(
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::quest_edit_stage_six_star_tag_body(
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #8：/quest/confirmSixStarReward 的规则处理（里程碑发奖 + 解锁关卡）。
@@ -804,13 +710,10 @@ impl PlayerWorker {
         tracing::info!(group_id, rewards = items.len(), "confirmSixStarReward");
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_confirm_six_star_reward_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::quest_confirm_six_star_reward_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #8：/quest/finishStoryStage 的规则处理（首通奖励 + result）。
@@ -860,14 +763,11 @@ impl PlayerWorker {
         let push = push::append_encoded(push, outcome.activity_push)?;
         let part = self.take_delta_part();
         Ok((
-            ShardReply {
-                bytes: Bytes::from(response::quest_finish_story_stage_body(
-                    &rewards,
-                    push.as_deref(),
-                    part.as_bytes(),
-                )),
-                gzip: false,
-            },
+            ShardReply::plain(response::quest_finish_story_stage_body(
+                &rewards,
+                push.as_deref(),
+                part.as_bytes(),
+            )),
             counter,
         ))
     }
@@ -883,13 +783,10 @@ impl PlayerWorker {
         tracing::info!(items = items.len(), "getMainlineCache");
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_get_mainline_cache_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::quest_get_mainline_cache_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #8：/quest/getCowLevelReward 的规则处理（幂等：已领不再发）。
@@ -904,13 +801,10 @@ impl PlayerWorker {
         tracing::info!(stage_id, rewards = rewards.len(), "getCowLevelReward");
         let rewards = Self::granted_items_json(&rewards)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_get_cow_level_reward_body(
-                &rewards,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::quest_get_cow_level_reward_body(
+            &rewards,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #8：/quest/getMainlineRecordRewards，按绑定关卡发奖并保留实际 ItemGet.charGet。
@@ -927,12 +821,9 @@ impl PlayerWorker {
         let items = serde_json::to_vec(&outcome.reward_items)
             .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_get_mainline_record_rewards_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::quest_get_mainline_record_rewards_body(
+            &items,
+            part.as_bytes(),
+        )))
     }
 }

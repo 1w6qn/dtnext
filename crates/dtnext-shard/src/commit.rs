@@ -13,11 +13,11 @@ fn initialize_current_building_skill_scope(player: &mut PlayerState, resources: 
 }
 
 impl ShardWorker {
-    pub(super) fn commit_staged_request<T>(
+    pub(super) fn commit_staged_request<T, R>(
         &mut self, uid: &str,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> Result<T, ShardError>,
-        before_publish: impl FnOnce(&mut Self, &mut PlayerState, T) -> ShardResult,
-    ) -> ShardResult {
+        before_publish: impl FnOnce(&mut Self, &mut PlayerState, T) -> ShardResult<R>,
+    ) -> ShardResult<R> {
         let mut staged = self.player_mut(uid).map_err(anyhow_to_shard)?.fork_request();
         let result = action(&mut staged, self.resources.package.as_deref())?;
         let reply = before_publish(self, &mut staged.player, result)?;
@@ -52,6 +52,38 @@ impl ShardWorker {
         Ok(())
     }
 
+    /// 此类写入即使在内存模式也要求非空变更先落日志。无变更时仍发布 delta 的消费。
+    pub(super) fn commit_logged_object(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        missing_store: &'static str,
+        invalid_body: &'static str,
+        forced: &[&[&str]],
+        apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> ShardResult<serde_json::Value>,
+    ) -> ShardResult {
+        let mut staged = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let mut body = apply(&mut staged, self.resources.package.as_deref())?;
+        let current = self.players.get_mut(uid).expect("player was prepared");
+        let partitions = persist::changed_partitions(&mut current.player, &mut staged)?;
+        let fields = staged.take_delta_fields(forced);
+        let delta = dtnext_json::from_str(&format!("{{{fields}}}"))?;
+        body.as_object_mut()
+            .ok_or_else(|| ShardError::internal(invalid_body))?
+            .insert("playerDataDelta".to_owned(), delta);
+        let reply = ShardReply::json(&body)?;
+        if !partitions.is_empty() {
+            self.store
+                .as_mut()
+                .ok_or_else(|| ShardError::unavailable(missing_store))?
+                .append_checked(now, uid, operation, partitions)
+                .map_err(anyhow_to_shard)?;
+        }
+        current.publish_state(staged);
+        Ok(reply)
+    }
+
     pub(super) fn commit_package_request(
         &mut self,
         uid: &str,
@@ -62,14 +94,27 @@ impl ShardWorker {
     ) -> ShardResult {
         self.commit_user_request_checked(uid, now, operation, |player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable(missing_package))?;
-            Self::tower_bytes(action(player, package)?)
-        })
+            action(player, package)
+        }).map(ShardReply::plain)
     }
 
-    pub(super) fn commit_user_request_checked(&mut self, uid: &str, now: i64, operation: u16, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
+    pub(super) fn commit_user_request_checked<T>(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
+    ) -> ShardResult<T> {
         self.commit_user_partitions(uid, now, operation, AppendDurability::Flush, action)
     }
-    pub(super) fn commit_user_partitions(&mut self, uid: &str, now: i64, operation: u16, durability: AppendDurability, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
+    pub(super) fn commit_user_partitions<T>(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        durability: AppendDurability,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
+    ) -> ShardResult<T> {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
             worker.append_player_result_durable(uid, now, operation, staged, durability)?;
             Ok(reply)
@@ -86,7 +131,13 @@ impl ShardWorker {
             Ok(reply)
         })
     }
-    pub(super) fn commit_current_mission_request(&mut self, uid: &str, now: i64, operation: u16, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
+    pub(super) fn commit_current_mission_request<T>(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
+    ) -> ShardResult<T> {
         self.commit_user_request_checked(uid, now, operation, |player, package| {
             if let Some(package) = package { dtnext_rules::mission::refresh_mission_period(&mut player.player, package, now)?; }
             action(player, package)
@@ -94,7 +145,8 @@ impl ShardWorker {
     }
     pub(super) fn commit_campaign_request(&mut self, uid: &str, now: i64, op: u16, missing_package: &'static str, action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, Vec<u8>), ShardError>) -> ShardResult {
         let package = self.resources.package.clone().ok_or_else(|| ShardError::internal(missing_package))?;
-        self.commit_user_request_checked(uid, now, op, |staged, _| { let (_, body) = action(staged, &package)?; Self::tower_bytes(body) })
+        self.commit_user_request_checked(uid, now, op, |staged, _| action(staged, &package))
+            .map(|(_, body)| ShardReply::plain(body))
     }
     pub(super) fn commit_rlv2_scrap_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult) -> ShardResult {
         self.commit_user_request_checked(uid, now, op, |staged, package| {

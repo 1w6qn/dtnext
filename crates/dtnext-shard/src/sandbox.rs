@@ -5,7 +5,7 @@ use dtnext_rules::{
 };
 use serde_json::Value;
 
-use super::{persist, ShardError, ShardResult, ShardWorker};
+use super::{persist, ShardError, ShardReply, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_sandbox_v2(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -18,9 +18,8 @@ impl ShardWorker {
                 sandbox_v2::refresh(&mut player.player, package, content, uid, now)
                     .map_err(super::anyhow_to_shard)?;
             }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn sandbox_v2_command(
@@ -81,9 +80,8 @@ impl ShardWorker {
         };
         self.commit_user_request_checked(uid, now, persist::OP_SANDBOX_V3, |player, _| {
             sandbox_v3::refresh(&mut player.player, content).map_err(super::anyhow_to_shard)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn sandbox_v3_command(
@@ -142,5 +140,5 @@ fn sandbox_response(response: Value, player: &mut super::player::PlayerWorker) -
         .position(|(key, _)| *key == "pushMessage")
         .unwrap_or(fields.len());
     fields.insert(push, ("playerDataDelta", Part::Delta(delta.as_bytes())));
-    ShardWorker::tower_bytes(encode::body(&fields))
+    Ok(ShardReply::plain(encode::body(&fields)))
 }

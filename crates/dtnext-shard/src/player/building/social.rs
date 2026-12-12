@@ -4,7 +4,6 @@ use crate::player_ops::building::ClueOp;
 use super::PlayerWorker;
 use dtnext_rules::building_report::assist_report_read;
 use crate::{anyhow_to_shard, ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
 use dtnext_rules::ClueConstants;
@@ -25,10 +24,7 @@ impl PlayerWorker {
             "visitBuilding"
         );
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::visit_building_body(b"null", b"[]", b"[]", 0, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::visit_building_body(b"null", b"[]", b"[]", 0, part.as_bytes())))
     }
 
     pub(crate) fn clue_response(
@@ -51,11 +47,7 @@ impl PlayerWorker {
                     social_point = outcome.social_point,
                     "getDailyClue"
                 );
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::get_daily_clue_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::get_daily_clue_body))
             }
             ClueOp::Send { clue_id, friend_id } => {
                 let outcome = dtnext_rules::send_clue(
@@ -73,21 +65,13 @@ impl PlayerWorker {
                     social_point = outcome.social_point,
                     "sendClue"
                 );
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::send_clue_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::send_clue_body))
             }
             ClueOp::SendAuto => {
                 let outcome = dtnext_rules::send_clue_auto(&mut self.player, clue, now)
                     .map_err(ShardError::from)?;
                 tracing::info!(sent = outcome.sent, clue = %outcome.clue_id, "sendClueAuto");
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::send_clue_auto_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::send_clue_auto_body))
             }
             ClueOp::Receive { clue_ids } => {
                 let outcome = dtnext_rules::clue::receive_clue_to_stock_at(
@@ -98,41 +82,26 @@ impl PlayerWorker {
                     social_point = outcome.social_point,
                     "receiveClueToStock"
                 );
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::receive_clue_to_stock_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::receive_clue_to_stock_body))
             }
             ClueOp::PutBoard { clue_id } => {
                 let outcome = dtnext_rules::put_clue_to_the_board(&mut self.player, clue_id)
                     .map_err(ShardError::from)?;
                 tracing::info!(placed = outcome.count, "putClueToTheBoard");
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::put_clue_to_the_board_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::put_clue_to_the_board_body))
             }
             ClueOp::PutBoardAuto => {
                 let outcome = dtnext_rules::put_clue_to_the_board_auto(&mut self.player, clue, now)
                     .map_err(ShardError::from)?;
                 tracing::info!(placed = outcome.count, "putClueToTheBoardAuto");
                 let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::put_clue_to_the_board_auto_body(outcome.count as i64, part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::put_clue_to_the_board_auto_body(outcome.count as i64, part.as_bytes())))
             }
             ClueOp::TakeBoard { ty } => {
                 let outcome = dtnext_rules::take_clue_from_board(&mut self.player, ty)
                     .map_err(ShardError::from)?;
                 tracing::info!(changed = outcome.changed, board = %ty, "takeClueFromBoard");
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::take_clue_from_board_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::take_clue_from_board_body))
             }
             ClueOp::DeleteOwn { clue_id } => {
                 let outcome = dtnext_rules::delete_own_clue(&mut self.player, clue, clue_id)
@@ -142,21 +111,13 @@ impl PlayerWorker {
                     social_point = outcome.social_point,
                     "deleteOwnClue"
                 );
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::delete_own_clue_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::delete_own_clue_body))
             }
             ClueOp::DeleteReceive { clue_id } => {
                 let outcome = dtnext_rules::delete_receive_clue(&mut self.player, clue_id)
                     .map_err(ShardError::from)?;
                 tracing::info!(deleted = outcome.deleted, "deleteReceiveClue");
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::delete_receive_clue_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::delete_receive_clue_body))
             }
             ClueOp::Box => {
                 dtnext_rules::clue::refresh_received_clue_day(&mut self.player, now)?;
@@ -169,10 +130,7 @@ impl PlayerWorker {
                     "getClueBox"
                 );
                 let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::get_clue_box_body(&boxed, part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::get_clue_box_body(&boxed, part.as_bytes())))
             }
             ClueOp::MeetingReward => {
                 let outcome = dtnext_rules::get_meetingroom_reward(&mut self.player)
@@ -189,13 +147,10 @@ impl PlayerWorker {
                 };
                 tracing::info!(granted = outcome.granted, "getMeetingroomReward");
                 let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::get_meetingroom_reward_body(
-                        &rewards,
-                        part.as_bytes(),
-                    )),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::get_meetingroom_reward_body(
+                    &rewards,
+                    part.as_bytes(),
+                )))
             }
             ClueOp::BoardContent => {
                 let board = dtnext_rules::get_message_board_content(&mut self.player, package.as_deref(), now)
@@ -207,19 +162,16 @@ impl PlayerWorker {
                     "getMessageBoardContent"
                 );
                 let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::get_message_board_content_body(
-                        &serde_json::to_vec(&board.this_week).expect("JSON visitors"),
-                        &serde_json::to_vec(&board.last_week).expect("JSON visitors"),
-                        board.today_visit,
-                        board.weekly_visit,
-                        board.last_week_visit,
-                        board.last_week_sp_reward,
-                        board.last_show_ts,
-                        part.as_bytes(),
-                    )),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::get_message_board_content_body(
+                    &serde_json::to_vec(&board.this_week).expect("JSON visitors"),
+                    &serde_json::to_vec(&board.last_week).expect("JSON visitors"),
+                    board.today_visit,
+                    board.weekly_visit,
+                    board.last_week_visit,
+                    board.last_week_sp_reward,
+                    board.last_show_ts,
+                    part.as_bytes(),
+                )))
             }
             ClueOp::ConfirmBoardReward => {
                 let outcome = dtnext_rules::confirm_message_board_reward(&mut self.player, package.as_deref(), now)
@@ -236,23 +188,16 @@ impl PlayerWorker {
                 };
                 tracing::info!(reward = outcome.reward, "confirmMessageBoardReward");
                 let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::confirm_message_board_reward_body(
-                        &reward,
-                        part.as_bytes(),
-                    )),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::confirm_message_board_reward_body(
+                    &reward,
+                    part.as_bytes(),
+                )))
             }
             ClueOp::StartInfoShare => {
                 dtnext_rules::start_info_share(&mut self.player, package.as_deref(), now)
                     .map_err(ShardError::from)?;
                 tracing::info!("startInfoShare");
-                let part = self.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::start_info_share_body(part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(self.delta_reply(response::start_info_share_body))
             }
             ClueOp::InfoShareReward { friend_count } => {
                 // 访客列表由 reactor 侧（好友图）拼；这里只回 delta 内层片段。
@@ -269,10 +214,7 @@ impl PlayerWorker {
                     search_credit = outcome.search_credit,
                     "getInfoShareReward"
                 );
-                Ok(ShardReply {
-                    bytes: Bytes::from(self.take_delta_part()),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(self.take_delta_part()))
             }
         }
     }
@@ -306,11 +248,7 @@ impl PlayerWorker {
             gain = outcome.gain,
             "gainIntimacy"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::gain_intimacy_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::gain_intimacy_body))
     }
 
     /// 模块 #2：/building/gainAllIntimacy。
@@ -343,16 +281,13 @@ impl PlayerWorker {
         );
         let push = crate::building::assist_favor_push(outcome.full_favor_assists);
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::gain_all_intimacy_body(
-                outcome.normal,
-                outcome.assist,
-                outcome.private_related,
-                part.as_bytes(),
-                push.as_deref(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::gain_all_intimacy_body(
+            outcome.normal,
+            outcome.assist,
+            outcome.private_related,
+            part.as_bytes(),
+            push.as_deref(),
+        )))
     }
 
     /// 模块 #2：/building/gainAssistIntimacy。
@@ -382,10 +317,7 @@ impl PlayerWorker {
         );
         let push = crate::building::assist_favor_push(outcome.reached_cap.then_some(char_inst_id));
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::gain_assist_intimacy_body(part.as_bytes(), push.as_deref())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::gain_assist_intimacy_body(part.as_bytes(), push.as_deref())))
     }
 
     /// 模块 #2：/building/confirmPrivateDormIntimacy（抬到上限）。
@@ -408,12 +340,9 @@ impl PlayerWorker {
             "confirmPrivateDormIntimacy"
         );
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::confirm_private_dorm_intimacy_body(
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::confirm_private_dorm_intimacy_body(
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #2：/building/getAssistReport（自身基建最近 4 个游戏日的副手报告）。
@@ -427,9 +356,6 @@ impl PlayerWorker {
         let reports = assist_report_read(&mut self.player, now, dtnext_rules::DEFAULT_MAX_FAVOR);
         let reports = serde_json::to_vec(&reports).unwrap_or_else(|_| b"[]".to_vec());
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::get_assist_report_body(&reports, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::get_assist_report_body(&reports, part.as_bytes())))
     }
 }

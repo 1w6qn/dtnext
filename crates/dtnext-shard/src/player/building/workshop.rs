@@ -2,7 +2,6 @@
 
 use super::PlayerWorker;
 use crate::{anyhow_to_shard, business_error, ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_rules::{FurnitureIndex, SynthesisOutcome};
@@ -29,15 +28,12 @@ impl PlayerWorker {
             .collect();
         let additional = serde_json::to_vec(&additional).unwrap_or_else(|_| b"[]".to_vec());
         let part = self.take_delta_part();
-        ShardReply {
-            bytes: Bytes::from(response::workshop_synthesis_body(
-                &results,
-                &additional,
-                outcome.ap_restore,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        }
+        ShardReply::plain(response::workshop_synthesis_body(
+            &results,
+            &additional,
+            outcome.ap_restore,
+            part.as_bytes(),
+        ))
     }
 
     /// 模块 #2：/building/upgradeDiyLevel（刷 event.building，不扣费）。
@@ -49,11 +45,7 @@ impl PlayerWorker {
             event_building = outcome.event_building,
             "upgradeDiyLevel"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_diy_level_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::upgrade_diy_level_body))
     }
 
     /// 模块 #2：/building/workshopDecomposition。
@@ -87,10 +79,7 @@ impl PlayerWorker {
             b"null".to_vec()
         };
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::workshop_decomposition_body(&results, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::workshop_decomposition_body(&results, part.as_bytes())))
     }
 
     /// 模块 #2：/building/saveDiyPresetSolution。
@@ -108,11 +97,7 @@ impl PlayerWorker {
             invalid = outcome.invalid,
             "saveDiyPresetSolution"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::save_diy_preset_solution_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::save_diy_preset_solution_body))
     }
 
     /// 模块 #2：/building/changeDiySolution。
@@ -138,11 +123,7 @@ impl PlayerWorker {
             comfort = outcome.comfort,
             "changeDiySolution"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_diy_solution_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_diy_solution_body))
     }
 
     /// /building/changeBGM：未知或锁定音乐保持本机原有 400 拒绝响应格式。
@@ -163,11 +144,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "changeBGM applied"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_bgm_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_bgm_body))
     }
 
     pub(crate) fn get_thumbnail_url_response(&mut self, solution_ids: &[i64]) -> ShardResult {
@@ -182,12 +159,9 @@ impl PlayerWorker {
             })
             .collect();
         let urls = serde_json::to_vec(&urls).map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(response::get_thumbnail_url_body(
-                &urls,
-                dtnext_contract::encode::EMPTY_DELTA,
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::get_thumbnail_url_body(
+            &urls,
+            dtnext_contract::encode::EMPTY_DELTA,
+        )))
     }
 }

@@ -336,7 +336,7 @@ impl ShardWorker {
             self.refresh_collection(uid, now)?;
             let live = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
             if !dtnext_rules::mission::collection::has_pending_refunds(live) {
-                return Ok(ShardReply { bytes, gzip: false });
+                return Ok(ShardReply::plain(bytes));
             }
             let list = self.mail_row(uid)?.unwrap_or_default();
             self.mail_deliver_collection_refunds(uid, list)?
@@ -362,7 +362,7 @@ impl ShardWorker {
                 player.mail_meta_cache = Some(CachedMailMeta { from, until, bytes: bytes.clone() });
             }
         }
-        Ok(ShardReply { bytes, gzip: false })
+        Ok(ShardReply::plain(bytes))
     }
 
     /// /mail/listMailBox：请求三列表任一命中即返回整封邮件。
@@ -394,10 +394,7 @@ impl ShardWorker {
             .map_err(|err| ShardError::internal(format!("encode mail box: {err}")))?;
         let surveys = serde_json::to_vec(&surveys)
             .map_err(|err| ShardError::internal(format!("encode survey mail box: {err}")))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(response::list_mail_box_body(&normal, &surveys, EMPTY_DELTA)),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::list_mail_box_body(&normal, &surveys, EMPTY_DELTA)))
     }
 
     /// /mail/receiveMail：先在独立状态准备，再原子提交邮箱、奖励和收藏历史。
@@ -413,10 +410,7 @@ impl ShardWorker {
         state.user.insert(uid.to_string(), list);
         let claim = state.receive(uid, mail_id, request_type, now);
         if claim.claims.is_empty() {
-            return Ok(ShardReply {
-                bytes: Bytes::from(response::receive_mail_body(0, b"[]", EMPTY_DELTA)),
-                gzip: false,
-            });
+            return Ok(ShardReply::plain(response::receive_mail_body(0, b"[]", EMPTY_DELTA)));
         }
         let list = state.user.remove(uid).unwrap_or_default();
         self.mail_commit(uid, now, &list, &list, &claim, MailReplyKind::Single)
@@ -436,10 +430,7 @@ impl ShardWorker {
         state.user.insert(uid.to_string(), list);
         let claim = state.receive_all(uid, mail_ids, sys_mail_ids, survey_mail_ids, now);
         if claim.claims.is_empty() {
-            return Ok(ShardReply {
-                bytes: Bytes::from(response::receive_all_mail_body(b"[]", EMPTY_DELTA)),
-                gzip: false,
-            });
+            return Ok(ShardReply::plain(response::receive_all_mail_body(b"[]", EMPTY_DELTA)));
         }
         let list = state.user.remove(uid).unwrap_or_default();
         self.mail_commit(uid, now, &list, &list, &claim, MailReplyKind::Batch)
@@ -470,10 +461,7 @@ impl ShardWorker {
             );
         }
         tracing::info!(removed, "removeAllReceivedMail");
-        Ok(ShardReply {
-            bytes: Bytes::from(response::remove_all_received_mail_body(EMPTY_DELTA)),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::remove_all_received_mail_body(EMPTY_DELTA)))
     }
 
     /// 保守兼容旧邮箱：仅成功读过/领过的普通邮件可回填，绝不从展示目录造历史。
@@ -643,10 +631,7 @@ impl ShardWorker {
             items = outcome.items.len(),
             "mail transaction committed"
         );
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
 
     /// 模块 #6：邮件附件发放（先写 WAL，再按条目入账）。
@@ -689,10 +674,7 @@ impl ShardWorker {
             "extra": extra.into_values().collect::<Vec<_>>(),
         }))
         .map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(body),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(body))
     }
 }
 
@@ -717,9 +699,6 @@ impl PlayerWorker {
         } else {
             response::receive_mail_body(0, &items, part.as_bytes())
         };
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
 }

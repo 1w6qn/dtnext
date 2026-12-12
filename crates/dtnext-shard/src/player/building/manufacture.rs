@@ -2,7 +2,6 @@
 
 use super::PlayerWorker;
 use crate::{ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_rules::{ManufactFormula, RuleError};
 use std::collections::HashMap;
@@ -33,13 +32,10 @@ impl PlayerWorker {
             self.refresh_manufacture_action(formulas, room_slot_ids, ts)?;
         }
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::settle_manufacture_body(
-                outcome.supplemented_rooms as i64,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::settle_manufacture_body(
+            outcome.supplemented_rooms as i64,
+            part.as_bytes(),
+        )))
     }
 
     fn refresh_manufacture_action(
@@ -90,13 +86,10 @@ impl PlayerWorker {
             "changeManufactureSolution applied"
         );
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_manufacture_solution_body(
-                false,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::change_manufacture_solution_body(
+            false,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #2：/building/accelerateSolution。
@@ -121,10 +114,6 @@ impl PlayerWorker {
             remain = outcome.remain,
             "accelerateSolution"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::accelerate_solution_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::accelerate_solution_body))
     }
 }

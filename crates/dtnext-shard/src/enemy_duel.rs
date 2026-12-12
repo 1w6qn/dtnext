@@ -2,7 +2,7 @@ use serde_json::to_vec as encode;
 use dtnext_rules::{RuleError, enemy_duel};
 use serde_json::{Value, json};
 
-use super::{PlayerWorker, ShardError, ShardResult, ShardWorker, anyhow_to_shard, persist};
+use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist};
 
 const SEQUENCE: &[&str] = &["dnExt", "enemyDuel", "sequence"];
 
@@ -13,9 +13,8 @@ impl ShardWorker {
         }
         self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, |player, package| {
             enemy_duel::refresh(&mut player.player, package, now)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn enemy_duel_command(
@@ -32,7 +31,7 @@ impl ShardWorker {
             let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
             let mode = enemy_duel::mode(player, package.as_deref(), now, activity_id, mode_id)?;
             let brief = dtnext_rules::social_profile(player, uid);
-            return Self::tower_bytes(encode(&json!({ "mode": mode, "playerBrief": brief }))?);
+            return ShardReply::json(&json!({ "mode": mode, "playerBrief": brief }));
         }
 
         self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, |player, package| {
@@ -60,9 +59,9 @@ impl ShardWorker {
                 enemy_duel::execute(&mut player.player, package, now, action, args)?
             };
             if action == "recordMulti" {
-                return Self::tower_bytes(encode(&result)?);
+                return ShardReply::json(&result);
             }
-            Self::tower_bytes(reply_with_delta(player, result)?)
+            Ok(ShardReply::plain(reply_with_delta(player, result)?))
         })
     }
 }

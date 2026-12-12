@@ -51,7 +51,7 @@ impl BodyCache {
             (true, Some(slot)) => slot.get()?.as_ref().map(|bytes| crate::ShardReply {
                 bytes: bytes.clone(), gzip: true,
             }),
-            (false, None) => Some(crate::ShardReply { bytes: self.bytes.clone(), gzip: false }),
+            (false, None) => Some(crate::ShardReply::plain(self.bytes.clone())),
             _ => None,
         }
     }
@@ -157,6 +157,10 @@ impl PlayerWorker {
         let list = dtnext_rules::social_profile::own_medal_boards_for_wire(&mut self.player)?;
         let mut view = self.player.fork();
         view.set_value(&["social", "medalBoardList"], list).ok()?.then_some(view)
+    }
+
+    pub(super) fn delta_reply(&mut self, encode: fn(&[u8]) -> Vec<u8>) -> crate::ShardReply {
+        crate::ShardReply::plain(encode(self.take_delta_part().as_bytes()))
     }
 
     pub(super) fn take_delta_part(&mut self) -> String {

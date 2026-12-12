@@ -44,7 +44,7 @@ impl ShardWorker {
         );
         let push_message = Self::quest_finish_push(&mut outcome, activities, activity_notices)?;
         if let Some(id) = entry.act24_id {
-            let part = self.tower_part(uid);
+            let part = self.take_player_delta_part(uid);
             let push_message =
                 act24side::with_unlock_push(push_message, id, &outcome.act24side.unlocked_tools)?;
             let regular = Self::granted_items_json(&outcome.act24side.regular)?;
@@ -52,7 +52,7 @@ impl ShardWorker {
             let meal = Self::granted_items_json(&outcome.act24side.meal)?;
             let fields = FinishFields::encode(&outcome)?;
             let ticket_refund = FinishFields::item_return(&outcome)?;
-            return Self::tower_bytes(response::act24side_battle_finish_body(
+            return Ok(ShardReply::plain(response::act24side_battle_finish_body(
                 outcome.result,
                 outcome.ap_fail_return,
                 ticket_refund.as_deref(),
@@ -72,7 +72,7 @@ impl ShardWorker {
                 &first,
                 &meal,
                 part.as_bytes(),
-            ));
+            )));
         }
         self.quest_finish_receipt(uid, &outcome, push_message.as_deref(), None)
     }
@@ -134,12 +134,12 @@ impl ShardWorker {
     ) -> ShardResult {
         let part = self.quest_reply_delta(uid, cached_delta);
         let id = serde_json::to_vec(battle_id)?;
-        Self::tower_bytes(response::quest_battle_continue_body(
+        Ok(ShardReply::plain(response::quest_battle_continue_body(
             i64::from(!battle_id.is_empty()),
             &id,
             ap_fail_return,
             part.as_bytes(),
-        ))
+        )))
     }
 
     pub(super) fn quest_finish_receipt(
@@ -150,11 +150,11 @@ impl ShardWorker {
         cached_delta: Option<&str>,
     ) -> ShardResult {
         let part = self.quest_reply_delta(uid, cached_delta);
-        Self::tower_bytes(Self::quest_finish_receipt_bytes(
+        Ok(ShardReply::plain(Self::quest_finish_receipt_bytes(
             outcome,
             push_message,
             &part,
-        )?)
+        )?))
     }
 
     pub(super) fn quest_finish_receipt_bytes(
@@ -188,9 +188,9 @@ impl ShardWorker {
     }
 
     fn quest_battle_finish_shell(&mut self, uid: &str, result: i64, act24: bool) -> ShardResult {
-        let part = self.tower_part(uid);
+        let part = self.take_player_delta_part(uid);
         if act24 {
-            return Self::tower_bytes(response::act24side_battle_finish_body(
+            return Ok(ShardReply::plain(response::act24side_battle_finish_body(
                 result,
                 0,
                 None,
@@ -210,9 +210,9 @@ impl ShardWorker {
                 b"[]",
                 b"[]",
                 part.as_bytes(),
-            ));
+            )));
         }
-        Self::tower_bytes(response::quest_battle_finish_body(
+        Ok(ShardReply::plain(response::quest_battle_finish_body(
             result,
             0,
             None,
@@ -230,6 +230,6 @@ impl ShardWorker {
             None,
             None,
             part.as_bytes(),
-        ))
+        )))
     }
 }

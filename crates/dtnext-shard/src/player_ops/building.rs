@@ -274,6 +274,6 @@ impl Operation for BuildingVisitSnapshot {
         let player = worker.existing_social_player(uid)?;
         let snapshot = dtnext_rules::social_profile::building_visit_snapshot(&mut player.player, uid);
         let bytes = serde_json::to_vec(&snapshot)?;
-        Ok(ShardReply { bytes: bytes.into(), gzip: false })
+        Ok(ShardReply::plain(bytes))
     }
 }
