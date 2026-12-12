@@ -15,52 +15,27 @@ pub(crate) async fn sync(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
         .await
 }
 
-pub(crate) async fn settle_manufacture(
-    ctx: PostContext<'_>,
-    req: request::BuildingSettleManufactRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::SettleManufacture {
+crate::bindings::player_commands! {
+    settle_manufacture(req: request::BuildingSettleManufactRequest) =>
+        BuildingCommand::SettleManufacture {
             room_slot_ids: req.room_slot_ids.unwrap_or_default(),
             supplement: req.supplement.unwrap_or(0),
-        })
-        .await
-}
-
-pub(crate) async fn change_manufacture_solution(
-    ctx: PostContext<'_>,
-    req: request::BuildingChangeManufactRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::ChangeManufactureSolution {
+        };
+    change_manufacture_solution(req: request::BuildingChangeManufactRequest) =>
+        BuildingCommand::ChangeManufactureSolution {
             room_slot_id: req.room_slot_id,
             target_formula_id: req.target_formula_id,
             solution_count: req.solution_count,
-        })
-        .await
-}
-
-pub(crate) async fn accelerate_solution(
-    ctx: PostContext<'_>,
-    req: request::BuildingManufactLaborAccelRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::AccelerateSolution {
+        };
+    accelerate_solution(req: request::BuildingManufactLaborAccelRequest) =>
+        BuildingCommand::AccelerateSolution {
             slot_id: req.slot_id,
             cost: req.cost,
-        })
-        .await
-}
-
-pub(crate) async fn settle_recycle_room(
-    ctx: PostContext<'_>,
-    req: request::BuildingSettleRecycleRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::SettleRecycleRoom {
+        };
+    settle_recycle_room(req: request::BuildingSettleRecycleRequest) =>
+        BuildingCommand::SettleRecycleRoom {
             room_slot_ids: req.room_slot_id_list,
-        })
-        .await
+        };
 }
 
 pub(crate) async fn boost_recycle_room(
@@ -78,171 +53,69 @@ pub(crate) async fn boost_recycle_room(
         .await
 }
 
-pub(crate) async fn settle_sale(
-    ctx: PostContext<'_>,
-    req: request::BuildingSettleSaleRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::SettleSale {
-            room_slot_ids: req.room_slot_id_list.unwrap_or_default(),
-        })
-        .await
-}
-
-pub(crate) async fn delivery_order(
-    ctx: PostContext<'_>,
-    req: request::BuildingTradingDeliveryRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::DeliveryOrder {
+crate::bindings::player_commands! {
+    settle_sale(req: request::BuildingSettleSaleRequest) => BuildingCommand::SettleSale {
+        room_slot_ids: req.room_slot_id_list.unwrap_or_default(),
+    };
+    delivery_order(req: request::BuildingTradingDeliveryRequest) =>
+        BuildingCommand::DeliveryOrder {
             slot_id: req.slot_id,
             order_id: req.order_id,
-        })
-        .await
-}
-
-pub(crate) async fn delivery_batch_order(
-    ctx: PostContext<'_>,
-    req: request::BuildingDeliveryBatchOrderRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::DeliveryBatchOrder {
+        };
+    delivery_batch_order(req: request::BuildingDeliveryBatchOrderRequest) =>
+        BuildingCommand::DeliveryBatchOrder {
             slot_list: req.slot_list,
-        })
-        .await
-}
-
-pub(crate) async fn accelerate_order(
-    ctx: PostContext<'_>,
-    req: request::BuildingTradingLaborAccelRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::AccelerateOrder {
+        };
+    accelerate_order(req: request::BuildingTradingLaborAccelRequest) =>
+        BuildingCommand::AccelerateOrder {
             slot_id: req.slot_id,
             order_id: req.order_id,
             cost: req.cost,
-        })
-        .await
-}
-
-pub(crate) async fn change_strategy(
-    ctx: PostContext<'_>,
-    req: request::BuildingTradingChangeStrategyRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::ChangeStrategy {
+        };
+    change_strategy(req: request::BuildingTradingChangeStrategyRequest) =>
+        BuildingCommand::ChangeStrategy {
             slot_id: req.slot_id,
             strategy: req.strategy,
-        })
-        .await
-}
-
-pub(crate) async fn change_sale_solution(
-    ctx: PostContext<'_>,
-    req: request::BuildingChangeShopRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::ChangeSaleSolution {
+        };
+    change_sale_solution(req: request::BuildingChangeShopRequest) =>
+        BuildingCommand::ChangeSaleSolution {
             slot_id: req.room_slot_id,
             strategy: req.target_formula_id,
             stock_limit: req.solution_count,
-        })
-        .await
-}
-
-pub(crate) async fn delete_order(
-    ctx: PostContext<'_>,
-    req: request::BuildingTradingDeleteOrderRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(BuildingCommand::DeleteOrder {
-            slot_id: req.slot_id,
-            order_id: req.order_id,
-        })
-        .await
-}
-
-pub(crate) async fn build_room(
-    ctx: PostContext<'_>,
-    req: request::BuildingBuildRoomRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::BuildRoom {
-            room_slot_id: req.room_slot_id,
-            room_id: req.room_id,
-        })
-        .await
-}
-
-pub(crate) async fn upgrade_room(
-    ctx: PostContext<'_>,
-    req: request::BuildingUpgradeRoomRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::UpgradeRoom {
+        };
+    delete_order(req: request::BuildingTradingDeleteOrderRequest) => BuildingCommand::DeleteOrder {
+        slot_id: req.slot_id,
+        order_id: req.order_id,
+    };
+    build_room(req: request::BuildingBuildRoomRequest) => player_ops::building::BuildRoom {
+        room_slot_id: req.room_slot_id,
+        room_id: req.room_id,
+    };
+    upgrade_room(req: request::BuildingUpgradeRoomRequest) => player_ops::building::UpgradeRoom {
+        room_slot_id: req.room_slot_id,
+        target_level: req.target_level,
+    };
+    complete_upgrade_room(req: request::BuildingUpgradeCompleteRoomRequest) =>
+        player_ops::building::CompleteUpgradeRoom {
             room_slot_id: req.room_slot_id,
             target_level: req.target_level,
-        })
-        .await
-}
-
-pub(crate) async fn complete_upgrade_room(
-    ctx: PostContext<'_>,
-    req: request::BuildingUpgradeCompleteRoomRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::CompleteUpgradeRoom {
-            room_slot_id: req.room_slot_id,
-            target_level: req.target_level,
-        })
-        .await
-}
-
-pub(crate) async fn degrade_room(
-    ctx: PostContext<'_>,
-    req: request::BuildingDegradeRoomRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::DegradeRoom {
-            room_slot_id: req.room_slot_id,
-            target_level: req.target_level,
-        })
-        .await
-}
-
-pub(crate) async fn change_bgm(
-    ctx: PostContext<'_>,
-    req: request::BuildingChangeBGMRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::ChangeBgm {
-            music_id: req.music_id,
-        })
-        .await
-}
-
-pub(crate) async fn set_building_assist(
-    ctx: PostContext<'_>,
-    req: request::BuildingSetAssistRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::SetBuildingAssist {
+        };
+    degrade_room(req: request::BuildingDegradeRoomRequest) => player_ops::building::DegradeRoom {
+        room_slot_id: req.room_slot_id,
+        target_level: req.target_level,
+    };
+    change_bgm(req: request::BuildingChangeBGMRequest) => player_ops::building::ChangeBgm {
+        music_id: req.music_id,
+    };
+    set_building_assist(req: request::BuildingSetAssistRequest) =>
+        player_ops::building::SetBuildingAssist {
             slot_type: req.slot_type,
             char_inst_id: req.char_inst_id,
-        })
-        .await
-}
-
-pub(crate) async fn buy_labor(
-    ctx: PostContext<'_>,
-    req: request::BuildingBuyLaborRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::BuyLabor {
-            buy_count: req.buy_count,
-            cost_ap: req.cost_ap,
-        })
-        .await
+        };
+    buy_labor(req: request::BuildingBuyLaborRequest) => player_ops::building::BuyLabor {
+        buy_count: req.buy_count,
+        cost_ap: req.cost_ap,
+    };
 }
 
 pub(crate) async fn set_private_dorm_owner(
@@ -259,24 +132,13 @@ pub(crate) async fn set_private_dorm_owner(
         .await
 }
 
-pub(crate) async fn clean_room_slot(
-    ctx: PostContext<'_>,
-    req: request::BuildingCleanRoomRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::CleanRoomSlot {
+crate::bindings::player_commands! {
+    clean_room_slot(req: request::BuildingCleanRoomRequest) =>
+        player_ops::building::CleanRoomSlot {
             room_slot_id: req.room_slot_id,
-        })
-        .await
-}
-
-pub(crate) async fn get_daily_clue(
-    ctx: PostContext<'_>,
-    _: request::BuildingMeetingClueGetDailyClueRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::Clue { op: ClueOp::Daily })
-        .await
+        };
+    get_daily_clue(_: request::BuildingMeetingClueGetDailyClueRequest) =>
+        player_ops::building::Clue { op: ClueOp::Daily };
 }
 
 pub(crate) async fn receive_clue_to_stock(
@@ -309,26 +171,15 @@ pub(crate) async fn put_clue_to_the_board(
         .await
 }
 
-pub(crate) async fn put_clue_to_the_board_auto(
-    ctx: PostContext<'_>,
-    _: request::BuildingMeetingClueAutoEquipCluesRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::Clue {
+crate::bindings::player_commands! {
+    put_clue_to_the_board_auto(_: request::BuildingMeetingClueAutoEquipCluesRequest) =>
+        player_ops::building::Clue {
             op: ClueOp::PutBoardAuto,
-        })
-        .await
-}
-
-pub(crate) async fn take_clue_from_board(
-    ctx: PostContext<'_>,
-    req: request::BuildingMeetingClueTakeClueFromBoardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::Clue {
+        };
+    take_clue_from_board(req: request::BuildingMeetingClueTakeClueFromBoardRequest) =>
+        player_ops::building::Clue {
             op: ClueOp::TakeBoard { ty: req.ty },
-        })
-        .await
+        };
 }
 
 pub(crate) async fn delete_own_clue(
@@ -355,107 +206,40 @@ pub(crate) async fn delete_receive_clue(
         .await
 }
 
-pub(crate) async fn get_clue_box(
-    ctx: PostContext<'_>,
-    _: request::BuildingGetClueBoxRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::Clue { op: ClueOp::Box })
-        .await
-}
-
-pub(crate) async fn get_meetingroom_reward(
-    ctx: PostContext<'_>,
-    _: request::BuildingGetMeetingroomRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::Clue {
+crate::bindings::player_commands! {
+    get_clue_box(_: request::BuildingGetClueBoxRequest) =>
+        player_ops::building::Clue { op: ClueOp::Box };
+    get_meetingroom_reward(_: request::BuildingGetMeetingroomRewardRequest) =>
+        player_ops::building::Clue {
             op: ClueOp::MeetingReward,
-        })
-        .await
-}
-
-pub(crate) async fn gain_intimacy(
-    ctx: PostContext<'_>,
-    req: request::CharBuildIncIntimacyRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::GainIntimacy {
+        };
+    gain_intimacy(req: request::CharBuildIncIntimacyRequest) =>
+        player_ops::building::GainIntimacy {
             char_inst_id: req.char_inst_id,
-        })
-        .await
-}
-
-pub(crate) async fn gain_all_intimacy(
-    ctx: PostContext<'_>,
-    _: request::BuildingGainAllIntimacyRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::GainAllIntimacy {})
-        .await
-}
-
-pub(crate) async fn gain_assist_intimacy(
-    ctx: PostContext<'_>,
-    req: request::CharBuildIncAssistIntimacyRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::GainAssistIntimacy {
+        };
+    gain_all_intimacy(_: request::BuildingGainAllIntimacyRequest) =>
+        player_ops::building::GainAllIntimacy {};
+    gain_assist_intimacy(req: request::CharBuildIncAssistIntimacyRequest) =>
+        player_ops::building::GainAssistIntimacy {
             char_inst_id: req.char_inst_id,
-        })
-        .await
-}
-
-pub(crate) async fn confirm_private_dorm_intimacy(
-    ctx: PostContext<'_>,
-    req: request::BuildingPayloadConfirmPrivateDormIntimacyRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::ConfirmPrivateDormIntimacy {
+        };
+    confirm_private_dorm_intimacy(req: request::BuildingPayloadConfirmPrivateDormIntimacyRequest) =>
+        player_ops::building::ConfirmPrivateDormIntimacy {
             char_inst_id: req.char_inst_id,
-        })
-        .await
-}
-
-pub(crate) async fn get_assist_report(
-    ctx: PostContext<'_>,
-    _: request::BuildingGetAssistReportRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::GetAssistReport {})
-        .await
-}
-
-pub(crate) async fn get_thumbnail_url(
-    ctx: PostContext<'_>,
-    req: request::BuildingGetThumbnailUrlRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::GetThumbnailUrl {
+        };
+    get_assist_report(_: request::BuildingGetAssistReportRequest) =>
+        player_ops::building::GetAssistReport {};
+    get_thumbnail_url(req: request::BuildingGetThumbnailUrlRequest) =>
+        player_ops::building::GetThumbnailUrl {
             solution_ids: req.solution_ids.unwrap_or_default(),
-        })
-        .await
-}
-
-pub(crate) async fn upgrade_diy_level(
-    ctx: PostContext<'_>,
-    _: request::BuildingUpgradeDiyLevelRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::UpgradeDiyLevel {})
-        .await
-}
-
-pub(crate) async fn workshop_decomposition(
-    ctx: PostContext<'_>,
-    req: request::BuildingWorkshopDecompositionRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::WorkshopDecomposition {
+        };
+    upgrade_diy_level(_: request::BuildingUpgradeDiyLevelRequest) =>
+        player_ops::building::UpgradeDiyLevel {};
+    workshop_decomposition(req: request::BuildingWorkshopDecompositionRequest) =>
+        player_ops::building::WorkshopDecomposition {
             furni_id: req.furni_id,
             times: req.times,
-        })
-        .await
+        };
 }
 
 pub(crate) async fn change_preset_name(
@@ -471,12 +255,9 @@ pub(crate) async fn change_preset_name(
         .await
 }
 
-pub(crate) async fn save_diy_preset_solution(
-    ctx: PostContext<'_>,
-    req: request::BuildingDIYSavePresetSolutionRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::SaveDiyPresetSolution {
+crate::bindings::player_commands! {
+    save_diy_preset_solution(req: request::BuildingDIYSavePresetSolutionRequest) =>
+        player_ops::building::SaveDiyPresetSolution {
             payload: serde_json::json!({
                 "name": req.name,
                 "solutionId": req.solution_id,
@@ -484,20 +265,12 @@ pub(crate) async fn save_diy_preset_solution(
                 "thumbnail": req.thumbnail,
                 "solution": req.solution,
             }),
-        })
-        .await
-}
-
-pub(crate) async fn change_diy_solution(
-    ctx: PostContext<'_>,
-    req: request::BuildingDIYChangeDIYSolutionRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::ChangeDiySolution {
+        };
+    change_diy_solution(req: request::BuildingDIYChangeDIYSolutionRequest) =>
+        player_ops::building::ChangeDiySolution {
             room_slot_id: req.room_slot_id,
             solution: req.solution,
-        })
-        .await
+        };
 }
 
 pub(crate) async fn edit_lock_queue(
@@ -518,51 +291,26 @@ pub(crate) async fn edit_lock_queue(
         .await
 }
 
-pub(crate) async fn upgrade_specialization(
-    ctx: PostContext<'_>,
-    req: request::UpgradeSpecializationRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::UpgradeSpecialization {
+crate::bindings::player_commands! {
+    upgrade_specialization(req: request::UpgradeSpecializationRequest) =>
+        player_ops::building::UpgradeSpecialization {
             char_inst_id: req.char_inst_id,
             skill_index: req.skill_index,
             target_level: req.target_level,
-        })
-        .await
-}
-
-pub(crate) async fn complete_upgrade_specialization(
-    ctx: PostContext<'_>,
-    _: request::CompleteUpgradeSpecializationRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::CompleteUpgradeSpecialization {
+        };
+    complete_upgrade_specialization(_: request::CompleteUpgradeSpecializationRequest) =>
+        player_ops::building::CompleteUpgradeSpecialization {
             char_inst_id: None,
             target_skill: None,
-        })
-        .await
-}
-
-pub(crate) async fn confirm_message_board_reward(
-    ctx: PostContext<'_>,
-    _: request::BuildingPayloadConfirmMessageBoardRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::Clue {
+        };
+    confirm_message_board_reward(_: request::BuildingPayloadConfirmMessageBoardRewardRequest) =>
+        player_ops::building::Clue {
             op: ClueOp::ConfirmBoardReward,
-        })
-        .await
-}
-
-pub(crate) async fn get_message_board_content(
-    ctx: PostContext<'_>,
-    _: request::BuildingPayloadGetMessageBoardContentRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::Clue {
+        };
+    get_message_board_content(_: request::BuildingPayloadGetMessageBoardContentRequest) =>
+        player_ops::building::Clue {
             op: ClueOp::BoardContent,
-        })
-        .await
+        };
 }
 
 pub(crate) async fn get_others_message_board_content(
@@ -613,98 +361,44 @@ pub(crate) async fn get_others_message_board_content(
     }
 }
 
-pub(crate) async fn workshop_synthesis(
-    ctx: PostContext<'_>,
-    req: request::BuildingWorkshopSynthesisRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::WorkshopSynthesis {
+crate::bindings::player_commands! {
+    workshop_synthesis(req: request::BuildingWorkshopSynthesisRequest) =>
+        player_ops::building::WorkshopSynthesis {
             formula_id: req.formula_id,
             times: req.times,
-        })
-        .await
-}
-
-pub(crate) async fn assign_char(
-    ctx: PostContext<'_>,
-    req: request::BuildingAssignCharRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::AssignChar {
+        };
+    assign_char(req: request::BuildingAssignCharRequest) => player_ops::building::AssignChar {
+        room_slot_id: req.room_slot_id,
+        char_inst_ids: req.char_inst_ids,
+    };
+    batch_change_work_char(req: request::BuildingBatchChangeWorkCharRequest) =>
+        player_ops::building::BatchChangeWorkChar {
             room_slot_id: req.room_slot_id,
             char_inst_ids: req.char_inst_ids,
-        })
-        .await
-}
-
-pub(crate) async fn batch_change_work_char(
-    ctx: PostContext<'_>,
-    req: request::BuildingBatchChangeWorkCharRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::BatchChangeWorkChar {
-            room_slot_id: req.room_slot_id,
+        };
+    batch_rest_char(req: request::BuildingBatchChangeRestCharRequest) =>
+        player_ops::building::BatchRestChar {
             char_inst_ids: req.char_inst_ids,
-        })
-        .await
-}
-
-pub(crate) async fn batch_rest_char(
-    ctx: PostContext<'_>,
-    req: request::BuildingBatchChangeRestCharRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::BatchRestChar {
-            char_inst_ids: req.char_inst_ids,
-        })
-        .await
-}
-
-pub(crate) async fn use_one_preset_queue(
-    ctx: PostContext<'_>,
-    req: request::BuildingUsePresetQueueRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::UseOnePresetQueue {
+        };
+    use_one_preset_queue(req: request::BuildingUsePresetQueueRequest) =>
+        player_ops::building::UseOnePresetQueue {
             room_slot_id: req.slot_id.unwrap_or_default(),
             index: req.index,
-        })
-        .await
-}
-
-pub(crate) async fn add_preset_queue(
-    ctx: PostContext<'_>,
-    req: request::BuildingAddPresetQueueRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::AddPresetQueue {
+        };
+    add_preset_queue(req: request::BuildingAddPresetQueueRequest) =>
+        player_ops::building::AddPresetQueue {
             room_slot_id: req.slot_id.unwrap_or_default(),
             char_inst_ids: req.char_inst_ids,
-        })
-        .await
-}
-
-pub(crate) async fn delete_preset_queue(
-    ctx: PostContext<'_>,
-    req: request::BuildingDeletePresetQueueRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::DeletePresetQueue {
+        };
+    delete_preset_queue(req: request::BuildingDeletePresetQueueRequest) =>
+        player_ops::building::DeletePresetQueue {
             room_slot_id: req.slot_id.unwrap_or_default(),
             index: req.index,
-        })
-        .await
-}
-
-pub(crate) async fn edit_preset_queue(
-    ctx: PostContext<'_>,
-    req: request::BuildingEditPresetQueueRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::EditPresetQueue {
+        };
+    edit_preset_queue(req: request::BuildingEditPresetQueueRequest) =>
+        player_ops::building::EditPresetQueue {
             room_slot_id: req.slot_id.unwrap_or_default(),
             index: req.index,
             queue: req.queue,
-        })
-        .await
+        };
 }

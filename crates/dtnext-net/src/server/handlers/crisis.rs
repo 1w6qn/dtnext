@@ -6,11 +6,8 @@ use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
 use dtnext_shard::player_ops;
 
-pub(crate) async fn get_info(
-    ctx: PostContext<'_>,
-    _: request::CrisisV1GetInfoRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::crisis::CrisisGetInfo {}).await
+crate::bindings::player_commands! {
+    get_info(_: request::CrisisV1GetInfoRequest) => player_ops::crisis::CrisisGetInfo {};
 }
 
 pub(crate) async fn battle_start(
@@ -41,13 +38,9 @@ pub(crate) async fn battle_start(
         .await
 }
 
-pub(crate) async fn battle_finish(
-    ctx: PostContext<'_>,
-    req: request::CrisisV1BattleFinishRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::crisis::CrisisBattleFinish { data: req.data.unwrap_or_default() })
-        .await
+crate::bindings::player_commands! {
+    battle_finish(req: request::CrisisV1BattleFinishRequest) =>
+        player_ops::crisis::CrisisBattleFinish { data: req.data.unwrap_or_default() };
 }
 
 pub(crate) async fn challenge_reward_task(
@@ -112,40 +105,18 @@ pub(crate) async fn challenge_reward_all(
         .await
 }
 
-pub(crate) async fn get_good_list(
-    ctx: PostContext<'_>,
-    _: request::CrisisV1GetGoodListRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::crisis::CrisisGetGoodList {}).await
-}
-
-pub(crate) async fn buy_goods(
-    ctx: PostContext<'_>,
-    req: request::CrisisV1BuyGoodsRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::crisis::CrisisBuyGoods {
-            good_id: req.good_id,
-            count: req.count,
-            perm: req.perm,
-        })
-        .await
-}
-
-pub(crate) async fn get_all_items(
-    ctx: PostContext<'_>,
-    _: request::CrisisV1GetAllItemsRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::crisis::CrisisGetAllItems {}).await
-}
-
-pub(crate) async fn unlock_map_rank(
-    ctx: PostContext<'_>,
-    req: request::CrisisV1UnlockMapRankRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::crisis::CrisisUnlockMapRank { map_id: req.map_id, level: req.level })
-        .await
+crate::bindings::player_commands! {
+    get_good_list(_: request::CrisisV1GetGoodListRequest) =>
+        player_ops::crisis::CrisisGetGoodList {};
+    buy_goods(req: request::CrisisV1BuyGoodsRequest) => player_ops::crisis::CrisisBuyGoods {
+        good_id: req.good_id,
+        count: req.count,
+        perm: req.perm,
+    };
+    get_all_items(_: request::CrisisV1GetAllItemsRequest) =>
+        player_ops::crisis::CrisisGetAllItems {};
+    unlock_map_rank(req: request::CrisisV1UnlockMapRankRequest) =>
+        player_ops::crisis::CrisisUnlockMapRank { map_id: req.map_id, level: req.level };
 }
 
 pub(crate) async fn unlock_rune(
@@ -170,11 +141,8 @@ pub(crate) async fn unlock_rune(
         .await
 }
 
-pub(crate) async fn v2_get_info(
-    ctx: PostContext<'_>,
-    _: request::CrisisV2GetInfoRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::crisis::CrisisV2GetInfo {}).await
+crate::bindings::player_commands! {
+    v2_get_info(_: request::CrisisV2GetInfoRequest) => player_ops::crisis::CrisisV2GetInfo {};
 }
 
 pub(crate) async fn v2_battle_start(
@@ -197,55 +165,26 @@ pub(crate) async fn v2_battle_start(
         .await
 }
 
-pub(crate) async fn v2_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::CrisisV2BattleFinishRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::crisis::CrisisV2BattleFinish {
+crate::bindings::player_commands! {
+    v2_battle_finish(req: request::CrisisV2BattleFinishRequest) =>
+        player_ops::crisis::CrisisV2BattleFinish {
             encrypted: req.data.unwrap_or_default(),
             battle_data: req.battle_data,
-        })
-        .await
-}
-
-pub(crate) async fn v2_get_snapshot(
-    ctx: PostContext<'_>,
-    _: request::CrisisV2GetSnapshotRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::crisis::CrisisV2GetSnapshot {}).await
-}
-
-pub(crate) async fn v2_get_good_list(
-    ctx: PostContext<'_>,
-    _: request::CrisisV2GetGoodListRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::crisis::CrisisV2GetGoodList {}).await
-}
-
-pub(crate) async fn v2_confirm_missions(
-    ctx: PostContext<'_>,
-    req: request::CrisisV2GetMissionRewardsRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::crisis::CrisisV2ConfirmMissions {
+        };
+    v2_get_snapshot(_: request::CrisisV2GetSnapshotRequest) =>
+        player_ops::crisis::CrisisV2GetSnapshot {};
+    v2_get_good_list(_: request::CrisisV2GetGoodListRequest) =>
+        player_ops::crisis::CrisisV2GetGoodList {};
+    v2_confirm_missions(req: request::CrisisV2GetMissionRewardsRequest) =>
+        player_ops::crisis::CrisisV2ConfirmMissions {
             map_id: req.map_id,
             missions: req.missions,
-        })
-        .await
-}
-
-pub(crate) async fn v2_buy_good(
-    ctx: PostContext<'_>,
-    req: request::CrisisV2BuyGoodRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::crisis::CrisisV2BuyGood {
-            good_id: req.good_id,
-            count: req.count,
-            perm: req.perm,
-        })
-        .await
+        };
+    v2_buy_good(req: request::CrisisV2BuyGoodRequest) => player_ops::crisis::CrisisV2BuyGood {
+        good_id: req.good_id,
+        count: req.count,
+        perm: req.perm,
+    };
 }
 
 const CRISIS_V1_PERMANENT_STAGE_TYPE: i64 = 1;

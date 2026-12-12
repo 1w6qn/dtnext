@@ -74,16 +74,12 @@ pub(crate) async fn act25side_battle_start(
     quest_battle_start(ctx, req).await
 }
 
-pub(crate) async fn quest_battle_continue(
-    ctx: PostContext<'_>,
-    req: request::QuestBattleContinueRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::battle::QuestBattleContinue {
+crate::bindings::player_commands! {
+    quest_battle_continue(req: request::QuestBattleContinueRequest) =>
+        player_ops::battle::QuestBattleContinue {
             data: req.data,
             battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
-        })
-        .await
+        };
 }
 
 pub(crate) async fn quest_battle_finish(
@@ -120,43 +116,22 @@ async fn finish_quest(
     finish_battle_reply(&ctx.state, &ctx.uid, now, out, ctx.endpoint.status, "quest").await
 }
 
-pub(crate) async fn char_build_addon_battle_start(
-    ctx: PostContext<'_>,
-    req: request::AddonStageBattleStartRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::battle::CharBuildAddonBattleStart {
+crate::bindings::player_commands! {
+    char_build_addon_battle_start(req: request::AddonStageBattleStartRequest) =>
+        player_ops::battle::CharBuildAddonBattleStart {
             char_id: req.char_id,
             stage_id: Some(req.stage_id),
             squad: req.squad,
-        })
-        .await
-}
-
-pub(crate) async fn char_build_addon_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::AddonStageBattleFinishRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::battle::CharBuildAddonBattleFinish { data: req.data }).await
-}
-
-pub(crate) async fn quest_get_battle_replay(
-    ctx: PostContext<'_>,
-    req: request::LoadBattleReplayRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::battle::QuestGetBattleReplay { stage_id: req.stage_id }).await
-}
-
-pub(crate) async fn quest_save_battle_replay(
-    ctx: PostContext<'_>,
-    req: request::SaveBattleReplayRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::battle::QuestSaveBattleReplay {
+        };
+    char_build_addon_battle_finish(req: request::AddonStageBattleFinishRequest) =>
+        player_ops::battle::CharBuildAddonBattleFinish { data: req.data };
+    quest_get_battle_replay(req: request::LoadBattleReplayRequest) =>
+        player_ops::battle::QuestGetBattleReplay { stage_id: req.stage_id };
+    quest_save_battle_replay(req: request::SaveBattleReplayRequest) =>
+        player_ops::battle::QuestSaveBattleReplay {
             battle_id: req.battle_id,
             battle_replay: req.battle_replay,
-        })
-        .await
+        };
 }
 
 pub(crate) async fn campaign_v2_battle_start(
@@ -198,11 +173,9 @@ pub(crate) async fn campaign_v2_battle_finish(
     finish_battle_reply(&ctx.state, &ctx.uid, now, out, ctx.endpoint.status, "campaign").await
 }
 
-pub(crate) async fn training_ground_battle_start(
-    ctx: PostContext<'_>,
-    req: request::TrainingCampStartBattleRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::battle::TrainingGroundBattleStart { stage_id: req.stage_id }).await
+crate::bindings::player_commands! {
+    training_ground_battle_start(req: request::TrainingCampStartBattleRequest) =>
+        player_ops::battle::TrainingGroundBattleStart { stage_id: req.stage_id };
 }
 
 pub(crate) async fn training_ground_battle_finish(
@@ -218,15 +191,10 @@ pub(crate) async fn training_ground_battle_finish(
         .await
 }
 
-pub(crate) async fn battle_sweep(
-    ctx: PostContext<'_>,
-    req: request::CampaignSweepRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::campaign::CampaignBattleSweep {
-            stage_id: req.stage_id,
-            item_id: req.item_id.unwrap_or_default(),
-            inst_id: req.inst_id,
-        })
-        .await
+crate::bindings::player_commands! {
+    battle_sweep(req: request::CampaignSweepRequest) => player_ops::campaign::CampaignBattleSweep {
+        stage_id: req.stage_id,
+        item_id: req.item_id.unwrap_or_default(),
+        inst_id: req.inst_id,
+    };
 }
