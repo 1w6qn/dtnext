@@ -5,7 +5,7 @@
 //! 主线活动常驻章节由活动规则投影，其余回溯块使用事相结晶解锁。
 
 use dtnext_data::Package;
-use dtnext_state::{PartitionStamp, PlayerState};
+use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Weak};
 
@@ -387,25 +387,34 @@ fn build_plan(state: &PlayerState, pkg: &Package, now: i64) -> Result<Plan, Rule
 pub struct CheckedRetro {
     package: Weak<Package>,
     retro: PartitionStamp,
-    extension: PartitionStamp,
+    marker: ObjectStamp,
+    participated: Option<ObjectStamp>,
     checked_at: i64,
     next_open: Option<i64>,
 }
 
 pub fn prepare_refresh(
-    state: &PlayerState,
+    state: &mut PlayerState,
     pkg: &Arc<Package>,
     now: i64,
     checked: &mut Option<CheckedRetro>,
 ) -> Result<Option<PlayerState>, RuleError> {
-    let inputs = state.partition_stamp("retro").zip(state.partition_stamp("dnExt"));
-    if let (Some(last), Some((retro, extension))) = (checked.as_ref(), &inputs) {
+    let retro = state.partition_stamp("retro");
+    let marker = state.object_stamp(&["dnExt", "retro"]);
+    let participated = state.object_stamp(&["dnExt", "act9d0", "participated"]);
+    if let (Some(last), Some(retro), Some(marker)) = (checked.as_ref(), &retro, &marker) {
         if last.package.as_ptr() == Arc::as_ptr(pkg)
             && now >= last.checked_at
             && last.next_open.is_none_or(|start| now < start)
             && week(now)? == week(last.checked_at)?
             && last.retro.matches(retro)
-            && last.extension.matches(extension)
+            && last.marker.matches(marker)
+            // 只有对象才能按活动 id 读到参与标记，缺失与非对象均无参与记录。
+            && match (&last.participated, &participated) {
+                (Some(a), Some(b)) => a.matches(b),
+                (None, None) => true,
+                _ => false,
+            }
         {
             return Ok(None);
         }
@@ -416,10 +425,11 @@ pub fn prepare_refresh(
         *checked = None;
         return Ok(Some(prepared));
     }
-    *checked = inputs.map(|(retro, extension)| CheckedRetro {
+    *checked = retro.zip(marker).map(|(retro, marker)| CheckedRetro {
         package: Arc::downgrade(pkg),
         retro,
-        extension,
+        marker,
+        participated,
         checked_at: now,
         next_open: plan.next_open,
     });

@@ -470,7 +470,7 @@ impl ShardWorker {
         };
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let Some(mut prepared) = dtnext_rules::retro_refresh::prepare_refresh(
-            &player.player, &package, now, &mut player.checked_retro,
+            &mut player.player, &package, now, &mut player.checked_retro,
         )? else {
             return Ok(());
         };
