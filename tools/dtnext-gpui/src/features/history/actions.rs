@@ -86,6 +86,9 @@ impl Desktop {
     }
 
     pub(crate) fn ensure_history_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::History && self.history.saved.as_ref().is_some_and(|s| s.needs_refresh) {
+            self.load_history_slots(cx);
+        }
         if matches!(self.page, Page::Launch | Page::History)
             && matches!(self.history.catalog, Catalog::Idle)
         {

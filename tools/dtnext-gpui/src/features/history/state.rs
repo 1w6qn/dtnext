@@ -208,7 +208,10 @@ impl HistoryPage {
         self.edition = None;
         self.year = None;
         self.selected = None;
-        self.saved = None;
+        // 从资源库回来时保留用户所在的页签，原包、时钟和目录都必须重新核对。
+        if let Some(saved) = &mut self.saved {
+            *saved = SavedSlots { needs_refresh: true, ..Default::default() };
+        }
         self.flow.clear();
     }
 
