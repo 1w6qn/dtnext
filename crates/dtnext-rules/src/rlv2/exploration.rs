@@ -1,16 +1,6 @@
 use super::*;
 
-/// 进入第 1 层（/rlv2/finishEvent，切片 175）。
-///
-/// 状态机（tmp/rlv2/zone1-captures.md §5）：
-/// - 无 current.game → 400「当前没有进行中的集成战略对局」；
-/// - state 已不是 INIT（已进层）→ 400（官方没有重复调用抓包，本仓选择拒绝，见 tmp/s177/NOTES.md）；
-/// - pending 队首为 GAME_INIT_MODE_RELIC（HARD/CHALLENGE 提前调用）→ 只弹出该条，state 保持 INIT，
-///   不生成地图、不改 cursor/trace；
-/// - 其余：清空 pending，cursor={zone:1,position:null}，trace=[]，写 map.zones；
-///   rogue_1/2 → WAIT_MOVE；rogue_3 → PENDING + PREDICT {predict:{}}。
-///
-/// 地图 seed 由 (now, theme, modeGrade) 的 FNV-1a 派生：实时与 WAL 重放（record.ts 作 now）复算一致。
+/// 开局前置事件可单独消费，处理后仍处于 INIT。实际进层时才生成地图与游标。
 pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Vec<Value>, RuleError> {
     let theme = common::require_theme(state)?;
     if theme == "rogue_6" {
@@ -23,7 +13,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     if player.get("state").and_then(Value::as_str) != Some("INIT") {
         return Err(RuleError::bad_request("集成战略对局已进入地图"));
     }
-    let pending: Vec<Value> = common::pending_events(&player);
+    let pending = common::pending_slice(&player);
     if theme == "rogue_3" {
         let current = state.get(&["rlv2", "current"]).unwrap_or_default();
         if let Some(pushes) = super::sami_modes::finish_opening(state, pkg, now, current)? {
@@ -37,14 +27,12 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             if matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
                 return super::jiyuan_progress::finish_opening_event(state, pkg, now, current, player);
             }
-            if !super::blackstream_opening::initial_tickets_processed(&pending, &current) {
-                return Err(RuleError::bad_request("请先完成初始招募"));
-            }
+            super::recruit::require_initial_tickets(pending, &current)?;
         }
     }
     if theme == super::sarkaz_mechanics::THEME {
         let current = super::sarkaz_mechanics::current(state)?;
-        match pending.first().and_then(|event| event["type"].as_str()) {
+        match first {
             Some("GAME_INIT_TEAM") => {
                 super::sarkaz_mechanics::finish_narrator(state, pkg, current)?;
                 return Ok(Vec::new());
@@ -55,9 +43,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             }
             _ => {}
         }
-        if !super::blackstream_opening::initial_tickets_processed(&pending, &current) {
-            return Err(RuleError::bad_request("请先完成初始招募"));
-        }
+        super::recruit::require_initial_tickets(pending, &current)?;
     }
     let current = state.get(&["rlv2", "current"]).unwrap_or_default();
     let special = theme == "rogue_2"
@@ -65,13 +51,14 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     if special && matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
         return super::caerula_modes::finish_opening_event(state, pkg, now, current, player);
     }
-    if theme == "rogue_2" && !super::blackstream_opening::initial_tickets_processed(&pending, &current) {
-        return Err(RuleError::bad_request("请先完成初始招募"));
+    if theme == "rogue_2" {
+        super::recruit::require_initial_tickets(pending, &current)?;
     }
     let mode_relic = first == Some("GAME_INIT_MODE_RELIC");
     if mode_relic {
-        let rest = pending.into_iter().skip(1).collect::<Vec<_>>();
-        player["pending"] = Value::Array(rest);
+        if let Some(events) = player["pending"].as_array_mut() {
+            events.remove(0);
+        }
         state.set_value(&["rlv2", "current", "player"], player)?;
         return Ok(Vec::new());
     }

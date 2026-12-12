@@ -1454,6 +1454,42 @@ pub fn select_choice(
     Ok(outcome)
 }
 
+// 只检查首个场景之前的事件。错误优先级按类别决定，与它们在队列中的相对位置无关。
+fn check_scene_prerequisites(
+    theme: &str,
+    current: &Value,
+    before: &[Value],
+) -> Result<(), RuleError> {
+    if matches!(theme, "rogue_5" | "rogue_6") && before.iter().any(|event| {
+        event["type"] == "USE_STASHED_TICKET"
+            || super::recruit::pending_ticket_index(event).is_some_and(|index| {
+                let ticket = &current["inventory"]["recruit"][index];
+                ticket["from"] == "stash" || ticket["id"] == super::jiyuan_mechanics::BORROW_TICKET
+            })
+    }) {
+        return Err(RuleError::bad_request("请先处理当前招募券"));
+    }
+    if matches!(theme, "rogue_2" | "rogue_3" | "rogue_5" | "rogue_6")
+        && before.iter().any(|event| event["type"] == "EXPEDITION")
+    {
+        return Err(RuleError::bad_request("请先处理先行一步"));
+    }
+    if theme == "rogue_6" && before.iter().any(|event| {
+        event["type"] == "SACRIFICE" && super::blackstream_relic_exchange::is_relic(event)
+    }) {
+        return Err(RuleError::bad_request("请先处理当前收藏品交换"));
+    }
+    if theme == "rogue_5" && before.iter().any(|event| {
+        matches!(
+            event["type"].as_str(),
+            Some("DRAW_COPPER" | "CHANGE_COPPER" | "GILD_COPPER" | "SACRIFICE")
+        )
+    }) {
+        return Err(RuleError::bad_request("请先处理当前界园事件"));
+    }
+    Ok(())
+}
+
 fn select_choice_inner(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1476,7 +1512,7 @@ fn select_choice_inner(
     }
     let player = common::player_from_current(&current)?;
     common::ensure_active(&player)?;
-    let pending = common::pending_events(&player);
+    let pending = common::pending_slice(&player);
     let Some(pos) = pending.iter().position(|event| {
         matches!(
             event.get("type").and_then(Value::as_str),
@@ -1485,30 +1521,7 @@ fn select_choice_inner(
     }) else {
         return Err(RuleError::bad_request("当前没有待处理的场景选项"));
     };
-    if matches!(theme.as_str(), "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| {
-        event["type"].as_str() == Some("USE_STASHED_TICKET")
-            || (event["type"].as_str() == Some("RECRUIT")
-                && event.pointer("/content/recruit/ticket").and_then(Value::as_str).is_some_and(|id| {
-                    let ticket = &current["inventory"]["recruit"][id];
-                    ticket["from"].as_str() == Some("stash")
-                        || ticket["id"].as_str() == Some(super::jiyuan_mechanics::BORROW_TICKET)
-                }))
-    }) {
-        return Err(RuleError::bad_request("请先处理当前招募券"));
-    }
-    if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
-        return Err(RuleError::bad_request("请先处理先行一步"));
-    }
-    if theme == "rogue_6" && pending[..pos].iter().any(|event| {
-        event["type"].as_str() == Some("SACRIFICE") && super::blackstream_relic_exchange::is_relic(event)
-    }) {
-        return Err(RuleError::bad_request("请先处理当前收藏品交换"));
-    }
-    if theme == "rogue_5" && pending[..pos].iter().any(|event| {
-        matches!(event["type"].as_str(), Some("DRAW_COPPER" | "CHANGE_COPPER" | "GILD_COPPER" | "SACRIFICE"))
-    }) {
-        return Err(RuleError::bad_request("请先处理当前界园事件"));
-    }
+    check_scene_prerequisites(&theme, &current, &pending[..pos])?;
     let event = pending[pos].clone();
     let event_type = event
         .get("type")
@@ -1622,7 +1635,7 @@ fn select_choice_inner(
         let mut change = super::blackstream_story::resolve(
             state, pkg, &detail, &mut current, &mut player, now, choice, &data.next_scene, &data.item_id, preview,
         )?;
-        let mut pending = player["pending"].as_array().cloned().unwrap_or_default();
+        let mut pending = common::pending_events(&player);
         let pos = pending.iter().position(|event| event["index"].as_str() == Some(&event_index))
             .ok_or_else(|| RuleError::internal("黑流树海场景事件缺失"))?;
         pending.remove(pos);

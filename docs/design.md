@@ -20,7 +20,7 @@
 | **时间快照 + 本地显示。** `PlayerBuildingManufacture` 给出 `lastUpdateTime`、`processPoint`、`saveTime` 等字段，`ManufactInfoViewModel` 另有面向目标时间的快照计算。 | **已采用。** [服务端时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)负责跨边界结算，客户端只需要基线和进度显示。换人、变速、停工等先结算到该边界，再切换条件；不照搬 UI 计时或以客户端进度发货，也不为显示逐秒写盘。 |
 | **内容版本与运行状态分离。** 客户端资源按 `resVersion` 取得清单和资源，活动表用稳定标识关联内容。 | **已采用。** [资源发布](resource-updates.md)区分客户端资源版本、发布 ID 和内容包 hash。以后对会跨重启恢复、且新包可能改变结果的长局命令，先确认可恢复的输入是原内容、必要快照还是已确定的结果，再选择最小持久化范围；不要因为客户端更新了资源就用新规则重算旧局，也不为所有模式一律保存整包。 |
 
-集成战略还应保持**确认已读、消费行动、结算发奖**的语义边界：`readEndingChange` 不替代 `gameSettle`，`nodeMission/closeTip` 不替代 `nodeMission/confirm`。后者开启独立领奖场景，而非关闭提示时直接发奖。若后续整理 [`selectChoice`](../crates/dtnext-rules/src/rlv2/choice.rs)，只把前置阻塞条件及其优先级提取到该流程的共用入口；当前从待处理列表定位场景，再按主题判断前方的招募券、远征、收藏品交换或通宝事件，不能改成一律只看队首，也不改存档字符串和事件索引。证据见[地区委托](research/rlv2-meta-flow.md)和[结局提示核对](research/rlv2-recruit-dice-shop.md)。
+集成战略还应保持**确认已读、消费行动、结算发奖**的语义边界：`readEndingChange` 不替代 `gameSettle`，`nodeMission/closeTip` 不替代 `nodeMission/confirm`。后者开启独立领奖场景，而非关闭提示时直接发奖。[`selectChoice`](../crates/dtnext-rules/src/rlv2/choice.rs) 在主题专属开局支援分支之后定位首个 `SCENE` 或 `GAME_INIT_SUPPORT`。找不到场景时直接报错。`check_scene_prerequisites` 只看场景之前的事件，依次检查招募券、先行一步、黑流树海的收藏品交换和界园事件。各项只在适用主题生效，报错优先级独立于事件在队列中的顺序。发奖可能插入新事件，结算仍按原事件索引移除场景。证据见[地区委托](research/rlv2-meta-flow.md)和[结局提示核对](research/rlv2-recruit-dice-shop.md)。
 
 核对黑流树海节点通知时，比较回包与重登后的地图。分片合并补充通知时按完整消息判重，节点列表顺序也会影响判重结果。
 
@@ -351,28 +351,15 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 | 生命周期与提交 | 按既有入口和顺序初始化／刷新，以候选状态执行规则，检查式追加 WAL 成功后发布状态和响应 | `dtnext-shard` |
 | 协议 | 保持现有路由、请求校验、响应编码和推送字段；不把传输细节交给规则层 | `dtnext-net`、`dtnext-contract` 及分片响应适配 |
 
-**核心类型。** `ActivityKey { family, edition_id }` 区分玩法家族和实际期次；复刻 ID 不能被归并成首开 ID。 `ActivityContext` 借用内容包、当前期次和调用方显式传入的业务时间；规则不读系统时钟、不做 IO。 `ActivityPeriod` 按 `Play` 或 `Claim` 读取对应截止时间，秒级区间包含两端。要求正起点的入口使用 `*_with_positive_start`。需要三个字段时，`ActivityWindow::from_fields` 仅读取，`ActivityWindow::validated` 额外校验 `0 < start <= end <= reward_end`。常驻是独立入口，按常驻开放时间、关卡资格和玩家解锁状态判定，不等同于活动结束。
+**活动时间窗。** 规则直接接收内容包、实际期次 ID 和调用方传入的业务时间。首开与复刻分别使用各自的 ID。[时间窗模块](../crates/dtnext-rules/src/activities/shared/window.rs)中的 `ActivityPeriod` 按 `Play` 或 `Claim` 读取对应截止时间，秒级区间包含两端。要求正起点的入口使用 `*_with_positive_start`。需要三个字段时，`ActivityWindow::from_fields` 仅读取，`ActivityWindow::validated` 额外校验 `0 < start <= end <= reward_end`。常驻入口按常驻开放时间、关卡资格和玩家解锁状态判定。
 
-**期次与阶段。** 有显式活动 ID 的命令校验该 ID、玩法类型和入口资格，不改选其他期次。自动选择才由活动声明策略：如 `act38side` 按首开、复刻顺序取首个匹配，`act44side` 按开放时间、再按 ID 取最大匹配项。关卡的分区解锁、前置资格和复刻开放表不写入时间窗判定。战斗结算沿用开战凭证锁定的期次；过期后是否继续结算沿用该玩法已有规则，不靠当前期次回退。归档和清理不是默认操作：部分活动要保留历史状态，且关卡进度可能跨首开、复刻和常驻共用。
+**期次与阶段。** 有显式活动 ID 的命令校验该 ID、玩法类型和入口资格，不改选其他期次。自动选择由活动决定。[act38side](../crates/dtnext-rules/src/activities/side_story/act38side/content.rs) 通过 `edition_at` 按首开、复刻顺序取首个匹配。[act44side](../crates/dtnext-rules/src/activities/side_story/act44side/content.rs) 通过 `latest_edition_at` 按开放时间、再按 ID 取最大匹配项。关卡的分区解锁、前置资格和复刻开放表不写入时间窗判定。战斗结算沿用开战凭证锁定的期次；过期后是否继续结算沿用该玩法已有规则，不靠当前期次回退。归档和清理不是默认操作：部分活动要保留历史状态，且关卡进度可能跨首开、复刻和常驻共用。
 
-活动内容的 `TypeAct*Data` 字典使用统一只读查询，区分首个键命中与仅迭代有效键值行两种策略。分片活动刷新复用检查式提交，原登录刷新顺序和各自前置检查不变。网络层可用 [player_commands!](../crates/dtnext-net/src/bindings.rs) 将仅需组装玩家命令的端点绑定到类型化执行器。特殊校验、前置查找或多阶段调用仍走专用适配。
+活动内容的 `TypeAct*Data` 字典使用统一只读查询，区分首个键命中与仅迭代有效键值行两种策略。网络层可用 [player_commands!](../crates/dtnext-net/src/bindings.rs) 将仅需组装玩家命令的端点绑定到类型化执行器。特殊校验、前置查找或多阶段调用仍走专用适配。
 
-**最小扩展接口。** 通常只需一个具体的定义值和已有规则函数，不必实现 trait。确需共用调度时，只为签名一致的刷新能力定义窄接口；其余能力接入自己的入口，不要求每期提供开战、结算或领奖方法。示意签名（非现有 API）：
+**活动刷新。** [分片刷新入口](../crates/dtnext-shard/src/activities/refresh.rs)的 `refresh_activity_if_needed` 在当前状态上预检，缺少内容包或无需刷新时跳过。`commit_activity_refresh` 通过 `commit_user_request_checked` 在候选态执行规则，沿用调用方的 WAL 操作号。该接口只传递成功或错误。需要根据解锁结果生成通知的入口单独处理。
 
-```rust
-trait ActivityRefresh {
-    type Output;
-
-    fn refresh(
-        &self,
-        state: &mut PlayerState,       // 分片候选状态
-        ctx: &ActivityContext<'_>,
-        cause: RefreshCause<'_>,       // 已有入口：登录、同步或特定战斗后
-    ) -> Result<Self::Output, RuleError>;
-}
-```
-
-`Output` 可为空，或返回有类型的解锁结果，由适配层决定是否生成通知。不集中注册每个动作，也不把登录刷新、同步拉推送和战斗前后刷新混成一个无序广播。相同业务时间重复刷新不应重复发奖或产生新解锁；推送保留原入口、先后顺序与消费方式。对需要随机数的动作，沿用既有可恢复的种子或保存实际结果，重放不重新抽取。玩家状态路径、钱包镜像、`dnExt`、响应字段和 WAL 操作号保持不变；失败不得提交部分状态或给客户端返回成功。
+登录、同步和战斗前后各自决定刷新顺序。相同业务时间重复刷新不应重复发奖或产生新解锁；推送保留原入口、先后顺序与消费方式。对需要随机数的动作，沿用既有可恢复的种子或保存实际结果，重放不重新抽取。玩家状态路径、钱包镜像、`dnExt`、响应字段和 WAL 操作号保持不变；失败不得提交部分状态或给客户端返回成功。
 
 **共用规则与期次差异**
 

@@ -677,40 +677,13 @@ pub(in crate::rlv2) fn finish_event(
             save(&mut candidate, &mut current, player, false)?;
             pushes
         }
-        "GAME_INIT_RECRUIT" | "RECRUIT" if initial_tickets_processed(pending, &current) => {
+        "GAME_INIT_RECRUIT" | "RECRUIT" if crate::rlv2::recruit::initial_tickets_processed(pending, &current) => {
             enter_first_floor(&mut candidate, pkg, &mut current, player, now)?
         }
         _ => return Err(out_of_order()),
     };
     *state = candidate;
     Ok(pushes)
-}
-
-pub(in crate::rlv2) fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
-    let Some(tickets) = pending
-        .iter()
-        .find_map(|event| event.pointer("/content/initRecruit/tickets"))
-        .and_then(Value::as_array)
-        .filter(|tickets| !tickets.is_empty())
-    else {
-        return false;
-    };
-    let resolved = |id: &Value| {
-        id.as_str().is_some_and(|id| {
-            matches!(
-                current["inventory"]["recruit"][id]["state"].as_i64(),
-                Some(2 | 3)
-            )
-        })
-    };
-    tickets.iter().all(resolved)
-        && pending.iter().all(|event| match event["type"].as_str() {
-            Some("GAME_INIT_RECRUIT") => true,
-            Some("RECRUIT") => event
-                .pointer("/content/recruit/ticket")
-                .is_some_and(resolved),
-            _ => false,
-        })
 }
 
 fn enter_first_floor(

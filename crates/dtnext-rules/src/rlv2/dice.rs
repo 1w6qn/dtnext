@@ -23,7 +23,7 @@ pub fn dice_choice(
     let mut current = common::require_current(state)?;
     let mut player = common::player_from_current(&current)?;
     common::ensure_active(&player)?;
-    let pending = common::pending_events(&player);
+    let pending = common::pending_slice(&player);
     // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
     let Some(mut event) = pending.first().cloned() else {
         return Err(RuleError::bad_request("当前没有待处理的骰子事件"));
@@ -111,11 +111,7 @@ pub fn dice_choice(
                 super::caerula_progress::note_symbols(state, &current)?;
             }
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
-            let mut pending = player
-                .get("pending")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let mut pending = common::pending_events(&player);
             if let Some(pos) = pending.iter().position(|event| {
                 event.get("index").and_then(Value::as_str) == Some(event_index.as_str())
                     && event.get("type").and_then(Value::as_str) == Some("DICE")
@@ -244,6 +240,8 @@ pub fn dice_choice(
             dice["rerollCount"] = json!((reroll_count - 1).max(0));
             // 「自我审视」是本局限一次的能力：用过即写 run 级标记（随 player 持久化）。
             event["content"]["dice"] = dice;
+            let mut pending = pending.to_vec();
+            pending[0] = event;
             if wish.is_none() {
                 player["diceRerollUsed"] = json!(true);
                 if let Some(module_dice) = module.get_mut("dice").and_then(Value::as_object_mut) {
@@ -251,8 +249,6 @@ pub fn dice_choice(
                 }
                 super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
             }
-            let mut pending = pending;
-            pending[0] = event;
             player["state"] = json!("PENDING");
             player["pending"] = Value::Array(pending);
             let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();

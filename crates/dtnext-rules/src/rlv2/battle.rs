@@ -108,7 +108,7 @@ pub(super) fn start_battle_at_node(
     if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
         return Err(RuleError::bad_request("当前不处于可移动状态"));
     }
-    let pending = common::pending_events(&player);
+    let pending = common::pending_slice(&player);
     if !pending.is_empty() {
         return Err(RuleError::bad_request("当前还有未处理的事件"));
     }
