@@ -4,6 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
@@ -48,27 +49,7 @@ pub(crate) fn original_medal_params(id: &str, params: &mut [String]) {
 }
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    [ORIGINAL, RERUN].into_iter().find(|id| {
-        let Some(basic) = package.record(TABLE, "BasicInfo", id) else {
-            return false;
-        };
-        let end_field = if reward_period {
-            "RewardEndTime"
-        } else {
-            "EndTime"
-        };
-        let (Some(start), Some(end)) = (basic.i64("StartTime"), basic.i64(end_field)) else {
-            return false;
-        };
-        start > 0 && (start..=end).contains(&now)
-    })
-}
-
-fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
+    sidestory::edition_at(package, now, reward_period, [ORIGINAL, RERUN])
 }
 
 pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
@@ -126,9 +107,7 @@ fn refresh_state(
     };
     state.set_value(&["activity", TYPE, id, "favorList"], json!(active_favor))?;
     let campaign = ["activity", TYPE, id, "campaignCnt"];
-    if !state.contains(&campaign) {
-        state.set_i64(&campaign, 0)?;
-    }
+    state.set_if_missing(&campaign, || json!(0))?;
 
     refresh_news(state, id, detail)
 }
@@ -183,9 +162,7 @@ pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
     stage.starts_with("act13d5_")
         && edition_at(package, now, false).is_none()
         && package.record("retro_table", "StageList", stage).is_some()
-        && package.record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
+        && sidestory::archive_open(package, RETRO, now)
 }
 
 pub(crate) fn player_stage_open(
@@ -236,8 +213,7 @@ pub(crate) fn adjust_drops(
     let Some(code) = stage.stage_id.strip_prefix("act13d5_") else {
         return;
     };
-    first.retain(|reward| !is_securities(&reward.id));
-    normal.retain(|reward| !is_securities(&reward.id));
+    sidestory::battle::clear_currency(first, normal, is_securities);
     let Some(id) = edition_at(package, now, false) else {
         return;
     };

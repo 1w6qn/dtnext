@@ -4,6 +4,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
+use crate::activities::shared::sidestory;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
 
@@ -21,20 +22,7 @@ pub fn stage_belongs(stage_id: &str) -> bool {
 }
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    [RERUN, ORIGINAL].into_iter().find(|id| {
-        let Some(activity) = package.record("activity_table", "BasicInfo", id) else {
-            return false;
-        };
-        let end_field = if reward_period {
-            "RewardEndTime"
-        } else {
-            "EndTime"
-        };
-        match (activity.i64("StartTime"), activity.i64(end_field)) {
-            (Some(start), Some(end)) => start > 0 && (start..=end).contains(&now),
-            _ => false,
-        }
-    })
+    sidestory::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
 }
 
 pub(crate) fn active_id(package: &Package, now: i64) -> Option<&'static str> {
@@ -46,11 +34,7 @@ pub fn missions_available(package: &Package, now: i64) -> bool {
 }
 
 pub(crate) fn retro_stage(package: &Package, stage_id: &str, now: i64) -> bool {
-    stage_belongs(stage_id)
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|record| record.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
+    stage_belongs(stage_id) && sidestory::archive_open(package, RETRO, now)
 }
 
 pub(crate) fn stage_open(package: &Package, stage_id: &str, now: i64) -> Option<bool> {
@@ -61,10 +45,7 @@ pub(crate) fn stage_open(package: &Package, stage_id: &str, now: i64) -> Option<
         let zone = package
             .record("stage_table", "Stages", stage_id)
             .and_then(|stage| stage.str("ZoneId"))
-            .and_then(|zone| {
-                zone.strip_prefix(RERUN)
-                    .or_else(|| zone.strip_prefix(ORIGINAL))
-            });
+            .and_then(|zone| sidestory::edition_suffix(zone, RERUN, ORIGINAL));
         let open = zone
             .and_then(|zone| {
                 package.record("zone_table", "ZoneValidInfo", &format!("{edition}{zone}"))
@@ -106,18 +87,13 @@ pub(crate) fn seed_stage_entries(
     if active_id(package, now).is_none() {
         return Ok(());
     }
-    for id in ["act11d0_st01", "act11d0_ex01", "act11d0_mo01"] {
-        let path = ["dungeon", "stages", id];
-        if state.contains(&path) || stage_open(package, id, now) != Some(true) {
-            continue;
-        }
-        if let Some(stage) = crate::battle::resolve_stage_at(package, id, now) {
-            if crate::battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                state.seed_dungeon_stage(id)?;
-            }
-        }
-    }
-    Ok(())
+    sidestory::seed_stage_entries(
+        state,
+        package,
+        now,
+        ["act11d0_st01", "act11d0_ex01", "act11d0_mo01"],
+        |_, id| stage_open(package, id, now) == Some(true),
+    )
 }
 
 pub(crate) fn grant_currency(
@@ -164,8 +140,7 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix("act11d0_") else {
         return;
     };
-    first.retain(|reward| !matches!(reward.id.as_str(), COIN | RERUN_COIN));
-    normal.retain(|reward| !matches!(reward.id.as_str(), COIN | RERUN_COIN));
+    sidestory::battle::clear_currency(first, normal, |id| matches!(id, COIN | RERUN_COIN));
     let Some(edition) = active_id(package, started_at) else {
         return;
     };
