@@ -43,7 +43,7 @@ impl PlayerState {
             return Ok(false);
         };
         part.persist_dirty = true;
-        if record_delta && part.key != EXT_PARTITION {
+        if record_delta && part.key.name != EXT_PARTITION {
             let full: Vec<String> = path.iter().map(|segment| (*segment).to_string()).collect();
             if !self.deleted.iter().any(|deleted| deleted.path == full) {
                 let object = match removed {
@@ -251,7 +251,7 @@ impl PlayerState {
             return Ok(idx);
         }
         let idx = self.parts.len();
-        self.index.insert(key.to_string(), idx);
+        Arc::make_mut(&mut self.index).insert(key.to_string(), idx);
         let mut part = Partition::new(key.to_string(), None);
         part.tree = Some(Arc::new(Obj::empty()));
         self.parts.push(part);

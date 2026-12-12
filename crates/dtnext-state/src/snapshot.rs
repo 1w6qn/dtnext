@@ -10,7 +10,7 @@ pub(super) const CLIENT_PRESET_RANDOM: &str = "presetRandom";
 impl Partition {
     // Only the native appearance contract differs from the saved JSON.
     fn write_client_into(&mut self, out: &mut Vec<u8>) {
-        if self.key == CHAR_ROTATION {
+        if self.key.name == CHAR_ROTATION {
             if let Ok(tree) = self.tree_ref() {
                 if tree.get(STORED_PRESET_RANDOM).is_some() {
                     out.push(b'{');
@@ -50,8 +50,8 @@ impl PlayerState {
     /// 完整 user 对象的预估字节数，不物化缓存。
     pub fn user_size_hint(&self) -> usize {
         2 + self.parts.iter()
-            .filter(|part| part.key != EXT_PARTITION)
-            .map(|part| part.key_json.len() + 2 + part.size_hint)
+            .filter(|part| part.key.name != EXT_PARTITION)
+            .map(|part| part.key.json.len() + 2 + part.size_hint)
             .sum::<usize>()
     }
 
@@ -75,16 +75,16 @@ impl PlayerState {
         out.push(b'{');
         let mut first = true;
         for part in &mut self.parts {
-            if part.key == EXT_PARTITION {
+            if part.key.name == EXT_PARTITION {
                 continue;
             }
             if !first {
                 out.push(b',');
             }
             first = false;
-            out.extend_from_slice(&part.key_json);
+            out.extend_from_slice(&part.key.json);
             out.push(b':');
-            if client && part.key == CHAR_ROTATION {
+            if client && part.key.name == CHAR_ROTATION {
                 part.write_client_into(out);
             } else {
                 part.write_into(out);
@@ -126,7 +126,7 @@ impl PlayerState {
         self.parts
             .iter()
             .filter(|part| part.dirty)
-            .map(|part| part.key.as_str())
+            .map(|part| part.key.name.as_str())
             .collect()
     }
 
@@ -135,7 +135,7 @@ impl PlayerState {
         self.parts
             .iter()
             .filter(|part| full || part.persist_dirty)
-            .map(|part| (part.key.clone(), part.encoded()))
+            .map(|part| (part.key.name.clone(), part.encoded()))
             .collect()
     }
 
@@ -150,7 +150,7 @@ impl PlayerState {
         self.parts
             .iter()
             .filter(|part| part.persist_dirty)
-            .map(|part| part.key.as_str())
+            .map(|part| part.key.name.as_str())
             .collect()
     }
 
@@ -162,7 +162,7 @@ impl PlayerState {
             if n > 0 {
                 out.push(b',');
             }
-            out.extend_from_slice(&part.key_json);
+            out.extend_from_slice(&part.key.json);
             out.push(b':');
             part.write_into(&mut out);
         }
