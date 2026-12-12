@@ -88,11 +88,30 @@ pub fn move_and_battle_start(
     super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
     super::caerula_modes::record_squad(&mut candidate, squad)?;
     super::caerula_progress::record_squad(&mut candidate, squad)?;
-    super::collection::record_battle_squad(&mut candidate, pkg, now, squad)?;
+    record_battle_squad(&mut candidate, squad)?;
     super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     super::caerula_commission::record_lineup(&mut candidate, pkg, squad)?;
     *state = candidate;
     Ok(id)
+}
+
+pub(super) fn record_battle_squad(state: &mut PlayerState, squad: &Value) -> Result<(), RuleError> {
+    let troop = state.get(&["rlv2", "current", "troop", "chars"]).unwrap_or_default();
+    let members: Vec<_> = squad["slots"].as_array().into_iter().flatten().filter_map(|slot| {
+        let inst = &slot["charInstId"];
+        let id = inst.as_i64().or_else(|| inst.as_str()?.parse().ok())?;
+        let char = troop.get(id.to_string())?;
+        let mut member = json!({
+            "charId": char["charId"].as_str()?,
+            "phase": char["upgradePhase"].as_i64().unwrap_or(0),
+        });
+        if let Some(form) = char["currentTmpl"].as_str().filter(|s| !s.is_empty()) {
+            member["currentTmpl"] = json!(form);
+        }
+        Some(member)
+    }).collect();
+    crate::ext::ext_set(state, &["rlv2", "battle", "squadChars"], Value::Array(members))?;
+    Ok(())
 }
 
 pub(super) fn start_battle_at_node(
@@ -458,7 +477,7 @@ pub fn start_queued_battle(
     super::caerula_commission::record_lineup(&mut candidate, pkg, squad)?;
     super::caerula_modes::record_squad(&mut candidate, squad)?;
     super::caerula_progress::record_squad(&mut candidate, squad)?;
-    super::collection::record_battle_squad(&mut candidate, pkg, now, squad)?;
+    record_battle_squad(&mut candidate, squad)?;
     *state = candidate;
     Ok(id)
 }
@@ -1124,9 +1143,6 @@ fn battle_finish_inner(
     if let Some(slot) = battle_slot.filter(|_| theme != "rogue_6") {
         run_counter_add(state, &["battles", slot], 1);
     }
-    if theme != "rogue_3" {
-        run_counter_add(state, &["perfectBattle"], i64::from(outcome.perfect()));
-    }
     run_counter_add(state, &["killEnemy"], outcome.kill_cnt);
     let event_index = next_event_index(state)?;
     let mut push_messages = Vec::new();
@@ -1155,6 +1171,9 @@ fn battle_finish_inner(
         super::sami_chaos::record_changes(state, pkg, &current, now)?;
         state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
         super::sami_modes::record_battle(state, &snapshot, outcome, victory, sami_perfect);
+        if !victory {
+            player["property"]["conPerfectBattle"] = json!(0);
+        }
         if !victory && !zone_end && !final_battle
             && super::sami_modes::retreat(state, pkg, &current, &mut player, node_type, battle_event.as_deref())?
         {
@@ -1163,7 +1182,6 @@ fn battle_finish_inner(
         if victory {
             run_counter_add(state, &["wonStages", stage], 1);
             if sami_perfect {
-                run_counter_add(state, &["perfectBattle"], 1);
                 super::sami_progress::perfect_battle(state, pkg, &current["game"], &mut player);
             }
         }
@@ -1383,6 +1401,14 @@ fn battle_finish_inner(
             )?);
         }
     }
+    // 仅损失护盾仍算完美。没有剩余生命数据时沿用战报判定。
+    let perfect = victory && battle_damage.1 == 0 && match theme.as_str() {
+        "rogue_3" => sami_perfect,
+        _ => outcome.perfect() || battle_damage.0 > 0,
+    };
+    run_counter_add(state, &["perfectBattle"], i64::from(perfect));
+    let streak = player["property"]["conPerfectBattle"].as_i64().unwrap_or(0);
+    player["property"]["conPerfectBattle"] = json!(if perfect { streak.saturating_add(1) } else { 0 });
     let mut recovered = 0;
     if theme == super::sarkaz_mechanics::THEME && !victory && !final_battle
         && !outcome.give_up && !outcome.interrupt
@@ -1471,18 +1497,22 @@ fn battle_finish_inner(
             }
             if theme == super::sarkaz_mechanics::THEME {
                 let current = super::sarkaz_mechanics::current(state)?;
+                exp_bonus.push(super::sarkaz_mechanics::battle_exp_bonus(state, pkg, &current));
                 exp_bonus.extend(super::sarkaz_relics::battle_exp_bonus(pkg, &current));
             }
             if theme == "rogue_2" {
                 if let Some(current) = state.get(&["rlv2", "current"]) {
                     super::caerula_combat::adjust_exp(&current, zone, &mut exp_bonus);
                     let unlocked = super::caerula_progress::run_development(state);
-                    let progression = super::caerula_progress::display(pkg, unlocked.as_ref(), "display_exp");
+                    // 认知塑造的四个 10% 节点分别乘算，官服 116/128/142 为 14/14/17。
+                    exp_bonus.extend(super::development::theme_display_values(
+                        pkg, &theme, unlocked.as_ref(), "display_exp",
+                    ));
                     let band_bonus = super::caerula_difficulty::band_buffs(pkg, &current)
                         .filter(|buff| buff.key == "up_reward" && buff.text("id").as_deref() == Some("rogue_2_exp"))
                         .filter_map(|buff| buff.num("up")).map(|value| (value * 100.0).round() as i64)
                         .sum::<i64>();
-                    exp_bonus.push(progression + band_bonus);
+                    exp_bonus.push(band_bonus);
                 }
             }
             if theme == "rogue_6" {
@@ -1510,11 +1540,15 @@ fn battle_finish_inner(
             let earn = apply_battle_exp(
                 &mut property,
                 &rows,
-                if theme == "rogue_3" { sami_perfect } else { outcome.perfect() },
+                perfect,
                 &exp_bonus,
                 if theme == "rogue_1" {
-                    super::phantom_battle::base_rewards(stage, zone, node_type, outcome.perfect())
+                    super::phantom_battle::base_rewards(stage, zone, node_type, perfect)
                         .map(|(exp, _)| exp)
+                } else if theme == "rogue_2" {
+                    Some(super::caerula_combat::battle_exp(stage))
+                } else if theme == super::sarkaz_mechanics::THEME {
+                    Some(super::sarkaz_mechanics::battle_exp(stage))
                 } else if theme == "rogue_5" {
                     let base = rl05_base.map_or(0, |(exp, _)| exp);
                     let bonus = if let Some(current) = state.get(&["rlv2", "current"]) {
@@ -1561,7 +1595,7 @@ fn battle_finish_inner(
             earn
         };
         if battle_damage != (0, 0) {
-            earn["damage"] = json!(battle_damage.0.saturating_add(battle_damage.1));
+            earn["damage"] = json!(battle_damage.1);
             for (key, damage) in [("shield", battle_damage.0), ("hp", battle_damage.1)] {
                 earn[key] = json!(earn[key].as_i64().unwrap_or(0).saturating_sub(damage));
             }
@@ -1649,6 +1683,9 @@ fn battle_finish_inner(
                     before_level,
                 );
             }
+        }
+        if theme != "rogue_2" {
+            record_step_battle(state, &player, &snapshot, victory, perfect, battle_damage.1, earn["exp"].as_i64())?;
         }
         let gold = rl06_base.map_or(0, |(_, gold)| gold);
         let gold = if theme == "rogue_6" && victory {
@@ -1854,12 +1891,10 @@ fn battle_finish_inner(
             } }
         })
     } else {
-        if theme == "rogue_2" || battle_damage != (0, 0) || phantom.hp_reward > 0 {
-            state.set_value(
-                &["rlv2", "current", "player", "property"],
-                player["property"].clone(),
-            )?;
-        }
+        state.set_value(
+            &["rlv2", "current", "player", "property"],
+            player["property"].clone(),
+        )?;
         if victory {
             if let Some(ending) = ending {
                 player["toEnding"] = json!(ending);
@@ -1877,6 +1912,9 @@ fn battle_finish_inner(
                     }
                 }
             }
+        }
+        if theme != "rogue_2" {
+            record_step_battle(state, &player, &snapshot, victory, perfect, battle_damage.1, None)?;
         }
         let summary = crate::rlv2::settle::build_summary(state, pkg, now, i64::from(victory))?;
         let event = summary.event(state, event_index);
@@ -1920,12 +1958,41 @@ fn battle_finish_inner(
     })
 }
 
-/// 指挥经验与升级：返回官方 earn 形状（exp / populationMax / squadCapacity / maxHpUp）。
-///
-/// 口径（docs/research/rlv2-combat-loop.md §2.2 + 参考实现 inventory.ts:levelUpOnce）：
-/// 基础经验 = 达到下一级所需经验（+三星 3），达到阈值逐级升级并扣该级需求；
-/// 每级把 populationUp/squadCapacityUp/maxHpUp 加到对应属性；earn 是实际增量。
-/// WEAK：不叠藏品/分队经验加成（up_reward），内容包没有该口径的权威表。
+fn record_step_battle(
+    state: &mut PlayerState,
+    player: &Value,
+    snapshot: &Value,
+    victory: bool,
+    perfect: bool,
+    hp_loss: i64,
+    exp: Option<i64>,
+) -> Result<(), RuleError> {
+    // 同一坐标可能被多次访问，战斗与之后的招募按全局轨迹序号关联。
+    let Some(index) = player["trace"].as_array().and_then(|trace| trace.iter().rposition(|entry| {
+        entry["zone"] == snapshot["zone"] && entry["position"] == snapshot["position"]
+    })) else {
+        return Ok(());
+    };
+    let mut battle = json!({
+        "stage": snapshot["stage"],
+        "state": if victory { 3 } else { 2 },
+        "squadChars": snapshot["squadChars"].as_array().map(Vec::as_slice).unwrap_or_default(),
+        "prefect": i64::from(perfect),
+        "damage": hp_loss,
+        "costHP": hp_loss,
+        "endBookDetail": {},
+    });
+    if victory {
+        if let Some(exp) = exp {
+            battle["exp"] = json!(exp);
+        }
+        battle["leastHP"] = player["property"]["hp"]["current"].clone();
+    }
+    crate::ext::ext_set(state, &["rlv2", "run", "steps", &index.to_string(), "battle"], battle)?;
+    Ok(())
+}
+
+/// 各主题提供关卡经验，按指挥等级表逐级扣除经验并发放升级属性。
 fn apply_battle_exp(
     property: &mut Value,
     rows: &[LevelRow],
@@ -1947,7 +2014,7 @@ fn apply_battle_exp(
     let (multiplier, divisor) = bonuses.iter().fold((1i64, 1i64), |(n, d), p| {
         (n.saturating_mul(100 + p), d.saturating_mul(100))
     });
-    let gained = basic.saturating_mul(multiplier) / divisor;
+    let gained = (basic.saturating_mul(multiplier) / divisor).max(i64::from(basic > 0));
     let before_exp = property.get("exp").and_then(Value::as_i64).unwrap_or(0);
     let before_level = level;
     let mut exp = before_exp + gained;
@@ -1991,9 +2058,6 @@ fn apply_battle_exp(
             add(hp, "max", max_hp_up);
             add(hp, "current", max_hp_up);
         }
-    }
-    if perfect {
-        add(property, "conPerfectBattle", 1);
     }
     json!({
         "damage": 0,

@@ -48,6 +48,9 @@ pub fn dice_choice(
     };
     match choice {
         "LEAVE" => {
+            if theme == "rogue_2" {
+                super::caerula_progress::note_roll(state, &old_result)?;
+            }
             let module_before = current.get("module").cloned();
             let troop_before = (theme == "rogue_2").then(|| current["troop"].clone());
             if theme == "rogue_2" && dice["_isSancheck"].as_bool() != Some(true) {
@@ -61,7 +64,7 @@ pub fn dice_choice(
             let mut troop_changed = false;
             let mut virtue_rewards = Vec::new();
             if let Some(mutation) = old_result.get("mutation") {
-                troop_changed = apply_dice_mutation(&mut current, mutation);
+                troop_changed = apply_dice_mutation(state, &mut current, mutation)?;
             }
             // 启示（result.virtue 是 string[]）：登记到 current.buff.squadBuff，
             // 客户端战斗内读取；同 id 只登记一次（叠层规则无抓包，WEAK）。
@@ -275,7 +278,11 @@ pub fn dice_choice(
 /// 把 DICE result.mutation 写进对局 troop：chars 是 troop.chars 的 instId 字符串键。
 ///
 /// 每名干员最多一种排异（参考实现 buff.ts gainMutation）；charBuff 非空时跳过（WEAK）。
-fn apply_dice_mutation(current: &mut Value, mutation: &Value) -> bool {
+fn apply_dice_mutation(
+    state: &mut PlayerState,
+    current: &mut Value,
+    mutation: &Value,
+) -> Result<bool, RuleError> {
     let mutation_id = mutation
         .get("id")
         .and_then(Value::as_str)
@@ -286,16 +293,16 @@ fn apply_dice_mutation(current: &mut Value, mutation: &Value) -> bool {
         .cloned()
         .unwrap_or_default();
     if mutation_id.is_empty() || chars.is_empty() {
-        return false;
+        return Ok(false);
     }
     let mut troop = current
         .get("troop")
         .cloned()
         .unwrap_or_else(|| json!({ "chars": {} }));
     let Some(mut troop_chars) = troop.get("chars").and_then(Value::as_object).cloned() else {
-        return false;
+        return Ok(false);
     };
-    let mut changed = false;
+    let mut gained = Vec::new();
     for char_key in chars.iter().filter_map(Value::as_str) {
         let Some(character) = troop_chars.get_mut(char_key).and_then(Value::as_object_mut) else {
             continue;
@@ -311,13 +318,17 @@ fn apply_dice_mutation(current: &mut Value, mutation: &Value) -> bool {
             continue;
         }
         buff_list.push(json!(mutation_id));
-        changed = true;
+        gained.push(json!(char_key));
     }
+    let changed = !gained.is_empty();
     if changed {
+        if mutation_id.starts_with("rogue_2_mutation_") {
+            super::caerula_progress::note_mutation(state, mutation_id, gained)?;
+        }
         troop["chars"] = Value::Object(troop_chars);
         current["troop"] = troop;
     }
-    changed
+    Ok(changed)
 }
 
 /// module.dice.id → Dice.DiceFaceCount；读不到时按官方抓包常见值 6 面回退（WEAK）。
@@ -502,14 +513,19 @@ fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String>
 }
 
 pub(super) fn grant_immediate_mutation(
-    detail: &Record<'_>, current: &mut Value, now: i64, source: &str,
-) {
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &mut Value,
+    now: i64,
+    source: &str,
+) -> Result<(), RuleError> {
     let theme = super::caerula_story::THEME;
     let chars = pick_n(seed(now, theme, source), &mutation_candidates(current), 1);
     let ids = pick_n(seed(now, theme, &format!("{source}|mutation")), &mutation_pool(detail), 1);
     if let Some(id) = ids.first() {
-        apply_dice_mutation(current, &json!({"id": id, "chars": chars}));
+        apply_dice_mutation(state, current, &json!({"id": id, "chars": chars}))?;
     }
+    Ok(())
 }
 
 pub(super) fn grant_immediate_virtues(

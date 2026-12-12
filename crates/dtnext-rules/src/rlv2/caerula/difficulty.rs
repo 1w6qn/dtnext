@@ -44,6 +44,7 @@ pub(in crate::rlv2) fn enter_floor(
     zone: i64,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
+    super::super::caerula_progress::note_zone(state, current, zone)?;
     let mut module = current["module"].take();
     grant_floor_dice(pkg, current, &mut module);
     current["module"] = module;
@@ -51,7 +52,7 @@ pub(in crate::rlv2) fn enter_floor(
     let mut mutation = false;
     if held_buffs(pkg, current).any(|buff| buff.key == "zone_into_mutation") {
         if let Some(detail) = detail.as_ref() {
-            super::super::dice::grant_immediate_mutation(detail, current, now, &format!("relic-mutation|{zone}"));
+            super::super::dice::grant_immediate_mutation(state, detail, current, now, &format!("relic-mutation|{zone}"))?;
             mutation = true;
         }
     }
@@ -77,7 +78,7 @@ pub(in crate::rlv2) fn enter_floor(
     gain_exploration_relic(state, pkg, current, THEME, relic, now)?;
     if relic == "rogue_2_relic_curse_3" {
         if let Some(detail) = detail.as_ref() {
-            super::super::dice::grant_immediate_mutation(detail, current, now, relic);
+            super::super::dice::grant_immediate_mutation(state, detail, current, now, relic)?;
             state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
             super::super::caerula_progress::note_symbols(state, current)?;
         }

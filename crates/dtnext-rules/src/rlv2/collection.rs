@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set_i64};
 use crate::mission::collection::{active_rlv2_editions, advance_in_activity};
@@ -97,31 +97,6 @@ pub(super) fn pass_zone(state: &mut PlayerState, pkg: &Package, now: i64) -> Res
     record(state, pkg, now, &[("Rlv2PassZone", "", 1)])
 }
 
-pub(super) fn record_battle_squad(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    squad: &Value,
-) -> Result<(), RuleError> {
-    if super::current_theme(state).as_deref() != Some("rogue_4")
-        && active_rlv2_editions(state, pkg, now).is_empty()
-    {
-        return Ok(());
-    }
-    let ids = super::jiyuan_mechanics::squad_members(squad);
-    let Some(troop) = state.get(&["rlv2", "current", "troop", "chars"]) else {
-        return Ok(());
-    };
-    let chars: BTreeSet<_> = ids
-        .iter()
-        .filter_map(|id| troop[id]["charId"].as_str())
-        .collect();
-    if !chars.is_empty() {
-        crate::ext::ext_set(state, &["rlv2", "battle", "collectionSquad"], json!(chars))?;
-    }
-    Ok(())
-}
-
 pub(super) fn battle_finished(
     state: &mut PlayerState,
     pkg: &Package,
@@ -133,18 +108,17 @@ pub(super) fn battle_finished(
     if outcome.give_up || outcome.interrupt {
         return Ok(());
     }
+    let chars: BTreeSet<_> = snapshot["squadChars"].as_array().into_iter().flatten()
+        .filter_map(|member| member["charId"].as_str())
+        .collect();
     if victory && super::current_theme(state).as_deref() == Some("rogue_4")
-        && (snapshot["collectionSquad"].as_array().is_some_and(|squad| squad.iter()
-            .any(|id| id.as_str() == Some("char_4151_tinman")))
+        && (chars.contains("char_4151_tinman")
             || outcome.deployments.contains_key("char_4151_tinman"))
     {
         super::run_counter_add(state, &["sarkaz", "tinmanWins"], 1);
     }
-    let squad: Vec<_> = snapshot["collectionSquad"]
-        .as_array()
+    let squad: Vec<_> = chars
         .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
         .filter(|_| victory)
         .map(|id| format!("{}:{id}", outcome.complete_state))
         .collect();

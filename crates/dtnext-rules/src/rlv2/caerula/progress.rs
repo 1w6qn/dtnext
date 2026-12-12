@@ -6,6 +6,57 @@ const OUTER: &[&str] = &["rlv2", "outer", THEME];
 const DEVELOPMENT: &[&str] = &["rlv2", "run", "caerulaDevelopment"];
 pub(crate) const COLLECTION_SAMPLES: i64 = 25;
 
+const SAN_ZONES: &[&str] = &["rlv2", "run", "caerulaSanZones"];
+const DICE: &[&str] = &["rlv2", "run", "caerulaDice"];
+const MUTATION: &[&str] = &["rlv2", "run", "caerulaMutation"];
+
+pub(in crate::rlv2) fn note_zone(
+    state: &mut PlayerState,
+    current: &Value,
+    zone: i64,
+) -> Result<(), RuleError> {
+    let mut zones = crate::ext::ext_read::<Vec<Value>>(state, SAN_ZONES)?.unwrap_or_default();
+    let id = format!("zone_{zone}");
+    if !zones.iter().any(|entry| entry["zoneId"] == id) {
+        zones.push(json!({"zoneId":id, "san":super::combat::light(current)}));
+        crate::ext::ext_set(state, SAN_ZONES, Value::Array(zones))?;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn note_roll(state: &mut PlayerState, result: &Value) -> Result<(), RuleError> {
+    let (Some(id), Some(roll)) = (result["diceEventId"].as_str(), result["diceRoll"].as_i64()) else {
+        return Ok(());
+    };
+    if !id.is_empty() {
+        let mut rolls = crate::ext::ext_read::<Vec<Value>>(state, DICE)?.unwrap_or_default();
+        rolls.push(json!({"id":id, "result":roll}));
+        crate::ext::ext_set(state, DICE, Value::Array(rolls))?;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn note_mutation(
+    state: &mut PlayerState,
+    id: &str,
+    gained: Vec<Value>,
+) -> Result<(), RuleError> {
+    let mut history = crate::ext::ext_get(state, MUTATION).unwrap_or_else(|| json!({"id":id,"chars":[]}));
+    let chars = history["chars"].as_array_mut().ok_or_else(|| RuleError::internal("排异记录无效"))?;
+    chars.extend(gained);
+    crate::ext::ext_set(state, MUTATION, history)?;
+    Ok(())
+}
+
+pub(in crate::rlv2) fn history(state: &mut PlayerState, end: i64, object: &mut Map<String, Value>) {
+    let zones = crate::ext::ext_get(state, SAN_ZONES).unwrap_or_else(|| json!([]));
+    let dice = crate::ext::ext_get(state, DICE).unwrap_or_else(|| json!([]));
+    let mutation = crate::ext::ext_get(state, MUTATION).unwrap_or_else(|| json!({"id":"","chars":[]}));
+    object.insert("san".into(), json!({"end":end,"zone":zones}));
+    object.insert("dice".into(), dice);
+    object.insert("mutation".into(), mutation);
+}
+
 pub(in crate::rlv2) fn note_collectible(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
     crate::ext::ext_set(
         state,

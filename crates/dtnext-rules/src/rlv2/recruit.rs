@@ -548,12 +548,8 @@ fn choose_initial_recruit_set_inner(
         }
         events.retain(|event| event["type"] != "GAME_INIT_RECRUIT_SET");
     }
-    if is_blackstream {
-        crate::ext::ext_set(
-            state,
-            &["rlv2", "run", "initialRecruitGroup"],
-            json!(select),
-        )?;
+    if theme != "rogue_2" {
+        super::settle::record_opening(state, &inventory, select)?;
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
@@ -1686,6 +1682,7 @@ fn recruit_assist_char_inner(
     ticket["list"] = json!([]);
     ticket["assistList"] = json!({});
     ticket["starFriendAssistList"] = json!({});
+    super::settle::record_recruit(state, &current, &ticket, &result, cost)?;
     let upgrade = result["isUpgrade"].as_bool() == Some(true);
     if theme == "rogue_6" {
         run_counter_add(state, &["hopeSpent"], cost);
@@ -3134,6 +3131,9 @@ fn recruit_char_inner(
     current["troop"] = troop;
     ticket["state"] = json!(2);
     ticket["list"] = json!([]);
+    if !custom_only {
+        super::settle::record_recruit(state, &current, &ticket, &result, cost)?;
+    }
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6") {
         let upgraded = result["isUpgrade"].as_bool() == Some(true);
         run_counter_add(state, &["hopeSpent"], cost);

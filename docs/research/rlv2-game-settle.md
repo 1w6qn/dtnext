@@ -287,9 +287,8 @@ detail 固定 7 行，每行两列：
 
 ### 6.1 编码
 
-- base64 后 zlib 压缩（Python <code>zlib.decompress(base64.b64decode(s))</code> 成功），字符串以 <code>eJ</code> 开头。
+- 官服先将 JSON 用 zlib 压缩，再做 base64 编码。本服使用 zlib stored block，客户端解码顺序相同。
 - 长度：giveUp 784B、终战 960B、失败 1340~4356B。
-- 参考实现 <code>logic.ts:918-961</code> <code>buildDetailStr</code>：<code>zlib.deflateSync(JSON.stringify(obj)).toString("base64")</code>。本仓 <code>dtnext-rules</code> 有 base64 无 flate2，<code>dtnext-shard</code> 有 flate2 无 base64；阶段 A 需在 rules 生成 detailStr，则给 rules 加 <code>flate2</code>（workspace 依赖已存在）。[读码]
 
 ### 6.2 两种主题分支
 
@@ -314,7 +313,9 @@ detail 固定 7 行，每行两列：
     dice: [{id, result}]
     special: {teleport} 或 {knight}
 
-参考实现只实现通用 4 键分支（brief/troopChars/initial/zones），**不覆盖 rogue_2 的 san/virtue/mutation/dice/special**；抓包证明官方按主题分支。实现应先做通用分支（rogue_1/3），rogue_2 分支标 WEAK/后续；未知主题可退回通用形状。[抓包][读码]
+2026-12-12 对照官服 2045、2123、2231、2401，通用分支将开局支援、招募组合和发券时的非分队收藏品记入局内隐藏状态。开战按编队槽顺序冻结干员和进阶状态，结算时按全局轨迹序号合并战斗、招募与晋升。黑流多选支援暂记录最后一项。战斗的超额伤害、陷阱细项和商店、场景明细仍缺采集。
+
+水月按 262、702 样本记录首次进入各区域的灯火和最终确认的骰点。`mutation.chars` 按获得顺序存干员实例 ID，`record.charBuff` 则是排异 ID 列表。多种排异并存时暂取首次排异 ID，`special` 仍为空。更新前未记录的历史无法从结算时的阵容还原。
 
 ### 6.3 与结算页的关系
 

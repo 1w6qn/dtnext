@@ -414,6 +414,36 @@ pub(in crate::rlv2) fn update_battle_layers(
     changed
 }
 
+// PRTS「水月与深蓝之树」作战指挥经验表。藏宝港湾与隐藏层沿用关卡所属层。
+pub(in crate::rlv2) fn battle_exp(stage: &str) -> i64 {
+    match stage {
+        "ro2_t_1" => 3,
+        "ro2_t_2" => 5,
+        "ro2_t_3" => 7,
+        "ro2_t_4" => 9,
+        "ro2_t_5" => 15,
+        "ro2_ev_1" | "ro2_ev_5" => 20,
+        "ro2_ev_2" | "ro2_ev_4" => 14,
+        "ro2_ev_3" => 16,
+        "ro2_b_1" | "ro2_b_2" | "ro2_b_3" => 32,
+        "ro2_b_1_b" | "ro2_b_2_b" | "ro2_b_3_b" => 36,
+        "ro2_b_4" | "ro2_b_5" | "ro2_b_8" | "ro2_b_9" | "ro2_b_10" => 50,
+        "ro2_b_6" | "ro2_b_7" => 0,
+        _ => match stage.rsplit_once('_').map(|(group, _)| group) {
+            Some("ro2_n_1") => 10,
+            Some("ro2_n_2" | "ro2_e_1") => 12,
+            Some("ro2_n_3") => 14,
+            Some("ro2_n_4") => 16,
+            Some("ro2_n_5" | "ro2_n_6") => 20,
+            Some("ro2_e_2") => 18,
+            Some("ro2_e_3") => 24,
+            Some("ro2_e_4") => 30,
+            Some("ro2_e_5" | "ro2_e_6") => 36,
+            _ => 0,
+        },
+    }
+}
+
 pub(in crate::rlv2) fn adjust_exp(current: &Value, zone: i64, bonuses: &mut Vec<i64>) {
     if variation(current, zone, 6) {
         bonuses.push(50);
