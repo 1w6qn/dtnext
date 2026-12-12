@@ -66,6 +66,9 @@ struct Args {
     /// dispatchDelay 为发送前等待，requestLatency 为发起请求至读完响应的耗时。
     #[arg(long, default_value_t = 0)]
     rate: u64,
+    /// 定速时每槽末尾最多忙等的微秒数，降低唤醒偏差但占用发压端 CPU。0 表示只休眠。
+    #[arg(long, default_value_t = 0, requires = "rate")]
+    pace_spin_us: u64,
     /// 将预热和正式测量统计另存为 JSON，延迟单位为微秒
     #[arg(long)]
     json_out: Option<std::path::PathBuf>,
@@ -323,6 +326,7 @@ fn start_pacer(
     rate: u64,
     scheduled: u64,
     limit: u64,
+    spin: Duration,
 ) -> mpsc::Sender<SlotRequest> {
     let (tx, rx) = mpsc::channel::<SlotRequest>();
     std::thread::spawn(move || {
@@ -331,7 +335,13 @@ fn start_pacer(
             let nanos = (seq % rate) as u128 * 1_000_000_000 / rate as u128;
             let slot = start + Duration::new(seq / rate, nanos as u32);
             if let Some(wait) = slot.checked_duration_since(Instant::now()) {
-                std::thread::sleep(wait);
+                let sleep = wait.saturating_sub(spin);
+                if !sleep.is_zero() {
+                    std::thread::sleep(sleep);
+                }
+                while !spin.is_zero() && Instant::now() < slot {
+                    std::hint::spin_loop();
+                }
             }
             if Instant::now() >= deadline {
                 return;
@@ -457,7 +467,9 @@ async fn run_phase(
         deadline,
         limit: args.requests,
         next_sequence: AtomicU64::new(0),
-        pacer: scheduled.map(|count| start_pacer(start, deadline, args.rate, count, args.requests)),
+        pacer: scheduled.map(|count| {
+            start_pacer(start, deadline, args.rate, count, args.requests, Duration::from_micros(args.pace_spin_us))
+        }),
     });
 
     let mut tasks = Vec::with_capacity(args.connections);
