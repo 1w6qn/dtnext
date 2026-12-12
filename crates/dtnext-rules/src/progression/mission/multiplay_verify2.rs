@@ -54,24 +54,10 @@ pub(super) fn confirm(
     now: i64,
     claim: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
     if !available(state, pkg, now) {
-        return Ok(out);
+        return Ok(MissionOutcome::default());
     }
-    let Some((group, missions)) = activity_missions(pkg, ID) else {
-        return Ok(out);
-    };
-    let mut one = [String::new()];
-    let mut seen = HashSet::new();
-    for id in activity_claim_ids(ID, claim, &group, &mut one)
-        .iter()
-        .filter(|id| seen.insert(*id))
-    {
-        if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
-        }
-    }
-    Ok(out)
+    confirm_activity_group(state, pkg, now, ID, claim)
 }
 
 pub(crate) fn multiplay_verify2_medal_progress(

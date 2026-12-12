@@ -73,22 +73,3 @@ pub(super) fn update_mission(
     };
     write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
 }
-
-pub(super) fn confirm_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
-    let Some((group, missions)) = activity_missions(pkg, ID) else {
-        return Ok(out);
-    };
-    let mut one = [String::new()];
-    for id in activity_claim_ids(ID, claim, &group, &mut one) {
-        if let Some(meta) = missions.iter().find(|meta| &meta.id == id) {
-            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
-        }
-    }
-    Ok(out)
-}

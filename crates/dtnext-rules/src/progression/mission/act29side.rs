@@ -74,9 +74,7 @@ pub(crate) fn refresh_act29side_missions(
     for meta in &missions {
         refresh_claim(state, pkg, now, meta, &group)?;
     }
-    if !state.contains(&["mission", "missionGroups", id]) {
-        state.set_i64(&["mission", "missionGroups", id], 0)?;
-    }
+    ensure_group_marker(state, id)?;
     complete_rewardless_activity_group(state, id, &group)
 }
 

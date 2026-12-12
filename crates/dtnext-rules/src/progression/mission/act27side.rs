@@ -1,26 +1,6 @@
 use super::*;
 use crate::act27side::event;
 
-pub(super) fn confirm(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    id: &str,
-    claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(out);
-    };
-    let mut one = [String::new()];
-    for id in activity_claim_ids(id, claim, &group, &mut one) {
-        if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
-        }
-    }
-    Ok(out)
-}
-
 pub(crate) fn refresh_act27side_missions(
     state: &mut PlayerState,
     pkg: &Package,
