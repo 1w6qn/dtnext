@@ -161,6 +161,8 @@ pub struct Economy {
     token_positions: Vec<Position>,
     #[serde(default)]
     pub bonds: BTreeMap<String, BondStatus>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) bond_peaks: BTreeMap<String, i64>,
     pub board_cells: BoardCells,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title_counters: Option<TitleCounters>,
@@ -202,6 +204,7 @@ impl Economy {
             positions: BTreeMap::new(),
             token_positions: Vec::new(),
             bonds: BTreeMap::new(),
+            bond_peaks: BTreeMap::new(),
             board_cells: BoardCells::default(),
             title_counters: track_titles.then(TitleCounters::default),
             opening_bans: BTreeSet::new(),
@@ -272,6 +275,16 @@ impl Economy {
         })
     }
 
+    pub(super) fn record_bond_peaks(&mut self) {
+        for (id, bond) in &self.bonds {
+            if bond.is_active {
+                let layers = i64::from(bond.stack_persist_cnt) + i64::from(bond.stack_tmp_cnt);
+                let peak = self.bond_peaks.entry(id.clone()).or_default();
+                *peak = (*peak).max(layers);
+            }
+        }
+    }
+
     pub(super) fn title_counters(&self) -> Option<&TitleCounters> {
         self.title_counters.as_ref()
     }
@@ -313,6 +326,7 @@ impl Economy {
                 }
             }
         }
+        next.record_bond_peaks();
         for bond in next.bonds.values_mut() {
             bond.stack_tmp_cnt = 0;
         }

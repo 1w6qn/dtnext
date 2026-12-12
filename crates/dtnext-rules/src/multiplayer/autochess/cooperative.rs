@@ -84,6 +84,8 @@ struct BeaconSelection {
 #[derive(Serialize, Deserialize)]
 struct Seat {
     run: Run,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    search_range: Option<i64>,
     ready: bool,
     report: Option<RoundReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,6 +113,10 @@ struct TitleHistory {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 struct RegulationTitleHistory {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    protection_by_seat: BTreeMap<usize, i64>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    lifesavers: BTreeSet<usize>,
     help_kills: u64,
     funds_lost: u64,
     boss_max_hp: u64,
@@ -169,6 +175,7 @@ impl Seat {
     fn new(run: Run, ready: bool, trophy: i64) -> Self {
         Self {
             run,
+            search_range: None,
             ready,
             trophy,
             report: None,
@@ -274,6 +281,7 @@ impl Seat {
             elite_lineup,
             boss_damage: history.boss_damage,
             boss_max_hp: history.regulation.boss_max_hp,
+            lifesavers: history.regulation.lifesavers.clone(),
         })
     }
 }
@@ -388,6 +396,7 @@ impl Room {
         }
         let mut seat = admit(state, package, data, uid, now, args, identity, false)?;
         seat.ready = true;
+        seat.search_range = auto_match.then_some(range);
         let (phase, deadline) = if auto_match {
             (RoomPhase::Matching, now.saturating_add(match_time(data)))
         } else {
@@ -545,11 +554,21 @@ impl Room {
     }
 
     pub fn matches(&self, activity: &str, mode: &str, trophy: i64, range: i64, now: i64) -> bool {
-        self.activity() == activity
-            && self.mode() == mode
-            && self.is_matchmaking(now)
-            && ((self.match_range == 0 && range == 0)
-                || trophy_level(self.seats[0].trophy).abs_diff(trophy_level(trophy)) <= 1)
+        if self.activity() != activity || self.mode() != mode || !self.is_matchmaking(now) {
+            return false;
+        }
+        let regulation = super::super::data::is_regulation_version(&self.template().version_id);
+        let level = trophy_level(trophy, regulation);
+        self.seats.iter().all(|seat| {
+            let option = if seat.run.uid == self.owner_uid {
+                Some(i64::from(self.match_range))
+            } else {
+                seat.search_range
+            };
+            option.is_none_or(|opt| {
+                (opt == 0 && range == 0) || trophy_level(seat.trophy, regulation).abs_diff(level) <= 1
+            })
+        })
     }
 
     pub fn player_trophy(state: &mut PlayerState, activity: &str) -> i64 {
@@ -570,8 +589,9 @@ impl Room {
         uid: &str,
         now: i64,
         mut identity: RunIdentity,
-        invited: bool,
+        search_range: Option<i64>,
     ) -> Result<i64, RuleError> {
+        let invited = search_range.is_none();
         if self.index(uid).is_ok() {
             return Ok(0);
         }
@@ -597,6 +617,7 @@ impl Room {
             "serverAddress": template.address, "matchOpt": self.match_range,
         });
         let mut seat = admit(state, package, data, uid, now, &args, identity, invited)?;
+        seat.search_range = search_range;
         if seat.run.content_hash != template.content_hash
             || seat.run.version_id != template.version_id
         {
@@ -622,7 +643,7 @@ impl Room {
 
     pub fn match_result(&self, uid: &str) -> Result<Value, RuleError> {
         let pending = self.phase == RoomPhase::Matching;
-        Ok(json!({"result": 0, "team": if pending { empty_team() } else { self.team(uid)? }}))
+        Ok(json!({"result": 0, "team": if pending { Value::Null } else { self.team(uid)? }}))
     }
 
     /// 好友邀请只消费是否在局内和本阶段截止，不读取队伍或场景票据。
@@ -727,12 +748,19 @@ impl Room {
             && replaceable_queue(self.phase, self.auto_match, self.seats.len())
     }
 
-    pub fn cancel_queue(&mut self, uid: &str, now: i64) -> Result<(), RuleError> {
-        if self.phase == RoomPhase::Matching && self.auto_match {
-            self.remove_lobby_member(uid, now)?;
-            self.changed();
+    pub fn cancel_queue(&mut self, uid: &str, now: i64) -> Result<bool, RuleError> {
+        let index = self.index(uid)?;
+        if self.phase != RoomPhase::Matching || !(self.auto_match || self.seats[index].search_range.is_some()) {
+            return Ok(false);
         }
-        Ok(())
+        if self.auto_match {
+            self.remove_lobby_member(uid, now)?;
+        } else {
+            // 随机补位者取消搜寻时，自建同盟仍继续搜寻。
+            self.seats.remove(index);
+        }
+        self.changed();
+        Ok(true)
     }
 
     fn remove_lobby_member(&mut self, uid: &str, now: i64) -> Result<(), RuleError> {
@@ -743,6 +771,9 @@ impl Room {
             self.seats.remove(index);
             if self.owner_uid == uid {
                 self.owner_uid = self.seats[0].run.uid.clone();
+                if let Some(range) = self.seats[0].search_range {
+                    self.match_range = range as u8;
+                }
             }
             if !self.auto_match && self.phase == RoomPhase::Matching {
                 self.to_building(now);
@@ -752,6 +783,9 @@ impl Room {
     }
 
     fn to_building(&mut self, now: i64) {
+        for seat in &mut self.seats {
+            seat.search_range = None;
+        }
         self.phase = RoomPhase::Building;
         self.deadline = now.saturating_add(BUILDING_TTL_SECONDS);
     }
@@ -765,6 +799,7 @@ impl Room {
         self.phase = RoomPhase::Briefing;
         self.deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
         for seat in &mut self.seats {
+            seat.search_range = None;
             seat.ready = false;
             seat.run.start_ts = now;
             seat.run.phase = Phase::Briefing;
@@ -1192,6 +1227,17 @@ impl Room {
                 });
             }
             if !round.boss_id.is_empty() {
+                // 本服只认定确实帮助队友活到常规领袖战的转血。隐秘回合已重新分配生命。
+                if seat.run.boss_record.is_empty() && seat.run.hp > 0 {
+                    if let Some(history) = &mut seat.title_history {
+                        let record = &mut history.regulation;
+                        for (&sender, &amount) in &record.protection_by_seat {
+                            if sender != index && amount >= seat.run.hp {
+                                record.lifesavers.insert(sender);
+                            }
+                        }
+                    }
+                }
                 boss_hp = int(
                     &season["bossInfoDict"][&round.boss_id]["bloodDataDict"],
                     &seat.run.mode_id,
@@ -1531,6 +1577,12 @@ impl Room {
         run.hp = target_hp;
         let pending = self.pending_protection.entry(recipient).or_default();
         *pending = pending.saturating_add(difference);
+        if !data.is_legacy() {
+            if let Some(history) = &mut self.seats[recipient].title_history {
+                let amount = history.regulation.protection_by_seat.entry(index).or_default();
+                *amount = amount.saturating_add(difference);
+            }
+        }
         Ok(())
     }
 
@@ -2414,11 +2466,14 @@ fn enemy_instance_offset(index: usize) -> i32 {
     2048 * index as i32
 }
 
-fn trophy_level(points: i64) -> usize {
-    [10, 30, 60, 100]
-        .into_iter()
-        .filter(|&threshold| points >= threshold)
-        .count()
+fn trophy_level(points: i64, regulation: bool) -> usize {
+    // PRTS《卫戍协议·规程》r458404，序列 I 的成就奖杯从 0 杯起分八档。
+    let thresholds: &[i64] = if regulation {
+        &[10, 30, 60, 100, 150, 200, 300]
+    } else {
+        &[10, 30, 60, 100]
+    };
+    thresholds.partition_point(|&threshold| threshold <= points)
 }
 
 fn match_time(data: &AutoChessData) -> i64 {

@@ -459,7 +459,7 @@ impl RoomJournal {
                     uid,
                     now,
                     identity(String::new()),
-                    true,
+                    None,
                 )?;
                 if code == 0 {
                     room.set_address(uid, string(args, "serverAddress"))?;
@@ -501,7 +501,7 @@ impl RoomJournal {
                 };
                 while let Some(mut candidate) = next {
                     let previous = members(&candidate);
-                    if candidate.join(state, package, data, uid, now, identity(String::new()), false)? == 0 {
+                    if candidate.join(state, package, data, uid, now, identity(String::new()), Some(range))? == 0 {
                         candidate.set_address(uid, string(args, "serverAddress"))?;
                         self.write(&candidate, &previous, now)?;
                         return Ok(Some(reply(json!({"result":0}))));
@@ -525,21 +525,19 @@ impl RoomJournal {
             }
             "queryMatch" => {
                 let Some(mut room) = room.filter(|room| room.activity() == activity) else {
-                    return Ok(Some(reply(team_result(2, None))));
+                    return Ok(Some(reply(json!({"result":2, "team":null}))));
                 };
                 let previous = members(&room);
                 let before = room.revision();
-                let cancelled = args["needLeave"].as_i64() == Some(1);
-                if cancelled {
-                    room.cancel_queue(uid, now)?;
-                } else {
-                    room.sync(package, data, now)?;
-                }
+                // 截止时已经成队的匹配优先，迟到的取消请求仍须拿到队伍票据。
+                room.sync(package, data, now)?;
+                let cancelled = args["needLeave"].as_i64() == Some(1)
+                    && room.cancel_queue(uid, now)?;
                 if room.revision() != before {
                     self.write(&room, &previous, now)?;
                 }
                 if cancelled {
-                    team_result(1, None)
+                    json!({"result":1, "team":null})
                 } else {
                     room.match_result(uid)?
                 }

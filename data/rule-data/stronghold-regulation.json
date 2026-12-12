@@ -4,5 +4,5 @@
     {"difficulty": 3, "previousWins": 1},
     {"difficulty": 4, "previousWins": 3}
   ],
-  "hiddenCore": {"fromLevel": 5, "throughLevel": 13, "advanceBy": 2}
+  "challenge": {"hiddenFromLevel": 5, "maxUnlockLevel": 15, "minimumRemainingHp": null}
 }

@@ -240,6 +240,14 @@ impl AutoChessData {
         }
     }
 
+    pub(super) fn regulation_open(&self, package: &Package, now: i64) -> bool {
+        let Some((ACTIVITY_ID, version)) = self.active_version(now) else { return false };
+        let period = &self.versions[version]["periodType"];
+        is_regulation_version(version) && period.as_str().or_else(|| {
+            package.enum_name("enum__Torappu_AutoChessPeriodType", period.as_i64()?)
+        }) == Some("SEASON")
+    }
+
     pub fn active_version(&self, now: i64) -> Option<(&str, &str)> {
         self.select_version(now, |_, version| {
             version["endTime"].as_i64().is_some_and(|end| {
