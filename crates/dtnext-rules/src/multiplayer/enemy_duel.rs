@@ -6,10 +6,10 @@ mod settle;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
+use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
@@ -247,11 +247,7 @@ fn single_start(
         return Err(RuleError::bad_request("此模式需要多人会话"));
     }
     let battle = new_battle(state, now, &mode, &mode.stage_id, args)?;
-    ext_set(
-        state,
-        &[EXT, activity.id, "singlePending"],
-        serde_json::to_value(&battle)?,
-    )?;
+    ext_write(state, &[EXT, activity.id, "singlePending"], &battle)?;
     Ok(start_response(&battle.id))
 }
 
@@ -263,10 +259,10 @@ fn single_finish(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let data = text(args, "data")?;
-    let pending = read::<Battle>(state, &[EXT, activity.id, "singlePending"])?;
+    let pending = ext_read::<Battle>(state, &[EXT, activity.id, "singlePending"])?;
     let matched = pending.filter(|battle| report_matches(battle, data));
     let Some(battle) = matched else {
-        let receipt = read::<SingleReceipt>(state, &[EXT, activity.id, "singleReceipt"])?;
+        let receipt = ext_read::<SingleReceipt>(state, &[EXT, activity.id, "singleReceipt"])?;
         return receipt
             .filter(|receipt| report_matches(&receipt.battle, data))
             .map(|receipt| receipt.response)
@@ -290,11 +286,7 @@ fn single_finish(
         battle,
         response: response.clone(),
     };
-    ext_set(
-        state,
-        &[EXT, activity.id, "singleReceipt"],
-        serde_json::to_value(&receipt)?,
-    )?;
+    ext_write(state, &[EXT, activity.id, "singleReceipt"], &receipt)?;
     ext_remove(state, &[EXT, activity.id, "singlePending"])?;
     Ok(response)
 }
@@ -351,7 +343,7 @@ fn multi_finish(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let scene_id = text(args, "sceneId")?;
-    let mut scene = read::<Scene>(state, &[EXT, activity.id, "scenes", scene_id])?
+    let mut scene = ext_read::<Scene>(state, &[EXT, activity.id, "scenes", scene_id])?
         .ok_or_else(|| RuleError::bad_request("争锋频道会话不存在"))?;
     if let Some(response) = scene.response {
         return Ok(response);
@@ -378,7 +370,7 @@ fn load_scene(
     mode_id: &str,
 ) -> Result<Scene, RuleError> {
     let scene =
-        read::<Scene>(state, &[EXT, activity, "scenes", scene_id])?.unwrap_or_else(|| Scene {
+        ext_read::<Scene>(state, &[EXT, activity, "scenes", scene_id])?.unwrap_or_else(|| Scene {
             mode_id: mode_id.to_owned(),
             ..Scene::default()
         });
@@ -396,7 +388,7 @@ fn save_scene(
     mut scene: Scene,
 ) -> Result<(), RuleError> {
     scene.updated_at = now;
-    ext_set(state, &[EXT, activity, "scenes", scene_id], serde_json::to_value(&scene)?)?;
+    ext_write(state, &[EXT, activity, "scenes", scene_id], &scene)?;
     let keys = state
         .object_keys(&[crate::ext::EXT, EXT, activity, "scenes"])
         .unwrap_or_default();
@@ -499,16 +491,6 @@ fn claim(
     } else {
         json!({"items":items,"milestoneList":ids})
     })
-}
-
-fn read<T: DeserializeOwned>(
-    state: &mut PlayerState,
-    path: &[&str],
-) -> Result<Option<T>, RuleError> {
-    ext_get(state, path)
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|error| RuleError::internal(error.to_string()))
 }
 
 fn text<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {

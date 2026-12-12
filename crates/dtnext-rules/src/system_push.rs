@@ -170,8 +170,7 @@ pub fn refresh(
 
     if let Some(data) = marquee.and_then(|notice| notice.wire(now)) {
         let key = ["systemPush", "marquee"];
-        if ext::ext_get(state, &key)
-            .and_then(|v| v.as_str().map(str::to_owned))
+        if ext::ext_get_str(state, &key)
             .as_deref()
             != Some(data.as_str())
         {

@@ -2,7 +2,7 @@
 
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
-use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
+use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_remove, ext_set, ext_set_i64};
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -577,7 +577,7 @@ pub(super) fn complete(
     let key = ["clue", "heldFaction", slot];
     if held {
         if let Some(faction) =
-            ext_get(state, &key).and_then(|value| value.as_str().map(str::to_owned))
+            ext_get_str(state, &key)
         {
             if full {
                 return Ok(None);

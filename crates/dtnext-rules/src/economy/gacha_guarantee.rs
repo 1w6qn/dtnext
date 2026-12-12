@@ -15,7 +15,7 @@ use super::{
     avail_chars, char_rarity, gacha_pity_scope, static_up_list, GachaTables, PoolInfo, FIVE_STAR,
     SIX_STAR,
 };
-use crate::ext::{ext_get, ext_set};
+use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set};
 use crate::RuleError;
 
 const LEDGER_ROOT: &str = "guaranteesV3";
@@ -100,15 +100,12 @@ fn initialize(
         return Ok(ledger);
     }
     let count = state.get_i64(&["gacha", "normal", &pool.pool_id, "cnt"]);
-    let fresh_origin =
-        ext_get(state, &["gacha", "freshOriginV3"]).and_then(|value| value.as_i64()) == Some(1);
+    let fresh_origin = ext_get_i64(state, &["gacha", "freshOriginV3"]) == Some(1);
     let scope = gacha_pity_scope(tables, &pool.pool_id)?;
-    let fresh_scope = ext_get(state, &["gacha", "pityV3", &scope, "source"])
-        .and_then(|value| value.as_str().map(str::to_string))
+    let fresh_scope = ext_get_str(state, &["gacha", "pityV3", &scope, "source"])
         .as_deref()
         == Some("fresh")
-        && ext_get(state, &["gacha", "pityV3", &scope, "nonHit"]).and_then(|value| value.as_i64())
-            == Some(0);
+        && ext_get_i64(state, &["gacha", "pityV3", &scope, "nonHit"]) == Some(0);
     // 非零官方计数优先：即使共享组六星来源 fresh，也不能抹去这个池已有的历史。
     let history = if count == Some(0) {
         "explicit_zero"

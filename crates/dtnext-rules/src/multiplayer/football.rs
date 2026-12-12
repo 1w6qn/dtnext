@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::medal_progress::{self, BattleMedalStats};
 use crate::battle::report::{decrypt_battle_data, login_time_of};
@@ -171,7 +171,7 @@ pub fn start(
     let count = stage.get(DungeonStageField::StartTimes).unwrap_or(0);
     stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
     state.put_dungeon_stage_entry(stage)?;
-    ext_set(state, &[EXT, activity_id, "pending"], serde_json::to_value(&battle)?)?;
+    ext_write(state, &[EXT, activity_id, "pending"], &battle)?;
     Ok(())
 }
 
@@ -217,18 +217,14 @@ pub fn finish(
     data: &str,
     battle_data: &Value,
 ) -> Result<Finish, RuleError> {
-    let pending = ext_get(state, &[EXT, activity_id, "pending"])
-        .map(serde_json::from_value::<Battle>)
-        .transpose()?;
+    let pending = ext_read::<Battle>(state, &[EXT, activity_id, "pending"])?;
     let matched = pending
         .as_ref()
         .and_then(|battle| match_report(battle, data));
     let (battle, report) = match (pending, matched) {
         (Some(battle), Some(report)) => (battle, report),
         _ => {
-            if let Some(mut receipt) = ext_get(state, &[EXT, activity_id, "receipt"])
-                .map(serde_json::from_value::<Receipt>)
-                .transpose()?
+            if let Some(mut receipt) = ext_read::<Receipt>(state, &[EXT, activity_id, "receipt"])?
                 .filter(|receipt| match_report(&receipt.battle, data).is_some())
             {
                 receipt.finish.medals.clear();
@@ -364,7 +360,7 @@ pub fn finish(
             trap_unlocks,
         },
     };
-    ext_set(state, &[EXT, activity_id, "receipt"], serde_json::to_value(&receipt)?)?;
+    ext_write(state, &[EXT, activity_id, "receipt"], &receipt)?;
     ext_remove(state, &[EXT, activity_id, "pending"])?;
     Ok(receipt.finish)
 }

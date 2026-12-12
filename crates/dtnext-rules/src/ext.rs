@@ -11,6 +11,7 @@
 //! 旧存档的迁移在玩家物化（materialize）时执行一次，见 `migrate`。
 
 use dtnext_state::PlayerState;
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
 /// 服务端扩展分区名（与 dtnext-state 的常量保持一致）。
@@ -43,14 +44,34 @@ pub fn ext_set(
     Ok(with_ext_path(path, |keys| state.set_value(keys, value))?)
 }
 
+/// 缺失时返回 None，已有记录解码失败则上报存档错误。
+pub fn ext_read<T: DeserializeOwned>(
+    state: &mut PlayerState,
+    path: &[&str],
+) -> Result<Option<T>, crate::RuleError> {
+    Ok(ext_get(state, path).map(serde_json::from_value).transpose()?)
+}
+
+pub fn ext_write(
+    state: &mut PlayerState,
+    path: &[&str],
+    record: &impl Serialize,
+) -> Result<bool, crate::RuleError> {
+    ext_set(state, path, serde_json::to_value(record)?)
+}
+
 /// 删除 `dnExt` 下的路径。
 pub fn ext_remove(state: &mut PlayerState, path: &[&str]) -> Result<bool, crate::RuleError> {
     Ok(with_ext_path(path, |keys| state.remove_value(keys))?)
 }
 
+pub fn ext_get_str(state: &mut PlayerState, path: &[&str]) -> Option<String> {
+    with_ext_path(path, |keys| state.get_str(keys))
+}
+
 /// 读 `dnExt` 下的整数。
 pub fn ext_get_i64(state: &mut PlayerState, path: &[&str]) -> Option<i64> {
-    ext_get(state, path).and_then(|value| value.as_i64())
+    with_ext_path(path, |keys| state.get_i64(keys))
 }
 
 /// 写 `dnExt` 下的整数。
