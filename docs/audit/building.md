@@ -148,7 +148,7 @@
 ### DEV-6 已实现（第一百四十二切片）：/building/workshopDecomposition 家具分解副产物
 - 原问题：`furniture.rs` 的 `decompose_furniture` 只按主产物（`processedProductId`/`processedProductCount`）发放，`ProcessedByProductPercentage`/`ProcessedByProductGroup` 从未读取。
 - 数据实测（内容包 2.7.71，`building_data.CustomData.Furnitures` 2918 条）：`ProcessedByProductPercentage` 全部为 0（histogram `{0: 2918}`）、`ProcessedByProductGroup` 全部为空 ⇒ **现网没有分解副产物语义**，真实档不会产生任何副产物。
-- 实现（防御性 + 换包即生效）：`FurnitureInfo` 增 `byproduct_percentage`（clamp 0..=100）与 `byproduct_group`（`ItemId` 必需、`ItemCount`/`Weight` 缺省 1 且 `max(1)`）；成功分解后逐件掷 `pct/100`，命中按 Weight 加权只出组内一件并 `inventory_add`（同 id 合并）。WAL 只记 `{furniId, times}`，随机源 = `dnExt.building.decomposeSeq` 计数器 + FNV-1a(counter, furniId, times) 播种 `SeededRng` ⇒ 活路径与重放同一前置状态、同序同结果，shard 零改动；只有真正掷过随机才推进计数器（官方数据下 dnExt 保持缺席）。
+- 实现（防御性 + 换包即生效）：`FurnitureInfo` 增 `byproduct_percentage`（clamp 0..=100）与 `byproduct_group`（`ItemId` 必需、`ItemCount`/`Weight` 缺省 1 且 `max(1)`）；成功分解后逐件掷 `pct/100`，命中按 Weight 加权只出组内一件并通过 `Resource::Inventory` 到账（同 id 合并）。只有抽取副产物时才推进 `dnExt.building.decomposeSeq`。DTL3 保存实际变更，恢复时不重新抽取。
 - 验证：`tmp/s143/probe.mjs` 193 项全绿（真实档 building/inventory 零差异、真实包分解主产物不变、合成索引 12 轮互斥 / 3:1 加权 155:45 / 50% 命中 100/200 / `ItemCount` 与 `times` 形状 / 同序列两次逐字段一致、SIGKILL 重放一致）。
 - 未验证：真实包无非零副产物样本；百分比 0..100 为字段名+整型推断；「逐件掷、每命中一件」为推断口径（参考实现未实现、客户端 IL 方法体损坏）；换包启用副产物后旧 WAL 重放会重掷，上线需版本门控/清 WAL。
 

@@ -706,14 +706,10 @@ fn collect_room(
             set_field(state, slot_id, "outputSolutionCnt", 0)?;
         } else {
             // Markerless in-flight plans retain their previous, deferred accounting.
-            for cost in &costs {
-                if cost.ty == "GOLD" {
-                    let balance = gold_of(state) - cost.count;
-                    state.wallet_set(dtnext_state::WalletCurrency::Gold, balance)?;
-                } else {
-                    state.inventory_add(&cost.id, -cost.count)?;
-                }
-            }
+            crate::item::pay_materials(
+                state, None,
+                costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),
+            )?;
         }
         let speed = 1.0
             + state
@@ -723,7 +719,7 @@ fn collect_room(
         // 副手报告按旧配方和收货时的有效速度，累计各生产线实际投入的秒数。
         let seconds = (count > 0 && formula.cost_point > 0 && speed > 0.0)
             .then(|| (batches as f64 * formula.cost_point as f64 / speed).round() as i64);
-        state.inventory_add(&formula.item_id, count)?;
+        crate::item::Resource::Inventory(&formula.item_id).credit(state, count)?;
         out.products.push(ManufacturedProduct {
             batches,
             item_id: formula.item_id,
@@ -733,7 +729,7 @@ fn collect_room(
         });
     } else {
         // 首次收货即使材料不足，已接管的产物库存会记录零余额。
-        state.inventory_add(&formula.item_id, 0)?;
+        crate::item::Resource::Inventory(&formula.item_id).credit(state, 0)?;
     }
     Ok(harvested)
 }

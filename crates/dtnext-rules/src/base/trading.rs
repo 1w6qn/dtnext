@@ -437,50 +437,11 @@ pub fn refresh_trading_timeline(
     Ok(())
 }
 
-/// 按物品类型落余额（GOLD / DIAMOND_SHD 走 status，其余走 inventory）；delta 可为负。
-fn apply_bundle(state: &mut PlayerState, id: &str, ty: &str, count: i64) -> Result<(), RuleError> {
-    if count == 0 {
-        return Ok(());
+fn order_resource(bundle: &Bundle) -> crate::item::Resource<'_> {
+    match bundle.ty.as_str() {
+        "GOLD" | "DIAMOND_SHD" => crate::item::Resource::of(&bundle.ty, &bundle.id, None),
+        _ => crate::item::Resource::Inventory(&bundle.id),
     }
-    match ty {
-        "GOLD" => {
-            let cur = state.get_i64(&status_path("gold")).unwrap_or(0);
-            state.wallet_set(dtnext_state::WalletCurrency::Gold, cur.saturating_add(count))?;
-        }
-        "DIAMOND_SHD" => {
-            let cur = state.get_i64(&status_path("diamondShard")).unwrap_or(0);
-            state.wallet_set(dtnext_state::WalletCurrency::DiamondShard, cur.saturating_add(count))?;
-        }
-        _ => {
-            state.inventory_add(id, count)?;
-        }
-    }
-    Ok(())
-}
-
-/// 每单先按实际余额字段聚合成本，避免重复 delivery 项分别通过余额检查后透支。
-fn can_settle_order(state: &mut PlayerState, delivery: &[Bundle]) -> bool {
-    let mut costs = BTreeMap::new();
-    for bundle in delivery {
-        let key = match bundle.ty.as_str() {
-            "GOLD" => ("GOLD", ""),
-            "DIAMOND_SHD" => ("DIAMOND_SHD", ""),
-            _ => ("MATERIAL", bundle.id.as_str()),
-        };
-        let need = costs.entry(key).or_insert(0i64);
-        let Some(total) = need.checked_add(bundle.count) else {
-            return false;
-        };
-        *need = total;
-    }
-    costs.into_iter().all(|((ty, id), need)| {
-        let have = match ty {
-            "GOLD" => state.get_i64(&status_path("gold")).unwrap_or(0),
-            "DIAMOND_SHD" => state.get_i64(&status_path("diamondShard")).unwrap_or(0),
-            _ => state.inventory_count(id),
-        };
-        have >= need
-    })
 }
 
 fn order_costs(order: &Value) -> Option<Vec<Bundle>> {
@@ -508,18 +469,18 @@ fn settle_one(
     order: &Value,
     event: Option<(&Package, i64)>,
 ) -> Result<Option<DeliveredOrder>, RuleError> {
-    let Some(delivery) = order_costs(order).filter(|costs| can_settle_order(state, costs)) else {
+    let Some(delivery) = order_costs(order) else {
         return Ok(None);
     };
-    let mut spent_gold = 0i64;
-    for cost in &delivery {
-        apply_bundle(state, &cost.id, &cost.ty, -cost.count)?;
-        if cost.ty == "GOLD" {
-            spent_gold = spent_gold.saturating_add(cost.count);
-        }
+    let costs = delivery.iter().map(|cost| (order_resource(cost), cost.count));
+    let Some(totals) = crate::item::Resource::totals(costs) else {
+        return Ok(None);
+    };
+    if totals.iter().any(|(resource, count)| resource.balance(state) < *count) {
+        return Ok(None);
     }
-    if let Some((package, now)) = event {
-        crate::mission::mission_only::record_gold(state, package, now, spent_gold)?;
+    for (resource, count) in totals {
+        resource.debit(state, event, "订单材料", count)?;
     }
     let gain = order.get("gain").and_then(|gain| {
         let id = gain.get("id")?.as_str()?.to_owned();
@@ -534,7 +495,7 @@ fn settle_one(
         })
     });
     if let Some(bundle) = &gain {
-        apply_bundle(state, &bundle.id, &bundle.ty, bundle.count)?;
+        order_resource(bundle).credit(state, bundle.count)?;
     }
     Ok(Some(DeliveredOrder {
         inst_id: order.get("instId").and_then(Value::as_i64),

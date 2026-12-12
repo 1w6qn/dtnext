@@ -406,14 +406,10 @@ pub(crate) fn pay_costs(
     now: i64,
     costs: &[CharCostItem],
 ) -> Result<(), RuleError> {
-    for cost in costs {
-        if cost.ty == "GOLD" {
-            crate::item::debit_gold(state, Some(package), now, cost.count)?;
-        } else {
-            state.inventory_add(&cost.id, -cost.count)?;
-        }
-    }
-    Ok(())
+    crate::item::pay_materials(
+        state, Some((package, now)),
+        costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),
+    )
 }
 
 /// /charBuild/setDefaultSkill：设置默认技能（-1 = 无默认技能）。
@@ -903,9 +899,10 @@ pub fn boost_potential(
             .unwrap_or(0)
             >= count
     {
-        crate::item::deduct(&mut prepared, "ACTIVITY_POTENTIAL", item_id, item_id, None, count)?;
+        crate::item::Resource::of("ACTIVITY_POTENTIAL", item_id, None)
+            .debit(&mut prepared, Some((package, now)), item_id, count)?;
     } else if prepared.inventory_count(item_id) >= count {
-        prepared.inventory_add(item_id, -count)?;
+        crate::item::Resource::Inventory(item_id).debit(&mut prepared, Some((package, now)), item_id, count)?;
     } else {
         return Ok(CharOutcome::empty(char_inst_id));
     }
@@ -914,13 +911,14 @@ pub fn boost_potential(
         for token in personal_tokens {
             let count = prepared.inventory_count(token);
             if count > 0 {
-                prepared.inventory_add(token, -count)?;
+                crate::item::Resource::Inventory(token).debit(&mut prepared, Some((package, now)), token, count)?;
             }
             let count = prepared
                 .get_i64(&["consumable", token, "", "count"])
                 .unwrap_or(0);
             if count > 0 {
-                crate::item::deduct(&mut prepared, "ACTIVITY_POTENTIAL", token, token, None, count)?;
+                crate::item::Resource::of("ACTIVITY_POTENTIAL", token, None)
+                    .debit(&mut prepared, Some((package, now)), token, count)?;
             }
         }
     }

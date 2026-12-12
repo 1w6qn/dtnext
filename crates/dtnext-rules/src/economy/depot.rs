@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::grant::{grant_rewards_with_chars, GrantOutcome, RewardBundle};
-use crate::item::{deduct, is_consumable_type, item_type_name, status_field, GrantedItem};
+use crate::item::{Resource, is_consumable_type, item_type_name, status_field, GrantedItem};
 use crate::random::fnv1a_add;
 use crate::RuleError;
 
@@ -685,7 +685,7 @@ pub fn voucher_gacha_with_items(
         return Ok(None);
     };
     let mut next = state.fork();
-    deduct(&mut next, &ty, &name, item_id, Some(&inst), 1)?;
+    Resource::of(&ty, item_id, Some(&inst)).debit(&mut next, Some((package, now)), &name, 1)?;
     let out = if char_voucher_rules::duplicate_grants_token_only(package, item_id)
         && pick.ty == "CHAR"
         && pick.count == 1
@@ -908,7 +908,7 @@ pub fn replay_material_voucher(
         return Ok(None);
     };
     let mut next = state.fork();
-    deduct(&mut next, &ty, &name, id, Some(&inst), count)?;
+    Resource::of(&ty, id, Some(&inst)).debit(&mut next, Some((package, now)), &name, count)?;
     let out = grant_voucher_rewards(&mut next, package, now, picks)?;
     *state = next;
     Ok(Some(out))
@@ -1021,7 +1021,7 @@ pub fn replay_char_voucher(
         return Ok(None);
     };
     let mut next = state.fork();
-    deduct(&mut next, &ty, &name, id, Some(&inst), 1)?;
+    Resource::of(&ty, id, Some(&inst)).debit(&mut next, Some((package, now)), &name, 1)?;
     let out = grant_char(&mut next, package, now, &picked.id, "NORMAL")?;
     *state = next;
     Ok(Some(out))
@@ -1136,7 +1136,7 @@ pub fn use_option_voucher_with_items(
         return Ok(None);
     };
     let mut next = state.fork();
-    deduct(&mut next, &ty, &name, id, Some(&inst), consume)?;
+    Resource::of(&ty, id, Some(&inst)).debit(&mut next, Some((package, now)), &name, consume)?;
     let out = grant_voucher_rewards(&mut next, package, now, &rewards)?;
     *state = next;
     Ok(Some(out))

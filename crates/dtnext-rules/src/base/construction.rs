@@ -993,16 +993,10 @@ fn apply_cost(
     now: i64,
     cost: &BuildCost,
 ) -> Result<(), RuleError> {
-    for item in &cost.items {
-        if item.count <= 0 {
-            continue;
-        }
-        if item.ty == ITEM_TYPE_GOLD {
-            crate::item::debit_gold(state, Some(package), now, item.count)?;
-        } else {
-            state.inventory_add(&item.id, -item.count)?;
-        }
-    }
+    crate::item::pay_materials(
+        state, Some((package, now)),
+        cost.items.iter().map(|item| (item.id.as_str(), item.ty == ITEM_TYPE_GOLD, item.count)),
+    )?;
     if cost.labor > 0 {
         let labor = state
             .get_i64(&["building", "status", "labor", "value"])

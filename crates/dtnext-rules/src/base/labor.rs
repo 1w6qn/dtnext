@@ -231,7 +231,8 @@ fn buy_labor_inner(
             ..BuyLaborOutcome::default()
         });
     }
-    state.wallet_set(dtnext_state::WalletCurrency::AndroidDiamond, diamonds - count)?;
+    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
+        .debit(state, None, "至纯源石", count)?;
     let next = current
         .saturating_add(units)
         .min(max_value);

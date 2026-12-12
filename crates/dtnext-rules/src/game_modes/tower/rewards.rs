@@ -464,14 +464,8 @@ pub fn sweep_game(
                     .and_then(|record| record.str("Name"))
                     .unwrap_or("常态事务代理卡");
                 for (inst, count) in costs {
-                    deduct(
-                        state,
-                        "EXTERMINATION_AGENT",
-                        name,
-                        SWEEP_ITEM,
-                        Some(&inst.to_string()),
-                        count,
-                    )?;
+                    Resource::of("EXTERMINATION_AGENT", SWEEP_ITEM, Some(&inst.to_string()))
+                        .debit(state, package.map(|pkg| (pkg, now)), name, count)?;
                 }
                 grant_rewards(state, now, &payout)?;
                 if historical && !hard {

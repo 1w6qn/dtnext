@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use crate::calendar::civil_from_days;
 use crate::grant::{merge_item, RewardBundle};
-use crate::item::{is_consumable_type, status_field};
+use crate::item::{is_consumable_type, Resource};
 use crate::shop::{bought_count, good_window_open, skin_exists, store_key, ShopListKind, ShopTables};
 use crate::shop_items::{charge_consumable, grant_rewards};
 use crate::template_shop::act38side as firework_exchange;
@@ -115,40 +115,22 @@ fn charge(
     if amount <= 0 {
         return Ok(true);
     }
-    match currency {
-        Currency::SocialPoint => {
-            let held = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-            if held < amount {
-                return Ok(false);
-            }
-            state.wallet_set(dtnext_state::WalletCurrency::SocialPoint, held - amount)?;
-            Ok(true)
-        }
+    let resource = match currency {
+        Currency::SocialPoint => Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint),
         Currency::Item { id, ty } => {
             let resolved = item_type_of(package, id).or_else(|| ty.clone());
             let ty = resolved.as_deref().unwrap_or("");
             if is_consumable_type(ty) {
                 return charge_consumable(state, now, id, None, amount);
             }
-            // Consumables were handled above; remaining balances are scalar status or inventory.
-            let held = status_field(ty)
-                .map(|field| state.get_i64(&["status", field]).unwrap_or(0))
-                .unwrap_or_else(|| state.inventory_count(id));
-            if held < amount {
-                return Ok(false);
-            }
-            if ty == "GOLD" {
-                crate::item::debit_gold(state, package, now, amount)?;
-                return Ok(true);
-            }
-            if let Some(currency) = super::item::status_currency(ty) {
-                state.wallet_set(currency, held - amount)?;
-                return Ok(true);
-            }
-            state.inventory_add(id, -amount)?;
-            Ok(true)
+            Resource::of(ty, id, None)
         }
+    };
+    if resource.balance(state) < amount {
+        return Ok(false);
     }
+    resource.debit(state, package.map(|pkg| (pkg, now)), "货币", amount)?;
+    Ok(true)
 }
 
 /// JSON 数字（整数或整值浮点）→ i64。
@@ -1640,7 +1622,7 @@ pub fn decompose_potential_item(
             return Ok(BuyOutcome::accepted(Vec::new()));
         }
         for (item_id, count) in &costs {
-            state.inventory_add(item_id, -count)?;
+            Resource::Inventory(item_id).debit(state, Some((package, now)), item_id, *count)?;
         }
         let items = grant_rewards(state, Some(package), now, &rewards)?;
         Ok(BuyOutcome::accepted(items))

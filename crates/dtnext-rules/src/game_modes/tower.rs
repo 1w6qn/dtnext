@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use crate::battle::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::item::{deduct, grant, GrantedItem};
+use crate::item::{grant, GrantedItem, Resource};
 use crate::RuleError;
 
 const TOWER_TABLE: &str = "climb_tower_table";

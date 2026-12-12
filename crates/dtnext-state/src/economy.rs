@@ -8,7 +8,7 @@ use crate::{slots::Val, PlayerState};
 
 /// Currency balances carried by the native status partition.
 /// Recovery timestamps, limits and account progression are not balances.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WalletCurrency {
     Gold,
     AndroidDiamond,
@@ -109,14 +109,6 @@ impl PlayerState {
 
     pub fn inventory_set(&mut self, item_id: &str, count: i64) -> Result<bool> {
         self.set_leaf(&["inventory", item_id], Val::from_json(&Value::from(count)))
-    }
-
-    /// Preserve saturating addition used by reward rules. Rules with checked
-    /// reward/cost arithmetic validate that arithmetic before calling this.
-    pub fn inventory_add(&mut self, item_id: &str, delta: i64) -> Result<i64> {
-        let next = self.inventory_count(item_id).saturating_add(delta);
-        self.inventory_set(item_id, next)?;
-        Ok(next)
     }
 
     /// Initialization-only cleanup that does not project a client deletion.

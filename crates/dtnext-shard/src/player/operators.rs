@@ -294,7 +294,7 @@ impl PlayerWorker {
                 package,
                 char_inst_id,
                 item_id,
-                Some(inst_id),
+                inst_id,
                 now,
             )
         })
@@ -322,7 +322,7 @@ impl PlayerWorker {
                 package,
                 char_inst_id,
                 item_id,
-                Some(inst_id),
+                inst_id,
                 now,
             )
         })
@@ -353,7 +353,7 @@ impl PlayerWorker {
             char_inst_id,
             skill_index,
             item_id,
-            Some(inst_id),
+            inst_id,
             now,
         )
         .map_err(ShardError::from)?;
