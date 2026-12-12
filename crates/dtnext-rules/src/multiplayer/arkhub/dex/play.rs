@@ -1,9 +1,10 @@
+use crate::reset::{game_day_key, game_day_start_from_key, latest_game_day_start};
 use super::*;
 
 pub(super) fn shop_info(dex: &Dex, content: &Content<'_>, now: i64) -> Result<Value, RuleError> {
     let stock = shelf(content, now)?;
     Ok(json!({"code": OK, "shopId": "ARKDUEL", "shopInfo": {
-        "nextRefreshTs": millis((game_day(now) + 1) * 86_400 - 4 * 3600),
+        "nextRefreshTs": millis(game_day_start_from_key(game_day_key(now) + 1)),
         "items": stock.iter().enumerate().map(|(index, item)| json!({
             "index": index + 1, "itemId": item.id, "price": item.price,
             "count": item.stock.saturating_sub(sold(dex, now, item.id)),
@@ -18,7 +19,7 @@ struct Product {
 }
 
 fn shelf(content: &Content<'_>, now: i64) -> Result<Vec<Product>, RuleError> {
-    let mut rng = SeededRng::new(game_day(now) as u64);
+    let mut rng = SeededRng::new(game_day_key(now) as u64);
     let mut ids = vec![5004, 5005, 5006];
     let last_lure = if now >= super::super::PHASE_TWO {
         5012
@@ -54,7 +55,7 @@ fn shelf(content: &Content<'_>, now: i64) -> Result<Vec<Product>, RuleError> {
 }
 
 fn sold(dex: &Dex, now: i64, id: i64) -> i64 {
-    if dex.sold_day == Some(game_day(now)) {
+    if dex.sold_day == Some(game_day_key(now)) {
         dex.sold.get(&id).copied().unwrap_or(0)
     } else {
         0
@@ -94,8 +95,8 @@ pub(super) fn buy_item(
     let Some(new) = owned.checked_add(count).filter(|new| *new <= limit) else {
         return Ok(json!({"code": 605}));
     };
-    if dex.sold_day != Some(game_day(now)) {
-        dex.sold_day = Some(game_day(now));
+    if dex.sold_day != Some(game_day_key(now)) {
+        dex.sold_day = Some(game_day_key(now));
         dex.sold.clear();
     }
     dex.sold.insert(item.id, sold + count);
@@ -201,18 +202,18 @@ pub(super) fn daily_supply(
     content: &Content<'_>,
     now: i64,
 ) -> Result<Value, RuleError> {
-    if dex.supply_day.is_some_and(|day| day >= game_day(now)) {
+    if dex.supply_day.is_some_and(|day| day >= game_day_key(now)) {
         return Ok(json!({"code": OK, "coin": dex.coin, "claimed": false}));
     }
     let (rewards, item_changes) = content.grant_configured_reward(dex, "reward_daily_task_01")?;
-    dex.supply_day = Some(game_day(now));
+    dex.supply_day = Some(game_day_key(now));
     dex.supply_days = dex.supply_days.saturating_add(1);
     if now >= super::super::PHASE_TWO {
         dex.phase_two_supply_days = dex.phase_two_supply_days.saturating_add(1);
     }
     Ok(json!({
         "code": OK, "coin": dex.coin, "claimed": true, "itemChanges": item_changes, "rewards": rewards,
-        "dailyTaskTs": game_day(now) * 86_400 - 4 * 3600,
+        "dailyTaskTs": latest_game_day_start(now),
     }))
 }
 

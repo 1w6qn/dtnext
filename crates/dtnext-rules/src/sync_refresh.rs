@@ -31,11 +31,6 @@ const GATE_PATH: &[&str] = &["sync", "refreshGate"];
 /// 两次完整刷新之间的最短间隔（秒）：时间窗类勋章/任务最多晚这么久生效。
 const GATE_TTL_SECS: i64 = 60;
 
-/// 游戏日序号（官服 04:00 换日）：跨日后门控失效，让每日重置类逻辑先跑。
-fn gate_day(now: i64) -> i64 {
-    (now + 4 * 3600).div_euclid(86_400)
-}
-
 /// 一轮 syncData 刷新的结果。
 #[derive(Debug, Clone, Default)]
 pub struct SyncRefresh {
@@ -76,7 +71,7 @@ pub fn refresh_sync(
     ext_set(
         state,
         GATE_PATH,
-        json!({ "v": version, "ts": now, "day": gate_day(now) }),
+        json!({ "v": version, "ts": now, "day": crate::reset::game_day_key(now) }),
     )?;
     Ok(SyncRefresh {
         medals,
@@ -102,7 +97,7 @@ fn gate_allows_skip(state: &mut PlayerState, now: i64) -> bool {
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(i64::MIN);
     state.version() as i64 == stored_version.saturating_add(1)
-        && day == gate_day(now)
+        && day == crate::reset::game_day_key(now)
         && now >= ts
         && now - ts <= GATE_TTL_SECS
 }

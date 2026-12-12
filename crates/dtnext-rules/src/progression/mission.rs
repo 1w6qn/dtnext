@@ -37,6 +37,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
 use crate::grant::{merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
 use super::str_list;
@@ -277,8 +278,6 @@ pub const MISSION_STATE_LOCKED: i64 = 1;
 pub const MISSION_STATE_ACTIVE: i64 = 2;
 pub const MISSION_STATE_CLAIMED: i64 = 3;
 
-/// 每日 04:00（UTC+8 语义，按秒偏移折算）重置边界。
-const DAILY_RESET_OFFSET_SECS: i64 = 4 * 3600;
 /// 新手任务组（SUB 桶为空时初始化）。
 const NEWBIE_SUB_GROUP: &str = "sub_g_1";
 /// 普通周任务桶名（MissionType 枚举名）。
@@ -502,7 +501,7 @@ fn daily_period_groups(pkg: &Package, now: i64) -> (String, String) {
         return (String::new(), String::new());
     };
     // 星期与任务重置共用 04:00 游戏日；午夜到 04:00 仍属于前一日，不能提前切周末组。
-    let weekday = (day_index(now) + 3).rem_euclid(7) + 1;
+    let weekday = weekday_from_game_day(game_day_key(now));
     let mut next_period = None;
     for i in 0..list.len() {
         let Some(period) = list.table(i) else {
@@ -1980,17 +1979,6 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
 
 // —— 重置与回算 ——
 
-fn day_index(now: i64) -> i64 {
-    (now + DAILY_RESET_OFFSET_SECS).div_euclid(86400)
-}
-
-fn week_index(now: i64) -> i64 {
-    let day = day_index(now);
-    // 1970-01-01 是周四（周一=0 的序号 3）。
-    let weekday = (day + 3).rem_euclid(7);
-    day - weekday
-}
-
 /// 周期奖励档位重建 + 点数清零（跨天/跨周）。
 ///
 /// 官方语义（真实官服档 + 参考实现 dailyRefresh）：刷新时把 `missionRewards.rewards.<TYPE>`
@@ -2476,7 +2464,7 @@ fn last_refresh_ts(state: &mut PlayerState) -> i64 {
 /// 请求边界的轻量门控；为 true 时调用方须先记周期刷新 WAL，再重建任务桶。
 pub fn mission_period_due(state: &mut PlayerState, now: i64) -> bool {
     let last = last_refresh_ts(state);
-    last <= 0 || day_index(last) < day_index(now)
+    last <= 0 || game_day_key(last) < game_day_key(now)
 }
 
 /// 业务操作前的周期刷新；不更新在线时间或战斗会话密钥。
@@ -2488,8 +2476,8 @@ pub fn refresh_mission_period(
 ) -> Result<usize, RuleError> {
     let last = last_refresh_ts(state);
     // 导入未来存档或业务时钟回拨时，不回拨刷新锚、不清掉未来周期的进度。
-    let day_due = last <= 0 || day_index(last) < day_index(now);
-    let week_due = last <= 0 || week_index(last) < week_index(now);
+    let day_due = last <= 0 || game_day_key(last) < game_day_key(now);
+    let week_due = last <= 0 || game_week_key(last) < game_week_key(now);
     if !day_due && !week_due {
         return Ok(0);
     }

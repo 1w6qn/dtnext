@@ -17,16 +17,8 @@ pub const MAX_STAR_FRIENDS: usize = 5;
 pub const FRIEND_ADD_UID_LIMIT: usize = 100;
 /// 对同一账号重复申请好友的冷却秒数（官方 gamedata_const.requestSameFriendCd 实测 14400）。
 pub const REQUEST_SAME_FRIEND_CD: i64 = 14_400;
-/// 游戏日界：UTC+8 每日 04:00（与 dtnext-rules reset::next_daily_boundary 同口径）。
-pub const DAILY_RESET_UTC_OFFSET_SECONDS: i64 = 4 * 3600;
 
-/// 当前游戏日（UTC+8 04:00 日界）的起始时间戳。
-pub fn daily_start(now: i64) -> i64 {
-    now.saturating_add(DAILY_RESET_UTC_OFFSET_SECONDS)
-        .div_euclid(86_400)
-        * 86_400
-        - DAILY_RESET_UTC_OFFSET_SECONDS
-}
+pub use crate::reset::latest_game_day_start as daily_start;
 
 /// 一条好友关系（单向行；双向关系 = 两行）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

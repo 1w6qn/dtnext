@@ -3,7 +3,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use super::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
-use crate::reset::{game_day_key, game_day_start_from_key};
+use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{GrantOutcome, RewardBundle, grant_rewards_with_chars};
@@ -257,7 +257,7 @@ pub(crate) fn resource_zone_available(
         return true;
     };
     let day = game_day_key(now);
-    let weekday = (day + 3).rem_euclid(7) + 1;
+    let weekday = weekday_from_game_day(day);
     if (0..days.len()).any(|index| days.i64(index) == Some(weekday))
         || force_open_at(&force_open_periods(package, Some(zone)), now)
     {

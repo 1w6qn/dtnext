@@ -40,8 +40,7 @@ fn consumable_expiry(
         // 周常补给、日常代理卡：领取后至下个自然周结束，即下下周一 04:00 前一秒。
         // 期限规则的证据及官服存档交叉核对见本轮审计报告，不从 HasTs 推断天数。
         // 与任务重置共用 UTC+8 周一 04:00 游戏周，而非领取时间简单加 14 天。
-        // week_index 返回该周周一的游戏日序号，不是周序号。
-        return super::week_index(now)
+        return crate::reset::game_week_start_day(now)
             .checked_add(14)
             .and_then(|day| day.checked_mul(86400))
             .and_then(|ts| ts.checked_sub(14401))

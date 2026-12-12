@@ -15,11 +15,6 @@ const ASSIST_REPORT_DAYS: [&str; 3] = ["building", "assistReport", "days"];
 /// 报告窗口：刚结束的一天 + 前 3 天（与官服 4 桶一致）。
 const ASSIST_REPORT_DAY_SPAN: i64 = 4;
 
-fn assist_report_day_boundary(now: i64) -> i64 {
-    const DAILY_REFRESH_OFFSET_SECS: i64 = 4 * 3600;
-    (now + DAILY_REFRESH_OFFSET_SECS).div_euclid(86_400) * 86_400 - DAILY_REFRESH_OFFSET_SECS
-}
-
 fn assist_report_empty() -> serde_json::Value {
     serde_json::json!({ "manufacture": {}, "trading": {}, "favor": {} })
 }
@@ -33,7 +28,7 @@ fn assist_report_advance(
     now: i64,
     previous_roster: Option<&[(i64, f64)]>,
 ) -> Option<i64> {
-    let boundary = assist_report_day_boundary(now);
+    let boundary = crate::reset::latest_game_day_start(now);
     let cur = crate::ext_get(state, &ASSIST_REPORT_CUR);
     let start = cur
         .as_ref()
@@ -322,7 +317,7 @@ pub fn assist_report_read(
     max_favor: i64,
 ) -> Vec<serde_json::Value> {
     let boundary = assist_report_advance(state, now, None)
-        .unwrap_or_else(|| assist_report_day_boundary(now));
+        .unwrap_or_else(|| crate::reset::latest_game_day_start(now));
     let mut reports = Vec::with_capacity(ASSIST_REPORT_DAY_SPAN as usize);
     for offset in [0i64, -86_400, -172_800, -259_200] {
         let day = boundary + offset;

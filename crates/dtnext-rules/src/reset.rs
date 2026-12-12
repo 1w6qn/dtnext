@@ -9,6 +9,21 @@ pub fn game_day_key(ts: i64) -> i64 {
     ts.saturating_add(GAME_DAY_OFFSET).div_euclid(86_400)
 }
 
+// 1970-01-01 是周四，周一为每周第一个游戏日。
+const EPOCH_WEEKDAY_OFFSET: i64 = 3;
+
+pub(crate) fn game_week_key(ts: i64) -> i64 {
+    (game_day_key(ts) + EPOCH_WEEKDAY_OFFSET).div_euclid(7)
+}
+
+pub(crate) fn game_week_start_day(ts: i64) -> i64 {
+    game_week_key(ts) * 7 - EPOCH_WEEKDAY_OFFSET
+}
+
+pub(crate) fn weekday_from_game_day(day: i64) -> i64 {
+    (day + EPOCH_WEEKDAY_OFFSET).rem_euclid(7) + 1
+}
+
 pub(crate) fn game_day_start_from_key(day: i64) -> i64 {
     day.saturating_mul(86_400).saturating_sub(GAME_DAY_OFFSET)
 }

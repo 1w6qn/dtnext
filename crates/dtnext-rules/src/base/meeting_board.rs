@@ -183,7 +183,7 @@ pub fn get_message_board_content(
     let mut board = board_of(&leave);
     history::decorate(state, package, now, &mut board);
     if board.history_credit > 0 {
-        let reward = history::claim(state, package, history::week(now).saturating_sub(1))?;
+        let reward = history::claim(state, package, crate::reset::game_week_key(now).saturating_sub(1))?;
         award_board_credit(state, &mut leave, now, reward)?;
         board.last_week_sp_reward = reward;
     }
@@ -230,7 +230,7 @@ pub fn confirm_message_board_reward(
         return Ok(BoardRewardOutcome::default());
     };
     let mut leave = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
-    let current = history::claim(state, package, history::week(now))?;
+    let current = history::claim(state, package, crate::reset::game_week_key(now))?;
     let reward = if current > 0 {
         if !leave["sp"].is_object() {
             leave["sp"] = default_message_leave()["sp"].clone();
