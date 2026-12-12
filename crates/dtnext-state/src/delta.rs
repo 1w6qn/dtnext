@@ -92,7 +92,7 @@ impl PlayerState {
         }
         let mut reusable = true;
         for part in self.parts.iter().filter(|part| part.dirty) {
-            match part.key.as_str() {
+            match part.key.name.as_str() {
                 "building" | EXT_PARTITION => {}
                 "event" => {
                     if part.whole
@@ -116,15 +116,15 @@ impl PlayerState {
     fn dirty_entries(&mut self, exclude: &[&str]) -> DeltaNode {
         let mut node = DeltaNode::default();
         for part in &mut self.parts {
-            if !part.dirty || part.key == EXT_PARTITION || exclude.contains(&part.key.as_str()) {
+            if !part.dirty || part.key.name == EXT_PARTITION || exclude.contains(&part.key.name.as_str()) {
                 continue;
             }
             if part.whole {
                 let bytes = part.client_encoded();
-                node.insert(std::slice::from_ref(&part.key), bytes);
+                node.insert(std::slice::from_ref(&part.key.name), bytes);
                 continue;
             }
-            let mut path = vec![part.key.clone()];
+            let mut path = vec![part.key.name.clone()];
             let paths = std::mem::take(&mut part.paths);
             let Ok(tree) = part.tree_ref() else { continue };
             for segments in paths {

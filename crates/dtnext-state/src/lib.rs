@@ -113,11 +113,15 @@ impl Raw {
 /// 也不参与客户端可见字段；只随状态库落盘与 WAL 重放存在。
 pub const EXT_PARTITION: &str = "dnExt";
 
-/// 一个顶层分区（= 存档顶层键）。
-struct Partition {
-    key: String,
+struct PartitionKey {
+    name: String,
     /// 带引号、已转义的 JSON 键（避免每次拼接重新转义）。
-    key_json: Vec<u8>,
+    json: Vec<u8>,
+}
+
+#[derive(Clone)]
+struct Partition {
+    key: Arc<PartitionKey>,
     /// 原始分区字节，或与解析树相符的压缩字节。
     raw: Option<Raw>,
     /// 类型化槽树（被修改或深读取过）。
@@ -136,8 +140,7 @@ struct Partition {
 impl Partition {
     fn new(key: String, raw: Option<Raw>) -> Self {
         Self {
-            key_json: encode_key_json(&key),
-            key,
+            key: Arc::new(PartitionKey { json: encode_key_json(&key), name: key }),
             size_hint: raw.as_ref().map_or(2, Raw::size_hint),
             raw,
             tree: None,
@@ -196,7 +199,7 @@ impl Partition {
 /// 一个玩家的状态。
 pub struct PlayerState {
     parts: Vec<Partition>,
-    index: HashMap<String, usize>,
+    index: Arc<HashMap<String, usize>>,
     version: u64,
     /// 全量 user 对象字节缓存（None = 需要重建）。
     full: Option<Vec<u8>>,
@@ -292,7 +295,7 @@ impl PlayerState {
         }
         Ok(Self {
             parts,
-            index,
+            index: Arc::new(index),
             version: 0,
             full: None,
             deleted: Vec::new(),
@@ -309,7 +312,7 @@ impl PlayerState {
         }
         Ok(Self {
             parts: list,
-            index,
+            index: Arc::new(index),
             version: 0,
             full: None,
             deleted: Vec::new(),
@@ -326,7 +329,7 @@ impl PlayerState {
     }
 
     pub fn partition_keys(&self) -> impl Iterator<Item = &str> {
-        self.parts.iter().map(|p| p.key.as_str())
+        self.parts.iter().map(|p| p.key.name.as_str())
     }
 
     pub fn version(&self) -> u64 {
@@ -496,7 +499,7 @@ impl PlayerState {
         };
         let part = &mut self.parts[idx];
         part.persist_dirty = true;
-        if part.key == EXT_PARTITION {
+        if part.key.name == EXT_PARTITION {
             // 服务端扩展分区从不下发：只标持久化脏位，不产生 delta。
             return false;
         }
@@ -512,7 +515,7 @@ impl PlayerState {
     fn mark_dirty(&mut self, idx: usize, segments: &[&str]) {
         let part = &mut self.parts[idx];
         part.persist_dirty = true;
-        if part.key == EXT_PARTITION {
+        if part.key.name == EXT_PARTITION {
             // 服务端扩展分区不进 delta：只维护持久化脏位与版本号。
             self.version += 1;
             return;

@@ -178,9 +178,6 @@ async fn handle(
         return handle_inner(req, clock, state, &mut crate::capture::CaptureDraft::disabled()).await;
     }
     let started = std::time::Instant::now();
-    let method = req.method().clone();
-    let path = req.uri().path().to_owned();
-    let query = req.uri().query().unwrap_or("").to_owned();
     let header_uid = req
         .headers()
         .get("uid")
@@ -191,9 +188,13 @@ async fn handle(
         .get(hyper::header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_string());
-    let mut draft = state
-        .capture()
-        .begin(method.as_str(), &path, &query, header_uid, user_agent);
+    let mut draft = state.capture().begin(
+        req.method().as_str(),
+        req.uri().path(),
+        req.uri().query().unwrap_or_default(),
+        header_uid,
+        user_agent,
+    );
     let resp = handle_inner(req, clock, Arc::clone(&state), &mut draft)
         .await
         .unwrap_or_else(|never| match never {});

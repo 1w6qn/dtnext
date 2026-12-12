@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Partition, PlayerState};
+use crate::PlayerState;
 
 impl PlayerState {
     /// 准备一次可回滚的业务操作；保留版本、delta 和持久化脏位，写入互不影响。
@@ -10,22 +10,8 @@ impl PlayerState {
     /// 已解析的分区直接共享槽树，未解析的分区共享原始字节。
     pub fn fork(&self) -> Self {
         Self {
-            parts: self
-                .parts
-                .iter()
-                .map(|part| Partition {
-                    key: part.key.clone(),
-                    key_json: part.key_json.clone(),
-                    raw: part.raw.clone(),
-                    tree: part.tree.clone(),
-                    size_hint: part.size_hint,
-                    dirty: part.dirty,
-                    whole: part.whole,
-                    paths: part.paths.clone(),
-                    persist_dirty: part.persist_dirty,
-                })
-                .collect(),
-            index: self.index.clone(),
+            parts: self.parts.clone(),
+            index: Arc::clone(&self.index),
             version: self.version,
             full: None,
             deleted: self.deleted.clone(),
