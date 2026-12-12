@@ -97,40 +97,71 @@ pub(super) fn open_database(
     Ok(db)
 }
 
-/// Read only the requested committed partition rows, without taking a write transaction
-/// or opening the shard WAL. A running writer or an unclean database can reject this.
+/// 只读表持有本次读事务，可逐个投影可选分区，不跨快照拼接，也不打开 WAL。
+pub struct PlayerSnapshotReader<'a> {
+    uid: &'a str,
+    pub seq: u64,
+    table: redb::ReadOnlyTable<&'static str, &'static [u8]>,
+}
+
+pub enum SnapshotPartition {
+    Missing,
+    TooLarge,
+    Json(Vec<u8>),
+}
+
+impl<'a> PlayerSnapshotReader<'a> {
+    pub fn open(path: &Path, uid: &'a str) -> Result<Option<Self>> {
+        anyhow::ensure!(
+            crate::format::preflight(path, crate::format::Backend::Redb)?,
+            "player store missing"
+        );
+        let db = redb::ReadOnlyDatabase::open(path)
+            .context("无法只读打开存档快照；若有服务占用，请先正常停服")?;
+        let txn = db.begin_read()?;
+        let schema = txn.open_table(SHARD_META)?;
+        anyhow::ensure!(
+            schema.get(FORMAT_KEY)?.as_ref().map(|row| row.value()) == Some(FORMAT_VALUE),
+            "unknown redb player-store schema"
+        );
+        let meta = txn.open_table(PLAYER_META)?;
+        let Some(seq) = decode_seq(meta.get(uid)?.as_ref().map(|value| value.value()))? else {
+            return Ok(None);
+        };
+        Ok(Some(Self { uid, seq, table: txn.open_table(PARTS)? }))
+    }
+
+    pub fn partition(&self, name: &str) -> Result<SnapshotPartition> {
+        let key = part_key(self.uid, name);
+        let Some(row) = self.table.get(key.as_str())? else {
+            return Ok(SnapshotPartition::Missing);
+        };
+        if row.value().len() > 8 * 1024 * 1024 {
+            return Ok(SnapshotPartition::TooLarge);
+        }
+        let json = crate::codec::decode(name, row.value())
+            .with_context(|| format!("decode player partition {name}"))?;
+        Ok(SnapshotPartition::Json(json))
+    }
+}
+
 pub fn read_player_snapshot(
     path: &Path,
     uid: &str,
     requested: &[&str],
 ) -> Result<Option<crate::PlayerSnapshot>> {
-    anyhow::ensure!(
-        crate::format::preflight(path, crate::format::Backend::Redb)?,
-        "player store missing"
-    );
-    let db = redb::ReadOnlyDatabase::open(path)
-        .context("无法只读打开存档快照；若有服务占用，请先正常停服")?;
-    let txn = db.begin_read()?;
-    let schema = txn.open_table(SHARD_META)?;
-    anyhow::ensure!(
-        schema.get(FORMAT_KEY)?.as_ref().map(|row| row.value()) == Some(FORMAT_VALUE),
-        "unknown redb player-store schema"
-    );
-    let meta = txn.open_table(PLAYER_META)?;
-    let Some(seq) = decode_seq(meta.get(uid)?.as_ref().map(|value| value.value()))? else {
+    let Some(reader) = PlayerSnapshotReader::open(path, uid)? else {
         return Ok(None);
     };
-    let table = txn.open_table(PARTS)?;
     let mut rows = Vec::new();
     for &name in requested {
-        let key = part_key(uid, name);
-        if let Some(value) = table.get(key.as_str())? {
-            let bytes = value.value();
-            anyhow::ensure!(bytes.len() <= 8 * 1024 * 1024, "存档分区超过读取限制");
-            rows.push((name.to_owned(), bytes.to_vec()));
+        match reader.partition(name)? {
+            SnapshotPartition::Missing => {}
+            SnapshotPartition::TooLarge => anyhow::bail!("存档分区超过读取限制"),
+            SnapshotPartition::Json(bytes) => rows.push((name.to_owned(), bytes)),
         }
     }
-    Ok(Some((seq, crate::codec::decode_parts(rows)?)))
+    Ok(Some((reader.seq, rows)))
 }
 
 pub(super) struct RedbPlayer {

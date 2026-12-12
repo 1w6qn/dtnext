@@ -25,6 +25,8 @@ pub(super) struct DisplayCatalog {
 pub(super) struct Overview {
     pub(super) found: bool,
     pub(super) source: String,
+    #[serde(default)]
+    unavailable_partitions: std::collections::BTreeMap<String, String>,
     #[serde(skip)]
     pub(super) read_at: Option<chrono::DateTime<chrono::Local>>,
     pub(super) name: Option<String>,
@@ -127,6 +129,14 @@ pub(super) struct OperatorDetails {
 }
 
 impl Overview {
+    pub(super) fn snapshot_issue(&self, keys: &[&str]) -> Option<&'static str> {
+        keys.iter().find_map(|key| self.unavailable_partitions.get(*key))
+            .map(|reason| match reason.as_str() {
+                "tooLarge" => "这部分数据超过快照的 8 MiB 读取上限。可启动本机服务后刷新存档。",
+                _ => "这部分快照读取失败。请检查存档文件或换用完整备份。",
+            })
+    }
+
     pub(super) fn from_report(result: &Value) -> anyhow::Result<Self> {
         let mut overview = Self::deserialize(result)?;
         overview.read_at = Some(chrono::Local::now());

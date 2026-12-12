@@ -979,6 +979,20 @@ impl Desktop {
         if !v.found {
             return card(cx, "尚未开始", "此档暂无玩家进度。开始游戏后会在此显示。");
         }
+        let section: Option<(&str, &[&str])> = match lib.tab {
+            Tab::DrawHistory => Some(("寻访记录", &["dnExt"])),
+            Tab::Replays => Some(("录像", &["dungeon", "dnExt"])),
+            Tab::Shop => Some(("商店", &["shop"])),
+            Tab::Rogue => Some(("集成战略", &["rlv2"])),
+            Tab::Base => Some(("基建", &["building"])),
+            Tab::Stronghold => Some(("卫戍协议", &["autochessPerm"])),
+            _ => None,
+        };
+        if let Some((title, parts)) = section
+            && let Some(reason) = v.snapshot_issue(parts)
+        {
+            return card(cx, title, reason);
+        }
         let source = match v.source.as_str() {
             "live" => "来自本机服务 · 手动刷新",
             "template" => "满配开局预览 · 首次启动才会写入存档",
