@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -12,6 +12,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio::sync::oneshot;
 
 type BenchClient = Client<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>;
 
@@ -61,7 +62,8 @@ struct Args {
     /// 预热秒数：不计入统计（让玩家状态物化、响应缓存变热）
     #[arg(long, default_value_t = 0)]
     warmup: u64,
-    /// 全局限速：每秒总请求数（0 = 不限）；用于按真实客户端轮询频率压测
+    /// 全局每秒请求数（0 表示不限速）。限速时总延迟从计划时刻起算，
+    /// dispatchDelay 为发送前等待，requestLatency 为发起请求至读完响应的耗时。
     #[arg(long, default_value_t = 0)]
     rate: u64,
     /// 将预热和正式测量统计另存为 JSON，延迟单位为微秒
@@ -170,6 +172,10 @@ struct OperationStats {
     rps: f64,
     #[serde(flatten)]
     latency: Option<Latency>,
+    #[serde(rename = "dispatchDelay", skip_serializing_if = "Option::is_none")]
+    dispatch_delay: Option<Latency>,
+    #[serde(rename = "requestLatency", skip_serializing_if = "Option::is_none")]
+    request_latency: Option<Latency>,
 }
 
 #[derive(Serialize)]
@@ -180,6 +186,18 @@ struct Latency {
     p95_us: u64,
     p99_us: u64,
     max_us: u64,
+}
+
+impl Latency {
+    fn from_histogram(hist: &Histogram<u64>) -> Option<Self> {
+        (!hist.is_empty()).then(|| Self {
+            p50_us: hist.value_at_quantile(0.50),
+            p90_us: hist.value_at_quantile(0.90),
+            p95_us: hist.value_at_quantile(0.95),
+            p99_us: hist.value_at_quantile(0.99),
+            max_us: hist.max(),
+        })
+    }
 }
 
 #[tokio::main]
@@ -235,6 +253,10 @@ async fn main_inner() -> anyhow::Result<()> {
                 op.name, op.ok, op.failed, op.missed, op.rps, latency.p50_us, latency.p90_us,
                 latency.p95_us, latency.p99_us, latency.max_us
             );
+            if let (Some(delay), Some(request)) = (&op.dispatch_delay, &op.request_latency) {
+                println!("  dispatch p50={}us p99={}us request p50={}us p99={}us",
+                    delay.p50_us, delay.p99_us, request.p50_us, request.p99_us);
+            }
         } else {
             println!("{:<18} ok={} failed={} missed={} (no latency samples)", op.name, op.ok, op.failed, op.missed);
         }
@@ -291,48 +313,56 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
     Ok((ops, schedule))
 }
 
+type SlotRequest = oneshot::Sender<(u64, Instant)>;
+
+// 每个空闲连接只申请一个时间槽。用独立线程等待绝对时刻，避免异步定时器
+// 把多个短间隔合并唤醒。连接全部忙碌时保留原计划时刻，积压仍计入延迟。
+fn start_pacer(
+    start: Instant,
+    deadline: Instant,
+    rate: u64,
+    scheduled: u64,
+    limit: u64,
+) -> mpsc::Sender<SlotRequest> {
+    let (tx, rx) = mpsc::channel::<SlotRequest>();
+    std::thread::spawn(move || {
+        for seq in 0..scheduled {
+            let Ok(reply) = rx.recv() else { return };
+            let nanos = (seq % rate) as u128 * 1_000_000_000 / rate as u128;
+            let slot = start + Duration::new(seq / rate, nanos as u32);
+            if let Some(wait) = slot.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            }
+            if Instant::now() >= deadline {
+                return;
+            }
+            let _ = reply.send((seq, slot));
+        }
+        // 未设请求数上限或未触及上限时，测量窗口覆盖最后一槽至截止的空档。
+        if limit == 0 || scheduled < limit {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        }
+    });
+    tx
+}
+
 struct PhaseRequests {
     deadline: Instant,
     limit: u64,
-    scheduled: Option<u64>,
     next_sequence: AtomicU64,
-    next_slot: Option<Mutex<Instant>>,
-    interval: Duration,
+    pacer: Option<mpsc::Sender<SlotRequest>>,
 }
 
 impl PhaseRequests {
     async fn next(&self) -> Option<(u64, Instant)> {
-        let (sequence, slot) = {
-            let next = self
-                .next_slot
-                .as_ref()
-                .map(|pacer| pacer.lock().expect("pacer"));
-            let now = Instant::now();
-            // Keep the fixed arrival clock even when all connections are busy.
-            let slot = next.as_deref().copied().unwrap_or(now);
-            if slot >= self.deadline
-                || self.scheduled.is_some_and(|count| self.next_sequence.load(Ordering::Relaxed) >= count)
-            {
-                if self.limit > 0 && self.next_sequence.load(Ordering::Relaxed) >= self.limit {
-                    return None;
-                }
-                // 限速时最后一个时间槽可能早于截止；统计仍覆盖完整的测量时间。
-                (None, self.deadline)
-            } else {
-                let seq = self.next_sequence.fetch_add(1, Ordering::Relaxed);
-                if self.limit > 0 && seq >= self.limit {
-                    return None;
-                }
-                if let Some(mut next) = next {
-                    *next = slot + self.interval;
-                }
-                (Some(seq), slot)
-            }
-        };
-        if slot > Instant::now() {
-            tokio::time::sleep_until(slot.into()).await;
+        if let Some(pacer) = &self.pacer {
+            let (reply, slot) = oneshot::channel();
+            pacer.send(reply).ok()?;
+            return slot.await.ok().filter(|_| self.start_time().is_some());
         }
-        sequence.filter(|_| self.start_time().is_some()).map(|seq| (seq, slot))
+        let now = self.start_time()?;
+        let seq = self.next_sequence.fetch_add(1, Ordering::Relaxed);
+        (self.limit == 0 || seq < self.limit).then_some((seq, now))
     }
 
     fn start_time(&self) -> Option<Instant> {
@@ -343,15 +373,23 @@ impl PhaseRequests {
 
 const LATENCY_BATCH_SIZE: usize = 64;
 
+struct OperationHistograms {
+    total: Histogram<u64>,
+    paced: Option<(Histogram<u64>, Histogram<u64>)>,
+}
+
 // 每个连接仅暂存固定数量的原始样本，避免按连接复制整组直方图。
 struct LatencyBatch<'a> {
-    histograms: &'a Mutex<Vec<Histogram<u64>>>,
-    samples: Vec<(usize, u64)>,
+    histograms: &'a Mutex<Vec<OperationHistograms>>,
+    samples: Vec<(usize, u64, u64)>,
 }
 
 impl LatencyBatch<'_> {
-    fn record(&mut self, op: usize, micros: u64) {
-        self.samples.push((op, micros));
+    fn record(&mut self, op: usize, slot: Instant, started: Instant) {
+        let end = Instant::now();
+        let total = end.duration_since(slot).as_nanos() as u64;
+        let delay = started.duration_since(slot).as_nanos() as u64;
+        self.samples.push((op, total, delay));
         if self.samples.len() == LATENCY_BATCH_SIZE {
             self.flush();
         }
@@ -363,8 +401,13 @@ impl LatencyBatch<'_> {
         }
         let samples = self.samples.drain(..);
         if let Ok(mut histograms) = self.histograms.lock() {
-            for (op, micros) in samples {
-                let _ = histograms[op].record(micros);
+            for (op, total, delay) in samples {
+                let hist = &mut histograms[op];
+                let _ = hist.total.record((total / 1000).max(1));
+                if let Some((dispatch, request)) = &mut hist.paced {
+                    let _ = dispatch.record(delay / 1000);
+                    let _ = request.record(((total - delay) / 1000).max(1));
+                }
             }
         }
     }
@@ -386,7 +429,13 @@ async fn run_phase(
 ) -> PhaseStats {
     let hist = Arc::new(Mutex::new(
         (0..ops.len())
-            .map(|_| Histogram::<u64>::new(3).expect("histogram"))
+            .map(|_| {
+                let histogram = || Histogram::<u64>::new(3).expect("histogram");
+                OperationHistograms {
+                    total: histogram(),
+                    paced: (args.rate > 0 && record).then(|| (histogram(), histogram())),
+                }
+            })
             .collect::<Vec<_>>(),
     ));
     let ok = Arc::new((0..ops.len()).map(|_| AtomicU64::new(0)).collect::<Vec<_>>());
@@ -403,13 +452,12 @@ async fn run_phase(
         let count = duration.as_nanos().saturating_mul(args.rate as u128).div_ceil(1_000_000_000);
         count.min(if args.requests > 0 { args.requests as u128 } else { u64::MAX as u128 }) as u64
     });
+    let deadline = start + duration;
     let requests = Arc::new(PhaseRequests {
-        deadline: start + duration,
+        deadline,
         limit: args.requests,
-        scheduled,
         next_sequence: AtomicU64::new(0),
-        next_slot: (args.rate > 0).then(|| Mutex::new(start)),
-        interval: Duration::from_secs_f64(1.0 / args.rate.max(1) as f64).max(Duration::from_nanos(1)),
+        pacer: scheduled.map(|count| start_pacer(start, deadline, args.rate, count, args.requests)),
     });
 
     let mut tasks = Vec::with_capacity(args.connections);
@@ -449,9 +497,8 @@ async fn run_phase(
                         if status.is_success() && complete {
                             ok[op_idx].fetch_add(1, Ordering::Relaxed);
                             if record {
-                                let begin = if requests.next_slot.is_some() { slot } else { started };
-                                let micros = begin.elapsed().as_micros().max(1) as u64;
-                                latency.record(op_idx, micros);
+                                let begin = if requests.pacer.is_some() { slot } else { started };
+                                latency.record(op_idx, begin, started);
                             }
                         } else {
                             failed[op_idx].fetch_add(1, Ordering::Relaxed);
@@ -484,18 +531,14 @@ async fn run_phase(
             let ok = ok[index].load(Ordering::Relaxed);
             let failed = failed[index].load(Ordering::Relaxed);
             OperationStats {
-            name: op.name.clone(),
-            ok,
-            failed,
-            missed: per_op[index].saturating_sub(ok + failed),
-            rps: ok as f64 / elapsed_seconds,
-            latency: (!hist.is_empty()).then(|| Latency {
-                p50_us: hist.value_at_quantile(0.50),
-                p90_us: hist.value_at_quantile(0.90),
-                p95_us: hist.value_at_quantile(0.95),
-                p99_us: hist.value_at_quantile(0.99),
-                max_us: hist.max(),
-            }),
+                name: op.name.clone(),
+                ok,
+                failed,
+                missed: per_op[index].saturating_sub(ok + failed),
+                rps: ok as f64 / elapsed_seconds,
+                latency: Latency::from_histogram(&hist.total),
+                dispatch_delay: hist.paced.as_ref().and_then(|(h, _)| Latency::from_histogram(h)),
+                request_latency: hist.paced.as_ref().and_then(|(_, h)| Latency::from_histogram(h)),
             }
         })
         .collect();
