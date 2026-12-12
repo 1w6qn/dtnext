@@ -7,6 +7,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::battle::StandardBattleStage;
@@ -113,12 +114,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         return Ok(());
     };
     let shop = format!("shop_{id}");
-    let balance = ["tshop", &shop, "coin"];
-    let mirror = ["activity", TYPE, id, "coin"];
-    let coin = state
-        .get_i64(&balance)
-        .or_else(|| state.get_i64(&mirror))
-        .unwrap_or_default();
+    let coin = ShopCoin::new(&shop, ["activity", TYPE, id, "coin"]).balance(state);
     write_coin(state, id, &shop, coin)?;
     let favor: &[&str] = if edition_at(package, now, false) == Some(id) {
         &FAVOR
@@ -151,12 +147,7 @@ pub(crate) fn grant_currency(
         _ => return Ok(false),
     };
     let shop = format!("shop_{id}");
-    let balance = ["tshop", &shop, "coin"];
-    let mirror = ["activity", TYPE, id, "coin"];
-    let coin = state
-        .get_i64(&balance)
-        .or_else(|| state.get_i64(&mirror))
-        .unwrap_or_default();
+    let coin = ShopCoin::new(&shop, ["activity", TYPE, id, "coin"]).balance(state);
     let next = coin
         .checked_add(reward.count)
         .ok_or_else(|| RuleError::internal("神秘试剂数量溢出"))?;
@@ -170,8 +161,7 @@ fn write_coin(
     shop: &str,
     count: i64,
 ) -> Result<(), RuleError> {
-    state.set_i64(&["tshop", shop, "coin"], count)?;
-    state.set_i64(&["activity", TYPE, activity, "coin"], count)?;
+    ShopCoin::new(shop, ["activity", TYPE, activity, "coin"]).write_mirrors(state, count)?;
     for (key, default) in [("info", json!([])), ("progressInfo", json!({}))] {
         let path = ["tshop", shop, key];
         state.set_if_missing(&path, || default)?;

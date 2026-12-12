@@ -7,6 +7,7 @@ use dtnext_state::PlayerState;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory;
 use crate::RuleError;
 use crate::battle::{self, COMPLETE_STATE, StandardBattleStage};
@@ -65,23 +66,11 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
     })
 }
 
-fn write_coin(state: &mut PlayerState, amount: i64) -> Result<(), RuleError> {
-    state.set_if_missing(&["tshop", SHOP], || json!({"info": [], "progressInfo": {}}))?;
-    state.set_i64(&["tshop", SHOP, "coin"], amount)?;
-    state.set_i64(&["activity", TYPE, ID, "coin"], amount)?;
-    Ok(())
-}
-
-fn coin(state: &mut PlayerState) -> i64 {
-    state
-        .get_i64(&["tshop", SHOP, "coin"])
-        .or_else(|| state.get_i64(&["activity", TYPE, ID, "coin"]))
-        .unwrap_or_default()
-}
+const WALLET: ShopCoin<'static> = ShopCoin::new(SHOP, ["activity", TYPE, ID, "coin"]);
 
 pub(crate) fn sync_coin(state: &mut PlayerState) -> Result<(), RuleError> {
-    let amount = coin(state);
-    write_coin(state, amount)
+    let amount = WALLET.balance(state);
+    WALLET.write(state, amount)
 }
 
 pub(crate) fn grant_recipe(
@@ -91,8 +80,8 @@ pub(crate) fn grant_recipe(
     if reward.id != COIN {
         return Ok(false);
     }
-    let amount = coin(state).saturating_add(reward.count);
-    write_coin(state, amount)?;
+    let amount = WALLET.balance(state).saturating_add(reward.count);
+    WALLET.write(state, amount)?;
     Ok(true)
 }
 

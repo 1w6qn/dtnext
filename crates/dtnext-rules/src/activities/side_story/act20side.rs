@@ -13,6 +13,7 @@ use dtnext_state::PlayerState;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::{json, Value};
 
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
 use crate::ext::{ext_get_i64, ext_set_i64};
@@ -472,14 +473,8 @@ pub(crate) fn grant_item(
         .and_then(|row| row.str("TemplateShopId"))
         .ok_or_else(|| RuleError::internal("缺少理想城活动商店"))?;
     initialize(state, package, id)?;
-    let balance_path = ["activity", TYPE, id, "actBase", "actCoin"];
-    let balance = state
-        .get_i64(&["tshop", shop, "coin"])
-        .or_else(|| state.get_i64(&balance_path))
-        .unwrap_or_default()
-        .saturating_add(reward.count);
-    state.set_i64(&["tshop", shop, "coin"], balance)?;
-    state.set_i64(&balance_path, balance)?;
+    ShopCoin::new(shop, ["activity", TYPE, id, "actBase", "actCoin"])
+        .credit_mirrors(state, reward.count)?;
     let point_path = ["activity", TYPE, id, "actBase", "milestone", "point"];
     let points = state
         .get_i64(&point_path)

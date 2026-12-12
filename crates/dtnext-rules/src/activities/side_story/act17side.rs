@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use self::content::{Group, Source};
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::RuleError;
@@ -133,14 +134,8 @@ pub(crate) fn grant_compass(
         return Ok(false);
     };
     let shop = shop_id(group);
-    let path = ["tshop", shop, "coin"];
-    let coin = state
-        .get_i64(&path)
-        .or_else(|| state.get_i64(&["activity", TYPE, group, "coin"]))
-        .unwrap_or_default()
-        .saturating_add(reward.count);
-    state.set_i64(&path, coin)?;
-    state.set_i64(&["activity", TYPE, group, "coin"], coin)?;
+    ShopCoin::new(shop, ["activity", TYPE, group, "coin"])
+        .credit_mirrors(state, reward.count)?;
     Ok(true)
 }
 

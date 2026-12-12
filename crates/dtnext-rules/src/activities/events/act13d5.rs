@@ -4,6 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
@@ -190,15 +191,8 @@ pub(crate) fn grant_securities(
         RERUN_TOKEN => (RERUN, "shop_act7sre"),
         _ => return Ok(false),
     };
-    let path = ["tshop", shop, "coin"];
-    let mirror = ["activity", TYPE, id, "coin"];
-    let old = state
-        .get_i64(&path)
-        .or_else(|| state.get_i64(&mirror))
-        .unwrap_or(0);
-    let new = old.saturating_add(reward.count);
-    state.set_i64(&path, new)?;
-    state.set_i64(&mirror, new)?;
+    ShopCoin::new(shop, ["activity", TYPE, id, "coin"])
+        .credit_mirrors(state, reward.count)?;
     Ok(true)
 }
 

@@ -96,26 +96,41 @@ impl ActivityWallet<'_> {
 }
 
 /// 商店扣款后以商店为准，活动余额只用于补全导入档。
-pub(crate) struct ShopCoin<'a> {
+pub(crate) struct ShopCoin<'a, const N: usize = 4> {
     coin: [&'a str; 3],
-    mirror: [&'a str; 4],
+    mirror: [&'a str; N],
 }
 
-impl<'a> ShopCoin<'a> {
-    pub fn new(shop: &'a str, mirror: [&'a str; 4]) -> Self {
+impl<'a, const N: usize> ShopCoin<'a, N> {
+    pub const fn new(shop: &'a str, mirror: [&'a str; N]) -> Self {
         Self {
             coin: ["tshop", shop, "coin"],
             mirror,
         }
     }
 
-    pub fn balance(&self, state: &mut PlayerState) -> i64 {
-        state
-            .get_i64(&self.coin)
-            .or_else(|| state.get_i64(&self.mirror))
-            .unwrap_or_default()
+    pub fn stored_balance(&self, state: &mut PlayerState) -> Option<i64> {
+        state.get_i64(&self.coin).or_else(|| state.get_i64(&self.mirror))
     }
 
+    pub fn balance(&self, state: &mut PlayerState) -> i64 {
+        self.stored_balance(state).unwrap_or_default()
+    }
+
+    /// 仅写余额，避免在首次发币时提前创建商店购买记录。
+    pub fn write_mirrors(&self, state: &mut PlayerState, balance: i64) -> Result<(), RuleError> {
+        state.set_i64(&self.coin, balance)?;
+        state.set_i64(&self.mirror, balance)?;
+        Ok(())
+    }
+
+    pub fn credit_mirrors(&self, state: &mut PlayerState, added: i64) -> Result<(), RuleError> {
+        let balance = self.balance(state).saturating_add(added);
+        self.write_mirrors(state, balance)
+    }
+}
+
+impl ShopCoin<'_> {
     fn ensure_shop(&self, state: &mut PlayerState) -> Result<(), RuleError> {
         state.set_if_missing(&self.coin[..2], || json!({"info": [], "progressInfo": {}}))?;
         Ok(())
@@ -123,9 +138,7 @@ impl<'a> ShopCoin<'a> {
 
     pub fn write(&self, state: &mut PlayerState, balance: i64) -> Result<(), RuleError> {
         self.ensure_shop(state)?;
-        state.set_i64(&self.coin, balance)?;
-        state.set_i64(&self.mirror, balance)?;
-        Ok(())
+        self.write_mirrors(state, balance)
     }
 
     // 关卡可能先发币，再初始化完整活动。此时不能提前创建只有余额的活动记录。
