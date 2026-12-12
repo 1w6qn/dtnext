@@ -88,8 +88,7 @@ pub fn v2_battle_start_live(
         squad,
         assist: (!assist.is_null()).then(|| assist.clone()),
     };
-    let pending =
-        serde_json::to_value(pending).map_err(|error| RuleError::internal(error.to_string()))?;
+    let pending = serde_json::to_value(pending)?;
     ext_set(&mut draft, &["crisis", "v2Pending"], pending)?;
     store_crisis_v2(&mut draft, &root)?;
     *state = draft;
@@ -138,8 +137,7 @@ pub fn v2_battle_finish(
     let active = active
         .filter(|value| pending_current(tables, now, value))
         .ok_or_else(|| RuleError::bad_request("危机合约 V2 战斗凭证已失效"))?;
-    let pending: Pending =
-        serde_json::from_value(active).map_err(|error| RuleError::internal(error.to_string()))?;
+    let pending: Pending = serde_json::from_value(active)?;
     let mut report = report(data, &pending.battle_id, pending.login_time)?;
     crate::battle::report::merge_activity_battle_stats(&mut report, battle_data);
     let stats = report.pointer("/battleData/stats");

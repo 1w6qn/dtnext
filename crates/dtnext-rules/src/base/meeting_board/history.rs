@@ -48,7 +48,7 @@ fn save(state: &mut PlayerState, history: History) -> Result<(), RuleError> {
     ext_set(
         state,
         HISTORY,
-        serde_json::to_value(history).map_err(|e| RuleError::internal(e.to_string()))?,
+        serde_json::to_value(history)?,
     )?;
     Ok(())
 }

@@ -395,8 +395,7 @@ pub fn start_battle(
 }
 
 fn save_battle(state: &mut PlayerState, key: &str, battle: &Battle) -> Result<(), RuleError> {
-    let value =
-        serde_json::to_value(battle).map_err(|error| RuleError::internal(error.to_string()))?;
+    let value = serde_json::to_value(battle)?;
     ext_set(state, &[ROOT, key], value)?;
     Ok(())
 }
@@ -404,7 +403,7 @@ fn save_battle(state: &mut PlayerState, key: &str, battle: &Battle) -> Result<()
 fn read_battle(state: &mut PlayerState, key: &str) -> Result<Option<Battle>, RuleError> {
     ext_get(state, &[ROOT, key])
         .map(|value| {
-            serde_json::from_value(value).map_err(|error| RuleError::internal(error.to_string()))
+            serde_json::from_value(value).map_err(RuleError::from)
         })
         .transpose()
 }

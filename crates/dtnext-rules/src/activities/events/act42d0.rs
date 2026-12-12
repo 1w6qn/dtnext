@@ -10,7 +10,7 @@ use crate::RuleError;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
 use crate::battle::report::{
-    decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
+    login_time_of, merge_activity_battle_stats, report_fields,
 };
 
 mod challenge;
@@ -257,27 +257,15 @@ pub fn start(
         rating,
         has_assist: assist.is_some(),
     };
-    ext_set(state, &[EXT, activity.id, "pending"], encode(&battle)?)?;
+    ext_set(state, &[EXT, activity.id, "pending"], serde_json::to_value(&battle)?)?;
     Ok(true)
-}
-
-fn encode(value: &impl Serialize) -> Result<Value, RuleError> {
-    serde_json::to_value(value).map_err(|error| RuleError::internal(error.to_string()))
 }
 
 fn battle_report(battle: &Battle, challenge: bool, data: &str) -> Option<Value> {
     if battle.challenge != challenge {
         return None;
     }
-    let report = decrypt_battle_data(data, battle.login_time).ok()?;
-    let (id, rank, _) = report_fields(&report);
-    (id == battle.id
-        && (1..=3).contains(&rank)
-        && report
-            .get("stageId")
-            .and_then(Value::as_str)
-            .is_none_or(|id| id == battle.stage_id))
-    .then_some(report)
+    super::matching_report(data, battle.login_time, &battle.id, &battle.stage_id)
 }
 
 pub fn finish(
@@ -345,18 +333,8 @@ pub fn finish(
         state.set_i64(&milestone, outcome.milestone_after)?;
     }
     if passed {
-        crate::mission::on_battle_finish(
-            state,
-            package,
-            now,
-            &crate::mission::BattleMissionCtx {
-                stage_id: battle.stage_id.clone(),
-                complete_state: rank,
-                kills,
-                assist_friend: battle.has_assist,
-                complete_times: 1,
-                ..Default::default()
-            },
+        super::advance_battle_missions(
+            state, package, now, &battle.stage_id, rank, kills, battle.has_assist,
         )?;
     }
     let completed = challenge::completed_stages(state, activity);
@@ -374,7 +352,7 @@ pub fn finish(
             .push(json!({"path":"medalFinish","payload":{"idList":medals}}));
     }
     let settled = Receipt { battle, outcome };
-    ext_set(state, &receipt, encode(&settled)?)?;
+    ext_set(state, &receipt, serde_json::to_value(&settled)?)?;
     ext_remove(state, &pending)?;
     Ok(settled.outcome)
 }

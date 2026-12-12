@@ -419,7 +419,7 @@ pub fn start(
     ext_set(
         state,
         PENDING,
-        serde_json::to_value(battle).map_err(|error| RuleError::internal(error.to_string()))?,
+        serde_json::to_value(battle)?,
     )?;
     Ok(())
 }

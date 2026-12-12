@@ -199,8 +199,7 @@ fn write_progress(
     id: &str,
     progress: impl Serialize,
 ) -> Result<(), RuleError> {
-    let activity =
-        serde_json::to_value(progress).map_err(|error| RuleError::internal(error.to_string()))?;
+    let activity = serde_json::to_value(progress)?;
     state.set_value(&["activity", version.state_key(), id], activity)?;
     Ok(())
 }
@@ -285,8 +284,7 @@ fn save_original(
     activity: OriginalState,
     progress: OriginalProgress,
 ) -> Result<(), RuleError> {
-    let private =
-        serde_json::to_value(progress).map_err(|error| RuleError::internal(error.to_string()))?;
+    let private = serde_json::to_value(progress)?;
     state.set_value(&["dnExt", "gridGacha", id], private)?;
     write_progress(state, Version::Original, id, activity)
 }

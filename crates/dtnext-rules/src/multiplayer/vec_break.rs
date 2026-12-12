@@ -526,7 +526,7 @@ pub fn start_battle(
     ext_set(
         state,
         &[EXT, "pending"],
-        serde_json::to_value(battle).map_err(|error| RuleError::internal(error.to_string()))?,
+        serde_json::to_value(battle)?,
     )?;
     Ok(())
 }

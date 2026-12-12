@@ -134,8 +134,7 @@ fn board(
 }
 
 fn write_board(state: &mut PlayerState, id: &str, board: Board) -> Result<(), RuleError> {
-    let value =
-        serde_json::to_value(board).map_err(|error| RuleError::internal(error.to_string()))?;
+    let value = serde_json::to_value(board)?;
     state.set_value(&["activity", FAMILY, id], value)?;
     Ok(())
 }

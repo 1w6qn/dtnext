@@ -487,7 +487,7 @@ pub fn v1_battle_start_live(
     ext_set(
         state,
         &["crisis", "v1Pending"],
-        serde_json::to_value(pending).map_err(|e| RuleError::internal(e.to_string()))?,
+        serde_json::to_value(pending)?,
     )?;
     Ok(CrisisBattleStart { total_risks: score })
 }

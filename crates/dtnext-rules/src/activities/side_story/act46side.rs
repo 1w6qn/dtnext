@@ -206,8 +206,8 @@ pub fn apply(
             return Err(RuleError::bad_request("请先结算正在进行的重建"));
         }
         let (game, run) = Game::start(&activity, stage, uid, now)?;
-        state.set_value(&game_path, encode(&game)?)?;
-        ext_set(state, &private_path, encode(&run)?)?;
+        state.set_value(&game_path, serde_json::to_value(&game)?)?;
+        ext_set(state, &private_path, serde_json::to_value(&run)?)?;
         return Ok(Outcome::Started);
     }
 
@@ -230,8 +230,8 @@ pub fn apply(
         None => RunState::resume(&activity, &game, uid),
     };
     let outcome = game.play(&activity, stage, &mut run, action)?;
-    state.set_value(&game_path, encode(&game)?)?;
-    ext_set(state, &private_path, encode(&run)?)?;
+    state.set_value(&game_path, serde_json::to_value(&game)?)?;
+    ext_set(state, &private_path, serde_json::to_value(&run)?)?;
     Ok(Outcome::Turn(outcome))
 }
 
@@ -294,10 +294,6 @@ fn settle(
         rewards,
         newly_unlocked: None,
     })
-}
-
-fn encode(value: &impl serde::Serialize) -> Result<Value, RuleError> {
-    serde_json::to_value(value).map_err(|error| RuleError::internal(error.to_string()))
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, RuleError> {

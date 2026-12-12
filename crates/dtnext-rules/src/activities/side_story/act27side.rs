@@ -188,7 +188,7 @@ fn load_market(state: &mut PlayerState, id: &str) -> Result<Market, RuleError> {
 
 fn save_market(state: &mut PlayerState, id: &str, market: &Market) -> Result<(), RuleError> {
     let Value::Object(fields) =
-        serde_json::to_value(market).map_err(|error| RuleError::internal(error.to_string()))?
+        serde_json::to_value(market)?
     else {
         unreachable!()
     };

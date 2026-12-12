@@ -33,14 +33,14 @@ fn create_game_inner(
     let map_snapshot = map_config
         .map(|config| {
             config.validate(theme)?;
-            serde_json::to_value(config).map_err(|err| RuleError::internal(err.to_string()))
+            serde_json::to_value(config).map_err(RuleError::from)
         })
         .transpose()?;
     let pool_snapshot = pool_config
         .filter(|config| !config.is_empty())
         .map(|config| {
             config.validate(theme)?;
-            serde_json::to_value(config).map_err(|err| RuleError::internal(err.to_string()))
+            serde_json::to_value(config).map_err(RuleError::from)
         })
         .transpose()?;
     let requested_mode = normalize_mode_name(args.mode.as_str())

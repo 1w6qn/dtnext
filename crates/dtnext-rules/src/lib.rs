@@ -438,3 +438,9 @@ impl From<anyhow::Error> for RuleError {
         Self::Internal(err.to_string())
     }
 }
+
+impl From<serde_json::Error> for RuleError {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Internal(err.to_string())
+    }
+}

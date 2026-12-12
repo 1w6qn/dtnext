@@ -235,8 +235,7 @@ pub fn start(
 }
 
 fn save(state: &mut PlayerState, run: &Run) -> Result<(), RuleError> {
-    let value =
-        serde_json::to_value(run).map_err(|error| RuleError::internal(error.to_string()))?;
+    let value = serde_json::to_value(run)?;
     ext_set(state, RUN_PATH, value)?;
     Ok(())
 }
