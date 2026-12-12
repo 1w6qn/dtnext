@@ -17,10 +17,6 @@ const TYPE: &str = "MINISTORY";
 const DISPLAY_TYPE: &str = "enum__Torappu_ActivityDisplayType";
 pub const MAIN_ENTRY: &str = "main_01-10";
 
-fn rows(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
-    (0..list.len()).filter_map(move |index| list.table(index))
-}
-
 fn details(package: &Package) -> Option<List<'_>> {
     package
         .root_record(TABLE, ROOT)?
@@ -28,10 +24,12 @@ fn details(package: &Package) -> Option<List<'_>> {
         .list("DefaultMiniStoryData")
 }
 
+fn detail_rows(package: &Package) -> impl Iterator<Item = Record<'_>> {
+    details(package).into_iter().flat_map(List::records)
+}
+
 fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    rows(details(package)?)
-        .find(|row| row.str("Key") == Some(id))?
-        .table("Value")
+    details(package)?.find_by_str("Key", id)?.table("Value")
 }
 
 fn activity_type<'a>(package: &'a Package, basic: &Record<'_>) -> Option<&'a str> {
@@ -62,7 +60,7 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 
 pub fn has_open_rewards(package: &Package, now: i64) -> bool {
     legacy::has_open_rewards(package, now)
-        || details(package).into_iter().flat_map(rows).any(|row| {
+        || detail_rows(package).any(|row| {
             row.str("Key")
                 .is_some_and(|id| reward_open(package, id, now))
         })
@@ -145,7 +143,7 @@ fn favor_chars<'a>(id: &str, data: &Record<'a>, now: i64) -> Vec<&'a str> {
     let Some(list) = data.list("FavorUpList").filter(|list| list.len() > 0) else {
         return favor_fallback(id).to_vec();
     };
-    rows(list)
+    list.records()
         .filter_map(|row| {
             let value = row.table("Value")?;
             let start = value.i64("DisplayStartTime").unwrap_or(0);
@@ -221,7 +219,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     if !entered(state) {
         return Ok(());
     }
-    for row in details(package).into_iter().flat_map(rows) {
+    for row in detail_rows(package) {
         let Some(id) = row.str("Key") else { continue };
         let Some(basic) = modern_basic(package, id) else {
             continue;
@@ -316,7 +314,7 @@ pub(crate) fn adjust_drops(
     adjust_first_rewards(package, &stage.stage_id, first);
     let mut changed = false;
     let stage_activity = stage_activity(&stage.stage_id);
-    for row in details(package).into_iter().flat_map(rows) {
+    for row in detail_rows(package) {
         let Some(id) = row.str("Key") else { continue };
         let Some(basic) = modern_basic(package, id) else {
             continue;
@@ -374,7 +372,7 @@ pub(crate) fn battle_favor<'a>(
     };
     let zone = record.str("ZoneId");
     let mut boosted = Vec::new();
-    for row in details(package).into_iter().flat_map(rows) {
+    for row in detail_rows(package) {
         let Some(id) = row.str("Key") else { continue };
         let Some(basic) = modern_basic(package, id) else {
             continue;

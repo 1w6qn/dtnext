@@ -195,6 +195,16 @@ impl<'a> Record<'a> {
         self.list_field(value, field)
     }
 
+    /// 缺失列表视为空，跳过不能读取为表的条目。
+    pub fn records(self, name: &str) -> impl Iterator<Item = Record<'a>> {
+        self.list(name).into_iter().flat_map(List::records)
+    }
+
+    /// 嵌套字典只取首个匹配键，即使该项缺少 Value。
+    pub fn dict_record(&self, name: &str, key: &str) -> Option<Record<'a>> {
+        self.list(name)?.find_by_str("Key", key)?.table("Value")
+    }
+
     fn list_field(&self, value: ValueRef<'a>, field: &'a SchemaField) -> Option<List<'a>> {
         let class = match field.kind {
             Kind::VecTable => {
@@ -331,6 +341,15 @@ pub struct List<'a> {
 }
 
 impl<'a> List<'a> {
+    /// 按原始顺序遍历可读表项。需要保留位置或拒绝坏项时应逐项调用 table。
+    pub fn records(self) -> impl Iterator<Item = Record<'a>> {
+        (0..self.len()).filter_map(move |index| self.table(index))
+    }
+
+    pub fn find_by_str(self, field: &str, value: &str) -> Option<Record<'a>> {
+        self.records().find(|row| row.str(field) == Some(value))
+    }
+
     fn new(
         buf: &'a [u8],
         pos: usize,

@@ -32,32 +32,7 @@ fn magazine_data(package: &Package) -> Result<Record<'_>, RuleError> {
 }
 
 fn dict_entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
-    let list = record.list(field)?;
-    find_entry(list, key)
-}
-
-fn find_entry<'a>(list: List<'a>, key: &str) -> Option<Record<'a>> {
-    (0..list.len()).find_map(|index| {
-        let entry = list.table(index)?;
-        (entry.str("Key") == Some(key)).then_some(entry)
-    })
-}
-
-fn dict_record<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
-    dict_entry(record, field, key)?.table("Value")
-}
-
-fn list_record<'a>(
-    record: Record<'a>,
-    field: &str,
-    id_field: &str,
-    id: &str,
-) -> Option<Record<'a>> {
-    let list = record.list(field)?;
-    (0..list.len()).find_map(|index| {
-        let entry = list.table(index)?;
-        (entry.str(id_field) == Some(id)).then_some(entry)
-    })
+    record.list(field)?.find_by_str("Key", key)
 }
 
 fn flag(value: &Value) -> Option<bool> {
@@ -105,7 +80,7 @@ fn nonempty<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, RuleErro
 }
 
 fn leaf_definition<'a>(package: &'a Package, id: &str, now: i64) -> Result<Record<'a>, RuleError> {
-    let leaf = dict_record(magazine_data(package)?, "LeafMap", id)
+    let leaf = magazine_data(package)?.dict_record("LeafMap", id)
         .ok_or_else(|| RuleError::bad_request(format!("未知特辑封面：{id}")))?;
     if leaf.i64("StartTime").unwrap_or(0) > now {
         return Err(RuleError::bad_request("特辑封面尚未开放"));
@@ -153,21 +128,17 @@ fn type_name(package: &Package, value: &Value) -> Result<String, RuleError> {
 fn item_definition<'a>(package: &'a Package, ty: &str, id: &str) -> Option<Record<'a>> {
     let root = meta(package).ok()?;
     match ty {
-        "HOME_THEME" => list_record(root.table("HomeBackgroundData")?, "ThemeList", "Id", id),
-        "HOME_BACKGROUND" => list_record(
-            root.table("HomeBackgroundData")?,
-            "HomeBgDataList",
-            "BgId",
-            id,
-        ),
-        "NAME_CARD_SKIN" => dict_record(root.table("NameCardV2Data")?, "SkinData", id),
-        "PLAYER_AVATAR" => list_record(
-            root.table("PlayerAvatarData")?,
-            "AvatarList",
-            "AvatarId",
-            id,
-        ),
-        "STICKER" => dict_record(root.table("StickerData")?, "StickerMap", id),
+        "HOME_THEME" => root.table("HomeBackgroundData")?
+            .list("ThemeList")?
+            .find_by_str("Id", id),
+        "HOME_BACKGROUND" => root.table("HomeBackgroundData")?
+            .list("HomeBgDataList")?
+            .find_by_str("BgId", id),
+        "NAME_CARD_SKIN" => root.table("NameCardV2Data")?.dict_record("SkinData", id),
+        "PLAYER_AVATAR" => root.table("PlayerAvatarData")?
+            .list("AvatarList")?
+            .find_by_str("AvatarId", id),
+        "STICKER" => root.table("StickerData")?.dict_record("StickerMap", id),
         "CHAR_SKIN" => package.record("skin_table", "CharSkins", id),
         _ => None,
     }
@@ -217,7 +188,7 @@ fn built_in_skin_owned(
             }
             return dict_entry(root, "BuildinPatchMap", base)
                 .and_then(|entry| entry.list("Value"))
-                .and_then(|entries| find_entry(entries, target))
+                .and_then(|entries| entries.find_by_str("Key", target))
                 .is_some_and(|entry| entry.str("Value") == Some(id));
         }
         if id == format!("{base}#1") {
@@ -287,7 +258,7 @@ fn blocked(
 ) -> Result<bool, RuleError> {
     let blacklist = dict_entry(magazine_data(package)?, "BlackListInDiy", ty)
         .and_then(|entry| entry.list("Value"))
-        .is_some_and(|entries| find_entry(entries, id).is_some());
+        .is_some_and(|entries| entries.find_by_str("Key", id).is_some());
     Ok(blacklist || state.get(&["gallery", "offlineList", ty, id]).is_some())
 }
 
@@ -352,7 +323,7 @@ fn validate_element(
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && (*v as f32).is_finite() && *v > 0.0)
         .ok_or_else(|| RuleError::bad_request("版面元素缩放必须为正的有限数值"))?;
-    let limits = dict_record(magazine_data(package)?, "LeafDecorTypeMap", &ty)
+    let limits = magazine_data(package)?.dict_record("LeafDecorTypeMap", &ty)
         .ok_or_else(|| RuleError::internal("内容包缺少版面素材缩放限制"))?;
     let min = limits
         .f32("MinScale")
@@ -674,13 +645,13 @@ pub fn collection_rewards(
     let collection = meta(package)?
         .table("ArtGalleryCollectData")
         .ok_or_else(|| RuleError::internal("内容包缺少形艺收藏套组"))?;
-    let set = dict_record(collection, "CollectionSets", set_id)
+    let set = collection.dict_record("CollectionSets", set_id)
         .ok_or_else(|| RuleError::bad_request("未知形艺收藏套组"))?;
     if set.i64("StartTime").unwrap_or(0) > now {
         return Err(RuleError::bad_request("形艺收藏套组尚未开放"));
     }
     // CompleteTime 尚无“领奖截止”的客户端/抓包证据；不据此清除既有领奖资格。
-    let mission = dict_record(set, "MissionList", mission_id)
+    let mission = set.dict_record("MissionList", mission_id)
         .ok_or_else(|| RuleError::bad_request("该任务不属于请求的形艺收藏套组"))?;
     if state
         .get(&["gallery", "collectionRewards", mission_id])

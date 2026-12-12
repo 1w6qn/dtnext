@@ -12,7 +12,7 @@ use crate::RuleError;
 
 fn entries(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
     list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
+        .flat_map(List::records)
 }
 
 fn dict_entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
