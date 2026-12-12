@@ -1731,7 +1731,7 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
     if !group_unlocked(state, &def) {
         return Ok(0);
     }
-    let index = sub_group_index(pkg);
+    let index = mission_refresh_index(pkg);
     let Some(SubGroup { ids, .. }) = index.groups.get(group) else {
         return Ok(0);
     };
@@ -1740,29 +1740,29 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
         if state.contains(&["mission", "missions", "SUB", mission_id.as_str()]) {
             continue;
         }
-        let Some(meta) = meta_of(pkg, mission_id) else {
+        let Some(meta) = index.definitions.get(mission_id) else {
             continue;
         };
         // 一组可以有多个并行链头/后继。可见性由表中的前置和关卡条件决定，
         // 不能把数字后缀顺序当作一条串行链（如 sub_7 与 sub_8 同时开放）。
-        let node_state = if is_unlocked(state, pkg, mission_id) {
+        let node_state = if conditions_met(state, pkg, meta) {
             MISSION_STATE_ACTIVE
         } else {
             MISSION_STATE_LOCKED
         };
         // 目标位按内容包口径（组内既有「满足即完成」也有「N 次/N 名」型任务，
         // 真实档 sub_13 target=2、sub_25 target=5、sub_163 target=2）。
-        if set_node(state, &meta, node_state, target_of(&meta), 0)? {
+        if set_node(state, meta, node_state, target_of(meta), 0)? {
             created += 1;
         }
         if node_state == MISSION_STATE_ACTIVE {
-            refresh_mission(state, pkg, &meta)?;
+            refresh_mission(state, pkg, meta)?;
         }
     }
     if let Some(head) = ids.first() {
-        if let Some(meta) = meta_of(pkg, head) {
+        if let Some(meta) = index.definitions.get(head) {
             // 组奖励领取标记：只在缺失时补 0；已有 1（已领过）不回退。
-            let group_key = group_key_of(&meta);
+            let group_key = group_key_of(meta);
             if state
                 .get_i64(&["mission", "missionGroups", group_key])
                 .is_none()
@@ -1951,39 +1951,68 @@ pub fn on_gain_team_char(
     add_progress(state, pkg, "GainTeamChar", gained)
 }
 
-/// 缓存当前内容包的支线成员，避免每次战斗结算重扫全量任务。
+/// 建立支线组时已经读取全部任务，保留定义供登录刷新复用。
 /// 成员按数字后缀排序，首项为组头。
-struct SubGroupIndex {
+struct MissionRefreshIndex {
+    definitions: HashMap<String, Arc<MissionDef>>,
     groups: std::collections::BTreeMap<String, SubGroup>,
 }
 
 #[derive(Default)]
 struct SubGroup {
     ids: Vec<String>,
-    gated_head: Option<MissionDef>,
+    gated_head: Option<Arc<MissionDef>>,
 }
 
-fn sub_group_index(pkg: &Package) -> Arc<SubGroupIndex> {
+fn mission_refresh_index(pkg: &Package) -> Arc<MissionRefreshIndex> {
     pkg.cached_projection(|| {
+        let mut definitions = HashMap::new();
         let mut groups = std::collections::BTreeMap::<String, SubGroup>::new();
         for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
             let Some(meta) = meta_of(pkg, &mission_id) else {
                 continue;
             };
             if meta.ty == "SUB" && !meta.mission_group.is_empty() {
-                groups.entry(meta.mission_group).or_default().ids.push(mission_id);
+                groups.entry(meta.mission_group.clone()).or_default().ids.push(mission_id.clone());
             }
+            definitions.insert(mission_id, Arc::new(meta));
         }
         for (group, SubGroup { ids, gated_head }) in &mut groups {
             ids.sort_by(|a, b| suffix_of(a).cmp(&suffix_of(b)).then_with(|| a.cmp(b)));
-            *gated_head = ids.first().and_then(|id| meta_of(pkg, id)).filter(|head| {
+            *gated_head = ids.first().and_then(|id| definitions.get(id)).cloned().filter(|head| {
                 !head.unlock_condition.is_empty()
                     || !head.pre_mission_ids.is_empty()
                     || load_group(pkg, group).is_some_and(|def| !def.pre_mission_group.is_empty())
             });
         }
-        SubGroupIndex { groups }
+        MissionRefreshIndex { definitions, groups }
     })
+}
+
+impl MissionRefreshIndex {
+    fn candidates(
+        &self,
+        state: &mut PlayerState,
+        bucket: &str,
+        phase: Option<i64>,
+    ) -> Vec<(Arc<str>, Arc<MissionDef>)> {
+        let mut tasks = Vec::new();
+        if let Some(rows) = state.object_rows(&["mission", "missions", bucket]) {
+            for (id, row) in rows {
+                if phase.is_some_and(|expected| row.get_i64("state") != Some(expected)) {
+                    continue;
+                }
+                // 特勤训练等独立任务表不参与通用回算。旧日常别名仍按存档键排序和读状态。
+                let meta = self.definitions.get(id.as_ref()).cloned()
+                    .or_else(|| act3d0_daily::mission(id).map(Arc::new));
+                if let Some(meta) = meta {
+                    tasks.push((Arc::clone(id), meta));
+                }
+            }
+        }
+        tasks.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        tasks
+    }
 }
 
 /// 同步新开的支线组，并补齐已打开但缺失成员的组，不覆盖已有进度。
@@ -1997,7 +2026,7 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
     if existing.is_empty() {
         touched += ensure_group(state, pkg, NEWBIE_SUB_GROUP)?;
     }
-    let index = sub_group_index(pkg);
+    let index = mission_refresh_index(pkg);
     for (group, SubGroup { ids, gated_head }) in &index.groups {
         if existing.is_empty() && group == NEWBIE_SUB_GROUP {
             continue;
@@ -2521,14 +2550,9 @@ fn repair_progress(state: &mut PlayerState, pkg: &Package) -> Result<usize, Rule
         return Ok(0);
     };
     let mut touched = 0;
+    let index = mission_refresh_index(pkg);
     for bucket in buckets {
-        let Some(ids) = state.object_keys(&["mission", "missions", bucket.as_str()]) else {
-            continue;
-        };
-        for mission_id in ids {
-            let Some(meta) = meta_of(pkg, &mission_id) else {
-                continue;
-            };
+        for (mission_id, meta) in index.candidates(state, &bucket, None) {
             let path = ["mission", "missions", &meta.ty, &meta.id, "progress"];
             // array_len 也统计对象成员，异常对象仍须走已领取任务的补缺逻辑。
             if state.array_len(&path) == Some(1) && state.object_len(&path).is_none() {
@@ -2558,17 +2582,9 @@ fn refresh_active(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleE
         return Ok(0);
     };
     let mut touched = 0;
+    let index = mission_refresh_index(pkg);
     for bucket in buckets {
-        let Some(ids) = state.object_keys(&["mission", "missions", bucket.as_str()]) else {
-            continue;
-        };
-        for mission_id in ids {
-            if state_of(state, &bucket, &mission_id) != MISSION_STATE_ACTIVE {
-                continue;
-            }
-            let Some(meta) = meta_of(pkg, &mission_id) else {
-                continue;
-            };
+        for (_, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_ACTIVE)) {
             if mainss::permanent_activity(pkg, &meta).is_some()
                 || !conditions_met(state, pkg, &meta)
             {
@@ -3154,17 +3170,13 @@ fn unlock_ready_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
     let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
         return Ok(0);
     };
+    let index = mission_refresh_index(pkg);
     for bucket in buckets {
-        let Some(ids) = state.object_keys(&["mission", "missions", bucket.as_str()]) else {
-            continue;
-        };
-        for mission_id in ids {
-            if state_of(state, &bucket, &mission_id) != MISSION_STATE_LOCKED {
+        for (id, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_LOCKED)) {
+            // 旧日常别名可能已在本轮激活同一规范键。
+            if bucket == "DAILY" && state_of(state, &bucket, &id) != MISSION_STATE_LOCKED {
                 continue;
             }
-            let Some(meta) = meta_of(pkg, &mission_id) else {
-                continue;
-            };
             let has_group_dependency = load_group(pkg, &meta.mission_group)
                 .is_some_and(|group| !group.pre_mission_group.is_empty());
             if meta.ty != bucket
