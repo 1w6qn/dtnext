@@ -1,16 +1,4 @@
-//! 家具（DIY 方案 / 加工站分解）用到的内容包索引。
-//!
-//! `building_data.CustomData.Furnitures`（官方 2918 条）是 `Dictionary<string, FurnitureData>`：
-//! 每条含 `comfort`（舒适度）、`processedProductId` / `processedProductCount`（加工站分解主产物）
-//! 与 `processedByProductPercentage` / `processedByProductGroup`（分解副产物：整数百分比 + 加权池）。
-//! 索引在分片启动时建一次；正常分解拒绝未知家具，已摆放的 inUse 数量不可分解。
-//!
-//! 副产物随机性：WAL 只记 `{furniId, times}`，随机源由 `(dnExt.building.decomposeSeq 计数器,
-//! furniId, times)` 哈希成固定种子（复用 [`crate::workshop_synth::SeededRng`]）。计数器随
-//! redb 快照 / WAL 重放持久，同一前置状态 + 同一记录顺序 ⇒ 实时与重放结果逐字一致。
-//!
-//! 对齐参考实现 DoctorateTs app/game/excel/building_excel.ts:getFurnitureInfo 与
-//! app/game/modules/building/logic/manufacture.ts:workshopDecomposition。
+//! DIY 与加工站分解共用家具索引。已摆放的家具不可分解，副产物使用整数百分比和加权池。
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -397,7 +385,7 @@ pub fn decompose_furniture(
     out.product_id = product_id;
     out.product_count = total;
 
-    // 副产物（B 第一百四十二切片）：内容包 `ProcessedByProductPercentage`（整数百分比）×
+    // 内容包 ProcessedByProductPercentage（整数百分比）×
     // `ProcessedByProductGroup`（加权池，命中只出一件）。官方 2.7.71 数据全为 0/空，
     // 因此真实档始终走「无副产物」分支、不写 dnExt 计数器；换包/构造索引才产生随机。
     let (percentage, group) = index.byproduct(furni_id);

@@ -1,21 +1,6 @@
-//! /shop/* 写端点（切片 70）：18 个 buy / decompose / useVoucherSkin。
-//!
-//! 语义对齐参考实现 `D:/develop/DoctorateTs/app/game/modules/shop/`（logic/low-high.ts、
-//! logic/fes.ts、logic/misc.ts、logic/social.ts、character/troop.ts）与客户端 2.7.71 CS 契约，
-//! 但不移植参考实现的经济缺陷：
-//!
-//! - 数量必须正整数，限购、余额不足、未知商品或已拥有一律返回业务错误；
-//!   分片在购买失败时丢弃候选态。
-//! - `buyFurniGroup` 全成或全败；进度商品（HS/CLASSIC `progressGoodId`）一次只买 1 档；
-//! - 真实付款与待展示收据由分片支付账本处理；规则层处理实际发货。
-//!   静态目录显式零价且有限购的 GP 可以直接领。
-//! - `buyGachaSkinGood` 只出售明确配置了范围、权重和限购的盲盒；
-//! - 切片 161（task-93）：GP 礼包先过目录（内容包 `ShopGPDataDict`）+ 组/商品时间窗 + 等级校验
-//!   （与列表端点共用 `ShopTables::gp_pack_sellable`）；月卡由已付款订单的独立发货规则处理。
-//! - 兑换券按指定有效实例扣除；限时奖励缺来源期限时明确拒绝。
-//!
-//! 商品数据源是 `data/shop/*.json` 静态售卖表（与只读列表端点同一份）。限定商店（LMTGS）
-//! 例外：商品按当期 LIMITED 池运行时生成（`limited_shop`），购买与列表共用同一份清单。
+//! 商店购买、凭证兑换与潜能道具分解（客户端 2.7.71）。
+//! 列表和购买共用商品目录与限定池货单。分片负责付款、收据和候选态提交。
+//! GP 直接领取仅限明确零价且有限购的礼包，月卡只通过已付款订单发货。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -201,8 +186,7 @@ fn record_purchase(
     good_id: &str,
     count: i64,
 ) -> Result<(), RuleError> {
-    // 只写 `info` 叶子：若整节点写回，PlayerState 会把 `shop.<store>` 存成 Raw，
-    // 之后按 `shop.<store>.progressInfo...` 这类更深路径读写都会命中非对象。
+    // 只写 info 叶子，整店写成 Raw 会阻断 progressInfo 等子路径。
     let mut node = state.get(&["shop", store]).unwrap_or_else(|| json!({}));
     if !node.is_object() {
         node = json!({});
@@ -237,8 +221,6 @@ fn record_purchase(
 
 /// GP 分档已购次数（`shop.GP[sub].info`）。
 fn gp_purchase_count(state: &mut PlayerState, sub: &str, good_id: &str) -> i64 {
-    // 限购计数只读 `info` 叶子（record_gp_purchase 也只写该叶子，避免整节点
-    // 变成 Raw 后深层路径读不到——切片 70 实测曾因此绕过 GP 限购）。
     let Some(node) = state.get(&["shop", "GP", sub]) else {
         return 0;
     };
@@ -367,11 +349,7 @@ fn gp_ticket_price(package: &Package, ticket_id: &str) -> Option<i64> {
     digits.parse::<i64>().ok()
 }
 
-/// 8 个普通商店 + 信用商店的购买（6005/6004/蓝票/4006/EPGS/REP/LMTGS/信用）。
-///
-/// `kind` 必须是 [`ShopListKind::Low`] / `High` / `Classic` / `Extra` / `Lmtgs` / `Epgs` /
-/// `Rep` / `Social` 之一；其余种类返回 400（路由层不该走到这里）。
-/// 本地时区（UTC+8）04:00 为每周/每月重置锚点：把时间平移到「重置后当天 0 点」再取日期。
+/// 按 UTC+8 的 04:00 划分结算日。
 const RESET_OFFSET_SECS: i64 = 4 * 3600;
 
 /// 月序号（年 * 100 + 月），按本地时区 04:00 重置边界计算。
@@ -381,9 +359,7 @@ fn month_index(now: i64) -> i64 {
     year * 100 + month
 }
 
-/// 采购凭证区（ES）的月度轮换项：官方 `ES_xShdShopMonth*` 分区的模组数据块每月月初
-/// 重置兑换次数为 4（PRTS 采购凭证区）。同区 Perm（常驻）/Temp（信物批次）是不定期轮换，
-/// 没有固定周期 → 只清 `ES_xShdShopMonth` 前缀的购买记录（数据驱动，不硬编码 item id）。
+/// PRTS 采购凭证区仅月度模组数据块每月恢复 4 次兑换，Perm 和 Temp 不定期轮换。
 fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> {
     let Some(info) = state.get(&["shop", "ES", "info"]).filter(Value::is_array) else {
         return Ok(false);
@@ -406,36 +382,7 @@ fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> 
     Ok(true)
 }
 
-/// 凭证区每月 1 日 04:00（本地时区）的惰性轮转。
-///
-/// 官方语义（PRTS 采购中心/凭证交易所 + 2026-11-11 官服存档实证）：
-/// - 资质凭证区（`shop.LS`）：「每月 1 日 4:00 清空一次购买记录，并重置所有物品的库存」
-///   → 清 `shop.LS.info`（官服档 LS.info 就是 `[]`）；
-/// - 高级凭证区（`shop.HS`）：「寻访凭证/十连寻访凭证、中坚寻访凭证/十连中坚寻访凭证、
-///   加急许可和模组数据块的刷新时间：每月 1 日 4:00」→ **只把当月商品的阶梯进度归零**
-///   （progressInfo 里 key 月份后缀 = 当月的条目），旧月 key 保留；
-/// - 通用凭证区（`shop.CLASSIC`）：「中坚寻访凭证/十连中坚寻访凭证每月 1 日 4:00 清除购买记录」
-///   → 同口径按当月 progress key 归零。
-/// - **禁止整块清 `HS.info` / `CLASSIC.info`**：官服档 HS.info 31 条 = 30 条 `count=0` 常驻
-///   皮肤结构项（`HS_31xxx`，`goodEndTime=-1`）+ 1 条历史购买 `HS_2086 count=1`；CLASSIC.info
-///   30 条 `KS_6xxx` 常驻皮肤。这些是客户端初始玩家数据带的结构项（LocalArknights
-///   `data/defaultSyncData.json` 的 level-1 模板就带 HS/CLASSIC 各 29 条 count=0），不是购买
-///   记录，按月的只是「寻访/加急/模组数据块」等阶梯商品。参考 `tmp/s152/shop-notes.md`。
-/// - 采购凭证区（`shop.ES`）：只有 `ES_xShdShopMonth*`（模组数据块）按「每月月初刷新重置
-///   兑换次数为 4 次」清月度购买记录；Perm/Temp/批次商品官方「不定期追加和刷新」且没有
-///   批次数据 → 保留。
-///
-/// 情报凭证区（REP）/寻访参数模型（EPGS）的官方周期是「活动批次 / 无限库存」，内容包与外置表
-/// 都没有批次清单 → 不做月度轮转（NOTES 记录保留）。
-///
-/// 重置月份记在 dnExt（服务端专用，不下发客户端），同一时刻重复调用幂等，WAL 重放按记录
-/// 时间戳重算也一致。首次见到没有月键的存档（外部导入 / 新档）一律只记基线、不清档：
-/// 存档里没有可信的「上次重置月份」（`shop.LS.curShopId` 不可反推，见函数内注释），
-/// 与其冒险洗掉当月购买记录，不如让玩家少刷新一次限购（player-safe）。
-/// 之后只要 dnExt 有月键，跨月仍按官方月初重置。时钟回拨（月键晚于当前月）一律不动档。
-/// 高级/通用凭证区阶梯商品的当月编号：`12*(year-2019) - 5 + month`（参考实现
-/// DoctoratePy `shop.py` 注释 `ShopNumber = 12n + (m-5) + 1`；2026-11 ⇒ 90，与官方抓包
-/// `HS_3091.progressGoodId=AAA90`、`goodStartTime=2026-11-01 04:00+08` 一致）。
+/// 阶梯商品编号以 2019 年 5 月为零点。2026-11-01 04:00+08 官服 HS_3091 对应 AAA90。
 fn month_progress_suffix(now: i64) -> i64 {
     let month = month_index(now);
     let year = month / 100;
@@ -502,31 +449,20 @@ pub fn refresh_monthly_shop(
     }
     if let Some(stored) = stored {
         if stored > month {
-            // 时钟回拨 / 更早时间戳的重放：不清档，等时间追平后再按跨月处理。
             return Ok(false);
         }
     } else {
-        // 首次见到存档（外部导入 / 新档没有 dnExt 月键）：只记基线、不清档。
-        // 不能按 `shop.LS.curShopId` 反推「存档月份」：官方存档（2026-11-11 抓取）的
-        // curShopId=`lggShdShopnumber90`（编号公式 ⇒ 2026-10），真实档（lastRefreshTs
-        // 1760000000 = 2025-10）是 69（公式 ⇒ 2025-01，比存档时间早 9 个月）——编号只在
-        // 特定时机递增，不代表存档所在月。据此判「已跨月」会在导入当天把 HS.info 的 31 条
-        // 当月购买记录洗成 []（2026-11-12 官服存档对拍，shop 分区 47 条差异）。
+        // 导入时只记基线。存档 lastRefreshTs 在 2025-10 时 LS 编号曾为 69，不能用阶梯编号反推月份。
         crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
         // 隐藏基线同样是持久化变更；调用方必须提交收据，跨月才能正确识别重置。
         return Ok(true);
     }
-    // —— 真正的月度重置（普通跨月，或首次见到已跨月的存档）——
-    // 各分区只在存档里已有对应节点时清（不凭空建空节点，减少首同步 delta）。
-    // Closed snapshot rows still use the previous period's purchase counts in the
-    // client. A new catalogue period resets LS in refresh_ls_shop; until then,
-    // do not remove the counts required by the sold-out projection.
+    // 已结束的 LS 仍需购买记录展示售罄，等 refresh_ls_shop 切换期次再清空。
     if !tables.low_shop_ended(now) && state.get(&["shop", "LS", "info"]).is_some() {
         state.set_value(&["shop", "LS", "info"], json!([]))?;
     }
-    // HS/CLASSIC 只归零「当月」阶梯进度（key 数字后缀 = 当月商品编号）。
-    // 旧月 key 与常驻皮肤信息项一律保留：官服存档证明 HS.info 31 条 / CLASSIC.info 30 条
-    // 是跨月常驻结构项，整块清空会洗掉历史购买（见 tmp/s152/shop-notes.md）。
+    // PRTS 凭证交易所和 2026-11-11 官服存档表明，HS/CLASSIC 仅重置当月阶梯。
+    // info 含常驻皮肤和历史购买，旧月 progressInfo 也要保留。
     let suffix = month_progress_suffix(now);
     reset_scoped_progress(state, "HS", suffix)?;
     reset_scoped_progress(state, "CLASSIC", suffix)?;
@@ -550,17 +486,13 @@ fn buy_store_good(
         kind,
         ShopListKind::Low | ShopListKind::High | ShopListKind::Classic | ShopListKind::Extra
     ) {
-        // 凭证区：先做每月 1 日 04:00 重置，再校验限购/阶梯档位（否则上月买满后永久不可买）。
-        // Extra 只在该入口顺带清 ES 的月度模组数据块记录（其余 ES 商品不定期轮换，不清）。
         refresh_monthly_shop(state, tables, now)?;
     }
     if kind == ShopListKind::Low {
-        // 资质凭证区期次轮转（官服 playerDataDelta 实证）：必须在限购校验前完成，
-        // 否则旧期次的 shop.LS.info 会把新期次商品误判为已购。
+        // 先切换期次，避免旧账本误判新商品已购。
         crate::shop::refresh_ls_shop(state, tables, now)?;
     }
     if kind == ShopListKind::Social {
-        // 信用商店：先做每日重置（跨日清空购买记录），再按当天商品校验限购。
         crate::credit_shop::refresh_daily(state, now)?;
     }
     let generated;
@@ -587,8 +519,6 @@ fn buy_store_good(
         let Some(good) = find_good_list_good(table, "goodList", good_id) else {
             return Ok(BuyOutcome::rejected());
         };
-        // 切片 141（D3）：过期/未开始的静态窗口一律拒绝；列表侧已不下发这些条目，
-        // 这里防直接按 goodId 购买绕过。`goodEndTime=-1`/缺失=无期限。
         if !good_window_open(&good, now) {
             return Ok(BuyOutcome::rejected());
         }
@@ -679,8 +609,6 @@ fn buy_store_good(
         return Ok(BuyOutcome::rejected());
     };
     if !good_window_open(&good, now) {
-        // 采购凭证区（Extra）：静态窗口已过期/未开始 → 拒绝（与 shop.rs::retain_open_goods
-        // 同口径；`goodEndTime=-1`/缺失表示无期限，可买）。
         return Ok(BuyOutcome::rejected());
     }
     let Some((item_id, item_ty, item_count)) = good_item(&good) else {
@@ -847,7 +775,6 @@ fn chosen_festival_shop_char(
     (crate::gacha::char_rarity(package, char_id) == Some(rank)).then(|| char_id.to_owned())
 }
 
-/// 普通商品结算：限购 → 扣费 → 写购买记录 → 发货。任何校验失败返回 None（无副作用）。
 #[allow(clippy::too_many_arguments)]
 fn settle_flat_good(
     state: &mut PlayerState,
@@ -897,8 +824,6 @@ fn apply_social_extras(
     price: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    // 只写 SOCIAL 下的叶子字段：整节点写回会让 `shop.SOCIAL` 变成 Raw，之后
-    // `shop.SOCIAL.charPurchase` 等更深路径读不到（旧实现曾因此报 INTERNAL_ERROR）。
     let node = state.get(&["shop", "SOCIAL"]).unwrap_or_else(|| json!({}));
     let map = node.as_object().cloned().unwrap_or_default();
     let cost = map.get("costSocialPoint").and_then(value_i64).unwrap_or(0);
@@ -1033,9 +958,7 @@ pub(super) fn buy_cash_good(
     let Some(good) = good else {
         return Ok(BuyOutcome::rejected());
     };
-    // fail-closed：异常/测试礼包（如夹具 CS_6 diamondNum=doubleCount=99999）一律不可售。
-    // 加载期已在 ShopTables::from_dir 过滤一次，这里再复核一遍（覆盖 /pay/confirmOrder 的
-    // 历史订单与其它表源注入的 goodId），避免 99999 源石超发。
+    // 历史订单可能引用加载时已剔除的测试礼包，发货前复核。
     if !crate::shop::cash_good_sellable(good) {
         return Ok(BuyOutcome::rejected());
     }
@@ -1047,9 +970,7 @@ pub(super) fn buy_cash_good(
     let diamonds = field_i64(good, "diamondNum").unwrap_or(0);
     let plus = field_i64(good, "plusNum").unwrap_or(0);
     let double_count = field_i64(good, "doubleCount").unwrap_or(0);
-    // 官方口径（PRTS 源石交易所）：首充总量由内容包 `doubleCount` 给出
-    // （6 元档 1+2=3、30 元档 6+6=12……），非首充为 `diamondNum + plusNum`。
-    // 参考实现按 `diamondNum * 2 + plusNum` 算是简化，会在 CS_1 少发、CS_6 超发。
+    // PRTS 源石交易所的 doubleCount 已含首充赠送量，不能再加 plusNum。
     let amount = if first_purchase && double_count > 0 {
         double_count
     } else {
@@ -1515,7 +1436,6 @@ fn buy_gp_good_with_ticket(
     let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
         return Ok(BuyOutcome::rejected());
     };
-    // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
     if matches!(sub.as_str(), "monthlySub" | "backflow") {
         return Ok(BuyOutcome::rejected());
     }
@@ -1554,7 +1474,7 @@ fn buy_gp_good_with_ticket(
     Ok(BuyOutcome::accepted(items))
 }
 
-/// 潜能道具分解：把干员对应潜能道具按稀有度转换成凭证（参考实现 troop.decomposePotentialItem）。
+/// 按干员稀有度将潜能道具分解为凭证。
 pub fn decompose_potential_item(
     state: &mut PlayerState,
     package: &Package,

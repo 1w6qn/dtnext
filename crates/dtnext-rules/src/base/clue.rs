@@ -1,23 +1,6 @@
-//! 会客室与线索：线索盒/每日线索/收发/留言板/信用点（M2 第三十八切片）。
-//!
-//! 语义对齐参考实现 DoctorateTs app/game/modules/building/logic/meeting.ts：
-//! - 会客室（MEETING）首个槽位的 ownStock（自有线索）/ receiveStock（好友赠送）/ board
-//!   （留言板，{[阵营]: clueId}）/ dailyReward（当日线索）/ socialReward（信用点）/
-//!   clueReceiveCount（当日接收计次）/ infoShare（情报分享会话）。
-//! - 线索对象对齐官方存档：{id, type, number, uid, name, nickNum, chars, inUse, ts}；
-//!   自有/接收线索都带绝对过期时间戳 ts（now + expiredDays×86400），过期即从库存移除；
-//!   上板线索保留在 ownStock 里、以 inUse=1 标记（官方模型，不是移动）。
-//! - 会客室线索速度计入「每个额外招募位 +5%」（办公室等级；不含初始位），汇总人力办公室的
-//!   `hire_spd&clue` 全局加成，并读取中枢 `buff.meeting.speedUp`。
-//! - 信用经济（clue_data 常数）：产出线索 +20（outputBasicBonus）、转赠 +20（transferBonus）、
-//!   回收自有线索 +5（recycleBonus）、接收好友线索第 1/2/3 张 +15/10/5（receiveTimeBonus）。
-//! - 红点：pushFlags.hasClues = 存在 inUse=0 的线索。
-//!
-//! 与参考实现的已知差异：
-//! - 定时线索在新版时钟启用技能倾向，旧记录和每日线索仍使用均匀权重；随机来源可重放。
-//! - 历史 send_clue/send_clue_auto 保留自环语义供旧 WAL 重放；跨玩家发送使用独立的
-//!   prepare_clue_gift/accept_clue_gift，投递与跨玩家提交由外层协调。
-//! - getMeetingroomReward 按参考实现一次性发放 socialReward{daily+search} 并清零。
+//! 会客室线索按绝对时间 ts 过期（生成时间 + expiredDays × 86400）。
+//! 官服上板线索仍在库存中，以 inUse 标记。定时搜集可受技能倾向影响，每日线索均匀抽取。
+//! 信用奖励取自 clue_data。跨玩家赠送由外层协调双方提交与投递。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -250,7 +233,7 @@ fn meeting_staffed(state: &mut PlayerState) -> bool {
     })
 }
 
-/// 确定性伪随机数（splitmix64）：同 uid/时刻/库存 → 同一张线索（WAL 重放逐字一致）。
+/// 使用 splitmix64 按玩家、时刻和库存派生线索。
 fn roll(uid: &str, now: i64, salt: u64) -> f64 {
     let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
     for byte in uid.as_bytes() {
@@ -1106,7 +1089,6 @@ fn fast_forward_clue_serial(
     Ok(Some(serial))
 }
 
-/// 生产一张会客室线索（确定性伪随机；WAL 重放按 uid/now/salt 复现）。
 fn make_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1330,7 +1312,7 @@ fn meeting_speed_at(
                 > 0.0
         })
         .count() as i64;
-    // 未写入 elapsed 游标的旧 WAL 沿用原按槽位人数判定。
+    // 缺少 elapsed 游标时按槽位人数判定。
     let condition_members = if elapsed_clock_active {
         working_count
     } else {
@@ -1595,7 +1577,7 @@ pub struct SendClueOutcome {
 
 /// 发送线索（ownStock → receiveStock，自环投给自己且身份字段保持自己）；成功后推进 `SendClue` 任务。
 ///
-/// 只有手动发送（/building/sendClue）计任务；自动发送走内部的 `send_clue_inner`，与参考实现一致。
+/// 仅手动发送计入任务。
 pub fn send_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1785,7 +1767,6 @@ pub fn first_giftable_clue_id(state: &mut PlayerState, now: i64) -> Option<Strin
 ///
 /// 保留线索原有来源与 id，只重置赠送后的有效期。源扣除、奖金与手动任务推进
 /// 应在调用方的候选状态上执行；跨玩家 WAL 提交失败时由外层丢弃候选状态。
-/// 旧 `send_clue`／`send_clue_auto` 留给历史 OP_CLUE 重放，不复用其自环语义。
 pub fn prepare_clue_gift(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -2314,7 +2295,7 @@ pub fn get_meetingroom_reward(state: &mut PlayerState) -> Result<MeetingRewardOu
     }
     room["socialReward"] = json!({ "daily": 0, "search": 0 });
     // 新分享的发起者奖励由 shareReward 独立结算；领取普通产出信用不能清掉其到期红点。
-    // 无本服会话标记的旧状态保留原语义，确保历史 OP_CLUE 重放一致。
+    // 导入状态可能没有本服会话标记。
     let managed_share = room
         .get("infoShare")
         .and_then(|value| value.get("ts"))

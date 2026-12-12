@@ -8,7 +8,7 @@
 //! 开战快照写入隐藏 `dnExt.trainingGround.pending`，含 stageId/battleId/loginTime/ts；结算
 //! 同时核对战报 battleId 与外层 battleData.isCheat（存在时），completeState=1 只结束战斗，
 //! 2/3 才判定通关并发一次首通奖励。缺失、损坏或不匹配的战报不消费凭证。
-//! 首通进度、奖励和凭证消费都在状态副本上完成后一次提交；WAL 仍按落定的 first/items 恢复。
+//! 首通进度、奖励与凭证消费一起提交。
 
 use std::collections::BTreeMap;
 
@@ -133,7 +133,7 @@ impl TrainingGroundTables {
 pub struct TrainingGroundStart {
     pub result: i64,
     pub battle_id: String,
-    /// 战报解密密钥的登录时间快照，随 START WAL 保存。
+    /// 解密战报使用开战时的登录时间。
     pub login_time: i64,
 }
 
@@ -185,7 +185,6 @@ fn ensure_object_child<'a>(value: &'a mut Value, key: &str) -> &'a mut Value {
     value.get_mut(key).expect("child just ensured")
 }
 
-/// 记录战斗凭证（battleStart / 重放共用）。
 fn write_pending(
     state: &mut PlayerState,
     now: i64,
@@ -231,7 +230,6 @@ pub fn battle_start(
     })
 }
 
-/// battleStart 的 WAL 重放（不查静态表：缺表也要能把凭证复原）。
 pub fn battle_start_replay(
     state: &mut PlayerState,
     now: i64,
@@ -340,7 +338,6 @@ pub fn battle_finish(
     })
 }
 
-/// battleFinish 的 WAL 重放（不查静态表；发奖按 payload 里的 items 复原）。
 pub fn battle_finish_replay(
     state: &mut PlayerState,
     now: i64,

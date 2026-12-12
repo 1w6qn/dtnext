@@ -1,59 +1,11 @@
-//! 房间生产系数投影（`rooms.<room>.<slot>.buff.speed` / POWER 的 `buff.laborSpeed`）。
+//! 房间 speed（发电站 laborSpeed）含各干员同组最高加成之和、基础值和中枢加成。
+//! 官服贸易站 slot_14 为 0.90 + 3 × 0.01，训练室 slot_13 为 0.60 + 0.05。
+//! 制造、贸易按在岗人数累加 BasicSpeedBuff，发电、人力和训练有在岗者时只加一次。
 //!
-//! 官方服务端把「房间内干员技能提供的生产效率」算好后下发，客户端据此显示效率；此前本端从不写这两个
-//! 字段，换班后客户端显示的生产效率会停留在种子存档的时刻。本模块按官方存档反推出的口径重算：
-//!
-//! `speed = Σ(每个在岗干员的同组最高百分比) + 房间基础系数 + 中枢全局系数`
-//! - 同组取最高：同一干员的多个同族技能（如 `manu_prod_spd[001]` 与 `[011]`）只取最高一档；
-//! - 基础系数读内容包 building_data：MANUFACTURE/TRADING 每名在岗干员各加 BasicSpeedBuff（官方 0.01，
-//!   真实存档 3 人制造站 = 0.03）；POWER/HIRE/TRAINING 每间房只在有在岗时加一次 BasicSpeedBuff（官方 0.05，
-//!   真实存档训练室 2 人仍是 0.05）。探针实证：把基础系数置 0 后，贸易 slot_14 技能和 0.90、官方 0.93（3 人×0.01），
-//!   训练 slot_13 技能和 0.60、官方 0.65（一次 0.05）——「所有房间都乘在岗人数」是审计的误读。
-//! - POWER 的字段名是 `laborSpeed`（无人机充能速度），其余房间是 `speed`。
-//! - 中枢 `control_prod_*` / `control_tra_*` / `control_train_spd*` 的全局系数由 mood 投影后回灌到
-//!   制造/贸易/训练房间；否则换班重算会抹掉官方存档 `buff.speed` 里已包含的中枢加成。
-//!
-//! **计数型技能**（描述含「每…间/条/名/个/级/点」的百分比）按族求值：
-//! - 资源点消费（`每 N 点/个/瓶 <$cc.bd_x> … +M%`）→ `floor(池 / N) × M%`（真实存档制造站 slot_25：
-//!   64 个工程机器人 / 16 × 5% = +20%）；
-//! - 宿舍等级（`每间宿舍每级 +M%`）→ `M% × 全宿舍等级和`（真实存档贸易站 slot_24：4 间 L5 × 2% = +40%）；
-//! - 赤金生产线（`trade_ord_spd&gold`）→ `基础 + M% × floor(生产线数 / K)`。生产线数 = 正在生产赤金的制造站数
-//!   （配方 `BuffType == "M_GOLD"`）+ 本贸易站干员的产线提供技能（`trade_ord_line_durin`：按基建内在岗杜林族
-//!   干员数、`最多 N 名` 封顶）。真实存档 slot_6 的 0.48 = 3 间赤金制造站 + 至简（杜林族）在制造站 ⇒ 4 条：
-//!   冰酿 0.20 + 图耶 0.20 + 绮良 0.05 + 基础 0.03。
-//!
-//! - 设施数量（`manu_prod_spd&power` / `&manu` / `&trade`）→ `floor(设施数 / 步长) × M%`：发电站、贸易站按全基建
-//!   房间数计，`&manu` 按当前房间在岗人数计。这部分官方单独放进 `buff.sSpeed`（不参与归零），房间 speed
-//!   仍包含它（真实存档制造站 slot_5：3 间发电站 ⇒ weedy 0.45 + zumama 0.15 + pasngr 0.15 = sSpeed 0.75，speed 0.78）。
-//! - 招募位（`hire_spd_cost&extra` / `hire_spd&clue`）：额外招募位数 = 办公室等级（不含初始位）；纯招募位加成按
-//!   `M% × 招募位数`，带基础联络速度的技能只把基础值计入房间 speed，线索速度部分交给会客室计算。
-//! - 同房/在岗条件族：`trade_ord_spd&share` 按同站其他工作干员数；`trade_ord_spd_par` /
-//!   `manu_formula_spd&bd` 按同房派系或具名干员；`manu_prod_spd&bd` 按全基建派系人数（可封顶）；
-//!   条件不成立时取基础百分比而不是把所有百分比相加。
-//! - elapsed 接管后：`manu_prod_spd_train&lv` 按训练室槽位等级逐级加成并封顶；
-//!   `manu_prod_spd&fraction` 按同站干员名单，`manu_skill_spd1` / `manu_skill_limit` 按同站技能术语名单。
-//!   `manu_prod_spd_double` / `trade_ord_spd&multiPar` 按具名干员或别名术语匹配同房进驻者。
-//! - 全基建房间/等级条件：`trade_ord_spd&tag` 按进驻指定派系的设施数（可封顶）、
-//!   `trade_ord_spd&meet` 按会客室等级、`trade_ord_spd&formula` 按制造配方种类数。
-//! - 动态效率：`trade_ord_spd_variable` / `_variable3` 读取最终 `buff.limit`；
-//!   `trade_ord_spd_variable2` 与 `manu_prod_spd_variable2` 先用固定效率分母做房间级汇总，
-//!   variable2 自身与计数乘算不进入分母。`trade_ord_limit_count` 以其他干员固定效率降上限，
-//!   并按当前订单数加效率；`trade_ord_limit_diff` 按最终上限与当前订单差加效率。
-//! - 特殊贸易效率：`trade_ord_vodfox` 归零他人并按其人数给自身加成；`trade_ord_par&per` 按
-//!   指定干员是否进驻任一工作场所追加；`trade_ord_closure` 的固定 10% 计入 room speed。
-//! - 发电站：`power_rec_rhine` 按除自身外的莱茵在岗人数追加，`power_rec_drone` 按
-//!   `building.status.labor.maxValue / 10` 折算，封顶 25%。
-//! - 暖机曲线：`*_addition` 按 `building.chars[].warmupSec` 的小时数计算首小时/每小时/最终封顶；
-//!   `manu_prod_cost_min` 按单次工作时长阈值决定固定生产力是否生效。
-//! - 制造仓容：干员「仓库容量上限 +N」投影到 `buff.capacity`；`manu_prod_spd_variable` 按每格 2%，
-//!   `_variable3` 按 16 格内 1%/格、超出部分 3%/格折算；`manu_prod_bd` 的乌萨斯特饮每瓶 +2 格。
-//!
-//! **归零技能**（「当前制造站内其他干员提供的生产力全部归零（不包含根据设施数量提供加成的生产力）」）：
-//! 非持有者的普通生产力（含资源点/宿舍等级/赤金产线计数）清零，设施数量类保留；同时把
-//! `buff.flag.ignoreGlobalSpeed` 置 1，技能撤离后归零。
-//!
-//! **fail-safe**：其余无法求值的计数/条件族（未识别的干员/技能条件、心情落差、MEETING 线索
-//! 速度未确认）整间跳过，保留官方下发的值——宁可显示旧值，也不写一个可能算错的值。
+//! 设施计数加成单列于 sSpeed，也计入 speed，其他干员生产力归零时仍保留。
+//! 官服制造站 slot_5 的三间发电站贡献 0.75，总速率加成为 0.78。
+//! variable2 以固定效率为分母，排除自身和计数乘算，依赖订单上限的技能须等 limit 确定。
+//! 无法求值的条件技能保留整间房的原值，避免以部分结果覆盖导入数据。
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -140,15 +92,8 @@ pub fn enable_trade_partner_presence(state: &mut PlayerState, now: i64) -> Resul
     Ok(())
 }
 
-/// 房间类型 -> (buff 字段名, 速度技能族前缀列表, 基础系数)。
-///
-/// 制造站有两族：通用生产力（`manu_prod_spd*`）与配方类型生产力（`manu_formula_spd*`，
-/// 如「贵金属类配方 +30%」）——官方下发值把后者也计入房间 speed（真实存档 slot_25 的
-/// 0.78 = 0.30 + 0.25 + 工程机器人 0.20 + 基础 0.03）。
-/// (房间类型, buff 字段, 速度技能族前缀, 缺省基础系数, 是否按在岗人数相乘)。
-///
-/// 基础系数从 building_data 的对应房间 bean 读 BasicSpeedBuff；缺表/缺字段时用缺省值
-/// （官方值：Manufact/Trading 0.01，Power/Hire/Training 0.05）。
+/// 依次配置房间、速度字段、技能前缀、BasicSpeedBuff 缺省值和是否按人数累加。
+/// 制造站包含配方专属生产力，官服 slot_25 的 0.78 含贵金属加成 0.30。
 const ROOM_SPEEDS: [(&str, &str, &[&str], f64, bool); 5] = [
     (
         "MANUFACTURE",

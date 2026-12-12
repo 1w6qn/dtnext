@@ -1,21 +1,8 @@
-//! 加工站房间 buff 线格式投影（`rooms.WORKSHOP[slotId].buff`）。
-//!
-//! 官方由服务端把技能效果算好下发（副产品概率倍率 / 配方心情消耗修正 / 龙门币减免 /
-//! 心情恢复），客户端据此展示。此前本端从不写该字段，客户端只能看到默认值。
-//!
+//! 加工站房间 buff 供客户端展示，条件技能在合成时求值。
 //! 字段与中性值取自真实官服存档 `data/user/databases/1.json`（`rooms.WORKSHOP.slot_32.buff`）：
 //! `rate` 是**倍率**（中性 1）、`goldFree` 中性含 `W_EVOLVE: 0`、`apRate` 中性为
 //! `{all: {"2880000": 1}}`、`costFormula` 为 `null`、`fFix` 为 `{asRarity: {}}`。
-//! 技能族 → 字段的映射与参考实现 `app/game/modules/building/workshop-buff.ts` 一致：
-//! - `副产品的产出概率提升 X%`（子句内不含「每」）→ `rate[W_*] = 倍率 × (1 + X/100)`；
-//! - `减免龙门币消耗` → `goldFree[W_*] = 1`；
-//! - `每 N 次加工没有产出副产品…恢复自身一次心情` → `recovery {type, pace: N, recover: 0}`；
-//! - `相应配方的心情消耗恒定为 X` → `costForce {type, cost: X}`；
-//! - `心情消耗为 N 以上的配方全部除以 X` → `costDevide {type, limit: N, denominator: X}`；
-//! - `心情消耗为 N 的配方全部 ±X`（无「以上」）→ `cost {type, limit: N, reduction: |X|}`；
-//! - `心情消耗为 N 以上的配方全部 ±X` → `costRe {type, from: N, change: X}`。
-//! - 九色鹿「因果/业报」→ `activeBonus` 的 `apCond` / `bonusNeed` 配置；计数仍保存在
-//!   `building.status.workshop.bonus`，不写入房间 buff。
+//! 九色鹿 activeBonus 只投影配置，计数保存在 building.status.workshop.bonus。
 //!
 //! 线格式的 `limit` / `from` / `reduction` / `change` / `cost` 均为 **raw AP**
 //! （360000/点）：客户端直接用 `Formula.moodCost`（内容包 `ApCost`，raw AP）比较

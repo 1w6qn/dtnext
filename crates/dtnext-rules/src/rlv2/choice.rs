@@ -674,7 +674,7 @@ fn grant_choice_item(
 /// DICE 事件内容（官方形状见 tmp/s183/pairs_raw.json 的 DICE 行）。
 ///
 /// 组由调用方按来源决定（灯火/CHALLENGE/秘匣/WISH），面数、投点、档位与 mutation/virtue
-/// 由 roll_dice_result 统一生成；WAL 重放按同一 (now, seed_key) 复算一致。
+/// 由 roll_dice_result 按业务时间和种子键生成。
 pub(super) fn dice_event_content(
     pkg: &Package,
     theme: &str,

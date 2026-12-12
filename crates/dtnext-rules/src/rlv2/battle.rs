@@ -5,8 +5,7 @@ use super::exploration::{
 use super::*;
 use super::content::stage_pool;
 
-// 移动开战与战斗结算（切片 177）
-// ---------------------------------------------------------------------------
+// 移动开战与战斗结算
 
 /// 一场战斗的权威结果：battleFinish 请求里的 data（AES 战报）解密后得到。
 #[derive(Debug, Clone)]
@@ -64,7 +63,7 @@ pub(super) struct LevelRow {
     pub(super) max_hp_up: i64,
 }
 
-/// 移动到目标节点并开战（/rlv2/moveAndBattleStart，切片 177）。
+/// 移动到目标节点并开战。
 ///
 /// 官方口径（docs/research/rlv2-combat-loop.md §2.1）：
 /// - to 是权威输入：按坐标找当前层节点，取节点 stage 为实际关卡；
@@ -748,11 +747,7 @@ fn start_queued_battle_inner(
     Ok(battle_id)
 }
 
-// ---------------------------------------------------------------------------
-// 移动与落点事件（切片 181）
-// ---------------------------------------------------------------------------
-
-/// 解密并结算一场集成战略战斗（/rlv2/battleFinish，切片 177）。
+/// 解密并结算集成战略战斗。
 pub fn battle_finish_with_data(
     state: &mut PlayerState,
     pkg: &Package,
@@ -885,11 +880,7 @@ pub(super) fn logged_counter(report: &Value, suffix: &str) -> i64 {
         .clamp(0, 999)
 }
 
-/// 结算一场集成战略战斗（已拿到权威结果，WAL 重放直接走这里）。
-///
-/// 官方口径（§2.2）：completeState>=2 胜、1 败；胜利把 BATTLE 换成
-/// BATTLE_REWARD（exp/等级即时入账），失败或终战换成 GAME_SETTLE；
-/// battleFinish 不写 map。奖励组生成留切片 178（此处返回空 rewards 骨架，标 WEAK）。
+/// 胜利时即时结算经验和等级，转入 BATTLE_REWARD。失败或终战转入 GAME_SETTLE。
 pub fn battle_finish(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1117,7 +1108,7 @@ fn battle_finish_inner(
         Default::default()
     };
     let mut sami_perfect = outcome.perfect();
-    // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
+    // GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
     // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
     let battle_slot = if hunt && !hunt_boss {
         None
@@ -2041,10 +2032,7 @@ pub(super) fn player_level_table(detail: &Record<'_>) -> Vec<LevelRow> {
     out
 }
 
-/// 目标战斗节点的关卡 id：按节点类型从内容包 Stages 的对应前缀池里确定性取一个。
-///
-/// 官方在开战响应里才给节点补 stage（生成地图时只有起点带 stage），具体选关规则未知
-/// => 这里用 (now,theme,zone,坐标) 的确定性种子，保证 WAL 重放同一 now 复算一致（WEAK）。
+/// 官服开战时才补齐节点关卡，选关规则未知。这里按时间、主题、层与坐标从对应前缀池抽取。
 fn pick_battle_stage(
     detail: &Record<'_>,
     theme: &str,
@@ -2083,8 +2071,7 @@ fn pick_battle_stage(
     Ok(pool[index].clone())
 }
 
-/// 顶层 battleId：官方是 UUID 文本；本实现用 (now,theme,层,坐标) 的确定性哈希，
-/// WAL 重放同一 now 得到同一 id（客户端只当不透明字符串）。
+/// 官服使用 UUID，客户端将其视为不透明字符串。这里按时间、主题、层与坐标生成。
 pub(super) fn battle_id_for(now: i64, theme: &str, zone: i64, x: i64, y: i64) -> String {
     let high = seed(now, theme, &format!("battleId|{zone}|{x}|{y}"));
     let low = seed(now, theme, &format!("battleId2|{zone}|{x}|{y}"));

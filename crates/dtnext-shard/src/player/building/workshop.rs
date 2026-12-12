@@ -36,7 +36,7 @@ impl PlayerWorker {
         ))
     }
 
-    /// 模块 #2：/building/upgradeDiyLevel（刷 event.building，不扣费）。
+    /// /building/upgradeDiyLevel（刷 event.building，不扣费）。
     pub(crate) fn upgrade_diy_level_response(&mut self, now: i64) -> ShardResult {
         let outcome =
             dtnext_rules::upgrade_diy_level(&mut self.player, now).map_err(anyhow_to_shard)?;
@@ -48,7 +48,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::upgrade_diy_level_body))
     }
 
-    /// 模块 #2：/building/workshopDecomposition。
+    /// /building/workshopDecomposition。
     pub(crate) fn workshop_decomposition_response(
         &mut self,
         furni_id: &str,
@@ -82,7 +82,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::workshop_decomposition_body(&results, part.as_bytes())))
     }
 
-    /// 模块 #2：/building/saveDiyPresetSolution。
+    /// /building/saveDiyPresetSolution。
     pub(crate) fn save_diy_preset_solution_response(
         &mut self,
         payload: &serde_json::Value,
@@ -100,7 +100,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::save_diy_preset_solution_body))
     }
 
-    /// 模块 #2：/building/changeDiySolution。
+    /// /building/changeDiySolution。
     pub(crate) fn change_diy_solution_response(
         &mut self,
         now: i64,

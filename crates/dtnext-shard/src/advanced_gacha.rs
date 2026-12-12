@@ -208,7 +208,7 @@ impl ShardWorker {
     }
 }
 
-/// 支付接受道具行、计数字典和单个道具 ID。WAL 保存请求中的原始形状。
+/// 支付接受道具行、计数字典和单个道具 ID。
 fn item_pairs(value: &Value) -> Vec<(String, i64)> {
     match value {
         Value::Array(list) => list

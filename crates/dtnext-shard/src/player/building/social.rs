@@ -9,7 +9,7 @@ use dtnext_data::Package;
 use dtnext_rules::ClueConstants;
 
 impl PlayerWorker {
-    /// 模块 #2：/building/visitBuilding 的规则处理（返回完整响应体）。
+    /// /building/visitBuilding（返回完整响应体）。
     pub(crate) fn visit_building_response(
         &mut self,
         now: i64,
@@ -219,7 +219,7 @@ impl PlayerWorker {
         }
     }
 
-    /// 模块 #2：/building/gainIntimacy。
+    /// /building/gainIntimacy。
     pub(crate) fn gain_intimacy_response(
         &mut self,
         now: i64,
@@ -251,7 +251,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::gain_intimacy_body))
     }
 
-    /// 模块 #2：/building/gainAllIntimacy。
+    /// /building/gainAllIntimacy。
     pub(crate) fn gain_all_intimacy_response(&mut self, now: i64, basic_favor_per_day: i64) -> ShardResult {
         let package = self.package.as_deref();
         let outcome = dtnext_rules::intimacy::with_favor_claim_window(
@@ -290,7 +290,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #2：/building/gainAssistIntimacy。
+    /// /building/gainAssistIntimacy。
     pub(crate) fn gain_assist_intimacy_response(
         &mut self,
         now: i64,
@@ -320,7 +320,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::gain_assist_intimacy_body(part.as_bytes(), push.as_deref())))
     }
 
-    /// 模块 #2：/building/confirmPrivateDormIntimacy（抬到上限）。
+    /// /building/confirmPrivateDormIntimacy（抬到上限）。
     pub(crate) fn confirm_private_dorm_intimacy_response(
         &mut self,
         char_inst_id: i64,
@@ -345,7 +345,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #2：/building/getAssistReport（自身基建最近 4 个游戏日的副手报告）。
+    /// /building/getAssistReport（自身基建最近 4 个游戏日的副手报告）。
     ///
     /// 时间桶对齐官服抓包（tmp/off2/…/assistReport.json）：当天 04:00 日界起，连续 -1/-2/-3 天。
     /// 官服实测报告日内冻结：日内结算只累计进 `cur`，读端返回的都是**已结束**游戏日的桶

@@ -1,14 +1,5 @@
-//! 基建被动结算（M2 第四切片）：发电站充能恢复、干员心情 AP、干员信赖 favor。
-//!
-//! 对齐参考实现 DoctorateTs app/game/modules/building/logic/accrue.ts 的
-//! _recoverLabor / _accrueCharAp / _accrueFavor（_advanceBuilding 管线里的被动项）。
-//! 时间由调用方传入（秒），不做 IO；只依赖 (内容包常数, 玩家状态)。
-//!
-//! 与参考实现的已知差异（见 README）：
-//! - 充能速率只读存档里的 labor.buffSpeed，不重算发电站干员加成（需要 buff 技能解析）；
-//! - lastApAddTime / lastFavorAddTime 写整数秒（参考实现写浮点毫秒秒），便于确定性回放。
-//! - `accrue_building_outputs_to` 在换班等改写速度之前，用旧速度推进制造/贸易/训练；
-//!   导入档缺少 `dnExt.trainingMaxPoint` 时用 troop skill 的 `completeUpgradeTime` 兜底完成。
+//! 基建被动结算使用整数秒。换班前以旧速度推进制造、贸易和训练。
+//! 导入档缺少 trainingMaxPoint 时按技能 completeUpgradeTime 判定完成。
 
 use std::collections::{HashMap, HashSet};
 

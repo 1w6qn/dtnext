@@ -1,38 +1,6 @@
-//! 高级寻访（headhunting）：/gacha/advancedGacha、/gacha/tenAdvancedGacha、
-//! /gacha/getPoolDetail、/gacha/choosePoolUp、/gacha/getFreeChar。
-//!
-//! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/gacha/（logic.ts + gacha.ts +
-//! limit-gacha.ts + kernel/util/gacha-up-list.ts）：
-//! - 消耗：单抽 Diamond→合成玉 600（BOOT 池 380）/ 单抽券 / 限定免费次数 / 道具；
-//!   十连 Diamond→6000（BOOT 3800）/ 十连券 / 单抽券×10 / 中坚券 / 组合券或道具列表。
-//!   先校验余额再扣费，非法券种与空消耗一律 400（防免费抽）。
-//! - 限定十连券：内容包 gacha_table.LimitTenGachaItem（ItemId→EndTime）按当前 LIMITED 池
-//!   LMTGSID 后缀（LMTGS_COIN_<n> ↔ 券 id 后缀）匹配；十连 useTkt=TenTicket 时优先扣持有
-//!   的当期有效限定券，否则回退 TKT_GACHA_10；组合券 itemList 中的限定券须存在、未过期且
-//!   与当前池匹配，且整单价值须覆盖 10 抽（防单抽券/道具少付白拿），非抽卡货币一律 400。
-//! - 概率：六星基础 = 详情 availCharInfo 中 rarityRank=5 的 totalPercent（0.02）；
-//!   连续 50 抽未出六星后每抽 +2%；一次性五星保底在累计抽数恰达 maxCnt（默认 10）、
-//!   保底仍可用（avail）且本次未出五星及以上时升到五★。
-//! - 保底账本：官方字段 gacha.normal[poolId].{cnt,maxCnt,rarity,avail} 保留原义
-//!   （cnt 为累计抽数、只增不减；avail 为一次性五星保底是否可用）；
-//!   DN 扩展字段 nonHit 记录「连续未出六星抽数」——官方由账号服务单独存放，
-//!   旧按池值保留于 dnExt；v3 按官方延续文案分 standard/classic 或独立 pool 作用域，
-//!   来源不明时保持兼容，真实六星后才建立可靠零基线，抽前来源与角色结果一同进 WAL。
-//! - 新手池（BOOT_*）：gacha.newbee.{openFlag,cnt,poolId}，gachaTimes（官方 21）次上限，
-//!   最后一抽强制六星；换池重新起算。
-//! - 限定池：gacha.limit[poolId].{leastFree,poolCnt,recruitedFreeChar}；leastFree 按自然日
-//!   从 freeGacha 表刷新（DN 扩展 freeDay 记日序）；每次抽卡 poolCnt+1；累计 300 抽后可领
-//!   当期 UP 六星一次（getFreeChar），领取不入保底计数。
-//! - 联动井：LinkageParam 解码进 PoolInfo；抽卡按 gacha.linkage[poolId][ruleId] 推进
-//!   must6/must6Count/must6Char（老式 guaranteeTarget6Count=120 仅一次；新式
-//!   LINKAGE_LOOP6_NEW5 用 loopTarget6Count 循环，命中目标后清零重计）；getPoolDetail
-//!   透传外部详情表里的官方规则文案（缺文案的池按参数补一条兜底）。
-//! - ATTAIN：首井计数 gacha.attain[poolId].attain6Count 在六星入队时推进，上限
-//!   DynMeta.attainRare6Num（官方「首次 6★ 必为下列干员之一」的计数位）。
-//! - 定向选调（SINGLE）：连续 150 抽未获得目标时，下一个六星保底命中，最多生效一次。
-//! - 自选池：按 DynMeta.rarityPickCharDict 校验字典、档位、人数及一次确认；
-//!   出货与详情共用 DynMeta.pickUpPerCharPercent / SpecialGachaPercentDict 的概率。
-//! - 详情：使用本池快照，缺失时用内容包构造，详情展示和抽取共用候选及概率。
+//! 高级寻访的详情、选定 UP、抽取与限定赠送。详情与抽取共用本池候选及概率。
+//! 累计抽数用于一次性五星保底，连续未出六星次数按标准、中坚或独立卡池分别记录。
+//! 历史不明时沿用单池计数，首次实际获得六星后才建立共享基线。
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -59,21 +27,16 @@ mod kernel_target;
 #[path = "gacha_audit_rules.rs"]
 mod audit_rules;
 
-/// 内容包内的寻访表名与根类名。
 pub const GACHA_TABLE: &str = "gacha_table";
-/// 内容包内的规则类型枚举。
 pub const RULE_TYPE_ENUM: &str = "enum__Torappu_GachaRuleType";
 /// 详情表的默认相对路径（相对服务器工作目录）。
 pub const GACHA_DETAIL_FILE: &str = "data/gacha/gacha_detail_table.json";
 
 /// 合成玉道具 id（Diamond 抽卡消耗）。
 const DIAMOND_SHARD_ID: &str = "4003";
-/// 定选（SINGLE）池 150/300 抽必得计数门槛（getFreeChar 的限定井门槛已改为内容包 freeCount）。
 /// 一次性五星保底默认抽数。
 const DEFAULT_MAX_CNT: i64 = 10;
-/// 六星稀有度下标。
 const SIX_STAR: i64 = 5;
-/// 五星稀有度下标。
 const FIVE_STAR: i64 = 4;
 /// 自选池兜底 UP 概率档（详情无静态 UP 时）。
 const DEFAULT_UP_PERCENT: f64 = 0.35;
@@ -134,7 +97,6 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 解码动态 JSON 二进制的标量字段。
 fn decode_dynamic_json(bytes: &[u8]) -> Option<Map<String, Value>> {
     if bytes.len() < 4 {
         return None;
@@ -179,7 +141,6 @@ fn decode_dynamic_json(bytes: &[u8]) -> Option<Map<String, Value>> {
                     .collect::<String>();
                 out.insert(key, Value::String(text));
             }
-            // 容器（map/list）：本函数只取标量，遇到容器即停止。
             _ => break,
         }
     }
@@ -207,8 +168,7 @@ fn map_str(map: Option<&Map<String, Value>>, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// 自选元数据包含嵌套的 rarityPickCharDict；旧标量解码器继续用于旧账本参数，
-/// 避免改变未版本化 WAL 的历史解释。这里完整解码受长度及深度约束的 BSON。
+/// 自选的 rarityPickCharDict 包含嵌套对象，需限制 BSON 长度和深度。
 fn dynamic_value(rec: &dtnext_data::Record<'_>, field: &str) -> Option<Value> {
     fn document(bytes: &[u8], array: bool, depth: usize) -> Option<(Value, usize)> {
         if depth > 16 {
@@ -306,7 +266,6 @@ struct BoundTicket {
     ten: bool,
 }
 
-/// 一个卡池的静态配置。
 #[derive(Debug, Clone)]
 pub struct PoolInfo {
     pub pool_id: String,
@@ -633,8 +592,7 @@ impl GachaTables {
                 kernel_target::from_capture(package, pool, detail).map(|rule| (pool_id, rule))
             })
             .collect();
-        // Some festival selection banners ship client UP metadata before the
-        // server detail feed. Fill only that gap from a real kernel pool.
+        // 节庆自选池的 UP 元数据可能早于详情发布，缺口只从真实中坚池补齐。
         let kernel_fallbacks = selections.iter().filter_map(|(id, ranks)| {
             let pool = pools.get(id)?;
             if pool.rule_type != "FESCLASSIC" || details.contains_key(id) {
@@ -669,8 +627,7 @@ impl GachaTables {
                 detail["weightUpCharInfoList"] = Value::Array(Vec::new());
                 detail
             });
-        // Repair ordinary draw data only after resolving official kernel-selection
-        // dependencies and the legacy display lookup, so neither inherits this repair.
+        // 先解析中坚自选依赖和展示数据，避免普通池补全影响两者。
         let mut unavailable_roster_fallbacks = HashSet::new();
         if let (Some(all), Some(sources)) = (all_operators.as_ref(), detail
             .and_then(|root| root.get("details")).and_then(Value::as_object))
@@ -883,8 +840,7 @@ fn allows_roster_fallback(pool: &PoolInfo, selections: &HashMap<String, Vec<Sele
         && pool.guarantee_target_6_char.is_empty()
 }
 
-/// Preserve existing rarity weights, UP and candidates. Recover only missing
-/// tiers that the draw can reach. Keep fallback candidates off the UP branch.
+/// 仅补抽取可达的缺失档位，保留原权重和 UP，补入的候选不参与 UP。
 fn fill_missing_draw_candidates(source: &Value, detail: &mut Value, all: &Value) -> bool {
     let no_available_rows = !has_avail(detail);
     if no_available_rows && !source.pointer("/upCharInfo/perCharList")
@@ -892,7 +848,6 @@ fn fill_missing_draw_candidates(source: &Value, detail: &mut Value, all: &Value)
         return false;
     }
 
-    // Collect candidate edits before borrowing the availability array mutably.
     let mut recovered = Vec::new();
     for rank in 0..=SIX_STAR {
         let Some(roster_row) = avail_entry(all, rank) else { continue };
@@ -932,8 +887,7 @@ fn fill_missing_draw_candidates(source: &Value, detail: &mut Value, all: &Value)
             }
             let mut row = original.cloned().unwrap_or_else(|| json!({"rarityRank": rank}));
             row["charIdList"] = roster_row["charIdList"].clone();
-            // An absent 5-star row is needed for the first-ten floor, not a
-            // new roll weight. An absent 6-star row already rolls at 2%.
+            // 补五星只为首次十抽保底，不增加权重。缺六星时已有 2% 基础概率。
             if configured_weight.is_none() {
                 row["totalPercent"] = if no_available_rows {
                     roster_row["totalPercent"].clone()
@@ -978,8 +932,7 @@ fn fill_missing_draw_candidates(source: &Value, detail: &mut Value, all: &Value)
     !recovered.is_empty()
 }
 
-/// Never replace a data-defined rate-up with a different operator when the
-/// referenced operator is absent from the loaded game version.
+/// 当前版本缺少指定 UP 干员时，不得替换为其他干员。
 fn missing_featured_candidates(source: &Value, filtered: &Value) -> bool {
     source.pointer("/upCharInfo/perCharList").and_then(Value::as_array)
         .into_iter().flatten().filter_map(|row| {
@@ -1066,7 +1019,6 @@ fn all_operator_detail(package: &Package) -> Option<Value> {
     }))
 }
 
-/// 详情是否含可用稀有度列表。
 fn has_avail(detail: &Value) -> bool {
     detail
         .get("availCharInfo")
@@ -1138,7 +1090,6 @@ fn filter_detail(package: &Package, detail: &mut Value) {
     }
 }
 
-/// 干员是否在当前内容包里。
 pub fn char_exists(package: &Package, char_id: &str) -> bool {
     package
         .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
@@ -1152,7 +1103,6 @@ pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
         .map(|record| record.i64("Rarity").unwrap_or(0))
 }
 
-/// JSON 字符串数组 → Vec<String>（忽略非字符串项）。
 fn string_list(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
@@ -1214,7 +1164,6 @@ fn rank_weights(detail: &Value) -> Vec<(i64, f64)> {
         .unwrap_or_default()
 }
 
-/// 详情六星基础概率。
 fn base_six_rate(detail: &Value) -> f64 {
     avail_entry(detail, SIX_STAR)
         .and_then(|entry| entry.get("totalPercent"))
@@ -1321,8 +1270,7 @@ struct PityState {
     non_hit: i64,
 }
 
-/// v3 寻访抽取前的保底来源；随已抽出的角色一同写入 WAL，不能来自客户端请求。
-/// `None` 表示旧历史未知，而不是零次。scope 固定后，重放不再重新解释详情文案。
+/// 抽前保底来源由服务端确定，None 表示历史未知。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GachaPityRecord {
@@ -1351,8 +1299,7 @@ pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, R
     if tables.verified_generated_single(pool_id) {
         return Ok("standard".to_string());
     }
-    // Kernel Selection inherits Core headhunting's six-star counter even if
-    // a locally reconstructed detail has no carry-over description.
+    // 中坚甄选即使缺少延续文案也继承中坚寻访的六星计数。
     if pool.rule_type == "FESCLASSIC" || tables.verified_generated_classic(pool) {
         return Ok("classic".to_string());
     }
@@ -1396,9 +1343,7 @@ pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, R
     })
 }
 
-// An already-used isolated ledger and the standard ledger cannot be merged
-// from counts alone. Retain both ledgers and the prior isolation for such
-// accounts; clean accounts can join the verified family without migration.
+// 已用的独立账本无法仅凭计数并入标准账本，保留原隔离关系。
 fn live_gacha_pity_scope(
     tables: &GachaTables,
     state: &mut PlayerState,
@@ -1562,9 +1507,7 @@ fn read_live_pity_record_v3(
     if shared.is_some() || scope != "classic" {
         return Ok(shared);
     }
-    // The original repair temporarily isolated this one banner. A witnessed
-    // six-star reset makes its post-reset count usable when no shared ledger
-    // exists. Do not add counts or overwrite an existing Core ledger.
+    // 仅在缺少中坚共享账本且已见证六星重置时沿用独立计数，不能累加两份账本。
     let legacy = read_pity_record_v3(state, format!("pool:{SPLIT_POOL}"), SPLIT_POOL)?;
     Ok(legacy
         .filter(|record| record.source == "six_star")
@@ -1641,9 +1584,7 @@ fn read_pity(state: &mut PlayerState, pool_id: &str) -> PityState {
 }
 
 fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> Result<(), RuleError> {
-    // 首次抽卡补齐官方结构（rarity 由客户端用于展示，保持 4 起）。
-    // 注意：不要整对象写入（对象值会落成 Raw 叶子，后续子路径写入会报
-    // "hits a non-object"），逐字段写入让 set_at 自动补建中间对象。
+    // 客户端展示的 rarity 从 4 起。逐字段写入，避免 Raw 对象阻断后续子路径。
     if !state.contains(&["gacha", "normal", pool_id]) {
         state.set_i64(&["gacha", "normal", pool_id, "cnt"], 0)?;
         state.set_i64(&["gacha", "normal", pool_id, "maxCnt"], pity.max_cnt)?;
@@ -1732,7 +1673,6 @@ fn refresh_limit_free(
     Ok(true)
 }
 
-/// 限定池累计抽数 +1（300 抽赠送判定用）。
 fn advance_limit_cnt(state: &mut PlayerState, pool_id: &str) -> Result<(), RuleError> {
     let cnt = state
         .get_i64(&["gacha", "limit", pool_id, "poolCnt"])
@@ -1882,7 +1822,7 @@ fn finish_linkage(
     Ok(())
 }
 
-/// v3 新联动节点只初始化已证六星井字段。旧函数的 next5 / must6Level 默认值不扩散到新记录。
+/// 联动节点仅初始化已证实的六星保底字段。
 fn finish_linkage_v3(
     package: &Package,
     tables: &GachaTables,
@@ -1918,7 +1858,6 @@ struct Rng {
 }
 
 impl Rng {
-    /// v3 的熵由调用方提供；规则不读取系统时钟或进程信息。
     fn from_seed(seed: u64) -> Self {
         Self { state: seed }
     }
@@ -1955,7 +1894,7 @@ impl Rng {
     }
 }
 
-/// 连续未中六星对应的实际稀有度概率；展示与抽取共用，保留 v2 原有计算顺序。
+/// 展示与抽取共用的六星概率，连续 50 抽未中后每抽增加 2 个百分点。
 fn six_star_rate(detail: &Value, non_hit: i64) -> f64 {
     let per6 = (base_six_rate(detail)
         + if non_hit < 49 {
@@ -1985,7 +1924,6 @@ pub fn pool_has_rate_up(
     Ok(six_star_rate(detail, count) > base_six_rate(detail))
 }
 
-/// 按保底状态摇一次稀有度。
 fn roll_rank(rng: &mut Rng, detail: &Value, pity: &PityState) -> i64 {
     let per6 = six_star_rate(detail, pity.non_hit);
     let next_cnt = pity.cnt + 1;
@@ -2078,7 +2016,6 @@ fn choose_char(
     })
 }
 
-/// 扣费项。
 #[derive(Debug, Clone)]
 struct Cost {
     id: String,
@@ -2123,8 +2060,6 @@ fn resolve_cost(
                 Ok(vec![Cost::new(DIAMOND_SHARD_ID, "DIAMOND_SHD", amount)])
             }
             gacha_type::TEN_TICKET => {
-                // 限定池优先扣当期限定十连券（内容包 LimitTenGachaItem + EndTime 窗口），
-                // 没有可用限定券时回退普通十连券（保持既有语义）。
                 if let Some(item_id) = tables.limited_ten_ticket(pool, now) {
                     let cost = Cost::new(item_id, "LIMITED_TKT_GACHA_10", 1);
                     if cost_balance(state, &cost, &pool.pool_id) >= cost.count {
@@ -2150,9 +2085,7 @@ fn resolve_cost(
                         "使用组合券或道具十连时必须提供 itemList",
                     ));
                 }
-                // 同一物品可能在 itemList 中重复出现。先按 id 聚合（保留首次出现顺序），
-                // 用聚合总量做白名单/库存/价值校验，再按聚合项扣费：避免逐项校验通过、
-                // 逐项扣减中途失败导致「400 但已扣一部分」。
+                // 重复物品按首次出现顺序合并，避免分项校验通过后总余额不足。
                 let mut merged: Vec<(String, i64)> = Vec::with_capacity(item_list.len());
                 for (id, count) in item_list {
                     if *count <= 0 {
@@ -2223,8 +2156,7 @@ fn item_cost(package: &Package, id: &str, count: i64) -> Result<Cost, RuleError>
     Ok(Cost::new(id, ty, count))
 }
 
-/// 十连 itemList 的一件抽卡货币：只接受券/合成玉；限定十连券还须存在（内容包
-/// LimitTenGachaItem）、未过 EndTime 且归属当前 LIMITED 池（防跨池/过期券与任意道具抵扣）。
+/// 组合支付只接受寻访券和合成玉，限定券须在有效期内且匹配当前池。
 fn ten_item_cost(
     package: &Package,
     tables: &GachaTables,
@@ -2282,7 +2214,6 @@ fn ten_cost_value(cost: &Cost, unit: i64) -> i64 {
     }
 }
 
-/// 某项扣费的当前余额。
 fn cost_balance(state: &mut PlayerState, cost: &Cost, pool_id: &str) -> i64 {
     if cost.is_free() {
         return state
@@ -2292,7 +2223,6 @@ fn cost_balance(state: &mut PlayerState, cost: &Cost, pool_id: &str) -> i64 {
     Resource::of(&cost.ty, &cost.id, None).balance(state)
 }
 
-/// 扣费前整体校验（任何一项不足 → 400）。
 fn check_costs(state: &mut PlayerState, costs: &[Cost], pool_id: &str) -> Result<(), RuleError> {
     for cost in costs {
         if cost_balance(state, cost, pool_id) < cost.count {
@@ -2322,7 +2252,7 @@ fn deduct_costs(
     Ok(())
 }
 
-/// v3 按真实 Int32 实例键支付消耗品券；旧版本保持历史实例/库存解释。
+/// 按消耗品券的 Int32 实例键扣费。
 fn consumable_cost_v3(cost: &Cost) -> bool {
     crate::item::is_consumable_type(&cost.ty) || cost.ty == "LINKAGE_TKT_GACHA"
 }
@@ -2366,8 +2296,7 @@ fn valid_consumables_v3(
     Ok(instances)
 }
 
-/// 当前原生客户端已证 ItemType=94；内容包 Items 有该原值，但其旧枚举表缺94。
-/// 只在 v3 按实际记录映射，不按道具名猜型，也不改变旧 item_type_name/WAL 解释。
+/// 客户端和 Items 均使用 ItemType=94，但内容包枚举表缺项，按原值映射。
 fn item_cost_v3(package: &Package, id: &str, count: i64) -> Result<Cost, RuleError> {
     if count <= 0 {
         return Err(RuleError::bad_request("抽卡道具数量必须为正"));
@@ -2382,7 +2311,6 @@ fn item_cost_v3(package: &Package, id: &str, count: i64) -> Result<Cost, RuleErr
     item_cost(package, id, count)
 }
 
-/// v3补当前缺失枚举及真实实例余额，旧解析器保留原样。
 fn resolve_cost_v3(
     package: &Package,
     tables: &GachaTables,
@@ -2545,7 +2473,7 @@ fn validate_draw(
     is_replay: bool,
 ) -> Result<(), RuleError> {
     validate_pool_window(state, pool, now)?;
-    // A later content package lacking draw candidates must not discard a completed transaction.
+    // 后续内容包缺少候选时，已完成的交易仍然有效。
     if !is_replay {
         validate_live_pool_detail(tables, pool)?;
     }
@@ -2583,7 +2511,7 @@ fn validate_payment_v3(
     for cost in costs {
         match cost.ty.as_str() {
             "DIAMOND_SHD" if ten || use_tkt == gacha_type::DIAMOND => {}
-            // Ordinary tickets also work in kernel pools, including a mixed ten-pull.
+            // 中坚池也可使用普通券，包括组合十连。
             kind if accepted_unbound_ticket(&pool.rule_type, kind, ten) => {}
             "LIMITED_FREE_GACHA" if !ten && pool.rule_type == "LIMITED" => {
                 let available = tables
@@ -2673,8 +2601,7 @@ fn pull_one_v3(
         .cnt
         .checked_add(1)
         .ok_or_else(|| RuleError::internal("寻访累计次数溢出"))?;
-    // Current service WAL stores result patches. Keep the legacy raw
-    // recorded path strictly compatible, without synthesizing a new ledger.
+    // 已记录的结果不创建新的中坚账本。
     let kernel_draw = if recorded.is_none() {
         kernel_target::before(state, tables, pool, pity.cnt)?
     } else {
@@ -2869,9 +2796,7 @@ fn gacha_v3(
     })
 }
 
-/// getPoolDetail 的井参数兜底：联动/ATTAIN 池的外部详情缺少官方规则文案时，
-/// 按内容包参数补一条 TEXT/ATTAIN_CHAR，保证客户端能看到井规则（现网数据已自带，
-/// 此处只兜底数据缺口，不覆盖官方文案）。
+/// 联动和 ATTAIN 池缺少官方规则文案时，按内容包参数补充说明。
 fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
     let is_linkage = pool.rule_type == "LINKAGE";
     let is_attain = matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN");
@@ -2933,7 +2858,7 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
     }
 }
 
-/// Core Selection's native reader uses indexed view groups, not just per-rarity rosters.
+/// 中坚甄选客户端还按索引读取展示分组。
 fn ensure_kernel_selection_display(detail: &mut Value, ranks: &[SelectionRank]) {
     let Some(detail) = detail.as_object_mut() else { return };
     if detail.get("gachaObjList").and_then(Value::as_array).is_some_and(|rows| !rows.is_empty()) {

@@ -1,17 +1,6 @@
-//! 公开招募（/gacha/normal* 7 端点）+ 可招募数据与标签生成。
-//!
-//! 协议对照客户端 PlayerRecruit / RecruitBuildConfigStateBean，数值读取官方内容包；
-//! D:/develop/DoctorateTs/app/game/modules/gacha/recruit.ts 只提供历史实现线索。
-//! - 槽位状态 recruit.normal.slots[slotId]：1 空闲 / 2 招募中 / 3 已完成（可领取）；
-//! - normalGacha 开招：写 state=2、selectTags、startTs/maxFinishTs/realFinishTs/durationInSec、
-//!   刷新 tags，并消耗 1 张招聘许可 7001（TKT_RECRUIT）及数据表对应费用；
-//! - boostNormalGacha：仅当 state=2 时把 realFinishTs 置 now、state=3，并消耗 1 张加急许可 7002；
-//! - normalGacha 冻结干员与划词结果；加急或自然完成时才投影 selectTags.pick。
-//! - finishNormalGacha：校验 started / 已完成，领取已冻结的结果，
-//!   重置槽位（同 cancel）并发干员（char_grant::grant_char，from=NORMAL）；
-//! - refreshTags：已建 HIRE 房间可花费现有联络次数刷新；撤下人员停止生产，但不冻结库存。
-//!
-//! 随机种子由调用方提供；标签、干员结果与划词写入 WAL，重放时直接套用记录值。
+//! 公开招募遵循客户端 PlayerRecruit 和 RecruitBuildConfigStateBean。
+//! 开始时固定干员和划词结果，完成或加急后才投影 selectTags.pick。
+//! HIRE 撤员只停止生产联络次数，已存次数仍可刷新标签。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -945,10 +934,8 @@ pub fn finish_normal_gacha(
     let char_get = grant_char(state, package, now, &record.char_id, "NORMAL")?;
     crate::mission::on_act3d0_recruit_finished(state, package, now)?;
     crate::mission::on_collection_recruit_finished(state, package, now)?;
-    // 勋章 RecruitCount：公开招募完成次数（实时/重放共用本函数）。
     crate::medal_progress::record_recruit(state);
-    // 事件侧定向结算：本次招募若正好让某枚 RecruitCount 章达标，就在同一个响应里推送
-    // medalFinish（Phase 1，只对有奖励组的章），重放时 fts 已 > 0 自动跳过。
+    // 本次达标的 RecruitCount 勋章随领取响应推送。
     let finished_medals =
         crate::medal_progress::settle_event_counter_medals(state, package, now, "RecruitCount")?;
     Ok(FinishOutcome {

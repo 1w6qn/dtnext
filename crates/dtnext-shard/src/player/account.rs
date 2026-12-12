@@ -6,7 +6,6 @@ use dtnext_contract::response;
 use dtnext_data::Package;
 
 impl PlayerWorker {
-    /// 模块 #7：/homeTheme/change 的规则处理。
     pub(crate) fn set_home_theme_response(
         &mut self,
         theme_id: &str,
@@ -18,7 +17,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::home_theme_change_body))
     }
 
-    /// 模块 #7：/background/setBackground 的规则处理。
     pub(crate) fn set_background_response(
         &mut self,
         bg_id: &str,
@@ -30,7 +28,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_background_body))
     }
 
-    /// 模块 #7：/setting/perf/setLowPower 的规则处理。
     pub(crate) fn set_low_power_response(&mut self, new_value: i64) -> ShardResult {
         let changed =
             dtnext_rules::set_low_power(&mut self.player, new_value).map_err(ShardError::from)?;
@@ -38,7 +35,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_low_power_body))
     }
 
-    /// 模块 #7：/npcAudio/changeLan 的规则处理（未知干员回 result:1）。
+    /// /npcAudio/changeLan（未知干员回 result:1）。
     pub(crate) fn npc_audio_change_lan_response(
         &mut self,
         char_id: &str,
@@ -63,7 +60,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::char_rotation_set_preset_random_body))
     }
 
-    /// 模块 #7：/charRotation/setCurrent 的规则处理。
     pub(crate) fn char_rotation_set_current_response(
         &mut self,
         preset_id: &str,
@@ -75,7 +71,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::char_rotation_set_current_body))
     }
 
-    /// 模块 #7：/charRotation/createPreset 的规则处理（回新 instId）。
+    /// /charRotation/createPreset（回新 instId）。
     pub(crate) fn char_rotation_create_preset_response(
         &mut self,
         package: Option<&Package>,
@@ -91,7 +87,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #7：/charRotation/deletePreset 的规则处理。
     pub(crate) fn char_rotation_delete_preset_response(&mut self, preset_id: &str) -> ShardResult {
         let changed =
             dtnext_rules::delete_preset(&mut self.player, preset_id).map_err(ShardError::from)?;
@@ -99,7 +94,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::char_rotation_delete_preset_body))
     }
 
-    /// 模块 #7：/charRotation/updatePreset 的规则处理。
     pub(crate) fn char_rotation_update_preset_response(
         &mut self,
         preset_id: &str,
@@ -117,7 +111,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #9：/businessCard/editNameCard 的规则处理（仅 delta）。
+    /// /businessCard/editNameCard（仅 delta）。
     pub(crate) fn edit_name_card_response(
         &mut self,
         flag: i64,
@@ -203,7 +197,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #3：/user/changeSecretary 响应（只回 delta）。
+    /// /user/changeSecretary 响应（只回 delta）。
     pub(crate) fn change_secretary_response(
         &mut self,
         char_inst_id: i64,
@@ -224,7 +218,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_secretary_body))
     }
 
-    /// 模块 #3：/user/changeAvatar 响应（只回 delta）。
+    /// /user/changeAvatar 响应（只回 delta）。
     pub(crate) fn change_avatar_response(
         &mut self,
         avatar_type: &str,
@@ -241,7 +235,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_avatar_body))
     }
 
-    /// 模块 #3：/user/changeResume 响应（result 恒 0 + delta）。
+    /// /user/changeResume 响应（result 恒 0 + delta）。
     pub(crate) fn change_resume_response(&mut self, resume: &str) -> ShardResult {
         dtnext_rules::change_resume(&mut self.player, resume).map_err(ShardError::from)?;
         tracing::info!("changeResume");
@@ -249,7 +243,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::change_resume_body(0, part.as_bytes())))
     }
 
-    /// 模块 #3：/user/bindNickName 响应（result = evaluateNickName，非 0 不写）。
+    /// /user/bindNickName 响应（result = evaluateNickName，非 0 不写）。
     pub(crate) fn bind_nick_name_response(&mut self, nick_name: &str) -> ShardResult {
         let result =
             dtnext_rules::bind_nick_name(&mut self.player, nick_name).map_err(ShardError::from)?;
@@ -258,7 +252,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::bind_nick_name_body(result, part.as_bytes())))
     }
 
-    /// 模块 #3：/user/useRenameCard 响应（昵称被拒时 result 非 0 且不消耗改名卡）。
+    /// /user/useRenameCard 响应（昵称被拒时 result 非 0 且不消耗改名卡）。
     pub(crate) fn use_rename_card_response(
         &mut self,
         now: i64,
@@ -286,7 +280,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #3：/user/buyAp 响应（额度耗尽回 result:1 + 空增量）。
+    /// /user/buyAp 响应（额度耗尽回 result:1 + 空增量）。
     pub(crate) fn buy_ap_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
         let outcome =
             dtnext_rules::buy_ap(package, &mut self.player, now).map_err(ShardError::from)?;
@@ -296,7 +290,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::buy_ap_body(result, part.as_bytes())))
     }
 
-    /// 模块 #3：/user/exchangeDiamondShard 响应（余额不足回业务 result，不写增量）。
+    /// /user/exchangeDiamondShard 响应（余额不足回业务 result，不写增量）。
     pub(crate) fn exchange_diamond_shard_response(
         &mut self,
         count: i64,

@@ -42,7 +42,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::confirm_mission_body))
     }
 
-    /// 模块 #4：/mission/confirmMissionList 响应（批量领取，items 已按 id 合并）。
+    /// /mission/confirmMissionList 响应（批量领取，items 已按 id 合并）。
     pub(crate) fn confirm_mission_list_response(
         &mut self,
         now: i64,
@@ -69,7 +69,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::confirm_mission_list_body(&items, part.as_bytes())))
     }
 
-    /// 模块 #4：/mission/autoConfirmMissions 响应（按类型批量领取）。
+    /// /mission/autoConfirmMissions 响应（按类型批量领取）。
     pub(crate) fn auto_confirm_missions_response(
         &mut self,
         now: i64,
@@ -130,7 +130,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #4：/mission/confirmMultiGroupMissionList 响应（先逐条确认任务、再逐组领取，合并 items）。
+    /// /mission/confirmMultiGroupMissionList 响应（先逐条确认任务、再逐组领取，合并 items）。
     pub(crate) fn confirm_multi_group_mission_list_response(
         &mut self,
         now: i64,
@@ -189,7 +189,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::exchange_mission_rewards_body))
     }
 
-    /// 模块 #9：/reslock/* 的规则处理（四方向共用一个响应形状：仅 delta）。
+    /// /reslock/*（四方向共用一个响应形状：仅 delta）。
     pub(crate) fn reslock_response(
         &mut self,
         kind: dtnext_rules::ReslockKind,
@@ -228,7 +228,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(bytes))
     }
 
-    /// 模块 #9：/medal/rewardMedal 的规则处理（items + delta）。
+    /// /medal/rewardMedal（items + delta）。
     pub(crate) fn medal_reward_response(
         &mut self,
         now: i64,
@@ -254,7 +254,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #9：/medal/setCustomData 的规则处理（仅 delta）。
+    /// /medal/setCustomData（仅 delta）。
     pub(crate) fn medal_set_custom_data_response(
         &mut self,
         index: Option<&str>,
@@ -266,7 +266,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::medal_set_custom_data_body))
     }
 
-    /// 模块 #9：/user/checkIn 的规则处理（签到奖励 + 订阅奖励 + delta）。
+    /// /user/checkIn（签到奖励 + 订阅奖励 + delta）。
     pub(crate) fn check_in_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法结算签到"))?;
         let outcome =
@@ -277,8 +277,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "checkIn"
         );
-        // 勋章 TotalCheckinCount 只统计真实签到成功（subscriber 奖励不算）；
-        // 与 WAL 重放同口径，保证重启后计数不漂移。
+        // 勋章 TotalCheckinCount 只统计签到成功次数，订阅奖励不计入。
         if !outcome.sign_in.is_empty() {
             dtnext_rules::record_checkin(&mut self.player);
             dtnext_rules::medal_progress::settle_event_counter_medals(
@@ -428,7 +427,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(bytes))
     }
 
-    /// 模块 #9：/user/recvLongTermCheckInReward 的规则处理（一次性奖励 + 领取记录）。
+    /// /user/recvLongTermCheckInReward（一次性奖励 + 领取记录）。
     pub(crate) fn long_term_check_in_reward_response(
         &mut self,
         now: i64,
@@ -449,7 +448,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #9：/user/receiveTeamCollectionReward 的规则处理（items + delta）。
+    /// /user/receiveTeamCollectionReward（items + delta）。
     pub(crate) fn team_collection_reward_response(
         &mut self,
         now: i64,
@@ -473,7 +472,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #10：/storyreview/markStoryAcceKnown 的规则处理（只回增量）。
+    /// /storyreview/markStoryAcceKnown（只回增量）。
     pub(crate) fn story_review_mark_acce_known_response(&mut self) -> ShardResult {
         let changed =
             dtnext_rules::mark_story_acce_known(&mut self.player).map_err(ShardError::from)?;
@@ -481,7 +480,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::storyreview_mark_acce_known_body))
     }
 
-    /// 模块 #10：/storyreview/readStory 的规则处理（readCount + delta）。
+    /// /storyreview/readStory（readCount + delta）。
     pub(crate) fn story_review_read_response(
         &mut self,
         now: i64,
@@ -498,7 +497,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #10：/storyreview/unlockStoryByCoin 的规则处理（unlockTs + delta）。
+    /// /storyreview/unlockStoryByCoin（unlockTs + delta）。
     pub(crate) fn story_review_unlock_response(
         &mut self,
         now: i64,
@@ -516,7 +515,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #10：/storyreview/rewardGroup 的规则处理（items + delta）。
+    /// /storyreview/rewardGroup（items + delta）。
     pub(crate) fn story_review_reward_group_response(
         &mut self,
         now: i64,
@@ -553,7 +552,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #10：/story/finishStory 的内容包奖励、引导进度与 delta。
+    /// /story/finishStory 的内容包奖励、引导进度与 delta。
     pub(crate) fn finish_story_response(
         &mut self,
         now: i64,
@@ -568,7 +567,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::story_finish_story_body(&items, part.as_bytes())))
     }
 
-    /// 模块 #11：/charBuild/getSpCharMissionReward 的规则处理（items + delta）。
+    /// /charBuild/getSpCharMissionReward（items + delta）。
     pub(crate) fn sp_char_mission_reward_response(
         &mut self,
         now: i64,
@@ -601,7 +600,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #11：/charBuild/addonStory/unlock 的规则处理（rewards 恒 null + pushMessage + delta）。
+    /// /charBuild/addonStory/unlock（rewards 恒 null + pushMessage + delta）。
     pub(crate) fn addon_story_unlock_response(
         &mut self,
         now: i64,
@@ -630,7 +629,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #8：/quest/squadFormation 的规则处理（编队槽位覆盖）。
+    /// /quest/squadFormation（编队槽位覆盖）。
     pub(crate) fn squad_formation_response(
         &mut self,
         squad_id: i64,
@@ -644,7 +643,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::quest_squad_formation_body))
     }
 
-    /// 模块 #8：/quest/changeSquadName 的规则处理。
     pub(crate) fn change_squad_name_response(&mut self, squad_id: i64, name: &str) -> ShardResult {
         let package = self.package.clone();
         let changed =
@@ -658,7 +656,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #8：/quest/unlockHideStage 的规则处理（未知关卡 400）。
+    /// /quest/unlockHideStage（未知关卡 400）。
     pub(crate) fn unlock_hide_stage_response(
         &mut self,
         stage_id: &str,
@@ -671,7 +669,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::quest_unlock_hide_stage_body))
     }
 
-    /// 模块 #8：/quest/editStageSixStarTag 的规则处理（六星词条保存）。
+    /// /quest/editStageSixStarTag（六星词条保存）。
     pub(crate) fn edit_stage_six_star_tag_response(
         &mut self,
         stage_id: &str,
@@ -689,7 +687,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #8：/quest/confirmSixStarReward 的规则处理（里程碑发奖 + 解锁关卡）。
+    /// /quest/confirmSixStarReward（里程碑发奖 + 解锁关卡）。
     pub(crate) fn confirm_six_star_reward_response(
         &mut self,
         now: i64,
@@ -716,7 +714,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #8：/quest/finishStoryStage 的规则处理（首通奖励 + result）。
+    /// /quest/finishStoryStage（首通奖励 + result）。
     pub(crate) fn finish_story_stage_response(
         &mut self,
         now: i64,
@@ -772,7 +770,7 @@ impl PlayerWorker {
         ))
     }
 
-    /// 模块 #8：/quest/getMainlineCache 的规则处理（发缓存奖励并清空）。
+    /// /quest/getMainlineCache（发缓存奖励并清空）。
     pub(crate) fn get_mainline_cache_response(
         &mut self,
         now: i64,
@@ -789,7 +787,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #8：/quest/getCowLevelReward 的规则处理（幂等：已领不再发）。
+    /// /quest/getCowLevelReward（幂等：已领不再发）。
     pub(crate) fn get_cow_level_reward_response(
         &mut self,
         now: i64,
@@ -807,7 +805,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #8：/quest/getMainlineRecordRewards，按绑定关卡发奖并保留实际 ItemGet.charGet。
+    /// /quest/getMainlineRecordRewards，按绑定关卡发奖并保留实际 ItemGet.charGet。
     pub(crate) fn get_mainline_record_rewards_response(
         &mut self,
         now: i64,

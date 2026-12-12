@@ -1,69 +1,8 @@
-//! 心情档位（changeScale）引擎：房间基础消耗/宿舍恢复 + 干员基建技能心情修正。
-//!
-//! 语义来源：DoctorateTs \`app/game/modules/building/logic/chars.ts#_recomputeCharScales\`
-//! （Apache 校准）。单位约定：1 点/小时 = 100 raw AP/秒，changeScale 即 raw AP/秒；
-//! 心情上限 24 点 = 8,640,000。
-//!
-//! 以下心情数值以官方存档实测为准。
-//! - 工作房基础消耗取 **-65**（制造/贸易/加工/会客/人力/发电），头数减免
-//!   （制造/贸易 2 人 +5、3 人 +10 raw AP/秒）叠加后与官方存档一致
-//!   （-65 + 10 = -55）；参考实现的 \`_workBaseScale\` 用 -55 再加减免会得 -45，
-//!   与真实存档 -55 不符，故本实现改按实测口径。
-//! - 宿舍技能按作用域分发（官方 buffId 前缀）：all 全员 / self 仅自身 / single 单人
-//!   （除施放者外心情最低者）/ shared 均分给心情未满成员；技能值为描述里的
-//!   `<@cc.vup>` 点数（点/小时）。宿舍内涣散干员的宿舍技能仍生效（与参考实现一致）。
-//! - 宿舍房间线格式投影 `rooms.DORMITORY[slotId].buff.apCost`（all / single.target /
-//!   single.value）按官方形状写出；`self`/`exclude` 两个作用域未投影（真实存档无技能时为空表）。
-//! - 控制中枢「心情每小时恢复」类技能（control_mp_cost 家族）与「其他设施恢复」
-//!   （control_mp_expand_double / control_mp_lonely）不进入 changeScale（官方存档中枢成员
-//!   的 changeScale 也是 0），而是投影到房间线格式 `rooms.CONTROL[slotId].buff`：
-//!   global.apCost（各持有者最大）、apCost.<instId>（各持有者叠加）、其他设施 apCost、
-//!   dormitory.recover；派系条件按描述里的 `<$cc.g.sp>`/`<$cc.g.X>`/`<$cc.tag.X>`/
-//!   `<$cc.nation.X>` 对照 character_table.Characters 计数。真实存档复现 25/75/10/5。
-//!   启用 building_clock 后，实际速率使用基础消耗、有效进驻减耗和技能修正；
-//!   中枢全员恢复使用叠加总量，不再重复加上 global 的单份值。
-//! - 中枢生产系数（control_prod/tra/meeting/hire/train 前缀）投影到
-//!   `rooms.CONTROL[slotId].buff` 的 `manufacture.speed` / `trading.speed` /
-//!   `meeting.speedUp` / `training.speed`（小数比例，如 +7% → 0.07；与房间 buff.speed 同口径），
-//!   同种效果（buffId 去 `[xxx]` 后缀）取最高后跨技能求和；支持 token（与某派系同驻中枢）、
-//!   「每个进驻在<房间>的<派系>干员」、「每个存在 N 名<派系>干员的贸易站」、
-//!   「基建内每有 N 名<派系>干员（可带最多 +X% 上限）」等条件计数；资源点步进
-//!   （`control_mp_bd&trade`、`control_prod_bd_spd`）与外势/实地二选一按实时资源池求值。
-//!   贵金属专用制造系数单独保存，只回灌 `M_GOLD` 配方房间；其余制造/贸易/训练系数回灌
-//!   对应房间 `buff.speed`，会客系数由 `clue` 直接读取 `meeting.speedUp`。
-//! - 房间生产系数投影（`crate::room_speed`）：`rooms.<room>.<slot>.buff.speed`（POWER 是
-//!   `buff.laborSpeed`）= 每个在岗干员 `*_spd` 族技能的百分比（同组取最高）之和 + 房间基础系数
-//!   （制造/贸易每名 `BasicSpeedBuff=0.01`，发电/人力/训练每间一次 0.05）再加中枢全局系数。
-//!   计数/条件族支持资源点、宿舍等级、赤金产线、设施数量、招募位等；无法求值的族仍整间跳过并保留官方值。
-//!   生产结算直接读回灌后的 `buff.speed`，训练叶子 `trainee.speed` 同步刷新。
-//! - 房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`（制造/贸易/人力/发电/会客/回收）：
-//!   值为「点/小时 × 100」的消耗减少量（`心情每小时消耗 +0.25` → `-25`，`-0.25` → `+25`），
-//!   同组取最高档后折算；换班迁移时旧房间同名条目写 0（delta 只表达路径改写），涣散后技能失效归零。
-//! - 宿舍「患难之交」（`dorm_exchangeAp`）：满心情的进驻者与前一位进驻者互换 `ap`；
-//!   进驻顺序由 `room` 维护，旧 WAL 仍按座位顺序处理。
-//! - 宿舍 `dorm_recExcludeOther`（自身 +N/时、且无法获得其他来源恢复）：按独占口径只取自身点数，
-//!   不再叠加结构基础/氛围/中枢/其他宿舍技能（官方描述语义；参考实现把它当 all 处理会多算）。
-//! - 加工站房间 buff 投影（`rooms.WORKSHOP[slotId].buff`）在 `crate::workshop` 里：
-//!   副产品概率倍率 / 龙门币减免 / 四类心情消耗修正 / 心情恢复规则，随换班一起刷新；
-//!   配方级心情消耗由 `workshop_synth` 在合成时结算，不经本模块的房间 `apCost.self` 投影。
-//! - 宿舍条件/计数型技能（本文件 `DormConditionKind`）：`&profession`（基建内每名职业关键词
-//!   干员，如「行医」→ 子职业 `wandermedic`）、`&group`（`<$cc.g.X>` 术语 → GroupId 计数，如「岁」）、
-//!   `&tired`（心情不高于 N 点（1 点 = 360000 AP）的成员额外加成）、`&unfull`（每名心情未满成员加成）、
-//!   `&lv`（当前宿舍每级加成）、`dorm_powToRecAll`（每间发电站加成）；均带「最多生效 N 名」上限，
-//!   同组（去 `[xxx]` 后缀）按折算后的总值取最高。计数范围是「基建内全部在岗干员」（不含副手/活动室
-//!   使用者的差异未建模）。
-//! - 资源点消费型恢复（`dorm_rec_all&bd`）：「每有 5 点无声共鸣…额外 +0.01」，按**全基建**资源池
-//!   `floor(池/步长) × Y` 并入该宿舍的房间级加成（同房间取最高），同时进 changeScale 与投影 `all`；
-//!   参考实现用房间局部池，本端按全局池实现并记录偏离。
-//! - `dorm_hireToRecAll`：固定恢复值 + 每个额外招募位（不含初始位，数量 = 办公室等级）额外恢复；
-//!   与办公室等级联动，随换班/建造重算。
-//! - 宿舍 `&tag` 按目标的 TeamId 或术语名单求值，启用基建时钟后生效。全员技能的额外量
-//!   只进目标的 changeScale；单体技能按已选目标求值，并使用现有 `single` 投影。
-//! - 中枢条件技能由显式分支逐项求值（包括联络速度阈值、指定干员入驻、派系恢复、Aegir 及资源点门槛）；
-//!   未匹配 `control_coefficient_value` 专用句式的控制生产条件仍回退为 0。
-//!   中枢 `hire.spUp{base,up}` 与
-//!   `sSpeed`/`roomSpeed` 子字段**不做**：客户端反编译树
-//!   全树搜索 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍。
+//! 换班时重算心情速率与房间技能。changeScale 单位为 raw AP/秒，1 点/时对应 100。
+//! 官服三人制造站实测为 -55，已含人数减免 +10，工作房基础值取 -65。
+//! 宿舍单体恢复锁定施放者之外心情最低的成员，均分恢复只计心情未满者。
+//! 启用基建时钟后，中枢全员恢复按持有者总和结算，不能重复计入 global 的最大单份值。
+//! 加工站配方成本由 workshop_synth 结算，房间速度由 room_speed 计算。
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dtnext_data::Package;
@@ -105,7 +44,7 @@ pub fn enable_manufacture_self_cost_elimination_fix(
 }
 
 
-/// 旧 WAL 保留整数读取语义；时间结算写出的浮点心情在新版继续参与技能计算。
+/// 时间结算可能写入小数心情，读取时按时钟版本保留精度。
 pub(crate) fn read_building_ap(state: &mut PlayerState, key: &str) -> Option<f64> {
     let path = ["building", "chars", key, "ap"];
     if let Some(ap) = state.get_i64(&path) {
@@ -297,12 +236,7 @@ fn entity_cap(description: &str) -> Option<i64> {
     tail[..end].trim().parse::<i64>().ok()
 }
 
-/// 宿舍「资源点消费型恢复」：`每有 N 点 <$cc.bd_x> …（额外）+Y`（点/小时，不带 `%`）。
-///
-/// 例：`dorm_rec_all&bd`「该宿舍内所有干员的心情每小时恢复 +0.2，每有 5 点无声共鸣，
-/// 该宿舍内所有干员的心情每小时恢复额外 +0.01（同种效果取最高）」→ `floor(池/5) × 0.01`。
-/// 本端资源池是**全基建**口径（产出的持有者常不在同一宿舍），参考实现用房间局部池，
-/// 这里按全局池计算并记录偏离。
+/// 宿舍恢复按 floor(全基建资源池 / 步长) × 每步恢复量计算，产出者可在其他房间。
 fn dorm_resource_point_rate(
     description: &str,
     pool: &std::collections::HashMap<String, i64>,
@@ -330,7 +264,7 @@ fn dorm_resource_point_rate(
         .next()?;
     Some((points as f64 / step).floor() * extra)
 }
-/// 官方描述里的职业关键词 → 子职业 id（数据里只出现中文职业名，映射集中在处）。
+/// 将技能描述中的中文职业名映射到子职业 ID。
 pub fn sub_profession_keyword(keyword: &str) -> Option<&'static str> {
     match keyword {
         "行医" => Some("wandermedic"),
@@ -407,10 +341,7 @@ fn count_entities(
     count
 }
 
-/// 拆分一条技能列表为四类作用域。
-///
-/// - 资源点行（含 `<$cc.bd_…>` 但没有「恢复」语义，如 `dorm_bd_num`）不是恢复技能；
-/// - `dorm_rec_single&oneself` 双数值：首个 = 单体目标、次个 = 自身。
+/// 资源点产出不计恢复。`dorm_rec_single&oneself` 的两个值依次用于目标和自身。
 pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
     split_dorm_buffs_with_scope_fix(buffs, None, false, false)
 }
@@ -790,10 +721,7 @@ fn lock_dorm_single_target(
     Ok(chosen)
 }
 
-/// 从描述里解析「心情每小时消耗」的修正量（点/小时，正数 = 消耗增加）。
-///
-/// 真实数据形态：\`…心情每小时消耗<@cc.vdown>+0.25</>\` → +0.25（消耗增加，档位 -25）；
-/// \`…心情每小时消耗<@cc.vup>-0.25</>\` → -0.25（消耗减少，档位 +25）。
+/// 每小时消耗修正与档位反号，例如 +0.25 点/时对应 -25。
 pub fn parse_mood_cost_points(description: &str) -> Option<f64> {
     let anchor = description.find("心情每小时消耗")?;
     let rest = &description[anchor..];
@@ -862,21 +790,8 @@ fn parse_next_stat_tag(text: &str) -> Option<(&'static str, f64)> {
     raw.parse::<f64>().ok().map(|v| (kind, v))
 }
 
-/// 重算所有干员的心情档位（changeScale），返回变更情况。
-///
-/// 规则（按官方存档实测口径）：
-/// - 未进驻 → 0；
-/// - 宿舍 → round((1.5 + 0.1×等级 + 氛围×0.0004 + 控制中枢宿舍全局加成) × 100)；
-/// - 输出房（制造/贸易/加工/会客/人力/发电）→ -65 + 头数减免（制造/贸易）+ 房间级减免
-///   - 自身技能心情修正（同组取最高档）；
-/// - 控制中枢基础档位为 0；启用基建时钟后再叠加中枢全员/个人技能修正；训练室按专精心情成本结算；
-///   其他未处理房间 → 0。
-///
-/// `package` 为空时跳过（没有技能数据只算基础项会把技能修正抹平成错误值）。
-///
-/// 热路径注意：本函数在每次换班类请求后调用，因此只做路径级读取（不克隆
-/// building.chars / troop.chars 整棵子树），在岗干员的技能行也只解析一次。
-/// `now > 0` 时同步刷新训练剩余 ETA。
+/// 工作房档位为基础消耗加人数、房间减免，再扣自身技能消耗。训练室按专精单独结算。
+/// 缺少内容包时跳过，避免用基础值覆盖技能修正。换班时每名在岗干员只解析一次技能。
 pub fn recompute_char_scales_at(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -894,7 +809,7 @@ pub fn refresh_trade_solution_mood(
     recompute_char_scales_inner(state, Some(package), now, false)
 }
 
-/// Shared room facts; preserve slot order and exclude non-positive operator instances.
+/// 保持座位顺序，排除空位和非正实例号。
 fn room_staffing(state: &mut PlayerState, slot_id: &str) -> (String, i64, Vec<i64>) {
     let room_type = state
         .get_str(&["building", "roomSlots", slot_id, "roomId"])
@@ -982,7 +897,7 @@ fn recompute_char_scales_inner(
             .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
             .unwrap_or(0);
         let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-        // 宿舍是休息语境：宿舍内涣散干员的宿舍技能仍生效（与参考实现一致）。
+        // 涣散干员在宿舍仍可提供恢复。
         let dispersed = ap <= 0.0 && room_type != "DORMITORY";
         active.insert(
             inst,
@@ -1070,7 +985,6 @@ fn recompute_char_scales_inner(
         }
     }
 
-    // 宿舍作用域：# 每个宿舍槽位的房间级/单体/自身/均分修正。
     let activity_room_exclusion =
         crate::building_skills::activity_room_exclusion_enabled(state);
     let stationed: Vec<(i64, String)> = {
@@ -1995,10 +1909,8 @@ fn recompute_char_scales_inner(
     for (slot_id, dorm) in dorm_info.iter() {
         write_dorm_projection(state, slot_id.as_str(), dorm, dorm_global)?;
     }
-    // 加工站房间 buff 投影（跟心情档位无关，但同样只依赖进驻干员，随换班一起刷新）。
     crate::workshop::apply_workshop_projection(state, package)?;
 
-    // 房间级心情消耗修正投影（apCost.self，复用上面已解析的激活技能）。
     let recycle_cost_projection = crate::recycle::mood_cost_projection_enabled(state);
     let cost_slots: Vec<(String, String, Vec<i64>)> = slots
         .iter()
@@ -2173,11 +2085,8 @@ struct DormInfo {
     conditionals: Vec<DormConditional>,
 }
 
-/// 写宿舍线格式投影 `rooms.DORMITORY[slotId].buff.apCost`（官方形状）。
-///
-/// 参考实现与真实存档一致：`all` = 房间级技能修正 + 控制中枢宿舍全局加成（**不含**结构基础），
-/// `single.target` 为单体恢复目标（无则 JSON null），`single.value` 为单体恢复量。
-/// `self` / `exclude` 两个作用域本实现不投影（真实存档无技能时均为空表），`point` 保持原值。
+/// 官服宿舍 apCost.all 包含中枢加成，不含结构基础。无单体目标时 target 为 null。
+/// 保留 point，不投影 self 和 exclude。
 fn write_dorm_projection(
     state: &mut PlayerState,
     slot_id: &str,
@@ -2655,13 +2564,7 @@ fn resource_scaled_control_value(
     Some((tag, (points / step).floor() * percent))
 }
 
-/// 一条控制中枢生产系数技能的取值（目标房间 + 小数比例）。
-///
-/// 描述条件支持：`当与<派系>干员一起工作`（token 类）、`如果有 N 台以上<tag>进驻在发电站`、
-/// `每个存在 N 名<派系>干员的贸易站`、`每个进驻在<房间>的<派系>干员`、
-/// `基建内每有 1 名<派系>干员`（可带「最多 +X%」上限）。另支持资源点步进
-/// （`control_mp_bd&trade`、`control_prod_bd_spd`）与外势/实地二选一；其余阈值/指定干员类
-/// 无法识别时按 0 处理（记录在模块偏离清单）。
+/// 中枢生产加成返回目标房间和小数比例，无法识别的条件按零处理。
 fn control_coefficient_value(
     buff: &ActiveBuff,
     self_inst: i64,
@@ -2808,7 +2711,7 @@ fn control_coefficient_value(
         }
         return Some((target, value));
     }
-    // 其余带条件的变体（阈值、指定干员入驻、外势/实地比较等）暂不计入。
+    // 不把未识别条件中的百分比当作固定加成。
     if description.contains("当") || description.contains("若") || description.contains("小于")
     {
         return Some((target, 0.0));
@@ -2896,18 +2799,8 @@ fn faction_matcher<'a>(
     }
 }
 
-/// 由中枢成员的激活技能行计算线格式投影值。
-///
-/// 规则（官方存档实测口径）：
-/// - `control_mp_cost*`（不含 double/reset）：`global.apCost` 取「各持有者总量」的最大值，
-///   逐干员 `apCost[inst]` 取各持有者总量之和（真实存档 3 名 `&faction[900]` 持有者
-///   → global 25、逐干员 75）；
-/// - 描述含「每个 <派系> 干员」时按中枢内该派系人数计数（异格/龙门近卫局…由 character_table 判定）；
-/// - `其他设施` → room2 五类房间 +值（含「魔王进驻中枢时额外」）；`部分设施` → room1 三类；
-/// - `control_dorm_rec*` → `dormitory.recover`。
-///
-/// 资源点计数由 `resource_scaled_control_value` 按实时池求值；贵金属专用制造系数单独保存，
-/// 避免被错误应用到作战记录/基建材料配方。
+/// 官服三名 &faction[900] 持有者的 global.apCost 取最大值 25，逐人 apCost 取总和 75。
+/// 贵金属生产加成单列，避免作用于作战记录和基建材料。
 fn control_projection_from_active(
     members: &[(i64, String)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
@@ -3168,11 +3061,7 @@ fn control_projection_from_active(
     }
 }
 
-/// 写控制中枢线格式投影（`rooms.CONTROL[slotId].buff`）。
-///
-/// 心情字段：`global.apCost`、逐干员 `apCost`、各房间 `apCost`、`dormitory.recover`；
-/// 生产系数：制造/贸易 `speed`、会客 `speedUp`、训练 `speed`（小数比例，官方存档同样口径）。
-/// `hire.spUp{base,up}`、`sSpeed`/`roomSpeed` 等子字段仍未投影（记录在模块偏离清单）。
+/// 客户端未见 hire.spUp、sSpeed 和 roomSpeed 的用法，暂不写入这些中枢子字段。
 fn write_control_projection(
     state: &mut PlayerState,
     slot_id: &str,
@@ -3243,17 +3132,8 @@ fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64) -> Result
         .map_err(|err| RuleError::internal(err.to_string()))
 }
 
-/// 房间级心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self[<inst>]`。
-///
-/// 官方线格式（真实存档实测）：键为干员实例 id，值为「点/小时 × 100」的**消耗减少量**
-/// （正数 = 消耗变少）。例：`manu_formula_spd&cost` 的 `心情每小时消耗 +0.25` → `-25`；
-/// `trade_ord_spd&cost` 的 `心情每小时消耗 -0.25` → `+25`；`power_rec_spd&cost` 的
-/// `心情每小时消耗 -0.52` → `+52`。
-///
-/// 只投影输出房的 `self` 子表；回收站从基建载荷版本 27 起启用。`all`（房间级全体减免）暂留，
-/// `single/exclude` 属宿舍（已由宿舍投影处理），`TRAINING` 的 `apCost` 是数字（不处理）。
-/// 换班/涣散后不在目标集合里的旧条目写 0 而不是删除：delta 只表达「改路径」，
-/// 写 0 与官方的「条目缺失」语义等价（客户端按 0 处理）。
+/// 输出房 apCost.self 按实例记录每小时消耗减少量 ×100，回收站从载荷 v27 起启用。
+/// 换班或涣散后旧条目写零，客户端视同缺失，delta 只需改写路径。训练室 apCost 为标量。
 const COST_ROOM_TYPES: [&str; 6] = [
     "MANUFACTURE",
     "TRADING",
@@ -3443,9 +3323,7 @@ pub fn apply_room_ap_cost_projection(
     write_room_ap_cost(state, &slots, &active, Some(package))
 }
 
-/// 单独重算控制中枢线格式投影（测试/工具入口；`recompute_char_scales_at` 内部走同一路径）。
-///
-/// 只读算投影需要的成员事实，不重算 changeScale。
+/// 只更新中枢投影，保留 changeScale。
 pub fn recompute_control_projection(
     state: &mut PlayerState,
     package: &Package,
@@ -3549,13 +3427,7 @@ pub fn recompute_control_projection(
     Ok(projection)
 }
 
-/// 旧 WAL 的「患难之交」：按座位顺序互换心情。
-///
-/// 从列表第 2 个位置起逐个检查，若该位置干员持有 `dorm_exchangeAp*` 技能且自身心情为满
-/// （`ap >= 8640000`，缺失按满心情处理），就与前一位（`charInstIds[i-1]`）互换 `ap`；
-/// 任一方为空位 `<= 0` 则跳过。由 `assignChar` 在换班后、重算心情档位前调用。
-///
-/// 返回互换次数（0 表示无变化）。
+/// 按座位顺序处理「患难之交」。满心情者与相邻前座互换，空位阻断交换，缺失 AP 视为满。
 pub fn apply_dorm_mood_exchange(
     state: &mut PlayerState,
     package: Option<&Package>,

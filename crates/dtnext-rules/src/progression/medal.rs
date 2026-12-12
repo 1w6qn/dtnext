@@ -7,7 +7,7 @@
 //! - 奖励组按 GroupId 精确匹配，领取后记录 rts=now 和所选奖励组。
 //!
 //! 新请求的自定义布局只接受 `{ layout: [{id, pos:[u,v]}...] }`：
-//! 坐标是两个 Int32，id 不重复，最多 40 枚。旧入口保留历史 WAL 的宽度解释。
+//! 坐标为两个 Int32，id 不重复，最多 40 枚。
 //! 客户端可能把布局二次序列化成字符串，
 //! 先按 JSON 解析；其余输入退化为 `{ layout: [] }`，避免把字符串写进 C# 模型
 //! （客户端会抛 "Could not cast or convert from System.String"）。
@@ -79,7 +79,7 @@ pub fn reward_medal(
     reward_medal_inner(state, package, now, medal_id, group, false)
 }
 
-/// 新请求及 v2 WAL 的原子领奖：选择券写入客户端可读取的数字实例，而非旧空键桶。
+/// 选择券使用客户端可读取的数字实例键。
 pub fn reward_medal_v2(
     state: &mut PlayerState,
     package: &Package,
@@ -211,7 +211,7 @@ fn grant_permanent_voucher_v2(
     )
 }
 
-/// 历史 WAL 的布局归一化：保留此前允许任意长度 Int32 坐标数组的解释。
+/// 宽松布局允许任意长度的 Int32 坐标数组。
 pub fn normalize_custom_layout(raw: &Value) -> Value {
     normalize_custom_layout_inner(raw, false)
 }
@@ -282,7 +282,7 @@ pub fn set_custom_data(
     set_custom_data_inner(state, index, data, false)
 }
 
-/// 新请求和 v2 WAL 的布局写入；旧 WAL 继续调用 set_custom_data。
+/// 按客户端的二维坐标格式写入布局。
 pub fn set_custom_data_v2(
     state: &mut PlayerState,
     index: Option<&str>,

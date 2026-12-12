@@ -1,18 +1,18 @@
 # DoctorateNext 配置入口
 
-从仓库根目录启动。日常可直接使用 [本机开发配置](../config/dtnext.toml)；长期自用请复制为 `config/dtnext.local.toml` 后编辑。该文件会被 Git 忽略，实际启动时要显式传入 `--config`。密钥、管理 token 和真实账号凭据请通过专用文件或环境变量提供，不写进样例。
+从仓库根目录启动。长期自用可将开发配置复制到 Git 忽略的 `config/dtnext.local.toml`，通过 `--config` 加载。密钥和凭据用专用文件或环境变量提供。
 
 | 配置 | 谁读取 | 相对路径基准 |
 | --- | --- | --- |
 | [dtnext.toml](../config/dtnext.toml) | `dtnext --config`；省略参数使用程序内置默认，不自动读取该文件 | 服务进程工作目录 |
-| [自备生产配置](operations/production.md) | 自管账号配置；按部署要求编写并完成[部署检查](operations/production.md) | 服务进程工作目录 |
+| [自备生产配置](operations/production.md) | `dtnext --config`，用于自管账号部署 | 服务进程工作目录 |
 | [resources.toml](../config/resources.toml) | `data-package update / prepare`，也由主配置的 `[resource_update].config` 指定 | 更新器 TOML 所在目录 |
 | 自备资源分发配置 | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
 | [外部支付配置](operations/external-pay.md) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
 | PC 启动器生成的 `dtnext.client.toml` | `scripts/start-client-service.ps1` 生成并加载；从脚本参数调整，不手改生成物 | 启动器所选工作目录 |
 | 客户端的 `dtnext-plugins.json` | IL2CPP 桥；和服务端 TOML 独立 | 见[客户端接入](client-service-2026-11-16.md)与[桥文档](../tools/il2cpp-bridge/README.md) |
 
-主配置的顶层键须位于第一个 TOML 表之前。小节是可选的，通常删掉整个选用小节就会恢复默认；功能片段不能用重复的表头覆盖。主配置、日志、管理和资源更新小节会拒绝未知字段。修改配置后需要用对应配置重启，且不会改变独立历史档的时间。
+顶层键放在首个 TOML 表之前。省略可选小节使用默认值，表头不能重复。主配置、日志、管理和资源更新小节拒绝未知字段。修改后重启生效，独立历史档的时间保持不变。
 
 ## 在启动前检查
 
@@ -21,7 +21,7 @@
 ./target/debug/data-package.exe check-config --config config/resources.toml
 ```
 
-这两条命令只读取指定 TOML，检查字段、类型和本地可判断的约束，不创建存档、不占用端口、不读凭据、不访问上游。要校验版本组合或分发清单，用[资源准备工作流](resource-updates.md)的 `--prepare-resources` 或 `--check-asset-distribution`；是否能连接外部依赖和完成客户端登录仍需运行验证。
+两条命令离线检查 TOML 字段、类型和约束，不建档、不监听、不读凭据。版本与分发清单校验见[资源准备](resource-updates.md)，外部连接和登录需运行验证。
 
 以下命令使用显式指定的基础内容包离线校验[自定义内容](data/01-tables.md#自定义内容)。
 
@@ -72,7 +72,7 @@
 | `[user_accounts]` | `managed` 时必需，同时设置 `log_dir`；配置项、环境变量和短信/实名网关约束见 [账号模式](data/user-accounts.md)。 |
 | `[external_pay]` | 默认关闭；只配置获准使用的渠道，见[外部支付](operations/external-pay.md)。 |
 
-启用 SQLite 时，把 `log_dir = "run/sqlite-shards"` 放在 TOML 的顶层，在已有或新建的 `[storage]` 下设置 `shard_database = "sqlite"`。新目录会创建 `shard-<id>/state.sqlite3`；已有 redb、SQLite 或恢复日志不完整的目录不会被静默当空档打开。不要直接复用另一后端的分片目录。变更只影响玩家分片及同库邮件等辅助行，账号、社交、配置等独立库仍用 redb。备份时先停服，再完整复制分片目录（含应用 WAL 和任何 SQLite sidecar）；不要只复制运行中的 `state.sqlite3`。
+SQLite 示例在顶层设置 `log_dir = "run/sqlite-shards"`，在 `[storage]` 设置 `shard_database = "sqlite"`。新库位于 `shard-<id>/state.sqlite3`，仅覆盖玩家分片及同库邮件等辅助行，账号、社交和配置仍用 redb。切换后端须换目录，恢复日志不完整时拒绝启动。停服后完整备份分片目录，包含应用 WAL 和 SQLite 附属文件。
 
 旧配置的顶层 `admin_listen` 暂时保留且仍优先于 `[manage].listen`。关闭管理端口要移除两个位置；新配置只使用 `[manage].listen`。已移除的 `audit_path` 和 `control_db` 会导致配置校验失败，请从 `[manage]` 删除这两项。
 

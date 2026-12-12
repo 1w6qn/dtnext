@@ -123,7 +123,7 @@ pub fn dice_choice(
                 crate::ext::ext_remove(state, &["rlv2", "run", "wish", &event_index])?;
             }
             // r2 灯火检定来源的商店刷新：DICE LEAVE 时才真正换货并消耗 refreshCnt。
-            // dnExt 只保存目标商店事件 index，重放时 refreshShop → diceChoice 仍按原顺序生效。
+            // dnExt 只保存目标商店事件的 index。
             let refresh_marker = crate::ext::ext_get(state, &["rlv2", "shopRefresh"]);
             let refresh_target = refresh_marker
                 .as_ref()
@@ -533,8 +533,7 @@ pub(super) fn grant_immediate_virtues(
 /// - 效果：MUTATION 按 DiceResultClass 取 1/2 名未排异干员 + 同事件共用一个排异 id；
 ///   VIRTUE 从启示池抽 1 个（result.virtue 为 string[]）。
 ///
-/// seed_key 由调用方给（dice|<seq> / dice-reroll|<index>|<hist>|<group>），
-/// now+theme+seed_key 全由持久化输入派生，WAL 重放一致。
+/// 首掷用 dice|<seq>，重掷用 dice-reroll|<index>|<hist>|<group> 区分种子。
 pub(super) fn roll_dice_result(
     pkg: &Package,
     theme: &str,

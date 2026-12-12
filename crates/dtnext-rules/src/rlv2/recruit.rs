@@ -7,9 +7,7 @@ use crate::char_ops::{CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONTAINER, PATCH_
 use dtnext_data::List;
 use std::collections::{BTreeMap, BTreeSet};
 
-// ---------------------------------------------------------------------------
 // 招募券
-// ---------------------------------------------------------------------------
 
 /// 中文职业 → 招募券 id 里的英文职业名（RecruitTickets 的键后缀）。
 const PROFESSIONS: [(&str, &str); 8] = [
@@ -1009,13 +1007,12 @@ pub(super) fn reward_stashed_recruit_on_floor(
     Ok(changed)
 }
 
-/// 招募链结果（切片 184）：顶层 chars + 是否真的改了档（false = 200 空 delta，不写 WAL）。
+/// 招募结果。未改档时返回空 delta。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecruitOutcome {
     /// recruitChar 成功时返回的 chars（官方是完整养成结构的单元素数组）。
     pub chars: Vec<Value>,
     pub pushes: Vec<Value>,
-    /// 是否真的写了状态；false 时 shard 不写 WAL。
     pub changed: bool,
 }
 
@@ -2424,11 +2421,11 @@ fn temporary_recruit_candidate(
     Some(candidate)
 }
 
-/// /rlv2/activeRecruitTicket（切片 184）：state0 → 1，生成候选 list 并前插 RECRUIT pending。
+/// 激活招募券（0 → 1），生成候选并前插 RECRUIT。
 ///
 /// 候选池由主账号 troop.chars 和票配置 ExtraCharIds 组成，账号干员按 ProfessionList/RarityList 过滤；
 /// 随机只有 FREE（extraFreeRarity 命中项里挑一个）与 THIRD_LOW（稀有度第 3 低），
-/// 用 now+theme+票号派生 FNV 种子（禁止 rand()；WAL 重放 record.ts 复算一致）。
+/// 由业务时间、主题和票号派生 FNV 种子。
 pub fn active_recruit_ticket(
     state: &mut PlayerState,
     pkg: &Package,
@@ -2924,7 +2921,7 @@ pub(crate) fn repair_pending_reward_tickets(
     Ok(if changed { candidate.get(&["dnExt"]) } else { None })
 }
 
-/// /rlv2/recruitChar（切片 184）：state1 → 2，扣希望、移除该票 RECRUIT、troop.chars 入队。
+/// 招募（1 → 2）扣除希望，移除该票的 RECRUIT 并将干员加入队伍。
 ///
 /// 候选已在 active 落档，这里只做选择消费（抓包 res1051）：chars[0] 是候选原样（instId 保留
 /// 选项号），troop.chars 用 1 基顺序号新增并去掉 isUpgrade/isCure/population/troopInstId。

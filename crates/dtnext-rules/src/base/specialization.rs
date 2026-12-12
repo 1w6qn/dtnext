@@ -1,10 +1,4 @@
-//! 训练室技能专精（M2 第四十一切片）：/building/upgradeSpecialization（开始训练）
-//! 与 /building/completeUpgradeSpecialization（领取）。
-//!
-//! 语义来源（与 DoctorateTs 参考实现对齐）：
-//! app/game/modules/building/logic/construction.ts 的 upgradeSpecialization /
-//! completeUpgradeSpecialization / resetTraineeWaiting，以及 mastery.ts 的 getSpecCond。
-//!
+//! 训练室专精的开始、协助与领取。
 //! 官方机制（prts.wiki 训练室页）：
 //! - 专精条件：精英 2 + 技能 7 级；单技能最高专三；专精等级上限 = 训练室等级；
 //! - 专精配置来自 character_table.Characters[charId].Skills[i].SpecializeLevelUpData[targetLevel-1]
@@ -18,9 +12,7 @@
 //! 因此这里对 training 房间只写标量叶子（trainee.xxx / trainer.xxx / lastUpdateTime），
 //! 技能表则整体读改写当前职业的 skills（数组在该模型里本来就是 Raw 叶子）。
 //!
-//! 与参考实现的已知差异（README 记录）：
-//! - 同一组干员单次实际协助满 5 小时，在下一次训练开始时将基础时长减半；
-//!   旧 WAL 在启用实际协助计时前仍读取 `warmupSec`。
+//! 同组干员单次实际协助满 5 小时，下一次训练的基础时长减半。
 //! - 武道由全程协助的教官在训练完成时累计，按教官实例存点，满点可即时完成近卫专一；
 //! - 训练推进挂在 /building/sync 的 tick 与领取请求前的按需结算上（两者等价）。
 //! - `trainee.speed = 1 + room.buff.speed`，`maxPoint` 保留基础秒数；skill

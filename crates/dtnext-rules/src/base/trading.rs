@@ -1,4 +1,4 @@
-//! 贸易站订单：时间模型生成 / 结算 / 交付 / 加速（M2 第三十七切片）。
+//! 贸易站订单生成、交付和无人机加速。
 //!
 //! 时间与无人机语义以原生 TradingGainOrderSnapshot / LaborAccelStateBean 为准：
 //! - 时间模型（PlayerBuildingTradingNext）：next = {order, processPoint, speed, maxPoint}，
@@ -17,14 +17,7 @@
 //!   物品、发 gain；GOLD 落 status.gold，DIAMOND_SHD 落 status.diamondShard，其余落 inventory。
 //! - 无人机加速只推进 next 所指的待生产订单，不交付 stock 中已完成的订单。
 //!
-//! 与参考实现的已知差异（见 README 切片说明）：
-//! - 暖机基座由 `accrue_warmup` 维护；订单上限的可静态求值技能会投影到 `buff.limit` 和
-//!   `stockLimit = 站级基础 + 技能增量`；实时订单数/订单差由 `room_speed` 两阶段求值；
-//! - 旧存档（无 next 时间模型）不做静态补单：官方存档都带 next，参考实现的
-//!   _refreshTradingOrders 只是兼容路径，且会往存档里写私有字段 _lastOrderFillTs；
-//! - O_DIAMOND 收益按官方物品类型落 status.diamondShard（参考实现误写 inventory["4003"]）；
-//! - 每单交付先聚合并校验 delivery 余额；不可负担的订单保留库存，不扣费也不发奖；
-//! - 抽签用 (uid, instId) 派生的确定性伪随机数，使 WAL 重放逐字一致（参考实现用随机数）。
+//! 交付前按物品汇总校验余额，无法支付的订单保留在库存中。
 
 use std::collections::{BTreeMap, HashMap};
 

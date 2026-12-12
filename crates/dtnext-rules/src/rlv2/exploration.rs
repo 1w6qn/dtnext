@@ -170,7 +170,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     Ok(Vec::new())
 }
 
-/// 确认预测（/rlv2/confirmPredict，切片 176）。
+/// 确认预测（/rlv2/confirmPredict）。
 ///
 /// 官方 15 份抓包：请求恒空体，响应只有 `playerDataDelta`，`modified.rlv2.current` 只含
 /// `player`/`record`/`map`；状态从 `PENDING` + `pending=[PREDICT]` 变为 `WAIT_MOVE` + `pending=[]`，
@@ -456,9 +456,7 @@ pub fn reroll_node(
     Ok(true)
 }
 
-// ---------------------------------------------------------------------------
-
-/// 普通移动（/rlv2/moveTo，切片 181）。
+/// 普通移动（/rlv2/moveTo）。
 ///
 /// 官方口径（docs/research/rlv2-move-scene.md §1）：
 /// - 只有 WAIT_MOVE 且 pending 为空时客户端才发；响应是标准 delta，只写
@@ -467,12 +465,11 @@ pub fn reroll_node(
 ///   gameConst.UnlockRouteItemId × UnlockRouteItemCount（不足拒绝）；新层入口
 ///   （cursor.position=null）只能选该层最小 x 列（抓包主题为 x=0）；
 /// - 落点节点补 fts（首次）与 visibility=0，cursor=to、trace 追加、state=PENDING，
-///   事件序号用服务端私有的全局计数器（ext rlv2.eventSeq，WAL 重放一致）；
+///   事件序号取自服务端计数器 `dnExt.rlv2.eventSeq`。
 /// - 战斗节点不能走 moveTo（客户端会走 /rlv2/moveAndBattleStart），这里显式 400；
 /// - 落点事件只有两种形状：BATTLE_SHOP（商店）与 SCENE（其余事件）。
 ///
-/// 确定性：场景/商店的随机全部由 (now, theme, type, event_index) 派生，WAL 重放用
-/// record.ts 作 now 复算一致；pending 全文随状态落盘，不依赖重放时的内容包顺序。
+/// 场景与商店按 (now, theme, type, event_index) 抽样，完整结果随 pending 保存。
 pub fn move_to(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1071,9 +1068,7 @@ pub(super) fn clear_rlv2_truth(state: &mut PlayerState) -> Result<(), RuleError>
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// 迷雾（rogue_3）shadow / vision 公共设施（切片 183）
-// ---------------------------------------------------------------------------
+// rogue_3 迷雾与视野
 
 /// 本仓 RoguelikeEventType::UNKNOWN（迷雾节点的公开 type）。
 const EV_UNKNOWN: i64 = 256;

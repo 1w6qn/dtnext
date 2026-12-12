@@ -1,9 +1,4 @@
-//! 集成战略结算（/rlv2/gameSettle 规则层，切片 185 阶段 1）。
-//!
-//! 阶段 1 只做纯结算函数：不接网（契约/net/shard/WAL 由阶段 2 负责），不改 rlv2.rs。
-//! 输入是 current.player.pending 里的 GAME_SETTLE（官方 battleFinish / giveUpGame 在
-//! current.record 里写 {brief,record} + pending 后，结算端点消费它），输出是结算响应需要的
-//! 三块：game（brief/record/score[/challenge]）、outer（主题五节全量）、delta_sections。
+//! `/rlv2/gameSettle` 消费 GAME_SETTLE，生成 game、outer 与 delta_sections。
 //!
 //! 证据优先级：
 //! 1. 官服抓包 D:/develop/DoctorateTs/reference/tmp/rlv2_gameSettle_res_*.json +
@@ -13,16 +8,15 @@
 //! 4. 内容包 roguelike_topic_table（Details.<theme>.Difficulties 的 ScoreFactor、Milestones 的
 //!    TokenNum 上限；一律现读，不写死主题常量）。
 //!
-//! 已知 WEAK（无源处，等阶段 2/3 再修）：
+//! 样本限制与实现取舍：
 //! - buff 效率 6/6 抓包都是 1.2000000000000002，来源不明（参考实现非 rogue_6 为 1），先常量化；
 //! - 水月与萨米 buff.score 上限按客户端的内容包公式计算；其他主题保留原实测上限；
 //! - 萨米、界园及黑流树海常规行动按内容包比例累计成长点。
 //! - HARD 难度在内容包 Difficulties 里没有 ModeDifficulty=3 行，2125 抓包 factor=1.2，等于
 //!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
-//! - detailStr 用纯 Rust zlib stored block（0x78 0x01，不压缩）而不是 deflate：客户端 inflate
-//!   能解，但体积大于官方；rules 的依赖里只有 base64 没有 flate2，阶段 2 若要压缩再评估依赖；
+//! - detailStr 用未压缩的 zlib stored block，客户端可解码，体积大于官服样本。
 //! - detailStr 按 V1 口径（lead m09980）：zones[].steps 由 player.trace 生成，未采集的
-//!   battle/scenes/shop/initial 细项留空，完整 run-log detailStr 另开切片；
+//!   battle/scenes/shop/initial 细项留空。
 //! - game.challenge 只按 mode==CHALLENGE 生成空 items + mission{before=brief.innerMission,...}，
 //!   706 单样本；
 //! - 黑流树海另结算生命游戏、源流样本、本月委托与实践者报酬。
@@ -85,7 +79,7 @@ pub(crate) fn clear_current(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// 结算结果：响应 game / outer 与阶段 2 需要强制下发的 outer 节名。
+/// 结算响应与强制下发的 outer 节名。
 pub struct GameSettleOutcome {
     pub theme: String,
     pub game: Value,
@@ -751,8 +745,7 @@ fn factor_json(factor: f64) -> Value {
     }
 }
 
-
-/// 物品计数（行 5）：优先 dnExt.rlv2.record.items（阶段 2 由局内写路径累加），
+/// 物品计数（行 5）优先取局内累计的 dnExt.rlv2.record.items，
 /// 缺失时按参考实现口径回退「藏品键数 + 战术道具键数」。
 fn progress_items(state: &mut PlayerState, current: &Value) -> i64 {
     if let Some(value) = crate::ext::ext_get_i64(state, &["rlv2", "record", "items"]) {
@@ -805,8 +798,7 @@ fn truthy(value: Option<&Value>) -> bool {
 /// 官方 backend 用 deflate；rules 依赖里没有 flate2，这里用 zlib 合法但**不压缩**的
 /// stored block（0x78 0x01 + stored + adler32），客户端 inflate 能解。
 ///
-/// V1 口径（lead m09980）：只写能从 current 真值推导的字段，未采集字段保留结构但留空
-/// （不写假 0/false），完整 run-log detailStr 另开切片补写点。
+/// V1（lead m09980）仅写入可从 current 推导的值，未采集字段保留空结构。
 /// - rogue_1/3/4/5：{brief,troopChars,initial,zones}；zones.index/zoneId/variation 取
 ///   map.zones；pass = zoneId != brief.endZoneId；zones.steps 按 player.trace 生成
 ///   {index = x*100+y, position, type, pass}；失败局终战层最后一个 step pass=false
@@ -1024,9 +1016,7 @@ fn invalid() -> RuleError {
     RuleError::bad_request("结算数据无效")
 }
 
-// ---------------------------------------------------------------------------
-// 阶段 2：结算摘要（battleFinish 失败/终战、giveUpGame 写 GAME_SETTLE 用）
-// ---------------------------------------------------------------------------
+// 失败、终战或放弃时写入 GAME_SETTLE 的摘要
 
 /// 干员表（职业统计用）。
 const CHARACTER_TABLE: &str = "character_table";
@@ -1070,7 +1060,7 @@ impl SettleSummary {
 ///
 /// 数据来源只有 rlv2.current（player/map/troop/inventory/buff/module）、
 /// dnExt.rlv2.battle.zone（终战所在层）与 dnExt.rlv2.run.*（战斗/击杀等计数）；
-/// 只读 state 不写档，同一 state+now 下结果确定（WAL 重放逐字节一致）。
+/// 同一 state 和业务时间下结算结果确定。
 ///
 /// 口径证据（官服 6 对抓包逐字段复算，见 tmp/s186/NOTES.md）：
 /// - cntZone / zones / cntArrivedNode 由 player.trace 推导（6/6）；
@@ -1108,7 +1098,7 @@ pub fn build_summary(
     let map = current.get("map").cloned().unwrap_or_else(|| json!({}));
     let troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
 
-    // dnExt 运行计数（阶段 2 由 move/battle/recruit 写点累加；缺失按 0）。
+    // 移动、战斗和招募累计的计数缺失时按 0 处理。
     let battle_zone = crate::ext::ext_get_i64(state, &["rlv2", "battle", "zone"]);
     let cnt_battle_normal = run_counter(state, &["rlv2", "run", "battles", "normal"]);
     let cnt_battle_elite = run_counter(state, &["rlv2", "run", "battles", "elite"]);

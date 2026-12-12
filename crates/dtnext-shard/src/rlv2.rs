@@ -57,7 +57,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #172：/rlv2/createGame（建局；current 全量 + 主题 outer 补齐）。
+    /// /rlv2/createGame（建局；current 全量 + 主题 outer 补齐）。
     pub(super) fn rlv2_create_game(
         &mut self,
         uid: &str,
@@ -107,7 +107,7 @@ impl ShardWorker {
         Ok(reply)
     }
 
-    /// 模块 #172：/rlv2/chooseInitialRelic（选开局分队藏品）。
+    /// /rlv2/chooseInitialRelic（选开局分队藏品）。
     pub(super) fn rlv2_choose_initial_relic(
         &mut self,
         uid: &str,
@@ -128,7 +128,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #172：/rlv2/chooseInitialRecruitSet（选开局招募组并发券）。
+    /// /rlv2/chooseInitialRecruitSet（选开局招募组并发券）。
     pub(super) fn rlv2_choose_initial_recruit_set(
         &mut self,
         uid: &str,
@@ -187,7 +187,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #177：/rlv2/moveAndBattleStart（移动开战；官方响应顶层 battleId + playerDataDelta）。
+    /// /rlv2/moveAndBattleStart（移动开战；官方响应顶层 battleId + playerDataDelta）。
     pub(super) fn rlv2_move_and_battle_start(
         &mut self,
         uid: &str,
@@ -247,7 +247,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #177：/rlv2/battleFinish（解密战报、结算经验与 pending；官方响应只有 playerDataDelta）。
+    /// /rlv2/battleFinish（解密战报、结算经验与 pending；官方响应只有 playerDataDelta）。
     pub(super) fn rlv2_battle_finish(
         &mut self,
         uid: &str,
@@ -277,7 +277,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #178：/rlv2/chooseBattleReward（领取一组战斗奖励；官方响应只有 playerDataDelta）。
+    /// /rlv2/chooseBattleReward（领取一组战斗奖励；官方响应只有 playerDataDelta）。
     pub(super) fn rlv2_choose_battle_reward(
         &mut self,
         uid: &str,
@@ -300,7 +300,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #178：/rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
+    /// /rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
     pub(super) fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_rlv2_progression_request(
             uid, now, OP_RLV2_FINISH_BATTLE_REWARD,
@@ -317,7 +317,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #181：/rlv2/moveTo（普通移动；官方响应只有 playerDataDelta）。
+    /// /rlv2/moveTo（普通移动；官方响应只有 playerDataDelta）。
     pub(super) fn rlv2_move_to(
         &mut self,
         uid: &str,
@@ -336,7 +336,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #182：/rlv2/selectChoice（场景选项结算；官方响应顶层 items + playerDataDelta）。
+    /// /rlv2/selectChoice（场景选项结算；官方响应顶层 items + playerDataDelta）。
     pub(super) fn rlv2_select_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
         self.commit_rlv2_progression_request(
             uid,
@@ -355,7 +355,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #176：/rlv2/confirmPredict（确认预测；官方响应顶层只有 playerDataDelta）。
+    /// /rlv2/confirmPredict（确认预测；官方响应顶层只有 playerDataDelta）。
     pub(super) fn rlv2_confirm_predict(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_user_request_checked(
             uid, now, OP_RLV2_CONFIRM_PREDICT,

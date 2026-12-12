@@ -1,4 +1,4 @@
-//! 集成战略 V2（/rlv2/*）地图生成（切片 175 第 1 层 / 切片 180 第 2..7 层）。
+//! 集成战略 V2 地图生成。
 //!
 //! 证据优先级：
 //! 1. 官服抓包 tmp/rlv2/zone1-captures.md（2023-07..2024-05，12 份 finishEvent）：zone_1 的
@@ -8,13 +8,11 @@
 //! 2. 参考实现语义 tmp/rlv2/zone1-algorithm.md：六主题列数/类型权重/边规则/rogue_6 构造模板。
 //! 3. 内容包 roguelike_topic_table：Stages 的 Key 向量顺序是关卡池的唯一权威来源（禁止排序）。
 //!
-//! 随机性只来自 (seed, 固定 key) 的 splitmix64 序列：同一 (theme,zone,seed) 逐字节相同，
-//! WAL 重放用同一 now 派生的 seed 可复算；生成器不读系统熵、不读时钟。
+//! 固定键与 seed 驱动 splitmix64，同一 (theme, zone, seed) 生成相同地图。
 //!
 //! 已知偏差（抓包无法确定，详见 tmp/s177/NOTES.md）：
 //! - rogue_4/5/6 缺少足量官服地图快照；rogue_6 使用已溯源的构造表。
-//! - rogue_3 迷雾统一按「起点列之外全部未探明」处理（抓包 res_1061 的 x1 已揭示取决于 module.vision，
-//!   本切片不实现 vision 推进）。
+//! - rogue_3 初始只揭示起点列。抓包 res_1061 的 x1 已揭示与 module.vision 有关。
 //! - rogue_2 variation 局按抓包补
 //!   1 条跨列 key 边（0→(1,y)），variation 取抓包出现的两个 id。
 //! - 跨列 dy 允许大于 1（抓包规则），不是参考实现的「y-1/y/y+1」。
@@ -585,7 +583,7 @@ struct Grid {
     seed: u64,
     /// map.zones 的键（第 1 层恒为 "1"；第 >=2 层为层号字符串；rogue_6 为 1000+zone-1）。
     key: String,
-    /// 区域索引，用于 zone.id 与 RNG 键（第 1 层恒为 1，输出因此与切片 175 逐字节一致）。
+    /// 区域索引用于 zone.id 与随机种子键。
     zone: i64,
     index: i64,
     zone_type: Option<i64>,
@@ -1009,7 +1007,6 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid.set_type(3, 1, BATTLE_SHOP);
     grid.build_edges(false, Vertical::From(1), rules);
     // 隐藏战斗节点的关卡在生成时预分配（shadow）：finishBattleReward 只做拷贝，
-    // WAL 重放（无 now）不产生 RNG。
     for x in 1..=2 {
         for y in 0..grid.heights[x] {
             list_assign_battle_stage(&mut grid, detail, "rogue_3", 1, seed, x, y);
@@ -1079,7 +1076,7 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
 }
 
 // ===========================================================================
-// 第 2..7 层（切片 180）
+// 第 2..7 层
 //
 // 证据与置信度：
 // - rogue_2/rogue_3 的列数、每列节点数、层尾类型与节点类型集合有官方抓包
@@ -1091,7 +1088,7 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
 // - 层尾 BOSS 不参与层内类型权重（参考实现给 BOSS 权重 10，但抓包 rogue_2 zone_2..5 共 11 份
 //   样本里没有层中 BOSS，故按抓包剔除）；
 // - rogue_2/rogue_3/rogue_4 的 edition/relic 改写（结局首领、zoneRefresh、unlock_node）
-//   不改写节点类型，留给 rlv2.rs 的后续切片；
+//   保留节点类型。
 // ===========================================================================
 
 /// 主题序号字符串："rogue_2" -> "2"。
@@ -1161,7 +1158,7 @@ fn assign_battle_stage(
 /// 官方 `rlv2_shopBattleStart` 抓包确认 zone3 的商店节点 stage=`ro2_ev_4`；
 /// PRTS 商店战斗条目确认第 4 层起切换为 `ro2_ev_5`（`ISW-NO 死箱/活木`）。
 /// 内容包没有把两个关卡挂到地图节点上，因此生成期按层数补齐；其它主题的
-/// 商店打劫关卡不在本切片猜测，保留节点已有 stage。
+/// 商店打劫保留节点已有的 stage。
 fn assign_shop_stage(
     grid: &mut Grid,
     detail: &Record<'_>,
@@ -1298,9 +1295,7 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     grid
 }
 
-// ---------------------------------------------------------------------------
 // rogue_4（萨卡兹的无终奇语）：官方「区域」节点排布（sarkaz-layout.ts:69-177）
-// ---------------------------------------------------------------------------
 
 const ANY4: [i64; 10] = [
     BATTLE_NORMAL,

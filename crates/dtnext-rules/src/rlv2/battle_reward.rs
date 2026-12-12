@@ -774,12 +774,12 @@ pub(super) fn grant_reward_item(
     Ok(pushes)
 }
 
-/// 领取一组战斗奖励（/rlv2/chooseBattleReward，切片 178）。
+/// 领取一组战斗奖励。
 ///
 /// 官方语义（docs/research/rlv2-combat-loop.md §2.3 + 76 份 choose 抓包）：
 /// - 请求 {index,sub}：index 选组、sub 选组内子项（同组多子项只在「多张券二选一」出现）；
 /// - 只把该组 done 置 1 并发该子项 items；已选组/未知组按参考实现静默返回（不改档，返回 false）；
-/// - 返回 true 表示确实改了档，shard 只在 true 时写 WAL（QA20 M3）；
+/// - 返回值表示是否改档。
 /// - 发到招募券时前插 RECRUIT pending；EXP 走无三星加成的升级循环。
 pub fn choose_battle_reward(
     state: &mut PlayerState,
@@ -936,7 +936,7 @@ pub fn choose_battle_reward(
     Ok((true, pushes))
 }
 
-/// 结束战斗奖励界面（/rlv2/finishBattleReward，切片 178）。
+/// 结束战斗奖励界面。
 ///
 /// 官方 51 份 finish 抓包：49 份 state=WAIT_MOVE + pending 清空并展开 map；另有 2 份在层终点
 /// 立刻转入 PENDING（DICE/PREDICT）。层末判断与 leaveShop/selectChoice 共用同一 helper。
@@ -1069,6 +1069,4 @@ fn finish_battle_reward_inner(
     Ok(pushes)
 }
 
-// ---------------------------------------------------------------------------
-// 场景选项结算（切片 182：/rlv2/selectChoice）
-// ---------------------------------------------------------------------------
+// 场景选项结算（/rlv2/selectChoice）

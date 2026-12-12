@@ -1,5 +1,4 @@
-//! /templateShop/* —— 模板商店（奇象巡展 / 方舟枢纽商店）的列表与购买。
-//!
+//! 模板商店的目录、限购与活动余额同步。
 //! 客户端依据：PC 2.7.91 dump.cs:751085–751133 的 TemplateGet/BuyGood DTO，
 //! 以及 reference/tmp/templateShop/getGoodList/1020.json、buyGood/1021.json 历史官服载荷。
 //! - 目录从配置源 templateShop.json 读取；只有 shop_act39side 已与上述目录捕获逐字段核对，
@@ -8,17 +7,12 @@
 //!   与历史存档可见的商品键和 `char_folnic_progress` 对齐。
 //! - 苦鳞酒馆的活动目录缺失时，按历史存档与 PRTS 的库存和价格表恢复。
 //! - 首开甜梦会堂按 PRTS「众生行记」r448226 的价格和库存恢复，商品键沿用复刻编号形式。
-//! - 数组/字典统一归一；保留分组开放时间与 allPriceDict，后者的 maxPrice 语义未证实，
-//!   不能由售价求和覆盖。列表不改状态；nextSyncTime 按下一组开放时间推算，无后续为 -1。
-//! - NORMAL 在 info 记限购；PROGRESS 按原生 progressInfo.order/count 每次购买一档，
-//!   终档保持 order 并置 count=1，不从普通 info 推断档位。失败由分片返回明确错误。
+//! allPriceDict.maxPrice 含义未证实，保留原值。PROGRESS 按独立的 progressInfo 逐档购买。
 //! - 营业窗口与活动映射使用 BasicInfo.TemplateShopId/Type/Id；同步现存 coin/actCoin，
 //!   两处余额不一致时拒绝。特典中古市场按抽选券库存结算，购买时同步活动与商店余额。
 //!   狂欢夜集市以商店余额为准，购买后更新活动余额。
 //!   无活动映射的店使用目录窗口。
 //! - 离解复合缺外置货单时按公开活动货单补齐；三期主线活动商店按来源期限发小样。
-//! - 先在隔离状态完成校验、精确计价和严格发奖；缺少定义或期限的奖励拒绝整单。
-//!   分片提交实际变更，恢复不重算奖励或勋章。
 
 mod act13side;
 mod act19side;
@@ -993,12 +987,7 @@ fn find_good<'a>(shop: &'a Value, good_id: &str) -> Option<(&'a str, &'a Value, 
     None
 }
 
-/// 活动 TemplateShopId → 营业窗口（内容包 `activity_table.BasicInfo`，按内容包指针缓存）。
-///
-/// BasicInfo 是 `{Key, Value: clz_Torappu_ActivityTable_BasicData}` 字典；BasicData 给出
-/// `Id/StartTime/EndTime/RewardEndTime/TemplateShopId`（本内容包 327 条里 115 条有
-/// TemplateShopId）。模板商店（活动商店）跟随**奖励兑换截止** `RewardEndTime` 关闭
-/// （晚于活动 EndTime）；同一商店可因复刻出现多期窗口，任一覆盖 now 即营业。
+/// 活动按 BasicInfo.RewardEndTime 截止兑换。复刻可能共用 TemplateShopId，任一期开放即可营业。
 struct ShopWindows {
     windows: HashMap<String, Vec<ShopWindow>>,
 }
@@ -1159,10 +1148,7 @@ fn coin_mirrors(
     paths
 }
 
-/// 分组解锁：组自身 `startTime` 未到 → 未解锁；`preGroup` 指向的前一组必须已「买完」。
-///
-/// 数据语义：`groupExtraData.lockDesc` = 「购买完前一阶段解锁新奖励」，`preGroup` 指向前一组
-/// （内容包实测仅 sandbox_1（9 组）/sandbox_2（4 组）使用；活动商店 32 家全部没有 preGroup）。
+/// 组开放后仍须买完 preGroup，对应 lockDesc 的「购买完前一阶段解锁新奖励」。
 fn group_unlocked(entry: &Map<String, Value>, shop: &Value, group_id: &str, now: i64) -> bool {
     let Some(groups) = shop.get("shopGroup").and_then(Value::as_object) else {
         return false;
@@ -1195,8 +1181,7 @@ fn group_unlocked(entry: &Map<String, Value>, shop: &Value, group_id: &str, now:
     group_purchased_out(entry, pre_group)
 }
 
-/// 前一阶段是否已买完：NORMAL 商品需买满 `availCount`（>0 时）；PROGRESS 商品需走完全部档位
-/// （我们的档位记录：order 从 1 起、买满 L 档后 order=L 且 extra>=1）。
+/// NORMAL 需买满正限额，PROGRESS 需停在最大 order 且 count=1。
 fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
     let Some(goods) = group.get("shopGood").and_then(Value::as_object) else {
         return false;
