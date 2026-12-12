@@ -144,7 +144,6 @@ impl Alipay {
             trans_currency: Option<String>,
             additional_status: Option<String>,
         }
-        // Borrow the exact upstream bytes for signature verification.
         let result: Envelope<'_> = serde_json::from_slice(body).map_err(|_| PayError::Upstream)?;
         // 签名覆盖支付宝返回的原始响应对象，不能对解析后的 JSON 重新序列化。
         let raw = result.alipay_trade_query_response.get();

@@ -1,15 +1,4 @@
-//! 基建辅助设置切片：/building/changeBGM 与 /building/setBuildingAssist。
-//!
-//! 参考实现（DoctorateTs app/game/modules/building）：
-//! - changeBGM（logic/misc.ts:33）：`building_data.MusicData.MusicDatas` 里有该 id 才允许，
-//!   写 `building.music.selected = musicId`、`building.music.inUse = !!musicId`；否则 BadRequestError/BGM_UNKNOWN。
-//! - setBuildingAssist（logic/chars.ts:99）：`charInstId != -1` 时必须真实存在于 `troop.chars`
-//!   （-1 是"清空该位"的既有标记，放行）；若该干员已在 assist 其它位置 → 先置 -1；再写 `assist[type]`。
-//!
-//! 与参考实现的偏离（都记在这里而不是埋在代码里）：
-//! - 业务拒绝用 `ShardError` 回 400 + `contracts/errors.json` 的静态 body；参考实现的消息带具体 id，
-//!   本端为了让 body 字节稳定（可进契约表）不带 id。
-//! - `type` 越界时参考实现会把 JS 数组撑成稀疏数组写进存档；本端 no-op + warn。
+//! 基建音乐与副手设置。业务拒绝使用固定契约文案，越界副手位不扩展存档数组。
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -17,7 +6,6 @@ use serde_json::Value;
 
 use crate::RuleError;
 
-/// changeBGM 的业务拒绝：音乐 id 不在内容包的 MusicData.MusicDatas 里（内容包缺失同样拒绝）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeBgmReject {
     UnknownMusic,
@@ -30,7 +18,6 @@ pub struct ChangeBgmOutcome {
     pub reject: Option<ChangeBgmReject>,
 }
 
-/// 音乐 id 是否在 building_data.MusicData.MusicDatas（客户端切 BGM 的权威表）里。
 pub fn music_known(package: &Package, music_id: &str) -> bool {
     music_record(package, music_id).is_some()
 }
@@ -117,7 +104,7 @@ pub fn char_inst_exists(state: &mut PlayerState, inst_id: i64) -> bool {
     keys.iter().any(|key| key.parse::<i64>() == Ok(inst_id))
 }
 
-/// 历史 WAL 直接写入副手名单，不补做信赖结算。
+/// 仅更新副手名单，跳过信赖结算。
 pub fn set_building_assist(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -206,7 +193,6 @@ fn set_building_assist_inner(
             &["building", "assist"],
             Value::Array(assist.iter().map(|value| Value::from(*value)).collect()),
         )?;
-        // 任务事件：设置基建助战位（SetBuildingAssist）。
         if let Some(package) = package {
             crate::mission::on_set_building_assist(state, package)?;
         }

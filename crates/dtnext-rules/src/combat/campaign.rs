@@ -19,7 +19,7 @@ const RETURN_OPEN: &[&str] = &["backflow", "currentV2", "campaignFullOpen"];
 const RETURN_WINDOW: &[&str] = &["campaign", "returnTraining"];
 const DAY_SECONDS: i64 = 86_400;
 
-/// 与官方 CampaignStageType / DropGains 的枚举键一致；WAL 必须保存该值。
+/// 与 CampaignStageType 和 DropGains 的枚举键一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i64)]
 pub enum CampaignStageKind {

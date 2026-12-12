@@ -2,8 +2,6 @@
 //!
 //! 签到按官方内容包的生效组及 04:00（UTC+8）游戏日惰性刷新；独立刷新锚放在
 //! 隐藏分区 dnExt.checkIn，旧 checkInRefreshDay 在首次成功请求时迁移。
-//! 团队收集门槛使用 favor_table 换算后的信赖百分比，与 PC 客户端
-//! HandBookV2MissionTrackPoint._RefreshFavorSumMap 的 FavorData.Percent 累加口径一致。
 
 
 use dtnext_data::{Package, Record};
@@ -256,12 +254,7 @@ pub fn check_in(
     })
 }
 
-/// 累计签到奖励（`/user/recvLongTermCheckInReward`）。
-///
-/// 档位来自 `open_server_table.LongTermCheckInData.GroupList`：要求活动已开启
-/// （`ConstData.StartTs` 与档位自身 `StartTs` 均不晚于 now）、博士等级达到
-/// `Level`、累计签到天数（`checkIn.showCount`）达到 `Days`，且
-/// `checkIn.longTermRecvRecord` 未记录该档位。奖励与领取记录在同一准备态提交。
+/// 累计签到按 showCount 判定，活动和奖励档位各有独立的开放时间。
 pub fn long_term_check_in_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -406,7 +399,7 @@ pub fn team_collection_reward(
 }
 
 /// 某势力已收集干员的显示信赖合计，同一 charId 的重复实例只取最高信赖。
-/// PC 原生 _RefreshFavorSumMap 从 FavorDB.GetFavorData(raw).percent 累加，不能累加 raw。
+/// PC HandBookV2MissionTrackPoint._RefreshFavorSumMap 累加 FavorDB.GetFavorData(raw).percent。
 /// 原生 TraverseCharForceId 会排除 HandbookDict.IsLimited 模板；其它不同 charId 的
 /// 异格仍逐个计数，不能按 SpCharGroups 全部合并。
 fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i64 {

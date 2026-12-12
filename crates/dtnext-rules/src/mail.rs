@@ -1,22 +1,6 @@
-//! 邮件（mail）的纯状态机与持久化数据结构。
-//!
-//! 邮件不走玩家存档（Account/PlayerState）：官方邮件库是跨账号的系统数据，
-//! 由运营侧写入（活动奖励、维护补偿），玩家只读取、领取、删除。
-//! 持久化在分片状态库的 aux 表（key = `mail:<uid>`，行内容 = 该账号的邮件数组），
-//! 本模块只做纯状态机与领取规则。
-//!
-//! 字段形状对齐客户端反射（Torappu.ListMailBoxResponse.MailItem）：
-//! mailId/type/uid/items[{type,id,count}]/from/subject/content/createAt/expireAt/receiveAt/state/style/collectionId。
-//! 线上枚举形状按参考实现与客户端字段标注：MailItem.type（MailFromInfo）与 MailStyle.route
-//! （MailRoute）是整数序号（客户端这两个字段没有 StringEnumConverter），只有 MailReward /
-//! MailGet 的 type（ItemType）是字符串枚举名。元信息时间用 createTime，邮件本体用 createAt。
-//!
-//! 领取语义（对齐参考实现 DoctorateTs modules/mail/mail-manager.ts）：
-//! - 过期判定只对「有限正数且 <= now」的 expireAt 生效；0/负数视为永久；
-//! - 已领取（receiveAt != -1）的邮件不再重复发奖；
-//! - 三个 id 列表分别匹配个人、系统及问卷邮件，问卷不走普通领取接口；
-//! - 删除只针对请求命中的已读/已领邮件，未领附件与未读空信均保留；
-//! - 本模块返回内存中的领取计划，分片负责原子提交邮件标记、奖励和收藏。
+//! 邮箱独立于 PlayerState，分片负责原子提交领取标记、附件和收藏。
+//! MailReward 和 MailGet 的 type 用枚举名，邮件类型和路由用序号。
+//! 客户端元信息的创建时间字段为 createTime，邮件本体为 createAt。
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -52,8 +36,7 @@ impl MailReward {
     }
 }
 
-/// 邮件样式（客户端 ListMailBoxResponse.MailStyle）。route 在内存里存枚举名，线上发序号
-/// （NORMAL=0 / TO_MONTHLYSUB=1）。
+/// MailStyle.route 内部存枚举名，线上发送序号。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MailStyle {
     #[serde(
@@ -79,8 +62,7 @@ impl Default for MailStyle {
     }
 }
 
-/// MailFromInfo 的线上序号：客户端 MailItem.type / MailMetaInfo.type 没有
-/// `StringEnumConverter`，Newtonsoft 按枚举序号序列化（参考实现同样发数字）。
+/// MailItem.type 和 MailMetaInfo.type 缺少 StringEnumConverter，Newtonsoft 默认写序号。
 fn mail_type_ordinal(raw: &str) -> i64 {
     match raw.trim() {
         TYPE_FROM_PERSON => 0,
@@ -224,7 +206,6 @@ impl MailItem {
         normalize_type(&self.ty) == TYPE_SURVEY
     }
 
-    /// 保留真实问卷 id，仅为没有该字段的旧邮件提供数值字符串兼容。
     pub fn survey_id(&self) -> String {
         if self.survey_mail_id.is_empty() {
             self.mail_id.to_string()
@@ -256,7 +237,7 @@ impl MailItem {
         self.items.iter().any(|item| item.count > 0) && self.receive_at == -1
     }
 
-    /// 是否在给定时刻已过期。
+    /// 非正的 expireAt 表示永久有效。
     pub fn expired(&self, now: i64) -> bool {
         self.expire_at > 0 && self.expire_at <= now
     }
@@ -366,24 +347,21 @@ pub struct MailTemplate {
     pub archive_extra: Option<MailArchiveItem>,
 }
 
-/// 种子文件形状：{"mails": [MailTemplate, ...]}。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MailSeed {
     #[serde(default)]
     pub mails: Vec<MailTemplate>,
 }
 
-/// 全量邮件库（user[uid] = 该账号的邮箱）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MailState {
     #[serde(default)]
     pub user: BTreeMap<String, Vec<MailItem>>,
 }
 
-/// 领取结果：本轮新标记的邮件 + 附件。
 #[derive(Debug, Clone, Default)]
 pub struct MailClaim {
-    /// 新标记「已领」的邮件（供发放失败时回滚）。
+    /// 本次领取的 (mailId, receiveAt)。
     pub claims: Vec<(i64, i64)>,
     /// 待发放附件（按邮件顺序拼接，未合并）。
     pub items: Vec<MailReward>,
@@ -455,7 +433,7 @@ pub fn grant_claim_rewards(
 }
 
 impl MailState {
-    /// 全局唯一邮件 id：扫描现有最大值 + 1，最小 1000000（与参考实现同口径）。
+    /// 邮件 ID 在所有邮箱间共享。
     pub fn next_mail_id(&self) -> i64 {
         let max = self
             .user

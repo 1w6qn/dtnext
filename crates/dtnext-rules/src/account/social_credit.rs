@@ -1,8 +1,4 @@
-//! 昨日信用与助战日计数；只修改玩家状态，不读取时钟、不做 IO。
-//!
-//! 领取仍由 `social_ops::receive_social_point` 处理。本模块的日标记和事件去重键
-//! 全部位于隐藏分区 `dnExt.socialCredit`，不能投影到客户端 social 分区。
-//! 新逻辑须使用新 WAL 事实或状态 patch；不能加入旧 op 的恢复分支。
+//! 昨日信用与助战日计数。日标记和去重键仅存于 dnExt.socialCredit，不向客户端投影。
 
 use std::collections::BTreeMap;
 

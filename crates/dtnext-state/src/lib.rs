@@ -1,17 +1,5 @@
-//! 玩家状态（M1）：分区原始字节 + 惰性类型化槽 + dirty + delta。
-//!
-//! - 顶层每个分区各自保存一份"未修改时的紧凑 JSON 字节"：从种子/快照恢复时与
-//!   源缓冲共享（Arc + Range，零拷贝）；只有被第一次修改或深读取时才解析成
-//!   slots::Obj（有序键表 + 整型/原始字节叶子）。
-//! - 全量 user 响应 = 按存档键序拼接分区字节（未改分区一次 memcpy，改过的分区
-//!   直接按槽树写字节），不再把整棵树放进 serde_json::Value。
-//! - 修改只标脏对应分区并让相关缓存失效；delta 按"脏路径"投影成字节
-//!   （{"modified":{"inventory":{"3003":7}}}），读取即清空。
-//! - 键序/未知字段/转义保真：未改字段原样输出，槽树编码与 serde 紧凑输出逐字节
-//!   一致（单测 real_save_partition_and_byte_parity 覆盖真实 1.3MB 存档）。
-//!
-//! 尚未做的事：52 个分区的完整生成式结构体（docs/design.md §5.4-5.6），当前只把
-//! 端点真正读写到的标量类型化（整型叶子），数组/嵌套自由形态仍以原始字节透传。
+//! 玩家状态按分区惰性解析，按存档键序编码全量响应。
+//! 写入使相关缓存失效，持久化按分区标脏，客户端增量按脏路径投影。
 
 mod delta;
 mod dungeon;
@@ -113,8 +101,7 @@ impl Raw {
     }
 }
 
-/// 服务端专用分区：既不下发给客户端（不在 user_bytes / delta 里），
-/// 也不参与客户端可见字段；只随状态库落盘与 WAL 重放存在。
+/// 服务端扩展分区随快照和 WAL 恢复，不进入客户端全量或增量响应。
 pub const EXT_PARTITION: &str = "dnExt";
 
 struct PartitionKey {
@@ -323,7 +310,7 @@ impl PlayerState {
         })
     }
 
-    /// M0 默认最小状态（无 seed_save 时使用；字段集合只覆盖登录/同步所需的最小面）。
+    /// 未配置 seed_save 时用于登录和同步的最小状态。
     pub fn default_minimal() -> Self {
         Self::from_save_str(MINIMAL_SAVE).expect("minimal save is valid json")
     }
@@ -437,7 +424,7 @@ impl PlayerState {
 
     /// 基建信赖结算：给一个在岗/助战干员累加信赖（troop.chars 与 troop.charGroup 同步）。
     ///
-    /// 返回 false 表示该实例不在 troop.chars（调用方跳过，与参考实现一致）。
+    /// 实例不在 troop.chars 中时返回 false。
     pub fn add_favor_point(&mut self, inst: &str, gain: f64) -> bool {
         let Some(&idx) = self.index.get("troop") else {
             return false;
@@ -505,7 +492,6 @@ impl PlayerState {
         let part = &mut self.parts[idx];
         part.persist_dirty = true;
         if part.key.name == EXT_PARTITION {
-            // 服务端扩展分区从不下发：只标持久化脏位，不产生 delta。
             return false;
         }
         part.dirty = true;
@@ -521,7 +507,6 @@ impl PlayerState {
         let part = &mut self.parts[idx];
         part.persist_dirty = true;
         if part.key.name == EXT_PARTITION {
-            // 服务端扩展分区不进 delta：只维护持久化脏位与版本号。
             self.version += 1;
             return;
         }

@@ -524,7 +524,7 @@ pub fn choose_initial_relic(
     }
 
     // 分队效果里能直接落 current 的三类：set_dice / level_limitation_up / immediate_reward。
-    // recruit_cost、upgrade_cost、battle_extra_reward 等属对局内 buff 注册表（切片 173+）。
+    // recruit_cost、upgrade_cost、battle_extra_reward 等由局内 buff 注册表处理。
     let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
     let mut module = state
         .get(&["rlv2", "current", "module"])

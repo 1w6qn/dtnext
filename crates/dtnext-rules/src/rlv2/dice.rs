@@ -1,6 +1,6 @@
 use super::*;
 
-/// /rlv2/diceChoice（切片 186）：DICE pending 的 LEAVE / REROLL。
+/// 对待处理的 DICE 事件选择离开或重掷。
 ///
 /// 官方抓包（docs/research/rlv2-dice-choice.md §3-§4）：
 /// - LEAVE：把 result.mutation 写进 troop.chars[instId].charBuff、result.reward 逐件发放，

@@ -86,7 +86,7 @@ pub fn mode(
     available_mode(state, activity, now, mode_id)
 }
 
-/// 在分片候选态执行。`recordMulti` 的结果来自会话服，`battleId` 由分片生成并随命令入 WAL。
+/// `recordMulti` 由会话服结算，`battleId` 由分片生成。
 pub fn execute(
     state: &mut PlayerState,
     package: Option<&Package>,

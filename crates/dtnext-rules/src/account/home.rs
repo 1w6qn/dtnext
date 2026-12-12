@@ -1,16 +1,4 @@
-//! 主页/背景/低电量/NPC 图鉴语音设置，参考路由入口位于
-//! `D:/develop/DoctorateTs/app/game/modules/home/home-manager.ts`：
-//!
-//! - setBackground：背景 id 必须在 `display_meta_table.homeBackgroundData.homeBgDataList[].bgId`，
-//!   且玩家 `background.bgs[id].unlock` 为正时间戳；仅有解锁条件的记录不表示已拥有；
-//! - setHomeTheme：主题 id 必须在 `...homeBackgroundData.themeList[].id` 且玩家已解锁；
-//! - setLowPower：直接写 `setting.perf.lowPower`（客户端只发 0/1，越界由契约 check 拦成 400）；
-//! - changeLan：id 必须是图鉴中有音频的 NPC，且该 NPC 的 VoiceLangDict 包含请求语种；
-//!   未知 NPC/未提供的语种回 result:1，全局非法语种回 400，成功后写语言枚举的 JSON 字段
-//!   `npcAudio[id].npcShowAudioInfoFlag`（此处不是 NPCData 中同名的 bool 展示开关）。
-//!
-//! 与参考实现的偏离：任务事件（如设置背景触发的任务进度）不实现；`npcAudio` 缺条目时只补
-//! `npcShowAudioInfoFlag`。原生 PlayerNpcWithAudio.voiceLan 使用该 JSON 别名，不能另写 voiceLan。
+//! 主页外观、低电量模式与 NPC 图鉴语音。背景和主题须有解锁时间，仅有解锁条件不足以证明拥有。
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -18,10 +6,8 @@ use serde_json::Value;
 
 use crate::RuleError;
 
-/// display_meta_table 的顶层类名（FlatBuffers 根记录）。
 const DISPLAY_META_TABLE: &str = "display_meta_table";
 const DISPLAY_META_CLASS: &str = "clz_Torappu_DisplayMetaData";
-/// 主页数据容器字段。
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
 
 /// 客户端认可的语音语种白名单（参考实现 `isVoiceLang`）。
@@ -40,7 +26,6 @@ pub const VOICE_LANGS: &[&str] = &[
     "SPA",
 ];
 
-/// 主页显示数据（背景/主题白名单）。
 fn home_background_data(package: &Package) -> Option<Record<'_>> {
     package
         .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)?
@@ -90,7 +75,6 @@ pub(crate) fn initialize_backgrounds(
     Ok(())
 }
 
-/// 背景 id 是否在官方 `homeBgDataList[].bgId` 里。
 pub fn background_known(package: &Package, bg_id: &str) -> bool {
     let Some(data) = home_background_data(package) else {
         return false;
@@ -109,7 +93,6 @@ pub fn background_known(package: &Package, bg_id: &str) -> bool {
     false
 }
 
-/// 主题 id 是否在官方 `themeList[].id` 里。
 pub fn theme_known(package: &Package, theme_id: &str) -> bool {
     let Some(data) = home_background_data(package) else {
         return false;
@@ -128,7 +111,6 @@ pub fn theme_known(package: &Package, theme_id: &str) -> bool {
     false
 }
 
-/// /homeTheme/change：写 `homeTheme.selected`。
 pub fn set_home_theme(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -153,7 +135,6 @@ pub fn set_home_theme(
     )?)
 }
 
-/// /background/setBackground：校验内容与玩家解锁记录后写 `background.selected`。
 pub fn set_background(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -178,7 +159,6 @@ pub fn set_background(
     )?)
 }
 
-/// /setting/perf/setLowPower：写 `setting.perf.lowPower`。
 pub fn set_low_power(state: &mut PlayerState, new_value: i64) -> Result<bool, RuleError> {
     if !(0..=1).contains(&new_value) {
         return Err(RuleError::bad_request(format!(
@@ -188,7 +168,6 @@ pub fn set_low_power(state: &mut PlayerState, new_value: i64) -> Result<bool, Ru
     Ok(state.set_i64(&["setting", "perf", "lowPower"], new_value)?)
 }
 
-/// 干员 id 是否在 character_table.Characters 里。
 pub fn char_known(package: &Package, char_id: &str) -> bool {
     package
         .record(crate::char_ops::CHARACTER_TABLE, "Characters", char_id)
@@ -229,7 +208,7 @@ pub(crate) fn npc_voice_available(package: &Package, npc_id: &str, voice_lan: &s
     })
 }
 
-/// /npcAudio/changeLan：写入 PlayerNpcWithAudio.voiceLan 的 JSON 别名，保留兼容结果形状。
+/// PlayerNpcWithAudio.voiceLan 的 JSON 别名是 npcShowAudioInfoFlag，区别于 NPCData 的同名布尔开关。
 pub fn npc_audio_change_lan(
     state: &mut PlayerState,
     package: Option<&Package>,

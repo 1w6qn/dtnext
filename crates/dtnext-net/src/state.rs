@@ -1,6 +1,4 @@
-//! reactor 侧状态（M1）：账号凭据 + 分片路由 + 鉴权模式。
-//!
-//! 玩家状态与重响应编码在 dtnext-shard；reactor 只做鉴权、路由与写回。
+//! 网络层持有账号凭据、鉴权配置和分片路由。
 
 use std::sync::Arc;
 
@@ -9,13 +7,11 @@ use dtnext_shard::{ShardHandle, ShardRouter};
 use crate::capture::Capture;
 use dtnext_social::SocialStore;
 
-/// 鉴权模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
-    /// 单账号开发模式：固定 uid/secret，任意非空 token 都登录到同一玩家。
+    /// 单账号开发模式使用固定 uid 和 secret。
     Single,
-    /// 本地压测/多玩家开发模式：token 即 uid，secret 统一为 dev_secret。
-    /// 只允许本机开发使用；M1 的 real 模式（token 验签）尚未实现。
+    /// 仅限本机压测或多玩家开发，token 即 uid，共用 dev_secret。
     Dev,
     /// 持久化本地账号与短期会话。
     Managed,
@@ -282,8 +278,7 @@ impl ServerState {
 
     /// 登录响应体（失败只返回 result 3：body 来自契约 results 表，与旧实现逐字节一致）。
     ///
-    /// single 模式按参考实现（account-manager.getUidByToken 恒返回 singleUid）对任意 token
-    /// 都收敛到固定账号，包括空 token；dev 模式仍要求 token 是合法 dev uid。
+    /// single 模式接受任意 token（包括空值），dev 模式要求合法的开发账号 UID。
     pub fn login_body(&self, token: &str) -> Vec<u8> {
         let token = token.trim();
         let uid = match self.auth_mode {

@@ -122,7 +122,7 @@ pub(crate) async fn set_private_dorm_owner(
     ctx: PostContext<'_>,
     req: request::BuildingPayloadSetPrivateDormOwnerRequest,
 ) -> PlayerResponse {
-    // 参考实现 charInstId ?? charInsId（兼容两种拼写），两者都缺时规则层拒绝 → 200 空 delta。
+    // 客户端存在 charInstId 和 charInsId 两种拼写。
     let char_inst_id = req.char_inst_id.or(req.char_ins_id);
     ctx.player()
         .execute(player_ops::building::SetPrivateDormOwner {
@@ -145,7 +145,7 @@ pub(crate) async fn receive_clue_to_stock(
     ctx: PostContext<'_>,
     req: request::BuildingMeetingClueReceiveClueToStockRequest,
 ) -> PlayerResponse {
-    // 参考实现收 clues 列表；兼容单数 id 拼写的旧客户端。
+    // 旧客户端可能用单个 id 代替 clues 列表。
     let mut clue_ids = req.clues.unwrap_or_default();
     if clue_ids.is_empty() {
         if let Some(id) = req.id {

@@ -473,7 +473,7 @@ pub(super) fn module_state(
     };
     let mut out = Map::new();
     if module.table("SanCheck").is_some() {
-        // 满灯火 100；官服抓包的 70 是难度灯火扣减（切片 172 不叠难度）。
+        // 满灯火为 100，抓包中的 70 已扣除难度惩罚。
         out.insert("san".into(), json!({ "sanity": 100 }));
     }
     if let Some(dice) = module.table("Dice") {

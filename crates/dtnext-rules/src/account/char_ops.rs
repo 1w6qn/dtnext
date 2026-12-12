@@ -1,37 +1,15 @@
-//! charBuild 基础养成端点（切片 50）：默认技能 / 技能等级 / 皮肤 / 模组模板 / 皮肤特殊态 /
-//! 潜能 / 语音 / 星级标记 / 锁定与出售（空操作）。
-//!
-//! 语义依据为客户端模型、内容包与各路由审计；参考实现只作行为线索：
-//! - setDefaultSkill：索引 -1 或指向当前职业的已解锁技能；沿用本体或 tmpl 节点；
-//! - upgradeSkill：AllSkillLvlup 逐档累计 LvlUpCost 扣费，target 必须 > 当前等级，且每档须满足
-//!   该档 UnlockCond.Phase 的精英化前置（2/3/4 级需 PHASE_0，5/6/7 级需 PHASE_1，即 E0 最高 4 级）；
-//! - changeCharSkin：同时校验 CharId、TmplId；默认皮及阶段皮由 Buildin*Map 决定，
-//!   其他皮肤必须有正的拥有数量；写入实际生效职业的 skin/skinId；
-//! - changeCharTemplate：模板必须登记在 char_patch_table.Infos[charId].TmplIds；首次切到某模板
-//!   时由 PatchChars 的技能和 BuildinPatchMap 的皮肤初始化；基础职业已有模板时保留其布局；
-//!   专精进行中或待领取时不允许实际换职业，防止训练目标随 currentTmpl 漂移；
-//! - changeSkinSpState：皮肤必须存在，写 skin.skinSp[skinId] = bool；
-//! - boostPotential：普通信物只升一级；通用职业信物匹配星级/职业并按常量表扣数量；
-//!   私人信件按 FullPotentialCharacters 绑定干员，一件升至满潜，不能跨干员或跳级滥用；
-//! - setCharVoiceLan：全量预检枚举与每个实例可用语种；batchSetCharVoiceLan 保留不提供
-//!   目标语种的干员/NPC设置，仅更新支持者，并写 status.globalVoiceLan；
-//! - changeMarkStar：预检全部值为 0/1，再按 charId 写 starMark（请求键 set，兼容 chrIdDict）；
-//! - lockChar / sellChar：2.7 客户端数据模型无 locked 字段、官方已下架出售，均为校验空操作。
+//! 干员技能、外观、职业切换、潜能与语音设置。
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
-/// character_table 的表名/容器（与 specialization 等模块同口径）。
 pub const CHARACTER_TABLE: &str = "character_table";
 pub const CHARS_CONTAINER: &str = "Characters";
-/// 物品类型枚举名（LvlUpCost[].Type → MATERIAL / GOLD ...）。
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
-/// 皮肤表与皮肤容器。
 pub const SKIN_TABLE: &str = "skin_table";
 pub const SKINS_CONTAINER: &str = "CharSkins";
-/// 干员模板（异格）表与容器。
 pub const CHAR_PATCH_TABLE: &str = "char_patch_table";
 pub const PATCH_INFOS_CONTAINER: &str = "Infos";
 /// 满潜私人信件的物品类型；具体 ID 通过 FullPotentialCharacters 绑定干员。
@@ -39,10 +17,8 @@ pub const FULL_POTENTIAL_VOUCHER: &str = "VOUCHER_FULL_POTENTIAL";
 /// 潜能上限兜底（官方 MaxPotentialLevel 恒为 5）。
 const DEFAULT_MAX_POTENTIAL: i64 = 5;
 
-/// 养成操作的统一结果（写端点都回 delta，只有 boostPotential 额外回 result）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CharOutcome {
-    /// 是否真的写了状态（false = 空增量）。
     pub changed: bool,
     /// boostPotential 的业务结果字段（参考实现恒回 1）。
     pub result: i64,
@@ -72,7 +48,6 @@ impl CharOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharCostItem {
     pub id: String,
-    /// 物品类型名（MATERIAL / GOLD ...）。
     pub ty: String,
     pub count: i64,
 }
@@ -153,8 +128,7 @@ pub(crate) fn set_char_value(
     Ok(state.set_value(&["troop", "chars", key.as_str(), name], value)?)
 }
 
-/// 原生 PlayerCharacter 的技能与外观可能保存在当前职业的 PlayerCharPatch 中。
-/// 基础职业已有 tmpl[charId] 时沿用该位置，不能另写一份不生效的本体字段。
+/// 基础职业也可能保存在 tmpl[charId]，此时写本体字段不会生效。
 pub(crate) fn active_profile(char: &Map<String, Value>) -> Option<(String, Option<String>, Map<String, Value>)> {
     let base = char_id_of(char)?;
     let target = char
@@ -193,8 +167,7 @@ pub(crate) fn set_profile_value(
     set_char_value(state, char_inst_id, "tmpl", Value::Object(templates))
 }
 
-/// Buildin*Map 的值是 list_dict，不是 list_clz；索引 record_list 只支持有 class
-/// 元数据的容器，因此必须从根记录读取两层字典，不能把 None 当成没有内置皮肤。
+/// Buildin*Map 是嵌套的 list_dict，record_list 只支持带类元数据的容器，须从根记录读取。
 fn built_in_skin_entries<'a>(
     package: &'a Package,
     field: &str,
@@ -249,8 +222,7 @@ fn built_in_skin_allowed(
     })
 }
 
-/// 只在首次解锁职业且缺少节点时初始化。技能和皮肤来自目标职业内容定义，
-/// 不把另一职业的技能、专精或模组复制到新节点。
+/// 首次解锁按目标职业初始化，避免继承其他职业的技能、专精和模组。
 pub(crate) fn initial_template_profile(
     package: &Package,
     char: &Map<String, Value>,
@@ -346,15 +318,12 @@ pub(crate) fn initial_template_profile(
     }).as_object()?.clone())
 }
 
-/// 技能升级计划：逐档材料 + 每档目的等级的精英化前置。
 struct SkillUpgradePlan {
     costs: Vec<CharCostItem>,
     /// (目的等级, 需要的精英化档位)；取自 AllSkillLvlup[level-2].UnlockCond.Phase。
     phase_needs: Vec<(i64, i64)>,
 }
 
-/// 读 AllSkillLvlup[from_level-1..target_level-1]：累加各档 LvlUpCost，并收集每档
-/// 目的等级的精英化前置（数据实测：升到 2/3/4 级需 PHASE_0，升到 5/6/7 级需 PHASE_1）。
 fn skill_upgrade_plan(
     package: &Package,
     char_id: &str,
@@ -375,7 +344,6 @@ fn skill_upgrade_plan(
         let Some(entry) = levels.table((level - 1) as usize) else {
             continue;
         };
-        // 该档的 UnlockCond.Phase 是「升到目的等级 level+1」所需的精英化档位。
         let phase_need = entry
             .table("UnlockCond")
             .and_then(|cond| cond.i64("Phase"))
@@ -399,7 +367,6 @@ pub(crate) fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) 
     ).is_none()
 }
 
-/// 扣减材料（先校验后扣，避免半途失败）。
 pub(crate) fn pay_costs(
     state: &mut PlayerState,
     package: &Package,
@@ -504,7 +471,6 @@ pub fn upgrade_skill(
         "mainSkillLvl",
         Value::from(target_level),
     )?;
-    // 任务事件：技能升级（UpgradeSkill）。
     crate::mission::on_upgrade_skill(state, package, target_level)?;
     crate::mission::collection::record_operator(
         state,
@@ -560,10 +526,7 @@ pub fn change_char_skin(
     })
 }
 
-/// 升变（异格模板）解锁条件：`char_patch_table.UnlockConds[<templateId>].Conds[]` 的
-/// `{StageId, CompleteState}` 必须全部满足（存档 dungeon.stages[stage].state ≥ 枚举值）。
-/// 数据实测（2.7.71）：仅阿米娅两条——char_1001_amiya2 需 main_08-16 PASS(2)、
-/// char_1037_amiya3 需 main_14-20 PASS(2)；无配置的模板一律放行。
+/// 2.7.71 中仅阿米娅有升变条件，近卫和医疗分别要求 main_08-16 和 main_14-20 达到 PASS(2)。
 pub(crate) fn template_unlocked(
     state: &mut PlayerState,
     package: &Package,
@@ -625,7 +588,7 @@ pub(crate) fn eligible_template_notices(state: &mut PlayerState, package: &Packa
 }
 
 /// /charBuild/changeCharTemplate：切换异格模板（空串/自身 charId = 切回基础形态）。
-/// 目标模板需先满足 `char_patch_table.UnlockConds`（如阿米娅近卫/医疗形态的对应主线通关）。
+/// 专精进行中或待领取时禁止换职业，以免训练目标随 currentTmpl 改变。
 pub fn change_char_template(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -720,7 +683,6 @@ pub fn change_char_template(
     })
 }
 
-/// /charBuild/changeSkinSpState：皮肤动态立绘开关（skin.skinSp[skinId] = bool）。
 pub fn change_skin_sp_state(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -844,7 +806,6 @@ pub fn boost_potential(
             if record.bool("CanUseGeneralPotentialItem") != Some(true) {
                 return Ok(CharOutcome::empty(char_inst_id));
             }
-            // 通用职业信物按星级和职业双重匹配；每级用量来自官方常量表。
             let rarity = record.i64("Rarity").unwrap_or(-1);
             let profession = record.i64("Profession").and_then(|value| {
                 if record.pos() == 0 {

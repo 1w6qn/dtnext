@@ -1,17 +1,4 @@
-//! charBuild 养成进阶端点（切片 51）：等级提升 / 精英化 / 三种直升券。
-//!
-//! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/character/char.ts：
-//! - upgradeChar：经验卡按 item_table.ExpItems 的 GainExp 折算经验；升级阈值与金币来自
-//!   gamedata_const 的 CharacterExpMap / CharacterUpgradeCostMap（按精英阶段取行），阶段等级上限
-//!   取 character_table.Phases[phase].MaxLevel；金币按本次实际获得经验分段计费，满级拒绝喂卡；
-//! - evolveChar：目标阶段必须高于当前、当前阶段满级、EvolveCost 材料与 EvolveGoldCost[星级][目标-1]
-//!   金币足额；成功后写 evolvePhase / level=1 / exp=0，精二换默认皮 #2，并校正技能解锁与模组占位；
-//! - evolveCharUseItem：VOUCHER_ELITE_II_* 直升券（尾号 - 1 必须等于干员星级索引）直接精二；
-//! - upgradeCharLevelMaxUseItem：VOUCHER_LEVELMAX_* 升到当前阶段等级上限并清空经验；
-//! - upgradeSpecializedSkillUseItem：VOUCHER_SKILL_SPECIALLEVELMAX_* 把已解锁技能专精直接置 3。
-//!
-//! 规则拒绝（实例缺失/未满级/材料或金币不足/道具家族或稀有度不匹配/技能未解锁）一律空增量，
-//! 保持服务端 2xx + 空 delta 的口径。
+//! 干员升级、精英化与直升券。业务拒绝时仍返回 2xx 和空增量。
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -26,25 +13,19 @@ use crate::RuleError;
 
 pub(crate) const AMIYA_CASTER: &str = "char_002_amiya";
 
-/// gamedata_const 的表名与根类名（升级曲线 / 精英化金币）。
 pub const GAME_DATA_TABLE: &str = "gamedata_const";
 pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
-/// item_table 的表名与容器（经验卡 gainExp / 物品类型）。
 pub const ITEM_TABLE: &str = "item_table";
 pub const ITEMS_CONTAINER: &str = "Items";
 pub const EXP_ITEMS_CONTAINER: &str = "ExpItems";
-/// 龙门币物品 id 与类型名。
 pub const GOLD_ITEM: &str = "4001";
 pub const GOLD_TYPE: &str = "GOLD";
-/// 三种直升券的 ItemType 前缀。
 pub const VOUCHER_ELITE_II: &str = "VOUCHER_ELITE_II_";
 pub const VOUCHER_LEVELMAX: &str = "VOUCHER_LEVELMAX_";
 pub const VOUCHER_SPECIALLEVELMAX: &str = "VOUCHER_SKILL_SPECIALLEVELMAX_";
 
-/// 养成进阶操作的统一结果（响应只有 delta，changed 用于空增量判定与日志）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GrowthOutcome {
-    /// 是否真的写了状态（false = 空增量）。
     pub changed: bool,
     /// 参与的干员实例（日志用，-1 = 无法定位）。
     pub char_inst_id: i64,
@@ -126,7 +107,6 @@ fn rarity_index(package: &Package, char_id: &str) -> Option<i64> {
     record.i64("Rarity").filter(|value| *value >= 0)
 }
 
-/// 某精英阶段的等级上限（character_table.Phases[phase].MaxLevel）。
 fn phase_max_level(package: &Package, char_id: &str, phase: i64) -> Option<i64> {
     if phase < 0 {
         return None;
@@ -154,12 +134,10 @@ fn level_exp(maps: &ConstMaps, phase: i64, level: i64) -> Option<i64> {
     row_value(&maps.exp, phase, level - 1).filter(|value| *value >= 0)
 }
 
-/// 某阶段从 level 升到 level+1 的金币（CharacterUpgradeCostMap[phase][level - 1]）。
 fn level_gold(maps: &ConstMaps, phase: i64, level: i64) -> Option<i64> {
     row_value(&maps.gold, phase, level - 1).filter(|value| *value >= 0)
 }
 
-/// 经验卡的经验值（item_table.ExpItems[id].GainExp；缺失/非法 → None）。
 fn exp_item_gain(package: &Package, item_id: &str) -> Option<i64> {
     package
         .record(ITEM_TABLE, EXP_ITEMS_CONTAINER, item_id)?
@@ -167,7 +145,6 @@ fn exp_item_gain(package: &Package, item_id: &str) -> Option<i64> {
         .filter(|value| *value > 0)
 }
 
-/// 物品类型名（item_table.Items[id].ItemType 枚举名）。
 fn item_type_name(package: &Package, item_id: &str) -> Option<String> {
     let record = package.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
     let value = record.i64("ItemType").unwrap_or(0);
@@ -182,7 +159,6 @@ fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) 
     let Some(rest) = ty.strip_prefix(family) else {
         return false;
     };
-    // 尾号是单个十进制数字（1-5 对应 TIER_1..TIER_5），取家族前缀后的最后一个字符。
     rest.chars()
         .last()
         .and_then(|ch| ch.to_digit(10))
@@ -217,8 +193,7 @@ pub(crate) fn official_skills(package: &Package, char_id: &str) -> Vec<(String, 
     out
 }
 
-/// 按官服线校正干员技能：保留已有 state/specializeLevel/completeUpgradeTime，按阶段校正 unlock，
-/// 补齐缺失技能并按官方顺序重排，最后校正 defaultSkillIndex（有技能时指向已解锁技能）。
+/// 按内容表顺序补齐技能并更新解锁状态，保留已有专精进度。
 pub(crate) fn reconcile_skills(
     state: &mut PlayerState,
     package: &Package,
@@ -389,8 +364,7 @@ pub(crate) fn reconcile_amiya_caster_profile(
     changed
 }
 
-/// 按官服线校正模组占位：补齐缺失条目、按 ShowEvolvePhase 校正 hide、精二且无条件解锁的置
-/// locked=0，并在精二后把 currentEquip 指向首个已解锁模组。
+/// 精二后自动选中首个已解锁模组。
 pub(crate) fn reconcile_equips(
     state: &mut PlayerState,
     char_inst_id: i64,
@@ -548,7 +522,6 @@ pub fn upgrade_char(
     let Some(maps) = const_maps(package) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    // 经验卡聚合（同一 id 多次出现合并），并折算总经验。
     let mut cards: Vec<(String, i64)> = Vec::new();
     let mut exp_total = 0i64;
     for (item_id, count) in exp_mats {
@@ -614,7 +587,6 @@ pub fn upgrade_char(
         exp = 0;
     }
     let gold = gold_quote.charge();
-    // 先校验经验卡与金币足额，再一次性扣费，避免半途失败。
     for (item_id, count) in &cards {
         if state.inventory_count(item_id) < *count {
             return Ok(GrowthOutcome::empty(char_inst_id));
@@ -636,7 +608,6 @@ pub fn upgrade_char(
         set_char_value(state, char_inst_id, "exp", json!(exp))?;
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
-    // 任务事件：干员升级（UpgradeChar）。
     crate::mission::on_char_upgrade(state, package, char_inst_id)?;
     let gained_exp = exp_total - remaining;
     crate::mission::mission_only::record_char_exp(state, package, now, gained_exp)?;
@@ -671,8 +642,7 @@ pub fn evolve_char(
     if dest_evolve_phase <= current_phase || dest_evolve_phase < 1 {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    // 相位必须逐级递进（客户端只发 current+1）：允许直跳会跳过中间相位材料，
-    // 例如 E0 满级直接请求 E2，只付精二 EvolveCost/EvolveGoldCost，白嫖精一。
+    // 只扣目标阶段材料，跨阶段会漏扣中间阶段的费用。
     if dest_evolve_phase != current_phase + 1 {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
@@ -728,7 +698,6 @@ pub fn evolve_char(
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    // 任务事件：干员精英化（EvolveChar）。
     crate::mission::on_evolve_char(state, package, dest_evolve_phase)?;
     crate::mission::on_collection_char_training(state, package, now, gold, 0)?;
     record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: current_phase })?;
@@ -844,7 +813,7 @@ pub fn upgrade_char_level_max_use_item(
     let Some(max_level) = phase_max_level(package, &char_id, phase) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    // 已满级不应再消耗满级券（客户端不显示入口，但服务端必须幂等拒绝，防白扣道具）。
+    // 满级时客户端隐藏入口，重复请求也不能扣券。
     if char_i64(&char, "level").unwrap_or(1) >= max_level {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }

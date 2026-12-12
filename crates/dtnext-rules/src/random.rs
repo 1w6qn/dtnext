@@ -1,7 +1,6 @@
 //! 确定性 SplitMix64 原语；种子来源、预处理和抽样策略由业务调用方保留。
 //!
-//! 有状态接口每次先累加固定步长，再混合输出，不以输出覆盖状态。WAL 重放依赖
-//! 这一推进方式，以及调用方在空池、单元素池等分支中的取值次数。
+//! 先递增状态再混合输出。空池和单元素池是否取值会影响后续序列。
 
 /// Fold bytes into an existing FNV-1a hash without changing seed framing or field order.
 pub(crate) fn fnv1a_add(hash: &mut u64, bytes: &[u8]) {

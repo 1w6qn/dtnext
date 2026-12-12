@@ -5,7 +5,6 @@ pub use error::{Error, Result};
 
 use serde::Deserialize;
 
-/// 服务端配置；由 Default 单独定义缺省值。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {

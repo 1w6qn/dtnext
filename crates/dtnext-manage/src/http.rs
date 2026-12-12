@@ -76,8 +76,7 @@ pub async fn serve<B: Backend + 'static>(
         lua_console_ports,
         local_listener: address.ip().is_loopback(),
     });
-    // Backend trait 的 async fn 未加 Send 限定（保持骨架签名不变），所以连接任务用
-    // LocalSet::spawn_local 在管理面线程内运行。管理面是低流量控制面，单线程足够。
+    // Backend 的异步方法不保证 Send，连接任务须留在管理面线程。
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async move {
@@ -123,7 +122,6 @@ async fn dispatch<B: Backend>(
     let started = Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
-    // requestId：16 hex，贯穿信封与日志（不含 token）。
     let rid = rand_hex(8);
     let resp = match route(req, &state, &rid).await {
         Ok(resp) => resp,
@@ -197,7 +195,6 @@ async fn route<B: Backend>(
         }
     }
 
-    // 只有可能带体的方法才读取，且先看 content-length 再限量读取。
     let body = if is_read {
         Bytes::new()
     } else {
@@ -456,9 +453,7 @@ async fn route<B: Backend>(
     }
 }
 
-// ---------------------------------------------------------------------------
 // 端点
-// ---------------------------------------------------------------------------
 
 const GOLD_GRANT_TTL: Duration = Duration::from_secs(300);
 
@@ -878,7 +873,6 @@ async fn metrics<B: Backend>(
     require_read(state, headers)?;
     let stats = shard_stats(state).await?;
     let players: usize = stats.iter().map(|s| s.players).sum();
-    // Phase 1 没有请求计数器，这里不伪造指标。
     Ok(json_ok(
         rid,
         json!({
@@ -910,9 +904,7 @@ async fn config<B: Backend>(
     ))
 }
 
-// ---------------------------------------------------------------------------
 // 会话（ticket → Cookie）
-// ---------------------------------------------------------------------------
 
 async fn session_ticket<B: Backend>(
     state: &State<B>,
@@ -999,9 +991,7 @@ async fn session_logout<B: Backend>(
     Ok(resp)
 }
 
-// ---------------------------------------------------------------------------
 // 鉴权
-// ---------------------------------------------------------------------------
 
 /// 已认证调用者：Bearer 或会话 Cookie。
 struct Caller {
@@ -1075,9 +1065,7 @@ fn require_write<B: Backend>(state: &State<B>, headers: &HeaderMap) -> Result<Ca
     Ok(caller)
 }
 
-// ---------------------------------------------------------------------------
 // 后端调用（统一 2s 超时）
-// ---------------------------------------------------------------------------
 
 async fn timed<F, T>(fut: F) -> Result<T, ApiError>
 where
@@ -1122,9 +1110,7 @@ fn shard_json(stat: &ShardStat) -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------
 // 控制台静态资源（编译期内嵌）
-// ---------------------------------------------------------------------------
 
 fn console<B: Backend>(
     ctx: &ManageContext<B>,
@@ -1178,9 +1164,7 @@ fn console<B: Backend>(
     Ok(resp)
 }
 
-// ---------------------------------------------------------------------------
 // 请求体 / 响应辅助
-// ---------------------------------------------------------------------------
 
 fn only_get(method: &Method) -> Result<(), ApiError> {
     if method == Method::GET || method == Method::HEAD {
@@ -1290,9 +1274,7 @@ fn clear_cookie_header() -> HeaderValue {
     .expect("valid clear cookie")
 }
 
-// ---------------------------------------------------------------------------
 // 参数解析
-// ---------------------------------------------------------------------------
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -1365,9 +1347,7 @@ fn pct_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-// ---------------------------------------------------------------------------
 // 错误信封
-// ---------------------------------------------------------------------------
 
 struct ApiError {
     status: StatusCode,
