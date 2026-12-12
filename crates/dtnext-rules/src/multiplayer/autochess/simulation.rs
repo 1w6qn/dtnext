@@ -736,7 +736,7 @@ fn empty_team() -> Value {
 }
 
 pub(super) fn has_run(state: &mut PlayerState, activity: &str) -> bool {
-    state.get(&Run::path(activity)).is_some()
+    state.contains(&Run::path(activity))
 }
 
 fn empty_battle(activity: &str) -> Value {
