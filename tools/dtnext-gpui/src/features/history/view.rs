@@ -5,10 +5,11 @@ use gpui_component::{Disableable, button::Button};
 
 use super::{Activity, Category, Phase, beijing_time};
 use super::state::Catalog;
+use super::slots::SavedSlots;
 use crate::{
     Desktop, Field, Page, launch_value,
     commands::Tool,
-    window::{button, card, page_title, secondary_menu},
+    window::{bounded_results, button, card, page_tabs, page_title, secondary_menu},
 };
 
 const PAGE_SIZE: usize = 6;
@@ -95,6 +96,80 @@ impl Desktop {
         if let Some(row) = self.history.activity() {
             return self.history_detail(row, cx);
         }
+        let tabs = page_tabs(
+            [(false, "history-catalog", "活动目录"), (true, "history-saves", "已有存档")],
+            self.history.saved.is_some(),
+            !self.tasks.busy() && !self.history.saved.as_ref().is_some_and(|s| s.loading),
+            cx, |ui, saved, cx| {
+                if saved {
+                    ui.load_history_slots(cx);
+                } else {
+                    ui.history.saved = None;
+                    cx.notify();
+                }
+            },
+        );
+        let page = match &self.history.saved {
+            Some(saved) => self.history_slots(saved, cx),
+            None => self.history_catalog(window, cx),
+        };
+        div().flex().flex_col().min_w_0().gap_3().child(tabs).child(page)
+    }
+
+    fn history_slots(&self, saved: &SavedSlots, cx: &mut Context<Self>) -> Div {
+        let p = self.appearance.palette();
+        let enabled = !self.tasks.busy() && !saved.loading;
+        let mut view = div().flex().flex_col().gap_3().w_full().min_w_0()
+            .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
+                .child(page_title("历史存档"))
+                .child(button("history-refresh-slots", "刷新存档与原包", false, enabled)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.load_history_slots(cx)))));
+        if saved.loading {
+            let action = if saved.rows.is_empty() { "正在查找历史存档…" } else { "正在核对原包和活动期次…" };
+            return view.child(div().text_sm().child(action));
+        }
+        if let Some(error) = &saved.error {
+            view = view.child(div().text_sm().child(error.clone()));
+        }
+        if saved.rows.is_empty() {
+            let source = if launch_value("HISTORYROOT").is_empty() {
+                "原桌面入口和独立历史入口"
+            } else {
+                "指定的历史存档目录"
+            };
+            return view.child(div().text_sm().text_color(p.muted).child(format!("{source}中未发现历史存档。")));
+        }
+        let missing = saved.rows.iter().any(|slot| slot.package.is_none());
+        if missing {
+            view = view.child(div().flex().flex_wrap().gap_2().items_center()
+                .child(div().text_sm().child("部分存档缺少原包。补回对应内容包后刷新，或打开原资源库。"))
+                .child(button("history-find-original", "打开本机资源", false, enabled)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx)))));
+        }
+        let rows = div().flex().flex_col().gap_2().children(saved.rows.iter().enumerate().map(|(i, slot)| {
+            let slot = slot.clone();
+            let time = match &slot.time {
+                Ok(time) => format!("上次停留在 {}（北京时间）", date(*time, "%Y-%m-%d %H:%M:%S")),
+                Err(reason) => reason.clone(),
+            };
+            let label = slot.package.as_ref().map_or("缺少原包", |pkg| pkg.label.as_str());
+            let can_select = enabled && slot.package.is_some() && slot.time.is_ok();
+            div().min_w_0().flex().flex_wrap().items_center().gap_2().p_3()
+                .rounded_lg().bg(p.panel).border_1().border_color(p.border)
+                .child(div().min_w_0().flex_grow().flex().flex_col().gap_1()
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("{} · {} · 槽 {}", slot.source(), slot.activity, slot.name)))
+                    .child(div().text_sm().text_color(p.muted).child(time))
+                    .child(div().text_sm().child(format!("{label} · {}…", &slot.hash[..12]))))
+                .child(Button::new(("history-restore", i)).label("选回原包")
+                    .tooltip(format!("内容哈希 {} · {} · {}", slot.hash, slot.activity, slot.name))
+                    .disabled(!can_select)
+                    .on_click(cx.listener(move |ui, _, _, cx| ui.open_history_slot(slot.clone(), cx))))
+        }));
+        view.child(bounded_results(("history-saved-slots", 0), rows))
+    }
+
+    fn history_catalog(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let Some(rows) = self.history.catalog.rows() else {
             if self.history.catalog_loading() {
@@ -215,11 +290,19 @@ impl Desktop {
         let busy = self.tasks.busy();
         let has_rewards = row.reward_end > row.end;
         let verified = self.verified_history(cx).ok().map(|(_, result)| result);
-        let slot = self.value(Field::HistorySlot, cx);
-        let checked_slot = self.history.flow.verified_slot(&slot, self.history.standalone);
-        let back = button("history-back", "返回活动目录", false, !busy)
+        let restored = self.history.restored_slot();
+        let (slot, root) = restored.map_or_else(
+            || (self.value(Field::HistorySlot, cx), self.history_root(self.history.standalone).ok()),
+            |slot| (slot.name.clone(), Some(slot.root.clone())),
+        );
+        let checked_slot = root.as_ref().and_then(|path| self.history.flow.verified_slot(&slot, path));
+        let back_label = if restored.is_some() { "返回已有存档" } else { "返回活动目录" };
+        let back = button("history-back", back_label, false, !busy)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.history.selected = None;
+                if let Some(saved) = &mut this.history.saved {
+                    saved.opened = None;
+                }
                 this.history.flow.clear();
                 cx.notify();
             }));
@@ -267,7 +350,7 @@ impl Desktop {
             );
         }
         let mut timing = card(cx, "漫游时段", "").child(phases);
-        if self.history.phase == Phase::Resume && checked_slot.is_none() {
+        if self.history.phase == Phase::Resume && checked_slot.is_none() && restored.is_none() {
             timing = timing.child(div().text_sm().text_color(p.muted).child(
                 "已有存档从上次停留时间继续，新存档从作战首日开始。",
             ));
@@ -325,12 +408,19 @@ impl Desktop {
         }
         let mut launch = div().min_w_0().flex().flex_col().gap_2()
             .pt_2().border_t_1().border_color(p.border);
-        let save_summary = match checked_slot {
-            Some(result) => match result.saved_time {
-                Some(time) => format!("存档槽 {slot} · 上次停留在 {}（北京时间）", date(time, "%Y-%m-%d %H:%M:%S")),
-                None => format!("存档槽 {slot} · 新存档"),
-            },
-            None => format!("存档槽 {slot}"),
+        let save_summary = if let Some(saved) = restored {
+            let label = saved.package.as_ref().map_or("", |pkg| pkg.label.as_str());
+            let time = saved.time.as_ref().map(|t| date(*t, "%Y-%m-%d %H:%M:%S")).unwrap_or_default();
+            format!("{} · {} · 槽 {slot} · 上次停留在 {time}（北京时间）\n原包 {label} · {}…",
+                saved.source(), saved.activity, &saved.hash[..12])
+        } else {
+            match checked_slot {
+                Some(result) => match result.saved_time {
+                    Some(time) => format!("存档槽 {slot} · 上次停留在 {}（北京时间）", date(time, "%Y-%m-%d %H:%M:%S")),
+                    None => format!("存档槽 {slot} · 新存档"),
+                },
+                None => format!("存档槽 {slot}"),
+            }
         };
         launch = launch.child(div().text_sm().text_color(p.muted).child(save_summary));
         let game_ready = self.game_directory(cx).is_some();
@@ -340,7 +430,7 @@ impl Desktop {
                 || !crate::launch_value("MAINWORKDIR").is_empty()
                 || self.history_roster_service().is_some();
             launch = launch.child(div().text_color(p.text).child(format!(
-                "将进入 {}（北京时间）", date(result.time, "%Y-%m-%d %H:%M")
+                "将进入 {}（北京时间） · 历史资源 {}", date(result.time, "%Y-%m-%d %H:%M"), result.version
             )));
             if !game_ready {
                 launch = launch.child(self.render_game_source(cx));
@@ -363,7 +453,7 @@ impl Desktop {
         };
         let settings = button(
             "history-options",
-            if self.history.advanced { "收起设置" } else { "存档与启动设置" },
+            if self.history.advanced { "收起设置" } else if restored.is_some() { "启动设置" } else { "存档与启动设置" },
             false,
             true,
         ).on_click(cx.listener(|this, _, _, cx| {
@@ -373,7 +463,11 @@ impl Desktop {
         view = view.child(timing.child(launch.child(
             div().flex().flex_wrap().gap_2().child(action).child(settings)
         )));
-        if self.history.advanced {
+        if self.history.advanced && restored.is_some() {
+            if verified.is_none() || game_ready {
+                view = view.child(self.render_game_source(cx));
+            }
+        } else if self.history.advanced {
             let mut options = card(cx, "存档与启动设置", "").child(self.row("存档槽", Field::HistorySlot, None, cx));
             if crate::launch_value("HISTORYROOT").is_empty() {
                 let mut locations = div().flex().flex_wrap().items_center().gap_2()

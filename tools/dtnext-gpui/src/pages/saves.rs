@@ -39,6 +39,7 @@ struct Backup {
     label: String,
     rescue: bool,
     size: u64,
+    package_hash: Option<String>,
 }
 
 impl Backup {
@@ -65,6 +66,8 @@ impl Backup {
 struct BackupList {
     entries: Vec<Backup>,
     limit: usize,
+    #[serde(rename = "currentPackageHash")]
+    current_package_hash: Option<String>,
 }
 
 impl BackupList {
@@ -440,13 +443,11 @@ impl SavesPage {
             }
         };
         if let Operation::Delete(id) | Operation::Restore(id) = &operation {
-            ensure!(
-                self.backups
-                    .as_ref()
-                    .and_then(|list| list.find(id))
-                    .is_some(),
-                "备份清单已变化，请刷新后重新选择"
-            );
+            let list = self.backups.as_ref().context("请刷新备份清单")?;
+            let entry = list.find(id).context("备份清单已变化，请刷新后重新选择")?;
+            if matches!(&operation, Operation::Restore(_)) {
+                ensure!(entry.package_hash == list.current_package_hash, "请先切回备份使用的内容包");
+            }
         }
         let official_source = match &operation {
             Operation::Import(file) => super::official::imported_snapshot_uid(repo, file),
@@ -772,8 +773,9 @@ impl Desktop {
                             .justify_start()
                             .disabled(self.tasks.busy())
                             .label(format!(
-                                "{}{}  ·  {} KiB",
+                                "{}{}  ·  {}  ·  {} KiB",
                                 if active { "✓ " } else { "" },
+                                if entry.package_hash == backups.current_package_hash { "匹配" } else { "需切换" },
                                 entry.title(),
                                 entry.size.div_ceil(1024)
                             ))
@@ -791,11 +793,24 @@ impl Desktop {
                     );
                 }
                 let matching = plan.filter(|p| matches!(&p.operation, Operation::Restore(id) | Operation::Delete(id) if id == &row.id));
+                let compatible = row.package_hash == backups.current_package_hash;
+                let pack = row.package_hash.as_deref().unwrap_or("无内容包");
+                let hint = if compatible {
+                    "内容包匹配，可预览恢复。".to_owned()
+                } else if row.package_hash.is_none() {
+                    "该备份创建时未加载内容包，请在原实例配置下恢复。".to_owned()
+                } else if let Some(release) = self.releases.iter().find(|r| {
+                    r.package.file_name().and_then(|name| name.to_str()) == Some(pack)
+                }) {
+                    format!("请停服，在资源库切回 {} · {} 后重新启动。", release.client, release.assets)
+                } else {
+                    "本地资源库未找到原包，请先导入匹配的资源发布。".to_owned()
+                };
                 list = list.child(rows).child(
                     card(
                         cx,
                         row.title(),
-                        format!("备份 ID · {} · {} KiB", row.id, row.size.div_ceil(1024)),
+                        format!("备份 ID · {} · {} KiB\n{hint}\n内容包 · {pack}", row.id, row.size.div_ceil(1024)),
                     )
                     .child(
                         div()
@@ -803,7 +818,7 @@ impl Desktop {
                             .flex_wrap()
                             .gap_2()
                             .child(
-                                button("save-restore-selected", "预览恢复", false, writable)
+                                button("save-restore-selected", "预览恢复", false, writable && compatible)
                                     .on_click(cx.listener(move |ui, _, _, cx| {
                                         ui.save_action(Action::Restore(restore_id.clone()), cx)
                                     })),

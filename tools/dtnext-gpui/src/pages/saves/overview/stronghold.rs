@@ -40,7 +40,9 @@ struct Draft {
 #[derive(Deserialize)]
 struct Model {
     seasons: Vec<Season>,
-    busy: bool,
+    busy: Option<bool>,
+    #[serde(rename = "roomActive")]
+    room_active: Option<bool>,
     #[serde(default)]
     persistent: bool,
 }
@@ -50,11 +52,57 @@ struct Season {
     id: String,
     version: String,
     current: bool,
+    solo: Option<SoloProgress>,
     trophies: Option<i64>,
     balance: Option<i64>,
     earned: Option<i64>,
     strategies: Vec<Strategy>,
     modes: Vec<Mode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoloProgress {
+    version: String,
+    mode: String,
+    phase: String,
+    resume_phase: Option<String>,
+    round: Option<u64>,
+    hp: Option<i64>,
+    coin: Option<i64>,
+}
+
+impl SoloProgress {
+    fn summary(&self) -> String {
+        let phase = match self.phase.as_str() {
+            "briefing" => "开局情报",
+            "strategy" => "策略选择",
+            "diy" => "自选干员",
+            "loading" => "场景加载",
+            "specialPreparation" => "机变选择",
+            "preparation" => "准备中",
+            "battle" => "作战中",
+            "finished" => "待结算",
+            "paused" => match self.resume_phase.as_deref() {
+                Some("battle") => "作战暂离",
+                Some("specialPreparation") => "机变选择暂离",
+                Some("preparation") => "准备阶段暂离",
+                _ => "已暂离",
+            },
+            _ => "阶段未知",
+        };
+        let mut parts = vec![localized(&self.mode).to_owned(), self.version.clone(), phase.to_owned()];
+        if let Some(round) = self.round.filter(|round| *round > 0) {
+            parts.push(format!("第 {round} 回合"));
+        }
+        if let Some(hp) = self.hp {
+            parts.push(format!("目标生命 {hp}"));
+        }
+        if let Some(coin) = self.coin {
+            parts.push(format!("资金 {coin}"));
+        }
+        parts.join(" · ")
+    }
 }
 
 #[derive(Deserialize)]
@@ -106,6 +154,7 @@ impl Desktop {
             .seasons
             .iter()
             .find(|s| view.season.as_ref() == Some(&s.id))
+            .or_else(|| model.seasons.iter().find(|s| s.solo.is_some()))
             .or_else(|| model.seasons.iter().find(|s| s.current))
             .or_else(|| model.seasons.last())
         else {
@@ -117,7 +166,7 @@ impl Desktop {
         };
         let reason = if overview.source != "live" {
             Some("当前为只读快照。要修改，请启动启用了存档写入的本机服务。")
-        } else if model.busy {
+        } else if model.busy != Some(false) {
             Some("请先退出协作房间，或结束并结算当前模拟，然后刷新。")
         } else if !season.current {
             Some("这不是正在开放的赛季，只能查看。")
@@ -150,6 +199,14 @@ impl Desktop {
                     ))
                 }),
             ));
+        }
+        if let Some(run) = &season.solo {
+            output = output.child(div().text_sm().text_color(p.text).child(run.summary()));
+        }
+        if model.room_active == Some(true) {
+            output = output.child(div().text_sm().child("联合模拟正在组队或对局中。"));
+        } else if overview.source == "snapshot" {
+            output = output.child(div().text_sm().text_color(p.muted).child("离线快照不含联合房间状态。"));
         }
         if let Some(reason) = reason {
             output = output.child(div().text_sm().text_color(p.muted).child(reason));

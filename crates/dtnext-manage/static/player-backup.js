@@ -18,7 +18,7 @@ function syncBackupControls() {
   $("backupCreate").disabled = backups.busy;
   for (const button of $("backupRows").querySelectorAll("button")) {
     button.hidden = !writable;
-    button.disabled = backups.busy;
+    button.disabled = backups.busy || button.dataset.mismatch === "true";
   }
 }
 
@@ -64,12 +64,19 @@ async function loadBackups() {
       const actions = document.createElement("td");
       const group = document.createElement("div");
       group.className = "actions";
-      group.append(backupButton("preview", "预览恢复", entry.id), backupButton("delete", "删除", entry.id));
+      const compatible = entry.packageHash === result.currentPackageHash;
+      const preview = backupButton("preview", "预览恢复", entry.id);
+      preview.dataset.mismatch = String(!compatible);
+      group.append(preview, backupButton("delete", "删除", entry.id));
       actions.append(group);
-      row.append(cell(entry.label || "手动备份"), cell(catalogTime(entry.createdAt)), cell(formatBytes(entry.size)), actions);
+      const pack = cell(compatible ? "匹配" : "需切回原包");
+      const hash = document.createElement("code");
+      hash.textContent = entry.packageHash ?? "无内容包";
+      pack.append(hash);
+      row.append(cell(entry.label || "手动备份"), cell(catalogTime(entry.createdAt)), cell(formatBytes(entry.size)), pack, actions);
       return row;
     });
-    $("backupRows").replaceChildren(...(rows.length ? rows : [rowMessage(4, "暂无备份")]));
+    $("backupRows").replaceChildren(...(rows.length ? rows : [rowMessage(5, "暂无备份")]));
     setText("backupStatus", result.entries.length + " / " + result.limit + " 个备份位。恢复需要一个空位留作自动备份。");
     syncBackupControls();
   } catch (error) {
