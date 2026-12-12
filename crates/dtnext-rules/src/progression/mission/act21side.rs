@@ -10,25 +10,6 @@ pub(crate) struct SiracusanoBattle<'a> {
     pub squad: &'a Value,
 }
 
-fn definitions<'a>(
-    pkg: &'a Package,
-    id: &'a str,
-    with_rewards: bool,
-) -> impl Iterator<Item = MissionDef> + 'a {
-    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-        .filter(move |row| row.str("MissionGroup") == Some(id))
-        .filter_map(move |row| {
-            let mut meta = meta_from_record(pkg, row.str("Id")?, &row, Some(ACTIVITY_MISSION_TYPE));
-            if with_rewards {
-                meta.rewards = rewards_of(pkg, &row);
-            }
-            Some(meta)
-        })
-}
-
 fn unlocked(state: &mut PlayerState) -> bool {
     stage_state(state, "main_01-10") >= 2
 }
@@ -44,7 +25,7 @@ pub fn refresh_siracusano(
     if !unlocked(state) {
         return Ok(());
     }
-    for meta in definitions(pkg, edition, false) {
+    for meta in activity_definitions(pkg, edition, false) {
         if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == 0
             && conditions_met(state, pkg, &meta)
         {
@@ -181,7 +162,7 @@ pub(crate) fn record_siracusano_battle(
     if !matches!(battle.rank, 2 | 3) || !unlocked(state) {
         return Ok(());
     }
-    for meta in definitions(pkg, edition, false) {
+    for meta in activity_definitions(pkg, edition, false) {
         if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED
             || !conditions_met(state, pkg, &meta)
             || !matches_battle(state, &meta, battle)
@@ -243,7 +224,7 @@ pub(super) fn confirm_siracusano_missions(
     };
     let mut one = [String::new()];
     let ids = activity_claim_ids(activity_id, claim, &group, &mut one);
-    let definitions: HashMap<_, _> = definitions(pkg, activity_id, true)
+    let definitions: HashMap<_, _> = activity_definitions(pkg, activity_id, true)
         .map(|meta| (meta.id.clone(), meta))
         .collect();
     let mut seen = HashSet::new();

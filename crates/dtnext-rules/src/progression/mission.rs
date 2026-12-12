@@ -3238,41 +3238,45 @@ fn max_only_template(template: &str) -> bool {
     matches!(template, "StageWithEnemyKill" | "BattleWithEnemyKill")
 }
 
-/// 活动任务定义：桶名使用 ACTIVITY，而非 MissionData.Type 的内部枚举。
-fn activity_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
-    let list = root.list(ACTIVITY_MISSION_FIELD)?;
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
-        if entry.str("Id") != Some(mission_id) {
-            continue;
-        }
-        let mut meta = meta_from_record(pkg, mission_id, &entry, Some(ACTIVITY_MISSION_TYPE));
-        meta.rewards = rewards_of(pkg, &entry);
-        return Some(meta);
+fn activity_mission_rows(pkg: &Package) -> impl Iterator<Item = Record<'_>> {
+    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
+        .into_iter()
+        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
+}
+
+fn group_mission_rows<'a>(
+    pkg: &'a Package,
+    group_id: &'a str,
+) -> impl Iterator<Item = Record<'a>> + 'a {
+    activity_mission_rows(pkg).filter(move |row| row.str("MissionGroup") == Some(group_id))
+}
+
+/// 活动任务桶名使用 ACTIVITY，进度刷新时跳过奖励解析。
+fn activity_definition(pkg: &Package, row: &Record<'_>, with_rewards: bool) -> Option<MissionDef> {
+    let mut meta = meta_from_record(pkg, row.str("Id")?, row, Some(ACTIVITY_MISSION_TYPE));
+    if with_rewards {
+        meta.rewards = rewards_of(pkg, row);
     }
-    None
+    Some(meta)
+}
+
+fn activity_definitions<'a>(
+    pkg: &'a Package,
+    group_id: &'a str,
+    with_rewards: bool,
+) -> impl Iterator<Item = MissionDef> + 'a {
+    group_mission_rows(pkg, group_id)
+        .filter_map(move |row| activity_definition(pkg, &row, with_rewards))
+}
+
+fn activity_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
+    let row = activity_mission_rows(pkg).find(|row| row.str("Id") == Some(mission_id))?;
+    activity_definition(pkg, &row, true)
 }
 
 pub(crate) fn activity_missions_for_group(pkg: &Package, group_id: &str) -> Vec<MissionDef> {
-    let Some(list) = pkg
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-    else {
-        return Vec::new();
-    };
-    (0..list.len())
-        .filter_map(|index| list.table(index))
-        .filter(|row| row.str("MissionGroup") == Some(group_id))
-        .filter_map(|row| {
-            let id = row.str("Id")?;
-            let mut meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
-            meta.rewards = rewards_of(pkg, &row);
-            Some(meta)
-        })
-        .collect()
+    activity_definitions(pkg, group_id, true).collect()
 }
 
 pub(crate) fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
@@ -3393,17 +3397,8 @@ fn update_act13d5_missions(
     if !group_unlocked(state, &group) {
         return Ok(0);
     }
-    let Some(list) = pkg
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-    else {
-        return Ok(0);
-    };
     let mut touched = 0;
-    for row in (0..list.len()).filter_map(|index| list.table(index)) {
-        if row.str("MissionGroup") != Some(edition) {
-            continue;
-        }
+    for row in group_mission_rows(pkg, edition) {
         let Some(id) = row.str("Id") else {
             continue;
         };
@@ -3571,19 +3566,12 @@ fn update_deepsea_missions(
     if !group_unlocked(state, &group) {
         return Ok(0);
     }
-    let Some(rows) = pkg
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-    else {
-        return Ok(0);
-    };
     let mut touched = 0;
-    for row in (0..rows.len()).filter_map(|index| rows.table(index)) {
+    for row in group_mission_rows(pkg, group_id) {
         let Some(id) = row.str("Id") else {
             continue;
         };
-        if row.str("MissionGroup") != Some(group_id)
-            || !group.mission_ids.iter().any(|mission_id| mission_id == id)
+        if !group.mission_ids.iter().any(|mission_id| mission_id == id)
             || state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED
         {
             continue;

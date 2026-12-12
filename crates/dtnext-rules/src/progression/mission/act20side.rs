@@ -27,22 +27,6 @@ pub(super) fn is_edition(id: &str) -> bool {
     matches!(id, ORIGINAL | RERUN)
 }
 
-fn definitions<'a>(pkg: &'a Package, id: &'a str) -> impl Iterator<Item = MissionDef> + 'a {
-    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-        .filter(move |row| row.str("MissionGroup") == Some(id))
-        .filter_map(move |row| {
-            Some(meta_from_record(
-                pkg,
-                row.str("Id")?,
-                &row,
-                Some(ACTIVITY_MISSION_TYPE),
-            ))
-        })
-}
-
 fn target(meta: &MissionDef) -> i64 {
     match meta.template.as_str() {
         "Act20sideSeekAccessories" | "Act20sideApprovalCar" => int_or(param_at(meta, 1), 0),
@@ -109,7 +93,7 @@ pub(crate) fn refresh_act20side(
     let Some(group) = activity_group(pkg, activity_id) else {
         return Ok(());
     };
-    for meta in definitions(pkg, activity_id) {
+    for meta in activity_definitions(pkg, activity_id, false) {
         refresh_claim(state, pkg, now, &meta, &group)?;
     }
     Ok(())
@@ -194,7 +178,7 @@ pub(crate) fn record_act20side(
     let Some(group) = activity_group(pkg, activity_id) else {
         return Ok(());
     };
-    for meta in definitions(pkg, activity_id) {
+    for meta in activity_definitions(pkg, activity_id, false) {
         if let Some(advance) = car_advance(&meta, &event) {
             if !is_pack_claim || activity_reward_window_open(state, pkg, now, &meta, &group) {
                 update_on_event(state, pkg, &group, &meta, advance)?;
@@ -284,7 +268,7 @@ pub(crate) fn record_act20side_battle(
     let Some(group) = activity_group(pkg, id) else {
         return Ok(());
     };
-    for meta in definitions(pkg, id) {
+    for meta in activity_definitions(pkg, id, false) {
         let Some(advance) = battle_advance(&meta, battle) else {
             continue;
         };
