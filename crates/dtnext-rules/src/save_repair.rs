@@ -102,10 +102,11 @@ fn normalize(value: &mut Value, default: &Value) {
     }
     if let (Some(fields), Some(defaults)) = (value.as_object_mut(), default.as_object()) {
         for (key, default) in defaults {
-            normalize(
-                fields.entry(key.clone()).or_insert_with(|| default.clone()),
-                default,
-            );
+            if let Some(field) = fields.get_mut(key) {
+                normalize(field, default);
+            } else {
+                fields.insert(key.clone(), default.clone());
+            }
         }
     }
 }
@@ -128,12 +129,10 @@ fn repair_records(root: &mut Map<String, Value>) {
                 .and_then(Value::as_str)
                 .is_some_and(|id| !id.is_empty())
     });
+    let character_defaults = json!({"favorPoint":0.0,"potentialRank":0,"mainSkillLvl":1,
+        "level":1,"exp":0,"evolvePhase":0,"gainTime":0});
     for character in chars.values_mut() {
-        normalize(
-            character,
-            &json!({"favorPoint":0.0,"potentialRank":0,"mainSkillLvl":1,
-            "level":1,"exp":0,"evolvePhase":0,"gainTime":0}),
-        );
+        normalize(character, &character_defaults);
         repair_profile(character);
         if let Some(templates) = character.get_mut("tmpl").filter(|v| !v.is_null()) {
             normalize(templates, &json!({}));
@@ -145,19 +144,18 @@ fn repair_records(root: &mut Map<String, Value>) {
             }
         }
     }
-    let roster = chars.clone();
+    // 暂借整张干员表，保留 chars 键的位置，跨分区核对后原位放回。
+    let roster = std::mem::take(chars);
     let building = root
         .get_mut("building")
         .and_then(Value::as_object_mut)
         .unwrap();
     if let Some(chars) = building.get_mut("chars").and_then(Value::as_object_mut) {
         chars.retain(|inst, value| roster.contains_key(inst) && value.is_object());
+        let defaults = json!({"lastApAddTime":0,"ap":0.0,"roomSlotId":"",
+            "index":-1,"changeScale":0.0,"workTime":0,"privateRooms":[]});
         for (inst, character) in chars {
-            normalize(
-                character,
-                &json!({"lastApAddTime":0,"ap":0.0,"roomSlotId":"",
-                "index":-1,"changeScale":0.0,"workTime":0,"privateRooms":[]}),
-            );
+            normalize(character, &defaults);
             character
                 .as_object_mut()
                 .unwrap()
@@ -195,6 +193,7 @@ fn repair_records(root: &mut Map<String, Value>) {
             normalize(rooms_by_type, &json!({}));
         }
     }
+    root.get_mut("troop").unwrap()["chars"] = Value::Object(roster);
 }
 
 fn repair_replay_flags(root: &mut Map<String, Value>) {
@@ -286,10 +285,10 @@ fn repair_completed_training(root: &mut Map<String, Value>) {
 }
 
 fn repair_profile(profile: &mut Value) {
-    normalize(
-        profile,
-        &json!({"skills":[],"equip":{},"defaultSkillIndex":-1}),
-    );
+    static PROFILE: OnceLock<Value> = OnceLock::new();
+    static SKILL: OnceLock<Value> = OnceLock::new();
+    let defaults = PROFILE.get_or_init(|| json!({"skills":[],"equip":{},"defaultSkillIndex":-1}));
+    normalize(profile, defaults);
     if let Some(equip) = profile.get_mut("currentEquip") {
         if !equip.is_null() && !equip.is_string() {
             *equip = Value::Null;
@@ -302,14 +301,14 @@ fn repair_profile(profile: &mut Value) {
             .and_then(Value::as_str)
             .is_some_and(|id| !id.is_empty())
     });
+    let defaults = SKILL.get_or_init(|| {
+        json!({"unlock":0,"state":0,"specializeLevel":0,"completeUpgradeTime":-1})
+    });
     for skill in skills {
         if let Some(unlock) = skill.get_mut("unlock").filter(|v| v.is_boolean()) {
             *unlock = json!(if unlock.as_bool() == Some(true) { 1 } else { 0 });
         }
-        normalize(
-            skill,
-            &json!({"unlock":0,"state":0,"specializeLevel":0,"completeUpgradeTime":-1}),
-        );
+        normalize(skill, defaults);
     }
     if let Some(equips) = profile.get_mut("equip").and_then(Value::as_object_mut) {
         equips.retain(|_, equip| equip.is_object());
@@ -393,17 +392,54 @@ fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
     Ok(())
 }
 
+fn read_snapshot(state: &mut PlayerState) -> Result<Value> {
+    dtnext_json::from_slice(&state.storage_bytes()).context("decode player for repair")
+}
+
 /// 在 JSON 副本上规划，不触碰原状态或其脏位；无 IO、无隐式时钟和随机数。
 pub fn prepare(
     state: &mut PlayerState,
     package: Option<&Package>,
     uid: &str,
 ) -> Result<RepairPlan> {
-    let original: Value =
-        dtnext_json::from_slice(&state.storage_bytes()).context("decode player for repair")?;
-    let mut repaired = original.clone();
+    let original = read_snapshot(state)?;
+    plan(state, package, uid, &original)
+}
+
+/// 首次建档直接将修复结果合入待冻结的快照，原状态只用于读取修复依据。
+pub fn initial_snapshot(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    uid: &str,
+) -> Result<Value> {
+    let mut snapshot = read_snapshot(state)?;
+    let repair = plan(state, package, uid, &snapshot)?;
+    for (key, value) in repair.partitions {
+        PlayerState::validate_restored_partition(&key, &value)?;
+        snapshot[key] = value;
+    }
+    Ok(snapshot)
+}
+
+fn plan(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    uid: &str,
+    original: &Value,
+) -> Result<RepairPlan> {
     static SCHEMA: OnceLock<Value> = OnceLock::new();
     let schema = SCHEMA.get_or_init(|| dtnext_json::from_str(DEFAULTS).expect("save repair schema"));
+    let before = original.as_object().context("player state must be an object")?;
+    // 按存档顺序复制必要结构和可选修复分区，其他分区留在原快照中。
+    let mut repaired = Value::Object(
+        before.iter()
+            .filter(|(key, _)| {
+                schema.get(*key).is_some()
+                    || matches!(key.as_str(), "rlv2" | "roguelike" | "dnExt" | "background" | "homeTheme")
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    );
     normalize(&mut repaired, schema);
     if let Some(package) = package {
         if let Some(current) = repaired.pointer_mut("/rlv2/current") {
@@ -508,7 +544,9 @@ pub fn prepare(
     repair_completed_training(root);
     repair_replay_flags(root);
     let mut originals = Map::new();
-    changes(Some(&original), &repaired, "", &mut originals);
+    for (key, value) in root.iter() {
+        changes(before.get(key), value, &format!("/{}", pointer_segment(key)), &mut originals);
+    }
     if originals.is_empty() {
         return Ok(RepairPlan {
             partitions: Map::new(),
@@ -516,7 +554,6 @@ pub fn prepare(
         });
     }
     let paths = originals.keys().cloned().collect();
-    let root = repaired.as_object_mut().unwrap();
     // 备份本身损坏时也保留原值；不以空对象无声覆盖服务端隐藏状态。
     let ext = root.entry("dnExt").or_insert_with(|| json!({}));
     if !ext.is_object() {
@@ -545,14 +582,8 @@ pub fn prepare(
     for (path, before) in originals {
         saved.entry(path).or_insert(before);
     }
-    let before = original
-        .as_object()
-        .context("player state must be an object")?;
-    let partitions = root
-        .iter()
-        .filter(|(key, value)| before.get(*key) != Some(*value))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
+    let mut partitions = std::mem::take(root);
+    partitions.retain(|key, value| before.get(key) != Some(value));
     Ok(RepairPlan { partitions, paths })
 }
 
