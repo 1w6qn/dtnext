@@ -2,10 +2,8 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::{grant_rewards_with_chars, RewardBundle, RewardDecodeError};
 use crate::RuleError;
-
-const ITEM_TYPE: &str = "enum__Torappu_ItemType";
 
 /// 官方任务定义绑定计数与奖励；当前名片和活动分享配置均为无限计数、无奖励。
 pub fn confirm_share_mission(
@@ -62,25 +60,12 @@ fn reward_bundles(package: &Package, mission: Record<'_>) -> Result<Vec<RewardBu
     let Some(list) = mission.list("RewardsList") else {
         return Ok(Vec::new());
     };
-    (0..list.len())
-        .map(|index| {
-            let reward = list
-                .table(index)
-                .ok_or_else(|| RuleError::internal("分享任务奖励格式无效"))?;
-            let id = reward
-                .str("Id")
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::internal("分享任务奖励缺少物品 ID"))?;
-            let count = reward
-                .i64("Count")
-                .filter(|&count| count > 0)
-                .ok_or_else(|| RuleError::internal("分享任务奖励数量无效"))?;
-            let ty = reward
-                .i64("Type")
-                .and_then(|value| package.enum_name(ITEM_TYPE, value))
-                .filter(|&ty| ty != "NONE")
-                .ok_or_else(|| RuleError::internal("分享任务奖励物品类型无效"))?;
-            Ok(RewardBundle::new(id, count, ty))
+    RewardBundle::try_from_list(package, list).map_err(|error| {
+        RuleError::internal(match error {
+            RewardDecodeError::InvalidRecord => "分享任务奖励格式无效",
+            RewardDecodeError::MissingId => "分享任务奖励缺少物品 ID",
+            RewardDecodeError::InvalidCount => "分享任务奖励数量无效",
+            RewardDecodeError::InvalidType => "分享任务奖励物品类型无效",
         })
-        .collect()
+    })
 }
