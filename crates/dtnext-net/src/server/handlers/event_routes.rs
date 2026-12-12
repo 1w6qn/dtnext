@@ -5,170 +5,68 @@ use dtnext_rules::backflow::NativeRewardClaim;
 use dtnext_shard::player_ops;
 use dtnext_shard::player_ops::activity::Act5D1Action;
 
-pub(crate) async fn default_activity_shop_info(
-    ctx: PostContext<'_>,
-    req: request::ActivityGetShopListRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::DefaultActivityShopInfo { activity_id: req.activity_id })
-        .await
-}
-
-pub(crate) async fn default_activity_exchange_shop(
-    ctx: PostContext<'_>,
-    req: request::ActivityFirstExchangeShopRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::DefaultActivityExchangeShop {
+crate::bindings::player_commands! {
+    default_activity_shop_info(req: request::ActivityGetShopListRequest) =>
+        player_ops::activity::DefaultActivityShopInfo { activity_id: req.activity_id };
+    default_activity_exchange_shop(req: request::ActivityFirstExchangeShopRequest) =>
+        player_ops::activity::DefaultActivityExchangeShop {
             activity_id: req.activity_id,
             good_id: req.good_id,
             count: req.count,
-        })
-        .await
-}
-
-pub(crate) async fn type_act9d0_read_news(
-    ctx: PostContext<'_>,
-    req: request::Act9D0ReadNewsRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::Act9D0ReadNews {
+        };
+    type_act9d0_read_news(req: request::Act9D0ReadNewsRequest) =>
+        player_ops::activity::Act9D0ReadNews {
             activity_id: req.activity_id,
             news_ids: req.news_ids,
-        })
-        .await
-}
-
-pub(crate) async fn act5d0_get_reward(
-    ctx: PostContext<'_>,
-    req: request::Act5D0MileStoneRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::Act5D0ClaimReward {
+        };
+    act5d0_get_reward(req: request::Act5D0MileStoneRequest) =>
+        player_ops::activity::Act5D0ClaimReward {
             activity_id: req.activity_id,
             reward_id: req.reward_id,
-        })
-        .await
-}
-
-pub(crate) async fn act5d1_get_info(
-    ctx: PostContext<'_>,
-    req: request::Act5D1GetDetailRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::Act5D1 {
-            action: Act5D1Action::GetInfo {
-                activity_id: req.activity_id,
-                keys: req.keys.unwrap_or_default(),
-            },
-        })
-        .await
-}
-
-pub(crate) async fn act5d1_get_goods_list(
-    ctx: PostContext<'_>,
-    req: request::Act5D1GetGoodsListRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::Act5D1 {
+        };
+    act5d1_get_info(req: request::Act5D1GetDetailRequest) => player_ops::activity::Act5D1 {
+        action: Act5D1Action::GetInfo {
+            activity_id: req.activity_id,
+            keys: req.keys.unwrap_or_default(),
+        },
+    };
+    act5d1_get_goods_list(req: request::Act5D1GetGoodsListRequest) =>
+        player_ops::activity::Act5D1 {
             action: Act5D1Action::GetGoodsList { activity_id: req.activity_id },
-        })
-        .await
-}
-
-pub(crate) async fn act5d1_buy_rune(
-    ctx: PostContext<'_>,
-    req: request::Act5D1BuyRuneRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::Act5D1 {
-            action: Act5D1Action::BuyRune {
-                activity_id: req.activity_id,
-                stage_id: req.stage_id,
-                rune_id: req.rune_id,
-            },
-        })
-        .await
-}
-
-pub(crate) async fn act5d1_buy_goods(
-    ctx: PostContext<'_>,
-    req: request::Act5D1BuyGoodsRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::Act5D1 {
-            action: Act5D1Action::BuyGoods {
-                activity_id: req.activity_id,
-                good_id: req.good_id,
-                count: req.count,
-            },
-        })
-        .await
-}
-
-pub(crate) async fn act36side_confirm_dex_nav_reward(
-    ctx: PostContext<'_>,
-    req: request::FoodHandbookClaimCollectRewardRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::side_story::Act36SideClaim { activity_id: req.activity_id }).await
-}
-
-pub(crate) async fn act55side_settle_game(
-    ctx: PostContext<'_>,
-    req: request::Act55SideSettleGameRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::side_story::Act55SideSettleGame {
+        };
+    act5d1_buy_rune(req: request::Act5D1BuyRuneRequest) => player_ops::activity::Act5D1 {
+        action: Act5D1Action::BuyRune {
+            activity_id: req.activity_id,
+            stage_id: req.stage_id,
+            rune_id: req.rune_id,
+        },
+    };
+    act5d1_buy_goods(req: request::Act5D1BuyGoodsRequest) => player_ops::activity::Act5D1 {
+        action: Act5D1Action::BuyGoods {
+            activity_id: req.activity_id,
+            good_id: req.good_id,
+            count: req.count,
+        },
+    };
+    act36side_confirm_dex_nav_reward(req: request::FoodHandbookClaimCollectRewardRequest) =>
+        player_ops::side_story::Act36SideClaim { activity_id: req.activity_id };
+    act55side_settle_game(req: request::Act55SideSettleGameRequest) =>
+        player_ops::side_story::Act55SideSettleGame {
             activity_id: req.activity_id,
             newspaper_id: req.newspaper_id,
             cards: req.card_list,
-        })
-        .await
-}
-
-pub(crate) async fn user_check_in(ctx: PostContext<'_>, _: request::CheckInRequest) -> PlayerResponse {
-    ctx.player().execute(player_ops::activity::CheckIn {}).await
-}
-
-pub(crate) async fn user_recv_long_term_check_in_reward(
-    ctx: PostContext<'_>,
-    req: request::ReceiveLongTermCheckInRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::UserRecvLongTermCheckInReward { group_id: req.group_id })
-        .await
-}
-
-pub(crate) async fn activity_get_chain_log_in_reward(
-    ctx: PostContext<'_>,
-    req: request::GetChainLogInRewardRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::activity::ActivityChainLogInReward { index: req.index }).await
-}
-
-pub(crate) async fn activity_get_chain_log_in_final_rewards(
-    ctx: PostContext<'_>,
-    _: request::GetChainLogInFinalRewardsRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::activity::ActivityChainLogInFinalRewards {}).await
-}
-
-pub(crate) async fn backflow_v2_get_show_detail(
-    ctx: PostContext<'_>,
-    req: request::BackflowV2GetShowDetailRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::BackflowV2ShopPreview { shop_ids: req.shop_id_list })
-        .await
-}
-
-pub(crate) async fn backflow_v2_get_disposable_reward(
-    ctx: PostContext<'_>,
-    _: request::BackflowV2GetDisposableRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Welcome })
-        .await
+        };
+    user_check_in(_: request::CheckInRequest) => player_ops::activity::CheckIn {};
+    user_recv_long_term_check_in_reward(req: request::ReceiveLongTermCheckInRewardRequest) =>
+        player_ops::activity::UserRecvLongTermCheckInReward { group_id: req.group_id };
+    activity_get_chain_log_in_reward(req: request::GetChainLogInRewardRequest) =>
+        player_ops::activity::ActivityChainLogInReward { index: req.index };
+    activity_get_chain_log_in_final_rewards(_: request::GetChainLogInFinalRewardsRequest) =>
+        player_ops::activity::ActivityChainLogInFinalRewards {};
+    backflow_v2_get_show_detail(req: request::BackflowV2GetShowDetailRequest) =>
+        player_ops::activity::BackflowV2ShopPreview { shop_ids: req.shop_id_list };
+    backflow_v2_get_disposable_reward(_: request::BackflowV2GetDisposableRewardRequest) =>
+        player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Welcome };
 }
 
 pub(crate) async fn backflow_v2_get_sign_in_reward(
@@ -199,63 +97,25 @@ pub(crate) async fn backflow_v2_get_mission_reward(
         .await
 }
 
-pub(crate) async fn backflow_v2_auto_get_reward(
-    ctx: PostContext<'_>,
-    _: request::BackflowV2AutoGetRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::AllMissions })
-        .await
-}
-
-pub(crate) async fn backflow_v2_get_point_reward(
-    ctx: PostContext<'_>,
-    _: request::BackflowV2GetPointRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Points })
-        .await
-}
-
-pub(crate) async fn backflow_claim(
-    ctx: PostContext<'_>,
-    req: request::BackflowClaimRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::BackflowClaim {
-            kind: req.kind.to_owned(),
-            id: req.id,
-            index: req.index,
-        })
-        .await
-}
-
-pub(crate) async fn activity_get_open_server_check_in_reward(
-    ctx: PostContext<'_>,
-    req: request::GetOpenServerCheckInRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::ActivityOpenServerCheckInReward { index: req.index })
-        .await
-}
-
-pub(crate) async fn template_trap_set_trap_squad(
-    ctx: PostContext<'_>,
-    req: request::SetTemplateTrapRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::TemplateTrapSetSquad {
+crate::bindings::player_commands! {
+    backflow_v2_auto_get_reward(_: request::BackflowV2AutoGetRewardRequest) =>
+        player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::AllMissions };
+    backflow_v2_get_point_reward(_: request::BackflowV2GetPointRewardRequest) =>
+        player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Points };
+    backflow_claim(req: request::BackflowClaimRequest) => player_ops::activity::BackflowClaim {
+        kind: req.kind.to_owned(),
+        id: req.id,
+        index: req.index,
+    };
+    activity_get_open_server_check_in_reward(req: request::GetOpenServerCheckInRewardRequest) =>
+        player_ops::activity::ActivityOpenServerCheckInReward { index: req.index };
+    template_trap_set_trap_squad(req: request::SetTemplateTrapRequest) =>
+        player_ops::activity::TemplateTrapSetSquad {
             trap_domain_id: req.trap_domain_id,
             trap_squad: req.trap_squad,
-        })
-        .await
-}
-
-pub(crate) async fn performance_story_start_story(
-    ctx: PostContext<'_>,
-    req: request::PerformanceStoryRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::activity::PerformanceStoryStart { story_id: req.story_id }).await
+        };
+    performance_story_start_story(req: request::PerformanceStoryRequest) =>
+        player_ops::activity::PerformanceStoryStart { story_id: req.story_id };
 }
 
 pub(crate) async fn survey_start_survey(

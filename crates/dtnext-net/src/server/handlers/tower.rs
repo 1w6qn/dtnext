@@ -4,32 +4,15 @@ use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
 use dtnext_shard::player_ops;
 
-pub(crate) async fn create_game(
-    ctx: PostContext<'_>,
-    req: request::ClimbTowerCreateGameRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::tower::TowerCreateGame {
-            tower: req.tower,
-            is_hard: req.is_hard.unwrap_or(false),
-        })
-        .await
-}
-
-pub(crate) async fn init_god_card(
-    ctx: PostContext<'_>,
-    req: request::ClimbTowerInitGodCardRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::tower::TowerInitGodCard { god_card_id: req.god_card_id }).await
-}
-
-pub(crate) async fn init_game(
-    ctx: PostContext<'_>,
-    req: request::ClimbTowerInitGameRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::tower::TowerInitGame { strategy: req.strategy, tactical: req.tactical })
-        .await
+crate::bindings::player_commands! {
+    create_game(req: request::ClimbTowerCreateGameRequest) => player_ops::tower::TowerCreateGame {
+        tower: req.tower,
+        is_hard: req.is_hard.unwrap_or(false),
+    };
+    init_god_card(req: request::ClimbTowerInitGodCardRequest) =>
+        player_ops::tower::TowerInitGodCard { god_card_id: req.god_card_id };
+    init_game(req: request::ClimbTowerInitGameRequest) =>
+        player_ops::tower::TowerInitGame { strategy: req.strategy, tactical: req.tactical };
 }
 
 pub(crate) async fn init_card(
@@ -52,53 +35,22 @@ pub(crate) async fn init_card(
         .await
 }
 
-pub(crate) async fn battle_start(
-    ctx: PostContext<'_>,
-    req: request::ClimbTowerBattleStartRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::tower::TowerBattleStart { stage_id: req.stage_id }).await
-}
-
-pub(crate) async fn battle_finish(
-    ctx: PostContext<'_>,
-    req: request::ClimbTowerBattleFinishRequest,
-) -> PlayerResponse {
-    ctx.player().execute(player_ops::tower::TowerBattleFinish { data: req.data }).await
-}
-
-pub(crate) async fn halftime_recruit(
-    ctx: PostContext<'_>,
-    req: request::ClimbTowerHalftimeRecruitRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::tower::TowerRecruit {
+crate::bindings::player_commands! {
+    battle_start(req: request::ClimbTowerBattleStartRequest) =>
+        player_ops::tower::TowerBattleStart { stage_id: req.stage_id };
+    battle_finish(req: request::ClimbTowerBattleFinishRequest) =>
+        player_ops::tower::TowerBattleFinish { data: req.data };
+    halftime_recruit(req: request::ClimbTowerHalftimeRecruitRequest) =>
+        player_ops::tower::TowerRecruit {
             group_id: req.group_id.unwrap_or_default(),
             char_id: req.char_id.unwrap_or_default(),
             give_up: req.give_up.unwrap_or(false),
-        })
-        .await
-}
-
-pub(crate) async fn recrute_sub_god_card(
-    ctx: PostContext<'_>,
-    req: request::ClimbTowerRecruitSubGodCardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::tower::TowerChooseSubGodCard { sub_god_card_id: req.sub_god_card_id })
-        .await
-}
-
-pub(crate) async fn settle_game(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
-    ctx.player().execute(player_ops::tower::TowerSettleGame {}).await
-}
-
-pub(crate) async fn layer_reward(
-    ctx: PostContext<'_>,
-    req: request::ClimbTowerLayerFirstPassRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::tower::TowerLayerReward { tower: req.tower, layers: req.layers })
-        .await
+        };
+    recrute_sub_god_card(req: request::ClimbTowerRecruitSubGodCardRequest) =>
+        player_ops::tower::TowerChooseSubGodCard { sub_god_card_id: req.sub_god_card_id };
+    settle_game(_: ()) => player_ops::tower::TowerSettleGame {};
+    layer_reward(req: request::ClimbTowerLayerFirstPassRewardRequest) =>
+        player_ops::tower::TowerLayerReward { tower: req.tower, layers: req.layers };
 }
 
 pub(crate) async fn season_missons_award(

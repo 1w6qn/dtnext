@@ -3,84 +3,34 @@ use crate::server::{bad_request, PostContext};
 use dtnext_contract::request;
 use dtnext_shard::player_ops;
 
-pub(crate) async fn use_item(ctx: PostContext<'_>, req: request::UseItemRequest) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::building::UseItem {
-            item_id: req.item_id,
-            inst_id: req.inst_id,
-            count: req.count.unwrap_or(0),
-        })
-        .await
-}
-
-pub(crate) async fn change_secretary(
-    ctx: PostContext<'_>,
-    req: request::ChangeSecretaryRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::ChangeSecretary {
+crate::bindings::player_commands! {
+    use_item(req: request::UseItemRequest) => player_ops::building::UseItem {
+        item_id: req.item_id,
+        inst_id: req.inst_id,
+        count: req.count.unwrap_or(0),
+    };
+    change_secretary(req: request::ChangeSecretaryRequest) =>
+        player_ops::profile::ChangeSecretary {
             char_inst_id: req.char_inst_id,
             skin_id: Some(req.skin_id),
-        })
-        .await
-}
-
-pub(crate) async fn change_avatar(
-    ctx: PostContext<'_>,
-    req: request::ChangeAvatarRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::ChangeAvatar {
-            avatar_type: req.avatar_type,
-            avatar_id: req.avatar_id,
-        })
-        .await
-}
-
-pub(crate) async fn change_resume(
-    ctx: PostContext<'_>,
-    req: request::ChangeResumeRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::ChangeResume { resume: req.resume })
-        .await
-}
-
-pub(crate) async fn bind_nick_name(
-    ctx: PostContext<'_>,
-    req: request::BindNickNameRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::BindNickName {
-            nick_name: req.nick_name,
-        })
-        .await
-}
-
-pub(crate) async fn use_rename_card(
-    ctx: PostContext<'_>,
-    req: request::UseRenameCardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::UseRenameCard {
-            item_id: req.item_id,
-            inst_id: req.inst_id,
-            nick_name: req.nick_name,
-        })
-        .await
-}
-
-pub(crate) async fn buy_ap(ctx: PostContext<'_>, _: request::BuyApRequest) -> PlayerResponse {
-    ctx.player().execute(player_ops::inventory::BuyAp {}).await
-}
-
-pub(crate) async fn exchange_diamond_shard(
-    ctx: PostContext<'_>,
-    req: request::ExchangeDiamondShardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::inventory::ExchangeDiamondShard { count: req.count })
-        .await
+        };
+    change_avatar(req: request::ChangeAvatarRequest) => player_ops::profile::ChangeAvatar {
+        avatar_type: req.avatar_type,
+        avatar_id: req.avatar_id,
+    };
+    change_resume(req: request::ChangeResumeRequest) =>
+        player_ops::profile::ChangeResume { resume: req.resume };
+    bind_nick_name(req: request::BindNickNameRequest) => player_ops::profile::BindNickName {
+        nick_name: req.nick_name,
+    };
+    use_rename_card(req: request::UseRenameCardRequest) => player_ops::profile::UseRenameCard {
+        item_id: req.item_id,
+        inst_id: req.inst_id,
+        nick_name: req.nick_name,
+    };
+    buy_ap(_: request::BuyApRequest) => player_ops::inventory::BuyAp {};
+    exchange_diamond_shard(req: request::ExchangeDiamondShardRequest) =>
+        player_ops::inventory::ExchangeDiamondShard { count: req.count };
 }
 
 pub(crate) async fn use_items(
@@ -103,113 +53,43 @@ pub(crate) async fn use_items(
         .await
 }
 
-pub(crate) async fn home_theme_change(
-    ctx: PostContext<'_>,
-    req: request::HomeThemeChangeRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::SetHomeTheme {
-            theme_id: req.theme_id,
-        })
-        .await
-}
-
-pub(crate) async fn set_background(
-    ctx: PostContext<'_>,
-    req: request::SetBackgroundRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::SetBackground { bg_id: req.bg_id })
-        .await
-}
-
-pub(crate) async fn bind_birthday(
-    ctx: PostContext<'_>,
-    req: request::BirthdaySettingRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::BindBirthday {
-            month: req.month,
-            day: req.day,
-        })
-        .await
-}
-
-pub(crate) async fn set_friend_private(
-    ctx: PostContext<'_>,
-    req: request::SetFriendPrivateRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::SetFriendPrivate {
+crate::bindings::player_commands! {
+    home_theme_change(req: request::HomeThemeChangeRequest) => player_ops::profile::SetHomeTheme {
+        theme_id: req.theme_id,
+    };
+    set_background(req: request::SetBackgroundRequest) =>
+        player_ops::profile::SetBackground { bg_id: req.bg_id };
+    bind_birthday(req: request::BirthdaySettingRequest) => player_ops::profile::BindBirthday {
+        month: req.month,
+        day: req.day,
+    };
+    set_friend_private(req: request::SetFriendPrivateRequest) =>
+        player_ops::profile::SetFriendPrivate {
             enabled: req.new_value != 0,
-        })
-        .await
-}
-
-pub(crate) async fn set_low_power(
-    ctx: PostContext<'_>,
-    req: request::SetLowPowerRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::SetLowPower {
-            new_value: req.new_value,
-        })
-        .await
-}
-
-pub(crate) async fn npc_audio_change_lan(
-    ctx: PostContext<'_>,
-    req: request::NpcAudioChangeLanRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::NpcAudioChangeLan {
+        };
+    set_low_power(req: request::SetLowPowerRequest) => player_ops::profile::SetLowPower {
+        new_value: req.new_value,
+    };
+    npc_audio_change_lan(req: request::NpcAudioChangeLanRequest) =>
+        player_ops::profile::NpcAudioChangeLan {
             char_id: req.id,
             voice_lan: req.voice_lan,
-        })
-        .await
-}
-
-pub(crate) async fn char_rotation_set_current(
-    ctx: PostContext<'_>,
-    req: request::CharRotationSetCurrentRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::CharRotationSetCurrent {
+        };
+    char_rotation_set_current(req: request::CharRotationSetCurrentRequest) =>
+        player_ops::profile::CharRotationSetCurrent {
             preset_id: req.inst_id,
-        })
-        .await
-}
-
-pub(crate) async fn char_rotation_set_preset_random(
-    ctx: PostContext<'_>,
-    req: request::CharRotationSetPresetRandomizedRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::CharRotationSetPresetRandom {
+        };
+    char_rotation_set_preset_random(req: request::CharRotationSetPresetRandomizedRequest) =>
+        player_ops::profile::CharRotationSetPresetRandom {
             enabled: req.enabled,
             preset_id: req.inst_id.unwrap_or_default(),
-        })
-        .await
-}
-
-pub(crate) async fn char_rotation_create_preset(
-    ctx: PostContext<'_>,
-    _: request::CharRotationCreatePresetRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::CharRotationCreatePreset {})
-        .await
-}
-
-pub(crate) async fn char_rotation_delete_preset(
-    ctx: PostContext<'_>,
-    req: request::CharRotationDeletePresetRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::profile::CharRotationDeletePreset {
+        };
+    char_rotation_create_preset(_: request::CharRotationCreatePresetRequest) =>
+        player_ops::profile::CharRotationCreatePreset {};
+    char_rotation_delete_preset(req: request::CharRotationDeletePresetRequest) =>
+        player_ops::profile::CharRotationDeletePreset {
             preset_id: req.inst_id,
-        })
-        .await
+        };
 }
 
 pub(crate) async fn char_rotation_update_preset(
@@ -228,13 +108,9 @@ pub(crate) async fn char_rotation_update_preset(
         .await
 }
 
-pub(crate) async fn user_receive_team_collection_reward(
-    ctx: PostContext<'_>,
-    req: request::ReceiveTeamCollectionRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::collection::TeamCollectionReward {
+crate::bindings::player_commands! {
+    user_receive_team_collection_reward(req: request::ReceiveTeamCollectionRewardRequest) =>
+        player_ops::collection::TeamCollectionReward {
             reward_id: req.reward_id,
-        })
-        .await
+        };
 }
