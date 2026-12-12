@@ -2,6 +2,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use crate::activities::shared::sidestory;
 use crate::RuleError;
 use crate::battle::{self, COMPLETE_STATE};
 use crate::grant::{RewardBundle, grant_rewards_with_chars, replicate_furniture};
@@ -13,64 +14,30 @@ pub(crate) const RETRO: &str = "permanent_sidestory_3_Code_Of_Brawl";
 const KIND: &str = "TYPE_ACT5D0";
 const MILESTONE: &str = "point_reward";
 
+const STAGES: sidestory::SideStoryStages = sidestory::SideStoryStages {
+    prefix: "act5d0_",
+    zone_prefixes: [RERUN, ORIGINAL],
+    retro: sidestory::Archive::Activity(RETRO),
+};
+
 pub fn stage_belongs(stage_id: &str) -> bool {
-    stage_id.starts_with("act5d0_")
+    STAGES.belongs(stage_id)
 }
 
 pub fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
-    let end = if rewards { "RewardEndTime" } else { "EndTime" };
-    [ORIGINAL, RERUN].into_iter().find(|id| {
-        package
-            .record("activity_table", "BasicInfo", id)
-            .is_some_and(|row| {
-                row.i64("StartTime")
-                    .zip(row.i64(end))
-                    .is_some_and(|(start, end)| start > 0 && (start..=end).contains(&now))
-            })
-    })
+    sidestory::edition_at(package, now, rewards, [ORIGINAL, RERUN])
 }
 
 pub(crate) fn accessible(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or(0)
-        >= 2
+    sidestory::stage_cleared(state, MAIN_ENTRY)
 }
 
 pub(crate) fn retro_stage(package: &Package, stage_id: &str, now: i64) -> bool {
-    stage_belongs(stage_id)
-        && edition_at(package, now, false).is_none()
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
+    STAGES.is_retro(package, stage_id, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn stage_open(package: &Package, stage_id: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage_id) {
-        return None;
-    }
-    let Some(edition) = edition_at(package, now, false) else {
-        return Some(retro_stage(package, stage_id, now));
-    };
-    let zone = package
-        .record("stage_table", "Stages", stage_id)
-        .and_then(|row| row.str("ZoneId"))
-        .and_then(|zone| {
-            zone.strip_prefix(RERUN)
-                .or_else(|| zone.strip_prefix(ORIGINAL))
-        });
-    Some(
-        zone.and_then(|zone| {
-            package.record("zone_table", "ZoneValidInfo", &format!("{edition}{zone}"))
-        })
-        .is_some_and(|range| {
-            range
-                .i64("StartTs")
-                .zip(range.i64("EndTs"))
-                .is_some_and(|(start, end)| (start..=end).contains(&now))
-        }),
-    )
+    STAGES.open(package, stage_id, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn player_stage_open(
@@ -92,20 +59,14 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    for id in ["act5d0_01", "act5d0_ex01"] {
-        if state.contains(&["dungeon", "stages", id])
-            || stage_open(package, id, now) != Some(true)
-            || !player_stage_open(state, package, id, now)
-        {
-            continue;
-        }
-        if let Some(stage) = battle::resolve_stage_at(package, id, now) {
-            if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                state.seed_dungeon_stage(id)?;
-            }
-        }
-    }
-    Ok(())
+    sidestory::seed_open_entries(
+        state,
+        package,
+        now,
+        ["act5d0_01", "act5d0_ex01"],
+        stage_open,
+        player_stage_open,
+    )
 }
 
 pub(crate) fn token_id(id: &str) -> Option<&'static str> {

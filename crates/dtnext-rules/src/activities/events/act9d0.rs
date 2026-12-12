@@ -633,8 +633,7 @@ pub(crate) fn adjust_drops(
         .drop_entries
         .iter()
         .any(|item| item.item_id == native_coin);
-    first.retain(|item| item.id != native_coin);
-    normal.retain(|item| item.id != native_coin);
+    sidestory::battle::clear_currency(first, normal, |item| item == native_coin);
     let Some(id) = edition_for_stage(package, &stage.stage_id, now) else {
         return;
     };
