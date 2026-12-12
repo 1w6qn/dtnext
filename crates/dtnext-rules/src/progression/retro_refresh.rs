@@ -211,7 +211,7 @@ impl RetroActivities {
 struct Plan {
     next_open: Option<i64>,
     retro: Map<String, Value>,
-    extension: Map<String, Value>,
+    marker: Map<String, Value>,
     retro_changed: bool,
     original_marker: Option<Value>,
     outcome: RetroRefresh,
@@ -220,18 +220,22 @@ struct Plan {
 }
 
 impl Plan {
+    fn marker_changed(&self) -> bool {
+        self.original_marker.as_ref().and_then(Value::as_object) != Some(&self.marker)
+    }
+
     fn changed(&self) -> bool {
-        self.retro_changed
-            || self.original_marker.as_ref() != self.extension.get("retro")
+        self.retro_changed || self.marker_changed()
     }
 
     fn prepare(self, state: &PlayerState, pkg: &Package, now: i64) -> Result<PlayerState, RuleError> {
         let mut prepared = state.fork();
+        let marker_changed = self.marker_changed();
         if self.retro_changed {
             prepared.set_value(&["retro"], Value::Object(self.retro))?;
         }
-        if self.original_marker.as_ref() != self.extension.get("retro") {
-            prepared.set_value(&["dnExt"], Value::Object(self.extension))?;
+        if marker_changed {
+            prepared.set_value(&["dnExt", "retro"], Value::Object(self.marker))?;
         }
         for id in self.opened_blocks {
             crate::act9d0::seed_retro_stages(&mut prepared, pkg, &id, now)?;
@@ -240,13 +244,15 @@ impl Plan {
     }
 }
 
-fn build_plan(state: &PlayerState, pkg: &Package, now: i64) -> Result<Plan, RuleError> {
+fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, RuleError> {
     let current_week = week(now)?;
     let constants = Constants::load(pkg)?;
     let mut retro = object(partition(state, "retro")?, "retro")?;
-    let mut extension = object(partition(state, "dnExt")?, "dnExt")?;
-    // 本计划只修改 dnExt.retro，保留其他扩展的原值和顺序。
-    let original_marker = extension.get_mut("retro").map(Value::take);
+    if state.contains(&["dnExt"]) && state.object_len(&["dnExt"]).is_none() {
+        return Err(RuleError::internal("回溯存档结构损坏：dnExt"));
+    }
+    let original_marker = state.get(&["dnExt", "retro"]);
+    let participated = state.get(&["dnExt", "act9d0", "participated"]);
     let mut marker = object(original_marker.clone(), "dnExt.retro")?;
 
     let coin = stored_count(retro.get("coin"), "retro.coin")?;
@@ -303,8 +309,7 @@ fn build_plan(state: &PlayerState, pkg: &Package, now: i64) -> Result<Plan, Rule
             outcome.added_blocks += 1;
             retro_changed = true;
         }
-        if extension.get("act9d0")
-            .and_then(|value| value.get("participated"))
+        if participated.as_ref()
             .and_then(|value| value.get(id))
             .and_then(Value::as_bool) == Some(true)
         {
@@ -368,11 +373,10 @@ fn build_plan(state: &PlayerState, pkg: &Package, now: i64) -> Result<Plan, Rule
     }
     // 无锚旧档只绑定当前周，不能凭含义未证的 lst/nst 追溯补发。
     marker.insert("refreshWeek".to_string(), Value::from(current_week));
-    extension.insert("retro".to_string(), Value::Object(marker));
     let mut plan = Plan {
         next_open,
         retro,
-        extension,
+        marker,
         retro_changed,
         original_marker,
         outcome,
@@ -479,11 +483,7 @@ pub fn claim_on_checkin(
         plan.retro
             .insert("coin".to_string(), Value::from(coin + granted));
         plan.retro.insert("supplement".to_string(), Value::Bool(true));
-        plan.extension
-            .get_mut("retro")
-            .and_then(Value::as_object_mut)
-            .expect("validated retro extension")
-            .insert("lastClaimTs".to_string(), Value::from(now));
+        plan.marker.insert("lastClaimTs".to_string(), Value::from(now));
     }
     let changed = plan.changed();
     let outcome = RetroClaim {
