@@ -461,10 +461,23 @@ fn clean_room_plan(
     }
     let storey_id = target.str("StoreyId").ok_or(MissingLayoutData)?;
     let storeys = layout.list("Storeys").ok_or(MissingLayoutData)?;
-    let storey = (0..storeys.len())
-        .filter_map(|i| storeys.table(i)?.table("Value"))
-        .find(|storey| storey.str("Id") == Some(storey_id))
-        .ok_or(MissingLayoutData)?;
+    // Native passage elevators may be attached directly to the control floor.
+    // An explicitly empty storey is not the same as a missing authored floor.
+    let floor_level = if storey_id.is_empty()
+        && target.i64("Category").and_then(|category| {
+            package.enum_name("enum__Torappu_BuildingData_RoomCategory", category)
+        }) == Some("ELEVATOR")
+    {
+        None
+    } else {
+        Some(
+            (0..storeys.len())
+                .filter_map(|i| storeys.table(i)?.table("Value"))
+                .find(|storey| storey.str("Id") == Some(storey_id))
+                .and_then(|storey| storey.i64("UnlockControlLevel"))
+                .ok_or(MissingLayoutData)?,
+        )
+    };
     let control_id = root.str("ControlSlotId").ok_or(MissingLayoutData)?;
     let level = existing.get(control_id).map_or(0, |slot| {
         let level = slot["level"].as_i64().unwrap_or(0);
@@ -474,7 +487,7 @@ fn clean_room_plan(
             _ => 0,
         }
     });
-    if level < storey.i64("UnlockControlLevel").ok_or(MissingLayoutData)? {
+    if floor_level.is_some_and(|required| level < required) {
         return Err(FloorLocked);
     }
 
