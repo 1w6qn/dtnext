@@ -112,6 +112,18 @@ impl PlayerState {
         })
     }
 
+    /// 只看名册中是否出现指定干员或模板，不校验实例号与皮肤所有权。
+    pub fn has_character_or_template(&mut self, char_id: &str) -> bool {
+        let Some(&index) = self.index.get("troop") else { return false };
+        let Ok(troop) = self.parts[index].tree_ref() else { return false };
+        let Some(Val::Obj(chars)) = troop.get("chars") else { return false };
+        chars.entries().any(|(_, value)| {
+            let Val::Obj(row) = value else { return false };
+            row.get("charId").and_then(Val::string_value).as_deref() == Some(char_id)
+                || row.contains_at(&["tmpl", char_id])
+        })
+    }
+
     /// 读取对象中的成员数，不克隆对象、键名或内容。
     pub fn object_len(&mut self, path: &[&str]) -> Option<usize> {
         let (head, rest) = path.split_first()?;
@@ -150,7 +162,7 @@ impl PlayerState {
 
     /// 把指定分区的完整 JSON 字节追加到 out（未改时直拷原始/共享字节）；
     /// 返回分区是否存在。用于恒下发整分区的端点（building/sync），省掉中间 String。
-    pub fn append_partition_json(&mut self, key: &str, out: &mut Vec<u8>) -> bool {
+    pub fn append_partition_json(&self, key: &str, out: &mut Vec<u8>) -> bool {
         let Some(&idx) = self.index.get(key) else {
             return false;
         };

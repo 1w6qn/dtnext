@@ -435,19 +435,17 @@ fn find_compatible_preset(
 /// assistant editors. Recover a missing/dangling selection without replacing
 /// existing presets or changing the player's current appearance.
 pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+    if state.get_str(&["charRotation", "current"]).is_some_and(|id| {
+        !id.is_empty() && state.object_len(&["charRotation", "preset", &id]).is_some()
+    }) {
+        return Ok(());
+    }
     let Ok(mut rotation) = rotation_value(state) else {
         return Ok(());
     };
-    let current = rotation.get("current").and_then(Value::as_str).map(str::to_owned);
     let Ok(presets) = preset_map(&mut rotation) else {
         return Ok(());
     };
-    if current.as_deref().filter(|id| !id.is_empty())
-        .and_then(|id| presets.get(id))
-        .is_some_and(Value::is_object)
-    {
-        return Ok(());
-    }
     let (Some(background), Some(theme), Some(char_id), Some(skin_id)) = (
         state.get_str(&["background", "selected"]),
         state.get_str(&["homeTheme", "selected"]),
@@ -456,7 +454,8 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
     ) else {
         return Ok(());
     };
-    if validate_background(state, package, &background).is_err()
+    if !state.has_character_or_template(&char_id)
+        || validate_background(state, package, &background).is_err()
         || validate_theme(state, package, &theme).is_err()
     {
         return Ok(());

@@ -2,7 +2,28 @@
 
 use std::sync::{Arc, Weak};
 
-use crate::{Obj, PlayerState, Val};
+use crate::{Obj, PlayerState, Raw, Val};
+
+/// 记录分区当前的存储表示，不触发解析，也不延长快照缓冲的生命周期。
+pub struct PartitionStamp(PartitionSource);
+
+enum PartitionSource {
+    Tree(Weak<Obj>),
+    Bytes(Weak<Vec<u8>>, std::ops::Range<usize>),
+    Packed(Weak<[u8]>),
+}
+
+impl PartitionStamp {
+    pub fn matches(&self, other: &Self) -> bool {
+        use PartitionSource::*;
+        match (&self.0, &other.0) {
+            (Tree(a), Tree(b)) => a.ptr_eq(b),
+            (Bytes(a, x), Bytes(b, y)) => x == y && a.ptr_eq(b),
+            (Packed(a), Packed(b)) => a.ptr_eq(b),
+            _ => false,
+        }
+    }
+}
 
 /// 不持有槽树的对象标记。嵌套写入经过 Arc::make_mut，旧弱引用会失效或指向旧树。
 pub struct ObjectStamp(Weak<Obj>);
@@ -14,6 +35,17 @@ impl ObjectStamp {
 }
 
 impl PlayerState {
+    pub fn partition_stamp(&self, key: &str) -> Option<PartitionStamp> {
+        use PartitionSource::*;
+        let part = &self.parts[*self.index.get(key)?];
+        Some(PartitionStamp(match &part.raw {
+            Some(Raw::Shared(bytes, range)) => Bytes(Arc::downgrade(bytes), range.clone()),
+            Some(Raw::Owned(bytes)) => Bytes(Arc::downgrade(bytes), 0..bytes.len()),
+            Some(Raw::Packed { bytes, .. }) => Packed(Arc::downgrade(bytes)),
+            None => Tree(Arc::downgrade(part.tree.as_ref()?)),
+        }))
+    }
+
     /// 仅标识分区内的对象，缺失或非对象时不能复用计算结果。
     pub fn object_stamp(&mut self, path: &[&str]) -> Option<ObjectStamp> {
         let (head, rest) = path.split_first()?;

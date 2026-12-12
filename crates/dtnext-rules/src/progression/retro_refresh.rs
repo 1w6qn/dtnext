@@ -5,8 +5,9 @@
 //! 主线活动常驻章节由活动规则投影，其余回溯块使用事相结晶解锁。
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{PartitionStamp, PlayerState};
 use serde_json::{json, Map, Value};
+use std::sync::{Arc, Weak};
 
 use crate::retro::{RETRO_ROOT_CLASS, RETRO_TABLE};
 use crate::RuleError;
@@ -104,8 +105,7 @@ fn week(now: i64) -> Result<i64, RuleError> {
     Ok(((i128::from(now) + 4 * 3600 + 3 * 86_400) / (7 * 86_400)) as i64)
 }
 
-fn partition(state: &mut PlayerState, key: &str) -> Result<Option<Value>, RuleError> {
-    // get() 对损坏根的解析可能消费缓冲，先通过无副作用字节接口检查。
+fn partition(state: &PlayerState, key: &str) -> Result<Option<Value>, RuleError> {
     let mut bytes = Vec::new();
     if !state.append_partition_json(key, &mut bytes) {
         return Ok(None);
@@ -210,6 +210,7 @@ impl RetroActivities {
 }
 
 struct Plan {
+    next_open: Option<i64>,
     retro: Map<String, Value>,
     extension: Map<String, Value>,
     retro_changed: bool,
@@ -225,8 +226,7 @@ impl Plan {
             || self.original_marker.as_ref() != self.extension.get("retro")
     }
 
-    fn commit(self, state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
-        // 直接调用规则时也不允许第二次写入失败留下半个刷新。
+    fn prepare(self, state: &PlayerState, pkg: &Package, now: i64) -> Result<PlayerState, RuleError> {
         let mut prepared = state.fork();
         if self.retro_changed {
             prepared.set_value(&["retro"], Value::Object(self.retro))?;
@@ -237,12 +237,11 @@ impl Plan {
         for id in self.opened_blocks {
             crate::act9d0::seed_retro_stages(&mut prepared, pkg, &id, now)?;
         }
-        *state = prepared;
-        Ok(())
+        Ok(prepared)
     }
 }
 
-fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, RuleError> {
+fn build_plan(state: &PlayerState, pkg: &Package, now: i64) -> Result<Plan, RuleError> {
     let current_week = week(now)?;
     let constants = Constants::load(pkg)?;
     let mut retro = object(partition(state, "retro")?, "retro")?;
@@ -277,6 +276,8 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
         ..RetroRefresh::default()
     };
     let mut opened_blocks = Vec::new();
+    let mut next_open: Option<i64> = None;
+    let mut remember_open = |ts: i64| next_open = Some(next_open.map_or(ts, |old| old.min(ts)));
     let mut retro_changed = coin.is_none()
         || supplement.is_none()
         || (outcome.weekly_reset && retro.get("supplement") != Some(&Value::Bool(false)))
@@ -287,7 +288,11 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
     let RetroActivities(records) = activities.as_ref().as_ref().map_err(Clone::clone)?;
     for activity in records {
         let activity = activity.as_ref().ok_or_else(|| RuleError::internal("回溯活动记录损坏"))?;
-        if activity.start < 0 || activity.start > now {
+        if activity.start < 0 {
+            continue;
+        }
+        if activity.start > now {
+            remember_open(activity.start);
             continue;
         }
         if !activity.valid_kind {
@@ -317,6 +322,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
             continue;
         };
         if *start > now {
+            remember_open(*start);
             continue;
         }
         if !trails.contains_key(id) {
@@ -365,6 +371,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
     marker.insert("refreshWeek".to_string(), Value::from(current_week));
     extension.insert("retro".to_string(), Value::Object(marker));
     let mut plan = Plan {
+        next_open,
         retro,
         extension,
         retro_changed,
@@ -377,20 +384,47 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
     Ok(plan)
 }
 
-/// 按官方内容补齐缺失块/轨迹，周一 04:00（UTC+8）重置一次不累计的领取机会。
-///
-/// 原有块/领奖进度不覆盖；未到 StartTime 的内容不播种。未知周锚的旧档本次只建立锚。
-pub fn refresh(
-    state: &mut PlayerState,
-    pkg: &Package,
+/// 只复用未产生变更的账号检查。签到领取独立构建计划，不能被此缓存跳过。
+pub struct CheckedRetro {
+    package: Weak<Package>,
+    retro: PartitionStamp,
+    extension: PartitionStamp,
+    checked_at: i64,
+    next_open: Option<i64>,
+}
+
+pub fn prepare_refresh(
+    state: &PlayerState,
+    pkg: &Arc<Package>,
     now: i64,
-) -> Result<RetroRefresh, RuleError> {
-    let plan = build_plan(state, pkg, now)?;
-    let outcome = plan.outcome.clone();
-    if outcome.changed {
-        plan.commit(state, pkg, now)?;
+    checked: &mut Option<CheckedRetro>,
+) -> Result<Option<PlayerState>, RuleError> {
+    let inputs = state.partition_stamp("retro").zip(state.partition_stamp("dnExt"));
+    if let (Some(last), Some((retro, extension))) = (checked.as_ref(), &inputs) {
+        if last.package.as_ptr() == Arc::as_ptr(pkg)
+            && now >= last.checked_at
+            && last.next_open.is_none_or(|start| now < start)
+            && week(now)? == week(last.checked_at)?
+            && last.retro.matches(retro)
+            && last.extension.matches(extension)
+        {
+            return Ok(None);
+        }
     }
-    Ok(outcome)
+    let plan = build_plan(state, pkg, now)?;
+    if plan.outcome.changed {
+        let prepared = plan.prepare(state, pkg, now)?;
+        *checked = None;
+        return Ok(Some(prepared));
+    }
+    *checked = inputs.map(|(retro, extension)| CheckedRetro {
+        package: Arc::downgrade(pkg),
+        retro,
+        extension,
+        checked_at: now,
+        next_open: plan.next_open,
+    });
+    Ok(None)
 }
 
 /// 成功签到后的自然补充，自包含 refresh；满仓保留机会，实际补入后才置 supplement=true。
@@ -434,7 +468,7 @@ pub fn claim_on_checkin(
         cap,
     };
     if changed {
-        plan.commit(state, pkg, now)?;
+        *state = plan.prepare(state, pkg, now)?;
     }
     Ok(outcome)
 }
