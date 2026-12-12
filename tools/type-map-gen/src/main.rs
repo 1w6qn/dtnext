@@ -547,36 +547,45 @@ fn tier_for(candidate: &[String], path: &[String], allow_prefix: bool) -> Option
     None
 }
 
-fn best_match(
-    words: &[String],
-    classes: &BTreeMap<String, ClassInfo>,
+struct Candidate<'a> {
+    name: &'a str,
+    root_protocol: bool,
+    words: Vec<String>,
+}
+
+fn candidates<'a>(
+    classes: &'a BTreeMap<String, ClassInfo>,
     suffix: &str,
-) -> Option<(String, Tier)> {
-    let mut candidates: Vec<(Tier, bool, usize, &str)> = Vec::new();
-    for (name, info) in classes {
-        if !name.ends_with(suffix) {
-            continue;
-        }
-        let mut class_words = split_words(name);
-        if class_words.len() < 2 {
-            continue;
-        }
-        class_words.pop();
-        if let Some(tier) =
-            tier_for(&class_words, words, false).or_else(|| tier_for(&class_words, words, true))
-        {
-            candidates.push((tier, info.root_protocol, class_words.len(), name.as_str()));
-        }
-    }
-    candidates.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then(b.1.cmp(&a.1))
-            .then(b.2.cmp(&a.2))
-            .then(a.3.cmp(b.3))
-    });
+) -> Vec<Candidate<'a>> {
+    classes
+        .iter()
+        .filter(|(name, _)| name.ends_with(suffix))
+        .filter_map(|(name, info)| {
+            let mut words = split_words(name);
+            if words.len() < 2 {
+                return None;
+            }
+            words.pop();
+            Some(Candidate { name, root_protocol: info.root_protocol, words })
+        })
+        .collect()
+}
+
+fn best_match(words: &[String], candidates: &[Candidate<'_>]) -> Option<(String, Tier)> {
     candidates
-        .first()
-        .map(|(tier, _, _, name)| ((*name).to_string(), *tier))
+        .iter()
+        .filter_map(|candidate| {
+            let tier = tier_for(&candidate.words, words, false)
+                .or_else(|| tier_for(&candidate.words, words, true))?;
+            Some((
+                tier,
+                candidate.root_protocol,
+                candidate.words.len(),
+                std::cmp::Reverse(candidate.name),
+            ))
+        })
+        .max()
+        .map(|(tier, _, _, std::cmp::Reverse(name))| (name.to_owned(), tier))
 }
 
 fn response_envelope(class: &str, classes: &BTreeMap<String, ClassInfo>) -> &'static str {
@@ -737,17 +746,19 @@ fn render(manifest: &ServiceCodeManifest, scan: &Scan, overrides: &OverrideFile)
         .keys()
         .filter(|name| name.ends_with("Response"))
         .count();
-    let mut mappings: Vec<Mapping> = Vec::new();
+    let requests = candidates(&scan.classes, "Request");
+    let responses = candidates(&scan.classes, "Response");
+    let mut mappings: Vec<Mapping> = Vec::with_capacity(manifest.codes.len());
     for row in &manifest.codes {
         let path = normalize_path(&row.path);
         let words = path_words(&path);
-        let request = best_match(&words, &scan.classes, "Request").map(|(class, tier)| TypeRef {
+        let request = best_match(&words, &requests).map(|(class, tier)| TypeRef {
             fields: resolved_fields(&class, &scan.classes),
             base: scan.classes.get(&class).and_then(|info| info.base.clone()),
             class,
             confidence: tier.as_str(),
         });
-        let response = best_match(&words, &scan.classes, "Response").map(|(class, tier)| TypeRef {
+        let response = best_match(&words, &responses).map(|(class, tier)| TypeRef {
             fields: resolved_fields(&class, &scan.classes),
             base: scan.classes.get(&class).and_then(|info| info.base.clone()),
             class,

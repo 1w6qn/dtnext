@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write as _;
 
 impl Contracts {
     pub(crate) fn render(&self) -> String {
@@ -213,19 +214,14 @@ fn render_get_bindings(handlers: &[HandlerDecl], out: &mut String) {
     out.push_str("            }\n        }\n    };\n}\n\n");
 }
 
-fn render_fields(reference: Option<&TypeRefDef>) -> String {
-    let Some(reference) = reference else {
-        return "[]".to_string();
-    };
-    let mut out = String::from("[");
-    for field in &reference.fields {
-        out.push_str(&format!(
-            "FieldSpec {{ name: {:?}, ty: {:?} }}, ",
-            field.name, field.ty
-        ));
+fn render_fields(reference: Option<&TypeRefDef>, out: &mut String) {
+    out.push('[');
+    if let Some(reference) = reference {
+        for field in &reference.fields {
+            write!(out, "FieldSpec {{ name: {:?}, ty: {:?} }}, ", field.name, field.ty).unwrap();
+        }
     }
     out.push(']');
-    out
 }
 
 fn render_types(type_map: &TypeMapFile, out: &mut String) {
@@ -251,32 +247,24 @@ fn render_types(type_map: &TypeMapFile, out: &mut String) {
             "init" => "EnvelopeKind::Init",
             _ => "EnvelopeKind::Plain",
         };
-        let request = match entry.request.as_ref() {
-            Some(reference) => format!("Some({:?})", reference.class),
-            None => "None".to_string(),
-        };
-        let response = match entry.response.as_ref() {
-            Some(reference) => format!("Some({:?})", reference.class),
-            None => "None".to_string(),
-        };
-        let response_base = entry
-            .response
-            .as_ref()
-            .and_then(|reference| reference.base.as_ref())
-            .map(|base| format!("Some({base:?})"))
-            .unwrap_or_else(|| "None".to_string());
+        let request = entry.request.as_ref().map(|reference| reference.class.as_str());
+        let response = entry.response.as_ref().map(|reference| reference.class.as_str());
+        let response_base = entry.response.as_ref().and_then(|reference| reference.base.as_deref());
         let confidence = entry
             .response
             .as_ref()
             .or(entry.request.as_ref())
             .map(|reference| reference.confidence.as_str())
             .unwrap_or("");
-        let request_fields = render_fields(entry.request.as_ref());
-        let response_fields = render_fields(entry.response.as_ref());
-        out.push_str(&format!(
-            "        TypeMapping {{ path: {:?}, request: {}, response: {}, response_base: {}, envelope: {}, confidence: {:?}, request_fields: &{}, response_fields: &{} }},\n",
-            entry.path, request, response, response_base, envelope, confidence, request_fields, response_fields
-        ));
+        write!(
+            out,
+            "        TypeMapping {{ path: {:?}, request: {request:?}, response: {response:?}, response_base: {response_base:?}, envelope: {envelope}, confidence: {confidence:?}, request_fields: &",
+            entry.path
+        ).unwrap();
+        render_fields(entry.request.as_ref(), out);
+        out.push_str(", response_fields: &");
+        render_fields(entry.response.as_ref(), out);
+        out.push_str(" },\n");
     }
     out.push_str("    ];\n\n");
     out.push_str("    /// 按路径精确查找（MAPPINGS 按 path 排序）。\n");
