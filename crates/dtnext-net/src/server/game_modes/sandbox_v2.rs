@@ -1,21 +1,12 @@
 use dtnext_contract::request;
 use dtnext_rules::sandbox_v2::Action;
-use dtnext_shard::player_ops::sandbox::SandboxV2;
+use dtnext_shard::player_ops::sandbox::SandboxV2 as SandboxCommand;
 use serde_json::json;
 
 use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
 
-macro_rules! command {
-    ($name:ident, $request:ident, $action:ident $(, $wire:literal => $field:ident)* $(,)?) => {
-        pub(crate) async fn $name(ctx: PostContext<'_>, req: request::$request) -> PlayerResponse {
-            let args = json!({"topicId": req.topic_id $(, $wire: req.$field)*});
-            ctx.player()
-                .execute(SandboxV2 { action: Action::$action, args })
-                .await
-        }
-    };
-}
+use super::sandbox_command as command;
 
 command!(change_topic, SandboxPermChangeTopicRequest, ChangeTopic);
 command!(pin_topic, SandboxPermPinTopicRequest, PinTopic);

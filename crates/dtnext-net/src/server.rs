@@ -44,6 +44,20 @@ mod activities {
 mod game_modes {
     pub(super) mod boss_rush;
     pub(super) mod rlv2;
+
+    macro_rules! sandbox_command {
+        ($name:ident, $request:ident, $action:ident $(, $wire:literal => $field:ident)* $(,)?) => {
+            pub(crate) async fn $name(ctx: PostContext<'_>, req: request::$request) -> PlayerResponse {
+                let args = json!({"topicId": req.topic_id $(, $wire: req.$field)*});
+                ctx.player()
+                    .execute(SandboxCommand { action: Action::$action, args })
+                    .await
+            }
+        };
+    }
+
+    use sandbox_command;
+
     pub(super) mod sandbox_v2;
     pub(super) mod sandbox_v3;
 }

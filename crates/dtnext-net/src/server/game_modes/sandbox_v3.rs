@@ -1,21 +1,12 @@
 use dtnext_contract::request;
 use dtnext_rules::sandbox_v3::Action;
-use dtnext_shard::player_ops::sandbox::SandboxV3;
+use dtnext_shard::player_ops::sandbox::SandboxV3 as SandboxCommand;
 use serde_json::json;
 
 use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, resolve_assist_snapshot};
 
-macro_rules! command {
-    ($name:ident, $request:ident, $action:ident $(, $wire:literal => $field:ident)* $(,)?) => {
-        pub(crate) async fn $name(ctx: PostContext<'_>, req: request::$request) -> PlayerResponse {
-            let args = json!({"topicId": req.topic_id $(, $wire: req.$field)*});
-            ctx.player()
-                .execute(SandboxV3 { action: Action::$action, args })
-                .await
-        }
-    };
-}
+use super::sandbox_command as command;
 
 command!(battle_finish, SandboxV3BattleFinishRequest, BattleFinish,
     "sandboxV3Data" => sandbox_v3_data, "data" => data, "battleData" => battle_data
@@ -71,7 +62,7 @@ pub(crate) async fn init_recruit(
         args["assistSnapshot"] = assist;
     }
     ctx.player()
-        .execute(SandboxV3 {
+        .execute(SandboxCommand {
             action: Action::InitRecruit,
             args,
         })
