@@ -8,10 +8,10 @@ use std::hash::{Hash, Hasher};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
+use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
@@ -128,7 +128,7 @@ pub fn start(
         started_at: now,
     };
     initialize(state, activity_id)?;
-    ext_set(state, &[EXT, activity_id, "pending"], serde_json::to_value(&battle)?)?;
+    ext_write(state, &[EXT, activity_id, "pending"], &battle)?;
     ext_set_i64(state, &[EXT, "sequence"], sequence)?;
     Ok(battle.id)
 }
@@ -200,12 +200,8 @@ pub fn finish(
     {
         return Err(RuleError::bad_request("视相博物馆战报校验失败"));
     }
-    let pending: Option<Battle> = ext_get(state, &[EXT, activity_id, "pending"])
-        .map(decode)
-        .transpose()?;
-    let receipt: Option<Receipt> = ext_get(state, &[EXT, activity_id, "receipt"])
-        .map(decode)
-        .transpose()?;
+    let pending: Option<Battle> = ext_read(state, &[EXT, activity_id, "pending"])?;
+    let receipt: Option<Receipt> = ext_read(state, &[EXT, activity_id, "receipt"])?;
     let active_report = pending
         .as_ref()
         .and_then(|battle| match_report(battle, data));
@@ -275,7 +271,7 @@ pub fn finish(
             unlock_badges,
         },
     };
-    ext_set(state, &[EXT, activity_id, "receipt"], serde_json::to_value(&receipt)?)?;
+    ext_write(state, &[EXT, activity_id, "receipt"], &receipt)?;
     ext_remove(state, &[EXT, activity_id, "pending"])?;
     Ok(receipt.finish)
 }
@@ -415,7 +411,7 @@ pub fn claim(
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
     let mut got = match state.get(&got_path) {
         None | Some(Value::Null) => Vec::new(),
-        Some(value) => decode::<Vec<String>>(value)?,
+        Some(value) => serde_json::from_value::<Vec<String>>(value)?,
     };
     let points = state
         .get_i64(&["activity", TYPE, activity_id, "milestone", "point"])
@@ -452,8 +448,4 @@ pub fn claim(
         milestone_list,
         items,
     })
-}
-
-fn decode<T: DeserializeOwned>(value: Value) -> Result<T, RuleError> {
-    serde_json::from_value(value).map_err(RuleError::from)
 }

@@ -13,7 +13,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::ext::{ext_get, ext_remove, ext_write};
 use crate::RuleError;
 
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
@@ -207,7 +207,7 @@ pub fn apply(
         }
         let (game, run) = Game::start(&activity, stage, uid, now)?;
         state.set_value(&game_path, serde_json::to_value(&game)?)?;
-        ext_set(state, &private_path, serde_json::to_value(&run)?)?;
+        ext_write(state, &private_path, &run)?;
         return Ok(Outcome::Started);
     }
 
@@ -231,7 +231,7 @@ pub fn apply(
     };
     let outcome = game.play(&activity, stage, &mut run, action)?;
     state.set_value(&game_path, serde_json::to_value(&game)?)?;
-    ext_set(state, &private_path, serde_json::to_value(&run)?)?;
+    ext_write(state, &private_path, &run)?;
     Ok(Outcome::Turn(outcome))
 }
 

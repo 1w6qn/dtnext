@@ -192,7 +192,7 @@ pub(crate) fn reconcile_import(
     package: &Package,
 ) -> Result<(), crate::RuleError> {
     let marker = &["favor", "sharedContentV1"];
-    if crate::ext::ext_get(state, marker).and_then(|value| value.as_str().map(str::to_owned))
+    if crate::ext::ext_get_str(state, marker)
         .as_deref() == Some(package.content_hash.as_str())
     {
         return Ok(());

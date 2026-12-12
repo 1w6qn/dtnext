@@ -39,8 +39,8 @@ fn can_recover_failure_support(record: &Value) -> bool {
 }
 
 pub(in crate::rlv2) fn run_seed(state: &mut PlayerState, current: &Value) -> u64 {
-    crate::ext::ext_get(state, RUN_SEED)
-        .and_then(|value| u64::from_str_radix(value.as_str()?, 16).ok())
+    crate::ext::ext_get_str(state, RUN_SEED)
+        .and_then(|value| u64::from_str_radix(&value, 16).ok())
         .unwrap_or_else(|| {
             let now = current["game"]["start"].as_i64().unwrap_or(0);
             let uid = state.get(&["status", "uid"]).unwrap_or(Value::Null);

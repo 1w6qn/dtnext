@@ -19,7 +19,7 @@ use super::super::{
 use crate::RuleError;
 use crate::char_growth::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
-use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
+use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set, ext_set_i64};
 use crate::workshop_synth::SeededRng;
 
 const THEME: &str = "rogue_6";
@@ -488,7 +488,7 @@ pub(in crate::rlv2) fn on_enter_floor(
         projected
     };
     let entry = entered_path(&key);
-    if ext_get(state, &entry).as_ref().and_then(Value::as_str) == Some(zone_id) {
+    if ext_get_str(state, &entry).as_deref() == Some(zone_id) {
         return Ok(false);
     }
     let effects = zone_entry_effects(pkg, current, zone_id);

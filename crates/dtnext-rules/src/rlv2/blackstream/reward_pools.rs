@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 pub(in crate::rlv2) const REVISION: &[&str] = &["rlv2", "run", "blackstreamPoolRevision"];
 
 pub(in crate::rlv2) fn uses_rarity(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get(state, REVISION).as_ref().and_then(serde_json::Value::as_str) == Some("rarityV1")
+    crate::ext::ext_get_str(state, REVISION).as_deref() == Some("rarityV1")
 }
 
 #[derive(Deserialize)]

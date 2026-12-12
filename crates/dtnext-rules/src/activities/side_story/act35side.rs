@@ -13,7 +13,7 @@ use dtnext_state::PlayerState;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::ext::{ext_get, ext_remove, ext_write};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::RuleError;
 
@@ -184,7 +184,7 @@ pub fn apply(
         let mut run = RunState::new(uid, activity_id, challenge_id, now);
         let course = Course::start(&activity, challenge_id, &mut run.rng)?;
         state.set_value(&path, serde_json::to_value(&course)?)?;
-        ext_set(state, &private, serde_json::to_value(&run)?)?;
+        ext_write(state, &private, &run)?;
         return Ok(Outcome::Updated);
     }
 
@@ -284,7 +284,7 @@ pub fn apply(
     }
 
     state.set_value(&path, serde_json::to_value(&course)?)?;
-    ext_set(state, &private, serde_json::to_value(&run)?)?;
+    ext_write(state, &private, &run)?;
     Ok(outcome)
 }
 
