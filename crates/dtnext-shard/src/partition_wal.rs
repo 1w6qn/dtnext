@@ -4,6 +4,7 @@ use dtnext_state::{ChangedPartitions, PlayerState};
 use dtnext_store::wal::Record;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::io::Write;
 
 pub(super) const OP_APPLIED: u16 = u16::MAX;
 const VERSION: u8 = 1;
@@ -15,10 +16,10 @@ const COMPRESS_RANGE: std::ops::RangeInclusive<usize> = 4096..=16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt<P = Map<String, Value>> {
+struct Receipt {
     version: u8,
     operation: u16,
-    state: AppliedState<P>,
+    state: AppliedState,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,27 +42,55 @@ impl AppliedState {
     }
 }
 
-pub(super) fn encode(operation: u16, state: AppliedState<ChangedPartitions>) -> Result<Vec<u8>> {
-    ensure!(operation != OP_APPLIED, "reserved applied-state WAL operation");
-    if let AppliedState::Snapshot { snapshot } = &state {
-        for (key, value) in snapshot.as_object().context("applied WAL snapshot must be an object")? {
-            PlayerState::validate_restored_partition(key, value)?;
-            ensure!(dtnext_json::fits_depth(value, PARTITION_DEPTH),
-                "partition {key} exceeds applied WAL JSON depth limit");
+#[derive(Default)]
+pub(super) struct Encoder {
+    json: Vec<u8>,
+    packed: Vec<u8>,
+}
+
+impl Encoder {
+    pub(super) fn encode(&mut self, operation: u16, state: AppliedState<ChangedPartitions>) -> Result<&[u8]> {
+        ensure!(operation != OP_APPLIED, "reserved applied-state WAL operation");
+        // 大快照使用过的缓冲不留给后续小收据。压缩区保留已初始化的空间。
+        for buffer in [&mut self.json, &mut self.packed] {
+            if buffer.capacity() > 1024 * 1024 {
+                *buffer = Vec::new();
+            }
         }
-    }
-    let json = serde_json::to_vec(&Receipt { version: VERSION, operation, state })?;
-    if COMPRESS_RANGE.contains(&json.len()) {
-        let compressed = lz4_flex::compress_prepend_size(&json);
-        let len = LZ4_TAG.len() + compressed.len();
-        if len < json.len() {
-            let mut payload = Vec::with_capacity(len);
-            payload.extend_from_slice(LZ4_TAG);
-            payload.extend_from_slice(&compressed);
-            return Ok(payload);
+        let json = &mut self.json;
+        json.clear();
+        match state {
+            AppliedState::Partitions { partitions } => {
+                write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"partitions","partitions":"#)?;
+                partitions.append_json(json)?;
+                json.extend_from_slice(b"}}");
+            }
+            AppliedState::Snapshot { snapshot } => {
+                for (key, value) in snapshot.as_object().context("applied WAL snapshot must be an object")? {
+                    PlayerState::validate_restored_partition(key, value)?;
+                    ensure!(dtnext_json::fits_depth(value, PARTITION_DEPTH),
+                        "partition {key} exceeds applied WAL JSON depth limit");
+                }
+                let state = AppliedState::Snapshot { snapshot };
+                serde_json::to_writer(&mut *json, &Receipt { version: VERSION, operation, state })?;
+            }
         }
+        if COMPRESS_RANGE.contains(&json.len()) {
+            let header = LZ4_TAG.len() + 4;
+            let capacity = header + lz4_flex::block::get_maximum_output_size(json.len());
+            if self.packed.len() < capacity {
+                self.packed.resize(capacity, 0);
+            }
+            let len = header + lz4_flex::block::compress_into(json, &mut self.packed[header..])?;
+            if len < json.len() {
+                let payload = &mut self.packed[..len];
+                payload[..LZ4_TAG.len()].copy_from_slice(LZ4_TAG);
+                payload[LZ4_TAG.len()..header].copy_from_slice(&(json.len() as u32).to_le_bytes());
+                return Ok(payload);
+            }
+        }
+        Ok(json)
     }
-    Ok(json)
 }
 
 pub(super) fn decode(record: &Record) -> Result<AppliedState> {

@@ -26,6 +26,7 @@ pub(super) struct ShardStore {
     /// 快照之后、尚未物化进 players 的 WAL 记录位置（按 uid 分组）。
     pending: HashMap<String, Vec<PendingRecord>>,
     wal: WalWriter,
+    encoder: partition_wal::Encoder,
     /// 追加失败后可能存在半条记录；在恢复扫描前禁止继续向该尾部写入。
     wal_failed: bool,
     /// 下一条 WAL 记录的序号。
@@ -113,6 +114,7 @@ impl ShardStore {
             db,
             pending: recovery.pending,
             wal: recovery.wal,
+            encoder: partition_wal::Encoder::default(),
             wal_failed: false,
             next_seq: recovery.next_seq,
             snapshot_seq,
@@ -200,12 +202,12 @@ impl ShardStore {
         op: u16,
         state: AppliedState<ChangedPartitions>,
         durability: AppendDurability,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<&[u8]> {
         if self.wal_failed {
             anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
         }
-        let payload = partition_wal::encode(op, state)?;
-        if let Err(err) = self.wal.append(ts, uid, OP_APPLIED, &payload, durability) {
+        let payload = self.encoder.encode(op, state)?;
+        if let Err(err) = self.wal.append(ts, uid, OP_APPLIED, payload, durability) {
             self.wal_failed = true;
             return Err(err);
         }
@@ -237,6 +239,7 @@ impl ShardStore {
         if resident {
             self.full_save.insert(uid.to_owned());
         } else {
+            let payload = payload.to_vec();
             self.pending
                 .entry(uid.to_owned())
                 .or_default()

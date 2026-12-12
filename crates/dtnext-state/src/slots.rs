@@ -290,6 +290,36 @@ impl Obj {
         out.push(b'}');
     }
 
+    /// 结果日志按 JSON 值编码。字段名前缀已在建树时规范化，原始叶子仍可能含转义或非规范数字。
+    pub(crate) fn encode_changes(&self, out: &mut Vec<u8>, remaining: usize) -> Result<()> {
+        let Some(depth) = remaining.checked_sub(1) else { bail!("partition too deep") };
+        out.push(b'{');
+        for (i, entry) in self.entries.iter().enumerate() {
+            out.extend_from_slice(&entry.head[usize::from(i == 0)..]);
+            match &entry.val {
+                Val::Obj(child) => child.encode_changes(out, depth)?,
+                Val::Raw(bytes) => match bytes.as_ref() {
+                    b"null" | b"true" | b"false" => out.extend_from_slice(bytes),
+                    b"[]" if depth > 0 => out.extend_from_slice(bytes),
+                    [b'"', ..] => match entry.val.string_value() {
+                        Some(std::borrow::Cow::Borrowed(_)) => out.extend_from_slice(bytes),
+                        text => serde_json::to_writer(&mut *out, &text)?,
+                    },
+                    _ => {
+                        let leaf = entry.val.to_value();
+                        if !dtnext_json::fits_depth(&leaf, depth) {
+                            bail!("partition too deep");
+                        }
+                        serde_json::to_writer(&mut *out, &leaf)?;
+                    }
+                },
+                value => value.encode(out),
+            }
+        }
+        out.push(b'}');
+        Ok(())
+    }
+
     pub(crate) fn to_value(&self) -> Value {
         let mut map = serde_json::Map::with_capacity(self.len());
         for entry in &self.entries {
