@@ -37,7 +37,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use dtnext_data::{List, Package, Record};
+use dtnext_data::Package;
+use crate::grant::{matching_replication_items, replication_entries};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -951,23 +952,6 @@ impl TemplateShopTables {
         Ok(Some((converted, tokens)))
     }
 
-}
-
-fn replication_entries<'a>(package: &'a Package, edition: &str) -> Option<List<'a>> {
-    package
-        .record("replicate_table", "Replications", edition)?
-        .list("ReplicateList")
-}
-
-fn matching_replication_items<'a: 'id, 'id>(
-    entries: List<'a>,
-    item_id: &'id str,
-) -> impl Iterator<Item = (Record<'a>, Record<'a>)> + 'id {
-    (0..entries.len()).filter_map(move |index| {
-        let row = entries.table(index)?;
-        let item = row.table("Item")?;
-        (item.str("Id") == Some(item_id)).then_some((row, item))
-    })
 }
 
 // These two shops skip incomplete exchange rows, rather than rejecting the purchase.
