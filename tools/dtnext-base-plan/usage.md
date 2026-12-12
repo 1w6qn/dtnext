@@ -1,17 +1,19 @@
 # 离线基建产出与排班
 
-以下命令均在仓库根目录执行。以存档导出 JSON 和对应内容包为输入，支持裸玩家对象与包在 `user` 内的导出。只调整副本，不改布局、不联网、不提交动作。要比较不同布局，可对各自已建成的存档快照复用同一个配置。
+规划只修改存档副本，不联网、不改布局、不提交动作。比较布局时，对不同已建成的存档使用同一配置。
+
+在桌面「玩法工具 → 离线基建规划」选择本机存档，或在仓库根目录运行以下命令。输入可为玩家 JSON 或含 `user` 的导出文件。
 
 ```powershell
 . ./scripts/env.ps1
 cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --config ./base-plan.json
 ```
 
-桌面控制台中打开「玩法工具 → 离线基建规划」，直接选本机存档并展开配置，无须导出或选择 JSON。命令行也可用 `--snapshot-db <state.redb>` 代替 `--save`，读取已提交的本机玩家（UID 1）数据。数据库被服务占用时请先正常停服；规划不会写入数据库。
+用 `--snapshot-db <state.redb>` 替代 `--save` 可只读已提交的本机玩家（UID 1）数据。库被占用时先正常停服。
 
-如果每天只上线一次，可在配置中设 `"visit_schedule": {"interval_hours": 24}`，用 `--hours 72` 比较三天收益；每隔 24 小时才允许收货、交单、加速和为下一班换人；设 `change_staff: false` 可锁定现有排班，仍会计算收货、交单和加速。`gold_reserve: 0` 允许消耗库存赤金，不要求把库存耗光；无人机超过容量会溢出，预设只分配实际攒下来的无人机。不传配置时仍保持原有默认行为。这份预设优化龙门币，不会切换到消耗材料的源石碎片配方。
+## 配置排班
 
-`base-plan.json` 示例：每 6、8、10 小时轮换上线，龙门币和经验按 2:1 计入目标；锁住某些房间的配方或人员，其余制造站允许自动在赤金与作战记录之间切换。
+以下 `base-plan.json` 每隔 6、8、10 小时循环换班，龙门币和经验权重为 2:1。部分房间锁定配方或人员，其余制造站可自动切换赤金与作战记录。
 
 ```json
 {
@@ -42,25 +44,35 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 | 配置 | 用法 |
 | --- | --- |
 | 时间 | `start`（Unix 秒，不早于存档时钟）；`hours`（1–168 小时）；`shift_hours`（1–24 小时，默认 8）；`shift_pattern`（可替换固定间隔，循环使用，最后一段截到计划终点）。每班只在结束时收货、交单和加速。 |
-| 目标与底线 | `objective` 可选 `lmd`、`experience`、`balanced`。混合目标按 `lmd_weight × 龙门币 + exp_weight × 经验` 排序。每次交单后保留 `gold_reserve`，不设则保留期初赤金；`end_gold_reserve`、`min_lmd`、`min_exp` 只在最后校验。要不吃库存，可把每班库存线设为期初赤金数量。 |
+| 目标与底线 | `objective` 选 `lmd`、`experience` 或 `balanced`。混合得分为 `lmd_weight × 龙门币 + exp_weight × 经验`。交单后保留 `gold_reserve`（默认期初赤金，0 可动用全部库存）。`end_gold_reserve`、`min_lmd`、`min_exp` 仅在期末校验。 |
 | 制造 | `default_production` 和按槽位优先的 `room_production` 支持 `keep`、`gold`、`experience`、`auto`，也可用 `{"formula":"3"}` 固定指定配方。自动配方从内容包已解锁的无料配方中选；经验按产出的实际经验值统计，按单位基础生产点挑选作战记录配方。不能指定未解锁或消耗材料的配方。经验、混合或设有经验下限时，未指定的默认制造策略为 `auto`。 |
 | 人员 | `change_staff: false` 保留全部驻扎；`locked_rooms` 仅锁定指定槽位的人员，不锁配方。未完成施工的房间不参与。 |
-| 无人机 | 默认不用。用 `max_drones` 指定总预算（可用期初库存）；或设 `drain_natural_drones: true` 从空槽起算，只用计划内恢复的无人机，两者不同时配置。`max_drones_per_shift` 可额外限制每次上线。优先级 `trade_first` 先提升龙门币交付，有剩余可加速经验；`experience_first` 先完成经验，再考虑交付；`experience_only` 不用无人机推进贸易或赤金。设了上限或无可加速房间时，可能留有剩余。 |
+| 无人机 | 默认不用。`max_drones` 含期初库存，和仅用计划内自然恢复量的 `drain_natural_drones: true` 互斥。`max_drones_per_shift` 限制单次用量。`trade_first` 先交单后经验，`experience_first` 相反，`experience_only` 只加速经验。受限时可能剩余。 |
 | 搜索 | `beam`、`branches` 控制每班候选；`refine_rounds` 可继续组合多个房间；`boost_beam` 控制同一次上线比较多少种贸易加速顺序（1 为逐单贪心）。 |
 
-**隔天或只在工作日上线。** 可用 `"visit_schedule": {"interval_hours": 48}` 从计划起点每 48 小时上线一次；间隔支持 1–168 小时。按星期安排时在自备配置中填写工作日及上线时间。可改 `weekdays`、`time`（24 小时制 `HH:MM`）与 `utc_offset_minutes`（固定偏移，不处理夏令时）。计划起点若不在日程里，按原排班自然推进到第一次上线；计划截止若不在日程里，不额外收货、交单或加速。首次换班从计划内可收益的上线时段开始。报告逐段标注 `visitAtStart` 和 `visitAtEnd`。周末仓库、订单和无人机都可能在满额后停止累积。
+## 上线与换班
 
-**一次对比多个方案。** `--config` 是基准，可重复传 `--compare`（最多共 8 份）：
+- 每天一次用 `"visit_schedule": {"interval_hours": 24}`，隔天改为 48，范围 1–168 小时。按星期排班用 `weekdays`、`time`（24 小时制 HH:MM）及固定的 `utc_offset_minutes`，不处理夏令时。
+- 只在上线时收货、交单、加速和安排下一班。起点未上线则沿用原排班，终点未上线不补结算。长时间离线可能使仓库、订单和无人机满额。报告用 `visitAtStart` 和 `visitAtEnd` 标明上线时点。
+- `max_staff_rooms_per_shift` 限制每班换人房间数。跨房调动两边都计，同房去重。设为 0 只禁止换人。实际数量见 `staffRoomsChanged`。
+
+## 比较方案
+
+用 `--config` 指定基准，重复 `--compare` 添加方案，共计最多 8 份。
 
 ```powershell
 cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --hours 168 --config ./config/base-plan.daily.local.json --compare ./config/base-plan.every-other-day.local.json --compare ./config/base-plan.weekdays.local.json
 ```
 
-每个方案从同一存档、内容包和时间窗独立求解。时间窗跟随基准配置（或显式传入的 `--start-ts`、`--hours`）；其他各自的目标、约束和日程仍独立生效，其他显式 CLI 参数则覆盖每个方案。报告并排列出净龙门币、经验、合成玉、搓玉材料消耗、期末赤金、无人机、收货时点数、带操作的上线数及换班房间数，并附相对基准的差值。`settlementVisits` 不含计划起点；`visitsWithActions` 包含班初动作与期末操作，若同一时刻既结算上一班又开启下一班只算一次。要看完整班表加 `--compare-details`。个别方案不可行时保留其他结果及错误说明；比较模式用 JSON 内的 `status`（`ok`、`partial`、`error`）判断是否全部成功，基准无法求解时不给相对差值。
+各方案共用存档、内容包和基准时间窗，可用 `--start-ts`、`--hours` 覆盖。目标、约束和日程各自生效，显式 CLI 选项覆盖全部方案。加 `--compare-details` 查看完整班表。
 
-**限制换班操作。** 在配置里设 `"max_staff_rooms_per_shift": 2`，任一班次开始最多改动两间房的人员安排。跨房调动会把原房间和目标房间都计入；同一间房在该次上线重复调整只计一次。设为 `0` 禁止换人，收货、交单、加速以及改配方不受这项限制。每班报告 `staffRoomsChanged`。
+报告列出收支、经验、合成玉与材料、期末赤金、无人机、上线和换班房间数及相对基准的差值。`settlementVisits` 不含起点，`visitsWithActions` 按操作时点去重。
 
-**定量搓玉。** 在日常预设或常规配置上加入以下字段（两个 slot ID 必须换成存档里的已建成房间）：
+看 JSON 的 `status`（`ok`、`partial`、`error`）判断成功范围。失败方案保留错误，基准失败时不算差值。
+
+## 定量搓玉
+
+将以下字段加入配置，两个槽位 ID 换成存档中已建成的房间。
 
 ```json
 {
@@ -76,8 +88,13 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 }
 ```
 
-`orundum.min` 指区间内实际交付新增的合成玉，不计期初玉、碎片或未交订单。规划器在上线时比较开玉站和切回赤金/龙门币；在达到合成玉目标及其他硬约束的候选里，默认选期末净赚龙门币最多的班表。龙门币和材料按存档库存与真实结算规则扣除；`min_lmd` 默认 0，搓玉模式下可设为负数，表示允许净亏的额度，而非允许钱包透支。配方 `13` 为固源岩，`14` 为装置，以存档对应内容包的解锁要求为准。玉站配方优先级高于 `default_production`，不能同时给这间制造站设 `room_production`。贸易站必须已解锁开采协力。切回时不会删除排队中的旧订单；保留足够碎片可继续交付。`accelerate_orders` 默认关闭；打开后只为能立即交付、且目标未达成的玉单用无人机，不加速制造源石碎片。可选的 `material_budget` 按材料 ID 限制计划期内实际消耗的总量：`30012` 是固源岩，`30062` 是装置；不填仍按现有库存，设 `0` 只用已有碎片。预先已完成但尚未领出的批次若结算扣料，也计入预算。报告列出累计和逐班的消耗。期末未找到达标方案时，错误会列出同一条最接近候选实际达到的数值和差额；这不是全局无解证明。
+- `orundum.min` 只计计划内新增交付的合成玉。上线时比较开玉站与切回赤金、龙门币的收益，达标后默认选净龙门币最多的方案。`min_lmd` 默认 0，负值允许净亏，钱包仍须足额。
+- 配方 13 用固源岩（`30012`），14 用装置（`30062`）。以内容包解锁条件为准，贸易站须解锁开采协力。玉站覆盖 `default_production`，同一制造站禁设 `room_production`。
+- 切回后旧订单保留，有碎片仍可交付。`accelerate_orders` 默认关闭，启用后只加速目标未达时可立即交付的玉单，不加速碎片制造。
+- `material_budget` 按材料 ID 限制实际消耗，含计划前已完成但领取时才扣料的批次。省略按库存，设 0 仅用已有碎片。报告列出逐班与累计消耗。
 
-不传配置仍支持原有参数，例如 `--hours 48 --shift-hours 8 --gold-reserve 0 --drain-natural-drones`，默认优化龙门币，只收取赤金并用原有排班搜索。显式 CLI 参数覆盖 JSON 同名选项；`--shift-hours` 会禁用配置中的 `shift_pattern` 和 `visit_schedule`，恢复旧的固定间隔模式。配置里的 `visit_schedule` 与 `shift_pattern` 不能同时使用；前者优先于配置里的 `shift_hours`。需要关闭配置文件中的自然恢复模式时，将 `drain_natural_drones` 设为 `false`。未知配置项会报错，不会静默回退。
+## 命令行与报告
 
-报告含有效 `configuration`、原排班对照、选中方案的累计龙门币/经验、每班赤金、实际恢复/消耗/剩余无人机和有序动作。`actionsAtStart` 是班初动作，`operationsAtEnd` 保留收货、交单及加速顺序。对照不加速，不执行强制换配方。开局库存、现存订单、原料交付限制与技能耦合由现行规则处理；有界搜索未找到符合下限的方案时会报错，不代表数学上已证明无解。
+不传配置时默认优化龙门币、只收赤金，可用 `--hours 48 --shift-hours 8 --gold-reserve 0 --drain-natural-drones`。显式参数覆盖 JSON，未知字段报错。`visit_schedule` 优先于 `shift_hours`，与 `shift_pattern` 互斥。命令行 `--shift-hours` 禁用两种日程，改用固定间隔。
+
+报告含生效配置、原排班对照、累计收益、逐班赤金与无人机收支。对照不加速、不强制换配方。`actionsAtStart` 列班初动作，`operationsAtEnd` 按序列出收货、交单和加速。有界搜索未达标时列出同一最接近方案的实得与差额，仍可能存在其他解。

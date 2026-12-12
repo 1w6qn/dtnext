@@ -1,12 +1,4 @@
-//! 社交管理的存档侧操作（助战干员 / 名片勋章板 / 领取社交点）。
-//!
-//! wire 与选项结构依据原生 RequestAssistChar / PlayerFriendAssist / PlayerMedalBoard：
-//! - setAssistCharList：保留 null 空槽；技能、模组与职业模板均须属于玩家且可用；
-//! - setCardShowMedal：type 必须属于 EMPTY/CUSTOM/TEMPLATE；CUSTOM 校验已保存布局的勋章归属，
-//!   TEMPLATE 按 medal_table 的 GroupId 查找并展开，只展示 fts > 0 的已获得勋章；
-//! - receiveSocialPoint：领取 social.yesterdayReward 的助战 + 宿舍信用，清零后计入 status.socialPoint。
-//!
-//! 本模块只做规则与状态写入，不碰网络/时间；响应增量由分片层编码。
+//! 助战干员、名片勋章板与昨日信用领取。
 
 use std::collections::HashSet;
 
@@ -23,23 +15,15 @@ pub const MEDAL_ROOT_CLASS: &str = "clz_Torappu_MedalData";
 /// 名片勋章板允许的类型（客户端 NameCardMedalType）。
 const MEDAL_BOARD_TYPES: [&str; 3] = ["EMPTY", "CUSTOM", "TEMPLATE"];
 
-/// setAssistCharList 的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AssistOutcome {
-    /// 写入的助战条目数。
     pub count: usize,
 }
 
-/// 助战槽位/稀有度上限的兜底值（内容包 gamedata_const.FriendAssistRarityLimit 实测 [4,-1,-1]：
-/// 槽 0 最多 TIER_5，槽 1/2 不限；槽位数 = 列表长度 = 3）。
+/// 2.7.71 的 FriendAssistRarityLimit 首槽最多五星，其余两槽不限。
 const DEFAULT_ASSIST_RARITY_LIMIT: [i64; 3] = [4, -1, -1];
 
-/// 助战干员列表：校验槽位数/重复/稀有度后整段覆盖。
-///
-/// 槽位数与每槽稀有度上限来自 gamedata_const.FriendAssistRarityLimit（2.7.71 实测 [4,-1,-1]）：
-/// 槽 0 最多 TIER_5（Rarity=4），槽 1/2 不限；槽位数 = 列表长度 = 3。客户端
-/// FriendAssistState.OverrideCharSelect 也按槽下标读该数组并本地拦截超稀有度。
-/// 原生 RequestAssistChar 的模板选项位于 tmpl[id]，普通干员选项位于顶层。
+/// 客户端 FriendAssistState.OverrideCharSelect 同样按 FriendAssistRarityLimit 下标限制每槽星级。
 pub fn set_assist_char_list(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -284,7 +268,6 @@ fn validate_assist_options(
     Ok(())
 }
 
-/// 每槽稀有度上限（读 gamedata_const.FriendAssistRarityLimit；缺包/缺字段回退实测值）。
 fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
     let parsed = package
         .and_then(|package| package.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
@@ -310,16 +293,12 @@ fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// setCardShowMedal 的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MedalOutcome {
     /// 写入后的模板勋章列表（EMPTY/CUSTOM 为空）。
     pub medal_ids: Vec<String>,
 }
 
-/// 设置名片展示勋章板。
-///
-/// type = TEMPLATE 时按 medal_table 的模板组展开并追加进阶勋章；未知类型/模板组 → 400。
 pub fn set_card_show_medal(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -472,7 +451,6 @@ fn medal_owned(state: &mut PlayerState, medal_id: &str) -> bool {
 }
 
 /// 模板组名并不编码分组：如 Sandbox01/02 位于 rogueMedal，只按官方 GroupId 查找。
-/// 旧 WAL 保留此前 Activity/Rogue 字符串推导逻辑。
 pub(crate) fn medal_group_medals(
     package: &Package,
     template_group: &str,
@@ -538,16 +516,12 @@ fn expand_advanced_medals(package: &Package, base: &[String]) -> Vec<String> {
     out
 }
 
-/// receiveSocialPoint 的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SocialPointOutcome {
     /// 本次实际入账的信用点数（0 = 无可领）。
     pub point: i64,
 }
 
-/// 领取昨日社交信用：canReceive 时把助战 + 宿舍额清零并累加到 status.socialPoint。
-///
-/// 两次读取之间不清零其它字段；重复请求第二次因 canReceive=0 返回 0。
 pub fn receive_social_point(
     state: &mut PlayerState,
     package: Option<&Package>,

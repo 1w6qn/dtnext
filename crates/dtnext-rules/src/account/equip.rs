@@ -1,15 +1,5 @@
-//! 模组（uniequip）三个端点：解锁 / 升级 / 装备。
-//!
-//! 配置与形态归属以客户端 C# `UniEquipData` 和官方内容表为准：
-//! - 解锁：`UnlockEvolvePhase` / `UnlockLevel` / `UnlockFavors[1]` 门槛 + 任务完成度 + `ItemCost[1]` 材料；
-//! - 升级：目标等级高于当前、不超过 `ItemCost` 的最大档位、按目标档校验 `UnlockFavors`，并累计
-//!   `ItemCost[old+1..=target]` 的材料；
-//! - 装备：模组已解锁才可写入 `currentEquip`；
-//! - 模组同时绑定 `CharId` 本体和 `TmplId` 形态；基础形态的空 `TmplId` 归一为本体 ID。
-//!   只操作已可用的合法模板，不在装备操作中创建模板；保留存档已有的 `tmpl.<baseCharId>` 布局。
-//!
-//! 模组解锁任务的战斗进度推进（参考实现的 `EquipmentMissionManager.onBattleWin`）不在本模块：
-//! 这里只按存档已有 `equipment.missions[missionId].value/target` 判断任务是否完成，未完成一律拒绝。
+//! 模组按 UniEquipData 的 CharId 和 TmplId 归属到具体职业，空 TmplId 表示基础职业。
+//! 解锁只检查存档中的任务进度，战斗进度由战斗结算推进。
 
 pub(crate) mod catalog;
 
@@ -29,7 +19,6 @@ use crate::RuleError;
 
 const CHAR_PATCH_TABLE: &str = "char_patch_table";
 
-/// 模组端点结果（与 `char_ops::CharOutcome` 同形：changed 决定是否写 delta，result 回包字段）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipOutcome {
     pub changed: bool,
@@ -60,7 +49,6 @@ impl EquipOutcome {
     }
 }
 
-/// 一件内容包里的模组配置（只保留端点用到的字段）。
 struct EquipDef<'a> {
     info: EquipInfo<'a>,
     missions: Vec<String>,
@@ -69,7 +57,6 @@ struct EquipDef<'a> {
     max_level: i64,
 }
 
-/// 从 `uniequip_table.EquipDict` 读一个模组配置；记录缺失 / 缺 `CharId` 返回 None。
 fn load_equip<'a>(package: &'a Package, equip_id: &str) -> Option<EquipDef<'a>> {
     let (info, record) = catalog::lookup(package, equip_id)?;
     let mut missions = Vec::new();
@@ -162,7 +149,7 @@ fn missions_completed(state: &mut PlayerState, missions: &[String]) -> bool {
     true
 }
 
-/// 操作目标：保留基础形态所在的本体或 `tmpl[charId]`；其他形态必须是已有模板。
+/// 装备操作只使用已有职业，不创建模板。
 struct Target {
     /// 目标对象的可变拷贝（基础形态是整份干员对象，模板是模板条目）。
     node: Map<String, Value>,
@@ -286,7 +273,6 @@ fn equip_entry(node: &Map<String, Value>, equip_id: &str) -> Map<String, Value> 
         })
 }
 
-/// 把模组条目写回目标对象的 `equip` 字典。
 fn put_equip_entry(node: &mut Map<String, Value>, equip_id: &str, entry: Map<String, Value>) {
     let mut equip = node
         .get("equip")
@@ -297,7 +283,6 @@ fn put_equip_entry(node: &mut Map<String, Value>, equip_id: &str, entry: Map<Str
     node.insert("equip".to_string(), Value::Object(equip));
 }
 
-/// 合并多档材料（按 id + 类型聚合）。
 fn merge_level_costs(def: &EquipDef<'_>, from_level: i64, target_level: i64) -> Vec<CharCostItem> {
     let mut merged: Vec<CharCostItem> = Vec::new();
     for level in (from_level + 1)..=target_level {

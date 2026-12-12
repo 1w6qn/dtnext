@@ -1,15 +1,4 @@
-//! 干员获取（char:get）核心：抽卡 / 公开招募共用的入队与重复干员结算。
-//!
-//! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/character/char.ts 的 onCharGet：
-//! - 新干员：写 dexNav.character[charId] = {charInstId, count}（CLASSIC 同时写 classicCount），
-//!   按官服初始形态建档（1 级 / 精 0 / 潜 0 / 技能 1 级 / 默认皮 charId#1），校正技能与模组占位后
-//!   troop.curCharInstId 自增，并发放 1 张高级凭证（4004 HGG_SHD）；CLASSIC 改发 classic_normal_ticket ×10。
-//! - 重复干员：发放该干员 PotentialItemId ×1；潜力未满时响应带 potent{delta:1,now} 并写 potentialRank，
-//!   再按星级发凭证（6★ 4004×ceil(10×mul)、5★ 4004×ceil(5×mul)、4★ 4005×30、3★ 4005×5、2★/1★ 4005×1；
-//!   mul = dexCount > 6 ? 1.5 : 1）。
-//!
-//! 新干员建档只能用「逐标量/叶子写入」：状态层把整对象写入落成 Raw 叶子，之后按子路径写会
-//! hits a non-object；技能与模组占位沿用 char_growth 的整对象写回口径。
+//! 寻访、招募与兑换共用干员建档，重复获取的信物和凭证按来源结算。
 
 use dtnext_data::Package;
 use dtnext_state::{PlayerState, WalletCurrency};
@@ -45,14 +34,12 @@ pub struct CharGetOutcome {
 
 /// 默认最大潜力等级（character_table 缺字段时的兜底）。
 const DEFAULT_MAX_POTENTIAL: i64 = 5;
-/// 高级凭证 / 资质凭证的 item id 与类型。
 const HGG_VOUCHER_ID: &str = "4004";
 const HGG_VOUCHER_TYPE: &str = "HGG_SHD";
 const LGG_VOUCHER_ID: &str = "4005";
 const LGG_VOUCHER_TYPE: &str = "LGG_SHD";
 const CLASSIC_TICKET_ID: &str = "classic_normal_ticket";
 const CLASSIC_TICKET_TYPE: &str = "CLASSIC_SHD";
-/// 默认语音语言。
 const DEFAULT_VOICE_LAN: &str = "CN_MANDARIN";
 
 /// 发一种道具并收集响应 items（数量 <= 0 时跳过）。
@@ -109,7 +96,7 @@ fn check_festival_reward_total(current: i64, addition: i64) -> Result<(), RuleEr
     }
 }
 
-/// 新干员建档：逐标量写 troop.chars[instId]，再校正技能与模组占位。
+/// 逐字段建档，避免整对象成为 Raw 叶子后无法按子路径更新。
 fn create_char(
     state: &mut PlayerState,
     package: &Package,
@@ -288,7 +275,6 @@ fn grant_char_inner(
             .unwrap_or(1)
             .max(1);
         state.set_i64(&["dexNav", "character", char_id, "charInstId"], inst_id)?;
-        // 参考实现先写 count=0 再自增，落库就是 1。
         state.set_i64(&["dexNav", "character", char_id, "count"], 1)?;
         if classic {
             state.set_i64(&["dexNav", "character", char_id, "classicCount"], 1)?;

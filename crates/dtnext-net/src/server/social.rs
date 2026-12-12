@@ -263,7 +263,7 @@ pub(crate) async fn visit_building(
         endpoint,
         ..
     } = ctx;
-    // 只对真实好友计次（参考实现 fail-closed：任意字符串不算访问）；自己/空 → 空 delta。
+    // 仅真实好友的访问计次。
     let credited_friend = !req.friend_id.is_empty()
         && req.friend_id != uid
         && state
@@ -293,9 +293,7 @@ pub(crate) async fn visit_building(
         Some(Ok(reply)) => reply.bytes,
         err => return shard_reply(err, endpoint.status),
     };
-    // Read the host's already recorded visitors before crediting this visit.
-    // Doing all dependent reads first prevents an error response after credit
-    // or the host's visitor state has already been committed.
+    // 先完成依赖读取，避免入账或记录访客后再因读取失败返回错误。
     let visitors = match building_visitor_snapshot(&state, &req.friend_id, now).await {
         Ok(snapshot) => snapshot,
         Err(response) => return response,
@@ -680,7 +678,6 @@ pub(crate) async fn get_sort_list_info(
                 .collect()
         }
         2 => {
-            // GET_FRIEND_REQUEST：收件箱申请者的完整名片。
             let ids = state.social().read(|social| social.requests(&uid));
             let sort_keys: Vec<_> = sort_keys
                 .into_iter()
@@ -1128,7 +1125,7 @@ fn profile_i64(profile: &serde_json::Value, key: &str) -> i64 {
         .and_then(|value| value.as_i64())
         .unwrap_or(0)
 }
-/// 从名片里按客户端排序键裁剪字段（uid 必带；不存在的键静默跳过，与参考实现 pickLoose 一致）。
+/// 按客户端排序键裁剪名片，保留 uid，跳过缺失字段。
 fn profile_pick(profile: &serde_json::Value, keys: &[String]) -> serde_json::Value {
     let mut out = serde_json::Map::new();
     out.insert(

@@ -1426,7 +1426,7 @@ fn advance_after_exit(
     })
 }
 
-/// 场景选项结算（/rlv2/selectChoice，切片 182）。
+/// 结算场景选项（/rlv2/selectChoice）。
 ///
 /// 官方语义（89 组抓包重建，见 tmp/s183/NOTES.md）：消费当前 SCENE 事件
 /// （GAME_INIT_SUPPORT 开局支援走同一端点），按选项发奖并决定后续 pending：

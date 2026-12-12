@@ -1,7 +1,4 @@
-//! 好友名片（FriendDataWithNameCard）投影：从玩家状态拼出社交端点返回的资料对象。
-//!
-//! 公共资料只读取被查询玩家；关系字段通过显式请求者上下文投影，不以目标 uid 充当观察者。
-//! 字段缺失给协议默认值（全新号 / 精简存档）；不公开玩家私有 activity 分区。
+//! 好友名片的公共资料来自被查询玩家，关系字段来自请求者快照，私有活动数据不公开。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,9 +12,7 @@ use serde_json::{json, Map, Value};
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SocialProfileContext {
-    /// 真正的请求者 uid，与被查询玩家的 uid 分开传递。
     pub viewer_uid: String,
-    /// 业务时间，由调用方提供；资料读取不直接取系统时钟。
     pub now: i64,
     /// 当前业务日内，已成功记录访问的好友 uid。
     pub visited_friend_ids: Vec<String>,
@@ -25,10 +20,7 @@ pub struct SocialProfileContext {
     pub received_clue_count: BTreeMap<String, i64>,
 }
 
-/// 提取一次请求的观察者上下文，可供同一批好友资料复用。
-///
-/// 新访问时间戳按 UTC+8 04:00 划日；旧 UTC 计次名单只在不会跨业务日误判时兼容。
-/// 线索只保留赠送者和张数，不把完整会客室或私有 activity 带到目标分片。
+/// 一批好友资料共用同一份请求者快照，按 UTC+8 04:00 切日。
 pub fn social_profile_context(
     viewer: &mut PlayerState,
     viewer_uid: &str,
@@ -170,10 +162,7 @@ fn profile_bool(state: &mut PlayerState, path: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-/// 拼公共好友名片（uid 为被查询的账号 id，而不是存档里的 status.uid）。
-///
-/// 此兼容入口没有观察者，关系字段保持协议默认值；带观察者的社交端点用
-/// `social_profile_for`。特别不能把参数 uid 当作请求者来计算跨玩家关系。
+/// uid 为目标账号 ID，可能与 status.uid 不同。需要请求者关系时使用 social_profile_for。
 pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
     social_profile_with_package(state, uid, None)
 }
@@ -431,8 +420,6 @@ fn number_text(state: &mut PlayerState, path: &[&str]) -> String {
     }
 }
 
-/// 助战干员列表：social.assistCharList 的槽位 + troop.chars 的干员数据。
-///
 /// 空槽和失效引用投影为 null，保留下标供原生客户端读取。
 fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value {
     let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
@@ -454,8 +441,7 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
             continue;
         };
         let skill_index = entry.get("skillIndex").cloned().unwrap_or_else(|| json!(0));
-        // 基建好感度以小数累计，SharedCharData.favorPoint 的原生协议类型是 int。
-        // 只在社交投影取整，不丢弃玩家存档中的累计精度。
+        // SharedCharData.favorPoint 要求整数，仅在投影时取整以保留基建累计的小数。
         let favor_point = package
             .and_then(|pkg| crate::progression::favor::shared_for_display(state, pkg, char.get("charId")?.as_str()?))
             .or_else(|| char.get("favorPoint").and_then(Value::as_f64))

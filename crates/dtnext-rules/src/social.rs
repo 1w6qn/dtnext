@@ -1,12 +1,4 @@
-//! 社交关系（好友 / 好友申请 / 星标 / 备注 / 申请冷却）的纯状态机。
-//!
-//! 跨账号关系由 dtnext-social 持有，玩家分片维护本账号的提醒。
-//! 客户端契约与内容包约束：
-//! - 接受申请与删除好友均由本状态机双向维护；
-//! - 好友申请是「收件箱」语义（to 收到 from 的申请）；
-//! - 处理申请只接受 FriendDealEnum 的 REFUSE=0 / ACCEPT=1；
-//! - 「对同一好友重复申请」有冷却（官方 gamedata_const.requestSameFriendCd = 14400s）；
-//! - 星标好友最多 5 个，非好友 id 静默剔除、重复 id 去重。
+//! dtnext-social 持有跨账号关系，玩家分片维护本账号的提醒。
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -32,7 +24,6 @@ pub struct Friend {
     pub star: bool,
 }
 
-/// 一条收到的申请。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FriendRequest {
     pub from: String,
@@ -43,12 +34,10 @@ pub struct FriendRequest {
 /// 申请冷却基准（与申请行解耦：申请被处理/撤回后仍保留）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestLog {
-    /// 申请接收方。
     pub to: String,
     pub ts: i64,
 }
 
-/// 单个账号的社交数据。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerSocial {
     /// 好友行（按成为好友的时间升序）。
@@ -62,24 +51,17 @@ pub struct PlayerSocial {
     pub request_log: Vec<RequestLog>,
 }
 
-/// 好友编辑的领域拒绝。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SocialReject {
     MissingTarget,
     PlayerNotFound,
     Private,
     NotFriends,
-    /// 不能向自己发申请。
     SelfRequest,
-    /// 对方已是好友。
     AlreadyFriend,
-    /// 已有未处理的申请。
     AlreadyRequested,
-    /// 冷却中。
     Cooldown { left_secs: i64 },
-    /// 任一方好友数量已达上限。
     FriendLimit,
-    /// 今日添加的好友账号数已达上限。
     DailyAddLimit,
     /// 处理申请的 action 不属于客户端 FriendDealEnum。
     InvalidAction,
@@ -110,7 +92,6 @@ impl SocialReject {
     }
 }
 
-/// 全局社交关系状态（players[uid] = 该账号的社交数据）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SocialState {
     #[serde(default)]
@@ -122,7 +103,6 @@ impl SocialState {
         self.players.entry(uid.to_string()).or_default()
     }
 
-    /// 好友行（拷贝；顺序 = 成为好友的时间升序）。
     pub fn friends(&self, uid: &str) -> Vec<Friend> {
         self.players
             .get(uid)
@@ -130,7 +110,6 @@ impl SocialState {
             .unwrap_or_default()
     }
 
-    /// 好友数量（不克隆好友行）。
     pub fn friend_count(&self, uid: &str) -> usize {
         self.players
             .get(uid)
@@ -161,7 +140,6 @@ impl SocialState {
             .collect()
     }
 
-    /// 是否已是好友。
     pub fn has_friend(&self, uid: &str, friend_uid: &str) -> bool {
         self.players
             .get(uid)
@@ -234,10 +212,7 @@ impl SocialState {
             .unwrap_or(0)
     }
 
-    /// 发送好友申请。
-    ///
-    /// 校验顺序与参考实现一致：自己 → 已是好友 → 已有未处理申请 → 冷却 → 每日添加数。
-    /// 每日添加数按 request_log 的 ts 落在当前游戏日统计（同一目标当天重复申请不重复计数）。
+    /// 同一目标当天重复申请不重复占用每日额度。
     pub fn send_request(&mut self, from: &str, to: &str, now: i64) -> Result<(), SocialReject> {
         if from == to {
             return Err(SocialReject::SelfRequest);
@@ -271,11 +246,8 @@ impl SocialState {
         Ok(())
     }
 
-    /// 处理收到的申请：action=0 拒绝，action=1 双向成为好友。
-    ///
-    /// 只允许处理收件箱中真实存在的申请；所有校验通过后才修改双方关系与申请。
-    /// 任一方好友数量达到其好友位上限时拒绝接受（申请保留，删好友后可再接受）；
-    /// 返回处理后的好友数量，供调用方内部使用；原生响应字段为 result。
+    /// action 为 0 拒绝、1 双向加好友。任一方满员则保留申请，腾出空位后可重试。
+    /// 返回好友数供内部使用，原生响应使用 result。
     pub fn process_request(
         &mut self,
         uid: &str,
@@ -340,9 +312,7 @@ impl SocialState {
         true
     }
 
-    /// 覆盖式设置星标好友：仅好友、去重、按 max_star（官方 maxStarFriendNum）截断。
-    ///
-    /// 返回实际生效的星标列表（客户端按它渲染）。
+    /// 返回覆盖后实际生效的星标列表，供客户端渲染。
     pub fn set_star(&mut self, uid: &str, id_list: &[String], max_star: usize) -> Vec<String> {
         let player = self.player_mut(uid);
         let mut applied: Vec<String> = Vec::new();

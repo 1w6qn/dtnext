@@ -1,7 +1,4 @@
-//! DoctorateNext 网络层（M1：HTTP/1.1 reactor + 单路由表）。
-//!
-//! 设计见 docs/design.md §3-§4：reactor 负责 accept/解析/路由/写出；
-//! 每请求投递到 uid 所属分片，重响应在分片线程完成。
+//! 网络层负责协议解析、路由和写回。玩家请求按 UID 投递，重响应由所属分片编码。
 
 pub mod arkhub;
 pub mod assets;

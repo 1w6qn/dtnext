@@ -35,17 +35,14 @@ const CHARS_CONTAINER: &str = "Characters";
 const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
 
-/// 当前对局里 `battleStart` 记录、`battleFinish` 消费的战斗凭证键
-/// （落在服务端专用分区 `dnExt.tower.pending`，不下发客户端）。
+/// 开战写入、结算消费的凭证位于 `dnExt.tower.pending`。
 const PENDING_BATTLE: &str = "pending";
 const ASSIST_USED: &str = "assistUsed";
 const NO_ASSIST_RECORDS: &str = "noAssistRecords";
 const CURRENT_REWARD: &str = "currentReward";
 const SWEEP_ITEM: &str = "EXTERMINATION_AGENT";
 
-/// 本局已失败次数（`dnExt.tower.runFailures`）与「无失误通关」标记
-/// （`dnExt.tower.noMistake.<towerId>`）。隐藏勋章要求整局没有出现过失败，
-/// 这项信息只在服务端有意义，因此同样落在 dnExt，不下发客户端。
+/// 隐藏勋章要求整局无失败，按局统计失败次数，按塔保存无失误记录。
 const RUN_FAILURES: &str = "runFailures";
 const NO_MISTAKE: &str = "noMistake";
 
@@ -54,10 +51,8 @@ const TACTICAL_KEYS: [&str; 8] = [
     "PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "SUPPORT", "MEDIC", "SPECIAL",
 ];
 
-/// 默认（空）对局状态：建局/结算后 `current` 就是这个形状。
 const STATE_NONE: &str = "NONE";
 
-/// initCard 请求的槽位。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TowerSlot {
     pub char_inst_id: i64,
@@ -67,7 +62,6 @@ pub struct TowerSlot {
     pub tmpl: Option<Value>,
 }
 
-/// battleFinish 解析出的 trap 信息（响应字段 `trap`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrapInfo {
     pub id: String,
@@ -86,15 +80,13 @@ pub struct BattleFinishOutcome {
     pub decrypt_failed: bool,
     pub passed: bool,
     pub trap: Vec<TrapInfo>,
-    /// 本次通关是否刷新该塔（普通/应急分开）已通关层数纪录（响应 `isNewRecord`）。
+    /// 普通与应急模式分别记录最高通关层数。
     pub is_new_record: bool,
-    /// 本次通关对「任务酬劳统计」的增量（响应 `drop`，元素形状见 [`TallyDrop`]）。
     pub drop: Vec<TallyDrop>,
     /// 任务酬劳统计的前后值（响应 `reward.low/high` 的 from/to）。
     pub reward: SweepReward,
 }
 
-/// 任务酬劳统计的单条增量（响应 `drop` 元素：`ClimbTowerBattleFinishDropInfo`）。
 #[derive(Debug, Clone, Default)]
 pub struct TallyDrop {
     pub item_id: String,
@@ -122,7 +114,6 @@ pub struct TowerSettleOutcome {
     pub granted: Vec<GrantedItem>,
 }
 
-/// 扫荡奖励区间（响应 `reward.low/high` 的 from/to）。
 #[derive(Debug, Clone, Default)]
 pub struct SweepReward {
     pub low_from: i64,
@@ -150,9 +141,7 @@ pub struct TowerSweepOutcome {
     pub best: i64,
 }
 
-// ---------------------------------------------------------------------------
-// 内容包访问（缺表一律安全降级，不 panic）
-// ---------------------------------------------------------------------------
+// 内容包访问
 
 /// `climb_tower_table.DetailConst` 的归一视图（缺表时用官方常量兜底）。
 #[derive(Debug, Clone)]
@@ -373,24 +362,12 @@ fn current_season(package: Option<&Package>, now: i64) -> Option<SeasonInfo> {
         .find(|season| now >= season.start && now <= season.end)
 }
 
-// ---------------------------------------------------------------------------
-// 奖励周期（「任务酬劳」可入库额度 + 周期清理记录）
-// ---------------------------------------------------------------------------
-//
-// prts.wiki「保全派驻」：奖励周期每月 16 日 04:00 刷新；一个奖励周期内最多入库
-// 60 个数据增补条 + 24 个数据增补仪（`DetailConst.lowerItemLimit/higherItemLimit`），
-// 每清理一个阶段得到的报酬先暂存在「当次任务酬劳统计」里，任务结算（settleGame）时入库；
-// 每个区域的「周期清理记录」（layerReward）不计入该额度。派驻周期 = 4 个奖励周期，
-// 派驻周期刷新时周期清理记录重置（可重新挑战、重新获得首通报酬）。
-// 存档形状对齐官服 `tower.season.period = {termTs, items, cur, len}`：termTs 是本期
-// 结束时刻（含），items 是**本周期已入库数**（`mod_update_token_* → 累计已获得条数`，
-// 缺省为 0、只在结算/扫荡入库时写；未打过保全派驻时是 `{}`，官方存档实证），
-// cur/len 是奖励周期在派驻周期内的序号；`cur` 是 **0 基**下标（官服存档实证：
-// season_12 第 3 个奖励周期 cur=2，season_7 第 2 个 cur=1）。
+// PRTS「保全派驻」：每月 16 日 04:00 刷新报酬额度，四期重置派驻清理记录。
+// 阶段报酬暂存至结算，数据增补条和仪的额度取 DetailConst，layerReward 不占额度。
+// 官服 tower.season.period.items 仅统计本期结算或扫荡入库量，未参与时为空对象。
+// cur 从 0 起算，season_12 第三期为 2，season_7 第二期为 1。
 
-/// 一个派驻周期包含的奖励周期数。
 const PERIOD_CYCLE_LEN: i64 = 4;
-/// 奖励周期在每月 16 日 04:00（+8 时区）刷新。
 const PERIOD_REFRESH_DAY: i64 = 16;
 const PERIOD_REFRESH_HOUR: i64 = 4;
 /// 存档时间一律是 UTC 秒；玩法日界按 +8 时区计算（与 mission 引擎同口径）。

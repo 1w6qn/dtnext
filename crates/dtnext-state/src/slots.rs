@@ -1,13 +1,4 @@
-//! 类型化 JSON 槽模型（M1）：对象 / 整型叶子 / 原始字节叶子。
-//!
-//! 权威状态不再保存 serde_json::Value：
-//! - 分区在首次被修改/深读取时解析成 Obj（有序键表，插入序 = 存档键序）；
-//! - 数字在能无损表示为 i64 且与原文逐字节一致时存 Val::Int，其余值（字符串、
-//!   浮点、数组、null、无法规范化的数字）存 Val::Raw（原始紧凑 JSON 字节）；
-//! - 编码是直接写字节：键与 Raw 值零拷贝输出，因此未修改字段/未知字段/键序天然保真。
-//!
-//! 该模型只把"当前端点真正会读写的东西"（整型标量、嵌套对象里的整型）类型化；
-//! 完整 52 分区的生成式结构体留到后续里程碑（见 docs/design.md §5）。
+//! JSON 槽树按插入顺序保留对象键，未类型化的叶子保留紧凑 JSON 字节。
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -436,8 +427,7 @@ impl Val {
                 }
                 Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()).into())
             }
-            // 对象要建成槽树而不是原始字节：否则后续对它的嵌套路径写入会命中
-            // 「state path ... hits a non-object」（战斗凭证写 settled 就是这种用法）。
+            // 对象须建成槽树，才能继续写入嵌套路径。
             Value::Object(map) => Val::Obj(Arc::new(Obj::from_json_map(map))),
             _ => Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()).into()),
         }
@@ -753,7 +743,7 @@ pub(crate) fn write_key_json(out: &mut Vec<u8>, key: &str) {
     }
 }
 
-// ---- 扫描：顶层分区切分 + token 规范化 ----
+// 顶层分区切分与 token 规范化
 
 /// 顶层对象切分出来的一份分区数据。
 pub(crate) enum SplitData {

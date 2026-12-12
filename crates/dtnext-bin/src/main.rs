@@ -492,8 +492,7 @@ async fn run_server() -> anyhow::Result<()> {
         cfg.shards.max(1)
     };
     let log_dir = cfg.log_dir.clone().map(std::path::PathBuf::from);
-    // 配置库：data/ 下的非内容包配置（商店/危机/凭证/寻访详情/邮件种子）首次启动一次性
-    // 导入 redb，之后以库为准；外置 JSON 仅作为迁移来源保留。
+    // 外置 JSON 只用于首次导入，之后以配置库为准。
     let config_path = cfg
         .config_path
         .clone()
@@ -613,8 +612,7 @@ async fn run_server() -> anyhow::Result<()> {
         .unwrap_or_else(|| "data/social.redb".to_string());
     let mut social = dtnext_social::SocialStore::open(&social_path, router.clone())
         .with_context(|| format!("open social state: {social_path}"))?;
-    // 旧 data/social.json 首次启动一次性导入控制面库；之后以库为准。
-    // 旧 JSON 损坏/不可读时拒绝启动（与旧实现「文件损坏 fail-fast」一致），不静默丢社交关系。
+    // 首次导入 social.json 时遇到读取或解析错误须中止启动，避免丢失社交关系。
     let imported = if history.is_none() && test_root.is_none() {
         social.import_legacy("data/social.json").context("import legacy social state: data/social.json")?
     } else {
@@ -624,7 +622,6 @@ async fn run_server() -> anyhow::Result<()> {
         tracing::info!(path = %social_path, "legacy social json imported into state db");
     }
     tracing::info!(path = %social_path, "social state ready");
-    // 服务端 HTTP 抓包环：管理控制台「抓包」页的数据源；有界、不落盘（dtnext-net::capture）。
     let capture = dtnext_net::capture::Capture::new(
         cfg.capture.capacity,
         cfg.capture.max_body_bytes,
@@ -666,8 +663,7 @@ async fn run_server() -> anyhow::Result<()> {
             friends.retry_pending(clock.server_time_seconds()).await;
         }
     });
-    // 管理面：独立 OS 线程 + 独立 current_thread runtime。绑定/配置文件失败只禁用管理面，
-    // 不影响游戏面（与 docs/gui-design.md §5.1 一致）。
+    // 管理面独立运行，监听或配置失败不影响游戏服务。
     let admin_listen = cfg
         .admin_listen
         .clone()
@@ -687,8 +683,7 @@ async fn run_server() -> anyhow::Result<()> {
                     path = %token.path().display(),
                     "admin token ready"
                 );
-                // 把实际绑定地址回填进上下文：/config 展示的是真实监听地址，
-                // 而不是可能为空的 [manage].listen（admin_listen 覆盖时）。
+                // /config 需要展示应用 admin_listen 覆盖后的实际监听地址。
                 let mut manage_cfg = cfg.manage.clone();
                 manage_cfg.listen = Some(addr.clone());
                 let mut ctx = dtnext_manage::ManageContext::new(

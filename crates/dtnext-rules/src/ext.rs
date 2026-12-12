@@ -1,20 +1,9 @@
-//! 服务端扩展分区 `dnExt`：不属于客户端协议的状态。
-//!
-//! 早期实现把「客户端忽略的附加键」直接塞进业务分区（`dungeon.pendingBattle`、
-//! `dungeon.lastBattle`、`dungeon.battleReplays`、`crisis.pendingBattle`、
-//! `tower.current.pendingBattle`、`recalRune.pendingBattle`、`trainingGround.pendingBattle`、
-//! `openServer.openServerRefreshDay`、
-//! `gacha` 的保底计数等）。这些键会随 syncData 下发给客户端，污染客户端契约。
-//!
-//! 现在统一搬进服务端专用分区 `dnExt`：dtnext-state 保证它**既不出现在 user_bytes 全量响应、
-//! 也不出现在 playerDataDelta**，但会随 redb 状态库落盘、随 WAL 重放存在。
-//! 旧存档的迁移在玩家物化（materialize）时执行一次，见 `migrate`。
+//! `dnExt` 随玩家状态持久化，客户端全量与增量均不可见。旧档扩展键由 `migrate` 迁入。
 
 use dtnext_state::PlayerState;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
-/// 服务端扩展分区名（与 dtnext-state 的常量保持一致）。
 pub const EXT: &str = dtnext_state::EXT_PARTITION;
 
 fn with_ext_path<T>(path: &[&str], visit: impl FnOnce(&[&str]) -> T) -> T {
@@ -105,10 +94,7 @@ fn move_value(state: &mut PlayerState, from: &[&str], to: &[&str]) -> bool {
     }
 }
 
-/// 把某一批旧扩展键搬进 `dnExt`（幂等：旧键已不存在时什么都不做）。
-///
-/// 返回搬迁的键数，供 shard 打日志。必须在 WAL 重放**之前**执行（旧记录里的
-/// battleStart/Finish 重放也会读写 `dnExt`，先迁移保证新旧记录落在同一处）。
+/// 将业务分区中的旧扩展键移入 `dnExt`，返回本次迁移的键数。
 pub fn migrate(state: &mut PlayerState) -> usize {
     let mut moved = 0usize;
 

@@ -16,13 +16,9 @@ use crate::RuleError;
 
 /// 重构符文数据所在表（与 crisis V2 共享表同根）。
 pub const CRISIS_V2_TABLE: &str = "crisis_v2_table";
-/// 共享表根类。
 pub const CRISIS_V2_CLASS: &str = "clz_Torappu_CrisisV2SharedData";
-/// 共享表里的重构符文段。
 pub const RECAL_RUNE_FIELD: &str = "RecalRuneData";
-/// 玩家存档分区。
 pub const ROOT: &str = "recalRune";
-/// 隐藏分区里的战斗上下文，不下发给客户端。
 pub const PENDING_BATTLE: &str = "pending";
 /// 客户端 completeState 的成功值（CS State.PASSED）。
 const COMPLETE_STATE_PASSED: i64 = 3;
@@ -80,11 +76,8 @@ impl PublicOpeningFloor {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 静态表
-// ---------------------------------------------------------------------------
 
-/// 一个重构符文关卡。
 #[derive(Debug, Clone)]
 pub struct RecalStage {
     pub stage_id: String,
@@ -148,7 +141,6 @@ impl RecalStage {
     }
 }
 
-/// 一个重构符文赛季。
 #[derive(Debug, Clone)]
 pub struct RecalSeason {
     pub season_id: String,
@@ -373,9 +365,7 @@ fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<
     Some(RewardBundle::new(id, count, item_type))
 }
 
-// ---------------------------------------------------------------------------
 // 存档分区
-// ---------------------------------------------------------------------------
 
 fn read_root(state: &mut PlayerState) -> Value {
     match state.get(&[ROOT]) {
@@ -400,7 +390,6 @@ fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
     map.get_mut(key).expect("child")
 }
 
-/// 取（必要时创建）某赛季某关的存档条目。
 fn ensure_stage_entry<'a>(root: &'a mut Value, season_id: &str, stage_id: &str) -> &'a mut Value {
     let seasons = ensure_obj_child(root, "seasons");
     let season = ensure_obj_child(seasons, season_id);
@@ -459,11 +448,8 @@ fn pending_context(state: &mut PlayerState) -> Result<(String, String, Vec<Strin
     Ok((season_id, stage_id, runes))
 }
 
-// ---------------------------------------------------------------------------
 // 端点
-// ---------------------------------------------------------------------------
 
-/// /recalRune/battleFinish 的结算结果。
 #[derive(Debug, Clone)]
 pub struct RecalBattleFinish {
     pub season_id: String,
@@ -474,14 +460,12 @@ pub struct RecalBattleFinish {
     pub score: i64,
     /// 本次是否刷新该关最高分（同分不算）。
     pub new_record: bool,
-    /// 本次作战所选符文。
     pub runes: Vec<String>,
     /// 剩余生命值（解密失败为 0）。
     pub hp: i64,
     pub ts: i64,
 }
 
-/// /recalRune/gainSeasonReward 的结果。
 #[derive(Debug, Clone, Default)]
 pub struct RecalSeasonReward {
     /// 本次实际发放的物品（已领时为空）。
@@ -492,7 +476,6 @@ pub struct RecalSeasonReward {
     pub changed: bool,
 }
 
-/// 空串在错误消息里显示为 (空)。
 fn label(id: &str) -> &str {
     if id.is_empty() {
         "(空)"
@@ -501,7 +484,6 @@ fn label(id: &str) -> &str {
     }
 }
 
-/// /recalRune/battleStart —— 校验赛季/关卡后记录战斗上下文。
 pub fn battle_start(
     state: &mut PlayerState,
     tables: &RecalRuneTables,
@@ -540,7 +522,6 @@ fn write_pending(
     Ok(())
 }
 
-/// /recalRune/battleFinish —— 计分 + 通关态/最高分落盘（消费战斗上下文）。
 pub fn battle_finish(
     state: &mut PlayerState,
     tables: &RecalRuneTables,
@@ -557,8 +538,7 @@ pub fn battle_finish(
         .stage(&stage_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知重构符文关卡：{stage_id}")))?;
     let (runes, score) = stage.selection(&runes)?;
-    // 官方口径：recalRune 结算必须带可解密的战报；缺 data / 解密失败一律拒收（400），
-    // 不消费战斗上下文，客户端可用正确载荷重试。通关判定只看 completeState==PASSED(3)。
+    // 战报缺失或解密失败时保留上下文供重试。仅 PASSED(3) 算通关。
     let payload = data
         .map(str::trim)
         .filter(|payload| !payload.is_empty())
@@ -607,8 +587,7 @@ fn apply_finish(
             entry["record"] = json!(score);
             new_record = true;
         }
-        // The saved runes field is the client's passedRunes history for this stage.
-        // The finish response still returns only the run's current selection.
+        // 存档累计历史 passedRunes，响应只返回本次选择。
         let passed = &mut entry["runes"];
         if !passed.is_array() {
             *passed = json!([]);
@@ -633,7 +612,6 @@ fn apply_finish(
     })
 }
 
-/// /recalRune/gainSeasonReward —— 奖章门槛判定 + 领取态落盘 + 奖励入账。
 pub fn gain_season_reward(
     state: &mut PlayerState,
     tables: &RecalRuneTables,

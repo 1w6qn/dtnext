@@ -1,20 +1,4 @@
-//! /user 个人资料与经济规则（changeSecretary / changeAvatar / changeResume / bindNickName /
-//! useRenameCard / buyAp / exchangeDiamondShard）。
-//!
-//! PC 契约、内容包与玩家拥有记录共同校验：
-//! - changeSecretary：实例不存在时 no-op；存在时复用轮换预设的皮肤归属与解锁校验；
-//! - changeAvatar：校验原生类型、内容表分组，非助理头像必须已在 avatar.avatar_icon 中解锁；
-//! - changeResume：请求层保证字符串后写 status.resume；官方内容审查能力不在本地模拟；
-//! - bindNickName：evaluateNickName 的结果码 0 才落库，1/2/3 直接回给客户端；
-//! - useRenameCard：先按昵称规则校验，通过后消耗改名卡（RENAMING_CARD/_2）并写 status.nickName；
-//!   昵称被拒时只回 result 码，卡片与昵称都不动（与 bindNickName 判定同源）；
-//! - buyAp：官方当前内容包 BuyApTimeNoLimitFlag=true ⇒ 不限购买次数（旧数据 false 回退每日 10 次）；
-//!   购买不得使理智超过 ApBuyThreshold（999，溢出则 result:1）→ 扣 ApBuyCost 颗至纯源石 → 发放
-//!   OneDiamondAp 点理智（AP_GAMEPLAY，可超过 maxAp，与参考实现同口径）；
-//! - exchangeDiamondShard：余额不足回业务 result（不写存档），否则扣源石并按
-//!   gamedata_const.DiamondToShdRate 发碎片。
-//!
-//! 本模块只做规则与状态写入，不碰网络/时间；响应增量由分片层编码。
+//! 个人资料、昵称、理智购买和源石兑换。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -35,20 +19,14 @@ const NICKNAME_SENSITIVE_WORDS: &[&str] = &["admin", "ban", "banned", "forbidden
 
 /// 每日购买理智次数（仅在旧版内容包 BuyApTimeNoLimitFlag=false 时生效；参考实现 dailyRefresh 常量）。
 const BUY_AP_DAILY_LIMIT: i64 = 10;
-/// 缺少内容包配置时的兜底：理智购买上限阈值（官方 ApBuyThreshold=999，溢出即不可用）。
 const DEFAULT_AP_BUY_THRESHOLD: i64 = 999;
-/// 缺少内容包配置时的兜底：1 颗至纯源石换 135 理智。
 const DEFAULT_ONE_DIAMOND_AP: i64 = 135;
-/// 缺少内容包配置时的兜底：购买一次消耗 1 颗至纯源石。
 const DEFAULT_AP_BUY_COST: i64 = 1;
-/// 缺少内容包配置时的兜底：1 颗至纯源石换 180 碎片。
 const DEFAULT_DIAMOND_TO_SHD: i64 = 180;
 /// 源石碎片兑换不足时的业务文案（与参考实现逐字一致）。
 pub const DIAMOND_SHARD_INSUFFICIENT_MSG: &str = "至纯源石不足，是否前往商店购买至纯源石？";
 
-/// 昵称判定（0=通过；1=空/超长；2=特殊字符；3=敏感词）。
-///
-/// 判定顺序与参考实现一致：后者覆盖前者（超长且含特殊字符 → 2）。
+/// 昵称结果码按优先级从低到高依次为通过 (0)、空或超长 (1)、特殊字符 (2)、敏感词 (3)。
 pub fn evaluate_nick_name(nick_name: &str) -> i64 {
     if nick_name.is_empty() {
         return 1;
@@ -118,7 +96,6 @@ pub fn change_avatar(
     Ok(())
 }
 
-/// 头像 id 是否在 display_meta_table.playerAvatarData.avatarList 里。
 pub fn avatar_known(package: &Package, avatar_id: &str) -> bool {
     avatar_assistant(package, avatar_id).is_some()
 }
@@ -169,16 +146,13 @@ pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> Result<i64, R
     Ok(result)
 }
 
-/// useRenameCard 的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RenameOutcome {
     /// evaluateNickName 结果码（非 0 表示昵称被拒，此时不消耗改名卡）。
     pub result: i64,
 }
 
-/// 使用改名卡：先按 evaluateNickName 校验昵称，通过后才消耗卡片本体并写
-/// status.nickName；昵称被拒时原样回结果码、卡片与昵称都不动（与 bindNickName 判定
-/// 同源，客户端据 result 展示失败原因）。
+/// 与绑定昵称共用判定，客户端按 result 展示拒绝原因。
 pub fn use_rename_card(
     package: &Package,
     state: &mut PlayerState,
@@ -187,7 +161,6 @@ pub fn use_rename_card(
     inst_id: Option<&str>,
     nick_name: &str,
 ) -> Result<RenameOutcome, RuleError> {
-    // 只接受改名卡本体（参考实现 RENAME_CARD 白名单）：拿别的物品来改名直接拒绝。
     let (item_type, _) = crate::item::item_meta(package, item_id)?;
     if item_type != "RENAMING_CARD" && item_type != "RENAMING_CARD_2" {
         return Err(RuleError::bad_request(format!(
@@ -215,7 +188,6 @@ pub fn use_rename_card(
     })
 }
 
-/// buyAp 的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BuyApOutcome {
     /// false = 不能购买（每日额度耗尽，或会溢出理智上限；回业务 result:1）。
@@ -235,8 +207,7 @@ pub(crate) fn reset_buy_ap_daily_limit(
     Ok(state.set_i64(&["status", "buyApRemainTimes"], BUY_AP_DAILY_LIMIT)?)
 }
 
-/// 购买理智：官方语义 = 次数不限（BuyApTimeNoLimitFlag）+ 理智不得溢出上限阈值
-/// （ApBuyThreshold=999）→ 扣源石 → 发放理智；旧内容包（flag=false）回退每日 10 次。
+/// 购买理智可以超过 maxAp，但整笔回复不得超过 ApBuyThreshold。
 pub fn buy_ap(
     package: Option<&Package>,
     state: &mut PlayerState,
@@ -245,8 +216,7 @@ pub fn buy_ap(
     let one_diamond_ap = constant(package, "OneDiamondAp")
         .unwrap_or(DEFAULT_ONE_DIAMOND_AP)
         .max(1);
-    // 官方「理智」页语义：至纯源石回复最多到 ApBuyThreshold（999），任何可能溢出的回复都
-    // 无法使用（客户端购买按钮按同一阈值禁用；服务端兜底回业务结果 1，不改状态）。
+    // 客户端也会按此阈值禁用购买按钮。
     let threshold = constant(package, "ApBuyThreshold")
         .unwrap_or(DEFAULT_AP_BUY_THRESHOLD)
         .max(1);
@@ -257,13 +227,10 @@ pub fn buy_ap(
             ap: current_ap,
         });
     }
-    // 官方当前内容包 BuyApTimeNoLimitFlag=true：购买次数不限；只有旧版数据（false）才保留
-    // 参考实现的「每日 10 次、跨天惰性重置」额度语义。
     let unlimited = flag(package, "BuyApTimeNoLimitFlag").unwrap_or(true);
     let mut remain = 0;
     if !unlimited {
-        // 跨天惰性重置：参考实现的 dailyRefresh 在每次刷新时把额度置回 10；
-        // 新请求已在分发前重置额度；直接调用/旧日志仍按同一 04:00 游戏日惰性重置。
+        // 分发前通常已重置额度，直接调用时也按 04:00 切日。
         let last_refresh = state.get_i64(&["status", "lastRefreshTs"]).unwrap_or(0);
         remain = state
             .get_i64(&["status", "buyApRemainTimes"])
@@ -296,7 +263,6 @@ pub fn buy_ap(
     Ok(BuyApOutcome { allowed: true, ap })
 }
 
-/// exchangeDiamondShard 的判定结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiamondShardOutcome {
     /// 余额不足：不写存档，响应回业务 result。
@@ -332,7 +298,6 @@ pub fn exchange_diamond_shard(
     Ok(DiamondShardOutcome::Ok { shard: added })
 }
 
-/// 读 gamedata_const 的整数常量（缺包/缺字段 → None）。
 fn constant(package: Option<&Package>, field: &str) -> Option<i64> {
     let package = package?;
     package
@@ -340,7 +305,6 @@ fn constant(package: Option<&Package>, field: &str) -> Option<i64> {
         .i64(field)
 }
 
-/// 读 gamedata_const 的布尔常量（缺包/缺字段 → None）。
 fn flag(package: Option<&Package>, field: &str) -> Option<bool> {
     let package = package?;
     package
