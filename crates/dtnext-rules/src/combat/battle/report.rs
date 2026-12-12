@@ -36,6 +36,27 @@ pub(crate) fn decrypt_battle_data(data: &str, login_time: i64) -> Result<Value, 
     dtnext_json::from_slice(plain).map_err(|_| ())
 }
 
+/// 允许省略 stageId，显式传入 null 或非字符串则拒绝。
+pub(crate) fn match_stage_report(
+    data: &str,
+    login_time: i64,
+    battle_id: &str,
+    stage_id: &str,
+) -> Option<Value> {
+    let report = decrypt_battle_data(data, login_time).ok()?;
+    let matches = report["battleId"].as_str() == Some(battle_id)
+        && report.get("stageId").is_none_or(|id| id.as_str() == Some(stage_id));
+    matches.then_some(report)
+}
+
+pub(crate) fn marked_cheat(data: &Value) -> bool {
+    match &data["isCheat"] {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(flag) => !flag.is_empty() && flag != "0",
+        flag => flag.as_i64() != Some(0),
+    }
+}
+
 /// MD5（RFC 1321）——只用于推导战斗数据的 AES key，不用于安全用途。
 fn md5_bytes(input: &[u8]) -> [u8; 16] {
     const SHIFTS: [u32; 64] = [

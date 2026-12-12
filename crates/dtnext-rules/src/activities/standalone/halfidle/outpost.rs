@@ -9,10 +9,11 @@ use super::{
     credit, entries, item_list, missions, production, roster, rows, strings,
     Content, Progress, Settlement, EXT,
 };
+use crate::battle::report::{login_time_of, marked_cheat, match_stage_report};
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
+use crate::combat::stage_progress::unlock_activity_stages;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_reward, RewardBundle};
-use crate::battle::report::{decrypt_battle_data, login_time_of};
 use crate::RuleError;
 
 #[derive(Deserialize, Serialize)]
@@ -49,16 +50,11 @@ pub(super) fn unlock_stages(
     if !content.playing(now) {
         return Ok(Vec::new());
     }
-    let mut unlocked = Vec::new();
-    for id in strings(content.detail.list("StageIds")) {
-        let path = ["dungeon", "stages", id];
-        if state.get(&path).is_none_or(|value| value.is_null())
-            && stage_open(state, package, id, now)
-        {
-            state.seed_dungeon_stage(id)?;
-            unlocked.push(id.to_owned());
-        }
-    }
+    let unlocked = unlock_activity_stages(
+        state,
+        strings(content.detail.list("StageIds")),
+        |state, id| stage_open(state, package, id, now),
+    )?;
     if !unlocked.is_empty() {
         crate::system_push::enqueue(state, "act1halfidleUnlockStage",
             json!({"actId":super::ID,"stageList":unlocked}))?;
@@ -367,20 +363,7 @@ pub(super) fn finish(
 }
 
 fn match_report(battle: &Battle, data: &str) -> Option<Value> {
-    let report = decrypt_battle_data(data, battle.login_time).ok()?;
-    let valid = report["battleId"].as_str() == Some(&battle.id)
-        && report
-            .get("stageId")
-            .is_none_or(|id| id.as_str() == Some(&battle.stage));
-    valid.then_some(report)
-}
-
-fn marked_cheat(data: &Value) -> bool {
-    match &data["isCheat"] {
-        Value::Null | Value::Bool(false) => false,
-        Value::String(flag) => !flag.is_empty() && flag != "0",
-        flag => flag.as_i64() != Some(0),
-    }
+    match_stage_report(data, battle.login_time, &battle.id, &battle.stage)
 }
 
 fn actions(
