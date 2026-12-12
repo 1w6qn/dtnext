@@ -50,17 +50,25 @@ fn advance_interval(
     if clock.is_some_and(|last| last >= now) || !state.contains(&["building"]) {
         return Ok(false);
     }
-    let mut chars = state
-        .object_keys(&["building", "chars"])
-        .unwrap_or_default();
-    chars.sort_unstable();
-    for key in &chars {
-        let path = ["building", "chars", key, "lastApAddTime"];
-        if state.get_f64(&path).is_none() {
-            state.set_i64(&path, now)?;
+    let mut missing = Vec::new();
+    let mut before = Vec::new();
+    if let Some(rows) = state.object_rows(&["building", "chars"]) {
+        if package.is_some() {
+            before.reserve(rows.len());
+        }
+        for (key, row) in rows {
+            if row.get_f64("lastApAddTime").is_none() {
+                missing.push(key.clone());
+            }
+            if package.is_some() {
+                before.push((key.clone(), row.get_f64("ap").unwrap_or(0.0)));
+            }
         }
     }
-    let before: Vec<_> = chars.iter().map(|key| mood(state, key)).collect();
+    missing.sort_unstable();
+    for key in missing {
+        state.set_i64(&["building", "chars", &key, "lastApAddTime"], now)?;
+    }
     let track_contacts = crate::clue::tendency_enabled(state);
     let mut cursor = clock.unwrap_or(now);
     for _ in 0..MAX_SEGMENTS {
@@ -121,9 +129,8 @@ fn advance_interval(
         }
     }
     if let Some(package) = package {
-        let recovered = chars
-            .iter()
-            .zip(before)
+        let recovered = before
+            .into_iter()
             .filter(|(key, ap)| mood(state, key) > *ap)
             .count();
         if recovered > 0 {

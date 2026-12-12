@@ -345,7 +345,7 @@ fn accrue_training_with_package(
     Ok(out)
 }
 
-/// 维护暖机工时。新时间线额外按座位判定是否重新进驻；旧 WAL 只按房间判断。
+/// 维护暖机工时。已建立时间基准的存档按房间和座位判断是否重新进驻。
 pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::RuleError> {
     let elapsed_clock = building_clock(state).is_some();
     let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
@@ -357,9 +357,8 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
         if matches!(room_type.as_deref(), Some("DORMITORY" | "CONTROL")) {
             continue;
         }
-        let Some(members) = state
+        let Some(Value::Array(members)) = state
             .get(&["building", "roomSlots", &slot_id, "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
         else {
             continue;
         };
@@ -369,19 +368,33 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
             }
         }
     }
-    let Some(char_keys) = state.object_keys(&["building", "chars"]) else {
+    let seats = if elapsed_clock {
+        state.object_keys(&[crate::ext::EXT, "building", "warmupSeat"]).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let Some(rows) = state.object_rows(&["building", "chars"]) else {
         return Ok(false);
     };
+    // 离岗后仍需清掉旧工时、房间或座位。其余闲置干员不构造写路径。
+    let mut pending = Vec::new();
+    for (key, row) in rows {
+        let slot = key.parse::<i64>().ok().and_then(|id| work_slot_of.get(&id));
+        let has_seat = seats.binary_search_by(|seat| seat.as_str().cmp(key)).is_ok();
+        if slot.is_some() || has_seat || row.get_i64("warmupSec").unwrap_or(0) != 0
+            || row.get_str("warmupSlot").is_some_and(|value| !value.is_empty())
+        {
+            pending.push((key.clone(), slot, has_seat));
+        }
+    }
+    pending.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut changed = false;
-    for key in char_keys {
-        let inst = key.parse::<i64>().ok();
-        let slot = inst.and_then(|inst| work_slot_of.get(&inst).cloned());
-        let base = ["building", "chars", key.as_str()];
-        let sec_path: Vec<&str> = base.iter().copied().chain(["warmupSec"]).collect();
-        let slot_path: Vec<&str> = base.iter().copied().chain(["warmupSlot"]).collect();
-        let seat_path = ["building", "warmupSeat", key.as_str()];
+    for (key, slot, has_seat) in pending {
+        let sec_path = ["building", "chars", &key, "warmupSec"];
+        let slot_path = ["building", "chars", &key, "warmupSlot"];
+        let seat_path = ["building", "warmupSeat", &key];
         let Some((slot, seat)) = slot else {
-            if elapsed_clock {
+            if has_seat {
                 changed |= crate::ext::ext_remove(state, &seat_path)?;
             }
             if state.get_i64(&sec_path).unwrap_or(0) != 0 {
@@ -397,7 +410,7 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
             }
             continue;
         };
-        let ts_path: Vec<&str> = base.iter().copied().chain(["warmupTs"]).collect();
+        let ts_path = ["building", "chars", &key, "warmupTs"];
         let last = state.get_i64(&ts_path).unwrap_or(ts);
         if elapsed_clock && ts < last {
             continue;
@@ -406,7 +419,7 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
         let previous_sec = state.get_i64(&sec_path).unwrap_or(0).max(0);
         let same_slot = state.get_str(&slot_path).as_deref() == Some(slot.as_str());
         let same_seat = !elapsed_clock
-            || crate::ext::ext_get_i64(state, &seat_path).is_none_or(|previous| previous == seat);
+            || crate::ext::ext_get_i64(state, &seat_path).is_none_or(|previous| previous == *seat);
         let next_sec = if same_slot && same_seat {
             previous_sec.saturating_add(elapsed)
         } else {
@@ -416,7 +429,7 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
             state.set_i64(&sec_path, next_sec)?;
             changed = true;
         }
-        if state.get_str(&slot_path).as_deref() != Some(slot.as_str()) {
+        if !same_slot {
             state.set_value(&slot_path, json!(slot))?;
             changed = true;
         }
@@ -425,7 +438,7 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
             changed = true;
         }
         if elapsed_clock {
-            changed |= crate::ext::ext_set_i64(state, &seat_path, seat)?;
+            changed |= crate::ext::ext_set_i64(state, &seat_path, *seat)?;
         }
     }
     Ok(changed)

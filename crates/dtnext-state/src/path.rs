@@ -12,7 +12,45 @@ fn ensure_unowned_write(path: &[&str]) -> Result<()> {
     crate::dungeon::ensure_unowned_write(path)
 }
 
+/// 对象成员的只读视图。非对象成员保留键，各字段按缺失处理。
+pub struct ObjectRow<'a>(&'a Val);
+
+impl ObjectRow<'_> {
+    fn field(&self, name: &str) -> Option<&Val> {
+        let Val::Obj(row) = self.0 else { return None };
+        row.get(name)
+    }
+
+    pub fn get_i64(&self, name: &str) -> Option<i64> {
+        self.field(name)?.as_i64()
+    }
+
+    pub fn get_f64(&self, name: &str) -> Option<f64> {
+        self.field(name)?.as_f64()
+    }
+
+    pub fn get_str(&self, name: &str) -> Option<std::borrow::Cow<'_, str>> {
+        self.field(name)?.string_value()
+    }
+}
+
 impl PlayerState {
+    /// 按存档顺序扫描子对象；需要修改状态时，先筛选键再按业务顺序写入。
+    pub fn object_rows<'a>(
+        &'a mut self,
+        path: &[&str],
+    ) -> Option<impl ExactSizeIterator<Item = (&'a Arc<str>, ObjectRow<'a>)> + 'a> {
+        let (head, rest) = path.split_first()?;
+        let tree = self.parts[*self.index.get(*head)?].tree_ref().ok()?;
+        let rows = if rest.is_empty() {
+            tree
+        } else {
+            let Val::Obj(rows) = tree.get_at(rest)? else { return None };
+            rows.as_ref()
+        };
+        Some(rows.shared_entries().map(|(key, value)| (key, ObjectRow(value))))
+    }
+
     /// 删除一条状态路径（不存在返回 false）；只标持久化脏位，不产生 delta（迁移用）。
     pub fn remove_value(&mut self, path: &[&str]) -> Result<bool> {
         ensure_unowned_write(path)?;
