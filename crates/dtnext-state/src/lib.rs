@@ -187,11 +187,22 @@ impl Partition {
     }
 }
 
+/// 只在生成客户端全量响应时创建，同一公开状态的候选态共享标记。
+#[derive(Clone)]
+pub struct ClientStamp(Arc<()>);
+
+impl ClientStamp {
+    pub fn matches(&self, state: &PlayerState) -> bool {
+        state.client_stamp.as_ref().is_some_and(|other| Arc::ptr_eq(&self.0, &other.0))
+    }
+}
+
 /// 一个玩家的状态。
 pub struct PlayerState {
     parts: Vec<Partition>,
     index: Arc<HashMap<String, usize>>,
     version: u64,
+    client_stamp: Option<ClientStamp>,
     /// 全量 user 对象字节缓存（None = 需要重建）。
     full: Option<Vec<u8>>,
     deleted: Vec<DeletedValue>,
@@ -288,6 +299,7 @@ impl PlayerState {
             parts,
             index: Arc::new(index),
             version: 0,
+            client_stamp: None,
             full: None,
             deleted: Vec::new(),
         })
@@ -305,6 +317,7 @@ impl PlayerState {
             parts: list,
             index: Arc::new(index),
             version: 0,
+            client_stamp: None,
             full: None,
             deleted: Vec::new(),
         })
@@ -325,6 +338,15 @@ impl PlayerState {
 
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    pub fn client_stamp(&mut self) -> ClientStamp {
+        self.client_stamp.get_or_insert_with(|| ClientStamp(Arc::new(()))).clone()
+    }
+
+    fn invalidate_public(&mut self) {
+        self.client_stamp = None;
+        self.full = None;
     }
 
     /// 释放派生缓存和解析树，保留分区内容、版本及两类脏位。
@@ -416,7 +438,7 @@ impl PlayerState {
             part.dirty = true;
             part.persist_dirty = true;
             part.paths.append(&mut dirty);
-            self.full = None;
+            self.invalidate_public();
             self.version += 1;
         }
         (advanced, recovered)
@@ -475,7 +497,7 @@ impl PlayerState {
                     ]);
                 }
             }
-            self.full = None;
+            self.invalidate_public();
             self.version += 1;
         }
         true
@@ -496,7 +518,7 @@ impl PlayerState {
         }
         part.dirty = true;
         part.whole = true;
-        self.full = None;
+        self.invalidate_public();
         true
     }
 
@@ -517,7 +539,7 @@ impl PlayerState {
             part.paths
                 .push(segments.iter().map(|seg| (*seg).to_string()).collect());
         }
-        self.full = None;
+        self.invalidate_public();
         self.version += 1;
     }
 }

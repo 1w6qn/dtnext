@@ -5,6 +5,10 @@ use crate::ShardReply;
 use bytes::Bytes;
 use dtnext_contract::response;
 
+fn sync_prefix(ts: i64) -> String {
+    format!(r#"{{"result":0,"ts":{ts},"user":"#)
+}
+
 impl PlayerWorker {
     /// 推送只发一次；含推送的响应不进入缓存。
     pub(crate) fn sync_data_response(
@@ -16,16 +20,26 @@ impl PlayerWorker {
         // pushFlags.status 仍只由登录/周期规则推进，不在响应缓存路径改写。
         let version = self.player.version();
         if push.is_none() {
-            if let Some(cache) = &self.cache {
-                if cache.ts == ts && cache.version == version {
-                    if let Some(reply) = cache.reply(accept_gzip) { return reply; }
+            if let Some(cache) = self.cache.as_mut().filter(|cache| cache.matches_user(&self.player)) {
+                if cache.ts != ts && accept_gzip {
+                    if let Some(slot) = cache.compressed.as_ref()
+                        .and_then(|slot| slot.with_prefix(sync_prefix(ts).as_bytes()))
+                    {
+                        cache.compressed = Some(slot.into());
+                        cache.ts = ts;
+                    }
+                }
+                if cache.ts == ts {
+                    if let Some(reply) = cache.reply(accept_gzip) {
+                        self.player.clear_dirty();
+                        return reply;
+                    }
                 }
             }
         }
         let mut body = Vec::with_capacity(self.player.user_size_hint() + 96);
-        body.extend_from_slice(b"{\"result\":0,\"ts\":");
-        body.extend_from_slice(ts.to_string().as_bytes());
-        body.extend_from_slice(b",\"user\":");
+        body.extend_from_slice(sync_prefix(ts).as_bytes());
+        let prefix_len = body.len();
         if let Some(mut view) = self.own_medal_boards_wire_view() {
             view.write_client_user_into(&mut body);
         } else {
@@ -39,7 +53,8 @@ impl PlayerWorker {
         self.player.clear_dirty();
         let reply = ShardReply::plain(body);
         if push.is_none() {
-            self.cache_response(self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, false), false);
+            let entry = self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, prefix_len);
+            self.cache_response(entry, false);
         } else {
             self.cache = None;
         }
@@ -77,7 +92,7 @@ impl PlayerWorker {
         body.extend_from_slice(b"}}");
         let reply = ShardReply::plain(body);
         if reusable {
-            let mut cache = self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, true);
+            let mut cache = self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, 0);
             cache.building_settled = settled;
             self.cache_response(cache, true);
         } else {
@@ -87,12 +102,15 @@ impl PlayerWorker {
     }
 
     fn sync_cache_entry(
-        &self, ts: i64, version: u64, body: &Bytes, gzip: bool, building: bool,
+        &mut self, ts: i64, version: u64, body: &Bytes, gzip: bool, prefix_len: usize,
     ) -> BodyCache {
-        let compressed = gzip.then(|| self.sync_gzip_slot(building, ts).unwrap_or_default());
+        let building = prefix_len == 0;
+        let compressed = gzip.then(|| self.sync_gzip_slot(building, ts)
+            .unwrap_or_else(|| crate::response_gzip::GzipSlot::new(prefix_len).into()));
         BodyCache {
             ts,
             version,
+            user: (!building).then(|| self.player.client_stamp()),
             building_settled: false,
             bytes: if gzip { Bytes::new() } else { body.clone() },
             compressed,

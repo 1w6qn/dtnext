@@ -64,6 +64,7 @@ impl PlayerState {
             parts: self.parts.clone(),
             index: Arc::clone(&self.index),
             version: self.version,
+            client_stamp: self.client_stamp.clone(),
             full: None,
             deleted: self.deleted.clone(),
         }
