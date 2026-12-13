@@ -49,9 +49,7 @@ pub(crate) fn enqueue_messages(state: &mut PlayerState, messages: Vec<Value>) ->
     if messages.is_empty() {
         return Ok(());
     }
-    let mut queue = ext::ext_get(state, PENDING)
-        .and_then(|mut value| value.as_array_mut().map(std::mem::take))
-        .unwrap_or_default();
+    let mut queue = ext::ext_read::<Vec<Value>>(state, PENDING)?.unwrap_or_default();
     queue.extend(messages);
     ext::ext_set(state, PENDING, Value::Array(queue))?;
     Ok(())
@@ -97,26 +95,63 @@ impl RequestNotices {
         } else {
             ext::ext_set(state, PENDING, Value::Array(queue))?;
         }
-        Ok(messages)
+        Ok(wire_messages(messages))
+    }
+
+    /// 后台结算只标记本场新增消息。回执和账号轮询从同一队列取走，先到者投递。
+    pub(crate) fn finish_scene(
+        self, state: &mut PlayerState, activity: &str, scene: &str,
+        background: bool, response: &mut Value,
+    ) -> Result<(), RuleError> {
+        if background {
+            let Some(mut queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
+                return Ok(());
+            };
+            if queue.len() > self.0 {
+                for event in &mut queue[self.0..] {
+                    event[SCENE] = json!([activity, scene]);
+                }
+                ext::ext_set(state, PENDING, Value::Array(queue))?;
+            }
+        } else {
+            let messages = self.take(state)?;
+            if !messages.is_empty() {
+                response["pushMessage"] = Value::Array(messages);
+            }
+        }
+        Ok(())
     }
 }
 
-pub fn take_matching(
-    state: &mut PlayerState,
-    matches: impl Fn(&Value) -> bool,
-) -> Result<Vec<Value>, RuleError> {
-    let Some(queue) = ext::ext_get(state, PENDING).and_then(|mut v| v.as_array_mut().map(std::mem::take)) else {
-        return Ok(Vec::new());
+const SCENE: &str = "_scene";
+
+fn wire_messages(mut messages: Vec<Value>) -> Vec<Value> {
+    for message in &mut messages {
+        if let Some(fields) = message.as_object_mut() {
+            fields.remove(SCENE);
+        }
+    }
+    messages
+}
+
+pub(crate) fn attach_scene(
+    state: &mut PlayerState, activity: &str, scene: &str, response: &mut Value,
+) -> Result<(), RuleError> {
+    let Some(queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
+        return Ok(());
     };
-    let (push, remaining): (Vec<_>, Vec<_>) = queue.into_iter().partition(matches);
-    if !push.is_empty() {
+    let key = json!([activity, scene]);
+    let (messages, remaining): (Vec<_>, Vec<_>) =
+        queue.into_iter().partition(|event| event[SCENE] == key);
+    if !messages.is_empty() {
         if remaining.is_empty() {
             ext::ext_remove(state, PENDING)?;
         } else {
-            ext::ext_set(state, PENDING, json!(remaining))?;
+            ext::ext_set(state, PENDING, Value::Array(remaining))?;
         }
+        response["pushMessage"] = Value::Array(wire_messages(messages));
     }
-    Ok(push)
+    Ok(())
 }
 
 fn message(path: &str, payload: Value) -> Value {
@@ -374,11 +409,6 @@ pub fn refresh(
     if before.as_ref() != Some(&next) {
         ext::ext_set(state, SEEN, next)?;
     }
-    if let Some(mut queue) = ext::ext_get(state, PENDING) {
-        if let Some(events) = queue.as_array_mut() {
-            out.append(events);
-        }
-        ext::ext_remove(state, PENDING)?;
-    }
+    out.extend(RequestNotices(0).take(state)?);
     Ok(out)
 }

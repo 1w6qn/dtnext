@@ -172,17 +172,12 @@ pub(super) fn finish_multi(
         )
     }) {
         let mut response = json!({"data":receipt["response"]["data"]});
-        if action == super::Action::BattleFinish && receipt["medals"].is_array() {
-            // 会话服先结算时，轮询和首次前台回执共用同一份待发消息。
-            let messages = crate::system_push::take_matching(state, |event| {
-                event["path"] == "medalFinish" && event["payload"]["idList"] == receipt["medals"]
-            })?;
-            if !messages.is_empty() {
-                response["pushMessage"] = Value::Array(messages);
-            }
+        if action == super::Action::BattleFinish {
+            crate::system_push::attach_scene(state, ID, required_string(&receipt, "sceneId")?, &mut response)?;
         }
         return Ok(response);
     }
+    let notices = crate::system_push::RequestNotices::capture(state);
     let pending = pending_finish(state, package, now, MULTI_PENDING)?;
     let scene = scene
         .filter(|scene| pending["sceneId"] == *scene)
@@ -232,19 +227,12 @@ pub(super) fn finish_multi(
         reward,
     );
     let mut response = json!({"data":settlement});
-    let mut receipt = json!({
+    let receipt = json!({
         "sceneId":scene,"partnerUid":pending["partnerUid"],"response":response,
     });
-    if !medals.is_empty() {
-        let payload = json!({"idList":medals});
-        if action == super::Action::RecordOutcome {
-            receipt["medals"] = Value::from(medals);
-            crate::system_push::enqueue(state, "medalFinish", payload)?;
-        } else {
-            response["pushMessage"] = json!([{"path":"medalFinish","payload":payload}]);
-        }
-    }
     ext_set(state, &[EXT, MULTI_RECEIPT], receipt)?;
+    crate::system_push::enqueue_medals(state, medals)?;
+    notices.finish_scene(state, ID, scene, action == super::Action::RecordOutcome, &mut response)?;
     ext_remove(state, &[EXT, MULTI_PENDING])?;
     Ok(response)
 }
