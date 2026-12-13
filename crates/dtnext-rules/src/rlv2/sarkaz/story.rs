@@ -234,13 +234,22 @@ pub(in crate::rlv2) fn scene_options(scene_id: &str) -> Option<Vec<String>> {
     )
 }
 
-fn key_trade(choice: &str) -> Option<(&'static str, &'static str)> {
-    match choice {
-        "choice_ro4_fin4_1" | "choice_ro4_fin4_4" => Some((DESPAIR, "rogue_4_relic_final_8")),
-        "choice_ro4_fin5_1" | "choice_ro4_fin5_4" => Some((REDEMPTION, "rogue_4_relic_final_9")),
-        "choice_ro4_fin6_1" | "choice_ro4_fin6_4" => Some((CESSATION, "rogue_4_relic_final_10")),
+// 孤注一掷：同一遗愿可铸钥或换一件随机收藏品。
+fn trade_material(family: &str) -> Option<(&'static str, &'static str)> {
+    match family {
+        "choice_ro4_fin4" => Some((DESPAIR, "rogue_4_relic_final_8")),
+        "choice_ro4_fin5" => Some((REDEMPTION, "rogue_4_relic_final_9")),
+        "choice_ro4_fin6" => Some((CESSATION, "rogue_4_relic_final_10")),
         _ => None,
     }
+}
+
+fn key_trade(choice: &str) -> Option<(&'static str, &'static str)> {
+    trade_material(choice.strip_suffix("_1").or_else(|| choice.strip_suffix("_4"))?)
+}
+
+fn random_trade_cost(choice: &str) -> Option<&'static str> {
+    trade_material(choice.strip_suffix("_2")?).map(|(fragment, _)| fragment)
 }
 
 fn idea_cost(choice: &str) -> i64 {
@@ -284,6 +293,9 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
         return fragment_count(current, IDEA) >= idea_cost(choice) as usize
             && (!choice.starts_with("choice_ro4_sala") || has(current, PETAL) && !karma);
     }
+    if let Some(fragment) = random_trade_cost(choice) {
+        return holds_fragment(current, fragment);
+    }
     if let Some((fragment, _)) = key_trade(choice) {
         return holds_fragment(current, fragment) && (choice.ends_with("_4") == has(current, KEY));
     }
@@ -307,7 +319,8 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
 }
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
-    (uses_idea(choice) || trade_badge(choice) || handles_reward(choice) || choice.starts_with("choice_ro4_end1_"))
+    (uses_idea(choice) || trade_badge(choice) || random_trade_cost(choice).is_some()
+        || handles_reward(choice) || choice.starts_with("choice_ro4_end1_"))
         .then(|| show_choice(current, choice))
 }
 
@@ -367,7 +380,10 @@ pub(in crate::rlv2) fn apply_choice(
     if cost > 0 {
         super::super::sarkaz_mechanics::consume_item(current, IDEA, cost)?;
     }
-    if let Some((fragment, relic)) = key_trade(choice) {
+    if let Some(fragment) = random_trade_cost(choice) {
+        // 随机收藏品由场景通用奖励逻辑发放，不改变钥匙持有状态与目标结局。
+        super::super::sarkaz_mechanics::consume_item(current, fragment, 1)?;
+    } else if let Some((fragment, relic)) = key_trade(choice) {
         super::super::sarkaz_mechanics::consume_item(current, fragment, 1)?;
         if !has(current, KEY) {
             pushes.extend(grant_reward_item(
