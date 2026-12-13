@@ -130,8 +130,10 @@ impl SpecialPreparation {
             _ => return Err(RuleError::internal("缺少卫戍协议机变回合处理")),
         };
         if let Some(economy) = regulation {
-            if id == "equip_free_2" && !multi {
-                candidates.retain(|id| economy.equipment_available(id));
+            if id == "equip_free_2" {
+                if let Some(stock) = economy.equipment_stock() {
+                    candidates.retain(|id| stock.weight(season, id) > 0);
+                }
             }
             if id == "buff_select_1" {
                 let mode = &season["modeDataDict"][mode_id];
@@ -387,7 +389,7 @@ fn tactic_candidates<'a>(season: &'a Value, regulation: Option<&Economy>) -> Vec
                     ) => true,
                     Some("global_special_choice_gain_equip") => regulation.is_some_and(|economy| {
                         tactic_equipment(season, &rows[0]).is_some_and(|pool| {
-                            pool.iter().any(|id| economy.equipment_available(id))
+                            pool.iter().any(|id| economy.equipment_available(season, id))
                         })
                     }),
                     Some(
@@ -447,7 +449,7 @@ pub(super) fn apply_tactic(
                 .ok_or_else(|| RuleError::internal("未知的卫戍协议列装装备池"))?;
             pool.sort_unstable();
             for _ in 0..count {
-                let Some(index) = economy.sample_equipment(pool.iter().copied(), false) else {
+                let Some(index) = economy.sample_equipment(season, pool.iter().copied(), false) else {
                     break;
                 };
                 effects.grant_selected_equipment(season, economy, pool[index])?;

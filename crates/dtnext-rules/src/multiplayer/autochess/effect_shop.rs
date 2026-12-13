@@ -410,7 +410,7 @@ impl EffectState {
         economy: &mut Economy,
         chess_id: &str,
     ) -> Result<(), RuleError> {
-        if !economy.equipment_available(chess_id) {
+        if !economy.equipment_available(season, chess_id) {
             return Ok(());
         }
         self.grant_selected_equipment(season, economy, chess_id)
@@ -452,7 +452,7 @@ impl EffectState {
             } else {
                 &common
             };
-            let Some(index) = economy.sample_equipment(pool.iter().copied(), false) else {
+            let Some(index) = economy.sample_equipment(season, pool.iter().copied(), false) else {
                 break;
             };
             self.grant_or_defer_equipment(season, economy, pool[index])?;
@@ -620,7 +620,7 @@ impl EffectState {
     ) -> Result<(), RuleError> {
         for id in std::mem::take(&mut self.overflow_rewards) {
             economy.release_equipment_reward(&id);
-            if economy.equipment_available(&id) {
+            if economy.equipment_available(season, &id) {
                 self.grant_or_defer_equipment(season, economy, &id)?;
             } else {
                 economy.reserve_equipment_reward(&id);

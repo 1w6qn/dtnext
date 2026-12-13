@@ -188,7 +188,8 @@ impl Phase {
 
 impl Run {
     fn refresh_equipment_stock(&mut self, mut other_seats: EquipmentStock) {
-        if self.version_id == REGULATION_EXPANSION_ID {
+        if super::data::is_regulation_version(&self.version_id) {
+            other_seats.expansion = self.version_id == REGULATION_EXPANSION_ID;
             self.effects.count_deferred_equipment(&mut other_seats);
             self.economy.set_equipment_stock(other_seats);
         }

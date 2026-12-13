@@ -201,8 +201,9 @@ impl EffectState {
             }
             if buff.key == "prep_start_random_equip_in_round" {
                 let tier = prepared.shop_level;
-                let chess = prepared.draw_reward_equipment(data, season, mode_id, squad, tier)?;
-                effects.grant_or_defer_equipment(season, &mut prepared, &chess)?;
+                if let Some(chess) = prepared.draw_reward_equipment(data, season, mode_id, squad, tier)? {
+                    effects.grant_or_defer_equipment(season, &mut prepared, &chess)?;
+                }
                 continue;
             }
             let count = buff.number("count")?;

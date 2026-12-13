@@ -1,37 +1,50 @@
-pub(super) const COPIES_PER_EQUIPMENT: usize = 10;
+use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct EquipmentStock([usize; 3]);
+use serde_json::Value;
+
+pub(super) const GREYY_EQUIPMENT: &[&str] = &[
+    "trap_1132_acarm132",
+    "trap_1124_acarm124",
+    "trap_1063_acarm063",
+];
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct EquipmentStock {
+    used: BTreeMap<String, usize>,
+    pub(super) expansion: bool,
+}
 
 impl EquipmentStock {
     pub(super) fn include(&mut self, chess_id: &str) {
-        if let Some((family, copies)) = equipment_copies(chess_id) {
-            self.0[family] += copies;
-        }
+        *self.used.entry(chess_id.to_owned()).or_default() += 1;
     }
 
     pub(super) fn release(&mut self, chess_id: &str) {
-        if let Some((family, copies)) = equipment_copies(chess_id) {
-            self.0[family] = self.0[family].saturating_sub(copies);
+        if let Some(count) = self.used.get_mut(chess_id) {
+            *count = count.saturating_sub(1);
         }
     }
 
-    pub(super) fn weight(&self, chess_id: &str) -> usize {
-        let Some((family, copies)) = equipment_copies(chess_id) else {
-            return COPIES_PER_EQUIPMENT;
+    pub(super) fn weight(&self, season: &Value, chess_id: &str) -> usize {
+        let normal = season["chessNormalIdLookupDict"][chess_id].as_str().unwrap_or(chess_id);
+        let row = &season["trapShopChessDatas"][normal];
+        if row["hideInShop"] == true {
+            return 1;
+        }
+        let capacity: usize = match row["itemLevel"].as_u64() {
+            Some(_) if self.expansion && row["trapId"].as_str().is_some_and(|id| GREYY_EQUIPMENT.contains(&id)) => 10,
+            Some(1) => 4,
+            Some(2) if row["trapId"] == "trap_1114_acarm114" => 5,
+            Some(2) => 6,
+            // 四阶实测范围为 6～8，逐件数量未明。
+            Some(3..=5) => 7,
+            Some(6) => 3,
+            _ => return 1,
         };
-        COPIES_PER_EQUIPMENT.saturating_sub(self.0[family]) / copies
-    }
-}
-
-fn equipment_copies(chess_id: &str) -> Option<(usize, usize)> {
-    match chess_id {
-        "chess_item_2_10_e_a" => Some((0, 1)),
-        "chess_item_2_10_e_b" => Some((0, 2)),
-        "chess_item_1_04_e_a" => Some((1, 1)),
-        "chess_item_1_04_e_b" => Some((1, 2)),
-        "chess_item_3_02_e_a" => Some((2, 1)),
-        "chess_item_3_02_e_b" => Some((2, 2)),
-        _ => None,
+        let count = |id: &str| self.used.get(id).copied().unwrap_or(0);
+        let golden = row["goldenItemId"].as_str().filter(|id| !id.is_empty());
+        let occupied = count(normal) + golden.map_or(0, |id| count(id) * 2);
+        let cost = if golden == Some(chess_id) { 2 } else { 1 };
+        capacity.saturating_sub(occupied) / cost
     }
 }
