@@ -485,13 +485,17 @@ pub fn claim_info_share_reward(
 
 /// 会客室槽位等级（building.roomSlots 里 roomId == MEETING 的第一个槽位，缺省 1）。
 fn meeting_slot_level(state: &mut PlayerState) -> Option<i64> {
-    let slots = state.get(&["building", "roomSlots"])?;
-    for (_, slot) in slots.as_object()? {
-        if slot.get("roomId").and_then(Value::as_str) == Some("MEETING") {
-            return Some(slot.get("level").and_then(Value::as_i64).unwrap_or(1));
-        }
-    }
-    None
+    let slot = state.find_map_str_field(&["building", "roomSlots"], "roomId", |id, room| {
+        (room == "MEETING").then(|| id.to_owned())
+    })?;
+    Some(state.get_i64(&["building", "roomSlots", &slot, "level"]).unwrap_or(1))
+}
+
+/// PRTS《罗德岛基建/会客室》建造与升级：每级解锁对应的一个助战栏。
+pub(crate) fn unlocked_assist_slots(state: &mut PlayerState) -> usize {
+    meeting_slot_level(state)
+        .and_then(|level| usize::try_from(level).ok())
+        .unwrap_or(0)
 }
 
 /// 好友位以内容包的基础上限和已建会客室的当前相位为准。

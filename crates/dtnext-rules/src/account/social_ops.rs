@@ -29,15 +29,6 @@ pub fn set_assist_char_list(
     package: Option<&Package>,
     assist_char_list: &[Value],
 ) -> Result<AssistOutcome, RuleError> {
-    set_assist_char_list_inner(state, package, assist_char_list, true)
-}
-
-fn set_assist_char_list_inner(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    assist_char_list: &[Value],
-    validate_selection: bool,
-) -> Result<AssistOutcome, RuleError> {
     let rarity_limit = assist_rarity_limit(package);
     tracing::debug!(
         "assist rarity limit from gamedata_const: {:?}",
@@ -49,11 +40,15 @@ fn set_assist_char_list_inner(
             rarity_limit.len()
         )));
     }
+    let unlocked = crate::meeting_board::unlocked_assist_slots(state);
     let mut seen: HashSet<i64> = HashSet::with_capacity(assist_char_list.len());
     for (slot, entry) in assist_char_list.iter().enumerate() {
         // 原生列表按槽位读取；删除助战不能压缩后续槽位、绕过第一槽稀有度限制。
-        if validate_selection && entry.is_null() {
+        if entry.is_null() {
             continue;
+        }
+        if slot >= unlocked {
+            return Err(RuleError::bad_request("会客室尚未解锁该助战栏位"));
         }
         let Some(object) = entry.as_object() else {
             return Err(RuleError::bad_request("助战干员条目必须是对象"));
@@ -72,12 +67,10 @@ fn set_assist_char_list_inner(
         if !seen.insert(inst_id) {
             return Err(RuleError::bad_request(format!("助战干员重复: {inst_id}")));
         }
-        if validate_selection {
-            if i32::try_from(inst_id).is_err() {
-                return Err(RuleError::bad_request("charInstId 超出客户端整数范围"));
-            }
-            validate_assist_selection(state, package, object, &char, char_id)?;
+        if i32::try_from(inst_id).is_err() {
+            return Err(RuleError::bad_request("charInstId 超出客户端整数范围"));
         }
+        validate_assist_selection(state, package, object, &char, char_id)?;
         let limit = rarity_limit[slot];
         if limit >= 0 {
             if let Some(package) = package {
@@ -95,13 +88,23 @@ fn set_assist_char_list_inner(
         &["social", "assistCharList"],
         Value::Array(assist_char_list.to_vec()),
     )?;
-    // 任务事件：设置助战干员列表（SetAssistCharList），每次成功提交计 1。
     if let Some(package) = package {
         crate::mission::on_set_assist_char_list(state, package)?;
     }
-    Ok(AssistOutcome {
-        count: assist_char_list.len(),
-    })
+    Ok(AssistOutcome { count: seen.len() })
+}
+
+/// 历史存档可能保留空栏、已锁栏或失效实例，任务回算只计实际在岗的不同干员。
+pub(crate) fn configured_assist_count(state: &mut PlayerState, package: &Package) -> i64 {
+    let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
+        return 0;
+    };
+    let unlocked = crate::meeting_board::unlocked_assist_slots(state)
+        .min(assist_rarity_limit(Some(package)).len());
+    entries.iter().take(unlocked)
+        .filter_map(|entry| entry["charInstId"].as_i64())
+        .filter(|id| state.contains(&["troop", "chars", &id.to_string(), "charId"]))
+        .collect::<HashSet<_>>().len() as i64
 }
 
 fn optional_selection_text<'a>(
