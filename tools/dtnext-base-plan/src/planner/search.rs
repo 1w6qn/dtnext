@@ -12,7 +12,7 @@ pub(super) struct SearchResult {
 }
 
 pub(super) fn run(
-    model: &Model<'_>,
+    model: &mut Model<'_>,
     mut baseline: Node,
     shifts: Vec<Shift>,
     finish: i64,
@@ -21,9 +21,14 @@ pub(super) fn run(
     let options = model.options;
     let mut frontier = vec![baseline.fork()];
     let mut evaluated = 0;
+    let last_visit = shifts.iter().rev().find(|s| s.visit_at_end).map(|s| s.end);
+    let goal = options.end_gold_reserve.unwrap_or(0).max(model.reserve);
     for (i, period) in shifts.into_iter().enumerate() {
         let shift = i + 1;
         let end = period.end;
+        // 末次上线后不再收货或交单；离线尾段不能用来补库存。
+        let terminal = end == finish || last_visit == Some(end);
+        model.delivery_floor = model.reserve;
         baseline = model
             .evaluate(&baseline, &[], period, 0, false, None)?
             .ok_or_else(|| {
@@ -35,30 +40,51 @@ pub(super) fn run(
         } else {
             &[None]
         };
-        for mut parent in frontier {
-            if !period.can_plan() {
-                evaluated += 1;
-                if let Some(child) = model.evaluate(&parent, &[], period, budget, true, None)? {
-                    candidates.push(child, model, end == finish);
-                }
-            } else if options.refine_rounds == 0 {
-                let actions = model.actions(&mut parent.state, options.branches);
-                for &mode in modes {
-                    for plan in &actions {
-                        evaluated += 1;
-                        if let Some(child) =
-                            model.evaluate(&parent, plan, period, budget, true, mode)?
-                        {
-                            candidates.push(child, model, end == finish);
-                        }
+        // 允许先交单再补产，同时保留一条暂缓交单的路线，避免被高现金候选挤掉。
+        let protect = !terminal && period.visit_at_end && goal > model.reserve;
+        let ordinary = if terminal { goal } else { model.reserve };
+        let mut protected: Option<Node> = None;
+        for floor in std::iter::once(ordinary).chain(protect.then_some(goal)) {
+            model.delivery_floor = floor;
+            let mut keep = |child: Node| {
+                if protect {
+                    let key = |n: &Node| (n.bars.min(goal), model.rank(n, false));
+                    if protected.as_ref().is_none_or(|old| key(&child) > key(old)) {
+                        protected = Some(child.fork());
                     }
                 }
-            } else {
-                for &mode in modes {
-                    for child in
-                        model.search_shift(parent.fork(), period, options, &mut evaluated, mode)?
-                    {
-                        candidates.push(child, model, end == finish);
+                candidates.push(child, model, terminal);
+            };
+            for parent in &mut frontier {
+                if !period.can_plan() {
+                    evaluated += 1;
+                    if let Some(child) = model.evaluate(parent, &[], period, budget, true, None)? {
+                        keep(child);
+                    }
+                } else if options.refine_rounds == 0 {
+                    let actions = model.actions(&mut parent.state, options.branches);
+                    for &mode in modes {
+                        for plan in &actions {
+                            evaluated += 1;
+                            if let Some(child) =
+                                model.evaluate(parent, plan, period, budget, true, mode)?
+                            {
+                                keep(child);
+                            }
+                        }
+                    }
+                } else {
+                    for &mode in modes {
+                        for child in model.search_shift(
+                            parent.fork(),
+                            period,
+                            options,
+                            &mut evaluated,
+                            mode,
+                            terminal,
+                        )? {
+                            keep(child);
+                        }
                     }
                 }
             }
@@ -68,22 +94,27 @@ pub(super) fn run(
             && options.orundum.is_none()
             && !model.rooms.iter().any(|r| r.production.mandatory.is_some())
         {
-            candidates.push(baseline.fork(), model, end == finish);
+            candidates.push(baseline.fork(), model, terminal);
         }
         let mut candidates = candidates.finish(shift)?;
-        if options.orundum.is_some() && end < finish {
+        if options.orundum.is_some() && !terminal {
             candidates.sort_by_key(|n| std::cmp::Reverse(model.rank(n, false)));
             let mut seen = HashSet::new();
             candidates.retain(|node| seen.insert(node.steps.clone()));
         }
         if let Some(o) = &options.orundum {
-            if end < finish {
+            if !terminal {
                 orundum::retain_frontier(&mut candidates, options.beam, o.min, model);
             } else {
                 candidates.truncate(options.beam);
             }
         } else {
             candidates.truncate(options.beam);
+        }
+        if let Some(node) = protected {
+            if !candidates.iter().any(|n| n.steps.same_actions(&node.steps)) {
+                candidates.push(node);
+            }
         }
         frontier = candidates;
     }
@@ -107,6 +138,7 @@ impl Model<'_> {
         options: &Options,
         evaluated: &mut usize,
         orundum_active: Option<bool>,
+        terminal: bool,
     ) -> Result<Vec<Node>> {
         let budget = if options.drain_natural_drones {
             i64::MAX
@@ -135,6 +167,11 @@ impl Model<'_> {
                             .filter(|_| orundum_active == Some(true))
                             .map_or(0, |o| node.orundum.min(o.min));
                         (
+                            terminal
+                                && self
+                                    .targets(node)
+                                    .iter()
+                                    .any(|(_, target, got)| got < target),
                             std::cmp::Reverse(progress),
                             std::cmp::Reverse(self.rank(node, true)),
                         )

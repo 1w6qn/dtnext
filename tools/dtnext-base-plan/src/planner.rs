@@ -188,6 +188,7 @@ struct Model<'a> {
     gold_formula: String,
     exp_formula: Option<String>,
     reserve: i64,
+    delivery_floor: i64,
     input_capacity: i64,
     boost_beam: usize,
     drain_natural_drones: bool,
@@ -559,7 +560,7 @@ impl Model<'_> {
     }
 
     fn deliver(&self, state: &mut PlayerState, end: i64) -> Result<Vec<Value>> {
-        let available = state.inventory_count(GOLD_BAR).saturating_sub(self.reserve);
+        let available = state.inventory_count(GOLD_BAR).saturating_sub(self.delivery_floor);
         let orders = self.gold_orders(state);
         let mut deliveries = Vec::new();
         for choice in best_deliveries(&orders, available) {
@@ -1086,7 +1087,7 @@ pub(crate) fn solve(
     }
     let plan_drones = drone_balance(&mut state);
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
-    let model =
+    let mut model =
         Model::from_building(package, &options, tick, &mut state, starting_bars, with_details)?;
     let baseline = Node {
         state,
@@ -1102,7 +1103,7 @@ pub(crate) fn solve(
         steps: History::default(),
     };
     let search::SearchResult { baseline, best, evaluated } =
-        search::run(&model, baseline, shifts, finish, budget)?;
+        search::run(&mut model, baseline, shifts, finish, budget)?;
     let details = with_details.then(|| json!({
         "method": "bounded_beam_real_rules", "provenOptimal": false,
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
