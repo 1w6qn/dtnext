@@ -272,6 +272,8 @@ impl DeliveryOutcome {
             }
         }
         if let Some(package) = package {
+            // 单笔、批量与整站结算共用成功交付凭据，回归订单任务与周期任务按同一批入账。
+            crate::backflow::advance(state, package, now, crate::backflow::Progress::Trade, self.count() as i64)?;
             for (item, count) in by_item {
                 crate::mission_on_delivery_order(state, package, now, item, count)?;
             }
@@ -1442,21 +1444,8 @@ fn deliver<'a>(
             remaining.push(order);
         }
         if !receipts.is_empty() {
-            match mode {
-                DeliveryMode::Sale => {
-                    state.set_i64(&tr_path(slot, "lastUpdateTime"), now)?;
-                }
-                DeliveryMode::Batch | DeliveryMode::Single(_) => {
-                    if let Some(package) = package {
-                        crate::backflow::advance(
-                            state,
-                            package,
-                            now,
-                            crate::backflow::Progress::Trade,
-                            receipts.len() as i64,
-                        )?;
-                    }
-                }
+            if matches!(mode, DeliveryMode::Sale) {
+                state.set_i64(&tr_path(slot, "lastUpdateTime"), now)?;
             }
             state.set_value(&tr_path(slot, "stock"), Value::Array(remaining))?;
         }

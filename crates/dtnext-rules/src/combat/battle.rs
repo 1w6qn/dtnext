@@ -3046,11 +3046,16 @@ fn battle_finish_checked(
             kills,
         )?;
         crate::mission::on_newcomer_unlock(state, package, &stage.stage_id, now)?;
-        crate::mission::on_battle_finish(
+        let enemy_stats = report.pointer("/battleData/stats/enemyStats")
+            .filter(|rows| rows.is_array())
+            .or_else(|| battle_data?.pointer("/stats/enemyStats"))
+            .unwrap_or(&Value::Null);
+        crate::mission::on_battle_finish_with_enemy_stats(
             state,
             package,
             now,
             &mission_ctx,
+            enemy_stats,
         )?;
     }
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
