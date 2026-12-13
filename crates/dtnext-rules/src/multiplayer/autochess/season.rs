@@ -304,7 +304,14 @@ enum BandRequirement {
     AnyWins,
     MultiWins,
     ModeWin(&'static str),
-    RecordedOnly,
+    Spending,
+    Sales,
+    Refreshes,
+    Upgrades,
+    Equipment,
+    Recruits(&'static str),
+    Layers(&'static str),
+    WinningLineup(&'static str),
 }
 
 fn regulation_band_requirement(id: &str) -> Option<(i64, BandRequirement)> {
@@ -321,18 +328,36 @@ fn regulation_band_requirement(id: &str) -> Option<(i64, BandRequirement)> {
         "band_mess" => (1, ModeWin("mode_multi_normal")),
         "band_protect" => (5, MultiWins),
         "band_random" => (10, MultiWins),
-        "band_cannot" | "band_sell" | "band_support" | "band_pudd" => (100, RecordedOnly),
-        "band_ducklord" | "band_high" | "band_victoria" | "band_egir" => (200, RecordedOnly),
-        "band_rich" => (1000, RecordedOnly),
-        "band_substitute" | "band_equipment" | "band_yan2" | "band_sargon"
-        | "band_kazimier" | "band_kjerag2" | "band_siracusa" => (50, RecordedOnly),
-        "band_closeout" => (30, RecordedOnly),
-        "band_pith" => (1, RecordedOnly),
-        "band_limit" => (3, RecordedOnly),
-        "band_bonus" => (2, RecordedOnly),
-        "band_clementia" => (5, RecordedOnly),
-        "band_yan" | "band_pepe" | "band_harold" | "band_mlynar" | "band_kjerag"
-        | "band_bond" | "band_lethania" | "band_ursus" | "band_iberia" => (6, RecordedOnly),
+        "band_cannot" => (100, Spending),
+        "band_ducklord" => (200, Spending),
+        "band_rich" => (1000, Spending),
+        "band_substitute" => (50, Sales),
+        "band_sell" => (100, Sales),
+        "band_support" => (100, Refreshes),
+        "band_high" => (200, Refreshes),
+        "band_equipment" => (50, Equipment),
+        "band_pudd" => (100, Equipment),
+        "band_closeout" => (30, Upgrades),
+        "band_yan2" => (50, Recruits("yanShip")),
+        "band_sargon" => (50, Recruits("sargonShip")),
+        "band_kazimier" => (50, Recruits("kazimierzShip")),
+        "band_kjerag2" => (50, Recruits("kjeragShip")),
+        "band_siracusa" => (50, Recruits("siracusaShip")),
+        "band_victoria" => (200, Layers("victoriaShip")),
+        "band_egir" => (200, Layers("egirShip")),
+        "band_pith" => (1, WinningLineup("maniShip")),
+        "band_limit" => (3, WinningLineup("deputShip")),
+        "band_bonus" => (2, WinningLineup("miraShip")),
+        "band_clementia" => (5, WinningLineup("egirShip")),
+        "band_yan" => (6, WinningLineup("yanShip")),
+        "band_pepe" => (6, WinningLineup("sargonShip")),
+        "band_harold" => (6, WinningLineup("victoriaShip")),
+        "band_mlynar" => (6, WinningLineup("kazimierzShip")),
+        "band_kjerag" => (6, WinningLineup("kjeragShip")),
+        "band_bond" => (6, WinningLineup("siracusaShip")),
+        "band_lethania" => (6, WinningLineup("lethaniaShip")),
+        "band_ursus" => (6, WinningLineup("ursusShip")),
+        "band_iberia" => (6, WinningLineup("iberiaShip")),
         _ => return None,
     })
 }
@@ -347,8 +372,61 @@ fn wins(modes: &Value, condition: BandRequirement) -> i64 {
                 || matches!(condition, BandRequirement::AnyWins) && id.starts_with("mode_single_"))
             .map(|(_, row)| stored(row))
             .fold(0, i64::saturating_add),
-        BandRequirement::RecordedOnly => 0,
+        _ => 0,
     }
+}
+
+pub(super) fn record_regulation_bands(
+    state: &mut PlayerState, activity: &str, season: &Value, economy: &super::economy::Economy,
+    cleared: bool,
+) -> Result<(), RuleError> {
+    use BandRequirement::*;
+    let Some(counters) = economy.title_counters() else { return Ok(()) };
+    let catalogue = season["bandDataListDict"].as_object()
+        .ok_or_else(|| RuleError::internal("missing AutoChess band catalogue"))?;
+    let mut lineup = BTreeMap::new();
+    if cleared {
+        for unit in economy.characters.values().filter(|u| economy.is_deployed(u.inst_id)) {
+            for bond in economy.character_bond_ids(season, unit) {
+                *lineup.entry(bond).or_insert(0_i64) += 1;
+            }
+        }
+    }
+    let count = |n: u64| n.min(i32::MAX as u64) as i64;
+    for id in catalogue.keys() {
+        let Some((target, requirement)) = regulation_band_requirement(id) else { continue };
+        let amount = match requirement {
+            AnyWins | MultiWins | ModeWin(_) => continue,
+            Spending => count(counters.funds_spent),
+            Sales => count(counters.characters_sold),
+            Refreshes => count(counters.shop_refreshes),
+            Upgrades => count(counters.shop_upgrades),
+            Equipment => count(counters.equipment_obtained),
+            Recruits(bond) => count(counters.recruits_by_bond.get(bond).copied().unwrap_or_default()),
+            Layers(bond) => {
+                let final_layers = economy.bonds.get(bond).filter(|b| b.is_active)
+                    .map_or(0, |b| i64::from(b.stack_persist_cnt) + i64::from(b.stack_tmp_cnt));
+                economy.bond_peaks.get(bond).copied().unwrap_or_default().max(final_layers)
+            }
+            WinningLineup(bond) => lineup.get(bond).copied().unwrap_or_default(),
+        };
+        if amount <= 0 { continue }
+        let path = ["autochessPerm", "seasons", activity, "band", id, "progress", "value"];
+        let previous = state.get_i64(&path).unwrap_or_default().max(0);
+        let value = if matches!(requirement, WinningLineup(_)) {
+            previous.max(amount)
+        } else {
+            previous.saturating_add(amount).min(i64::from(i32::MAX))
+        };
+        if value != previous {
+            state.set_value(&path, json!(value))?;
+        }
+        let unlock = ["autochessPerm", "band", id];
+        if value >= target && state.get_i64(&unlock).unwrap_or_default() == 0 {
+            state.set_value(&unlock, json!(1))?;
+        }
+    }
+    Ok(())
 }
 
 fn refresh_regulation_bands(
@@ -372,9 +450,7 @@ fn refresh_regulation_bands(
         let value = progress.get("value").and_then(Value::as_i64).unwrap_or_default().max(wins(modes, requirement));
         progress.insert("value".into(), json!(value.min(i64::from(i32::MAX))));
         progress.insert("target".into(), json!(target));
-        // Only award from a supported authoritative counter. Keep imported
-        // progress for the other conditions without inferring that they passed.
-        if !matches!(requirement, BandRequirement::RecordedOnly) && wins(modes, requirement) >= target {
+        if wins(modes, requirement) >= target {
             earned.push(id.clone());
         }
     }

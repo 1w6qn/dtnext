@@ -22,14 +22,17 @@ pub fn start(
     if constants.get("trStageId").and_then(Value::as_str) != Some(stage_id) || battle_id.is_empty() {
         return Err(RuleError::bad_request("无效的卫戍协议教程关卡"));
     }
+    let login_time = crate::battle::report::login_time_of(state);
     if let Some(pending) = state.get(&["dnExt", "autochess", "training", "pending"]) {
         if pending.get("activityId").and_then(Value::as_str) == Some(activity_id)
             && pending.get("stageId").and_then(Value::as_str) == Some(stage_id)
+            && pending["versionId"] == version_id
+            && pending["contentHash"] == data.content_hash
+            && pending["loginTime"] == login_time
         {
             return Ok(json!({"result": 0, "battleId": pending["battleId"]}));
         }
     }
-    let login_time = crate::battle::report::login_time_of(state);
     let pending = json!({
         "activityId": activity_id, "versionId": version_id, "stageId": stage_id,
         "modeId": constants["trainingModeId"], "contentHash": data.content_hash,

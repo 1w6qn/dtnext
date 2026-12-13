@@ -15,7 +15,7 @@ const ENEMY_FINISHED: u8 = 7;
 const BOSS_STATE_CHANGED: u8 = 8;
 const BATTLE_STATE_CHANGED: u8 = 9;
 const CHARACTER_BATTLE_STATUS: u8 = 11;
-const ADD_BOND_LAYER: u8 = 12;
+pub(super) const ADD_BOND_LAYER: u8 = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepAction {
@@ -26,6 +26,8 @@ pub struct StepAction {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BossSimulation {
     pub hp: i32,
+    #[serde(default)]
+    pub initial_hp: i32,
     pub team_hp: i16,
     pub history: BTreeMap<i32, Vec<StepAction>>,
     pub enemy_finished: BTreeSet<i32>,
@@ -40,6 +42,8 @@ pub struct BossSimulation {
     #[serde(default)]
     enemy_groups: BTreeMap<i32, i32>,
     #[serde(default)]
+    transfers: BTreeMap<i32, (i32, i32)>,
+    #[serde(default)]
     multiplayer_receipts: BTreeMap<u8, BTreeMap<i32, Vec<StepAction>>>,
     #[serde(default)]
     recipient_sequences: BTreeMap<i32, Vec<(u8, i32, i32)>>,
@@ -51,6 +55,7 @@ impl BossSimulation {
     pub fn new(hp: i32, team_hp: i16, reduce_time_seconds: i64, enemy_ids: BTreeSet<i32>) -> Self {
         Self {
             hp: hp.max(0),
+            initial_hp: hp.max(0),
             team_hp: team_hp.max(0),
             history: BTreeMap::new(),
             enemy_finished: BTreeSet::new(),
@@ -62,6 +67,7 @@ impl BossSimulation {
             last_rule_step: 0,
             groups: BTreeMap::new(),
             enemy_groups: BTreeMap::new(),
+            transfers: BTreeMap::new(),
             multiplayer_receipts: BTreeMap::new(),
             recipient_sequences: BTreeMap::new(),
             damage_by_seat: None,
@@ -74,6 +80,17 @@ impl BossSimulation {
 
     pub fn last_saved_step(&self) -> i32 {
         self.last_rule_step
+    }
+
+    pub(super) fn elapsed_step(&self, started_at: i64, now: i64) -> i32 {
+        if started_at == 0 || self.reduce_time_seconds == 0 {
+            return self.last_rule_step;
+        }
+        // 离线时间超过全队生命耗尽时刻时，至多追到终局帧。
+        let terminal = self.reduce_time_seconds + self.overtime_hp_lost + i64::from(self.team_hp);
+        let seconds = now.saturating_sub(started_at).clamp(0, terminal);
+        let step = seconds.saturating_mul(1000) / i64::from(STEP_DURATION_MS);
+        self.last_rule_step.max(i32::try_from(step).unwrap_or(i32::MAX))
     }
 
     pub fn damage_by_seat(&self, seat: u8) -> u64 {
@@ -149,7 +166,7 @@ impl BossSimulation {
         client_sequence: i32,
         step_sequence: i32,
         actions: &[StepAction],
-    ) -> Result<(), RuleError> {
+    ) -> Result<usize, RuleError> {
         let group = if self.groups.is_empty() {
             (player_index == 0).then_some(SOLO_GROUP)
         } else {
@@ -171,7 +188,7 @@ impl BossSimulation {
         };
         if let Some(received) = existing {
             return if received == actions {
-                Ok(())
+                Ok(0)
             } else {
                 Err(RuleError::bad_request("卫戍协议领袖战帧与已接收内容冲突"))
             };
@@ -188,10 +205,12 @@ impl BossSimulation {
         let previous_team_hp = self.team_hp;
         let previous_finished_count = self.enemy_finished.len();
         let mut published = Vec::new();
+        let mut applied = 0;
         for action in actions {
             if self.finished() {
                 break;
             }
+            applied += 1;
             let target = action.params[0];
             match action.operation {
                 COST_BOSS_HP => {
@@ -204,17 +223,31 @@ impl BossSimulation {
                         *credited = credited.saturating_add(damage as u64);
                     }
                 }
-                ENEMY_KILLED | ENEMY_ESCAPED if self.enemy_finished.insert(target) => {
-                    if action.operation == ENEMY_ESCAPED {
+                ENEMY_KILLED | ENEMY_ESCAPED | SUMMONED_ENEMY_ESCAPED => {
+                    // 同组成员可能上报同一次漏怪，原组重报不推进第二次。
+                    if self.enemy_finished.contains(&target) || self.summoned_enemies_escaped.contains(&target)
+                        || !self.at_group(target, group, action.params[1]) {
+                        continue;
+                    }
+                    let summoned = !self.enemy_ids.contains(&target);
+                    if action.operation != ENEMY_KILLED {
+                        if action.params[1] == 0 {
+                            if let Some(next) = self.groups.values().copied().find(|&other| other != group) {
+                                self.transfers.insert(target, (next, 1));
+                                published.push(StepAction {
+                                    operation: if summoned { 6 } else { 5 },
+                                    params: vec![target, 1, next],
+                                });
+                                continue;
+                            }
+                        }
                         self.team_hp -= 1;
                     }
-                    published.push(StepAction {
-                        operation: ENEMY_FINISHED,
-                        params: vec![target],
-                    });
-                }
-                SUMMONED_ENEMY_ESCAPED if self.summoned_enemies_escaped.insert(target) => {
-                    self.team_hp -= 1;
+                    if summoned {
+                        self.summoned_enemies_escaped.insert(target);
+                    } else {
+                        self.enemy_finished.insert(target);
+                    }
                     published.push(StepAction {
                         operation: ENEMY_FINISHED,
                         params: vec![target],
@@ -256,7 +289,7 @@ impl BossSimulation {
                 .insert(client_sequence, actions.to_vec());
         }
         self.append_actions(step_sequence, published);
-        Ok(())
+        Ok(applied)
     }
 
     pub fn timeout(&mut self, step_sequence: i32) -> Result<bool, RuleError> {
@@ -292,6 +325,17 @@ impl BossSimulation {
         }
     }
 
+    fn at_group(&self, id: i32, group: i32, count: i32) -> bool {
+        if let Some(&(current, transfers)) = self.transfers.get(&id) {
+            return (current, transfers) == (group, count);
+        }
+        count == 0 && if self.enemy_ids.contains(&id) {
+            self.enemy_groups.get(&id).copied().unwrap_or(SOLO_GROUP) == group
+        } else {
+            id > 0 && id & 255 == group && (id >> 8) & 255 > 0
+        }
+    }
+
     fn validate_action(&self, action: &StepAction, group: i32) -> Result<(), RuleError> {
         let attacker_in_group = |instance_id, source, player| {
             if self.groups.is_empty() {
@@ -305,32 +349,26 @@ impl BossSimulation {
                         .and_then(|player| self.groups.get(&player).copied())
                         == Some(group))
         };
-        let belongs = |id| {
-            self.enemy_ids.contains(id)
-                && self
-                    .enemy_groups
-                    .get(id)
-                    .is_none_or(|&owner| owner == group)
+        let belongs = |id: i32, count: i32| {
+            self.at_group(id, group, count) || (count == 0 && self.transfers.contains_key(&id)
+                && self.enemy_groups.get(&id).copied().unwrap_or(id & 255) == group)
         };
         let valid = match (action.operation, action.params.as_slice()) {
             (COST_BOSS_HP, [damage, attacker, source, player]) => {
                 *damage > 0 && attacker_in_group(*attacker, *source, *player)
             }
             (ENEMY_KILLED, [id, escape_count, attacker, source, player]) => {
-                belongs(id) && *escape_count == 0 && attacker_in_group(*attacker, *source, *player)
+                (self.enemy_ids.contains(id) || self.transfers.contains_key(id))
+                    && belongs(*id, *escape_count) && attacker_in_group(*attacker, *source, *player)
             }
-            (ENEMY_ESCAPED, [id, escape_count]) => belongs(id) && *escape_count == 0,
+            (ENEMY_ESCAPED, [id, escape_count]) => self.enemy_ids.contains(id) && belongs(*id, *escape_count),
             (SUMMONED_ENEMY_ESCAPED, [id, escape_count]) => {
-                // The client packs the enemy identifier, summon ordinal, then group.
-                *id > 0
-                    && (*id & 0xff) == group
-                    && ((*id >> 8) & 0xff) > 0
-                    && !self.enemy_ids.contains(id)
-                    && *escape_count == 0
+                !self.enemy_ids.contains(id) && belongs(*id, *escape_count)
             }
             (CHARACTER_BATTLE_STATUS, [id, _, _]) => *id > 0,
-            (ADD_BOND_LAYER, [id, bond, persistent, _, _]) => {
-                *id > 0 && *bond >= 0 && (0..=1).contains(persistent)
+            (ADD_BOND_LAYER, [id, bond, flag, add, total]) => {
+                *id > 0 && u8::try_from(*bond).is_ok() && (0..=1).contains(flag)
+                    && i16::try_from(*add).is_ok() && i16::try_from(*total).is_ok()
             }
             _ => false,
         };

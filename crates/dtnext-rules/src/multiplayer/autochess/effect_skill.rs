@@ -95,25 +95,22 @@ impl EffectState {
             {
                 continue;
             }
-            let (mut skill_id, mut progress, mut target) = self.resolve_skill_from(
+            let (mut skill_id, _, _) = self.resolve_skill_from(
                 season,
                 band_effect(season, band_id),
                 context.round,
                 economy,
             );
-            if die.is_some() && !supported_random_directive(season, skill_id) {
+            // A locked placeholder can lead to a usable directive. A usable
+            // lower level stays in the pool even while its upgrade is pending.
+            if !supported_random_directive(season, skill_id) {
                 if let Some(unlocked) = season["skillInfoDataDict"][skill_id]["unlockEffectId"]
                     .as_str().filter(|id| !id.is_empty())
                 {
-                    (skill_id, progress, target) = self.resolve_skill_from(
-                        season, unlocked, context.round, economy,
-                    );
+                    skill_id = self.resolve_skill_from(season, unlocked, context.round, economy).0;
                 }
             }
-            if skill_id != current
-                && progress >= target
-                && supported_random_directive(season, skill_id)
-            {
+            if skill_id != current && supported_random_directive(season, skill_id) {
                 pool.insert(skill_id);
             }
         }
@@ -161,7 +158,7 @@ impl EffectState {
         self.selected_directive = Some(option.unit_id.clone());
         self.directive_choice = None;
         self.skill_uses = 0;
-        self.round_skill_uses = 0;
+        self.round_directive_uses.clear();
         self.skill_cost_discount = 0;
         self.skill_available_round = 0;
         Ok(())
@@ -191,11 +188,12 @@ impl EffectState {
         let count = byte(&skill["skillAvailCount"]);
         // FBO keeps the numeric enum values from the client instead of JSON names.
         let availability = &skill["skillAvailType"];
+        let round_uses = self.round_directive_uses.get(id).copied().unwrap_or_default();
         let (used_count, limit) = match (availability.as_i64(), availability.as_str()) {
             (Some(3), _) | (_, Some("COOLDOWN")) => (self.skill_uses, 0),
             (Some(2), _) | (_, Some("ALL_LIMIT")) => (self.skill_uses, count),
-            (Some(1), _) | (_, Some("ROUND_RESET")) => (self.round_skill_uses, count),
-            _ => (self.round_skill_uses, 0),
+            (Some(1), _) | (_, Some("ROUND_RESET")) => (round_uses, count),
+            _ => (round_uses, 0),
         };
         let growth = buffs(season, id)
             .find(|effect| effect.key == "skill_cost_grow_per_use")
@@ -314,7 +312,7 @@ impl EffectState {
         let mut next = economy.clone();
         let mut effects = self.clone();
         let mut rng = effects.skill_rng(context.round);
-        effects.spend_skill(&mut next, status.cost)?;
+        effects.spend_skill(&mut next, &status)?;
         match (skill["targetType"].as_str(), target_type, params) {
             (Some("NO_TARGET"), NO_TARGET, []) => {
                 effects.use_no_target(context, &mut next, status.id, &effect, &mut rng)?;
@@ -391,7 +389,7 @@ impl EffectState {
         }
         let reward = hp_lost.min(i64::from(cap)) as i32;
         let coin = add_coin(economy.coin - i32::from(status.cost), reward)?;
-        self.spend_skill(economy, status.cost)?;
+        self.spend_skill(economy, &status)?;
         economy.coin = coin;
         Ok(())
     }
@@ -427,7 +425,7 @@ impl EffectState {
         }
         let coin =
             u8::try_from(effect.number("coin")?).map_err(|_| effect.invalid_parameter("coin"))?;
-        self.spend_skill(economy, status.cost)?;
+        self.spend_skill(economy, &status)?;
         self.skill_available_round = context
             .round
             .saturating_add(byte(&skill["skillAvailCount"]));
@@ -809,12 +807,17 @@ impl EffectState {
         Ok(())
     }
 
-    fn spend_skill(&mut self, economy: &mut Economy, cost: u8) -> Result<(), RuleError> {
-        let cost = i32::from(cost);
+    fn spend_skill(
+        &mut self,
+        economy: &mut Economy,
+        status: &PlayerSkillStatus<'_>,
+    ) -> Result<(), RuleError> {
+        let cost = i32::from(status.cost);
         economy.spend(cost)?;
         self.round_coin_cost = self.round_coin_cost.saturating_add(cost);
         self.skill_uses = self.skill_uses.saturating_add(1);
-        self.round_skill_uses = self.round_skill_uses.saturating_add(1);
+        let uses = self.round_directive_uses.entry(status.id.to_owned()).or_default();
+        *uses = uses.saturating_add(1);
         Ok(())
     }
 

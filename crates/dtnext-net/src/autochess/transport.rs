@@ -1,7 +1,7 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -26,7 +26,7 @@ use super::{
     },
     native_capture::Capture,
     projection::{self, number, string, BattleProjection},
-    team_protocol::{TeamNotification, TeamRequest},
+    team_protocol::{connection_state, TeamNotification, TeamRequest},
 };
 
 const MAX_CONNECTIONS: usize = 512;
@@ -47,6 +47,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
     };
     tracing::info!(%address, "AutoChess TCP listener ready");
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let subscriptions = Arc::new(Subscriptions::default());
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -54,10 +55,11 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 let (stream, peer) = accepted?;
                 let Ok(permit) = permits.clone().try_acquire_owned() else { continue; };
                 let state = state.clone();
+                let subscriptions = subscriptions.clone();
                 let capture = if peer.ip().is_loopback() { capture.clone() } else { None };
                 connections.spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = connection(stream, clock, &state, capture.as_ref()).await {
+                    if let Err(error) = connection(stream, clock, &state, capture.as_ref(), &subscriptions).await {
                         tracing::debug!(%peer, %error, "AutoChess connection closed");
                     }
                 });
@@ -75,15 +77,76 @@ async fn send(writer: &mut (impl AsyncWrite + Unpin), frame: Frame) -> io::Resul
     .await?
 }
 
+// 队伍和场景使用不同的 serverId。重连时旧连接可能尚未退出。
+type Subscriptions = Mutex<BTreeMap<String, BTreeMap<String, usize>>>;
+
 struct Ticket<'a> {
     join: JoinRequest<'a>,
     team: bool,
     cooperative: bool,
     legacy_season: bool,
     chat_revision: u64,
+    subscriptions: &'a Subscriptions,
+    subscribed: bool,
+}
+
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        if !self.subscribed {
+            return;
+        }
+        let mut rooms = self.subscriptions.lock().unwrap();
+        if let Some(members) = rooms.get_mut(self.join.server_id) {
+            if let Some(count) = members.get_mut(self.join.uid) {
+                *count -= 1;
+                if *count == 0 {
+                    members.remove(self.join.uid);
+                }
+            }
+            if members.is_empty() {
+                rooms.remove(self.join.server_id);
+            }
+        }
+    }
 }
 
 impl Ticket<'_> {
+    fn subscribe(&mut self) {
+        if self.cooperative {
+            let mut rooms = self.subscriptions.lock().unwrap();
+            let members = rooms.entry(self.join.server_id.to_owned()).or_default();
+            *members.entry(self.join.uid.to_owned()).or_default() += 1;
+            self.subscribed = true;
+        }
+    }
+
+    fn update_connections(&self, view: &mut Value) -> bool {
+        let Some(seats) = view.get_mut("seats").and_then(Value::as_array_mut) else {
+            return false;
+        };
+        let rooms = self.subscriptions.lock().unwrap();
+        let Some(members) = rooms.get(self.join.server_id) else {
+            return false;
+        };
+        let mut changed = false;
+        for seat in seats {
+            let state = if members.contains_key(string(seat, "uid")) {
+                connection_state::ONLINE
+            } else {
+                connection_state::OFFLINE
+            };
+            if seat["connectionState"].as_i64() != Some(i64::from(state)) {
+                seat["connectionState"] = json!(state);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn boss_active(&self, view: &Value) -> bool {
+        !self.team && string(view, "phase") == "battle" && !view["boss"].is_null()
+    }
+
     async fn command(
         &self,
         state: &ServerState,
@@ -94,6 +157,9 @@ impl Ticket<'_> {
         args["serverId"] = json!(self.join.server_id);
         args["serverToken"] = json!(self.join.server_token);
         args["command"] = json!(command);
+        if self.cooperative && self.team && command == "tick" {
+            args["teamTick"] = json!(true);
+        }
         if self.cooperative && command != "connect" {
             args["chatSince"] = json!(self.chat_revision);
         }
@@ -118,7 +184,11 @@ impl Ticket<'_> {
                 };
                 io::Error::new(kind, String::from_utf8_lossy(&error.body).into_owned())
             })?;
-        dtnext_json::from_slice(&response.bytes).map_err(io::Error::other)
+        let mut view = dtnext_json::from_slice(&response.bytes).map_err(io::Error::other)?;
+        if self.subscribed {
+            self.update_connections(&mut view);
+        }
+        Ok(view)
     }
 
     async fn send_pending_chats(
@@ -187,6 +257,7 @@ async fn read_join(
 
 async fn connection(
     stream: TcpStream, clock: Clock, state: &ServerState, capture: Option<&Arc<Capture>>,
+    subscriptions: &Subscriptions,
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
     let (mut reader, mut writer) = stream.into_split();
@@ -215,6 +286,8 @@ async fn connection(
         cooperative: room_code || room_scene,
         legacy_season: false,
         chat_revision: 0,
+        subscriptions,
+        subscribed: false,
     };
     let valid_uid = state.autochess_uid_is_valid(ticket.join.uid);
     let joined = if valid_shape && valid_uid {
@@ -250,6 +323,10 @@ async fn connection(
     let Some(mut snapshot) = joined else {
         return Ok(());
     };
+    ticket.subscribe();
+    if ticket.subscribed {
+        ticket.update_connections(&mut snapshot);
+    }
     ticket.legacy_season = snapshot["legacySeason"] == true;
     ticket.chat_revision = snapshot["revision"].as_u64().unwrap_or_default();
     send(&mut writer, ticket.project(&snapshot, true)?).await?;
@@ -270,11 +347,15 @@ async fn connection(
             loop {
                 tokio::select! {
                     result = &mut read => break result??,
-                    _ = boss_tick.tick(), if is_boss_battle(&snapshot) => {
+                    _ = boss_tick.tick(), if ticket.boss_active(&snapshot) => {
                         let frame_round = number(&snapshot, "round");
                         if ticket.cooperative {
+                            let target = snapshot["boss"]["elapsedStep"].as_i64()
+                                .and_then(|step| i32::try_from(step).ok())
+                                .unwrap_or_default().max(next_step);
                             let mut updated = ticket.command(state, clock, "tick", json!({
-                                "observer":snapshot["observer"], "frameSequence":next_step, "frameRound":frame_round,
+                                "observer":snapshot["observer"], "frameSequence":target, "frameRound":frame_round,
+                                "catchUp":target > next_step,
                             })).await?;
                             ticket.send_pending_chats(&mut writer, &mut updated).await?;
                             if updated["bossFrame"] == true {
@@ -283,11 +364,26 @@ async fn connection(
                                     snapshot["boss"]["history"][next_step.to_string()] = actions.clone();
                                 }
                                 snapshot["boss"]["lastSavedStep"] = updated["lastSavedStep"].clone();
+                                let mut changed = ticket.update_connections(&mut snapshot);
+                                for (i, damage) in updated["damage"].as_array().into_iter().flatten().enumerate() {
+                                    if snapshot["seats"][i]["bossDamage"] != *damage {
+                                        snapshot["seats"][i]["bossDamage"] = damage.clone();
+                                        changed = true;
+                                    }
+                                }
+                                if changed {
+                                    send(&mut writer, projection::battle_status(
+                                        &snapshot, BattleProjection::PlayerStatus, ticket.legacy_season,
+                                    )?).await?;
+                                }
                             } else {
-                                if is_boss_battle(&updated) && updated["round"] == snapshot["round"]
-                                    && updated["observer"] != snapshot["observer"]
-                                {
-                                    send(&mut writer, ticket.project(&updated, false)?).await?;
+                                if ticket.boss_active(&updated) && updated["round"] == snapshot["round"] {
+                                    send_update(&mut writer, &ticket, &snapshot, &updated).await?;
+                                    // 仅补到本次已发布帧之前。动作历史可能含下一帧的排队操作。
+                                    if target > next_step {
+                                        send_history(&mut writer, &updated, next_step, target).await?;
+                                        next_step = target;
+                                    }
                                 }
                                 snapshot = updated;
                             }
@@ -302,13 +398,13 @@ async fn connection(
                                 })).await?;
                             }
                         }
-                        if is_boss_battle(&snapshot) && number(&snapshot, "round") != frame_round {
+                        if ticket.boss_active(&snapshot) && number(&snapshot, "round") != frame_round {
                             // 连接可能错过两场领袖战之间的休整，必须先下发新场景再从零步进。
                             send(&mut writer, ticket.project(&snapshot, false)?).await?;
                             send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
                             next_step = 0;
                             boss_tick.reset_immediately();
-                        } else if is_boss_battle(&snapshot) {
+                        } else if ticket.boss_active(&snapshot) {
                             send(&mut writer, boss_step(&snapshot, next_step)?).await?;
                             next_step += 1;
                         } else {
@@ -320,25 +416,23 @@ async fn connection(
                     }
                     _ = ticks.tick() => {
                         let end = number(&snapshot, "deadline");
-                        if (ticket.cooperative && !is_boss_battle(&snapshot)) || (end > 0 && snapshot["phase"] != "battle" && clock.server_time_seconds() >= end) {
+                        if (ticket.cooperative && !ticket.boss_active(&snapshot)) || (end > 0 && snapshot["phase"] != "battle" && clock.server_time_seconds() >= end) {
                             let mut updated = match ticket.command(state, clock, "tick", json!({"observer":snapshot["observer"]})).await {
                                 Ok(updated) if updated["left"] != true => updated,
-                                Ok(_) => {
-                                    if ticket.team { send(&mut writer, team_frame(TeamNotification::Leave)?).await?; }
-                                    return Ok(());
-                                }
-                                Err(error) if ticket.cooperative && ticket.team && error.kind() == io::ErrorKind::InvalidInput => {
-                                    send(&mut writer, team_frame(TeamNotification::Kick { reason: super::team_protocol::kick_reason::DISBAND })?).await?;
+                                Ok(updated) => {
+                                    if ticket.team { send(&mut writer, departure(&updated)?).await?; }
                                     return Ok(());
                                 }
                                 Err(error) => return Err(error),
                             };
                             ticket.send_pending_chats(&mut writer, &mut updated).await?;
-                            if !ticket.cooperative || updated["revision"] != snapshot["revision"] {
+                            if !ticket.cooperative || updated["revision"] != snapshot["revision"]
+                                || teammate_changed(&snapshot, &updated)
+                            {
                                 send_update(&mut writer, &ticket, &snapshot, &updated).await?;
                                 send_beacon_gifts(&mut writer, &ticket, &updated, &mut seen_gifts).await?;
                             }
-                            if !is_boss_battle(&snapshot) && is_boss_battle(&updated) {
+                            if !ticket.boss_active(&snapshot) && ticket.boss_active(&updated) {
                                 next_step = 0;
                                 boss_tick.reset_immediately();
                             }
@@ -386,7 +480,7 @@ async fn connection(
             };
             match ticket.command(state, clock, command, args).await {
                 Ok(updated) if updated["left"] == true => {
-                    send(&mut writer, team_frame(TeamNotification::Leave)?).await?;
+                    send(&mut writer, departure(&updated)?).await?;
                     return Ok(());
                 }
                 Ok(mut updated) => {
@@ -406,30 +500,7 @@ async fn connection(
                 continue;
             };
             if let BattleRequest::BossHistory { sequence } = request {
-                let end = next_step;
-                let start = sequence.max(0).min(end);
-                for start in (start..end).step_by(128) {
-                    let end = end.min(start + 128);
-                    let actions: Vec<_> = (start..end)
-                        .map(|step| actions_at(&snapshot, step))
-                        .collect::<io::Result<_>>()?;
-                    let steps: Vec<_> = (start..end)
-                        .zip(&actions)
-                        .map(|(sequence, actions)| BattleStep {
-                            sequence,
-                            duration: BOSS_STEP_MS as i32,
-                            actions,
-                        })
-                        .collect();
-                    send(
-                        &mut writer,
-                        Frame {
-                            message_id: wire::BATTLE_BOSS_HISTORY_DN,
-                            body: battle_protocol::encode_battle_history(&steps)?,
-                        },
-                    )
-                    .await?;
-                }
+                send_history(&mut writer, &snapshot, sequence, next_step).await?;
                 continue;
             }
             let (command, mut args, kind) = battle_command(request, ticket.legacy_season);
@@ -458,13 +529,23 @@ async fn connection(
                             tracing::warn!(%error, "AutoChess local round capture failed");
                         }
                     }
+                    if updated["phaseExpired"] == true {
+                        updated.as_object_mut().unwrap().remove("phaseExpired");
+                        send(&mut writer, ticket.project(&updated, false)?).await?;
+                        send_beacon_gifts(&mut writer, &ticket, &updated, &mut seen_gifts).await?;
+                        if ticket.boss_active(&updated) {
+                            next_step = 0;
+                            boss_tick.reset_immediately();
+                        }
+                        snapshot = updated;
+                        continue;
+                    }
                     let changed = updated != snapshot;
-                    let was_boss = is_boss_battle(&snapshot);
+                    let was_boss = ticket.boss_active(&snapshot);
                     let old = std::mem::replace(&mut snapshot, updated);
                     // 其他席位可能已结束领袖战，表情或观战响应也会先于定时步进带回新场景。
-                    if was_boss && !is_boss_battle(&snapshot)
-                        && (ticket.cooperative || matches!(kind, Reply::BossActions))
-                    {
+                    let boss_ended = was_boss && !ticket.boss_active(&snapshot);
+                    if boss_ended && (ticket.cooperative || matches!(kind, Reply::BossActions)) {
                         finish_boss_frames(&mut writer, &snapshot, next_step).await?;
                         next_step = 0;
                         send_update(&mut writer, &ticket, &old, &snapshot).await?;
@@ -473,7 +554,7 @@ async fn connection(
                             continue;
                         }
                     }
-                    if is_boss_battle(&snapshot) && (!was_boss || old["round"] != snapshot["round"]) {
+                    if ticket.boss_active(&snapshot) && (!was_boss || old["round"] != snapshot["round"]) {
                         next_step = 0;
                         boss_tick.reset_immediately();
                         if was_boss {
@@ -482,10 +563,15 @@ async fn connection(
                             continue;
                         }
                     }
-                    if ticket.cooperative && old["observer"] != snapshot["observer"]
-                        && !matches!(kind, Reply::Phase)
+                    if ticket.cooperative && !boss_ended && !matches!(kind, Reply::Phase)
+                        && (old["observer"] != snapshot["observer"]
+                            || old["phase"] != snapshot["phase"]
+                            || old["round"] != snapshot["round"]
+                            || old["sceneLost"] != snapshot["sceneLost"]
+                            || old["specialPreparation"] != snapshot["specialPreparation"]
+                            || teammate_changed(&old, &snapshot))
                     {
-                        send(&mut writer, ticket.project(&snapshot, false)?).await?;
+                        send_update(&mut writer, &ticket, &old, &snapshot).await?;
                     }
                     if command == "specialPreparationPick" && !ticket.cooperative {
                         let special = &snapshot["specialPreparation"];
@@ -613,6 +699,38 @@ async fn connection(
     }
 }
 
+async fn send_history(
+    writer: &mut (impl AsyncWrite + Unpin),
+    snapshot: &Value,
+    sequence: i32,
+    end: i32,
+) -> io::Result<()> {
+    let start = sequence.max(0).min(end);
+    for start in (start..end).step_by(128) {
+        let end = end.min(start.saturating_add(128));
+        let actions: Vec<_> = (start..end)
+            .map(|step| actions_at(snapshot, step))
+            .collect::<io::Result<_>>()?;
+        let steps: Vec<_> = (start..end)
+            .zip(&actions)
+            .map(|(sequence, actions)| BattleStep {
+                sequence,
+                duration: BOSS_STEP_MS as i32,
+                actions,
+            })
+            .collect();
+        send(
+            writer,
+            Frame {
+                message_id: wire::BATTLE_BOSS_HISTORY_DN,
+                body: battle_protocol::encode_battle_history(&steps)?,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 async fn finish_boss_frames(
     writer: &mut (impl AsyncWrite + Unpin),
     snapshot: &Value,
@@ -628,6 +746,14 @@ async fn finish_boss_frames(
         send(writer, boss_step(snapshot, sequence)?).await?;
     }
     Ok(())
+}
+
+fn teammate_changed(previous: &Value, current: &Value) -> bool {
+    let own = number(current, "seat") as usize;
+    let before = previous["seats"].as_array().map_or(&[][..], Vec::as_slice);
+    let after = current["seats"].as_array().map_or(&[][..], Vec::as_slice);
+    before.len() != after.len() || before.iter().zip(after).enumerate()
+        .any(|(index, (old, new))| index != own && old != new)
 }
 
 async fn send_update(
@@ -796,10 +922,6 @@ async fn send_chat(
     send(writer, frame).await
 }
 
-fn is_boss_battle(snapshot: &Value) -> bool {
-    string(snapshot, "phase") == "battle" && !snapshot["boss"].is_null()
-}
-
 fn actions_at(snapshot: &Value, sequence: i32) -> io::Result<Vec<BattleStepAction>> {
     snapshot["boss"]["history"][sequence.to_string()]
         .as_array()
@@ -832,6 +954,13 @@ fn boss_step(snapshot: &Value, sequence: i32) -> io::Result<Frame> {
     })
 }
 
+fn departure(view: &Value) -> io::Result<Frame> {
+    match view["kickReason"].as_i64().and_then(|value| i8::try_from(value).ok()) {
+        Some(reason) => team_frame(TeamNotification::Kick { reason }),
+        None => team_frame(TeamNotification::Leave),
+    }
+}
+
 fn team_frame(notification: TeamNotification<'_>) -> io::Result<Frame> {
     Ok(Frame {
         message_id: notification.message_id(),
@@ -842,6 +971,7 @@ fn team_frame(notification: TeamNotification<'_>) -> io::Result<Frame> {
 fn team_command(request: TeamRequest<'_>) -> Option<(&'static str, Value)> {
     Some(match request {
         TeamRequest::Leave => ("leave", json!({})),
+        TeamRequest::BackTeam => ("backTeam", json!({})),
         TeamRequest::ReadyInRoom { ready } => ("readyInRoom", json!({"ready":ready})),
         TeamRequest::StartMatch => ("startMatch", json!({})),
         TeamRequest::CancelMatch => ("cancelMatch", json!({})),
@@ -869,7 +999,7 @@ fn team_command(request: TeamRequest<'_>) -> Option<(&'static str, Value)> {
         ),
         TeamRequest::DiyChooseRevoke => ("diyChooseRevoke", json!({})),
         TeamRequest::ChangeBondGroup { option_id } => ("changeBondGroup", json!({"optionId":option_id})),
-        _ => return None,
+        TeamRequest::GetNameCard { .. } => return None,
     })
 }
 
