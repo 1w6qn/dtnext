@@ -149,6 +149,7 @@ impl ShardWorker {
             _ => {}
         }
 
+        self.resources.check_room_commit_before_save_replace(uid).map_err(Conflict)?;
         status.insert("uid".into(), Value::String(uid.to_owned()));
         save.remove(dtnext_state::EXT_PARTITION);
         let mut state = PlayerState::from_save_shared(

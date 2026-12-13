@@ -4,7 +4,7 @@ use tokio::sync::oneshot;
 
 #[derive(Clone, Copy)]
 pub enum AccountSync {
-    Data { accept_gzip: bool },
+    Data { accept_gzip: bool, phase_now: i64 },
     Status,
     Push,
 }
@@ -15,7 +15,7 @@ impl Operation for AccountSync {
 
     fn run(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult {
         match self {
-            Self::Data { accept_gzip } => worker.sync_data(uid, now, accept_gzip),
+            Self::Data { accept_gzip, phase_now } => worker.sync_data(uid, now, accept_gzip, phase_now),
             Self::Status => worker.sync_status(uid, now),
             Self::Push => worker.sync_push_message(uid, now),
         }
@@ -28,7 +28,7 @@ impl Operation for AccountSync {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     ) {
-        let accept_gzip = matches!(self, Self::Data { accept_gzip: true });
+        let accept_gzip = matches!(self, Self::Data { accept_gzip: true, .. });
         let result = self.run(worker, uid, now);
         let slot = if accept_gzip && matches!(&result, Ok(response) if !response.gzip) {
             worker.players.get(uid).and_then(|p| p.sync_gzip_slot(false, now))

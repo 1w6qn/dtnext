@@ -99,6 +99,16 @@ fn assist_season<'a>(
     Ok((activity, version))
 }
 
+impl super::resources::ShardResources {
+    // 覆盖 dnExt 会丢失房间发布所需的玩家 WAL 回执。
+    pub(super) fn check_room_commit_before_save_replace(&self, uid: &str) -> Result<(), &'static str> {
+        if self.autochess_rooms.as_ref().is_some_and(|rooms| rooms.has_pending_commit(uid)) {
+            return Err("卫戍协议房间提交尚未完成，请在恢复后重试");
+        }
+        Ok(())
+    }
+}
+
 impl ShardWorker {
     fn finish_autochess_commit(&mut self, uid: &str, rooms: &rooms::RoomJournal) -> Result<(), ShardError> {
         if rooms.has_pending_commit(uid) {
@@ -157,7 +167,7 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn refresh_autochess(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+    pub(super) fn refresh_autochess(&mut self, uid: &str, now: i64, phase_now: i64) -> Result<(), ShardError> {
         let rooms = self.resources.autochess_rooms.clone();
         if let Some(rooms) = &rooms {
             self.finish_autochess_commit(uid, rooms)?;
@@ -165,15 +175,25 @@ impl ShardWorker {
         let catalogues = [self.resources.autochess.clone(), self.resources.autochess_season.clone()];
         for data in catalogues.into_iter().flatten() {
             let version = if data.is_legacy() { data.reward_version(now) } else { data.active_version(now) };
-            let Some((activity, version)) = version else { continue };
             self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, _| {
+                if let Some(seasons) = data.seasons.as_object() {
+                    for activity in seasons.keys() {
+                        if player.player.get(&["invite", "ACTIVITY", activity]).is_some() {
+                            autochess::invitation::execute(
+                                &mut player.player, &data, activity, now, "inviteRefresh",
+                                &json!({"phaseNow":phase_now}), None, false,
+                            )?;
+                        }
+                    }
+                }
+                let Some((activity, version)) = version else { return Ok(()) };
                 let package = player.package.as_ref().ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
                 if data.is_legacy() && autochess::season::check_entry(&mut player.player, activity).is_err() {
                     return Ok(());
                 }
                 player.account_squads.refresh(&mut player.player, package, &data, activity, version, now)?;
                 if let Some(rooms) = rooms.as_ref() {
-                    rooms.sync_team(&mut player.player, uid, activity, &data, now, now)?;
+                    rooms.sync_team(&mut player.player, uid, activity, &data, now, phase_now)?;
                 }
                 Ok(())
             })?;
@@ -200,6 +220,10 @@ impl ShardWorker {
                 if let Some(rooms) = &self.resources.autochess_rooms {
                     let id = args["serverId"].as_str().unwrap_or_default();
                     if let Some(left) = rooms.team_departure(uid, id, now)? {
+                        self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, _| {
+                            autochess::season::clear_departed_team(&mut player.player, id)?;
+                            Ok(())
+                        })?;
                         return ShardReply::json(&left);
                     }
                 }
@@ -289,7 +313,7 @@ impl ShardWorker {
         // 暂离回执会让客户端立即退场。续局、终止和结算也须在回执前固定，
         // 包括未配置联合房间库的单人服务。普通局内操作仍沿用批量刷写。
         let checkpoint = !legacy && (action == "quitGame"
-            || action == "socket" && matches!(args["command"].as_str(), Some("pause" | "resume" | "quit")));
+            || action == "socket" && matches!(args["command"].as_str(), Some("pause" | "resume" | "quit" | "leave")));
         let durability = if matches!(action, "createTeam" | "startMatch" | "joinTeam" | "queryMatch" | "getSceneInfo")
             || args["command"] == "changeMode" || checkpoint
             || action == "settleGame" && (!legacy || rooms.is_some())
@@ -353,6 +377,11 @@ impl ShardWorker {
                 let mut value = if let Some(reply) = shared {
                     if action == "socket" {
                         let mut snapshot = reply;
+                        if snapshot["left"] == true && !legacy {
+                            autochess::season::clear_departed_team(
+                                &mut player.player, args["serverId"].as_str().unwrap_or_default(),
+                            )?;
+                        }
                         snapshot["legacySeason"] = json!(legacy);
                         return ShardReply::json(&snapshot);
                     }

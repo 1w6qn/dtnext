@@ -255,7 +255,7 @@ fn settle_legacy(
     )?;
     if violation {
         let ban = super::season::state_path(&run.activity_id, &["match", "bannedUntilTs"]);
-        let until = state.get_i64(&ban).unwrap_or(0).max(run.end_ts.saturating_add(120));
+        let until = state.get_i64(&ban).unwrap_or(0).max(run.phase_end_ts.unwrap_or(run.end_ts).saturating_add(120));
         state.set_value(&ban, json!(until))?;
     }
     Ok(settlement_response(run, violation, progress.trophy, json!({
@@ -420,15 +420,16 @@ fn settle_with(
             "bannedUntilTs",
         ];
         // 本服递增规则。最近一次违规满一天后恢复首档，以对局结束时间计。
+        let phase_end = run.phase_end_ts.unwrap_or(run.end_ts);
         let history = ["dnExt", "autochess", "penalties", &run.activity_id];
         let previous = next.get(&history).unwrap_or_default();
-        let level = if previous["at"].as_i64().is_some_and(|at| run.end_ts.saturating_sub(at) < 86_400) {
+        let level = if previous["at"].as_i64().is_some_and(|at| phase_end.saturating_sub(at) < 86_400) {
             previous["level"].as_u64().unwrap_or(0).saturating_add(1).min(4)
         } else {
             0
         };
-        let until = next.get_i64(&ban).unwrap_or(0).max(run.end_ts.saturating_add(120 << level));
-        next.set_value(&history, json!({"at": run.end_ts, "level":level}))?;
+        let until = next.get_i64(&ban).unwrap_or(0).max(phase_end.saturating_add(120 << level));
+        next.set_value(&history, json!({"at": phase_end, "level":level}))?;
         next.set_value(&ban, json!(until))?;
     }
 

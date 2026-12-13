@@ -367,7 +367,7 @@ fn admit(
     if state
         .get_i64(&season::state_path(active, &["match", "bannedUntilTs"]))
         .unwrap_or(0)
-        > now
+        > args["phaseNow"].as_i64().unwrap_or(now)
     {
         return Err(RuleError::bad_request("当前处于卫戍协议匹配限制"));
     }
@@ -584,6 +584,7 @@ impl Room {
         sequence: i32,
         now: i64,
     ) -> Result<Value, RuleError> {
+        let time = RunTime::socket(args, now);
         self.template().season(data)?;
         let seat = self.index(uid)?;
         if self.token_scope(seat, args)? {
@@ -596,7 +597,7 @@ impl Room {
         // 先结算当前帧，再向首个读取席位公开。较慢的席位只读取已记录的结果。
         let advanced = sequence >= boss.last_saved_step() && boss.timeout(sequence)?;
         if boss.finished() {
-            self.finish_boss(data, now)?;
+            self.finish_boss(data, time)?;
             self.changed();
             return Ok(self.view_observing(seat, false, data, observation(args)));
         }
@@ -683,8 +684,8 @@ impl Room {
         phase_now: i64,
     ) -> Result<i64, RuleError> {
         let invited = search_range.is_none();
-        if self.index(uid).is_ok() {
-            return Ok(0);
+        if let Ok(index) = self.index(uid) {
+            return Ok(if self.seats[index].settled { 4 } else { 0 });
         }
         if self.disbanded
             || self.is_expired(phase_now)
@@ -707,7 +708,7 @@ impl Room {
         identity.scene_id = template.scene_id.clone();
         let args = json!({
             "activityId": template.activity_id, "modeId": template.mode_id,
-            "serverAddress": template.address, "matchOpt": self.match_range,
+            "serverAddress": template.address, "matchOpt": self.match_range, "phaseNow": phase_now,
         });
         let mut seat = admit(state, package, data, uid, now, &args, identity, invited)?;
         seat.search_range = search_range;
@@ -806,7 +807,9 @@ impl Room {
         package: &Package,
         data: &AutoChessData,
         now: i64,
+        business_now: i64,
     ) -> Result<(), RuleError> {
+        let time = RunTime { phase: now, business: business_now };
         self.template().season(data)?;
         if self.disbanded || now < self.deadline || self.deadline == 0 {
             return Ok(());
@@ -821,7 +824,7 @@ impl Room {
             RoomPhase::Briefing => self.start_strategy(package, data, now)?,
             RoomPhase::Strategy => self.choose_strategy(package, data, now, "")?,
             RoomPhase::Diy => self.start_loading(data, now)?,
-            RoomPhase::Loading => self.expire_loading(data, now)?,
+            RoomPhase::Loading => self.expire_loading(data, time)?,
             RoomPhase::SpecialPreparation => {
                 if self.special_queue.is_some() {
                     self.pick_special(data, None, None, now)?;
@@ -829,9 +832,9 @@ impl Room {
                     self.finish_special_preparation(data, now)?;
                 }
             }
-            RoomPhase::Preparation => self.start_battle(data, now)?,
-            RoomPhase::Battle if self.boss.is_none() => self.end_self_battle(data, now)?,
-            RoomPhase::HelpBattle => self.end_help(data, now)?,
+            RoomPhase::Preparation => self.start_battle(data, time)?,
+            RoomPhase::Battle if self.boss.is_none() => self.end_self_battle(data, time)?,
+            RoomPhase::HelpBattle => self.end_help(data, time)?,
             _ => return Ok(()),
         }
         self.changed();
@@ -996,14 +999,14 @@ impl Room {
         Ok(())
     }
 
-    fn expire_loading(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    fn expire_loading(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
         for seat in &mut self.seats {
             if seat.alive() && !seat.ready {
-                finish(&mut seat.run, now, 1);
+                finish(&mut seat.run, time, 1);
                 seat.earns_rewards = false;
             }
         }
-        self.prepare_round(data, now)
+        self.prepare_round(data, time.phase)
     }
 
     fn all_ready(&self) -> bool {
@@ -1361,7 +1364,7 @@ impl Room {
         Ok(())
     }
 
-    fn start_battle(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    fn start_battle(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
         let season = self.template().season(data)?;
         for (index, hp) in std::mem::take(&mut self.pending_protection) {
             if let Some(seat) = self.seats.get_mut(index).filter(|seat| seat.alive()) {
@@ -1382,11 +1385,11 @@ impl Room {
                 if seat.idle_rounds >= IDLE_ROUNDS {
                     seat.idle_exit = true;
                     seat.earns_rewards = false;
-                    finish(&mut seat.run, now, 1);
+                    finish(&mut seat.run, time, 1);
                 }
             }
             if self.seats.iter().all(|seat| !seat.alive()) {
-                self.finalize(now);
+                self.finalize(time.phase);
                 return Ok(());
             }
         }
@@ -1457,7 +1460,7 @@ impl Room {
             seat.ready = false;
         }
         if boss_hp > 0 {
-            self.boss_started_at = now;
+            self.boss_started_at = time.phase;
             let mut boss = BossSimulation::new(boss_hp, hp, boss_reduce, enemy_ids);
             boss.set_groups(
                 groups
@@ -1479,10 +1482,10 @@ impl Room {
         self.deadline = if self.boss.is_some() {
             0
         } else {
-            now.saturating_add(self.battle_seconds(data))
+            time.phase.saturating_add(self.battle_seconds(data))
         };
         if self.boss.as_ref().is_some_and(BossSimulation::finished) {
-            return self.finish_boss(data, now);
+            return self.finish_boss(data, time);
         }
         Ok(())
     }
@@ -1505,18 +1508,18 @@ impl Room {
             .collect()
     }
 
-    fn advance_if_reported(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    fn advance_if_reported(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
         match self.phase {
             RoomPhase::Battle if self.boss.is_none() => {
                 if self.seats.iter().filter(|seat| seat.alive()).all(|seat| seat.report.is_some()) {
-                    self.end_self_battle(data, now)?;
+                    self.end_self_battle(data, time)?;
                 }
             }
             RoomPhase::HelpBattle => {
                 // 部署顺序决定联防实例号和战报优先级，退出只解除等待，不移除部署或已收战报。
                 let help = self.help.as_ref().expect("help phase has state");
                 if help.defenders.iter().all(|&index| !self.seats[index].alive() || help.done(index)) {
-                    self.end_help(data, now)?;
+                    self.end_help(data, time)?;
                 }
             }
             _ => {}
@@ -1524,7 +1527,7 @@ impl Room {
         Ok(())
     }
 
-    fn end_self_battle(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    fn end_self_battle(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
         let mut enemies = Vec::new();
         let mut defenders = Vec::new();
         for (index, seat) in self.seats.iter_mut().enumerate() {
@@ -1566,7 +1569,7 @@ impl Room {
             }
         }
         if enemies.is_empty() || defenders.is_empty() {
-            return self.end_round(data, now, &enemies);
+            return self.end_round(data, time, &enemies);
         }
         // 按席混排，席内维持原出场顺序。将实际顺序随 HelpRound 保存。
         if !data.is_legacy() {
@@ -1607,7 +1610,7 @@ impl Room {
             bounty_kills: BTreeMap::new(),
         });
         self.phase = RoomPhase::HelpBattle;
-        self.deadline = now.saturating_add(self.battle_seconds(data));
+        self.deadline = time.phase.saturating_add(self.battle_seconds(data));
         Ok(())
     }
 
@@ -1616,7 +1619,7 @@ impl Room {
         &mut self,
         index: usize,
         data: &AutoChessData,
-        now: i64,
+        time: RunTime,
         action: &str,
         args: &Value,
     ) -> Result<bool, RuleError> {
@@ -1659,11 +1662,11 @@ impl Room {
             }
             _ => return Ok(false),
         }
-        self.advance_if_reported(data, now)?;
+        self.advance_if_reported(data, time)?;
         Ok(true)
     }
 
-    fn end_help(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    fn end_help(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
         let help = self
             .help
             .take()
@@ -1702,13 +1705,13 @@ impl Room {
             .into_iter()
             .filter(|enemy| report.is_none_or(|(_, ids)| ids.contains(&enemy.instance_id)))
             .collect::<Vec<_>>();
-        self.end_round(data, now, &escaped)
+        self.end_round(data, time, &escaped)
     }
 
     fn end_round(
         &mut self,
         data: &AutoChessData,
-        now: i64,
+        time: RunTime,
         enemies: &[HelpEnemy],
     ) -> Result<(), RuleError> {
         let season = self.template().season(data)?;
@@ -1742,7 +1745,7 @@ impl Room {
                 }
             }
             if seat.run.hp == 0 {
-                finish(&mut seat.run, now, 2);
+                finish(&mut seat.run, time, 2);
             } else {
                 seat.run.pass_round = seat.run.round;
                 seat.run.round = seat
@@ -1752,7 +1755,7 @@ impl Room {
                     .ok_or_else(|| RuleError::internal("AutoChess round overflow"))?;
             }
         }
-        self.prepare_round(data, now)
+        self.prepare_round(data, time.phase)
     }
 
     fn use_protection(
@@ -1821,7 +1824,8 @@ impl Room {
     ) -> Result<Value, RuleError> {
         let index = self.index(uid)?;
         let team = self.token_scope(index, args)?;
-        self.sync(package, data, now)?;
+        let time = RunTime::socket(args, now);
+        self.sync(package, data, now, time.business)?;
         if self.disbanded {
             return Ok(json!({"left":true}));
         }
@@ -1851,7 +1855,7 @@ impl Room {
             && args["fromRejoin"] == true
             && matches!(action, "selfBattleFinish" | "helpBattleFinish")
         {
-            if self.recover_scene(index, data, now, action, args)? {
+            if self.recover_scene(index, data, time, action, args)? {
                 self.changed();
             }
             return Ok(self.view_observing(index, team, data, observation(args)));
@@ -1863,7 +1867,7 @@ impl Room {
                         let step = boss.elapsed_step(self.boss_started_at, now);
                         if boss.timeout(step)? || boss.finished() {
                             if boss.finished() {
-                                self.finish_boss(data, now)?;
+                                self.finish_boss(data, time)?;
                             }
                             self.changed();
                         }
@@ -1924,7 +1928,7 @@ impl Room {
                 self.match_open = args["matchFlag"] == true;
             }
             (true, "changeMode", RoomPhase::Building) if owner => {
-                self.change_mode(state, package, data, text(args, "modeId"), args["businessNow"].as_i64().unwrap_or(now))?;
+                self.change_mode(state, package, data, text(args, "modeId"), time.business)?;
             }
             (true, "startMatch", RoomPhase::Building) if owner && self.all_ready() => {
                 if self.match_open && self.seats.len() < MAX_SEATS {
@@ -1994,7 +1998,7 @@ impl Room {
             (false, "preparationReady", RoomPhase::Preparation) if self.seats[index].alive() => {
                 self.seats[index].ready = int(args, "readyType") == 1;
                 if self.all_ready() {
-                    self.start_battle(data, now)?;
+                    self.start_battle(data, time)?;
                 }
             }
             (false, "specialPreparationPick", RoomPhase::SpecialPreparation)
@@ -2090,7 +2094,7 @@ impl Room {
                     characters,
                     scene_lost: false,
                 });
-                self.advance_if_reported(data, now)?;
+                self.advance_if_reported(data, time)?;
             }
             (false, "helpBattleFinish", RoomPhase::HelpBattle) => {
                 let help = self.help.as_mut().expect("help phase has state");
@@ -2109,7 +2113,7 @@ impl Room {
                     help.record_kills(index, &args["killed"], &escaped, &self.seats, !data.is_legacy());
                 }
                 help.reports.insert(index, escaped);
-                self.advance_if_reported(data, now)?;
+                self.advance_if_reported(data, time)?;
             }
             (false, "bossActions", RoomPhase::Battle) if self.boss.is_some() => {
                 let step = i32::try_from(int(args, "step"))
@@ -2127,10 +2131,10 @@ impl Room {
                 })?;
                 apply_boss_bonds(&mut self.seats[index].run, season, &actions[..applied])?;
                 if boss.finished() {
-                    self.finish_boss(data, now)?;
+                    self.finish_boss(data, time)?;
                 }
             }
-            (false, "quit", phase) if !phase.is_lobby() => self.quit(uid, data, now)?,
+            (false, "quit", phase) if !phase.is_lobby() => self.quit(uid, data, now, time.business)?,
             (false, action, RoomPhase::Preparation)
                 if ECONOMY_ACTIONS.contains(&action) && self.seats[index].alive() && !self.seats[index].ready =>
             {
@@ -2221,7 +2225,7 @@ impl Room {
         Ok(())
     }
 
-    fn finish_boss(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    fn finish_boss(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
         let season = self.template().season(data)?;
         let boss = self
             .boss
@@ -2279,18 +2283,19 @@ impl Room {
                 } else {
                     2
                 };
-                finish(&mut seat.run, now, code);
+                finish(&mut seat.run, time, code);
             }
         }
         if hidden {
-            self.prepare_round(data, now)?;
+            self.prepare_round(data, time.phase)?;
         } else {
-            self.finalize(now);
+            self.finalize(time.phase);
         }
         Ok(())
     }
 
-    pub fn quit(&mut self, uid: &str, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    pub fn quit(&mut self, uid: &str, data: &AutoChessData, now: i64, business_now: i64) -> Result<(), RuleError> {
+        let time = RunTime { phase: now, business: business_now };
         let index = self.index(uid)?;
         if !self.seats[index].alive() || self.phase.is_lobby() {
             return Ok(());
@@ -2302,7 +2307,7 @@ impl Room {
                 } else {
                     3
                 };
-                finish(&mut seat.run, now, code);
+                finish(&mut seat.run, time, code);
             }
             self.finalize(now);
             self.changed();
@@ -2314,11 +2319,11 @@ impl Room {
         }
         let seat = &mut self.seats[index];
         seat.earns_rewards = !others_alive;
-        finish(&mut seat.run, now, 1);
+        finish(&mut seat.run, time, 1);
         if self.seats.iter().all(|seat| !seat.alive()) {
             self.finalize(now);
         } else if matches!(self.phase, RoomPhase::Battle | RoomPhase::HelpBattle) {
-            self.advance_if_reported(data, now)?;
+            self.advance_if_reported(data, time)?;
         } else if self.phase == RoomPhase::SpecialPreparation {
             if let Some(queue) = &self.special_queue {
                 let current = usize::try_from(queue.curr_queue_index).ok()
@@ -2333,7 +2338,7 @@ impl Room {
         } else if self.all_ready() {
             match self.phase {
                 RoomPhase::Loading => self.prepare_round(data, now)?,
-                RoomPhase::Preparation => self.start_battle(data, now)?,
+                RoomPhase::Preparation => self.start_battle(data, time)?,
                 _ => {}
             }
         }
