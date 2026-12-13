@@ -1355,7 +1355,7 @@ pub fn add_progress(
             continue;
         };
         let required = MissionTarget::new(&meta, target).required();
-        if required <= 0 || value >= required {
+        if required <= 0 || (value >= required && !periodic_counter_pending(pkg, &meta, value)) {
             continue;
         }
         // 官方事件累加不夹到 target：真实档在 value > target 的样本（guide_66 = 22795/500），
@@ -1404,7 +1404,7 @@ fn add_progress_where(
             continue;
         };
         let required = MissionTarget::new(&meta, target).required();
-        if required <= 0 || value >= required {
+        if required <= 0 || (value >= required && !periodic_counter_pending(pkg, &meta, value)) {
             continue;
         }
         // 同 add_progress：官方事件累加不夹到 target（真实档存在超额样本）。
@@ -1987,10 +1987,48 @@ pub fn on_gain_team_char(
     add_progress(state, pkg, "GainTeamChar", gained)
 }
 
+// 周期任务的前置控制领取顺序，不是下一档的计数起点。只串联同组同条件、
+// 唯一前置且阈值递增的累计任务；独立活动与按场取最大值的模板不参与。
+fn periodic_counter_slot(meta: &MissionDef) -> Option<usize> {
+    if !matches!(meta.ty.as_str(), "DAILY" | WEEKLY_MISSION_TYPE)
+        || meta.mission_group.is_empty()
+        || meta.mission_group == act3d0_daily::GROUP
+    {
+        return None;
+    }
+    match meta.template.as_str() {
+        "NormalGacha" => Some(2),
+        "CompleteStageAnyType" | "EnemyKillInAnyStage" | "BuyShopItem" | "DeliveryOrder"
+        | "GainIntimacy" | "ManufactureItem" | "RecoverCharBaseAp" => Some(1),
+        "StageWithEnemyKill" if meta.param.len() == 2 => Some(1),
+        _ => None,
+    }
+}
+
+fn periodic_predecessor<'a>(
+    meta: &MissionDef,
+    definitions: &'a HashMap<String, Arc<MissionDef>>,
+) -> Option<&'a MissionDef> {
+    let [id] = meta.pre_mission_ids.as_slice() else { return None };
+    let slot = periodic_counter_slot(meta)?;
+    let prior = definitions.get(id)?;
+    (prior.ty == meta.ty && prior.mission_group == meta.mission_group
+        && prior.template == meta.template && prior.param.len() == meta.param.len()
+        && prior.param.iter().zip(&meta.param).enumerate().all(|(i, (a, b))| i == slot || a == b)
+        && target_of(prior) < target_of(meta))
+        .then_some(prior)
+}
+
+fn periodic_counter_pending(pkg: &Package, meta: &MissionDef, value: i64) -> bool {
+    periodic_counter_slot(meta).is_some()
+        && mission_refresh_index(pkg).periodic_limits.get(&meta.id).is_some_and(|limit| value < *limit)
+}
+
 /// 建立支线组时已经读取全部任务，保留定义供登录刷新复用。
 /// 成员按数字后缀排序，首项为组头。
 struct MissionRefreshIndex {
     definitions: HashMap<String, Arc<MissionDef>>,
+    periodic_limits: HashMap<String, i64>,
     groups: std::collections::BTreeMap<String, SubGroup>,
 }
 
@@ -2021,7 +2059,17 @@ fn mission_refresh_index(pkg: &Package) -> Arc<MissionRefreshIndex> {
                     || group_dependency(pkg, group).is_some()
             });
         }
-        MissionRefreshIndex { definitions, groups }
+        // 延后领取时，链头仍需记录后续各档所需的累计量。按目标递减传播，不依赖任务 ID 排序。
+        let mut chain: Vec<_> = definitions.values()
+            .filter_map(|meta| periodic_predecessor(meta, &definitions).map(|prior| (meta, prior)))
+            .collect();
+        chain.sort_by_key(|(meta, _)| std::cmp::Reverse(target_of(meta)));
+        let mut periodic_limits = HashMap::<String, i64>::new();
+        for (meta, prior) in chain {
+            let limit = periodic_limits.get(&meta.id).copied().unwrap_or_else(|| target_of(meta));
+            periodic_limits.entry(prior.id.clone()).and_modify(|v| *v = (*v).max(limit)).or_insert(limit);
+        }
+        MissionRefreshIndex { definitions, groups, periodic_limits }
     })
 }
 
@@ -2905,7 +2953,43 @@ pub fn on_battle_finish(
     now: i64,
     ctx: &BattleMissionCtx,
 ) -> Result<usize, RuleError> {
+    on_battle_finish_with_enemy_stats(state, pkg, now, ctx, &Value::Null)
+}
+
+// 普通日、周常的双参数 StageWithEnemyKill 统计主线领袖，而非本场全部敌人。
+// FBO 省略默认枚举值（主线 StageType 为零），仍按当前内容包解码。
+fn main_boss_kills(pkg: &Package, ctx: &BattleMissionCtx, now: i64, enemies: &Value) -> i64 {
+    let Some(rows) = enemies.as_array() else { return 0 };
+    let Some(stage) = crate::battle::stage_record_at(pkg, &ctx.stage_id, now) else { return 0 };
+    let ty = stage.str("StageType").or_else(|| {
+        pkg.enum_name("enum__Torappu_StageType", stage.i64("StageType").unwrap_or_default())
+    });
+    if ty != Some("MAIN") {
+        return 0;
+    }
+    rows.iter().filter_map(|entry| {
+        let key = &entry["Key"];
+        if !matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
+            || key["isInvalidKilled"].as_bool() == Some(true)
+            || deepsea_stat_count(&key["isInvalidKilled"]) != 0
+        {
+            return None;
+        }
+        let enemy = pkg.record("enemy_handbook_table", "EnemyData", key["enemyId"].as_str()?)?;
+        let level = pkg.enum_name("enum__Torappu_EnemyLevelType", enemy.i64("EnemyLevel")?)?;
+        (level == "BOSS").then(|| deepsea_stat_count(&entry["Value"]))
+    }).fold(0, i64::saturating_add)
+}
+
+pub fn on_battle_finish_with_enemy_stats(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    ctx: &BattleMissionCtx,
+    enemy_stats: &Value,
+) -> Result<usize, RuleError> {
     let mut touched = 0;
+    let mut boss_kills = None;
     if !ctx.is_practice
         && matches!(ctx.complete_state, 2 | 3)
         && ctx.stage_id.starts_with("act13d5_")
@@ -2938,6 +3022,10 @@ pub fn on_battle_finish(
         if ctx.is_practice && !(meta.template == "CompleteStage" && branch == "3") {
             continue;
         }
+        // 代理指挥+只提交一场战报，实际成功场数已扣除接管、非三星等降档。
+        let periodic = matches!(meta.ty.as_str(), "DAILY" | WEEKLY_MISSION_TYPE);
+        let runs = if periodic { ctx.complete_times.max(1) } else { 1 };
+        let boss_task = periodic && meta.template == "StageWithEnemyKill" && meta.param.len() == 2;
         // 命中则返回本场增量（0 = 只按单场最大值推进，见 max_only_template）。
         let hit: Option<i64> = match meta.template.as_str() {
             // 分支 0：指定关卡列表内三星通关各计 1。
@@ -2993,7 +3081,7 @@ pub fn on_battle_finish(
             // 任意关卡达到 Param[2] 星通关，累计 Param[1] 次。
             "CompleteStageAnyType" => {
                 if ctx.complete_state >= int_or(param_at(&meta, 2), 2) {
-                    Some(1)
+                    Some(runs)
                 } else {
                     None
                 }
@@ -3029,6 +3117,11 @@ pub fn on_battle_finish(
                     None
                 }
             }
+            "StageWithEnemyKill" if boss_task => {
+                if ctx.complete_state < 2 { continue; }
+                let count = boss_kills.get_or_insert_with(|| main_boss_kills(pkg, ctx, now, enemy_stats));
+                Some(count.saturating_mul(runs))
+            }
             // 单场击杀：进度 = 历史单场最大击杀（两种数据形状：Param=[0,击杀数] 任意关，
             // 或 Param=[0,关卡列表(^),击杀数] 指定关）。
             "StageWithEnemyKill" => {
@@ -3056,7 +3149,7 @@ pub fn on_battle_finish(
             // 任意关卡累计击杀：门槛是 Param[2] 星通关，按本场击杀累加。
             "EnemyKillInAnyStage" => {
                 if ctx.complete_state >= int_or(param_at(&meta, 2), 2) {
-                    Some(ctx.kills)
+                    Some(ctx.kills.saturating_mul(runs))
                 } else {
                     None
                 }
@@ -3066,7 +3159,7 @@ pub fn on_battle_finish(
         let Some(delta) = hit else { continue };
         // 单场最大值模板（StageWithEnemyKill/BattleWithEnemyKill）由 kills 覆盖式推进；
         // 其余模板按本场增量累加（0 增量 = 未命中，跳过）。
-        let value = if max_only_template(&meta.template) {
+        let value = if !boss_task && max_only_template(&meta.template) {
             ctx.kills.max(cur_value)
         } else {
             if delta <= 0 {
@@ -3281,6 +3374,8 @@ fn unlock_ready_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
             }
             let (target, value) = first_progress(state, &meta)
                 .unwrap_or_else(|| (target_of(&meta), 0));
+            let value = periodic_predecessor(&meta, &index.definitions)
+                .map_or(value, |prior| value.max(saved_value(state, prior)));
             if write_node(state, &meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
                 touched += 1;
             }
