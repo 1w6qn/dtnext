@@ -283,30 +283,49 @@ pub(crate) fn retro_id<'a>(package: &'a Package, stage: &str, now: i64) -> Optio
     Some(id)
 }
 
+// 专属玩法也会沿用首开的关卡 ID。只认常驻表关联的活动，并按当前期次校验
+// 分区；常驻关、领奖期或其他同期活动的进度都不能作为限时参与凭据。
+fn linked_edition_open(package: &Package, retro_id: &str, stage: &str, now: i64) -> bool {
+    let Some(ids) = package
+        .record("retro_table", "RetroActList", retro_id)
+        .and_then(|row| row.list("LinkedActId"))
+    else {
+        return false;
+    };
+    let Some((owner, suffix)) = battle::stage_record_at(package, stage, now)
+        .and_then(|row| row.str("ZoneId"))
+        .and_then(|zone| zone.split_once('_'))
+    else {
+        return false;
+    };
+    let editions = || (0..ids.len()).filter_map(|index| ids.str(index));
+    editions().any(|id| id == owner)
+        && editions().any(|id| {
+            ActivityPeriod::Play.is_open_with_positive_start(package, id, now)
+                && package
+                    .record("zone_table", "ZoneValidInfo", &format!("{id}_{suffix}"))
+                    .is_some_and(|zone| sidestory::valid_at(zone, now))
+        })
+}
+
 pub(crate) fn record_participation(
     state: &mut PlayerState,
     package: &Package,
     stage: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    let active_retro = if edition_for_stage(package, stage, now).is_some()
-        || crate::default_activity::stage_open(package, stage, now) == Some(true)
-    {
-        linked_retro(package, stage)
-    } else if crate::act42side::stage_belongs(stage)
-        && crate::act42side::content::edition_at(package, now, false).is_some()
-        && crate::act42side::economy::stage_open(package, stage, now) == Some(true)
-    {
-        // 已验证正式开放和活动类型，常驻归属由 ZoneToRetro 决定。
-        linked_retro(package, stage).filter(|id| package.record("retro_table", "RetroActList", id).is_some())
-    } else {
-        None
+    let Some(retro_id) = linked_retro(package, stage) else {
+        return Ok(());
     };
-    if let Some(retro_id) = active_retro {
-        state.set_value(
-            &["dnExt", "act9d0", "participated", retro_id],
-            Value::Bool(true),
-        )?;
+    let path = ["dnExt", "act9d0", "participated", retro_id];
+    if state.get(&path) == Some(Value::Bool(true)) {
+        return Ok(());
+    }
+    if edition_for_stage(package, stage, now).is_some()
+        || crate::default_activity::stage_open(package, stage, now) == Some(true)
+        || linked_edition_open(package, retro_id, stage, now)
+    {
+        state.set_value(&path, Value::Bool(true))?;
     }
     Ok(())
 }
