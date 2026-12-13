@@ -225,6 +225,7 @@ pub(in crate::rlv2) fn battle_recovery(
     let max_hp = player["property"]["hp"]["max"].as_i64().unwrap_or(old_hp);
     let hp = (old_hp + hp).clamp(i64::from(old_hp > 0), max_hp.max(old_hp)) - old_hp;
     add_hp(player, "current", hp);
+    let shield = super::super::jiyuan_copper::gain_count(pkg, current, "rogue_5_shield", shield);
     add_property_i64(player, "shield", shield);
     for (key, count) in [("hp", hp), ("shield", shield)] {
         earn[key] = json!(earn[key].as_i64().unwrap_or(0) + count);

@@ -145,7 +145,7 @@ pub(in crate::rlv2) fn resolve(
             _ => (tier - 2) as usize,
         };
         let (scene, accept) = trade.result(variant);
-        let ids = if id == LOCK {
+        let mut ids = if id == LOCK {
             vec![UPGRADED_LOCK.to_owned()]
         } else {
             let held: BTreeSet<_> = inventory_ids(&current).collect();
@@ -170,6 +170,28 @@ pub(in crate::rlv2) fn resolve(
             );
             pick_n(seed, &pool, count)
         };
+        let extra: usize = active_buffs(pkg, &current).into_iter()
+            .filter(|buff| buff.key == "gift_on_sacrifice"
+                && buff.text("id").as_deref() == Some("pool_sacrifice_rdm"))
+            .filter_map(|buff| buff.num("count"))
+            .map(|count| count as usize)
+            .sum();
+        if extra > 0 {
+            // 备用梁的额外随机池与原交换档位独立，奖励随同一场景落盘。
+            let archive = candidate.get(&["rlv2", "outer", THEME, "collect", "relic"]).unwrap_or_default();
+            let pool: Vec<_> = divine::relic_pool(&detail, &current, false).into_iter()
+                .filter(|item| item != UPGRADED_LOCK && !ids.contains(item)
+                    && rarity(&detail, item).is_some()
+                    && scrap::row(&detail, "Items", item).is_some_and(|row| {
+                        row.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
+                            || archive[item]["state"].as_i64().unwrap_or(0) >= 1
+                    }))
+                .collect();
+            let config = active_pool_config(&mut candidate, THEME)?;
+            let random = seed(now, THEME, &format!("sacrifice-gift|{}|{instance}", event["index"]));
+            ids.extend(pick_pool_n(random, &pool, extra, config.as_ref(), PoolKind::ItemRelic));
+        }
+        jiyuan_mechanics::trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
         let rewards = ids
             .into_iter()
             .map(|reward| json!({"id": reward, "type": "ITEM", "count": 1}))

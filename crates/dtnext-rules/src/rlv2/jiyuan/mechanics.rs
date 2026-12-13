@@ -377,6 +377,7 @@ pub(in crate::rlv2) fn floor_options(state: &mut PlayerState) -> crate::rlv2::ma
     let long_box = has(&current, BOX);
     crate::rlv2::map::Rogue5FloorOptions {
         winding_paths: learned(state, "rogue_5_outbuff_49"),
+        merchant_paths: has(&current, "rogue_5_band_26"),
         expanded: learned(state, "rogue_5_outbuff_50"),
         long_box,
         expedition: long_box || learned(state, "rogue_5_outbuff_7"),
@@ -755,6 +756,93 @@ pub(in crate::rlv2) fn is_sky_shop(current: &Value, zone: &str, node: &str) -> b
         .and_then(|zone| super::super::portal::sky_node_kind(current, zone, node)) == Some("SHOP")
 }
 
+pub(in crate::rlv2) fn trade_hope(pkg: &Package, current: &Value, player: &mut Value, trigger: &str) {
+    let id = "rogue_5_population";
+    let amount: i64 = jiyuan_copper::active_buffs(pkg, current).into_iter()
+        .filter(|buff| buff.key == trigger && buff.text("id").as_deref() == Some(id))
+        .filter_map(|buff| buff.num("count"))
+        .map(|amount| amount as i64)
+        .sum();
+    if amount > 0 {
+        let gain = jiyuan_copper::gain_count(pkg, current, id, amount);
+        let hope = &mut player["property"]["population"]["max"];
+        *hope = json!(hope.as_i64().unwrap_or(0).saturating_add(gain));
+    }
+}
+
+// 690cf020 只给出 SHOP_REFRESH_UPGRADE，缺少升档权重。每个随机藏品位补抽一次取高档。
+pub(in crate::rlv2) fn upgrade_shop_relics(
+    pkg: &Package, detail: &Record<'_>, current: &Value, specs: &mut [(String, i64)],
+    pool: &[String], config: Option<&RunPoolConfig>, rng: &mut SeededRng,
+) {
+    if !jiyuan_copper::active_buffs(pkg, current).iter().any(|buff| {
+        buff.key == "unlock_system" && buff.text("type").as_deref() == Some("SHOP_REFRESH_UPGRADE")
+    }) {
+        return;
+    }
+    let rarity = |id: &str| scrap::row(detail, "Items", id).and_then(|item| item.i64("Rarity"));
+    let mut remaining: Vec<_> = pool.iter()
+        .filter(|id| !specs.iter().any(|(item, _)| item == *id))
+        .cloned().collect();
+    for (id, _) in specs.iter_mut().filter(|(id, _)| pool.contains(id)) {
+        let Some(index) = pool_index(rng, &remaining, config, PoolKind::ItemRelic) else { break };
+        if rarity(&remaining[index]) > rarity(id) {
+            std::mem::swap(id, &mut remaining[index]);
+        }
+    }
+}
+
+// 通宝降价概率未公开，暂在匹配币种和稀有度的货位间随机选一件。
+// 午商梭和商贾分队按币种覆盖整架，重合取最低价。仅新生成的货架调用。
+pub(in crate::rlv2) fn discount_shop(
+    pkg: &Package, detail: &Record<'_>, current: &Value, goods: &mut [Value], rng: &mut SeededRng,
+) {
+    let discounts = |buff: &RelicBuff| buff.key == "shop_discount_rarity";
+    let fixed: Vec<_> = current["inventory"]["relic"].as_object().into_iter()
+        .flat_map(serde_json::Map::values)
+        .filter(|row| row["used"] != true)
+        .filter_map(|row| row["id"].as_str())
+        .flat_map(|id| relic_buffs(pkg, THEME, id).into_iter().flatten())
+        .filter(discounts).collect();
+    let random: Vec<_> = jiyuan_copper::active_buffs(pkg, current).into_iter()
+        .filter(discounts).collect();
+    if fixed.is_empty() && random.is_empty() {
+        return;
+    }
+    let mut offers = Vec::new();
+    for (index, good) in goods.iter_mut().enumerate() {
+        let Some(base) = good["origCost"].as_i64().filter(|cost| *cost > 0) else { continue };
+        let Some(rarity) = good["itemId"].as_str()
+            .and_then(|id| scrap::row(detail, "Items", id))
+            .and_then(|row| row.i64("Rarity"))
+            .and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", value))
+        else { continue };
+        let quote = |buff: &RelicBuff| {
+            if buff.text("id").as_deref() != good["priceId"].as_str()
+                || buff.text("rarity").as_deref() != Some(rarity)
+            {
+                return None;
+            }
+            let rate = 1.0 + buff.num("up")?;
+            (rate > 0.0 && rate < 1.0).then(|| (base as f64 * rate).ceil() as i64)
+        };
+        let price = good["priceCount"].as_i64().unwrap_or(base);
+        let fixed_price = fixed.iter().filter_map(quote).min().unwrap_or(price).min(price);
+        if let Some(offer) = random.iter().filter_map(quote).min().filter(|n| *n < fixed_price) {
+            offers.push((index, offer));
+        }
+        if fixed_price < price {
+            good["priceCount"] = json!(fixed_price);
+            good["displayPriceChg"] = json!(true);
+        }
+    }
+    if !offers.is_empty() {
+        let (index, price) = offers[rng_below(rng, offers.len())];
+        goods[index]["priceCount"] = json!(price);
+        goods[index]["displayPriceChg"] = json!(true);
+    }
+}
+
 pub(in crate::rlv2) fn sky_shop(
     state: &mut PlayerState,
     pkg: &Package,
@@ -814,42 +902,11 @@ pub(in crate::rlv2) fn sky_shop_stock(
         .and_then(|row| row.str("HpItemId"))
         .filter(|id| !id.is_empty())
         .ok_or_else(|| RuleError::internal("界园内容包缺少生命支付物品"))?;
-    // 只为新货架读取内容包中匹配本店币种的已持有藏品效果；旧报价保持不变。
-    let discount_rates = current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(serde_json::Map::values)
-        .filter_map(|row| row["id"].as_str())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .flat_map(|id| relic_buffs(pkg, THEME, id).into_iter().flatten())
-        .filter(|buff| buff.key == "shop_discount_rarity" && buff.text("id").as_deref() == Some(hp))
-        .filter_map(|buff| {
-            let rate = 1.0 + buff.num("up")?;
-            if rate <= 0.0 || rate >= 1.0 || !rate.is_finite() {
-                return None;
-            }
-            Some((buff.text("rarity")?, rate))
-        })
-        .fold(std::collections::BTreeMap::<String, f64>::new(), |mut rates, (rarity, rate)| {
-            // 同档仅使用一份折扣，不猜测不同藏品的叠加规则。
-            rates.entry(rarity).and_modify(|current| *current = (*current).min(rate)).or_insert(rate);
-            rates
-        });
     let mut goods = Vec::new();
     let good = |index: &str, item: &str, price: i64| {
-        let quote = if discount_rates.is_empty() {
-            price
-        } else {
-            scrap::row(detail, "Items", item)
-                .and_then(|row| row.i64("Rarity"))
-                .and_then(|rarity| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", rarity))
-                .and_then(|rarity| discount_rates.get(rarity))
-                .map_or(price, |rate| (price as f64 * rate).ceil() as i64)
-        };
         json!({
             "index": index, "itemId": item, "count": 1, "priceId": hp,
-            "priceCount": quote, "origCost": price, "displayPriceChg": quote != price
+            "priceCount": price, "origCost": price, "displayPriceChg": false
         })
     };
     if first {
@@ -885,6 +942,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
         goods.push(good("g_copper", &coin, 3));
     }
     goods.push(good("g_coupon", "rogue_5_divinationkit", 2));
+    discount_shop(pkg, detail, current, &mut goods, &mut rng);
     shop["goods"] = json!(goods);
     shop["canBattle"] = json!(false);
     shop["hasBoss"] = json!(false);

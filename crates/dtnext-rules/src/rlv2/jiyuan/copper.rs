@@ -339,7 +339,9 @@ pub(in crate::rlv2) fn reroll_node(
         .filter_map(|node| node["pos"]["x"].as_i64())
         .min()
         .unwrap_or(0);
-    if super::super::exploration::check_reachable(nodes, from, x, y, entry).is_err() {
+    if super::super::exploration::check_reachable(
+        nodes, from, x, y, entry, super::super::exploration::copper_vertical(pkg, &current),
+    ).is_err() {
         return Ok(false);
     }
     let coin = &current["module"]["copper"]["bag"][&slot];
@@ -495,6 +497,22 @@ pub(in crate::rlv2) fn finish_node(pkg: &Package, current: &mut Value, player: &
     }
 }
 
+fn exchange_coin(
+    pkg: &Package,
+    coins: &BTreeMap<&str, Record<'_>>,
+    item: &mut Value,
+    pool: &str,
+    rng: &mut SeededRng,
+    result: &mut CopperDraw,
+) {
+    let Some(old) = item["id"].as_str() else { return };
+    let Some(next) = coins.get_key_value(pool).map(|(&id, _)| id)
+        .or_else(|| random_coin(pkg, coins, pool, old, rng))
+    else { return };
+    result.exchange_info.push(json!({"cost": old, "gain": next}));
+    *item = coin_instance(pkg, &coins[next], next, item["ts"].as_i64().unwrap_or(0));
+}
+
 fn draw(
     pkg: &Package,
     module: &Record<'_>,
@@ -513,6 +531,15 @@ fn draw(
         .ok_or_else(|| RuleError::internal("通宝钱盒缺失"))?;
     let mut rng = SeededRng::new(random_seed);
     let mut result = CopperDraw::default();
+    // 留钱既未回盒也没有重新投出。先读取整批触发条件，再替换实例，避免依赖槽位遍历顺序。
+    let returning_pool = bag.iter()
+        .filter(|(index, item)| drawn(item) && !frozen.contains(index.as_str()))
+        .filter_map(|(_, item)| coins.get(item["id"].as_str()?))
+        .flat_map(|coin| coin_buffs(pkg, coin))
+        .find(|buff| buff.key == "copper_exchange_cond"
+            && buff.text("trig_type").as_deref() == Some("PUT_BACK")
+            && buff.num("is_drawn") == Some(1.0))
+        .and_then(|buff| buff.text("id"));
     for (index, item) in bag.iter_mut() {
         let freeze = frozen.contains(index.as_str());
         if freeze {
@@ -524,29 +551,14 @@ fn draw(
                 .any(|buff| buff.key == "copper_clear_count_down")) {
                 item["countDown"] = json!(0);
             }
-            let exchange = coins
-                .get(id.as_str())
-                .into_iter()
-                .flat_map(|coin| coin_buffs(pkg, coin))
-                .find_map(|buff| {
-                    (buff.key == "copper_exchange"
+            let exchange = returning_pool.clone().or_else(|| {
+                coins.get(id.as_str()).into_iter().flat_map(|coin| coin_buffs(pkg, coin))
+                    .find(|buff| buff.key == "copper_exchange"
                         && buff.text("trig_type").as_deref() == Some("PUT_BACK"))
-                    .then(|| buff.text("id"))
-                    .flatten()
-                });
+                    .and_then(|buff| buff.text("id"))
+            });
             if let Some(pool) = exchange {
-                let old = id.to_owned();
-                if let Some(next) = coins
-                    .get_key_value(pool.as_str())
-                    .map(|(&id, _)| id)
-                    .or_else(|| random_coin(pkg, coins, &pool, &old, &mut rng))
-                {
-                    result
-                        .exchange_info
-                        .push(json!({"cost": old, "gain": next}));
-                    let ts = item["ts"].as_i64().unwrap_or(0);
-                    *item = coin_instance(pkg, &coins[next], next, ts);
-                }
+                exchange_coin(pkg, coins, item, &pool, &mut rng, &mut result);
             }
         }
         item["isDrawn"] = json!(freeze);
@@ -577,6 +589,7 @@ fn draw(
             result.copper.push(index);
         }
     }
+    let mut undrawn_pool = None;
     for index in &result.copper {
         let item = &mut bag[index];
         if !drawn(item) {
@@ -587,6 +600,9 @@ fn draw(
                     continue;
                 }
                 match buff.key.as_str() {
+                    "copper_exchange_cond" if buff.num("is_drawn") == Some(0.0) => {
+                        undrawn_pool = buff.text("id");
+                    }
                     "copper_unlock_layer" if buff.text("trig_layer").is_none_or(|s| s == "TAKE_OUT") => {
                         advance_layer(item, &buff);
                     }
@@ -596,6 +612,11 @@ fn draw(
                     _ => {}
                 }
             }
+        }
+    }
+    if let Some(pool) = undrawn_pool {
+        for item in bag.values_mut().filter(|item| !drawn(item)) {
+            exchange_coin(pkg, coins, item, &pool, &mut rng, &mut result);
         }
     }
     let all_lucky = |lucky| {
@@ -1559,6 +1580,42 @@ pub(in crate::rlv2) fn active_buffs(pkg: &Package, current: &Value) -> Vec<Relic
                 })
         })
         .collect()
+}
+
+pub(in crate::rlv2) fn gain_count(pkg: &Package, current: &Value, id: &str, count: i64) -> i64 {
+    if count <= 0 || !matches!(id, GOLD | "rogue_5_shield" | "rogue_5_population") {
+        return count;
+    }
+    active_buffs(pkg, current).into_iter()
+        .filter(|buff| buff.key == "extra_gain_on_gain_add"
+            && buff.text("id1").as_deref() == Some(id)
+            && buff.text("id2").as_deref() == Some(id))
+        .filter_map(|buff| buff.num("add"))
+        .fold(count, |total, add| total.saturating_add(add as i64))
+}
+
+pub(in crate::rlv2) fn grant_nonbattle_rewards(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &mut Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let zone = current["player"]["cursor"]["zone"].as_i64().unwrap_or_default();
+    let key = if super::super::portal::is_sky_zone(current, zone) { "node_sky" } else { "node" };
+    let mut player = current["player"].take();
+    for buff in active_buffs(pkg, current) {
+        if buff.key != "node_finish_reward" || buff.text(key).as_deref() != Some("NOBAT") {
+            continue;
+        }
+        let Some(id) = buff.text("id") else { continue };
+        let count = buff.num("count").unwrap_or(1.0) as i64;
+        grant_reward_item(
+            state, pkg, THEME, detail, &mut player, current, &json!({"id": id, "count": count}), now,
+        )?;
+    }
+    current["player"] = player;
+    Ok(())
 }
 
 pub(in crate::rlv2) fn battle_drops(

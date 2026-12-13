@@ -267,7 +267,9 @@ pub(super) fn start_battle_at_node(
         .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))?;
     let entry_x = nodes_ref.values().filter_map(node_pos_x).min().unwrap_or(0);
     let sky_zone = super::portal::is_sky_zone(&current, zone);
-    let key_edge = !sky_zone && check_reachable(nodes_ref, &from, x, y, entry_x)?;
+    let key_edge = !sky_zone && check_reachable(
+        nodes_ref, &from, x, y, entry_x, super::exploration::copper_vertical(pkg, &current),
+    )?;
     if theme == super::sarkaz_mechanics::THEME {
         super::sarkaz_mechanics::check_move(&current)?;
         if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
@@ -582,8 +584,9 @@ fn start_queued_battle_inner(
                         && super::jiyuan_mechanics::queued_stage(node["stage"].as_str().unwrap_or_default()))
                     || node["type"].as_i64() == Some(32)
                     || (matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
-                        && super::map::shop_stages(&theme).is_some_and(|stages| {
-                            node["stage"].as_str().is_some_and(|stage| stages.contains(&stage))
+                        && node["stage"].as_str().is_some_and(|stage| {
+                            super::map::shop_stages(&theme).is_some_and(|stages| stages.contains(&stage))
+                                || (theme == "rogue_6" && matches!(stage, "ro6_t_6" | "ro6_t_7"))
                         }))
                     || (theme == super::sarkaz_mechanics::THEME
                         && node["stage"] == super::sarkaz_rescue::TERMINAL_STAGE)
@@ -1095,8 +1098,12 @@ fn battle_finish_inner(
     if theme == super::sarkaz_mechanics::THEME && !sarkaz_duel && !outcome.give_up && !outcome.interrupt {
         let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
         let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
-        let leaks = outcome.leaked_enemies.max(0);
-        battle_damage = (leaks.min(shield), (leaks - shield).clamp(0, hp));
+        // leftHp 已按敌人的目标价值结算，漏敌人数另用于任务计数。
+        let loss = outcome.blackstream_hp_left.map_or_else(
+            || outcome.sarkaz.exit_damage(outcome.leaked_enemies),
+            |left| hp.saturating_add(shield).saturating_sub(left).max(0),
+        );
+        battle_damage = (loss.min(shield), (loss - shield).clamp(0, hp));
         add_property_i64(&mut player, "shield", -battle_damage.0);
         add_hp(&mut player, "current", -battle_damage.1);
         victory &= hp > battle_damage.1;
@@ -1178,6 +1185,7 @@ fn battle_finish_inner(
         state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
         super::sami_modes::record_battle(state, &snapshot, outcome, victory, sami_perfect);
         if !victory {
+            discard_shop_loot(&mut player, node_type);
             player["property"]["conPerfectBattle"] = json!(0);
         }
         if !victory && !zone_end && !final_battle
@@ -1475,6 +1483,9 @@ fn battle_finish_inner(
         || sarkaz_duel
         || recovered > 0
         || caerula_battle.protected;
+    if !victory && theme != "rogue_3" {
+        discard_shop_loot(&mut player, node_type);
+    }
     let event = if has_reward {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
@@ -1939,6 +1950,11 @@ fn battle_finish_inner(
         }
         if theme == "rogue_1" {
             super::phantom_opening::refresh_mission(state, pkg, &mut player);
+        } else if theme == "rogue_3" {
+            super::sami_modes::refresh_investigation_tasks(state, pkg)?;
+            if let Some(tasks) = state.get(&["rlv2", "current", "player", "innerMission"]) {
+                player["innerMission"] = tasks;
+            }
         } else if theme == super::sarkaz_mechanics::THEME
             && state.get(&["rlv2", "current", "game", "mode"]).as_ref().and_then(Value::as_str) == Some("CHALLENGE")
         {
@@ -1994,6 +2010,15 @@ fn battle_finish_inner(
         final_battle,
         push_messages,
     })
+}
+
+// 开战时客户端已经收到免费货架。即使失败保护允许继续探索，也不能在领奖后返回该货架。
+fn discard_shop_loot(player: &mut Value, node_type: i64) {
+    if matches!(node_type, EV_BATTLE_SHOP | EV_SHOP) {
+        if let Some(pending) = player["pending"].as_array_mut() {
+            pending.retain(|event| event["type"] != "BATTLE_SHOP");
+        }
+    }
 }
 
 fn record_step_battle(
