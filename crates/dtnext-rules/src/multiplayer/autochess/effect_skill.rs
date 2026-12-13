@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::super::economy::{character_candidates, Character, Economy, ShopGood};
-use super::effect_shop::{character_tier, has_bond};
+use super::effect_shop::character_tier;
 use super::{
     add_coin, band_buffs, band_effect, buffs, garrison, Buff, EffectContext, EffectState,
     PlayerSkillStatus,
@@ -465,7 +465,7 @@ impl EffectState {
                 let pool = pool(context, economy.shop_level)?;
                 let available: Vec<_> = pool
                     .iter()
-                    .filter(|good| has_bond(context.season, &good.chess_id, bond))
+                    .filter(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond))
                     .collect();
                 let count = usize::try_from(effect.number("count")?)
                     .map_err(|_| effect.invalid_parameter("count"))?;
@@ -568,7 +568,7 @@ impl EffectState {
                     .bonds
                     .iter()
                     .filter(|(id, status)| {
-                        status.is_active && has_bond(context.season, &character.chess_id, id)
+                        status.is_active && economy.intrinsic.has_bond(context.season, &character.chess_id, id)
                     })
                     .map(|(id, _)| id.clone())
                     .collect();
@@ -643,7 +643,7 @@ impl EffectState {
                 let tier = character_tier(context.season, &character.chess_id)?;
                 let bond = effect.text("bond")?;
                 let mut candidates = pool(context, tier)?;
-                candidates.retain(|good| has_bond(context.season, &good.chess_id, bond));
+                candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
                 let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
                 economy.remove_and_grant_for_skill(
                     context.data,
@@ -766,7 +766,7 @@ impl EffectState {
         )
         .filter(|effect| effect.key == "skill_cost_reduce_on_buy_bond")
         {
-            if has_bond(season, &purchased.chess_id, effect.text("bond")?) {
+            if economy.intrinsic.has_bond(season, &purchased.chess_id, effect.text("bond")?) {
                 self.skill_cost_discount = self
                     .skill_cost_discount
                     .saturating_add(effect.number("count")?);
@@ -817,7 +817,7 @@ fn preferred_refresh(
         }
         "skill_refresh_shop_bond_char" => {
             let bond = effect.text("bond")?;
-            candidates.retain(|good| has_bond(context.season, &good.chess_id, bond));
+            candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
         }
         "skill_refresh_shop_board_char" => {
             let deployed: BTreeSet<_> = economy
@@ -857,7 +857,7 @@ fn replace_shop_character(
             .retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier)),
         "skill_remove_gain_bond_char" if effect.number("in_shop")? == 1 => {
             let bond = effect.text("bond")?;
-            candidates.retain(|good| has_bond(context.season, &good.chess_id, bond));
+            candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
         }
         _ => return Err(unavailable()),
     }
