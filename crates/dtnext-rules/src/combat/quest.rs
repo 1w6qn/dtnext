@@ -857,29 +857,30 @@ pub fn squad_operator_ids(
     Ok(excluded)
 }
 
-/// Ordinary support pages use a single native ProfessionID bit in both roster tables.
-/// Some content schemas expose ProfessionCategory as ordinals rather than masks.
+/// 原生干员、形态及保全战术装备记录的是单一职业位，不能直接查合并表中的类别序号。
+pub(crate) fn profession_from_mask(package: &Package, value: i64) -> Option<&str> {
+    let mask = u64::try_from(value).ok().filter(|mask| mask.is_power_of_two())?;
+    package.enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros()))
+}
+
 pub fn assist_char_profession(package: &Package, char_id: &str) -> Option<String> {
     let record = package
         .record("character_table", "Characters", char_id)
         .or_else(|| package.record("char_patch_table", "PatchChars", char_id))?;
-    let mask = u64::try_from(record.i64("Profession")?).ok()?;
-    if !mask.is_power_of_two() {
-        return None;
-    }
-    package
-        .enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros()))
-        .map(str::to_owned)
+    profession_from_mask(package, record.i64("Profession")?).map(str::to_owned)
 }
 
 pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
     if let Some(record) = package.record("character_table", "Characters", char_id) {
-        return package.enum_name(PROFESSION_ENUM, record.i64("Profession")?).map(str::to_owned);
+        let value = record.i64("Profession")?;
+        // 自定义 JSON 的基础干员沿用类别序号。
+        let name = if record.pos() == 0 {
+            package.enum_name(PROFESSION_ENUM, value)
+        } else {
+            profession_from_mask(package, value)
+        };
+        return name.map(str::to_owned);
     }
-    // 形态表记录的是 ProfessionID 位标志，和基础干员表的类别序号不同。
-    let mask = package.record("char_patch_table", "PatchChars", char_id)?.i64("Profession")?;
-    if mask.count_ones() != 1 {
-        return None;
-    }
-    package.enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros())).map(str::to_owned)
+    let patch = package.record("char_patch_table", "PatchChars", char_id)?;
+    profession_from_mask(package, patch.i64("Profession")?).map(str::to_owned)
 }
