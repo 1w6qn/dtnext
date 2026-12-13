@@ -98,3 +98,5 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 不传配置时默认优化龙门币、只收赤金，可用 `--hours 48 --shift-hours 8 --gold-reserve 0 --drain-natural-drones`。显式参数覆盖 JSON，未知字段报错。`visit_schedule` 优先于 `shift_hours`，与 `shift_pattern` 互斥。命令行 `--shift-hours` 禁用两种日程，改用固定间隔。
 
 报告含生效配置、原排班对照、累计收益、逐班赤金与无人机收支。对照不加速、不强制换配方。`actionsAtStart` 列班初动作，`operationsAtEnd` 按序列出收货、交单和加速。有界搜索未达标时列出同一最接近方案的实得与差额，仍可能存在其他解。
+
+每份成功计划均从相同规划起点（自然无人机模式含空槽假设）重新解析并按序执行输出的动作，不再运行搜索。按真实离线规则核对换班、收支、目标与期末状态；有班表时另核对逐班明细与原排班。校验失败不会返回成功计划。完整报告的 `replay.best` 列出复跑的班次、动作、交单和无人机统计。此校验不是服务器请求或客户端实测，不证明全局最优。

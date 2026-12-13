@@ -111,15 +111,7 @@ impl Model<'_> {
                     continue;
                 };
                 let mut trial = state.fork();
-                let result = rules::accelerate_order(
-                    &mut trial,
-                    self.tick.trading,
-                    &room.id,
-                    id,
-                    Some(budget),
-                    now,
-                    Some(self.package),
-                )?;
+                let result = self.accelerate_trade(&mut trial, &room.id, id, budget, now)?;
                 if !result.applied || result.drone_cost <= 0 {
                     continue;
                 }
@@ -163,27 +155,12 @@ impl Model<'_> {
                 }
                 for cost in costs {
                     let mut trial = state.fork();
-                    let result = rules::accelerate_solution(
-                        &mut trial,
-                        self.tick.formulas,
-                        &room.id,
-                        Some(cost),
-                        per_drone,
-                        now,
-                    )?;
+                    let result = self.accelerate_factory(&mut trial, &room.id, Some(cost), now)?;
                     if !result.applied || result.produced == 0 {
                         continue;
                     }
                     let slots = std::slice::from_ref(&room.id);
-                    rules::settle_manufacture(
-                        &mut trial,
-                        Some(self.package),
-                        self.tick.formulas,
-                        slots,
-                        1,
-                        self.input_capacity,
-                        now,
-                    )?;
+                    self.collect(&mut trial, slots, 1, now)?;
                     let useful = allow_setup
                         && trial.inventory_count(GOLD_BAR) > state.inventory_count(GOLD_BAR);
                     let actions = vec![
@@ -290,7 +267,6 @@ impl Model<'_> {
         budget: i64,
     ) -> Result<Boost> {
         let mut result = Boost::initial(state);
-        let per_drone = rules::manufact_reduce_time_unit(self.package).max(1);
         while result.cost < budget {
             let left = budget - result.cost;
             let mut best = None::<(i64, i64, String, PlayerState)>;
@@ -302,14 +278,7 @@ impl Model<'_> {
                     continue;
                 };
                 let mut trial = result.state.fork();
-                let step = rules::accelerate_solution(
-                    &mut trial,
-                    self.tick.formulas,
-                    &room.id,
-                    None,
-                    per_drone,
-                    now,
-                )?;
+                let step = self.accelerate_factory(&mut trial, &room.id, None, now)?;
                 if !step.applied || step.produced == 0 || !(1..=left).contains(&step.drone_cost) {
                     continue;
                 }
@@ -327,15 +296,7 @@ impl Model<'_> {
                 break;
             };
             let slots = std::slice::from_ref(&slot);
-            rules::settle_manufacture(
-                &mut trial,
-                Some(self.package),
-                self.tick.formulas,
-                slots,
-                1,
-                self.input_capacity,
-                now,
-            )?;
+            self.collect(&mut trial, slots, 1, now)?;
             result.state = trial;
             result.cost += cost;
             result.actions.extend([
@@ -385,15 +346,7 @@ impl Model<'_> {
                     continue;
                 }
                 let mut trial = tail.state.fork();
-                let step = rules::accelerate_order(
-                    &mut trial,
-                    self.tick.trading,
-                    &room.id,
-                    id,
-                    Some(left),
-                    now,
-                    Some(self.package),
-                )?;
+                let step = self.accelerate_trade(&mut trial, &room.id, id, left, now)?;
                 if !step.applied || step.drone_cost <= 0 || step.drone_cost > left {
                     continue;
                 }
@@ -431,14 +384,7 @@ impl Model<'_> {
                     .unwrap_or_default();
                 let cost = (((f.cost_point as f64 - progress) / per_drone as f64).ceil() as i64)
                     .clamp(1, left);
-                let step = rules::accelerate_solution(
-                    &mut trial,
-                    self.tick.formulas,
-                    &room.id,
-                    Some(cost),
-                    per_drone,
-                    now,
-                )?;
+                let step = self.accelerate_factory(&mut trial, &room.id, Some(cost), now)?;
                 if !step.applied || step.drone_cost <= 0 || step.drone_cost > left {
                     continue;
                 }
@@ -446,15 +392,7 @@ impl Model<'_> {
                     "body":{"slotId":room.id,"cost":step.drone_cost}})];
                 if step.produced > 0 {
                     let slots = std::slice::from_ref(&room.id);
-                    rules::settle_manufacture(
-                        &mut trial,
-                        Some(self.package),
-                        self.tick.formulas,
-                        slots,
-                        1,
-                        self.input_capacity,
-                        now,
-                    )?;
+                    self.collect(&mut trial, slots, 1, now)?;
                     actions.push(collect_action(slots));
                 }
                 next = if exp_only {
