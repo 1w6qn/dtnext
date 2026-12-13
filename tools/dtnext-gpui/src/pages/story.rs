@@ -24,16 +24,25 @@ struct StoryEntry {
     title: String,
     #[serde(default)]
     bundle: String,
+    sha256: String,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Catalog {
     stories: Vec<StoryEntry>,
+    missing_bundles: usize,
+    unreadable_bundles: usize,
+    source_id: String,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Transcript {
     id: String,
+    title: String,
+    sha256: String,
+    source_id: String,
     text: String,
 }
 
@@ -41,6 +50,8 @@ pub(crate) struct Stories {
     query: Entity<InputState>,
     root: Option<PathBuf>,
     entries: Vec<StoryEntry>,
+    source_id: String,
+    notice: Option<String>,
     loaded: bool,
     page: usize,
     chapter: Option<Transcript>,
@@ -57,6 +68,8 @@ impl Stories {
             self.root = None;
             self.loaded = false;
             self.entries.clear();
+            self.source_id.clear();
+            self.notice = None;
             self.chapter = None;
             self.error = None;
         }
@@ -75,6 +88,8 @@ impl Stories {
             query,
             root: None,
             entries: Vec::new(),
+            source_id: String::new(),
+            notice: None,
             loaded: false,
             page: 0,
             chapter: None,
@@ -109,7 +124,7 @@ impl Desktop {
             ])
             .arg(&root);
             if let Some(entry) = &entry {
-                cmd.args(["--id", &entry.id]);
+                cmd.args(["--id", &entry.id, "--sha256", &entry.sha256, "--source-id", &self.stories.source_id]);
                 if !entry.bundle.is_empty() {
                     cmd.args(["--bundle", &entry.bundle]);
                 }
@@ -124,6 +139,10 @@ impl Desktop {
                 return;
             }
         };
+        if entry.is_none() {
+            self.stories.keep_installation(None);
+        }
+        let source_id = self.stories.source_id.clone();
         self.stories.busy = true;
         self.stories.error = None;
         cx.notify();
@@ -137,10 +156,17 @@ impl Desktop {
                 anyhow::bail!("无法读取游戏剧情：{}", hint.trim());
             }
             ensure!(result.stdout.len() <= 24 * 1024 * 1024, "剧情读取结果过大");
-            if entry.is_some() {
-                Ok(Reply::Transcript(dtnext_json::from_slice(&result.stdout)?))
+            if let Some(selected) = entry {
+                let mut chapter: Transcript = dtnext_json::from_slice(&result.stdout)?;
+                ensure!(chapter.id == selected.id && chapter.sha256 == selected.sha256
+                    && chapter.source_id == source_id, "游戏资源已变化，请刷新剧情目录后重新选择。");
+                ensure!(!chapter.text.trim().is_empty(), "此脚本没有可显示的对白或旁白，请选择其他篇目。");
+                chapter.title = selected.title;
+                Ok(Reply::Transcript(chapter))
             } else {
-                Ok(Reply::Catalog(dtnext_json::from_slice(&result.stdout)?))
+                let catalog = dtnext_json::from_slice(&result.stdout)
+                    .context("剧情目录格式不匹配，请在「项目维护」更新剧情工具。")?;
+                Ok(Reply::Catalog(catalog))
             }
         });
         cx.spawn(async move |weak, cx| {
@@ -154,12 +180,20 @@ impl Desktop {
                 match result {
                     Ok(Reply::Catalog(catalog)) => {
                         ui.stories.root = Some(root);
+                        ui.stories.notice = (catalog.missing_bundles + catalog.unreadable_bundles > 0).then(|| format!(
+                            "本机资源包缺少 {} 个，无法读取 {} 个。目录可能不完整，请更新游戏资源后刷新。",
+                            catalog.missing_bundles, catalog.unreadable_bundles));
+                        ui.stories.source_id = catalog.source_id;
                         ui.stories.entries = catalog.stories;
                         ui.stories.loaded = true;
                         ui.stories.page = 0;
                         ui.stories.chapter = None;
                     }
                     Ok(Reply::Transcript(chapter)) => {
+                        if ui.stories.source_id != chapter.source_id || ui.stories.root.as_ref() != Some(&root) {
+                            cx.notify();
+                            return;
+                        }
                         ui.stories.chapter = Some(chapter);
                         ui.stories.chapter_page = 0;
                     }
@@ -195,7 +229,8 @@ impl Desktop {
                         ui.stories.chapter = None;
                         cx.notify();
                     })))
-                    .child(div().text_lg().child(chapter.id.clone())))
+                    .child(div().text_lg().child(chapter.title.clone())))
+                .when(chapter.title != chapter.id, |panel| panel.child(div().text_sm().text_color(p.muted).child(chapter.id.clone())))
                 .child(bounded_results(("story-chapter", page), lines))
                 .child(footer);
         }
@@ -206,7 +241,7 @@ impl Desktop {
             return card(cx, "剧情阅读", "从本机游戏目录读取剧情，不登录也不修改游戏。")
                 .child(self.render_game_source(cx)).child(status).child(scan);
         }
-        let query = state.query.read(cx).value().to_lowercase();
+        let query = state.query.read(cx).value().trim().to_lowercase();
         let matches: Vec<_> = state.entries.iter().filter(|e| {
             e.id.to_lowercase().contains(&query) || e.title.to_lowercase().contains(&query)
                 || e.category.to_lowercase().contains(&query)
@@ -217,17 +252,21 @@ impl Desktop {
         let count = if query.trim().is_empty() { format!("共 {} 篇", state.entries.len()) }
             else { format!("筛选出 {} 篇", matches.len()) };
         let list = div().flex().flex_col().gap_1()
-            .children(matches.is_empty().then(|| div().text_sm().child("没有匹配的剧情。")))
+            .children(matches.is_empty().then(|| div().text_sm().child(if state.entries.is_empty() {
+                "本机未找到可读取的剧情，请检查游戏安装或更新资源后刷新。"
+            } else { "没有匹配的剧情，请更换关键词。" })))
             .children(matches.into_iter().skip(page * PAGE).take(PAGE).enumerate().map(|(index, entry)| {
                 let item = entry.clone();
                 let title = if item.title.is_empty() { item.id.clone() } else { item.title.clone() };
-                Button::new(("story-entry", index)).label(title.clone()).tooltip(title)
+                let tooltip = if title == item.id { title.clone() } else { format!("{title} · {}", item.id) };
+                Button::new(("story-entry", index)).label(title).tooltip(tooltip)
                     .justify_start().disabled(state.busy).on_click(cx.listener(move |ui, _, _, cx| {
                         ui.story_request(Some(item.clone()), cx)
                     }))
             }));
         div().flex().flex_col().gap_2()
             .child(div().text_lg().child("剧情目录")).child(status)
+            .when_some(state.notice.as_ref(), |panel, msg| panel.child(div().text_sm().text_color(p.warning).child(msg.clone())))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(div().flex_1().min_w(gpui::px(150.)).child(Input::new(&state.query).w_full()))
                 .child(scan).child(button("story-source", "游戏安装", false, true)
