@@ -290,6 +290,20 @@ impl RoomJournal {
             .map(|room| room.activity().to_owned()))
     }
 
+    pub(super) fn team_departure(&self, uid: &str, id: &str, now: i64) -> Result<Option<Value>, ShardError> {
+        let _lock = self.lock()?;
+        let reason = match self.read(id)? {
+            None => 0,
+            Some(room) if room.is_expired(now) => {
+                self.write(&room, &members(&room), now)?;
+                2
+            }
+            Some(room) if room.active_member_ids().any(|member| member == uid) => return Ok(None),
+            Some(_) => 1,
+        };
+        Ok(Some(json!({"left":true, "kickReason":reason})))
+    }
+
     pub(super) fn invite_room(&self, uid: &str, activity: &str, now: i64) -> Result<Option<String>, ShardError> {
         let _lock = self.lock()?;
         Ok(self.active(uid, now)?.filter(|room| room.activity() == activity && room.can_invite())

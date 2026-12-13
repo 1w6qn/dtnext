@@ -68,7 +68,7 @@ pub struct EffectState {
     selected_directive: Option<String>,
     directive_choice: Option<effect_skill::DirectiveChoice>,
     skill_available_round: u8,
-    round_skill_uses: u8,
+    round_directive_uses: BTreeMap<String, u8>,
     skill_cost_discount: i32,
     previous_coin_cost: i32,
     skill_bond_max_add: BTreeMap<i32, i16>,
@@ -142,7 +142,7 @@ impl EffectState {
         self.next_coin = 0;
         self.purchase_bonus_coin = 0;
         self.round_refreshes = 0;
-        self.round_skill_uses = 0;
+        self.round_directive_uses.clear();
         self.skill_bond_max_add.clear();
         self.extra_preparation_end = None;
         self.battle_skill_effects.clear();
@@ -465,7 +465,7 @@ pub fn active_bond_layers(economy: &Economy) -> i32 {
         .sum()
 }
 
-fn apply_bond_changes(
+pub(super) fn apply_bond_changes(
     season: &Value,
     economy: &Economy,
     bonds: &mut BTreeMap<String, BondStatus>,
@@ -667,6 +667,75 @@ pub(super) fn round_equipment_bonus(
     Ok(Some((positive("n")?, positive("count")?)))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct MysteryCustomer<'a> {
+    pub effect_id: &'a str,
+    buff: Buff<'a>,
+}
+
+pub(super) fn mystery_customer<'a, 'b>(
+    season: &'a Value,
+    mut bands: impl Iterator<Item = &'b str>,
+) -> Option<MysteryCustomer<'a>> {
+    bands.find_map(|band| {
+        let effect_id = band_effect(season, band);
+        let buff = buffs(season, effect_id)
+            .find(|buff| buff.key == "round_start_all_player_change_enemy_2")?;
+        Some(MysteryCustomer { effect_id, buff })
+    })
+}
+
+impl<'a> MysteryCustomer<'a> {
+    pub(super) fn replacements<'b>(
+        self,
+        round: u8,
+        seed: i32,
+        waves: impl DoubleEndedIterator<Item = (usize, &'b str)> + Clone,
+    ) -> Result<(Vec<(usize, &'a str)>, u8), RuleError> {
+        let buff = self.buff;
+        if i32::from(round) < buff.number("round")? {
+            return Ok((Vec::new(), 0));
+        }
+        let coin = u8::try_from(buff.number("count")?).map_err(|_| buff.invalid_parameter("count"))?;
+        let pool: Vec<_> = buff.text("enemylist")?.split(',').filter(|id| !id.is_empty()).collect();
+        if pool.is_empty() {
+            return Err(buff.invalid_parameter("enemylist"));
+        }
+        // 303 模板已有目标时只绑定原组，不能再追加另一轮替换。
+        let existing: Vec<_> = waves.clone().filter_map(|(index, key)| {
+            pool.iter().copied().find(|&id| id == key).map(|id| (index, id))
+        }).collect();
+        if !existing.is_empty() {
+            return Ok((existing, coin));
+        }
+        let weight = |key| {
+            buff.parameter(key).and_then(|row| row["value"].as_f64())
+                .filter(|value| (0.0..=1.0).contains(value))
+                .ok_or_else(|| buff.invalid_parameter(key))
+        };
+        let lower = weight("minweight")?;
+        let upper = weight("maxweight")?;
+        // 规程黑板的 min=0 可能省略 value。两档权重按本服累计阈值解释。
+        let min = buff.parameter("min").ok_or_else(|| buff.invalid_parameter("min"))?;
+        if min["value"].as_f64().unwrap_or(0.0) != 0.0 || buff.number("max")? != 2 {
+            return Err(buff.invalid_parameter("max"));
+        }
+        if lower > upper {
+            return Err(buff.invalid_parameter("minweight"));
+        }
+        let mut rng = StdRng::seed_from_u64((u64::from(seed as u32) << 8) ^ u64::from(round) ^ 0x6475_636b);
+        let roll = rng.gen::<f64>();
+        if roll < lower {
+            return Ok((Vec::new(), 0));
+        }
+        let enemy = pool[rng.gen_range(0..pool.len())];
+        let groups = 1 + usize::from(roll >= upper);
+        let mut selected: Vec<_> = waves.rev().take(groups).map(|(index, _)| (index, enemy)).collect();
+        selected.reverse();
+        Ok((selected, coin))
+    }
+}
+
 fn band_buffs<'a>(season: &'a Value, band_id: &str) -> impl Iterator<Item = Buff<'a>> {
     buffs(season, band_effect(season, band_id))
 }
@@ -684,6 +753,7 @@ fn buffs<'a>(season: &'a Value, effect_id: &str) -> impl Iterator<Item = Buff<'a
         })
 }
 
+#[derive(Clone, Copy)]
 struct Buff<'a> {
     key: &'a str,
     parameters: &'a Value,

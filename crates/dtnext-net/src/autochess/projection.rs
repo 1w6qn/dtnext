@@ -448,10 +448,10 @@ fn special_goods(economy: &Value) -> bool {
 
 fn round_enemies(view: &Value) -> Vec<RoundEnemyInfo<'_>> {
     list(&view["enemyPlan"])
-        .filter(|enemy| number(enemy, "effectInstanceId") == 0)
+        .filter(|enemy| number(enemy, "effectInstanceId") == 0 || enemy["replacedEnemyKey"].is_string())
         .map(|enemy| RoundEnemyInfo {
             enemy_type: number(enemy, "enemyType") as u8,
-            enemy_key: string(enemy, "enemyKey"),
+            enemy_key: enemy["replacedEnemyKey"].as_str().unwrap_or_else(|| string(enemy, "enemyKey")),
             action_index: number(enemy, "actionIndex") as u8,
             count: number(enemy, "count") as u8,
             round: number(enemy, "round") as u8,

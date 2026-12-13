@@ -350,6 +350,11 @@ fn settle_with(
     }
     // 换包后仍按开局保存的结算条款发放认证，不能用新表推算旧局任务。
     let regulation = run.season(data).ok().filter(|_| is_regulation_version(&run.version_id));
+    if let Some(season) = regulation.filter(|_| eligible) {
+        super::super::season::record_regulation_bands(
+            &mut next, &run.activity_id, season, &run.economy, run.game_code == 3,
+        )?;
+    }
     if eligible && run.game_code == 3 {
         let complete = counter(state, &complete_path)?;
         next.set_value(
@@ -414,10 +419,16 @@ fn settle_with(
             "match",
             "bannedUntilTs",
         ];
-        let until = next
-            .get_i64(&ban)
-            .unwrap_or(0)
-            .max(run.end_ts.saturating_add(120));
+        // 本服递增规则。最近一次违规满一天后恢复首档，以对局结束时间计。
+        let history = ["dnExt", "autochess", "penalties", &run.activity_id];
+        let previous = next.get(&history).unwrap_or_default();
+        let level = if previous["at"].as_i64().is_some_and(|at| run.end_ts.saturating_sub(at) < 86_400) {
+            previous["level"].as_u64().unwrap_or(0).saturating_add(1).min(4)
+        } else {
+            0
+        };
+        let until = next.get_i64(&ban).unwrap_or(0).max(run.end_ts.saturating_add(120 << level));
+        next.set_value(&history, json!({"at": run.end_ts, "level":level}))?;
         next.set_value(&ban, json!(until))?;
     }
 

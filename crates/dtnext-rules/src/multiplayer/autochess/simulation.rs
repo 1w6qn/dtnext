@@ -11,7 +11,7 @@ use super::{
     data::REGULATION_EXPANSION_ID,
     economy::{BondStatus, Economy},
     equipment_stock::EquipmentStock,
-    effects::{BondLayerChange, EffectContext, EffectState},
+    effects::{mystery_customer, BondLayerChange, EffectContext, EffectState, MysteryCustomer},
     season,
     special_preparation::{BountyEffect, SpecialPreparation},
     AutoChessData,
@@ -90,6 +90,10 @@ struct Run {
     round: u8,
     pass_round: u8,
     hp: i64,
+    #[serde(default)]
+    unchanged_rounds: u8,
+    #[serde(default)]
+    damaged_rounds: u8,
     start_ts: i64,
     end_ts: i64,
     deadline: i64,
@@ -150,6 +154,8 @@ struct ActiveBounty {
 struct EnemyPlan {
     enemy_type: u8,
     enemy_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaced_enemy_key: Option<String>,
     action_index: u8,
     count: u8,
     round: u8,
@@ -274,6 +280,17 @@ impl Run {
         })
     }
 
+    fn charge_round(&mut self, charged: i64) {
+        self.hp = remaining_life(self.hp, charged);
+        if charged == 0 {
+            self.unchanged_rounds = self.unchanged_rounds.saturating_add(1);
+            self.damaged_rounds = 0;
+        } else {
+            self.damaged_rounds = self.damaged_rounds.saturating_add(1);
+            self.unchanged_rounds = 0;
+        }
+    }
+
     fn view(&self, team: bool, data: &AutoChessData) -> Value {
         let current = self.rounds.get(&self.round);
         let scene = if team && !self.phase.is_lobby() && self.phase != Phase::Finished {
@@ -325,6 +342,10 @@ impl Run {
             })),
             "maxDeployment": season.map_or(0, |row| self.economy.max_deployment(row)),
         });
+        view["streak"] = json!(self.unchanged_rounds);
+        view["hpNotChangedStreak"] = json!(self.unchanged_rounds);
+        view["hpChangedStreak"] = json!(self.damaged_rounds);
+        view["bossDamage"] = json!(self.boss.as_ref().map_or(0, |b| b.initial_hp.saturating_sub(b.hp).max(0)));
         if let (Some(draft), Some(season)) = (&self.opening_bonds, season) {
             let mode = &season["modeDataDict"][&self.mode_id];
             view["currentOptionId"] = json!(draft.selected);
@@ -677,12 +698,19 @@ fn compose_run(
     let phase_now = args["phaseNow"].as_i64().unwrap_or(now).max(now);
     let deadline = phase_now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
     let stage_seed = rng.gen();
-    let available_bands = data.is_legacy().then(|| {
-        state.get(&season::state_path(activity, &["band"]))
+    let available_bands = if data.is_legacy() {
+        Some(state.get(&season::state_path(activity, &["band"]))
             .as_ref().and_then(Value::as_object).into_iter().flatten()
             .filter(|(_, row)| row["state"] == 1)
-            .map(|(id, _)| id.clone()).collect()
-    });
+            .map(|(id, _)| id.clone()).collect())
+    } else if super::data::is_regulation_version(version) {
+        Some(state.get(&["autochessPerm", "band"])
+            .as_ref().and_then(Value::as_object).into_iter().flatten()
+            .filter(|(_, value)| value.as_i64().is_some_and(|n| n > 0))
+            .map(|(id, _)| id.clone()).collect())
+    } else {
+        None
+    };
     Ok(Run {
         content_hash: data.content_hash.clone(),
         activity_id: activity.to_owned(),
@@ -712,6 +740,8 @@ fn compose_run(
         round: 1,
         pass_round: 0,
         hp: 0,
+        unchanged_rounds: 0,
+        damaged_rounds: 0,
         start_ts: now,
         end_ts: 0,
         deadline,
@@ -1017,6 +1047,10 @@ fn regulation_solo_combat_seconds(
     {
         return Err(RuleError::internal("invalid AutoChess solo combat mode membership"));
     }
+    combat_limit(package, version, fast, round, boss)
+}
+
+fn combat_limit(package: &Package, version: &str, fast: bool, round: u8, boss: bool) -> Result<Option<i64>, RuleError> {
     const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-solo-combat.json");
     let policies = package.cached_projection(|| {
         let bytes = package.rule_data("stronghold-solo-combat").unwrap_or(AUDITED);
@@ -1049,6 +1083,8 @@ fn regulation_solo_combat_seconds(
 
 fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> Result<(), RuleError> {
     end_preparation(run, season)?;
+    let customer = mystery_customer(season, std::iter::once(run.band_id.as_str()));
+    apply_mystery_customer(run, customer)?;
     if super::data::is_regulation_version(&run.version_id) {
         // 暂离后从休整效果结算完毕的状态重开作战。
         run.solo_battle_start = Some(SoloBattleStart {
@@ -1118,20 +1154,56 @@ fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
     Ok(())
 }
 
+fn apply_mystery_customer(run: &mut Run, customer: Option<MysteryCustomer<'_>>) -> Result<(), RuleError> {
+    let Some(customer) = customer else { return Ok(()) };
+    let round = run.round;
+    if !run.rounds[&round].boss_id.is_empty()
+        || run.enemy_plan.iter().any(|row| row.round == round && row.replaced_enemy_key.is_some())
+    {
+        return Ok(());
+    }
+    let waves = run.enemy_plan.iter().enumerate()
+        .filter(|(_, row)| row.round == round && row.effect_instance_id == 0)
+        .map(|(index, row)| (index, row.enemy_key.as_str()));
+    let (replacements, coin) = customer.replacements(round, run.stage_seed, waves)?;
+    for (index, enemy) in replacements {
+        let effect = BountyEffect {
+            effect_id: customer.effect_id.to_owned(),
+            enemy_id: enemy.to_owned(),
+            count: run.enemy_plan[index].count,
+            coin,
+            rounds: 1,
+            reward_on_victory: false,
+        };
+        let effect_instance_id = add_bounty(run, effect, None);
+        let row = &mut run.enemy_plan[index];
+        row.replaced_enemy_key = Some(std::mem::replace(&mut row.enemy_key, enemy.to_owned()));
+        row.effect_instance_id = effect_instance_id;
+    }
+    Ok(())
+}
+
 fn end_preparation(run: &mut Run, season: &Value) -> Result<(), RuleError> {
     run.effects.end_preparation(
         season, &run.version_id, &run.band_id, &mut run.economy, run.round,
     )?;
-    run.enemy_plan
-        .retain(|spawn| spawn.round != run.round || spawn.effect_instance_id == 0);
+    run.enemy_plan.retain(|spawn| {
+        spawn.round != run.round || spawn.effect_instance_id == 0 || spawn.replaced_enemy_key.is_some()
+    });
     for bounty in run
         .bounties
         .iter()
         .filter(|bounty| bounty.active(run.round))
     {
+        if run.enemy_plan.iter().any(|spawn| {
+            spawn.round == run.round && spawn.effect_instance_id == bounty.effect_instance_id
+        }) {
+            continue;
+        }
         run.enemy_plan.push(EnemyPlan {
             enemy_type: 6,
             enemy_key: bounty.effect.enemy_id.clone(),
+            replaced_enemy_key: None,
             count: bounty.effect.count,
             action_index: 0,
             round: run.round,
@@ -1152,14 +1224,16 @@ impl ActiveBounty {
     }
 }
 
-fn add_bounty(run: &mut Run, effect: BountyEffect, fixed_position: Option<i32>) {
+fn add_bounty(run: &mut Run, effect: BountyEffect, fixed_position: Option<i32>) -> i32 {
+    let effect_instance_id = 1 + run.bounties.len() as i32;
     run.bounties.push(ActiveBounty {
         start_round: run.round,
-        effect_instance_id: 1 + run.bounties.len() as i32,
+        effect_instance_id,
         effect,
         fixed_position,
         removed: false,
     });
+    effect_instance_id
 }
 
 fn complete_special(
@@ -1289,6 +1363,7 @@ fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
             let total = counts.entry(spawn.round).or_default();
             *total += u32::from(spawn.count);
             spawn.effect_instance_id != 0
+                || spawn.replaced_enemy_key.is_some()
                 || spawn.is_treasure()
                 || !valid_native_enemy_type(&run.version_id, spawn.enemy_type)
                 || spawn.enemy_key.len() > 128
@@ -1341,7 +1416,8 @@ fn end_round(
     }) {
         return Err(RuleError::bad_request("卫戍协议战报敌方单位不匹配"));
     }
-    let life_loss = round_enemy_ranges(&run.enemy_plan, round)
+    let tokens = cooperative::escaped_tokens(data, args, 0, escaped.len())?;
+    let life_loss = tokens.len() as i64 + round_enemy_ranges(&run.enemy_plan, round)
         .filter(|(_, spawn)| !spawn.is_treasure())
         .flat_map(|(instances, _)| instances)
         .filter(|id| unique.contains(&i64::from(*id)))
@@ -1356,7 +1432,7 @@ fn end_round(
     } else {
         life_loss
     };
-    run.hp = remaining_life(run.hp, charged);
+    run.charge_round(charged);
     credit_bounties(run, args, life_loss == 0)?;
     run.effects
         .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
@@ -1487,6 +1563,18 @@ pub fn socket_command(
         && matches!(run.phase, Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle)
         && run.rounds.get(&run.round).is_some_and(|round| !round.boss_id.is_empty())
         && run.economy.use_solo_boss_board(false);
+    if !matches!(action, "connect" | "tick" | "leave" | "quit")
+        && run.deadline > 0 && now >= run.deadline
+    {
+        let previous = run.phase;
+        tick(&mut run, package, data, season, now)?;
+        if previous != run.phase {
+            run.save(state)?;
+            let mut view = run.view(team, data);
+            view["phaseExpired"] = json!(true);
+            return Ok(view);
+        }
+    }
     let changed = match (team, action, run.phase) {
         (true, "connect", Phase::Briefing) if run.opening_bonds.is_none() => {
             // Also repair a pre-fix lobby once, using its pinned seed and content.
@@ -1503,7 +1591,7 @@ pub fn socket_command(
                 run.phase != Phase::Briefing
             }
         }
-        (_, "connect" | "tick", _) => {
+        (true, "backTeam", _) | (_, "connect" | "tick", _) => {
             let previous = run.phase;
             tick(&mut run, package, data, season, now)?;
             previous != run.phase
@@ -1650,7 +1738,8 @@ pub fn socket_command(
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖动作序号无效"))?;
                 let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖动作无效"))?;
-                boss.apply(player_index, sequence, step, &actions)?;
+                let applied = boss.apply(player_index, sequence, step, &actions)?;
+                apply_boss_bonds(&mut run, season, &actions[..applied])?;
             } else {
                 boss.timeout(step)?;
             }
@@ -1747,6 +1836,27 @@ fn operate_economy(
         .operate_economy(&context, &mut run.economy, action, args)?;
     if specialist {
         run.specialist_acquisitions = run.specialist_acquisitions.saturating_add(1);
+    }
+    Ok(())
+}
+
+fn apply_boss_bonds(run: &mut Run, season: &Value, actions: &[StepAction]) -> Result<(), RuleError> {
+    for action in actions.iter().filter(|a| a.operation == super::boss::ADD_BOND_LAYER) {
+        // 操作 12 已按领袖帧去重。按 339 的 isTemp 口径处理分桶，并核对变化后的总数。
+        let args = &action.params;
+        let change = BondLayerChange {
+            bond_identifier: args[1] as u8,
+            temporary: args[2] == 1,
+            add_count: args[3] as i16,
+            total_count: args[4] as i16,
+        };
+        let mut bonds = run.economy.bonds.clone();
+        super::effects::apply_bond_changes(season, &run.economy, &mut bonds, args[0], &[change])?;
+        if let Some(start) = &mut run.solo_battle_start {
+            start.bond_peaks.get_or_insert_with(|| run.economy.bond_peaks.clone());
+        }
+        run.economy.bonds = bonds;
+        run.economy.record_bond_peaks();
     }
     Ok(())
 }
@@ -1979,6 +2089,11 @@ pub fn http_command(
                     return Ok(json!({"result": 6, "gameSettleData": null}));
                 }
                 finish(&mut run, now, 1);
+            }
+            if run.game_code == 3 {
+                if let Ok(season) = run.season(data) {
+                    run.refresh_solo_diy_bonds(package, data, season);
+                }
             }
             let result = settlement::settle(state, package, data, &run)?;
             if run.game_code == 3

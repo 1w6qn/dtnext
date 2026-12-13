@@ -171,6 +171,14 @@ pub(super) struct TitleCounters {
     pub equipment_uses: u64,
     #[serde(default)]
     pub equipment_obtained: u64,
+    #[serde(default)]
+    pub characters_sold: u64,
+    #[serde(default)]
+    pub shop_refreshes: u64,
+    #[serde(default)]
+    pub shop_upgrades: u64,
+    #[serde(default)]
+    pub recruits_by_bond: BTreeMap<String, u64>,
 }
 
 /// 商品和指令按干员自身盟约匹配，装备赋予的盟约只属于佩戴实例。
@@ -562,6 +570,10 @@ impl Economy {
     }
 
     pub fn deployment_count(&self) -> usize {
+        self.deployed_character_count() + self.token_positions.len()
+    }
+
+    fn deployed_character_count(&self) -> usize {
         self.positions
             .values()
             .filter(|position| self.board_cells.battlefield.contains(&position.position))
@@ -584,7 +596,7 @@ impl Economy {
     }
 
     fn reserve_count(&self, season: &Value) -> usize {
-        let characters = self.characters.len() - self.deployment_count();
+        let characters = self.characters.len() - self.deployed_character_count();
         if season.get("baseRewardDataList").is_some() {
             characters + self.equipment.len() - self.equipped_count()
         } else {
@@ -617,6 +629,9 @@ impl Economy {
                     next.goods.clear();
                 }
                 next.restock(&shop, true, &[])?;
+                if let Some(counters) = &mut next.title_counters {
+                    counters.shop_refreshes = counters.shop_refreshes.saturating_add(1);
+                }
             }
             "shopBuy" => {
                 let slot = argument(args, "slotId")?;
@@ -644,6 +659,9 @@ impl Economy {
                 }
                 next.shop_level = level;
                 next.upgrade_price = price;
+                if let Some(counters) = &mut next.title_counters {
+                    counters.shop_upgrades = counters.shop_upgrades.saturating_add(1);
+                }
             }
             "useEquip" => next.use_equip(data, season, args)?,
             "destroyChess" => {
@@ -1127,6 +1145,9 @@ impl Economy {
         replacement.slot_id = current.slot_id;
         replacement.is_frozen = current.is_frozen;
         next.goods.insert(replacement.slot_id, replacement);
+        if let Some(counters) = &mut next.title_counters {
+            counters.characters_sold = counters.characters_sold.saturating_add(1);
+        }
         next.fill_bench();
         next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
@@ -1536,6 +1557,7 @@ impl Economy {
     }
 
     fn acquire_character(&mut self, shop: &Shop<'_>, chess_id: &str) -> Result<i32, RuleError> {
+        let acquired = chess_id;
         let mut chess_id = chess_id;
         let row = &shop.season["charChessDataDict"][chess_id];
         let copies = merge_material_count(row)?;
@@ -1573,6 +1595,12 @@ impl Economy {
             self.positions.insert(inst_id, position);
         }
         self.characters.insert(inst_id, unit);
+        if let Some(counters) = &mut self.title_counters {
+            for bond in self.intrinsic.ids(shop.season, acquired) {
+                let count = counters.recruits_by_bond.entry(bond.to_owned()).or_default();
+                *count = count.saturating_add(1);
+            }
+        }
         // 临时调度抽取时，精锐已经占用三份库存。
         if promotion.is_some() {
             self.reward_promotion(shop)?;
@@ -1816,6 +1844,9 @@ impl Economy {
                     .coin
                     .checked_add(unit.sold_price)
                     .ok_or_else(|| RuleError::internal("卫戍协议资金溢出"))?;
+                if let Some(counters) = &mut self.title_counters {
+                    counters.characters_sold = counters.characters_sold.saturating_add(1);
+                }
             }
             1 if self.equipment.contains_key(&inst_id) => {
                 if !self.equipment_on_bench(inst_id) {
@@ -1974,11 +2005,7 @@ impl Economy {
             self.positions.insert(id, position);
         }
         let mut cells = BTreeSet::new();
-        let deployed = self.deployment_count();
-        let reported = argument(args, "deployCount")?;
-        if deployed > max_deployed
-            || self.reserve_count(season) > max_bench
-            || i32::try_from(deployed).ok() != Some(reported)
+        if self.reserve_count(season) > max_bench
             || self
                 .positions
                 .values()
@@ -2009,6 +2036,11 @@ impl Economy {
             }
             *count += 1;
             token_positions.push(token);
+        }
+        let deployed = self.deployed_character_count() + token_positions.len();
+        let reported = argument(args, "deployCount")?;
+        if deployed > max_deployed || i32::try_from(deployed).ok() != Some(reported) {
+            return Err(RuleError::bad_request("卫戍协议部署数量不符或超限"));
         }
         token_positions.sort_unstable_by_key(|token| token.position);
         self.token_positions = token_positions;

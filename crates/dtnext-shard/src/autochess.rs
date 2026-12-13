@@ -196,6 +196,14 @@ impl ShardWorker {
             return Err(RuleError::bad_request("只能举报本局其他同盟成员").into());
         }
         let legacy = if action == "socket" {
+            if args["teamTick"] == true && args["command"] == "tick" {
+                if let Some(rooms) = &self.resources.autochess_rooms {
+                    let id = args["serverId"].as_str().unwrap_or_default();
+                    if let Some(left) = rooms.team_departure(uid, id, now)? {
+                        return ShardReply::json(&left);
+                    }
+                }
+            }
             let room_activity = match self.resources.autochess_rooms.as_ref() {
                 Some(rooms) => rooms.socket_activity(uid, args["serverId"].as_str().unwrap_or_default())?,
                 None => None,
