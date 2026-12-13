@@ -453,6 +453,28 @@ impl Economy {
         }
     }
 
+    pub(super) fn reset_promotion_bonuses(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        band_id: &str,
+    ) -> Result<(), RuleError> {
+        self.promotion_bonus = if data.is_legacy() {
+            None
+        } else {
+            round_promotion_bonus(season, band_id)?
+                .map(|(before_award, extra_choices)| RoundPromotionBonus { before_award, extra_choices })
+        };
+        self.equipment_promotion_bonus =
+            round_equipment_bonus(season, band_id)?.map(|(before_award, extra_choices)| {
+                RoundPromotionBonus {
+                    before_award,
+                    extra_choices,
+                }
+            });
+        Ok(())
+    }
+
     pub fn begin_round(
         &mut self,
         data: &AutoChessData,
@@ -470,19 +492,7 @@ impl Economy {
         let mut next = self.clone();
         let shop = Shop::new(data, season, mode_id, squad)?;
         next.coin = round_income;
-        next.promotion_bonus = if data.is_legacy() {
-            None
-        } else {
-            round_promotion_bonus(season, band_id)?
-                .map(|(before_award, extra_choices)| RoundPromotionBonus { before_award, extra_choices })
-        };
-        next.equipment_promotion_bonus =
-            round_equipment_bonus(season, band_id)?.map(|(before_award, extra_choices)| {
-                RoundPromotionBonus {
-                    before_award,
-                    extra_choices,
-                }
-            });
+        next.reset_promotion_bonuses(data, season, band_id)?;
         if !data.is_legacy() {
             for item in next.equipment.values_mut() {
                 if is_coin_jar(season, &item.chess_id) {
@@ -1080,10 +1090,7 @@ impl Economy {
     }
 
     pub(super) fn grant_coin(&mut self, count: i32) -> Result<(), RuleError> {
-        self.coin = self
-            .coin
-            .checked_add(count)
-            .ok_or_else(|| RuleError::internal("卫戍协议资金溢出"))?;
+        self.coin = super::effects::add_coin(self.coin, count)?;
         Ok(())
     }
 
@@ -1845,10 +1852,7 @@ impl Economy {
                     .remove(&inst_id)
                     .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
                 self.positions.remove(&inst_id);
-                self.coin = self
-                    .coin
-                    .checked_add(unit.sold_price)
-                    .ok_or_else(|| RuleError::internal("卫戍协议资金溢出"))?;
+                self.grant_coin(unit.sold_price)?;
                 if let Some(counters) = &mut self.title_counters {
                     counters.characters_sold = counters.characters_sold.saturating_add(1);
                 }

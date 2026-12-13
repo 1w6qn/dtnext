@@ -103,6 +103,14 @@ pub struct PlayerSkillStatus<'a> {
 }
 
 impl EffectState {
+    // Strategy (identity, HP and recurring choices) survives a die roll.
+    // Passive rules, just like the skill button, follow the equipped directive.
+    pub(super) fn directive_band<'a>(&self, season: &'a Value, strategy: &'a str) -> &'a str {
+        self.selected_directive.as_deref()
+            .and_then(|id| season["skillInfoDataDict"][id]["bandId"].as_str())
+            .filter(|id| !id.is_empty())
+            .unwrap_or(strategy)
+    }
     pub fn new(seed: i32) -> Self {
         Self {
             seed,
@@ -127,6 +135,7 @@ impl EffectState {
         round: u8,
         mut base_income: i32,
     ) -> Result<i32, RuleError> {
+        let band_id = self.directive_band(season, band_id);
         for buff in band_buffs(season, band_id).filter(|row| row.key == "give_coin_in_round") {
             if buff.number("round")? == i32::from(round) {
                 base_income = buff.number("coin")?;
@@ -188,6 +197,7 @@ impl EffectState {
         };
         effects.retry_reward_characters(&context, &mut prepared)?;
         effects.retry_reward_equipment(season, &mut prepared)?;
+        let band_id = self.directive_band(season, band_id);
         for buff in band_buffs(season, band_id).filter(|row| {
             matches!(
                 row.key,
@@ -255,6 +265,7 @@ impl EffectState {
         economy: &mut Economy,
         round: u8,
     ) -> Result<(), RuleError> {
+        let band_id = self.directive_band(season, band_id);
         let mut carry = 0;
         for buff in band_buffs(season, band_id).filter(|row| row.key == "coin_carry_over") {
             let threshold = buff.number("capital")?;
@@ -380,6 +391,7 @@ impl EffectState {
         round: u8,
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
+        let band_id = self.directive_band(season, band_id);
         let refreshes = self.round_refreshes.saturating_add(1);
         let mut coin = economy.coin;
         for buff in
@@ -410,7 +422,7 @@ impl EffectState {
         purchased: &ShopGood,
     ) -> Result<(), RuleError> {
         let season = context.season;
-        let band_id = context.band_id;
+        let band_id = self.directive_band(season, context.band_id);
         let mut purchased_coin = self.purchase_bonus_coin;
         for buff in band_buffs(season, band_id).filter(|row| row.key == "buy_bond_char_gain_coin") {
             let bond = buff.text("bond")?;
@@ -793,7 +805,7 @@ impl<'a> Buff<'a> {
     }
 }
 
-fn add_coin(coin: i32, adjustment: i32) -> Result<i32, RuleError> {
+pub(super) fn add_coin(coin: i32, adjustment: i32) -> Result<i32, RuleError> {
     coin.checked_add(adjustment)
         .filter(|value| *value >= 0)
         .map(|value| value.min(MAX_COIN))

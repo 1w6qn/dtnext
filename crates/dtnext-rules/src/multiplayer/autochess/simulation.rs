@@ -602,9 +602,13 @@ pub fn create_team(
             .ok_or_else(|| RuleError::internal("Stronghold solo reload deadline overflow"))?;
         Ok((path, deadline))
     }).transpose()?;
-    let run = compose_run(
+    let mut run = compose_run(
         state, package, data, uid, now, activity, version, season, config, args, identity, false,
     )?;
+    // 规程单人需在首次下发情报时才开始选择计时，不能把进房等待算进盟约选择。
+    if run.opening_bonds.is_some() {
+        run.deadline = 0;
+    }
     season::set_team(state, activity, run.team_info())?;
     run.save(state)?;
     if let Some((path, deadline)) = protect {
@@ -852,6 +856,26 @@ fn finish(run: &mut Run, time: RunTime, code: i64) {
     run.solo_battle_start = None;
 }
 
+// 规程「战前选择」超时随机分配。按稳定顺序使用本局已保存的种子，重连不重抽。
+fn timeout_strategy<'a>(
+    run: &Run,
+    seat: usize,
+    candidates: impl Iterator<Item = (&'a String, &'a Value)>,
+) -> Option<(&'a String, &'a Value)> {
+    let mut candidates: Vec<_> = candidates.collect();
+    candidates.sort_unstable_by_key(|(id, row)| (int(row, "sortId"), id.as_str()));
+    if candidates.is_empty() {
+        return None;
+    }
+    let index = if super::data::is_regulation_version(&run.version_id) {
+        let seed = (u64::from(run.stage_seed as u32) << 32) | seat as u64;
+        StdRng::seed_from_u64(seed).gen_range(0..candidates.len())
+    } else {
+        0
+    };
+    Some(candidates[index])
+}
+
 fn choose_strategy(
     run: &mut Run,
     package: &Package,
@@ -870,10 +894,7 @@ fn choose_strategy(
         })
     };
     let selected = if band.is_empty() {
-        choices
-            .iter()
-            .filter(|(id, row)| allowed(id, row))
-            .min_by_key(|(id, row)| (int(row, "sortId"), id.as_str()))
+        timeout_strategy(run, 0, choices.iter().filter(|(id, row)| allowed(id, row)))
     } else {
         choices.get_key_value(band).filter(|(id, row)| allowed(id, row))
     }
@@ -992,7 +1013,8 @@ fn prepare_round_economy(
     let boss = !round.boss_id.is_empty();
     set_round_board(run, boss, data.is_legacy());
     run.economy
-        .begin_round(data, season, &run.band_id, &run.mode_id, &run.squad, run.round, income)?;
+        .begin_round(data, season, run.effects.directive_band(season, &run.band_id),
+            &run.mode_id, &run.squad, run.round, income)?;
     run.effects.grant_preparation_rewards(
         data,
         season,
@@ -1163,7 +1185,7 @@ fn combat_limit(package: &Package, version: &str, fast: bool, round: u8, boss: b
 
 fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> Result<(), RuleError> {
     end_preparation(run, season)?;
-    let customer = mystery_customer(season, std::iter::once(run.band_id.as_str()));
+    let customer = mystery_customer(season, std::iter::once(run.effects.directive_band(season, &run.band_id)));
     apply_mystery_customer(run, customer)?;
     if super::data::is_regulation_version(&run.version_id) {
         // 暂离后从休整效果结算完毕的状态重开作战。
@@ -1653,12 +1675,16 @@ pub fn socket_command(
         tick(&mut run, package, data, season, time)?;
         if previous != run.phase {
             run.save(state)?;
-            let mut view = run.view(team, data);
+            let mut view = solo_view(&run, team, package, data, season);
             view["phaseExpired"] = json!(true);
             return Ok(view);
         }
     }
     let changed = match (team, action, run.phase) {
+        (true, "connect", Phase::Briefing) if run.deadline == 0 && run.opening_bonds.is_some() => {
+            run.deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
+            true
+        }
         (true, "connect", Phase::Briefing) if run.opening_bonds.is_none() => {
             // Also repair a pre-fix lobby once, using its pinned seed and content.
             // Never add a draft after the briefing or replace an existing choice.
@@ -1721,7 +1747,7 @@ pub fn socket_command(
             apply_bond_packet(&mut run, season, args)?
         }
         (false, "selfChoicePick", Phase::Preparation) => {
-            run.effects.pick_directive(args)?;
+            apply_directive_choice(&mut run, data, season, args)?;
             true
         }
         (false, "useSkill", Phase::Preparation) => {
@@ -1839,13 +1865,17 @@ pub fn socket_command(
     if changed || corrected_boss_board {
         run.save(state)?;
     }
+    Ok(solo_view(&run, team, package, data, season))
+}
+
+fn solo_view(run: &Run, team: bool, package: &Package, data: &AutoChessData, season: &Value) -> Value {
     let mut view = run.view(team, data);
     if let Some(draft) = run.opening_bonds.as_ref().filter(|_| run.phase.is_lobby()) {
         view["bannedOptions"] = draft.options(
             package, &data.shared, season, &season["modeDataDict"][&run.mode_id], &run.squad,
         );
     }
-    Ok(view)
+    view
 }
 
 fn expire_reconnect(run: &mut Run, time: RunTime) -> bool {
@@ -1968,6 +1998,19 @@ fn apply_bond_packet(run: &mut Run, season: &Value, args: &Value) -> Result<bool
         run.economy.record_bond_peaks();
     }
     Ok(changed)
+}
+
+fn apply_directive_choice(
+    run: &mut Run,
+    data: &AutoChessData,
+    season: &Value,
+    args: &Value,
+) -> Result<(), RuleError> {
+    let context = EffectContext {
+        data, season, mode_id: &run.mode_id, squad: &run.squad,
+        band_id: &run.band_id, round: run.round,
+    };
+    run.effects.pick_directive(&context, &mut run.economy, args)
 }
 
 fn apply_player_skill(
