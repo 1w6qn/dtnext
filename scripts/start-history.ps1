@@ -184,7 +184,9 @@ function Start-Roam($Plan, [string[]]$Roster, [switch]$VerifyOnly) {
     $child = $null
     try {
         if ($null -eq $Plan.savedTime -and $Roster.Count) {
-            $rosterFile = [IO.Path]::GetTempFileName()
+            $rosterRoot = Join-Path $repo 'tmp/history-rosters'
+            [IO.Directory]::CreateDirectory($rosterRoot) | Out-Null
+            $rosterFile = Join-Path $rosterRoot ([guid]::NewGuid().ToString('N') + '.json')
             $ids = @($Roster | Sort-Object -Unique)
             [IO.File]::WriteAllText($rosterFile, (ConvertTo-Json -InputObject $ids -Compress))
             $cmd += @('--history-roster', $rosterFile)
