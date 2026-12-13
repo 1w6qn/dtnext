@@ -54,6 +54,16 @@ pub(super) enum ShopRound {
     Dice(i64),
 }
 
+/// 萨卡兹、界园的月队和深入探索，以及黑流树海的实践者列表不继承投资权益。
+/// 只限制当前商店，不清除常规行动已获得的奖励或余额。
+pub(super) fn investment_suspended(theme: &str, current: &Value) -> bool {
+    matches!(
+        (theme, current["game"]["mode"].as_str()),
+        ("rogue_4" | "rogue_5", Some("MONTH_TEAM" | "CHALLENGE"))
+            | ("rogue_6", Some("MONTH_TEAM"))
+    )
+}
+
 /// 基础货架参照抓包估算，投资和成长额外货位独立追加。
 pub(super) fn build_shop_content(
     state: &mut PlayerState,
@@ -74,7 +84,7 @@ pub(super) fn build_shop_content(
         ShopRound::Dice(roll) => (1, roll >= 7),
     };
     let investigation = theme == "rogue_3" && current["game"]["mode"] == "CHALLENGE";
-    let investment = !investigation
+    let investment = !investigation && !investment_suspended(theme, current)
         && (theme != "rogue_2" || !matches!(current["game"]["mode"].as_str(), Some("MONTH_TEAM" | "CHALLENGE")));
     let has = |key: &str| investment && reward_keys.iter().any(|reward| reward == key);
     let attached = node
@@ -714,7 +724,9 @@ fn append_rl06_relic_goods(
     } else { "node_battle_shop_merchant".into() };
     let mut pool = relics::pool(state, detail, current, &code);
     let config = active_pool_config(state, "rogue_6").ok().flatten();
-    let rewards = state.get(&["rlv2", "outer", "rogue_6", "bank", "reward"]);
+    let rewards = (!investment_suspended("rogue_6", current))
+        .then(|| state.get(&["rlv2", "outer", "rogue_6", "bank", "reward"]))
+        .flatten();
     let extra = ["bank_reward_3", "bank_reward_5"]
         .into_iter()
         .filter(|id| rewards.as_ref().is_some_and(|rows| rows.get(*id).is_some()))
@@ -2185,7 +2197,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     else {
         return Ok(false);
     };
-    rebuilt["bank"] = shop["bank"].clone();
+    if !investment_suspended(&theme, &current) {
+        rebuilt["bank"] = shop["bank"].clone();
+    }
     if theme == "rogue_5" {
         rebuilt["refreshCnt"] = json!(refresh_cnt - 1);
         rebuilt["showRefresh"] = json!(refresh_cnt > 1);
@@ -2254,6 +2268,7 @@ pub fn shop_battle_start(
     if shop.get("canBattle").and_then(Value::as_bool) != Some(true)
         || shop["hasBoss"] == false
         || (theme == "rogue_3" && current["game"]["mode"] == "CHALLENGE")
+        || investment_suspended(&theme, &current)
     {
         return Ok(false);
     }

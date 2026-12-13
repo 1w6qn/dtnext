@@ -193,6 +193,7 @@ pub(in crate::rlv2) fn resolve(
             }}),
         );
         candidate.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", instance])?;
+        crate::rlv2::settle::mark_traded_relic(&mut candidate, pkg, &current, id)?;
     }
     ext_remove(&mut candidate, EXCHANGE)?;
     candidate.set_value(&["rlv2", "current", "player"], player)?;

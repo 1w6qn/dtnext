@@ -90,11 +90,17 @@ pub(in crate::rlv2) fn ended(state: &mut PlayerState, ending: &str) -> bool {
         .into_iter()
         .flatten()
         .any(|row| {
-            let row = row.get("brief").unwrap_or(row);
-            row["success"].as_i64() == Some(1)
-                && row["ending"].as_str().is_some_and(|id| {
-                    id.starts_with("ro5_ending_") && (ending == "any" || ending == id)
-                })
+            let entry = row.get("brief").unwrap_or(row);
+            let mode = entry.get("mode").or_else(|| row.get("mode"));
+            let cleared = match entry.get("result") {
+                Some(result) => mode.and_then(Value::as_str) == Some("NORMAL")
+                    && result.as_i64() == Some(1),
+                None => mode.is_none_or(|value| value == "NORMAL")
+                    && entry["success"].as_i64() == Some(1),
+            };
+            cleared && entry["ending"].as_str().is_some_and(|id| {
+                id.starts_with("ro5_ending_") && (ending == "any" || ending == id)
+            })
         })
 }
 
