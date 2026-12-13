@@ -44,13 +44,6 @@ impl ShardWorker {
                     .as_object_mut()
                     .ok_or_else(|| ShardError::internal("无效的促融共竞响应"))?;
                 fields.insert("playerDataDelta".into(), delta);
-                if action == Action::BattleFinish {
-                    let push = dtnext_rules::system_push::take_matching(&mut player.player, |event| {
-                        event["path"] == "multiplayerV3NewUnlock"
-                            && event["payload"]["activityId"] == args["activityId"]
-                    })?;
-                    crate::activities::push::merge(&mut response, push)?;
-                }
             }
             let bytes = serde_json::to_vec(&response)?;
             Ok(ShardReply::plain(bytes))

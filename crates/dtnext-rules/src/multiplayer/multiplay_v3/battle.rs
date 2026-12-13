@@ -155,15 +155,15 @@ pub(super) fn finish_guide(
     training::save_response(state, &pending_path, &receipt_path, pending, data, first)
 }
 
-pub(super) fn finish_multi(
+pub(super) fn finish_multi<'a>(
     state: &mut PlayerState,
     package: &Package,
     uid: &str,
     season: &Season,
     now: i64,
-    args: &Value,
+    args: &'a Value,
     action: super::Action,
-) -> Result<Value, RuleError> {
+) -> Result<(Value, Option<&'a str>), RuleError> {
     let id = season.id.as_str();
     let pending = ext_get(state, &[EXT, id, "multiPending"]).unwrap_or_default();
     let scene = args["sceneId"].as_str();
@@ -172,15 +172,10 @@ pub(super) fn finish_multi(
             || (scene.is_none() && pending.is_null())
     }) {
         let mut response = previous["response"].clone();
-        if action == super::Action::BattleFinish && previous["medals"].is_array() {
-            let messages = crate::system_push::take_matching(state, |event| {
-                event["path"] == "medalFinish" && event["payload"]["idList"] == previous["medals"]
-            })?;
-            if !messages.is_empty() {
-                response["pushMessage"] = Value::Array(messages);
-            }
+        if action == super::Action::BattleFinish {
+            crate::system_push::attach_scene(state, id, string(&previous, "sceneId")?, &mut response)?;
         }
-        return Ok(response);
+        return Ok((response, None));
     }
     if !scene.is_some_and(|scene| pending["sceneId"] == scene)
         || now < number(&pending, "startTs")
@@ -330,20 +325,12 @@ pub(super) fn finish_multi(
         photo.as_deref().unwrap_or_default(),
         reward,
     );
-    let mut response = json!({"data":data});
-    let mut receipt = json!({"sceneId":scene,"partnerUid":partner,"response":response});
-    if !medals.is_empty() {
-        if action == super::Action::RecordOutcome {
-            // 后台结算与前台回执共用待发队列，回执只记录匹配用的勋章 ID。
-            receipt["medals"] = json!(medals);
-            crate::system_push::enqueue_medals(state, medals)?;
-        } else {
-            response["pushMessage"] = json!([{"path":"medalFinish","payload":{"idList":medals}}]);
-        }
-    }
+    let response = json!({"data":data});
+    let receipt = json!({"sceneId":scene,"partnerUid":partner,"response":response});
     ext_set(state, &[EXT, id, "multiReceipt"], receipt)?;
+    crate::system_push::enqueue_medals(state, medals)?;
     ext_remove(state, &[EXT, id, "multiPending"])?;
-    Ok(response)
+    Ok((response, Some(scene)))
 }
 
 fn save_stage(

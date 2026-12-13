@@ -155,7 +155,14 @@ pub fn execute(
         Action::BattleStart => battle::start(state, uid, &season, now, args, false),
         Action::GuideBattleStart => battle::start(state, uid, &season, now, args, true),
         Action::BattleFinish | Action::RecordOutcome => {
-            battle::finish_multi(state, package, uid, &season, now, args, action)
+            let (mut response, new_scene) = battle::finish_multi(state, package, uid, &season, now, args, action)?;
+            if let Some(scene) = new_scene {
+                notify_unlocks(state, &season, now, Some(before), coin)?;
+                notices.finish_scene(
+                    state, activity_id, scene, action == Action::RecordOutcome, &mut response,
+                )?;
+            }
+            return Ok(response);
         }
         Action::GuideBattleFinish => battle::finish_guide(state, package, &season, now, args),
         Action::Report => collection::report(state, &season, now, args),
@@ -165,8 +172,8 @@ pub fn execute(
         | Action::InviteProcess
         | Action::InviteSwitch => invitation::execute(state, &season, now, action, args),
     }?;
-    // 后台回调没有客户端收件人。其他操作只带走自己触发的提示，保留待结算消息。
-    let direct = !matches!(action, Action::RecordOutcome | Action::InviteReceive | Action::BattleFinish)
+    // 接收邀请的响应返回给邀请方，受邀玩家的提示留给本人同步。
+    let direct = action != Action::InviteReceive
         && result["result"].as_i64().is_none_or(|code| code == 0);
     notify_unlocks(state, &season, now, Some(before), coin)?;
     if direct {
