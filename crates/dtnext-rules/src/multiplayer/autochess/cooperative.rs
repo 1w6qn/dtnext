@@ -931,6 +931,7 @@ impl Room {
             if let Some(mut shared) = self
                 .seats
                 .iter()
+                .filter(|seat| seat.run.phase == Phase::SpecialPreparation)
                 .find_map(|seat| seat.run.special_preparation.clone())
             {
                 let selection = &season["effectChoiceInfoDict"][&shared.sp_id]["selectionType"];
@@ -939,7 +940,7 @@ impl Room {
                         .seats
                         .iter()
                         .enumerate()
-                        .filter(|(_, seat)| seat.alive())
+                        .filter(|(_, seat)| seat.run.phase == Phase::SpecialPreparation)
                         .map(
                             |(index, _)| super::super::special_preparation::PreparationPlayer {
                                 uid_index: index as u8,
@@ -1136,7 +1137,10 @@ impl Room {
             .ok_or_else(|| RuleError::internal("缺少卫戍协议联合机变队列"))?;
         let cursor = usize::try_from(queue.curr_queue_index)
             .map_err(|_| RuleError::bad_request("卫戍协议联合机变已结束"))?;
-        let index = usize::from(queue.players_queue[cursor].uid_index);
+        let index = queue.players_queue.get(cursor)
+            .map(|entry| usize::from(entry.uid_index))
+            .filter(|&index| index < self.seats.len())
+            .ok_or_else(|| RuleError::internal("卫戍协议联合机变席位无效"))?;
         if actor.is_some_and(|actor| actor != index) {
             return Err(RuleError::bad_request("尚未轮到本席位选择机变"));
         }
@@ -1166,7 +1170,8 @@ impl Room {
                 .map_or(-1, |special| special.players_queue[0].choice);
         }
         let next = (cursor + 1..queue.players_queue.len())
-            .find(|&next| self.seats[usize::from(queue.players_queue[next].uid_index)].alive());
+            .find(|&next| self.seats.get(usize::from(queue.players_queue[next].uid_index))
+                .is_some_and(|seat| seat.run.phase == Phase::SpecialPreparation));
         if let Some(next) = next {
             queue.curr_queue_index = next as i8;
             self.deadline = now.saturating_add(seconds);
@@ -1195,6 +1200,25 @@ impl Room {
                     now.saturating_add(seat.run.rounds[&seat.run.round].preparation_seconds);
                 self.deadline = seat.run.deadline;
                 seat.ready = false;
+            }
+        }
+        if super::super::data::is_regulation_version(&self.template().version_id) {
+            // 选择者已在 pick 时领取。所有席位确定后再向其余存活席发放全队战术。
+            let tactics: Vec<_> = self.seats.iter().enumerate()
+                .filter(|(_, seat)| seat.alive())
+                .filter_map(|(index, seat)| {
+                    let id = seat.run.special_preparation.as_ref()?.chosen_tactic()?;
+                    Some((index, id.to_owned()))
+                })
+                .collect();
+            for (index, seat) in self.seats.iter_mut().enumerate().filter(|(_, seat)| seat.alive()) {
+                for (source, id) in &tactics {
+                    if index != *source {
+                        super::super::special_preparation::apply_tactic(
+                            season, &seat.run.mode_id, &mut seat.run.economy, id,
+                        )?;
+                    }
+                }
             }
         }
         self.phase = RoomPhase::Preparation;
@@ -2090,6 +2114,17 @@ impl Room {
         finish(&mut seat.run, now, 1);
         if self.seats.iter().all(|seat| !seat.alive()) {
             self.finalize(now);
+        } else if self.phase == RoomPhase::SpecialPreparation {
+            if let Some(queue) = &self.special_queue {
+                let current = usize::try_from(queue.curr_queue_index).ok()
+                    .and_then(|cursor| queue.players_queue.get(cursor));
+                if current.is_some_and(|entry| usize::from(entry.uid_index) == index) {
+                    // 已退出席位不领超时奖励，立即开始下一席的选择时间。
+                    self.pick_special(data, None, None, now)?;
+                }
+            } else if self.all_ready() {
+                self.finish_special_preparation(data, now)?;
+            }
         } else if self.all_ready() {
             match self.phase {
                 RoomPhase::Loading => self.prepare_round(data, now)?,

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::economy::Economy;
+use super::effects::EffectState;
 use crate::RuleError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +47,7 @@ impl SpecialPreparation {
     pub fn open(
         season: &Value,
         mode_id: &str,
+        regulation: Option<&Economy>,
         round: u8,
         seed: u64,
         now: i64,
@@ -86,6 +88,23 @@ impl SpecialPreparation {
             ),
             _ => return Err(RuleError::internal("缺少卫戍协议机变回合处理")),
         };
+        if let Some(economy) = regulation {
+            if id == "equip_free_2" && !multi {
+                candidates.retain(|id| economy.equipment_available(id));
+            }
+            if id == "buff_select_1" {
+                let mode = &season["modeDataDict"][mode_id];
+                candidates.retain(|id| {
+                    let tactic = &season["effectBuffInfoDataDict"][*id][0];
+                    tactic["key"] != "global_special_choice_bond_addlayer"
+                        || tactic_bonds(tactic).is_some_and(|mut ids| ids.any(|bond| {
+                            let row = &season["bondInfoDict"][bond];
+                            row.is_object() && row["noStack"] != true && economy.bond_enabled(mode, bond)
+                        }))
+                });
+            }
+        }
+        let repeatable = regulation.is_some() && matches!(id, "buff_select_1" | "equip_free_2");
         let id = if multi {
             id.to_string()
         } else {
@@ -96,15 +115,20 @@ impl SpecialPreparation {
             .filter(|duration| *duration > 0)
             .ok_or_else(|| RuleError::internal("缺少卫戍协议机变时限"))?;
         if season["effectChoiceInfoDict"][&id]["choiceEventId"].as_str() != Some(id.as_str())
-            || candidates.len() < 3
+            || candidates.is_empty() || (!repeatable && candidates.len() < 3)
         {
             return Err(RuleError::internal("缺少卫戍协议机变事件或候选"));
         }
         candidates.sort_unstable();
         candidates.shuffle(&mut StdRng::seed_from_u64(seed));
+        let slots = if multi { 6 } else { 3 };
+        if repeatable && candidates.len() < slots {
+            // 装备与战术允许重复，仍按独立槽号轮选。
+            candidates = candidates.into_iter().cycle().take(slots).collect();
+        }
         let options = candidates
             .into_iter()
-            .take(if multi { 6 } else { 3 })
+            .take(slots)
             .enumerate()
             .map(|(index, id)| PreparationSlot {
                 unit_id: id.to_string(),
@@ -125,11 +149,18 @@ impl SpecialPreparation {
         }))
     }
 
+    pub(super) fn chosen_tactic(&self) -> Option<&str> {
+        let slot = u8::try_from(self.players_queue.first()?.choice).ok()?;
+        let option = self.options.iter().find(|option| option.slot_id == slot)?;
+        option.unit_id.starts_with("allybuff_select_").then_some(option.unit_id.as_str())
+    }
+
     pub fn pick(
         &mut self,
         season: &Value,
         mode_id: &str,
         economy: &mut Economy,
+        effects: Option<&mut EffectState>,
         slot_id: u8,
     ) -> Result<Option<BountyEffect>, RuleError> {
         if self.curr_queue_index != 0 {
@@ -146,7 +177,11 @@ impl SpecialPreparation {
             .ok_or_else(|| RuleError::bad_request("卫戍协议机变选项不存在"))?;
         let id = &option.unit_id;
         let bounty = if !season["trapChessDataDict"][id].is_null() {
-            economy.grant_equipment(season, id, option.price)?;
+            if let Some(effects) = effects.filter(|_| option.price == 0) {
+                effects.grant_selected_equipment(season, economy, id)?;
+            } else {
+                economy.grant_equipment(season, id, option.price)?;
+            }
             None
         } else if let Some(bounty) = bounty_effect(season, id) {
             Some(bounty)
@@ -164,10 +199,11 @@ impl SpecialPreparation {
         season: &Value,
         mode_id: &str,
         economy: &mut Economy,
+        mut effects: Option<&mut EffectState>,
     ) -> Result<Option<BountyEffect>, RuleError> {
         let slots: Vec<_> = self.options.iter().map(|option| option.slot_id).collect();
         for slot_id in slots {
-            match self.pick(season, mode_id, economy, slot_id) {
+            match self.pick(season, mode_id, economy, effects.as_deref_mut(), slot_id) {
                 Ok(bounty) => return Ok(bounty),
                 Err(RuleError::BadRequest(_)) => continue,
                 Err(error) => return Err(error),
@@ -250,7 +286,11 @@ fn tactic_candidates(season: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn apply_tactic(
+fn tactic_bonds(tactic: &Value) -> Option<impl Iterator<Item = &str>> {
+    Some(blackboard(tactic, "bond_list")?["valueStr"].as_str()?.split(','))
+}
+
+pub(super) fn apply_tactic(
     season: &Value,
     mode_id: &str,
     economy: &mut Economy,
@@ -260,13 +300,15 @@ fn apply_tactic(
     let count = board_integer(tactic, "count")
         .ok_or_else(|| RuleError::internal("无效的卫戍协议战术决策数值"))?;
     match tactic["key"].as_str() {
-        Some("global_special_choice_gain_coin") => economy.grant_coin(count),
-        Some("global_special_choice_refresh_free") => economy.grant_free_refreshes(count),
+        Some("global_special_choice_gain_coin") => {
+            economy.grant_coin(count.min((i32::from(u8::MAX) - economy.coin).max(0)))
+        }
+        Some("global_special_choice_refresh_free") => {
+            economy.grant_free_refreshes(count.min((i32::from(i8::MAX) - economy.free_refresh_cnt).max(0)))
+        }
         Some("global_special_choice_bond_addlayer") => {
-            let ids = blackboard(tactic, "bond_list")
-                .and_then(|row| row["valueStr"].as_str())
-                .ok_or_else(|| RuleError::internal("缺少卫戍协议战术决策盟约"))?
-                .split(',');
+            let ids = tactic_bonds(tactic)
+                .ok_or_else(|| RuleError::internal("缺少卫戍协议战术决策盟约"))?;
             economy.grant_bond_layers(season, mode_id, ids, count)
         }
         _ => Err(RuleError::internal("缺少卫戍协议战术决策处理")),

@@ -905,13 +905,14 @@ fn begin_round(
         run.round,
     )?;
     let seed = (u64::from(run.stage_seed as u32) << 8) | u64::from(run.round);
-    run.special_preparation = SpecialPreparation::open(season, &run.mode_id, run.round, seed, now)?;
+    let regulation = super::data::is_regulation_version(&run.version_id);
+    run.special_preparation = SpecialPreparation::open(
+        season, &run.mode_id, regulation.then_some(&run.economy), run.round, seed, now,
+    )?;
     if let Some(special) = &mut run.special_preparation {
         // Like ordinary preparation, Regulation solo choices wait for the player.
         // The native timer hides both preparation phases in SINGLE mode.
-        if super::data::is_regulation_version(&run.version_id)
-            && run.mode_id.starts_with("mode_single_")
-        {
+        if regulation && run.mode_id.starts_with("mode_single_") {
             special.fin_ts = 0;
         }
         run.phase = Phase::SpecialPreparation;
@@ -1126,9 +1127,10 @@ fn complete_special(
         .special_preparation
         .as_mut()
         .ok_or_else(|| RuleError::internal("缺少卫戍协议特殊休整"))?;
+    let effects = super::data::is_regulation_version(&run.version_id).then_some(&mut run.effects);
     let reward = match slot {
-        Some(slot) => special.pick(season, &run.mode_id, &mut run.economy, slot)?,
-        None => special.timeout(season, &run.mode_id, &mut run.economy)?,
+        Some(slot) => special.pick(season, &run.mode_id, &mut run.economy, effects, slot)?,
+        None => special.timeout(season, &run.mode_id, &mut run.economy, effects)?,
     };
     if let Some(effect) = reward {
         add_bounty(run, effect, None);
