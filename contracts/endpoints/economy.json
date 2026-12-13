@@ -1276,6 +1276,125 @@
     "input": "ignored"
   },
   {
+    "service": "pay/createOrderV2",
+    "path": "/pay/createOrderV2",
+    "method": "POST",
+    "request": "PayCreateOrderV2Request",
+    "response": "PayCreateOrderV2Response",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "client",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "store_id",
+          "wire": [
+            "storeId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "good_id",
+          "wire": [
+            "goodId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "channel",
+          "wire": [
+            "channel"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        },
+        {
+          "name": "request_id",
+          "wire": [
+            "requestId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "payments::create_order_v2",
+    "auth": true,
+    "response_layout": {
+      "encoder": "pay_create_order_v2",
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "order_id",
+          "wire": "orderId",
+          "kind": "json"
+        },
+        {
+          "name": "sign_params",
+          "wire": "signParams",
+          "kind": "json"
+        },
+        {
+          "name": "order_id_list",
+          "wire": "orderIdList",
+          "kind": "json"
+        },
+        {
+          "name": "alert_minor",
+          "wire": "alertMinor",
+          "kind": "i64"
+        },
+        {
+          "name": "err_msg",
+          "wire": "errMsg",
+          "kind": "json"
+        }
+      ]
+    }
+  },
+  {
+    "service": "pay/pollUnconfirmedOrders",
+    "path": "/pay/pollUnconfirmedOrders",
+    "method": "POST",
+    "request": "PayPollUnconfirmedOrdersRequest",
+    "response": "PayPollUnconfirmedOrdersResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "client",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "payments::poll_unconfirmed_orders",
+    "auth": true,
+    "response_layout": {
+      "encoder": "pay_poll_unconfirmed_orders",
+      "fields": [
+        {
+          "name": "order_list",
+          "wire": "orderList",
+          "kind": "json"
+        }
+      ]
+    }
+  },
+  {
     "service": "/pay/external/create",
     "path": "/pay/external/create",
     "method": "POST",

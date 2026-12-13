@@ -43,6 +43,67 @@
       "evidence": "PC 2.7.91 UISyncDataUtil.CheckForbiddenSyncItem binds PlayerSyncParam and PlayerCheckForbiddenResult."
     },
     {
+      "path": "/pay/createOrderV2",
+      "envelope": "plain",
+      "request": "PayCreateOrderV2Request",
+      "response": "PayCreateOrderV2Response",
+      "request_base": "Object",
+      "response_base": "Object",
+      "request_fields": [
+        {
+          "name": "storeId",
+          "ty": "int"
+        },
+        {
+          "name": "goodId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "orderId",
+          "ty": "string"
+        },
+        {
+          "name": "signParams",
+          "ty": "string"
+        },
+        {
+          "name": "orderIdList",
+          "ty": "List<string>"
+        },
+        {
+          "name": "alertMinor",
+          "ty": "int"
+        },
+        {
+          "name": "errMsg",
+          "ty": "string"
+        }
+      ],
+      "evidence": "PC 2.8.01 ServiceCode.PAY_CREATE_ORDER_V2 and Torappu.PayCreateOrderV2Request/Response metadata."
+    },
+    {
+      "path": "/pay/pollUnconfirmedOrders",
+      "envelope": "plain",
+      "request": "PayPollUnconfirmedOrdersRequest",
+      "response": "PayPollUnconfirmedOrdersResponse",
+      "request_base": "Object",
+      "response_base": "Object",
+      "request_fields": [],
+      "response_fields": [
+        {
+          "name": "orderList",
+          "ty": "List<UnconfirmedOrderInfo>"
+        }
+      ],
+      "evidence": "PC 2.8.01 ServiceCode.PAY_POLL_UNCONFIRMED_ORDERS and Torappu.PayPollUnconfirmedOrdersRequest/Response metadata."
+    },
+    {
       "path": "/pay/confirmOrder",
       "envelope": "delta",
       "request": "PayConfirmOrderRequest",

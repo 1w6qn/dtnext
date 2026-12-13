@@ -438,6 +438,7 @@ pub(super) async fn create_native(
     game_now: i64,
     uid: &str,
     headers: &HeaderMap,
+    version: dtnext_contract::encode::PayCreateVersion,
     store_id: i64,
     good_id: String,
     channel: String,
@@ -459,8 +460,8 @@ pub(super) async fn create_native(
     let extension = serde_json::to_vec(&output.to_string()).expect("checkout extension");
     let id = serde_json::to_vec(order_id).expect("checkout id");
     let result = i64::from(output["status"] == "expired");
-    json_ok(dtnext_contract::response::pay_create_order_body(
-        result, &id, &extension, b"[]", false,
+    json_ok(version.body(
+        result, &id, &extension,
         if result == 0 { b"\"\"" } else { "\"支付订单已过期\"".as_bytes() },
     ))
 }

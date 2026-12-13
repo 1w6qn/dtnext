@@ -3778,6 +3778,20 @@
    "refs": 0
   },
   {
+   "code": "PAY_CREATE_ORDER_V2",
+   "path": "/pay/createOrderV2",
+   "raw_path": "/pay/createOrderV2",
+   "match": "exact",
+   "refs": 1
+  },
+  {
+   "code": "PAY_POLL_UNCONFIRMED_ORDERS",
+   "path": "/pay/pollUnconfirmedOrders",
+   "raw_path": "/pay/pollUnconfirmedOrders",
+   "match": "exact",
+   "refs": 1
+  },
+  {
    "code": "REFRESH_PERFORMANCE_STORY_BEFORE_START",
    "path": "/performanceStory/startStory",
    "raw_path": "/performanceStory/startStory",

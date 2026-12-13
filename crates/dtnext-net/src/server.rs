@@ -194,7 +194,7 @@ async fn handle(
         || is_account_capture_path(req.uri().path())
         || is_appstore_payment_path(req.uri().path())
         || req.uri().path().starts_with("/pay/external/")
-        || req.uri().path() == "/pay/createOrder"
+        || matches!(req.uri().path(), "/pay/createOrder" | "/pay/createOrderV2")
         || matches!(req.uri().path(), "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel")
     {
         let mut draft = crate::capture::CaptureDraft::disabled();
@@ -313,7 +313,7 @@ async fn handle_inner(
         String::new()
     };
     let external = path.starts_with("/pay/external/");
-    let payment_request = external || post == PostRoute::Payments(Payments::CreateOrder);
+    let payment_request = external || matches!(post, PostRoute::Payments(Payments::CreateOrder | Payments::CreateOrderV2));
     let external_headers = payment_request.then(|| req.headers().clone());
     let pixel_reviewer = review_pixel_art && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = post == PostRoute::Multiplay(Multiplay::UploadClientLog);

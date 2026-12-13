@@ -104,7 +104,7 @@ $plan | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 run/resource-plan.
 
 Windows 2.8.01 / V080 已对资源版本 `26-11-27-15-08-30-14016618` 验证：63 张表、257 个索引通过校验；隔离服用明确的候选发布 ID 验证了 Windows 版本接口、清单摘要、测试账号登录和 `syncData`。这不代表已在真实客户端验证新 UI、桥接或所有协议。
 
-同机 PC 元数据的 `ServiceCode` 对照显示，2.8.01 新增 `/charRotation/setPresetRandom`、`/pay/createOrderV2` 和 `/pay/pollUnconfirmedOrders`，且不再声明 `/pay/getUnconfirmedOrderIdList`。本轮不改变这些路由的服务端实现；声明也不证明客户端的实际触发条件。
+同机 PC 元数据的 `ServiceCode` 对照显示，2.8.01 新增 `/charRotation/setPresetRandom`、`/pay/createOrderV2` 和 `/pay/pollUnconfirmedOrders`，且不再声明 `/pay/getUnconfirmedOrderIdList`。新版支付接口已接入，旧版查询入口仍保留，详见[游戏支付与商店接口](operations/external-pay.md#游戏支付与商店接口)。
 
 schema 漂移的自动校验只能发现缺失和解析错误，不能证明所有字段语义仍兼容。schema 应通过客户端契约或内容包核验后更新，不自动猜测新字段布局。
 

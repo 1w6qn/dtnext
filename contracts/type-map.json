@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 691,
-    "both": 550,
+    "paths": 693,
+    "both": 552,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 136,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 413
+    "manual_overrides": 415
   },
   "ground_truth": [
     {
@@ -13047,10 +13047,83 @@
       "envelope": "plain"
     },
     {
+      "path": "/pay/createOrderV2",
+      "request": {
+        "class": "PayCreateOrderV2Request",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "storeId",
+            "ty": "int"
+          },
+          {
+            "name": "goodId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "PayCreateOrderV2Response",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "orderId",
+            "ty": "string"
+          },
+          {
+            "name": "signParams",
+            "ty": "string"
+          },
+          {
+            "name": "orderIdList",
+            "ty": "List<string>"
+          },
+          {
+            "name": "alertMinor",
+            "ty": "int"
+          },
+          {
+            "name": "errMsg",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.8.01 ServiceCode.PAY_CREATE_ORDER_V2 and Torappu.PayCreateOrderV2Request/Response metadata."
+    },
+    {
       "path": "/pay/getUnconfirmedOrderIdList",
       "request": null,
       "response": null,
       "envelope": "plain"
+    },
+    {
+      "path": "/pay/pollUnconfirmedOrders",
+      "request": {
+        "class": "PayPollUnconfirmedOrdersRequest",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": []
+      },
+      "response": {
+        "class": "PayPollUnconfirmedOrdersResponse",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "orderList",
+            "ty": "List<UnconfirmedOrderInfo>"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.8.01 ServiceCode.PAY_POLL_UNCONFIRMED_ORDERS and Torappu.PayPollUnconfirmedOrdersRequest/Response metadata."
     },
     {
       "path": "/performanceStory/startStory",

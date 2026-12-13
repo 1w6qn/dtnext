@@ -1,8 +1,8 @@
 use super::*;
 use crate::bindings::PlayerResponse;
-use dtnext_contract::request;
+use dtnext_contract::{encode::PayCreateVersion, request};
 use dtnext_shard::player_ops::pay::{
-    PayConfirmOrder, PayCreateOrder, PayGetUnconfirmedOrderIdList,
+    PayConfirmOrder, PayCreateOrder, PayGetUnconfirmedOrderIdList, PayPollUnconfirmedOrders,
 };
 
 pub(crate) async fn get_unconfirmed(
@@ -11,6 +11,13 @@ pub(crate) async fn get_unconfirmed(
 ) -> PlayerResponse {
     ctx.player().execute(PayGetUnconfirmedOrderIdList {}).await
 }
+pub(crate) async fn poll_unconfirmed_orders(
+    ctx: PostContext<'_>,
+    _: request::PayPollUnconfirmedOrdersRequest,
+) -> PlayerResponse {
+    ctx.player().execute(PayPollUnconfirmedOrders {}).await
+}
+
 pub(crate) async fn confirm_order(
     ctx: PostContext<'_>,
     req: request::PayConfirmOrderRequest,
@@ -25,17 +32,36 @@ pub(crate) async fn create_order(
     ctx: PostContext<'_>,
     req: request::PayCreateOrderRequest,
 ) -> PlayerResponse {
+    create(ctx, PayCreateVersion::V1, req.store_id, req.good_id, req.channel, req.request_id).await
+}
+
+pub(crate) async fn create_order_v2(
+    ctx: PostContext<'_>,
+    req: request::PayCreateOrderV2Request,
+) -> PlayerResponse {
+    create(ctx, PayCreateVersion::V2, req.store_id, req.good_id, req.channel, req.request_id).await
+}
+
+async fn create(
+    ctx: PostContext<'_>,
+    version: PayCreateVersion,
+    store_id: i64,
+    good_id: String,
+    channel: Option<String>,
+    request_id: Option<String>,
+) -> PlayerResponse {
     let player = ctx.player();
     let now = player.now;
-    match (req.channel, req.request_id) {
+    match (channel, request_id) {
         (Some(channel), Some(request_id)) => {
             return external_pay::create_native(
                 &ctx.state,
                 now,
                 &ctx.uid,
                 ctx.external_headers.as_ref().expect("payment headers"),
-                req.store_id,
-                req.good_id,
+                version,
+                store_id,
+                good_id,
                 channel,
                 request_id,
             )
@@ -47,8 +73,9 @@ pub(crate) async fn create_order(
 
     player
         .execute(PayCreateOrder {
-            store_id: req.store_id,
-            good_id: req.good_id,
+            version,
+            store_id,
+            good_id,
         })
         .await
 }

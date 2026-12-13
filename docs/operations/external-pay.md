@@ -17,8 +17,10 @@
 
 ## 游戏支付与商店接口
 
-- POST /pay/createOrder 保留客户端的 storeId、goodId 和原生普通 JSON 响应。可信前端可同时传入 channel（wechat/alipay）、requestId 和独立 Bearer 凭据；它与 /pay/external/create 使用相同的订单、核价和幂等保护。成功的 extension 是 JSON 字符串，解码后含 status、expiresAt、amountCents 等字段，待付订单另有 codeUrl 或 checkoutUrl。不要把 Bearer 或商户密钥交给原版客户端。
+- POST /pay/createOrder 和 /pay/createOrderV2 都接收 storeId、goodId，返回普通 JSON。可信前端可同时传入 channel（wechat/alipay）、requestId 和独立 Bearer 凭据；它与 /pay/external/create 使用相同的订单、核价和幂等保护。成功时旧版的 extension 和 V2 的 signParams 都是本服结算参数的 JSON 字符串，解码后含 status、expiresAt、amountCents 等字段，待付订单另有 codeUrl 或 checkoutUrl。不要把 Bearer 或商户密钥交给原版客户端。
 - 不提供 channel/requestId 时，生产模式明确返回下单不可用；原版客户端的官方 SDK 和 App Store 收据并未接入。仅在 shop_free_cash_purchase=true 且有分片存储时可创建 15 分钟有效的本地开发订单；开发订单不能购买月卡，也不能解锁历史未付款订单。
+- POST /pay/pollUnconfirmedOrders 接收 `{}`，返回当前账号的 `orderList`，包括已付款待发货、已发货未展示收据和开发模式下仍有效的开发订单。轮询不确认订单、不消费玩家增量。旧版 /pay/getUnconfirmedOrderIdList 仍返回 orderIdList 和玩家增量。
+- PC 2.8.01 元数据中，PayCreateOrderV2Response 的 alertMinor 为整数，本服返回 0。PayPollUnconfirmedOrdersResponse 的列表项为 UnconfirmedOrderInfo，含 id 和 type。本服订单按 UNREDEEMED（0）返回，未接入 PLATFORM（1）。来源归类和 signParams 内容是本服约定，未实测官方 SDK。
 - POST /pay/confirmOrder 按当前账号的 orderId 确认，客户端的 enterTs 不参与计价、窗口或支付认证。付款回调先记账并原子发货；确认只返回本次尚未展示的 receiveItems，不会再发一次。网关已经收款但服务未收到通知时，可查询 /pay/external/status 可触发网关对账。
 - POST /shop/buyCashGood 和 /shop/buyGPGood 在生产模式只领取本账号同商品已付款的收据，不能发起收款或免付；现金档位接受同一版本化商品的基础 ID。商店目录显式零价且实际限购的 GP 可直接领取，仍检查内容目录、等级、窗口和额度。常规月卡的补签奖励走 confirmOrder 或下述批量收据。
 - POST /shop/getCashGoodPurchaseResult 返回当前账号未展示的 receiveCashGoodResult（每次最多 50 条）及玩家增量。确认、直购和批量查询共用展示标记；读到后不重复推送。收据与发货同事务持久化；服务或连接中断后资产可由全量同步恢复，已标记展示的弹窗不保证重放。形状依据 PC 2.7.91 的 ShopCashGoodPurchase DTO；本次没有在原版客户端实测这个路由绑定。
