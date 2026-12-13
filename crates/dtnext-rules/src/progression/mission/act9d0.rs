@@ -74,18 +74,24 @@ pub(super) fn update_mission(
     playing: bool,
     battle: Option<&BattleMissionCtx>,
 ) -> Result<bool, RuleError> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
+    let row = state.object_row(&state_path(&meta.ty, &meta.id));
+    if row.as_ref().and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_CLAIMED) {
         return Ok(false);
     }
-    let saved = saved_value(state, meta).max(0);
+    let known = row.as_ref().and_then(|row| binary_progress(row, MISSION_STATE_ACTIVE));
+    if !conditions_met(state, pkg, meta) {
+        return Ok(false);
+    }
+    let saved = known.unwrap_or_else(|| saved_value(state, meta).max(0));
     let matching_battle =
         battle.filter(|ctx| param_at(meta, 1).split('^').any(|id| id == ctx.stage_id));
     let number = |index| param_at(meta, index).parse::<i64>().ok();
     let (target, value) = match (meta.template.as_str(), param_at(meta, 0)) {
         ("CompleteAnyStage", "0") => {
             // 存档只记录最高评价。兑换期保留已经记录的任务进度。
+            if known == Some(1) {
+                return Ok(false);
+            }
             let cleared = if battle.is_some() {
                 matching_battle
                     .is_some_and(|ctx| number(2).is_some_and(|rank| ctx.complete_state >= rank))
@@ -113,6 +119,9 @@ pub(super) fn update_mission(
     let Some(target) = target.filter(|&target| target > 0) else {
         return Ok(false);
     };
+    if target == 1 && known == Some(value) {
+        return Ok(false);
+    }
     write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
 }
 
