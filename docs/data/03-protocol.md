@@ -100,7 +100,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 | --- | --- |
 | `newBackground`、`newHomeTheme`、`emoticonThemeGain`、`newCharmGet`、`galleryGainItem` | 已拥有列表实际新增背景、主题、表情主题、挂件、特辑封面或收藏贴。 |
 | `unlockCharTemplate`、`specialStageUnlock` | 已持有干员的新职业形态满足内容表条件；EP16/EP17 支线剧情首次满足章节开放时间和关卡条件，缺少对应章节配置时不推送。 |
-| `crisisV2UnlockExRune`、`unlockNewLowShopGroup` | 危机合约 V2 常驻图新增已解锁额外槽，按其来源临时图分组；资质凭证实际消费达到新档位，不把换月当作解锁。 |
+| `crisisV2UnlockExRune`、`unlockNewLowShopGroup` | 危机合约 V2 额外槽按各自的 `startTs` 和来源临时图挑战完成情况判定。查询、开战或结算新解锁的槽按来源临时图分组随响应发送，后台刷新的槽由全量同步或轮询投递；资质凭证实际消费达到新档位，不把换月当作解锁。 |
 | `additionalMissionComplate`、`hideStageMission` | EP12 区域记录识别对应三星关卡的暗探到达事件；绿野幻梦的已实现隐藏使命按真实战报首次完成的索引发送。 |
 | `extendMonthlySub`、`itemDestroyed` | 已生效月卡续期的发货提交；领取满潜干员的私人信件时立即自动启封，由 `/retro/getRetroTrailReward` 或 `/storyreview/trailReward` 的当次响应携带销毁提示。[PRTS 私人信件说明](https://prts.wiki/w/格拉尼的私人信件) |
 | `apSupplyAutoUse` | 内容包中标为有时限的药剂实际到期并从库存移除，理智最多补到内容包上限。 |

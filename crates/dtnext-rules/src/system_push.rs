@@ -296,6 +296,47 @@ fn collect_unlocks(
     }
 }
 
+fn collect_crisis_unlocks(
+    state: &mut PlayerState,
+    crisis: &CrisisTables,
+    seen: &mut Seen,
+    out: &mut Vec<Value>,
+) {
+    for (season, permanent, temporary, slots) in crate::crisis::v2_extra_rune_unlocks(state, crisis) {
+        let kind = format!("crisis:{season}:{permanent}:{temporary}");
+        let slots = seen.take(&kind, slots);
+        if !slots.is_empty() {
+            out.push(message("crisisV2UnlockExRune", json!({
+                "seasonId":season, "pMapId":permanent, "tMapId":temporary, "slotIds":slots,
+            })));
+        }
+    }
+}
+
+/// 只投递本次操作开放的槽，早先由后台刷新的槽留给账号同步。
+pub fn crisis_notices(
+    previous: &PlayerState,
+    state: &mut PlayerState,
+    crisis: &CrisisTables,
+) -> Result<Vec<Value>, RuleError> {
+    if previous.shares_partition(state, "crisisV2") {
+        return Ok(Vec::new());
+    }
+    let Some(baseline) = ext::ext_get(state, SEEN) else {
+        return Ok(Vec::new());
+    };
+    let mut old = Seen::default();
+    collect_crisis_unlocks(&mut previous.fork(), crisis, &mut old, &mut Vec::new());
+    let mut seen = Seen::new(serde_json::from_value(baseline).ok());
+    seen.excluded = old.current;
+    let mut out = Vec::new();
+    collect_crisis_unlocks(state, crisis, &mut seen, &mut out);
+    if !out.is_empty() {
+        ext::ext_set(state, SEEN, json!(seen.current))?;
+    }
+    Ok(out)
+}
+
 pub fn refresh(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -327,15 +368,7 @@ pub fn refresh(
         }
     }
     if let Some(crisis) = crisis {
-        for (season, permanent, temporary, slots) in
-            crate::crisis::v2_extra_rune_unlocks(state, crisis)
-        {
-            let kind = format!("crisis:{season}:{permanent}:{temporary}");
-            let slots = seen.take(&kind, slots);
-            if !slots.is_empty() {
-                out.push(message("crisisV2UnlockExRune",json!({"seasonId":season,"pMapId":permanent,"tMapId":temporary,"slotIds":slots})));
-            }
-        }
+        collect_crisis_unlocks(state, crisis, &mut seen, &mut out);
     }
     let next = json!(seen.current);
     if before.as_ref() != Some(&next) {

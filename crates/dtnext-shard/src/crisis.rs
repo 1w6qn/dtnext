@@ -285,10 +285,32 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn crisis_v2_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
+    fn crisis_v2_rune_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>, &dtnext_rules::CrisisTables) -> ShardResult,
+    ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_V2_GET_INFO, |player, _| {
-            let info = dtnext_rules::crisis::v2_get_info(&mut player.player, &tables, now)
+        self.commit_staged_request(
+            uid,
+            |player, package| action(player, package, &tables),
+            |worker, staged, mut reply| {
+                let previous = &worker.players.get(uid).expect("crisis player prepared").player;
+                let messages = dtnext_rules::system_push::crisis_notices(previous, staged, &tables)?;
+                if !messages.is_empty() {
+                    reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();
+                }
+                worker.append_player_result(uid, now, op, staged)?;
+                Ok(reply)
+            },
+        )
+    }
+
+    pub(super) fn crisis_v2_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_GET_INFO, |player, _, tables| {
+            let info = dtnext_rules::crisis::v2_get_info(&mut player.player, tables, now)
                 .map_err(ShardError::from)?;
             let info = serde_json::to_vec(&info).map_err(|e| ShardError::internal(e.to_string()))?;
             Ok(ShardReply::plain(response::crisis_v2_get_info_body(
@@ -308,11 +330,10 @@ impl ShardWorker {
         squad: &serde_json::Value,
         assist: &serde_json::Value,
     ) -> ShardResult {
-        let tables = self.resources.crisis.clone().unwrap_or_default();
         let battle_id = random_battle_id();
-        self.crisis_transaction(uid, now, OP_CRISIS_V2_BATTLE_START, |player, _| {
+        self.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_BATTLE_START, |player, _, tables| {
             dtnext_rules::crisis::v2_battle_start_live(
-                &mut player.player, &tables, now, map_id, rune_slots, squad, assist, &battle_id,
+                &mut player.player, tables, now, map_id, rune_slots, squad, assist, &battle_id,
             )
             .map_err(ShardError::from)?;
             let id =
@@ -332,10 +353,9 @@ impl ShardWorker {
         encrypted: &str,
         battle_data: &serde_json::Value,
     ) -> ShardResult {
-        let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_V2_BATTLE_FINISH, |player, package| {
+        self.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_BATTLE_FINISH, |player, package, tables| {
             let out = dtnext_rules::crisis::v2_battle_finish(
-                &mut player.player, package, &tables, now, encrypted, Some(battle_data),
+                &mut player.player, package, tables, now, encrypted, Some(battle_data),
             )
             .map_err(ShardError::from)?;
             let map = serde_json::to_vec(&out.map_id).unwrap();
