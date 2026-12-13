@@ -299,7 +299,7 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
 }
 
 struct Candidate {
-    stage: PathBuf,
+    stage: tempfile::TempDir,
     id: String,
 }
 
@@ -311,12 +311,13 @@ fn install_candidate(root: &Path, candidate: Candidate) -> Result<resources::Rel
     if dest.exists() {
         let release = resources::load_release(root, &id)
             .context("existing immutable release is corrupt")?;
-        fs::remove_dir_all(&stage)?;
+        stage.close().context("remove redundant resource staging directory")?;
         Ok(release)
     } else {
         // 先验证 staging，再将其移入不可变发布库；失败不能留下占用 release ID 的目录。
-        let mut release = resources::verify_release_dir(stage.clone(), &id)?;
-        fs::rename(&stage, &dest)?;
+        let mut release = resources::verify_release_dir(stage.path().to_owned(), &id)?;
+        fs::rename(stage.path(), &dest)?;
+        let _ = stage.keep();
         release.root = dest;
         Ok(release)
     }

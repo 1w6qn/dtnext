@@ -5,12 +5,12 @@ use crate::official::resources as official_resources;
 pub(super) fn build(
     update: &Update, expected_res: Option<&str>, installed: Option<(&Path, &installed::Installed)>,
 ) -> Result<Candidate> {
-    // 每次使用新 staging 目录。失败留下证据，下次不重放半成品。
-    let stage = update.root.join(format!(".staging-{}", std::process::id()));
-    if stage.exists() {
-        fs::remove_dir_all(&stage)?;
-    }
-    fs::create_dir_all(&stage)?;
+    // 与发布库同盘，失败时清理本次未发布的半成品。
+    let staging = tempfile::Builder::new()
+        .prefix(".staging-")
+        .tempdir_in(&update.root)
+        .context("create resource staging directory")?;
+    let stage = staging.path();
     let mut manifest = Manifest {
         format_version: 1,
         res_version: None,
@@ -19,20 +19,20 @@ pub(super) fn build(
         config_keys: Vec::new(),
         files: BTreeMap::new(),
     };
-    stage_package(update, &stage, &mut manifest, expected_res, installed)?;
+    stage_package(update, stage, &mut manifest, expected_res, installed)?;
     eprintln!("DTNEXT-PHASE 正在核对配置与资源指纹…");
-    stage_configs(update, &stage, &mut manifest)?;
+    stage_configs(update, stage, &mut manifest)?;
     if let Some((_, game)) = installed {
         game.ensure_unchanged()?;
     }
     if manifest.package.is_none() && manifest.config_keys.is_empty() {
         bail!("no resources configured; enable Excel or configure JSON/official sources");
     }
-    hash_tree(&stage, &stage, &mut manifest.files)?;
+    hash_tree(stage, stage, &mut manifest.files)?;
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     let id = resources::sha256(&bytes);
     fs::write(stage.join("release.json"), bytes)?;
-    Ok(Candidate { stage, id })
+    Ok(Candidate { stage: staging, id })
 }
 
 fn excel_inputs(schemas: &Path, manifest: &[u8]) -> Result<Vec<u8>> {
