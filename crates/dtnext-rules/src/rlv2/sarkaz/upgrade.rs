@@ -183,6 +183,13 @@ pub fn upgrade_node(
         "upgradeList": active, "currUpgradeIndex": unlocks.len() as i64 - 1,
         "tempUpgrade": if unlocks.len() == 5 { temp.as_deref().unwrap_or_default() } else { "" },
     });
+    if id == "node_update_5" {
+        if let Some(zones) = current["map"]["zones"].as_object_mut() {
+            for zone in zones.values_mut() {
+                open_rest_routes(zone);
+            }
+        }
+    }
     run_counter_add(
         state,
         &[
@@ -231,31 +238,57 @@ pub(in crate::rlv2) fn on_enter(
     Ok(())
 }
 
-pub(in crate::rlv2) fn rest_choices(current: &Value, scene: &mut Value) {
-    let Some(choices) = scene["choices"].as_object_mut() else {
+// 刷出安全的角落时开通双向边，之后刷新为其他节点也不收回。
+pub(super) fn open_rest_routes(zone: &mut Value) {
+    let Some(nodes) = zone["nodes"].as_object_mut() else {
         return;
     };
-    let upgrades = [
-        ("node_update_1", "_1", "_5"),
-        ("node_update_2", "_7", "_8"),
-        ("node_update_3", "_9", "_10"),
-        ("node_update_4", "_4", "_6"),
-    ];
-    choices.retain(|id, _| {
-        if !id.starts_with("choice_ro4_rest") {
-            return true;
+    let positions: std::collections::BTreeMap<_, _> = nodes.values().filter_map(|node| {
+        let pos = &node["pos"];
+        Some(((pos["x"].as_i64()?, pos["y"].as_i64()?), node["type"] == EV_REST))
+    }).collect();
+    for node in nodes.values_mut() {
+        if node["zone_end"] == true {
+            continue;
         }
-        upgrades.iter().all(|(upgrade, base, improved)| {
-            !(id.ends_with(base) && unlocked(current, "REST", upgrade)
-                || id.ends_with(improved) && !unlocked(current, "REST", upgrade))
-        })
-    });
+        let (Some(x), Some(y)) = (node["pos"]["x"].as_i64(), node["pos"]["y"].as_i64()) else {
+            continue;
+        };
+        let rest = node["type"] == EV_REST;
+        let Some(next) = node["next"].as_array_mut() else { continue };
+        for ty in [y - 1, y + 1] {
+            if !positions.get(&(x, ty)).is_some_and(|other| rest || *other) {
+                continue;
+            }
+            if let Some(edge) = next.iter_mut().find(|edge| edge["x"] == x && edge["y"] == ty) {
+                *edge = json!({"x":x, "y":ty});
+            } else {
+                next.push(json!({"x":x, "y":ty}));
+            }
+        }
+        next.sort_by_key(|edge| (edge["x"].as_i64(), edge["y"].as_i64()));
+    }
+}
+
+pub(in crate::rlv2) fn rest_options(current: &Value) -> ([u8; 6], usize, bool) {
+    let improved = |id, base, upgrade| if unlocked(current, "REST", id) { upgrade } else { base };
+    let options = [
+        improved("node_update_1", 1, 5),
+        2,
+        3,
+        improved("node_update_4", 4, 6),
+        improved("node_update_2", 7, 8),
+        improved("node_update_3", 9, 10),
+    ];
+    let temp = deepened(current, "REST");
+    (options, if temp == Some("temp_update_2") { 5 } else { 3 }, temp == Some("temp_update_3"))
 }
 
 pub(in crate::rlv2) fn rest_reward(choice: &str) -> Option<Vec<(String, i64)>> {
     let (_, suffix) = choice.strip_prefix("choice_ro4_rest")?.split_once('_')?;
     let rows: &[(&str, i64)] = match suffix {
         "1" => &[("rogue_4_hpmax", 3)],
+        "2" => &[("rogue_4_upgrade_ticket_all", 1)],
         "3" => &[("rogue_4_population", 3)],
         "4" => &[("rogue_4_squad_capacity", 1)],
         "5" => &[("rogue_4_hpmax", 3), ("rogue_4_disaster_change", 1)],
@@ -264,6 +297,8 @@ pub(in crate::rlv2) fn rest_reward(choice: &str) -> Option<Vec<(String, i64)>> {
         "8" => &[(sarkaz_mechanics::IDEA, 3)],
         "9" => &[("rogue_4_max_weight", 2)],
         "10" => &[("rogue_4_max_weight", 3)],
+        "11" => &[("rogue_4_population", 3), ("rogue_4_max_weight", 3), ("rogue_4_upgrade_ticket_all", 1)],
+        "12" => &[("rogue_4_recruit_ticket_all", 1)],
         _ => return None,
     };
     Some(

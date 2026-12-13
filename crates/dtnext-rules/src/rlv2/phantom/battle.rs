@@ -698,12 +698,10 @@ pub(in crate::rlv2) fn enter_shop(
     event: i64,
 ) -> Result<(), RuleError> {
     let event_id = format!("e_{event}");
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-shelf|{event_id}")));
-    let mut selected = current.clone();
     let gold = super::super::shop::shop_gold_id(detail, THEME);
     let discount = relic_modifiers(pkg, current, "shop_discount", &gold);
     if let Some(goods) = shop["goods"].as_array_mut() {
-        goods.retain_mut(|good| {
+        for good in goods {
             if !discount.is_empty() && good["priceId"].as_str() == Some(gold.as_str()) {
                 let base = good["priceCount"].as_i64().unwrap_or(0);
                 let cost = discount
@@ -716,18 +714,7 @@ pub(in crate::rlv2) fn enter_shop(
                 good["priceCount"] = json!(cost);
                 good["displayPriceChg"] = json!(good["origCost"].as_i64() != Some(cost));
             }
-            let id = good["itemId"].as_str().unwrap_or_default();
-            if !id.starts_with("rogue_1_relic_") {
-                return true;
-            }
-            if let Some(id) = random_relic(state, detail, &selected, &mut rng, false) {
-                add_inventory_relic(&mut selected, &id, now);
-                good["itemId"] = json!(id);
-                true
-            } else {
-                false
-            }
-        });
+        }
     }
     let capsule = drama_id(current);
     if matches!(capsule, 4 | 11 | 17 | 24) {

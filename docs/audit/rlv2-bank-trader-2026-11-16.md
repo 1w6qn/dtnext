@@ -19,7 +19,7 @@
   - `totalPut+1`
   - `record=max(record,current)`
   - `show=true`
-- 按内容包 `690cf020` 的 `BankRewards[].unlockGoldCnt` 解锁。傀影各档及水月、萨米、萨卡兹、黑流的投资藏品使用历史最高余额 `record`，其余使用累计投资 `totalPut`（含界园的坎诺特印记）。
+- 按内容包 `690cf020` 的 `BankRewards[].unlockGoldCnt` 解锁。傀影和[水月](https://prts.wiki/w/水月与深蓝之树)各档，以及萨米、萨卡兹、黑流的投资藏品使用历史最高余额 `record`，其余使用累计投资 `totalPut`（含界园的坎诺特印记）。
   - `reward[rewardId]=1`
   - `UNLOCK_WITHDRAW` 更新当前商店 `bank.canWithdraw`
   - `UNLOCK_SHOP_BATTLE` 更新当前商店 `canBattle`

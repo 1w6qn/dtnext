@@ -11,6 +11,7 @@ const PREMONITION: &str = "rogue_4_relic_final_7";
 const KEY: &str = "rogue_4_relic_final_11";
 const ROLLING_ANCESTOR: &str = "rogue_4_relic_explore_7";
 const IDEA: &str = "rogue_4_fragment_I_1";
+const BADGE: &str = "rogue_4_fragment_D_09";
 const DESPAIR: &str = "rogue_4_fragment_D_20";
 const REDEMPTION: &str = "rogue_4_fragment_D_21";
 const CESSATION: &str = "rogue_4_fragment_D_22";
@@ -261,9 +262,16 @@ pub(in crate::rlv2) fn uses_idea(choice: &str) -> bool {
     idea_cost(choice) > 0
 }
 
+fn trade_badge(choice: &str) -> bool {
+    choice.starts_with("choice_ro4_rest") && choice.ends_with("_11")
+}
+
 pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
     if !choice.starts_with("choice_ro4_") {
         return true;
+    }
+    if trade_badge(choice) {
+        return holds_fragment(current, BADGE);
     }
     let babel = has(current, BABEL);
     let rolling = has(current, ROLLING_ANCESTOR);
@@ -295,7 +303,7 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
 }
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
-    (uses_idea(choice) || handles_reward(choice) || choice.starts_with("choice_ro4_end1_"))
+    (uses_idea(choice) || trade_badge(choice) || handles_reward(choice) || choice.starts_with("choice_ro4_end1_"))
         .then(|| show_choice(current, choice))
 }
 
@@ -349,6 +357,9 @@ pub(in crate::rlv2) fn apply_choice(
     pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
     let cost = idea_cost(choice);
+    if trade_badge(choice) {
+        super::super::sarkaz_mechanics::consume_item(current, BADGE, 1)?;
+    }
     if cost > 0 {
         super::super::sarkaz_mechanics::consume_item(current, IDEA, cost)?;
     }

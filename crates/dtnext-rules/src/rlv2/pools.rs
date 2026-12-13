@@ -29,7 +29,6 @@ pub enum PoolKind {
     ItemTool,
     ItemVision,
     ItemFragment,
-    ItemBossRelic,
     RecruitTicket,
     RecruitFreeCandidate,
     BandVariant,

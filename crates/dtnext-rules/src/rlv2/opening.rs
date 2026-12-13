@@ -317,6 +317,23 @@ pub(super) fn init_relic_items(
     let mut items = Map::new();
     let mut slot = 0i64;
     for id in ids {
+        if theme == "rogue_4" && mode == "NORMAL"
+            && matches!(id.as_str(), "rogue_4_band_20" | "rogue_4_band_26" | "rogue_4_band_27")
+        {
+            if id == "rogue_4_band_20" && available(&id) {
+                let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+                let granted = if buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_75") {
+                    "rogue_4_band_27"
+                } else if buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_65") {
+                    "rogue_4_band_26"
+                } else {
+                    &id
+                };
+                items.insert(slot.to_string(), json!({"id":granted,"count":1}));
+                slot += 1;
+            }
+            continue;
+        }
         if theme == "rogue_5" && matches!(id.as_str(), "rogue_5_band_3" | "rogue_5_band_4") {
             if id == "rogue_5_band_3" {
                 let granted = training_effects::account_band(state, pkg, theme, &id).unwrap_or(&id);

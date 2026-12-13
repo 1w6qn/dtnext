@@ -116,6 +116,19 @@ pub(super) const OVIPAROUS: &str = "rogue_6_difficulty_2";
 pub(super) const VIVIPAROUS: &str = "rogue_6_difficulty_3";
 const DIFFICULTY: [&str; 3] = [SPLIT, OVIPAROUS, VIVIPAROUS];
 
+pub(super) fn jiyuan_difficulty_active(
+    pkg: &Package, state: &mut PlayerState, current: &Value, index: i64,
+) -> bool {
+    let id = format!("rogue_5_difficulty_{index}");
+    current["game"]["mode"] == "NORMAL"
+        && buff_unlocked(state.get(&["rlv2", "outer", "rogue_5", "buff", "unlocked"]).as_ref(), &id)
+        && jiyuan_development(pkg)
+            .and_then(|row| super::scrap::row(&row, "DevelopmentsDifficultyNodeInfos", &id))
+            .and_then(|row| row.i64("EnableGrade"))
+            .zip(current["game"]["modeGrade"].as_i64())
+            .is_some_and(|(min, grade)| grade >= min)
+}
+
 pub(super) fn difficulty_active(
     pkg: &Package,
     current: &Value,

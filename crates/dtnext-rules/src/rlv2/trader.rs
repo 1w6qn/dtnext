@@ -175,7 +175,8 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
             let reward_type = bank_reward_type(pkg, &row);
             let archive_unlock = matches!(theme.as_str(), "rogue_2" | "rogue_6");
             // 界园的坎诺特印记要求累计投资，其他主题的投资藏品要求历史最高余额。
-            let use_record = phantom || (reward_type == "UNLOCK_ITEM" && theme != "rogue_5");
+            let use_record = phantom || theme == "rogue_2"
+                || (reward_type == "UNLOCK_ITEM" && theme != "rogue_5");
             let progress = if use_record { record } else { total_put };
             if reward_id.is_empty() || progress < threshold || rewards.contains_key(&reward_id) {
                 continue;

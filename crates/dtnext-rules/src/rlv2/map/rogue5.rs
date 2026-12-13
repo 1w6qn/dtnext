@@ -17,6 +17,7 @@ const NON_BATTLE: &[(i64, i64)] = &[(INCIDENT, 1), (SACRIFICE, 1), (WISH, 1)];
 
 #[derive(Default)]
 pub(crate) struct Rogue5FloorOptions {
+    pub winding_paths: bool,
     pub expanded: bool,
     pub long_box: bool,
     pub expedition: bool,
@@ -166,6 +167,16 @@ pub(super) fn generate(
         }
     }
     grid.build_edges(true, Vertical::None, rules);
+    if options.winding_paths {
+        for x in 1..last {
+            for y in 1..grid.heights[x] {
+                if grid.types[x][y - 1..=y].iter().any(|&kind| matches!(kind, CAMP | PORTAL)) {
+                    grid.add_edge(x, y - 1, x, y, true);
+                    grid.add_edge(x, y, x, y - 1, true);
+                }
+            }
+        }
+    }
     let variant =
         (options.expanded && matches!(zone, 1 | 2 | 6)) || (options.long_box && zone == 4);
     let zone_id = if variant {

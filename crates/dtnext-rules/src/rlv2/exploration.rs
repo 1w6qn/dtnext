@@ -437,6 +437,8 @@ pub fn reroll_node(
     let mut current = super::sarkaz_mechanics::current(state)?;
     if shop.is_some() {
         super::sarkaz_refresh::mark_shop_used(state, zone_id)?;
+    }
+    if shop.is_some() || (next_type == EV_REST && super::sarkaz_upgrade::unlocked(&current, "REST", "node_update_5")) {
         super::sarkaz_refresh::refresh_projection(state, pkg, &mut current);
         state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
     }
@@ -612,6 +614,7 @@ pub(super) fn move_to_event(
     // 落点事件（BATTLE_SHOP / SCENE）。银行档位从 outer[theme].bank.reward 读。
     let event_index = next_event_index(state)?;
     if theme == "rogue_5" {
+        super::jiyuan_mechanics::on_enter(state, &mut current, zone, node_type)?;
         super::jiyuan_copper::agent::grant_node_rewards(
             state, pkg, &detail, &mut current, zone, &node_index, event_index, now,
         )?;
@@ -804,9 +807,6 @@ pub(super) fn move_to_event(
                 super::sarkaz_wish::configure(
                     pkg, &detail, &current, &current["player"], &mut scene, now, event_index,
                 )?;
-            }
-            if node_type == EV_REST {
-                super::sarkaz_upgrade::rest_choices(&current, &mut scene);
             }
         }
         if theme == "rogue_5" {
