@@ -590,6 +590,7 @@ pub(in crate::rlv2) fn battle_finished(
     stage: &str,
     node_type: i64,
     victory: bool,
+    perfect: bool,
     outcome: &super::super::battle::BattleOutcome,
     old_level: i64,
     new_level: i64,
@@ -605,7 +606,6 @@ pub(in crate::rlv2) fn battle_finished(
         }
     }
     let mut rng = SeededRng::new(seed(now, THEME, stage));
-    let perfect = victory && outcome.perfect();
     let node = pkg
         .enum_name("enum__Torappu_RoguelikeEventType", node_type)
         .unwrap_or_default();
@@ -681,6 +681,7 @@ pub(in crate::rlv2) fn battle_drops(
     current: &Value,
     battle_id: &str,
     outcome: &super::super::battle::BattleOutcome,
+    perfect: bool,
     mut rewards: Vec<Value>,
     now: i64,
 ) -> Vec<Value> {
@@ -714,7 +715,7 @@ pub(in crate::rlv2) fn battle_drops(
     );
     let inspiring = !current["module"]["fragment"]["currInspiration"].is_null();
     for (_, buff) in effects(pkg, current, "battle_extra_drop") {
-        if (count(&buff, "perfect") > 0 && !outcome.perfect())
+        if (count(&buff, "perfect") > 0 && !perfect)
             || (count(&buff, "inspiration") > 0 && !inspiring)
             || !rng_chance(&mut rng, buff.num("rate").unwrap_or(1.0))
         {

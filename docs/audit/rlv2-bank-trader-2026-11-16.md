@@ -19,7 +19,7 @@
   - `totalPut+1`
   - `record=max(record,current)`
   - `show=true`
-- 按内容包 `BankRewards[].unlockGoldCnt` 与历史累计 `totalPut` 解锁：
+- 按内容包 `690cf020` 的 `BankRewards[].unlockGoldCnt` 解锁。傀影各档及水月、萨米、萨卡兹、黑流的投资藏品使用历史最高余额 `record`，其余使用累计投资 `totalPut`（含界园的坎诺特印记）。
   - `reward[rewardId]=1`
   - `UNLOCK_WITHDRAW` 更新当前商店 `bank.canWithdraw`
   - `UNLOCK_SHOP_BATTLE` 更新当前商店 `canBattle`
@@ -36,7 +36,7 @@
   - r4 抓包费率序列 `1,2,3,4,5,6,7,7...`；`bank.cost` 写下一次费用。
   - 当前商店 `bank.withdraw` 累计取款次数，`withdrawLimit` 到达后 `canWithdraw=false`。
 - `exchange` 主题（r2）：
-  - 按 `count` 一换一；抓包 `count=8` 对应 gold `+8`、银行余额 `-8`、
+  - 按 `count` 一换一，单次范围为 1 至 `GameConst.BankDrawCount`（690cf020 为 8），越界不扣钥匙。抓包 `count=8` 对应 gold `+8`、银行余额 `-8`、
     `bank.withdraw=8`、`bank.cost=8`。
   - 单次 exchange 请求消耗 1 个 `gameConst.bankCostId`（r2 为
     `inventory.consumable.rogue_2_key`），抓包 key `4→3`；不是按提取单位逐个消耗。

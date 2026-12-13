@@ -173,8 +173,10 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
             let threshold =
                 bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
             let reward_type = bank_reward_type(pkg, &row);
-            let relic_unlock = matches!(theme.as_str(), "rogue_2" | "rogue_6") && reward_type == "UNLOCK_ITEM";
-            let progress = if relic_unlock || phantom { record } else { total_put };
+            let archive_unlock = matches!(theme.as_str(), "rogue_2" | "rogue_6");
+            // 界园的坎诺特印记要求累计投资，其他主题的投资藏品要求历史最高余额。
+            let use_record = phantom || (reward_type == "UNLOCK_ITEM" && theme != "rogue_5");
+            let progress = if use_record { record } else { total_put };
             if reward_id.is_empty() || progress < threshold || rewards.contains_key(&reward_id) {
                 continue;
             }
@@ -192,7 +194,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
                         unlock_bank_relic(state, &theme, relic)?;
                     }
                 }
-                "UNLOCK_ITEM" if !relic_unlock => {
+                "UNLOCK_ITEM" if !archive_unlock => {
                     let desc = bank_reward_field_str(&row, "Desc", "desc").unwrap_or_default();
                     let name = desc
                         .split_once('【')
@@ -363,6 +365,14 @@ pub fn bank_withdraw(
         String::new()
     };
     if method == "exchange" {
+        let limit = detail
+            .table("GameConst")
+            .and_then(|consts| consts.i64("BankDrawCount"))
+            .filter(|n| *n > 0)
+            .ok_or_else(|| RuleError::internal("银行单次提取上限缺失"))?;
+        if requested > limit {
+            return Ok(false);
+        }
         if exchange_key_cost.is_empty() {
             return Ok(false);
         }
