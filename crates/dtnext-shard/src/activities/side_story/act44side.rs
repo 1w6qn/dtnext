@@ -44,8 +44,10 @@ impl ShardWorker {
             } else {
                 player.take_delta_part()
             };
-            crate::activities::push::attach(&mut player.player, encode(delta.as_bytes()),
-                |path| path == "act44sideOuterOpen")
+            crate::activities::push::attach_edition(
+                &mut player.player, encode(delta.as_bytes()), activity_id,
+                &["act44sideOuterOpen"],
+            )
         })
     }
 }

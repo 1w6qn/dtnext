@@ -8,7 +8,28 @@ pub(crate) fn attach(
     bytes: Vec<u8>,
     matches: impl Fn(&str) -> bool,
 ) -> Result<Vec<u8>, ShardError> {
-    let push = dtnext_rules::system_push::take_activity(state, matches)?;
+    attach_matching(state, bytes, |path, _| matches(path))
+}
+
+pub(crate) fn attach_edition(
+    state: &mut PlayerState,
+    bytes: Vec<u8>,
+    activity_id: &str,
+    paths: &[&str],
+) -> Result<Vec<u8>, ShardError> {
+    attach_matching(state, bytes, |path, payload| {
+        paths.contains(&path) && payload["actId"] == activity_id
+    })
+}
+
+pub(crate) fn attach_matching(
+    state: &mut PlayerState,
+    bytes: Vec<u8>,
+    matches: impl Fn(&str, &Value) -> bool,
+) -> Result<Vec<u8>, ShardError> {
+    let push = dtnext_rules::system_push::take_matching(state, |event| {
+        event["path"].as_str().is_some_and(|path| matches(path, &event["payload"]))
+    })?;
     if push.is_empty() {
         return Ok(bytes);
     }

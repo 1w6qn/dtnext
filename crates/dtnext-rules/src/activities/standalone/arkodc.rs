@@ -270,7 +270,8 @@ pub fn interact(
         }
         _ => Vec::new(),
     };
-    crate::medal_progress::settle_arkodc_medals(state, package, now, topic_id)?;
+    let medals = crate::medal_progress::settle_arkodc_medals(state, package, now, topic_id)?;
+    crate::system_push::enqueue_medals(state, medals.finished_ids)?;
     Ok(items)
 }
 

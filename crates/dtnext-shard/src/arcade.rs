@@ -176,9 +176,7 @@ impl ShardWorker {
                         let claim = vec_break::claim(
                             &mut player.player, package, now, &activity_id, milestone_id.as_deref(),
                         )?;
-                        if vec_break_version == Some(vec_break::Version::Original)
-                            && !claim.medals.is_empty()
-                        {
+                        if !claim.medals.is_empty() {
                             push = Some(
                                 serde_json::to_vec(&[json!({
                                     "path": "medalFinish",
