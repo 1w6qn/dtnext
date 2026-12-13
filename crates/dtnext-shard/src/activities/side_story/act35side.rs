@@ -71,7 +71,8 @@ impl ShardWorker {
                     )
                 }
             };
-            Ok(body)
+            crate::activities::push::attach(&mut player.player, body,
+                |path| matches!(path, "act35sideUnlockCarving" | "act35sideUnlockChallenge"))
         })
     }
 }

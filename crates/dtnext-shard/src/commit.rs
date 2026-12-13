@@ -102,7 +102,7 @@ impl ShardWorker {
         })
     }
 
-    fn attach_reward_notices(
+    pub(super) fn attach_reward_notices(
         &self, uid: &str, staged: &mut PlayerState, now: i64, reply: &mut ShardReply,
     ) -> Result<(), ShardError> {
         let previous = &self.players.get(uid).expect("prepared player").player;

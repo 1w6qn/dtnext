@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub struct PushSnapshot(Value);
 
+const RELIC_ASSIGNED: &str = "rlv2RelicAssignCharBuff";
+
 impl PushSnapshot {
     pub fn capture(state: &mut PlayerState) -> Option<Self> {
         state
@@ -12,14 +14,19 @@ impl PushSnapshot {
             .map(Self)
     }
 
-    pub fn after(self, state: &mut PlayerState, package: &Package) -> Vec<Value> {
+    pub fn after<E>(
+        self,
+        state: &mut PlayerState,
+        package: &Package,
+        existing_pushes: impl FnOnce() -> Result<Vec<Value>, E>,
+    ) -> Result<Vec<Value>, E> {
         let Some(Self(after)) = Self::capture(state) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let before = self.0;
         let topic = before["game"]["theme"].as_str().unwrap_or_default();
         if before["game"]["theme"] != after["game"]["theme"] {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut push = Vec::new();
         if topic == "rogue_4" {
@@ -64,12 +71,6 @@ impl PushSnapshot {
             let old_buffs = old.map(|ch| strings(&ch["charBuff"])).unwrap_or_default();
             let new_buffs = strings(&new["charBuff"]);
             for buff in new_buffs.difference(&old_buffs) {
-                if old.is_none()
-                    && topic == "rogue_6"
-                    && blackstream_relics::assigned_on_recruit(package, &before, &after, buff)
-                {
-                    continue;
-                }
                 gained.entry(*buff).or_default().push(id);
             }
             if old_buffs.difference(&new_buffs).next().is_some() {
@@ -79,7 +80,26 @@ impl PushSnapshot {
         if !lost.is_empty() {
             push.push(message("rlv2LoseCharBuff", json!({"charList":lost})));
         }
+        // 同一请求可能给多人施加不同增益，专属提示只替代已通知的实例和标记。
+        if topic == "rogue_6" && !gained.is_empty() {
+            for event in existing_pushes()? {
+                if event["path"] != RELIC_ASSIGNED {
+                    continue;
+                }
+                let payload = &event["payload"];
+                let Some(relic) = payload["relicId"].as_str() else { continue };
+                let assigned = strings(&payload["instIds"]);
+                for marker in blackstream_relics::assignment_markers(package, relic) {
+                    if let Some(chars) = gained.get_mut(marker.as_str()) {
+                        chars.retain(|id| !assigned.contains(*id));
+                    }
+                }
+            }
+        }
         for (buff_id, chars) in gained {
+            if chars.is_empty() {
+                continue;
+            }
             push.push(message(
                 "rlv2GotCharBuff",
                 json!({"charList":chars,"buffId":buff_id}),
@@ -126,7 +146,7 @@ impl PushSnapshot {
             }
             jiyuan_copper::transition_pushes(package, &before, &after, &mut push);
         }
-        push
+        Ok(push)
     }
 }
 
@@ -188,7 +208,7 @@ pub(super) fn relic_assigned(
 ) -> Value {
     let mut payload = json!({"relicId":id});
     payload["instIds"] = string_list(instances);
-    message("rlv2RelicAssignCharBuff", payload)
+    message(RELIC_ASSIGNED, payload)
 }
 
 pub(super) fn change_ending() -> Value {

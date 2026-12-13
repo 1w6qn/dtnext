@@ -277,6 +277,7 @@ fn notify_unlocks(
     let current = unlock_status(state, season, now);
     let cached = crate::ext::ext_get(state, &path);
     let active = (season.start..=season.end).contains(&now);
+    let earned_key = buff_coin(state, season) > coin;
     if active {
         if let Some(old) = cached.as_ref().or(before.as_ref()) {
             let modes: Vec<_> = current["modeList"].as_array().into_iter().flatten()
@@ -284,16 +285,20 @@ fn notify_unlocks(
                 .collect();
             let mentor = current["mentor"] == true && old["mentor"] != true;
             let reverse = current["reverse"] == true && old["reverse"] != true;
-            let buff_coin = buff_coin(state, season) > coin;
-            if mentor || reverse || buff_coin || !modes.is_empty() {
+            if mentor || reverse || earned_key || !modes.is_empty() {
                 crate::system_push::enqueue(state, "multiplayerV3NewUnlock",
                     json!({"activityId":season.id,"mentor":mentor,"reverse":reverse,
-                        "buffCoin":buff_coin,"modeList":modes}))?;
+                        "buffCoin":earned_key,"modeList":modes}))?;
             }
         }
         if cached.as_ref() != Some(&current) {
             crate::ext::ext_set(state, &path, current)?;
         }
+    } else if earned_key {
+        // 活动结束前开局的对战可以在领奖期结算，此时只提示实际发放的钥匙。
+        crate::system_push::enqueue(state, "multiplayerV3NewUnlock",
+            json!({"activityId":season.id,"mentor":false,"reverse":false,
+                "buffCoin":true,"modeList":[]}))?;
     }
     Ok(())
 }

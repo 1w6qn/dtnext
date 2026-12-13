@@ -1,6 +1,5 @@
 use crate::player_ops::side_story::FireworkWorkshopCommand;
 use dtnext_rules::act38side::{self, workshop, Unlocks};
-use serde_json::json;
 
 use crate::{
     persist, response, ShardError, ShardResult,
@@ -40,7 +39,9 @@ impl ShardWorker {
                     response::firework_save_plate_slots_body(delta.as_bytes())
                 }
             };
-            Ok(body)
+            crate::activities::push::attach(&mut player.player, body, |path| {
+                matches!(path, "fireworkUnlock" | "fireworkPlateUnlock" | "fireworkAnimalUnlock")
+            })
         })
     }
 }
@@ -49,18 +50,5 @@ pub(crate) fn with_unlock_push(
     push: Option<Vec<u8>>,
     unlocks: &Unlocks,
 ) -> Result<Option<Vec<u8>>, ShardError> {
-    if !unlocks.workshop && unlocks.plates.is_empty() && unlocks.animals.is_empty() {
-        return Ok(push);
-    }
-    let mut messages = Vec::new();
-    if unlocks.workshop {
-        messages.push(json!({"path": "fireworkUnlock", "payload": {}}));
-    }
-    for plate in &unlocks.plates {
-        messages.push(json!({"path": "fireworkPlateUnlock", "payload": {"plateId": plate}}));
-    }
-    for animal in &unlocks.animals {
-        messages.push(json!({"path": "fireworkAnimalUnlock", "payload": {"animalId": animal}}));
-    }
-    crate::activities::push::append_encoded(push, messages)
+    crate::activities::push::append_encoded(push, unlocks.messages())
 }

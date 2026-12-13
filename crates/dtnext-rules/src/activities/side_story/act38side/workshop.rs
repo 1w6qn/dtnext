@@ -33,6 +33,31 @@ fn unlocked(state: &mut PlayerState, row: Record<'_>) -> bool {
         .is_none_or(|stage| stage.is_empty() || passed(state, stage))
 }
 
+impl Unlocks {
+    pub fn messages(&self) -> Vec<Value> {
+        let mut messages = Vec::new();
+        if self.workshop {
+            messages.push(json!({"path": "fireworkUnlock", "payload": {}}));
+        }
+        for plate in &self.plates {
+            messages.push(json!({"path": "fireworkPlateUnlock", "payload": {"plateId": plate}}));
+        }
+        for animal in &self.animals {
+            messages.push(json!({"path": "fireworkAnimalUnlock", "payload": {"animalId": animal}}));
+        }
+        messages
+    }
+}
+
+pub(super) fn refresh_pending(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+    let initialized = state.contains(&["firework", "unlock"]);
+    let unlocks = refresh(state, package)?;
+    if initialized {
+        crate::system_push::enqueue_messages(state, unlocks.messages())?;
+    }
+    Ok(())
+}
+
 pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> Result<Unlocks, RuleError> {
     let config = table(package)?;
     let plates = definitions(config, "PlateData")?;
@@ -148,7 +173,7 @@ pub fn apply(
                     return Err(RuleError::bad_request("烟花设计含重复样片"));
                 }
             }
-            refresh(state, package)?;
+            refresh_pending(state, package)?;
             state.set_value(&["firework", "plate", "slots"], json!(slots))?;
         }
         Action::ChangeAnimal(id) => {
@@ -162,7 +187,7 @@ pub fn apply(
             if !available {
                 return Err(RuleError::bad_request("兽主装药尚未解锁"));
             }
-            refresh(state, package)?;
+            refresh_pending(state, package)?;
             state.set_value(&["firework", "animal", "select"], json!(id))?;
         }
     }

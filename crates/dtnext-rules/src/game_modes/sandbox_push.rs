@@ -330,6 +330,21 @@ pub(super) fn v2(
     out
 }
 
+pub(super) fn v3_achievements(topic: &str, before: &Value, after: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    each(
+        &mut out,
+        "sandboxV3Achievement",
+        topic,
+        "achievementId",
+        newly(
+            &before["collect"]["complete"]["achievement"],
+            &after["collect"]["complete"]["achievement"],
+        ),
+    );
+    out
+}
+
 pub(super) fn v3(
     topic: &str,
     data: &Value,
@@ -337,19 +352,7 @@ pub(super) fn v3(
     after: &Value,
     completed_quests: &[String],
 ) -> Vec<Value> {
-    let mut out = Vec::new();
-    for (key, path, field) in [("achievement", "sandboxV3Achievement", "achievementId")] {
-        each(
-            &mut out,
-            path,
-            topic,
-            field,
-            newly(
-                &before["collect"]["complete"][key],
-                &after["collect"]["complete"][key],
-            ),
-        );
-    }
+    let mut out = v3_achievements(topic, before, after);
     each(
         &mut out,
         "sandboxV3HomeShopGoodUnlock",

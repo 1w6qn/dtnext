@@ -75,15 +75,21 @@ pub fn refresh(
     }
     crate::mission::refresh_informant(state, package, now)?;
     let activity = content::load(package, id)?;
-    let opened = initialize(state, id, &activity)?;
+    let opened = initialize(state, id, &activity, cleared_stage.is_none())?;
     Ok(opened.then(|| id.to_owned()))
 }
 
-fn initialize(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<bool, RuleError> {
+fn initialize(
+    state: &mut PlayerState,
+    id: &str,
+    activity: &Activity,
+    defer_push: bool,
+) -> Result<bool, RuleError> {
     let open_path = ["activity", TYPE, id, "outerOpen"];
-    let was_open = state
-        .get(&open_path)
-        .is_some_and(|flag| flag == true || flag == 1);
+    let previous = state.get(&open_path).and_then(|value| {
+        value.as_bool().or_else(|| value.as_i64().map(|flag| flag == 1))
+    });
+    let was_open = previous == Some(true);
     let should_open =
         was_open || (passed(state, MAIN_ENTRY) && passed(state, &activity.entry_stage));
     let tokens = currency_count(state, id, &activity.token_id, "informantPt");
@@ -115,7 +121,11 @@ fn initialize(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<
     let game_path = ["activity", TYPE, id, "game"];
     state.set_if_missing(&game_path, || Value::Null)?;
     state.set_value(&open_path, json!(should_open))?;
-    Ok(should_open && !was_open)
+    let opened = should_open && !was_open;
+    if defer_push && opened && previous == Some(false) {
+        crate::system_push::enqueue(state, "act44sideOuterOpen", json!({"actId": id}))?;
+    }
+    Ok(opened && !defer_push)
 }
 
 pub(crate) fn passed(state: &mut PlayerState, stage: &str) -> bool {
@@ -136,7 +146,7 @@ pub fn apply(
     if !passed(state, MAIN_ENTRY) {
         return Err(RuleError::bad_request("请先通关主线 1-10"));
     }
-    initialize(state, activity_id, &activity)?;
+    initialize(state, activity_id, &activity, true)?;
     if state.get(&["activity", TYPE, activity_id, "outerOpen"]) != Some(Value::Bool(true)) {
         return Err(RuleError::bad_request("请先通关 AT-TR-1"));
     }

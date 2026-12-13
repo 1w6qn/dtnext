@@ -366,24 +366,21 @@ fn recruit_marker(pkg: &Package, id: &str) -> Option<String> {
         .text("char_buff")
 }
 
-pub(in crate::rlv2) fn assigned_on_recruit(
-    pkg: &Package,
-    before: &Value,
-    after: &Value,
-    buff: &str,
-) -> bool {
-    // bind_recruit 发完专属提示后会把对应藏品标为已使用。
-    instances(after)
-        .filter(|(slot, row)| {
-            row["used"].as_bool() == Some(true)
-                && before["inventory"]["relic"][*slot]["used"].as_bool() != Some(true)
+fn upgrade_marker(id: &str) -> Option<String> {
+    let ordinal = id.strip_prefix("rogue_6_relic_assign_")?.parse::<i64>().ok()?;
+    (1..=8).contains(&ordinal).then(|| format!("rogue_6_from_relic_{ordinal}"))
+}
+
+pub(in crate::rlv2) fn assignment_markers(pkg: &Package, id: &str) -> impl Iterator<Item = String> {
+    relic_buffs(pkg, THEME, id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|effect| match effect.key.as_str() {
+            "rand_gain_char_buff" => effect.text("char_buff_list"),
+            "next_recruit_upgrade_char_buff" => effect.text("char_buff"),
+            _ => None,
         })
-        .filter_map(|(_, row)| row["id"].as_str())
-        .any(|id| {
-            id.strip_prefix("rogue_6_relic_assign_").is_some_and(|ordinal| {
-                buff.strip_prefix("rogue_6_from_relic_") == Some(ordinal)
-            }) || recruit_marker(pkg, id).as_deref() == Some(buff)
-        })
+        .chain(upgrade_marker(id))
 }
 
 pub(in crate::rlv2) fn bind_recruit(
@@ -400,20 +397,15 @@ pub(in crate::rlv2) fn bind_recruit(
         let source = instances(current)
             .filter_map(|(_, row)| row["id"].as_str())
             .filter_map(|id| {
-                let ordinal = id
-                    .strip_prefix("rogue_6_relic_assign_")?
-                    .parse::<i64>()
-                    .ok()?;
-                ((1..=8).contains(&ordinal)
-                    && relic_buffs(pkg, THEME, id)?.iter().any(|effect| {
-                        effect.key == "immediate_reward"
-                            && effect.text("id").as_deref() == Some(ticket_id)
-                    }))
-                .then_some((id.to_owned(), ordinal))
+                let marker = upgrade_marker(id)?;
+                relic_buffs(pkg, THEME, id)?.iter().any(|effect| {
+                    effect.key == "immediate_reward"
+                        && effect.text("id").as_deref() == Some(ticket_id)
+                }).then_some((id.to_owned(), marker))
             })
             .next();
-        if let Some((id, ordinal)) = source {
-            if add_char_buff(operator, &format!("rogue_6_from_relic_{ordinal}")) {
+        if let Some((id, marker)) = source {
+            if add_char_buff(operator, &marker) {
                 notify(&id);
             }
             mark_used(current, &id);

@@ -349,6 +349,13 @@ pub fn refresh_compiled(
     }
     let mut events = Vec::new();
     refresh_progress(&mut progress, state, &activity, now, &mut events);
+    if cleared_stage.is_none() {
+        if previous.as_ref().is_some_and(|saved| saved["outerOpen"].is_boolean()) {
+            crate::system_push::enqueue_messages(state, std::mem::take(&mut events))?;
+        } else {
+            events.clear();
+        }
+    }
     let mut update = save(state, previous, progress, events)?;
     WALLET.credit(state, 0)?;
     crate::mission::refresh_act54side_missions(state, package, now)?;

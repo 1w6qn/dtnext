@@ -145,6 +145,7 @@ impl ShardWorker {
                     let medals = dtnext_rules::refresh_sync(
                         state, package, ts, &mut player.sync_cache,
                     )?.medals.finished_ids;
+                    messages.extend(dtnext_rules::battle::continuous::take_previous_session_notices(state)?);
                     if !medals.is_empty() {
                         messages.push(json!({"path":"medalFinish", "payload":{"idList":medals}}));
                     }

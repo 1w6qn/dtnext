@@ -13,7 +13,7 @@ impl ShardWorker {
             return Ok(());
         }
         self.commit_activity_refresh(uid, now, persist::OP_ACT45SIDE, |state, package, now| {
-            act45side::refresh(state, package, now)?;
+            act45side::refresh_for_sync(state, package, now)?;
             dtnext_rules::mission::refresh_act45side_missions(state, package, now)
         })
     }
@@ -35,7 +35,9 @@ impl ShardWorker {
                     delta.as_bytes(),
                 ),
             };
-            Ok(body)
+            crate::activities::push::attach(&mut player.player, body, |path| {
+                matches!(path, "act45sideUnlockPlatform" | "act45sideUnlockChar")
+            })
         })
     }
 }

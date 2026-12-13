@@ -296,25 +296,6 @@ fn refresh_entries(
     Ok(entry_operation)
 }
 
-pub(super) fn take_notices(state: &mut PlayerState, take: bool) -> Result<Vec<Value>, ShardError> {
-    if !take {
-        return Ok(Vec::new());
-    }
-    Ok(dtnext_rules::system_push::take_activity(state, |path| {
-        path.starts_with("act1halfidle")
-            || path.starts_with("siracusaMap")
-            || path.starts_with("mainlineClue")
-            || matches!(
-                path,
-                "exploreUnlock"
-                    | "exploreUnlockNewStage"
-                    | "act24sideUnlockHuntInfoBook"
-                    | "act29sideUnlockToken"
-                    | "unlockCarFactory"
-            )
-    })?)
-}
-
 pub(super) fn start_operation(
     stage: &str,
     package: Option<&Package>,

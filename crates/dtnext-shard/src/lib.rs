@@ -1575,7 +1575,8 @@ impl ShardWorker {
         self.commit_staged_request(
             uid,
             |player, package| player.finish_story_stage_response(now, stage_id, package),
-            |worker, staged, (reply, counter)| {
+            |worker, staged, (mut reply, counter)| {
+                worker.attach_reward_notices(uid, staged, now, &mut reply)?;
                 if let Some(counter) = counter {
                     worker.commit_checkin_counter(
                         uid,

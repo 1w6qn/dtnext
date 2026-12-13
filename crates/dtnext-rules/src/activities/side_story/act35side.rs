@@ -111,12 +111,7 @@ pub fn refresh(
         return Ok(None);
     }
     let id = &activity.id;
-    let was_unlocked = state
-        .get(&["activity", ACTIVITY_TYPE, id, "unlock"])
-        .and_then(|map| map.as_object().map(|map| !map.is_empty()))
-        .unwrap_or(false);
-    initialize(state, &activity)?;
-    let unlocked = unlock_courses(state, &activity, now)?;
+    let (was_unlocked, unlocked) = refresh_courses(state, &activity, now, battle.is_none())?;
     if let Some((stage, kills)) = battle {
         if stage == activity.campaign_stage && now <= activity.end_ts && kills > 0 {
             let path = ["activity", ACTIVITY_TYPE, id, "campaignCnt"];
@@ -156,8 +151,12 @@ pub fn apply(
     if !(activity.start_ts..=deadline).contains(&now) || !entry_unlocked(state, &activity) {
         return Err(RuleError::bad_request("宝石铭刻尚未开放"));
     }
-    initialize(state, &activity)?;
-    unlock_courses(state, &activity, now)?;
+    if matches!(action, Action::Settle) {
+        // 结算在写入最新通关记录后一次性收集定时和前置解锁。
+        initialize(state, &activity)?;
+    } else {
+        refresh_courses(state, &activity, now, true)?;
+    }
 
     let saved = read_course(state, activity_id)?;
     let path = ["activity", ACTIVITY_TYPE, activity_id, "carving"];
@@ -305,6 +304,28 @@ fn initialize(state: &mut PlayerState, activity: &Activity) -> Result<(), RuleEr
         }
     }
     Ok(())
+}
+
+fn refresh_courses(
+    state: &mut PlayerState,
+    activity: &Activity,
+    now: i64,
+    notify_entry: bool,
+) -> Result<(bool, Vec<String>), RuleError> {
+    let previous = state.get(&["activity", ACTIVITY_TYPE, &activity.id, "unlock"]);
+    let baseline = previous.as_ref().and_then(Value::as_object);
+    let was_unlocked = baseline.is_some_and(|map| !map.is_empty());
+    initialize(state, activity)?;
+    let unlocked = unlock_courses(state, activity, now)?;
+    if !unlocked.is_empty() {
+        if was_unlocked {
+            crate::system_push::enqueue(state, "act35sideUnlockChallenge",
+                json!({"actId":activity.id,"unlock":unlocked}))?;
+        } else if notify_entry && baseline.is_some() {
+            crate::system_push::enqueue(state, "act35sideUnlockCarving", json!({"actId":activity.id}))?;
+        }
+    }
+    Ok((was_unlocked, unlocked))
 }
 
 fn unlock_courses(

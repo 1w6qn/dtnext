@@ -9,13 +9,12 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-    ) -> Result<Option<String>, ShardError> {
+    ) -> Result<(), ShardError> {
         if !self.resources.package.as_deref().is_some_and(|package| act44side::may_refresh(package, now)) {
-            return Ok(None);
+            return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_ACT44SIDE, |player, package| {
-            let Some(package) = package else { return Ok(None) };
-            Ok(act44side::refresh(&mut player.player, package, now, None)?)
+        self.commit_activity_refresh(uid, now, persist::OP_ACT44SIDE, |state, package, now| {
+            act44side::refresh(state, package, now, None)
         })
     }
 
@@ -45,7 +44,8 @@ impl ShardWorker {
             } else {
                 player.take_delta_part()
             };
-            Ok(encode(delta.as_bytes()))
+            crate::activities::push::attach(&mut player.player, encode(delta.as_bytes()),
+                |path| path == "act44sideOuterOpen")
         })
     }
 }

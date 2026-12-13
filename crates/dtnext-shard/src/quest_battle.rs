@@ -54,6 +54,7 @@ impl ShardWorker {
         let was_multiple = pending
             .as_ref()
             .is_some_and(|row| row.get("multipleTimes").is_some());
+        let notices = dtnext_rules::system_push::BattleNotices::capture(&mut prepared);
         let mut outcome = dtnext_rules::battle::battle_finish_with_patterns(
             &mut prepared,
             package,
@@ -76,10 +77,10 @@ impl ShardWorker {
         if outcome.six_star_extra.is_none() {
             social::record_battle_assist(&mut prepared, package, uid, now, pending.as_ref(), &outcome)?;
         }
-        let mut activity_notices = if outcome.six_star_extra.is_some() {
-            Vec::new()
+        let mut activity_notices = if outcome.applied && outcome.six_star_extra.is_none() {
+            notices.take(&mut prepared)?
         } else {
-            activity::take_notices(&mut prepared, outcome.applied)?
+            Vec::new()
         };
         if outcome.applied {
             let previous = &self.players.get(uid).expect("prepared battle player").player;
