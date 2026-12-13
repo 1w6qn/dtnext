@@ -14,19 +14,6 @@ fn constant(pkg: &Package) -> Option<Record<'_>> {
         .table("Constant")
 }
 
-pub(in crate::rlv2) fn topic_open(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
-    let stage = constant(pkg).and_then(|row| row.str("RogueSystemUnlockStage"));
-    stage.is_some_and(|stage| {
-        state
-            .get_i64(&["dungeon", "stages", stage, "state"])
-            .unwrap_or(0)
-            >= 2
-    }) && pkg
-        .record(RLV2_TABLE, "Topics", THEME)
-        .and_then(|row| row.i64("StartTime"))
-        .is_some_and(|start| now >= start)
-}
-
 fn opened(detail: &Record<'_>, enroll: Option<&str>, now: i64) -> bool {
     enroll.filter(|id| !id.is_empty()).is_none_or(|id| {
         scrap::row(detail, "Enrolls", id)
@@ -121,9 +108,6 @@ pub(in crate::rlv2) fn check_entry(
         return Err(RuleError::bad_request("请先结算当前集成战略对局"));
     }
     let constants = constant(pkg);
-    if !topic_open(state, pkg, now) {
-        return Err(RuleError::bad_request("萨卡兹的无终奇语尚未开放"));
-    }
     if !difficulty_open(detail, mode, args.mode_grade, now) {
         return Err(RuleError::bad_request("该探索难度尚未开放"));
     }
@@ -240,7 +224,7 @@ pub(crate) fn sync(
     now: i64,
     checked: &mut Option<Arc<CheckedSarkaz>>,
 ) -> Result<(), RuleError> {
-    if !topic_open(state, pkg, now) {
+    if !common::topic_open(state, pkg, THEME, now) {
         return Ok(());
     }
     if checked.as_ref().is_some_and(|last| {

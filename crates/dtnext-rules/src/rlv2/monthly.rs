@@ -144,7 +144,7 @@ pub fn refresh_month_mission(
     if !matches!(theme, THEME | JIYUAN | RL04) || current_theme(state).is_some() {
         return Ok(false);
     }
-    if theme == RL04 && !super::sarkaz_progress::topic_open(state, pkg, now) {
+    if !super::common::topic_open(state, pkg, theme, now) {
         return Ok(false);
     }
     let Some(detail) = detail(pkg, theme) else {

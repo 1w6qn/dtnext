@@ -68,11 +68,6 @@ pub(in crate::rlv2) fn check_entry(
     if current_theme(state).is_some() {
         return Err(RuleError::bad_request("请先结算当前集成战略对局"));
     }
-    if pkg.record(RLV2_TABLE, "Topics", THEME)
-        .and_then(|row| row.i64("StartTime")).is_some_and(|start| now < start)
-    {
-        return Err(RuleError::bad_request("界园主题尚未开放"));
-    }
     let row = difficulty(detail, mode, args.mode_grade)
         .filter(|row| open(detail, row, now))
         .ok_or_else(|| RuleError::bad_request("该界园行动模式或难度尚未开放"))?;
