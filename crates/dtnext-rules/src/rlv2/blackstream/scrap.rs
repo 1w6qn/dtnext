@@ -1223,10 +1223,11 @@ pub(in crate::rlv2) fn apply_band(
     current: &mut Value,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let Some(buffs) = relic_buffs(pkg, THEME, id) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
+    let mut pushes = Vec::new();
     for buff in buffs
         .into_iter()
         .filter(|buff| buff.key == "immediate_reward")
@@ -1236,7 +1237,7 @@ pub(in crate::rlv2) fn apply_band(
         };
         let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 32);
         if reward == "rogue_6_max_weight" {
-            adjust_limit(current, count)?;
+            pushes.extend(adjust_limit(current, count)?);
         } else if reward.starts_with("pool_scrap_") || kind(pkg, &reward).is_some() {
             for i in 0..count {
                 let next = if reward.starts_with("pool_scrap_") {
@@ -1257,12 +1258,12 @@ pub(in crate::rlv2) fn apply_band(
                     Some(reward.clone())
                 };
                 if let Some(next) = next {
-                    gain(state, pkg, current, &next, now)?;
+                    pushes.extend(gain(state, pkg, current, &next, now)?);
                 }
             }
         }
     }
-    Ok(())
+    Ok(pushes)
 }
 
 pub(in crate::rlv2) fn apply_legacy_choices(

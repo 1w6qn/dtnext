@@ -407,6 +407,8 @@ TOP 遗留（按优先级）：
 | 界园投钱结果产生额外弹出、兑换或同一吉凶等级 | `rlv2DrawCopperExtra`、`rlv2DrawCopperExchange`、`rlv2DrawCopperAllLuckyLevel`，均为 `{count}` |
 | 黑流树海收藏品实际为某干员新增标记（即刻或招募时）；结算后新增可进入的挑战 | `rlv2RelicAssignCharBuff {relicId,instIds}`；`rlv2UnlockChallenge {topicId,unlockChallengesList}` |
 
+- 黑流树海网格移动、移动开战、空步和行动力归零确认也比较操作前后的干员标记。黑潭耗尽行动力自动离开时，实际解除决斗禁用标记的干员与手动离开时一样收到 `rlv2LoseCharBuff` 提示。
+- 黑流树海和萨卡兹的 `chooseInitialRelic` 随响应返回所选分队即时奖励产生的消息，包括入箱零件的 `rlv2GotRandScrap`。无效选择或已消费的选择不重复发奖和提示。此处依据仓内发奖规则，未实机验证。
 - 片段、上限、干员增益移除的字段采用实况或客户端 DTO；其他新增触发点来自现有结算规则和对应 DTO，尚未在 PC 客户端逐项实机验证。
 - 推送和触发它的状态 delta 同响应返回，失败、无变化、WAL 重放不补发，也不写入存档。挑战已解锁到已完成不等于再次解锁。
 - PC 2.7.91 的 `UIPushMsgPath` 含 39 个集成战略常量，服务端有 37 个发送路径。界园雕伥结算伤害、残识藏品任务完成、资源实际倍增分别触发 `rlv2BattleEventSimpleEvilTemple`、`rlv2FinishRelicMission`、`rlv2ItemRandMultiply`。`rlv2BattleEventSimple` 缺少已核实的事件输入，`rlv2TraderReturn` 有常量但未确认需要独立通知。常量不代表客户端处理器已注册。
