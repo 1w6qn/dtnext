@@ -394,6 +394,15 @@ impl EffectState {
         if !economy.equipment_available(chess_id) {
             return Ok(());
         }
+        self.grant_selected_equipment(season, economy, chess_id)
+    }
+
+    pub(in super::super) fn grant_selected_equipment(
+        &mut self,
+        season: &Value,
+        economy: &mut Economy,
+        chess_id: &str,
+    ) -> Result<(), RuleError> {
         match economy.grant_equipment(season, chess_id, 0) {
             Err(RuleError::BadRequest(message)) if message == EQUIPMENT_RESERVE_FULL => {
                 economy.reserve_equipment_reward(chess_id);
