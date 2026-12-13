@@ -611,7 +611,7 @@ impl RoomJournal {
                 let previous = members(&room);
                 let before = room.revision();
                 // 截止时已经成队的匹配优先，迟到的取消请求仍须拿到队伍票据。
-                room.sync(package, data, now)?;
+                room.sync(package, data, now, business_now)?;
                 let cancelled = args["needLeave"].as_i64() == Some(1)
                     && room.cancel_queue(uid, now)?;
                 if !cancelled {
@@ -682,7 +682,7 @@ impl RoomJournal {
                         if room.scene_id() != string(args, "gameId") {
                             json!({"result":6, "battleInfo":room.summary(uid)?})
                         } else {
-                            room.quit(uid, data, now)?;
+                            room.quit(uid, data, now, business_now)?;
                             json!({"result":0, "battleInfo":room.summary(uid)?})
                         }
                     }
@@ -691,7 +691,7 @@ impl RoomJournal {
                     }
                     "settleGame" => {
                         if args["quitBattle"] == true {
-                            room.quit(uid, data, now)?;
+                            room.quit(uid, data, now, business_now)?;
                         }
                         let value = room.settle_player(state, package, data, uid, business_now)?;
                         if value["result"] == 0 {
@@ -702,7 +702,11 @@ impl RoomJournal {
                     _ => unreachable!("room endpoints filtered"),
                 };
                 if room.revision() != before {
-                    if matches!(action, "settleGame" | "getSceneInfo") || args["command"] == "changeMode" {
+                    let leaving = !data.is_legacy() && args["command"] == "leave" && value["left"] == true;
+                    if leaving && !player_wal_usable {
+                        return Err(ShardError::unavailable("离开卫戍协议联合队伍需要可用的玩家日志"));
+                    }
+                    if matches!(action, "settleGame" | "getSceneInfo") || args["command"] == "changeMode" || leaving {
                         self.prepare_room(uid, state, room, &previous, now, frames, held)?;
                         return Ok(Some(value));
                     }

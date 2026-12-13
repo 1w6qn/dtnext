@@ -42,7 +42,8 @@ async fn sync(ctx: PostContext<'_>, op: AccountSync) -> PlayerResponse {
 
 pub(crate) async fn sync_data(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
     let accept_gzip = ctx.accept_gzip;
-    sync(ctx, AccountSync::Data { accept_gzip }).await
+    let phase_now = ctx.clock.for_realtime_phases().server_time_seconds();
+    sync(ctx, AccountSync::Data { accept_gzip, phase_now }).await
 }
 pub(crate) async fn sync_status(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
     sync(ctx, AccountSync::Status).await

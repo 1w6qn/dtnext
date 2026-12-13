@@ -60,7 +60,7 @@ impl ShardWorker {
         Ok(())
     }
 
-    pub(super) fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
+    pub(super) fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool, phase_now: i64) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
         if dtnext_rules::onboarding::pending(state) && self.resources.package.is_some() {
@@ -77,14 +77,14 @@ impl ShardWorker {
         self.refresh_online_activities(uid, ts)?;
         self.refresh_fifth_anniv(uid, ts)?;
         self.refresh_online_modes(uid, ts)?;
-        self.refresh_autochess(uid, ts)?;
+        self.refresh_autochess(uid, ts, phase_now)?;
         self.refresh_autochess_verify1(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
         self.refresh_collection(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
         self.refresh_float_parade(uid, ts)?;
-        self.commit_account_sync(uid, ts, AccountSync::Data { accept_gzip })
+        self.commit_account_sync(uid, ts, AccountSync::Data { accept_gzip, phase_now })
     }
 
     pub(super) fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
@@ -154,7 +154,7 @@ impl ShardWorker {
             let push = (!messages.is_empty()).then(|| serde_json::to_vec(&messages)).transpose()?;
             let push = push.as_deref();
             Ok(match kind {
-                AccountSync::Data { accept_gzip } => player.sync_data_response(ts, accept_gzip, push),
+                AccountSync::Data { accept_gzip, .. } => player.sync_data_response(ts, accept_gzip, push),
                 AccountSync::Status => player.sync_status_reply(ts, push),
                 AccountSync::Push => player.sync_push_message_reply(ts, push),
             })

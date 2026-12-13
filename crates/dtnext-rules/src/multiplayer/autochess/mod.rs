@@ -60,9 +60,7 @@ pub fn execute(
     match action {
         "syncInfo" => {
             let battle_info = if data.is_legacy() {
-                simulation::sync_legacy_run(
-                    state, activity_id, args["serverAddress"].as_str().unwrap_or_default(), now,
-                )?
+                simulation::sync_legacy_run(state, activity_id, now, args)?
             } else {
                 simulation::battle_info(state, activity_id)?
             };

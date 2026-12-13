@@ -32,6 +32,17 @@ pub fn set_team(state: &mut PlayerState, activity: &str, team: Value) -> Result<
     Ok(())
 }
 
+pub fn clear_departed_team(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+    let activity = super::data::ACTIVITY_ID;
+    // 旧连接的离队通知可能晚于玩家加入下一支队伍。
+    if !id.is_empty() && state.get(&state_path(activity, &["team", "teamId"]))
+        .is_some_and(|current| current == id)
+    {
+        clear_stale_team(state, activity)?;
+    }
+    Ok(())
+}
+
 /// The cooperative journal is authoritative for multiplayer team membership.
 pub fn clear_stale_team(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
     if !is_legacy_activity(activity) && !simulation::has_run(state, activity)

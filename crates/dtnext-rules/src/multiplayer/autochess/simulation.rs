@@ -96,6 +96,8 @@ struct Run {
     damaged_rounds: u8,
     start_ts: i64,
     end_ts: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    phase_end_ts: Option<i64>,
     deadline: i64,
     pause_remaining: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -585,9 +587,10 @@ pub fn create_team(
     if !(0..=1).contains(&mode_range) || address.is_empty() {
         return Err(RuleError::bad_request("卫戍协议队伍配置无效"));
     }
+    let phase_now = args["phaseNow"].as_i64().unwrap_or(now);
     let protect = super::data::is_regulation_version(version)
         .then(|| season::state_path(activity, &["protectTs"]));
-    if protect.as_ref().is_some_and(|path| state.get_i64(path).unwrap_or(0) > now) {
+    if protect.as_ref().is_some_and(|path| state.get_i64(path).unwrap_or(0) > phase_now) {
         // AutoChessServiceCommonResultType::TOO_FAST; the client displays protectTs.
         return Ok(json!({"result": 1, "team": empty_team()}));
     }
@@ -595,7 +598,7 @@ pub fn create_team(
     // computes a deadline with the current package policy; reloads never rebase it.
     let protect = protect.map(|path| -> Result<_, RuleError> {
         let seconds = regulation_solo_reload_seconds(package, version)?;
-        let deadline = now.checked_add(seconds)
+        let deadline = phase_now.checked_add(seconds)
             .ok_or_else(|| RuleError::internal("Stronghold solo reload deadline overflow"))?;
         Ok((path, deadline))
     }).transpose()?;
@@ -757,6 +760,7 @@ fn compose_run(
         damaged_rounds: 0,
         start_ts: now,
         end_ts: 0,
+        phase_end_ts: None,
         deadline,
         pause_remaining: 0,
         paused_preparation_phase: None,
@@ -822,8 +826,25 @@ fn clear_team(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> 
     season::set_team(state, activity, empty_team())
 }
 
-fn finish(run: &mut Run, now: i64, code: i64) {
-    run.end_ts = now;
+#[derive(Clone, Copy)]
+struct RunTime {
+    business: i64,
+    phase: i64,
+}
+
+impl RunTime {
+    fn socket(args: &Value, phase: i64) -> Self {
+        Self { business: args["businessNow"].as_i64().unwrap_or(phase), phase }
+    }
+
+    fn http(args: &Value, business: i64) -> Self {
+        Self { business, phase: args["phaseNow"].as_i64().unwrap_or(business) }
+    }
+}
+
+fn finish(run: &mut Run, time: RunTime, code: i64) {
+    run.end_ts = time.business;
+    run.phase_end_ts = Some(time.phase);
     run.deadline = 0;
     run.phase = Phase::Finished;
     run.game_code = code;
@@ -1453,8 +1474,9 @@ fn end_round(
     data: &AutoChessData,
     season: &Value,
     args: &Value,
-    now: i64,
+    time: RunTime,
 ) -> Result<(), RuleError> {
+    let now = time.phase;
     let round = u8::try_from(int(args, "round"))
         .ok()
         .filter(|round| *round == run.round)
@@ -1497,7 +1519,7 @@ fn end_round(
         .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
     run.effects.finish_battle(season, &mut run.economy)?;
     if run.hp == 0 {
-        finish(run, now, 2);
+        finish(run, time, 2);
         return Ok(());
     }
     run.pass_round = round;
@@ -1511,8 +1533,9 @@ fn record_boss_outcome(
     run: &mut Run,
     data: &AutoChessData,
     season: &Value,
-    now: i64,
+    time: RunTime,
 ) -> Result<(), RuleError> {
+    let now = time.phase;
     let Some(boss) = run.boss.as_ref() else {
         return Ok(());
     };
@@ -1539,7 +1562,7 @@ fn record_boss_outcome(
             return Ok(());
         }
     }
-    finish(run, now, if run.boss_record.is_empty() { 2 } else { 3 });
+    finish(run, time, if run.boss_record.is_empty() { 2 } else { 3 });
     Ok(())
 }
 
@@ -1556,10 +1579,10 @@ fn tick(
     package: &Package,
     data: &AutoChessData,
     season: &Value,
-    now: i64,
+    time: RunTime,
 ) -> Result<(), RuleError> {
-    if run.phase == Phase::Paused && run.legacy_reconnect_until.is_some_and(|end| now >= end) {
-        finish(run, now, 1);
+    let now = time.phase;
+    if expire_reconnect(run, time) {
         return Ok(());
     }
     if run.deadline == 0 || now < run.deadline {
@@ -1610,6 +1633,7 @@ pub fn socket_command(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
+    let time = RunTime::socket(args, now);
     let (mut run, team) = run_for_ticket(state, args)?;
     run.refresh_equipment_stock(EquipmentStock::default());
     if !team && run.phase.is_lobby() {
@@ -1626,7 +1650,7 @@ pub fn socket_command(
         && run.deadline > 0 && now >= run.deadline
     {
         let previous = run.phase;
-        tick(&mut run, package, data, season, now)?;
+        tick(&mut run, package, data, season, time)?;
         if previous != run.phase {
             run.save(state)?;
             let mut view = run.view(team, data);
@@ -1646,13 +1670,13 @@ pub fn socket_command(
                 run.deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
                 true
             } else {
-                tick(&mut run, package, data, season, now)?;
+                tick(&mut run, package, data, season, time)?;
                 run.phase != Phase::Briefing
             }
         }
         (true, "backTeam", _) | (_, "connect" | "tick", _) => {
             let previous = run.phase;
-            tick(&mut run, package, data, season, now)?;
+            tick(&mut run, package, data, season, time)?;
             previous != run.phase
         }
         (true, "leave", phase) if phase.is_lobby() => {
@@ -1709,7 +1733,7 @@ pub fn socket_command(
             true
         }
         (false, "quit", phase) if phase != Phase::Finished => {
-            finish(&mut run, now, 1);
+            finish(&mut run, time, 1);
             true
         }
         (false, "pause", Phase::Preparation) => {
@@ -1779,7 +1803,7 @@ pub fn socket_command(
             if int(args, "round") < i64::from(run.round) {
                 false
             } else {
-                end_round(&mut run, data, season, args, now)?;
+                end_round(&mut run, data, season, args, time)?;
                 true
             }
         }
@@ -1802,7 +1826,7 @@ pub fn socket_command(
             } else {
                 boss.timeout(step)?;
             }
-            record_boss_outcome(&mut run, data, season, now)?;
+            record_boss_outcome(&mut run, data, season, time)?;
             true
         }
         (false, "bossAdvance", _) => false,
@@ -1824,17 +1848,25 @@ pub fn socket_command(
     Ok(view)
 }
 
+fn expire_reconnect(run: &mut Run, time: RunTime) -> bool {
+    if run.phase == Phase::Paused && run.legacy_reconnect_until.is_some_and(|end| time.phase >= end) {
+        finish(run, time, 1);
+        return true;
+    }
+    false
+}
+
 pub(super) fn sync_legacy_run(
     state: &mut PlayerState,
     activity: &str,
-    address: &str,
     now: i64,
+    args: &Value,
 ) -> Result<Value, RuleError> {
     let Some(mut run) = Run::read(state, activity)?.filter(|run| !run.phase.is_lobby()) else {
         return Ok(Value::Null);
     };
-    if run.phase == Phase::Paused && run.legacy_reconnect_until.is_some_and(|end| now >= end) {
-        finish(&mut run, now, 1);
+    let address = text(args, "serverAddress");
+    if expire_reconnect(&mut run, RunTime::http(args, now)) {
         run.save(state)?;
     } else if run.phase != Phase::Finished && !address.is_empty() && run.address != address {
         run.address = address.to_owned();
@@ -2039,6 +2071,7 @@ pub fn http_command(
         .ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
     let receipt = ["dnExt", "autochess", "settlements", activity];
     let cached = state.get(&receipt);
+    let time = RunTime::http(args, now);
     let current = Run::read(state, activity)?;
     if action == "getSceneInfo" {
         let Some(mut run) = current.filter(|run| {
@@ -2049,6 +2082,10 @@ pub fn http_command(
         }) else {
             return Ok(json!({"result": 6, "sceneId": "", "address": "", "token": ""}));
         };
+        if expire_reconnect(&mut run, time) {
+            run.save(state)?;
+            return Ok(json!({"result": 6, "sceneId": "", "address": "", "token": ""}));
+        }
         let wanted_address = text(args, "serverAddress");
         if !wanted_address.is_empty() && wanted_address != run.address {
             run.address = wanted_address.to_owned();
@@ -2099,7 +2136,7 @@ pub fn http_command(
                 return Ok(json!({"result": 0, "battleInfo": empty_battle(activity)}));
             }
             if run.phase != Phase::Finished {
-                finish(&mut run, now, 1);
+                finish(&mut run, time, 1);
                 run.save(state)?;
             }
             Ok(json!({"result": 0, "battleInfo": run.battle_info()}))
@@ -2141,7 +2178,7 @@ pub fn http_command(
                 if args["quitBattle"] != true {
                     return Ok(json!({"result": 6, "gameSettleData": null}));
                 }
-                finish(&mut run, now, 1);
+                finish(&mut run, time, 1);
             }
             if run.game_code == 3 {
                 if let Ok(season) = run.season(data) {

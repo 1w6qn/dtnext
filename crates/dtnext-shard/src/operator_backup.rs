@@ -186,6 +186,7 @@ impl ShardWorker {
                 if equal {
                     return Ok(json!({"id":id,"applied":false}));
                 }
+                self.resources.check_room_commit_before_save_replace(uid).map_err(Conflict)?;
                 if index.len() >= MAX_BACKUPS {
                     return Err(Conflict("需要一个空备份位来保留恢复前的存档"));
                 }

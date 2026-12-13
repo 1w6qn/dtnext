@@ -15,6 +15,7 @@ pub fn execute(
     in_room: bool,
 ) -> Result<i64, RuleError> {
     let active = data.active_version(now).is_some_and(|(id, _)| id == activity);
+    let phase_now = args["phaseNow"].as_i64().unwrap_or(now);
     let path = ["invite", "ACTIVITY", activity];
     let mut entry = state.get(&path).unwrap_or_else(|| json!({"closeAccept":false}));
     let mut inbox = entry["inviteList"].as_array().cloned().unwrap_or_default();
@@ -22,11 +23,11 @@ pub fn execute(
         .filter(|ttl| *ttl > 0)
         .or_else(|| data.shared["constData"]["matchTimeMax"].as_i64().filter(|ttl| *ttl > 0))
         .unwrap_or(120);
-    inbox.retain(|row| active && row["ts"].as_i64().is_some_and(|ts| ts.saturating_add(ttl) > now));
+    inbox.retain(|row| active && row["ts"].as_i64().is_some_and(|ts| ts.saturating_add(ttl) > phase_now));
     let mut result = 0;
     let unavailable = |state: &mut PlayerState| -> Result<bool, RuleError> {
         Ok(in_room || season::check_entry(state, activity).is_err()
-            || state.get_i64(&season::state_path(activity, &["match", "bannedUntilTs"])).unwrap_or(0) > now
+            || state.get_i64(&season::state_path(activity, &["match", "bannedUntilTs"])).unwrap_or(0) > phase_now
             || super::simulation::solo_blocks_invite(state, data, activity, now)?)
     };
     match action {
@@ -42,7 +43,7 @@ pub fn execute(
             let from = sender(args)?;
             let cooldown = data.shared["constData"]["invitationSendCd"].as_i64().unwrap_or(0);
             let cooldown_path = ["dnExt", "autochess", "inviteSendAt", activity, from];
-            if state.get_i64(&cooldown_path).is_some_and(|ts| ts.saturating_add(cooldown) > now) {
+            if state.get_i64(&cooldown_path).is_some_and(|ts| ts.saturating_add(cooldown) > phase_now) {
                 return Ok(1);
             }
             let counter = ["dnExt", "autochess", "inviteIndex", activity];
@@ -53,9 +54,9 @@ pub fn execute(
             if inbox.len() >= 50 {
                 return Ok(2);
             }
-            inbox.push(json!({"uid":from, "idx":index, "ts":now, "msg":[room]}));
+            inbox.push(json!({"uid":from, "idx":index, "ts":phase_now, "msg":[room]}));
             state.set_value(&counter, json!(index))?;
-            state.set_value(&cooldown_path, json!(now))?;
+            state.set_value(&cooldown_path, json!(phase_now))?;
         }
         "inviteProcess" => {
             let from = sender(args)?;

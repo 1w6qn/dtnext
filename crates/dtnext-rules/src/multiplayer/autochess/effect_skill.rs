@@ -209,7 +209,7 @@ impl EffectState {
             .saturating_sub(progress.cost_discount)
             .clamp(0, i32::from(u8::MAX)) as u8;
         let skill_band = skill["bandId"].as_str().unwrap_or(band_id);
-        let yan_summons = band_id == "band_yan2"
+        let yan_summons = skill_band == "band_yan2"
             && buffs(season, "bondeffect_yan")
                 .find_map(|buff| buff.number("power_bond_char_cnt").ok())
                 .is_some_and(|threshold| {
