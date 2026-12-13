@@ -376,11 +376,31 @@ pub(in crate::rlv2) fn floor_options(state: &mut PlayerState) -> crate::rlv2::ma
     let current = state.get(&["rlv2", "current"]).unwrap_or_default();
     let long_box = has(&current, BOX);
     crate::rlv2::map::Rogue5FloorOptions {
+        winding_paths: learned(state, "rogue_5_outbuff_49"),
         expanded: learned(state, "rogue_5_outbuff_50"),
         long_box,
         expedition: long_box || learned(state, "rogue_5_outbuff_7"),
         duel: learned(state, "rogue_5_outbuff_8"),
     }
+}
+
+pub(in crate::rlv2) fn on_enter(
+    state: &mut PlayerState,
+    current: &mut Value,
+    zone: i64,
+    node_type: i64,
+) -> Result<(), RuleError> {
+    if node_type == EV_REST && !super::super::portal::is_sky_zone(current, zone)
+        && learned(state, "rogue_5_outbuff_51")
+    {
+        const KIT: &str = "rogue_5_divinationkit";
+        consumable_add(current, KIT, 2);
+        state.set_value(
+            &["rlv2", "current", "inventory", "consumable", KIT],
+            current["inventory"]["consumable"][KIT].clone(),
+        )?;
+    }
+    Ok(())
 }
 
 pub(in crate::rlv2) fn prepare_floor(current: &Value, map: &mut Value, zone: i64) {
@@ -672,6 +692,21 @@ pub(in crate::rlv2) fn profession_tickets(detail: &Record<'_>) -> Vec<String> {
         .collect()
 }
 
+const SHOP_REFRESH_LIMIT: i64 = 3;
+
+pub(in crate::rlv2) fn shop_refresh_limit(state: &mut PlayerState, sky: bool) -> i64 {
+    let skill = if sky { "rogue_5_outbuff_29" } else { "rogue_5_outbuff_5" };
+    if learned(state, skill) { SHOP_REFRESH_LIMIT } else { 0 }
+}
+
+pub(in crate::rlv2) fn shop_refresh_cost(current: &Value, remaining: i64) -> i64 {
+    if !(1..=SHOP_REFRESH_LIMIT).contains(&remaining) {
+        return 0;
+    }
+    let extra = current["game"]["modeGrade"].as_i64().unwrap_or(0) >= 12;
+    1 + SHOP_REFRESH_LIMIT - remaining + i64::from(extra)
+}
+
 pub(in crate::rlv2) fn is_sky_shop(current: &Value, zone: &str, node: &str) -> bool {
     zone.parse().ok()
         .and_then(|zone| super::super::portal::sky_node_kind(current, zone, node)) == Some("SHOP")
@@ -692,9 +727,9 @@ pub(in crate::rlv2) fn sky_shop(
     let visited = ["rlv2", "run", "jiyuanShopVisited"];
     let first = crate::ext::ext_get_i64(state, &visited).is_none();
     crate::ext::ext_set_i64(state, &visited, 1)?;
-    let refreshes = if learned(state, "rogue_5_outbuff_29") { 3 } else { 0 };
+    let refreshes = shop_refresh_limit(state, true);
     let shop = sky_shop_stock(
-        state, pkg, current, detail, zone, node, now, first, refreshes, 1,
+        state, pkg, current, detail, zone, node, now, first, refreshes,
     )?;
     save_sky_shop(state, zone, node, &shop)?;
     Ok(shop)
@@ -710,9 +745,9 @@ pub(in crate::rlv2) fn sky_shop_stock(
     now: i64,
     first: bool,
     refreshes: i64,
-    refresh_cost: i64,
 ) -> Result<Value, RuleError> {
     let event_index = next_event_index(state)?;
+    let round = shop_refresh_limit(state, true) - refreshes;
     let mut shop = build_shop_content(
         state,
         detail,
@@ -724,7 +759,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
         &[],
         now,
         event_index,
-        refresh_cost - 1,
+        round,
         None,
     );
     let hp = detail.table("GameConst")
@@ -784,7 +819,8 @@ pub(in crate::rlv2) fn sky_shop_stock(
     {
         goods.push(good("g_relic", item, 3));
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("sky-shop|{zone}|{node}|{refresh_cost}")));
+    let stock_seed = format!("sky-shop|{zone}|{node}|{}", round + 1);
+    let mut rng = SeededRng::new(seed(now, THEME, &stock_seed));
     let tickets: Vec<_> = item_pool(detail, THEME, "ticket").into_iter()
         .filter(|id| id.strip_prefix("rogue_5_recruit_ticket_").is_some_and(|suffix| {
             matches!(suffix, "pioneer" | "warrior" | "tank" | "sniper" | "medic" | "support" | "caster" | "special")
@@ -792,7 +828,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
     if !tickets.is_empty() {
         goods.push(good("g_ticket", &tickets[rng_below(&mut rng, tickets.len())], 2));
     }
-    if let Some((coin, _)) = super::super::jiyuan_copper::stock_coin(detail, now, &format!("sky-shop|{zone}|{node}|{refresh_cost}"), false) {
+    if let Some((coin, _)) = super::super::jiyuan_copper::stock_coin(detail, now, &stock_seed, false) {
         goods.push(good("g_copper", &coin, 3));
     }
     goods.push(good("g_coupon", "rogue_5_divinationkit", 2));
@@ -801,7 +837,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
     shop["hasBoss"] = json!(false);
     shop["showRefresh"] = json!(refreshes > 0);
     shop["refreshCnt"] = json!(refreshes);
-    shop["refreshCost"] = json!(refresh_cost);
+    shop["refreshCost"] = json!(shop_refresh_cost(current, refreshes));
     shop["bank"] =
         json!({"open": false, "canPut": false, "canWithdraw": false, "withdraw": 0, "cost": 0});
     Ok(shop)

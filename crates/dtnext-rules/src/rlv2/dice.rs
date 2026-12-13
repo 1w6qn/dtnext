@@ -159,6 +159,12 @@ pub fn dice_choice(
                                 == Some(refresh_target.as_str())
                         }) {
                             if let Some(shop) = shop_content(shop_event) {
+                                if theme == "rogue_2" {
+                                    super::shop::apply_caerula_roll(
+                                        state, pkg, &current, &shop, &mut rebuilt,
+                                        old_result["diceRoll"].as_i64().unwrap_or_default(), now, &refresh_target,
+                                    );
+                                }
                                 rebuilt["bank"] = shop["bank"].clone();
                                 replace_shop_content(shop_event, rebuilt);
                             }

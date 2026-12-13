@@ -557,7 +557,8 @@ fn build_score(
     let cnt_zone = record_i64(record, "cntZone");
     let rl06 = theme == "rogue_6";
     let legacy_tier = cnt_zone - if success == 1 { 0 } else { 1 };
-    let zone_tier = if rl06 {
+    // 换层后到首个节点前，trace 尚未包含已进入的新层。
+    let zone_tier = if rl06 || (theme == super::sami_story::THEME && mode == "NORMAL") {
         crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
             .unwrap_or(0).saturating_add(i64::from(success == 1)).clamp(0, 7)
     } else if theme == "rogue_5" && mode == "NORMAL" {

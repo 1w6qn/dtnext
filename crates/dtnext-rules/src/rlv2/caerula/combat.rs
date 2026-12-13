@@ -235,7 +235,8 @@ pub(in crate::rlv2) fn finish(
     add_property_i64(player, "shield", -shield_loss);
     add_hp(player, "current", -hp_loss);
     let combat_hp = hp - hp_loss;
-    let victory = outcome.complete_state >= 2 && combat_hp > 0;
+    let victory = outcome.victory() && combat_hp > 0;
+    let perfect = victory && outcome.perfect_after_damage((shield_loss, hp_loss));
     let base_light_loss =
         5 * (i64::from(hp_loss > 0) + i64::from(combat_hp.saturating_mul(2) < hp_max));
     let mut light_scale = 1.0_f64;
@@ -256,7 +257,7 @@ pub(in crate::rlv2) fn finish(
         }
         let count = buff.num("count").unwrap_or(0.0) as i64;
         match (buff.key.as_str(), buff.text("id").as_deref()) {
-            ("gain_on_perfect", Some("rogue_2_san")) if victory && hp_loss == 0 => {
+            ("gain_on_perfect", Some("rogue_2_san")) if perfect => {
                 light_gain += count;
             }
             ("battle_extra_reward", Some("rogue_2_san")) if count < 0 => {

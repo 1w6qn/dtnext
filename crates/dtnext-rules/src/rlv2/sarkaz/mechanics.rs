@@ -628,6 +628,15 @@ pub(in crate::rlv2) fn reward_candidates(
     Ok(items)
 }
 
+pub(in crate::rlv2) fn relic_upgrade(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "rogue_4_relic_res_8" => Some(("BATTLE_SHOP", "node_update_9")),
+        "rogue_4_relic_res_9" => Some(("ALCHEMY", "node_update_12")),
+        "rogue_4_relic_res_16" => Some(("ALCHEMY", "node_update_14")),
+        _ => None,
+    }
+}
+
 pub(in crate::rlv2) fn relic_candidates<'a>(
     pkg: &'a Package,
     current: &Value,
@@ -649,18 +658,9 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
                 && !id.starts_with("rogue_4_relic_final_")
                 && !id.starts_with("rogue_4_relic_encounter_")
                 && !selected_items(current, id, "relic")
-                && match id {
-                    "rogue_4_relic_res_8" => {
-                        super::super::sarkaz_upgrade::unlocked(current, "BATTLE_SHOP", "node_update_9")
-                    }
-                    "rogue_4_relic_res_9" => {
-                        super::super::sarkaz_upgrade::unlocked(current, "ALCHEMY", "node_update_12")
-                    }
-                    "rogue_4_relic_res_16" => {
-                        super::super::sarkaz_upgrade::unlocked(current, "ALCHEMY", "node_update_14")
-                    }
-                    _ => true,
-                })
+                && relic_upgrade(id).is_none_or(|(ty, upgrade)| {
+                    super::super::sarkaz_upgrade::unlocked(current, ty, upgrade)
+                }))
             .then_some(id)
         })
         .collect())
@@ -916,6 +916,10 @@ pub fn alchemy_reward(
 }
 
 const DEVELOPMENTS: &[&str] = &["rlv2", "run", "sarkaz", "developments"];
+
+pub(in crate::rlv2) fn development_unlocked(state: &mut PlayerState, id: &str) -> bool {
+    buff_unlocked(crate::ext::ext_get(state, DEVELOPMENTS).as_ref(), id)
+}
 
 pub(in crate::rlv2) fn narrator(
     pkg: &Package,

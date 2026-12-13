@@ -29,6 +29,9 @@ pub(in crate::rlv2) fn mark_shop_used(state: &mut PlayerState, zone: &str) -> Re
 }
 
 pub(in crate::rlv2) fn project(state: &mut PlayerState, pkg: &Package, current: &Value, zone: &mut Value) {
+    if super::upgrade::unlocked(current, "REST", "node_update_5") {
+        super::upgrade::open_rest_routes(zone);
+    }
     let count = sarkaz_mechanics::buff_amount(pkg, current, "add_node_refresh_count", "count");
     let base = i64::from(super::super::sarkaz_challenge::id(current) != Some(5));
     let free_shop = zone["id"]

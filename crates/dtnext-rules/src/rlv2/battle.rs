@@ -41,6 +41,10 @@ impl BattleOutcome {
         self.complete_state == 3
     }
 
+    pub(super) fn perfect_after_damage(&self, (shield_loss, hp_loss): (i64, i64)) -> bool {
+        hp_loss == 0 && (self.perfect() || shield_loss > 0)
+    }
+
     pub(super) fn victory(&self) -> bool {
         self.complete_state >= 2
     }
@@ -1254,9 +1258,9 @@ fn battle_finish_inner(
         None
     };
     // 以结算后的实际扣血为准，仅损失护盾仍算完美。
-    let perfect = victory && battle_damage.1 == 0 && match theme.as_str() {
-        "rogue_3" => sami_perfect,
-        _ => outcome.perfect() || battle_damage.0 > 0,
+    let perfect = victory && match theme.as_str() {
+        "rogue_3" => sami_perfect && battle_damage.1 == 0,
+        _ => outcome.perfect_after_damage(battle_damage),
     };
     if let Some(mut current) = blackstream_current {
         push_messages.extend(scrap::on_battle(&mut current, perfect)?);
@@ -1623,7 +1627,7 @@ fn battle_finish_inner(
         if caerula_battle.hope != 0 {
             earn["populationMax"] = json!(earn["populationMax"].as_i64().unwrap_or(0) + caerula_battle.hope);
         }
-        if theme == "rogue_2" && victory && battle_damage.1 == 0 {
+        if theme == "rogue_2" && perfect {
             let hp = property["hp"]["current"].as_i64().unwrap_or(0) - caerula_battle.hp;
             super::caerula_progress::perfect_battle_shield(state, &mut property, &mut earn, hp);
         }

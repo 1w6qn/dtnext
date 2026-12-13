@@ -597,6 +597,12 @@ pub(super) fn build_scene_content(
         return Ok(caerula_commission::offer(detail, player, now, event_index));
     }
     let mut scenes = scene_pool(detail, theme, node_type);
+    let rest = (theme == sarkaz_mechanics::THEME && node_type == EV_REST)
+        .then(|| super::sarkaz_upgrade::rest_options(current));
+    if let Some((_, _, true)) = rest {
+        // 内容包只有 rest6 提供“寻找帮手”。
+        scenes.retain(|id| id == "scene_ro4_rest6_enter");
+    }
 
     if theme == "rogue_6" && node_type == 32 {
         let zone = player
@@ -643,7 +649,22 @@ pub(super) fn build_scene_content(
     let family_prefix = format!("choice_{stem}_");
     let all_choices = detail_choices(detail);
     let exact = encounter::scene_choices(detail, &scene_id);
-    let selected: Vec<&ChoiceRow> = if exact.is_empty() {
+    let selected: Vec<&ChoiceRow> = if let Some((options, count, recruit)) = rest {
+        let ids = options.map(|suffix| format!("{family_prefix}{suffix}"));
+        let mut selected: Vec<_> = pool_pick_indices(
+            &mut rng, &ids, count, pool_config, PoolKind::SceneChoice,
+        )
+        .into_iter()
+        .filter_map(|i| all_choices.iter().find(|choice| choice.id == ids[i]))
+        .collect();
+        for suffix in [11, 12] {
+            let id = format!("{family_prefix}{suffix}");
+            if (suffix == 11 && sarkaz_story::show_choice(current, &id)) || (suffix == 12 && recruit) {
+                selected.extend(all_choices.iter().find(|choice| choice.id == id));
+            }
+        }
+        selected
+    } else if exact.is_empty() {
         let family: Vec<_> = all_choices
             .iter()
             .filter(|choice| choice.id.starts_with(&family_prefix) && choice.ty != 1)
