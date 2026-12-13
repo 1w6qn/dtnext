@@ -449,13 +449,12 @@ impl SettleOutcome {
                 .map(|product| (product.item_id.clone(), product.count))
                 .collect::<Vec<_>>();
             crate::mission_on_manufacture_settle(state, package, now, &gained, batches)?;
-            let medals = crate::medal_progress::settle_event_counter_medals(
+            crate::system_push::settle_counter_medals(
                 state,
                 package,
                 now,
                 "BuildingManufactureProductTimes",
             )?;
-            crate::system_push::enqueue_medals(state, medals)?;
         }
         for product in &self.products {
             if let Some(seconds) = product.seconds {

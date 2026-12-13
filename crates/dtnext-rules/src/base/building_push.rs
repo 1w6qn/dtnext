@@ -20,8 +20,8 @@ pub fn refresh(
     let mut messages = Vec::new();
     refresh_music(state, package, now, &mut messages)?;
     refresh_formulas(state, package, formulas, &mut messages)?;
-    crate::recycle::refresh_pool_ids(state, package, now)?;
-    refresh_pools(state, &mut messages)?;
+    let pools = crate::recycle::refresh_pool_ids(state, package, now)?;
+    refresh_pools(state, pools, &mut messages)?;
     Ok(messages)
 }
 
@@ -161,34 +161,21 @@ fn refresh_formulas(
     Ok(())
 }
 
-fn refresh_pools(state: &mut PlayerState, messages: &mut Vec<Value>) -> Result<(), RuleError> {
+fn refresh_pools(
+    state: &mut PlayerState,
+    pools: BTreeMap<String, String>,
+    messages: &mut Vec<Value>,
+) -> Result<(), RuleError> {
     let baseline = ext::ext_get(state, POOLS_SEEN);
-    let mut seen: BTreeMap<String, String> = baseline
-        .as_ref()
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter_map(|(slot, pool)| Some((slot.clone(), pool.as_str()?.to_owned())))
-        .collect();
+    // 只有同一槽位连续两次观察到非空奖池才能判定切池。
     let mut updates = BTreeSet::new();
-    for slot in state
-        .object_keys(&["building", "rooms", "RECYCLE"])
-        .unwrap_or_default()
-    {
-        let Some(pool) = state
-            .get_str(&["building", "rooms", "RECYCLE", &slot, "poolId"])
-            .filter(|id| !id.is_empty())
-        else {
-            continue;
-        };
-        if seen
-            .insert(slot, pool.clone())
-            .is_some_and(|old| old != pool)
-        {
+    for (slot, pool) in &pools {
+        let previous = baseline.as_ref().and_then(|value| value.get(slot)).and_then(Value::as_str);
+        if previous.is_some_and(|old| !old.is_empty() && old != pool) {
             updates.insert(pool);
         }
     }
-    let next = json!(seen);
+    let next = json!(pools);
     if baseline.as_ref() != Some(&next) {
         ext::ext_set(state, POOLS_SEEN, next)?;
     }

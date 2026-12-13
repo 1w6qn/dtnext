@@ -62,6 +62,16 @@ pub(crate) fn enqueue_medals(state: &mut PlayerState, medals: Vec<String>) -> Re
     enqueue(state, "medalFinish", json!({"idList":medals}))
 }
 
+pub fn settle_counter_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    template: &str,
+) -> Result<(), RuleError> {
+    let medals = crate::medal_progress::settle_event_counter_medals(state, package, now, template)?;
+    enqueue_medals(state, medals)
+}
+
 pub(crate) fn settle_activity_medals(
     state: &mut PlayerState,
     package: &Package,
