@@ -261,22 +261,46 @@ pub(in crate::game_modes::sandbox_v3) fn record_achievement(
     progress: i64,
     target: i64,
 ) -> Result<()> {
-    if !ctx.data["achievementData"][id].is_object()
-        || list(&ctx.save["collect"]["complete"]["achievement"]).contains(&json!(id))
+    update_achievement(&mut ctx.save, ctx.data, id, progress, target)
+}
+
+pub(in crate::game_modes::sandbox_v3) fn record_zone_achievements(
+    save: &mut Value,
+    data: &Value,
+) -> Result<()> {
+    for index in 1..=4 {
+        let opened = save["map"]["zone"][format!("z_2_{index}")].is_object();
+        update_achievement(
+            save,
+            data,
+            &format!("achieve_3_{index}"),
+            i64::from(opened),
+            1,
+        )?;
+    }
+    Ok(())
+}
+
+fn update_achievement(
+    save: &mut Value,
+    data: &Value,
+    id: &str,
+    progress: i64,
+    target: i64,
+) -> Result<()> {
+    if !data["achievementData"][id].is_object()
+        || list(&save["collect"]["complete"]["achievement"]).contains(&json!(id))
     {
         return Ok(());
     }
-    let pending = &mut ctx.save["collect"]["pending"]["achievement"];
+    let pending = &mut save["collect"]["pending"]["achievement"];
     let progress = progress.max(number(&pending[id][0])).max(0);
     if progress >= target {
         pending
             .as_object_mut()
             .context("成就存档结构损坏")?
             .remove(id);
-        add_unique(
-            &mut ctx.save["collect"]["complete"]["achievement"],
-            json!(id),
-        )?;
+        add_unique(&mut save["collect"]["complete"]["achievement"], json!(id))?;
     } else {
         pending[id] = json!([progress, target]);
     }
@@ -453,10 +477,7 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
             1,
         )?;
     }
-    for index in 1..=4 {
-        let opened = ctx.save["map"]["zone"][format!("z_2_{index}")].is_object();
-        record_achievement(ctx, &format!("achieve_3_{index}"), i64::from(opened), 1)?;
-    }
+    record_zone_achievements(&mut ctx.save, ctx.data)?;
     for (index, difficulty) in [0, 3, 5].into_iter().enumerate() {
         let pass =
             number(&ctx.save["dungeon"]["difficulty"][format!("difficulty_{difficulty}")]["state"])
@@ -533,7 +554,7 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
             - number(&ctx.save["current"]["bag"]["coin"][gold]);
         accumulate(ctx, "achieve_3_27", spent, 1000)?;
     }
-    if action == Action::BattleFinish && ctx.private["lastBattle"] != before_private["lastBattle"] {
+    if action == Action::BattleFinish {
         let current = &ctx.save["current"];
         let saved = &current["save"];
         let previous_save = &before["current"]["save"];

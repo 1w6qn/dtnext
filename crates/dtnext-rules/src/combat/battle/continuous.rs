@@ -8,7 +8,7 @@ use super::{
     StandardBattleStartOutcome, COMPLETE_STATE, DUNGEON, PENDING_BATTLE,
 };
 use super::report::report_fields;
-use crate::ext::{ext_get, ext_set};
+use crate::ext::{ext_get, ext_get_i64, ext_read, ext_remove, ext_set};
 use crate::grant::merge_items;
 use crate::{GrantedItem, RuleError};
 
@@ -235,6 +235,28 @@ pub fn start(
     outcome.ap_fail_return += run.remaining_ap();
     *state = draft;
     Ok(outcome)
+}
+
+/// 新会话或其他战斗替换凭证时，已结算场次的通知仍属于玩家。
+/// 正常续战已把旧凭证标为 settled，由 advance 携带通知进入下一轮。
+pub(super) fn outstanding_notices(state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
+    if ext_get_i64(state, &["battle", PENDING_BATTLE, "settled"]) != Some(0) {
+        return Ok(Vec::new());
+    }
+    let path = &["battle", PENDING_BATTLE, "continuous", "notices"];
+    let Some(notices) = ext_read::<Vec<Value>>(state, path)? else {
+        return Ok(Vec::new());
+    };
+    ext_remove(state, path)?;
+    Ok(notices)
+}
+
+pub fn take_previous_session_notices(state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
+    let login = super::report::login_time_of(state);
+    if ext_get_i64(state, &["battle", PENDING_BATTLE, "loginTime"]).is_some_and(|ts| ts != login) {
+        return outstanding_notices(state);
+    }
+    Ok(Vec::new())
 }
 
 fn save(state: &mut PlayerState, run: &Run) -> Result<(), RuleError> {

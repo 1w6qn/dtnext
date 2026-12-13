@@ -70,17 +70,28 @@ pub(super) fn update(save: &mut Value, data: &Value, old: Vec<Value>) -> Result<
         }
     }
 
-    // 隐藏任务并行。内容表没有下发条件的项目继续保留导入进度。
-    for index in 1..=18 {
-        let id = format!("basenpcline_{index}");
-        if data["questData"][&id]["questLine"] != "basenpcline" {
+    // 第 19 项只见于内容表。未确认触发条件的访客仅在样本或存档已有记录时计入。
+    for (id, config) in rows(&data["questData"])? {
+        if config["questLine"] != "basenpcline" {
+            continue;
+        }
+        let Some(index) = id
+            .strip_prefix("basenpcline_")
+            .and_then(|s| s.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        let base_target = BASE_LEVELS.iter().find(|(key, _)| *key == index);
+        if base_target.is_none()
+            && !SIDE_STORIES.iter().any(|(key, _, _)| *key == index)
+            && !matches!(index, 1 | 8 | 9 | 14 | 16)
+        {
             continue;
         }
         let entry = pending
             .entry(id.clone())
             .or_insert_with(|| json!({"id": id, "state": 0, "progress": [[0, 1]]}));
-        let progress = if let Some((_, target)) = BASE_LEVELS.iter().find(|(key, _)| *key == index)
-        {
+        let progress = if let Some((_, target)) = base_target {
             Some((level.clamp(0, *target), *target))
         } else if completed_sides.contains_key(&index) || index == 1 && first_chapter_base {
             Some((1, 1))
@@ -93,13 +104,11 @@ pub(super) fn update(save: &mut Value, data: &Value, old: Vec<Value>) -> Result<
             entry["state"] = json!(number(&entry["state"]).max(i64::from(current == target)));
         }
     }
-    let mut quests = rows(&data["questData"])?
+    let mut quests = pending
         .iter()
-        .filter(|(_, config)| config["questLine"] == "basenpcline")
+        .filter(|(id, _)| data["questData"][id.as_str()]["questLine"] == "basenpcline")
         .peekable();
-    if quests.peek().is_some()
-        && quests.all(|(id, _)| pending.get(id).is_some_and(|entry| entry["state"] == 1))
-    {
+    if quests.peek().is_some() && quests.all(|(_, entry)| entry["state"] == 1) {
         add_unique(&mut save["quest"]["complete"], json!("basenpcline"))?;
         pending.retain(|id, _| data["questData"][id]["questLine"] != "basenpcline");
     }

@@ -203,6 +203,19 @@ pub fn refresh(
     refresh_hall(state, data, now)
 }
 
+pub fn refresh_for_sync(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let initialized = state.contains(&PLATFORM_PATH);
+    let messages = refresh(state, package, now)?;
+    if initialized {
+        crate::system_push::enqueue_messages(state, messages)?;
+    }
+    Ok(())
+}
+
 pub fn apply(
     state: &mut PlayerState,
     package: &Package,
@@ -215,7 +228,8 @@ pub fn apply(
     }
     let invalid = || RuleError::internal("无忧梦呓演出大厅内容缺失");
     let data = detail(package).ok_or_else(invalid)?;
-    refresh_hall(state, data, now)?;
+    let initialized = state.contains(&PLATFORM_PATH);
+    let messages = refresh_hall(state, data, now)?;
     if state.get(&PLATFORM_PATH) != Some(Value::Bool(true)) {
         return Err(RuleError::bad_request("演出大厅需通关 SS-1"));
     }
@@ -255,6 +269,9 @@ pub fn apply(
     let rewards = grant_rewards(state, Some(package), now, &rewards)?;
     for id in confirmed {
         state.set_i64(&["activity", TYPE, ID, kind, id], ACCEPTED)?;
+    }
+    if initialized {
+        crate::system_push::enqueue_messages(state, messages)?;
     }
     Ok(rewards)
 }

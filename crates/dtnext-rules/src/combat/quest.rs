@@ -634,17 +634,21 @@ pub fn cow_level_reward(
 
 // 主线记录奖励与主线缓存
 
+pub(crate) fn zone_mission_id(stage_id: &str) -> Option<&'static str> {
+    match stage_id {
+        "tough_12-06" => Some("main12_1"),
+        "tough_12-11" => Some("main12_2"),
+        "tough_12-18" => Some("main12_3"),
+        _ => None,
+    }
+}
+
 /// EP12 区域记录附加条件来自 ZoneMetaData.ZoneRecordMissionData：
 /// 磨难关三星且确认身份的暗探到达目标点。普通敌方漏怪不算该自定义事件。
 pub(crate) fn record_zone_mission(
     state: &mut PlayerState, package: &Package, stage_id: &str, rank: i64, stats: &Value,
 ) -> Result<(), RuleError> {
-    let expected = match stage_id {
-        "tough_12-06" => "main12_1",
-        "tough_12-11" => "main12_2",
-        "tough_12-18" => "main12_3",
-        _ => return Ok(()),
-    };
+    let Some(expected) = zone_mission_id(stage_id) else { return Ok(()) };
     if rank != crate::battle::COMPLETE_STATE
         || crate::mission::activity_battle_event_count(&stats["extraBattleInfo"], &Value::Null,
             "enemy_1313_wdfmr_2", "reachExit") < 1

@@ -1133,7 +1133,14 @@ pub(super) fn attach_transition_pushes(
     package: &Package,
 ) -> ShardResult {
     let Some(snapshot) = snapshot else { return Ok(reply) };
-    let additions = snapshot.after(state, package);
+    let additions = snapshot.after(state, package, || {
+        #[derive(serde::Deserialize)]
+        struct Envelope {
+            #[serde(rename = "pushMessage")]
+            pushes: Option<Vec<serde_json::Value>>,
+        }
+        serde_json::from_slice::<Envelope>(&reply.bytes).map(|body| body.pushes.unwrap_or_default())
+    })?;
     if additions.is_empty() { return Ok(reply) }
     reply.bytes = crate::response_push::attach(&reply.bytes, additions, true)?.into();
     Ok(reply)

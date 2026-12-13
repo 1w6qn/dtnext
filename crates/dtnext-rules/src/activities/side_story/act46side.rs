@@ -95,7 +95,7 @@ pub fn refresh(
     {
         return Ok(None);
     }
-    let opened = refresh_activity(state, &activity, now)?;
+    let opened = refresh_activity(state, &activity, now, cleared_stage.is_none())?;
     crate::grant::sync_act46_currency(state, id)?;
     crate::mission::refresh_act46side_missions(state, package, now)?;
     Ok(opened.then_some(activity.id))
@@ -105,10 +105,12 @@ fn refresh_activity(
     state: &mut PlayerState,
     activity: &Activity,
     now: i64,
+    defer_entry: bool,
 ) -> Result<bool, RuleError> {
     let id = &activity.id;
     let base = ["activity", TYPE, id];
-    let was_open = state.get(&["activity", TYPE, id, "outerOpen"]) == Some(Value::Bool(true));
+    let previous = state.get(&["activity", TYPE, id, "outerOpen"]);
+    let was_open = previous == Some(Value::Bool(true));
     let entry_passed = [MAIN_ENTRY, &activity.entry_requirement]
         .iter()
         .all(|stage| {
@@ -138,8 +140,16 @@ fn refresh_activity(
         }
         Some(_) => return Err(RuleError::internal("研发部活动存档结构无效")),
     }
-    unlock_stages(state, activity, now, open)?;
-    Ok(open && !was_open)
+    let stage = unlock_stages(state, activity, now, open)?;
+    if was_open {
+        if let Some(stage) = stage {
+            crate::system_push::enqueue(state, "act46sideMonoStageUnlock",
+                json!({"actId":id,"stageId":stage}))?;
+        }
+    } else if defer_entry && open && previous == Some(Value::Bool(false)) {
+        crate::system_push::enqueue(state, "act46sideOuterOpen", json!({"actId":id}))?;
+    }
+    Ok(open && !was_open && !defer_entry)
 }
 
 fn unlock_stages(
@@ -184,7 +194,7 @@ pub fn apply(
     if now < activity.start_ts || now > deadline {
         return Err(RuleError::bad_request("研发部当前未开放"));
     }
-    refresh_activity(state, &activity, now)?;
+    refresh_activity(state, &activity, now, true)?;
     if state.get(&["activity", TYPE, activity_id, "outerOpen"]) != Some(Value::Bool(true)) {
         return Err(RuleError::bad_request("请先通关研发部的前置关卡"));
     }

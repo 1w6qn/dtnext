@@ -410,6 +410,6 @@ TOP 遗留（按优先级）：
 - 片段、上限、干员增益移除的字段采用实况或客户端 DTO；其他新增触发点来自现有结算规则和对应 DTO，尚未在 PC 客户端逐项实机验证。
 - 推送和触发它的状态 delta 同响应返回，失败、无变化、WAL 重放不补发，也不写入存档。挑战已解锁到已完成不等于再次解锁。
 - PC 2.7.91 的 `UIPushMsgPath` 含 39 个集成战略常量，服务端有 37 个发送路径。界园雕伥结算伤害、残识藏品任务完成、资源实际倍增分别触发 `rlv2BattleEventSimpleEvilTemple`、`rlv2FinishRelicMission`、`rlv2ItemRandMultiply`。`rlv2BattleEventSimple` 缺少已核实的事件输入，`rlv2TraderReturn` 有常量但未确认需要独立通知。常量不代表客户端处理器已注册。
-- 同局新入队干员以空增益集为比较基准。黑流树海招募时已用藏品专属消息提示的标记不再重复发通用增益提示。该时机按仓内新增增益口径处理，未核实官服展示。
+- 同局新入队干员以空增益集为比较基准。黑流树海招募、晋升或即时分配时，按当次藏品专属消息中的干员实例及对应标记排除重复的通用增益提示，保留同批其他增益。该时机按仓内新增增益口径处理，未核实官服展示。
 
 2026 年 11 月的集成战略招募记录见[第 184 切片](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md#rlv2-recruit)和[当期审计](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/route-audit-2026-11.md#rlv2-recruit)。

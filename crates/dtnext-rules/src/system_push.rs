@@ -57,6 +57,31 @@ pub(crate) fn enqueue_messages(state: &mut PlayerState, messages: Vec<Value>) ->
     Ok(())
 }
 
+/// 战斗结算期间只追加事件。按追加位置取回本轮消息，保留更早的异步通知。
+pub struct BattleNotices(usize);
+
+impl BattleNotices {
+    pub fn capture(state: &mut PlayerState) -> Self {
+        Self(state.array_len(&[ext::EXT, PENDING[0], PENDING[1]]).unwrap_or(0))
+    }
+
+    pub fn take(self, state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
+        let Some(mut queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
+            return Ok(Vec::new());
+        };
+        if queue.len() <= self.0 {
+            return Ok(Vec::new());
+        }
+        let messages = queue.split_off(self.0);
+        if queue.is_empty() {
+            ext::ext_remove(state, PENDING)?;
+        } else {
+            ext::ext_set(state, PENDING, Value::Array(queue))?;
+        }
+        Ok(messages)
+    }
+}
+
 /// Take only the activity notifications carried by the current response.
 pub fn take_activity(
     state: &mut PlayerState,

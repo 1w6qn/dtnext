@@ -6,7 +6,7 @@ mod effects;
 mod progress;
 mod settle;
 
-pub(super) use progress::{record_battle_statistics, refresh_progress};
+pub(super) use progress::{record_battle_statistics, record_zone_achievements, refresh_progress};
 
 pub(super) fn initial(data: &Value) -> Result<Value> {
     let mut save = json!({

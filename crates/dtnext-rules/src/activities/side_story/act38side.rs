@@ -246,7 +246,10 @@ pub fn refresh(
     seed_stage_entries(state, package, now)?;
     crate::mission::refresh_firework_missions(state, package, now)?;
     if unlocked && workshop::available(state, package, now) {
-        return workshop::refresh(state, package);
+        if cleared_stage.is_some() {
+            return workshop::refresh(state, package);
+        }
+        workshop::refresh_pending(state, package)?;
     }
     Ok(Unlocks::default())
 }

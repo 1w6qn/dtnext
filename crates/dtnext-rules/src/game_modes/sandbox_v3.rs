@@ -298,8 +298,12 @@ pub fn select_topic(
     let path = [PARTITION, "template", TEMPLATE, topic];
     let mut save = player.get(&path).unwrap_or_default();
     let data = &content.topics[topic];
+    let mut response = if pin { json!({}) } else { json!({"result": 0}) };
     if save.is_null() && !pin {
         save = world::initial(data)?;
+        world::record_zone_achievements(&mut save, data)?;
+        let notices = super::sandbox_push::v3_achievements(topic, &Value::Null, &save);
+        super::sandbox_push::merge(&mut response, notices);
         player.set_value(&path, save.clone())?;
     } else if !pin
         && map_music_available(data, number(&save["base"]["level"]))
@@ -312,7 +316,7 @@ pub fn select_topic(
         &[PARTITION, if pin { "pin" } else { "topic" }],
         json!(topic),
     )?;
-    Ok(if pin { json!({}) } else { json!({"result": 0}) })
+    Ok(response)
 }
 
 fn summary(save: &Value) -> Value {
@@ -369,6 +373,15 @@ pub fn apply(
             economy::apply(&mut ctx, action, request)
         }
     }?;
+    let replay = match action {
+        BattleStart => ctx.private["battleSeq"] == previous_private["battleSeq"],
+        BattleFinish => ctx.private["lastBattle"] == previous_private["lastBattle"],
+        SettleGame => previous["current"].is_null(),
+        _ => false,
+    };
+    if replay {
+        return Ok(response);
+    }
     let completed_quests = world::refresh_progress(&mut ctx, action, &previous, &previous_private)?;
     if map_music_available(ctx.data, number(&ctx.save["base"]["level"])) {
         archive_map_music(&mut ctx.save["collect"]["complete"]["music"])?;

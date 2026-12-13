@@ -358,6 +358,8 @@ fn roll_stage_drops(
 
 /// 写一次战斗凭证（`dnExt.battle.pendingBattle`，只更新这个小子对象）。
 fn write_pending_battle(state: &mut PlayerState, pending: &Value) -> Result<(), RuleError> {
+    let notices = continuous::outstanding_notices(state)?;
+    crate::system_push::enqueue_messages(state, notices)?;
     ext_set(state, &["battle", PENDING_BATTLE], pending.clone())?;
     Ok(())
 }
@@ -2016,6 +2018,7 @@ fn battle_finish_checked(
         .then(|| volcano::edition(package, started_at, false))
         .flatten();
     if act24_id.is_some()
+        || crate::quest::zone_mission_id(&stage_id).is_some()
         || act27_id.is_some()
         || terra_battle
         || brawl_battle
