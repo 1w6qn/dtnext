@@ -185,7 +185,7 @@ struct Model<'a> {
     tick: BuildingTickResources<'a>,
     rooms: Vec<Room>,
     shortlist: BTreeMap<String, Vec<(i64, usize)>>,
-    gold_formula: String,
+    gold_formula: Option<String>,
     exp_formula: Option<String>,
     reserve: i64,
     delivery_floor: i64,
@@ -354,7 +354,8 @@ impl Model<'_> {
             proposals.push(strategies.clone());
         }
         let mut row: Vec<Vec<Vec<Action>>> = vec![Vec::new(); self.rooms.len()];
-        let mut all_gold = Vec::new();
+        let mut preferred = Vec::new();
+        let mut mixed = Vec::new();
         let mut refreshed_all = Vec::new();
         let mut taken = BTreeSet::new();
         for (index, r) in self.rooms.iter().enumerate() {
@@ -362,6 +363,14 @@ impl Model<'_> {
                 let current = current_formula(state, &r.id);
                 let active =
                     state.get_i64(&["building", "rooms", "MANUFACTURE", &r.id, "state"]) == Some(1);
+                if r.production.enabled && r.production.options.len() == 2 {
+                    let choices = [0, 1].map(|index| {
+                        let recipe = &r.production.options[index];
+                        (!active || current.as_ref() != Some(recipe))
+                            .then(|| Action::Formula(r.id.clone(), recipe.clone(), None))
+                    });
+                    mixed.push(choices);
+                }
                 for (choice, recipe) in r.production.options.iter().enumerate() {
                     if active && current.as_ref() == Some(recipe)
                         || !r.production.enabled
@@ -373,7 +382,7 @@ impl Model<'_> {
                     let action = Action::Formula(r.id.clone(), recipe.clone(), None);
                     row[index].push(vec![action.clone()]);
                     if choice == 0 {
-                        all_gold.push(action);
+                        preferred.push(action);
                     }
                 }
             }
@@ -475,39 +484,44 @@ impl Model<'_> {
                 row[index].push(vec![Action::Assign(r.id.clone(), team)]);
             }
         }
-        if !all_gold.is_empty() {
-            proposals.push(all_gold.clone());
+        if !preferred.is_empty() {
+            proposals.push(preferred.clone());
         }
-        // 混产既要比较同期开多个经验线，也要保留逐房的混合候选。
-        let mut alternate = Vec::new();
-        for r in &self.rooms {
-            if r.production.enabled && r.production.mandatory.is_none() {
-                if let Some(recipe) = r.production.options.get(1) {
-                    if current_formula(state, &r.id).as_ref() != Some(recipe) {
-                        alternate.push(Action::Formula(r.id.clone(), recipe.clone(), None));
-                    }
-                }
-            }
-        }
+        let alternate: Vec<_> = mixed.iter().filter_map(|pair| pair[1].clone()).collect();
         if !alternate.is_empty() {
             proposals.push(alternate);
         }
-        if !strategies.is_empty() && !all_gold.is_empty() {
-            proposals.push(strategies.iter().chain(&all_gold).cloned().collect());
+        if !strategies.is_empty() && !preferred.is_empty() {
+            proposals.push(strategies.iter().chain(&preferred).cloned().collect());
         }
         if !refreshed_all.is_empty() {
             proposals.push(refreshed_all.clone());
-            if !all_gold.is_empty() || !strategies.is_empty() {
+            if !preferred.is_empty() || !strategies.is_empty() {
                 proposals.push(
                     strategies
                         .into_iter()
-                        .chain(all_gold)
+                        .chain(preferred)
                         .chain(refreshed_all)
                         .collect(),
                 );
             }
         }
-        let mut seen: BTreeSet<_> = proposals.iter().cloned().collect();
+        let mut seen = BTreeSet::new();
+        proposals.retain(|plan| seen.insert(plan.clone()));
+        // 小布局直接覆盖全部二选一配方；分支不足时轮转分界，仍为换班留出空间。
+        let available = limit.saturating_sub(proposals.len());
+        let mixed_budget = if self.rooms.iter().any(|r| r.auto_assignment)
+            && self.options.max_staff_rooms_per_shift != Some(0)
+        {
+            available.div_ceil(2)
+        } else {
+            available
+        };
+        for plan in mixed_production(&mixed, mixed_budget) {
+            if seen.insert(plan.clone()) {
+                proposals.push(plan);
+            }
+        }
         // 各房间轮流取一个候选，不让操作者最多的房间吃光搜索预算。
         for rank in 0..row.iter().map(Vec::len).max().unwrap_or_default() {
             for options in &row {
@@ -728,6 +742,7 @@ impl Model<'_> {
                 state,
                 active,
                 &parent.orundum_materials_spent,
+                parent.orundum,
                 &mut required,
             );
         }
@@ -896,6 +911,32 @@ impl Model<'_> {
         });
         Ok(Some(next))
     }
+}
+
+fn mixed_production(choices: &[[Option<Action>; 2]], budget: usize) -> Vec<Vec<Action>> {
+    let n = choices.len();
+    if n < 2 || budget == 0 {
+        return Vec::new();
+    }
+    let plan = |select: &dyn Fn(usize) -> usize| {
+        choices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, pair)| pair[select(i)].clone())
+            .collect()
+    };
+    if let Some(count) = 1usize.checked_shl(n as u32).filter(|count| *count - 2 <= budget) {
+        return (1..count - 1)
+            .map(|mask| plan(&|i| (mask >> i) & 1))
+            .collect();
+    }
+    (0..budget.min(n.saturating_mul(n - 1)))
+        .map(|k| {
+            let offset = k / (n - 1);
+            let split = 1 + k % (n - 1);
+            plan(&|i| usize::from((i + offset) % n < split))
+        })
+        .collect()
 }
 
 fn drone_balance(state: &mut PlayerState) -> i64 {

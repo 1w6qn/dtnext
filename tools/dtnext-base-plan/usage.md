@@ -1,6 +1,6 @@
 # 离线基建产出与排班
 
-规划只修改存档副本，不联网、不改布局、不提交动作。比较布局时，对不同已建成的存档使用同一配置。
+规划只修改存档副本，不联网、不改布局、不提交动作。比较布局时，对不同已建成的存档使用同一配置。仅有制造站也能规划经验；仅有贸易站可用库存赤金交单（按需降低 `gold_reserve`）。没有解锁赤金时 `goldFormulaId` 为 `null`，指定赤金配方仍须先解锁。
 
 在桌面「玩法工具 → 离线基建规划」选择本机存档，或在仓库根目录运行以下命令。输入可为玩家 JSON 或含 `user` 的导出文件。
 
@@ -48,7 +48,7 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 | 制造 | `default_production` 和按槽位优先的 `room_production` 支持 `keep`、`gold`、`experience`、`auto`，也可用 `{"formula":"3"}` 固定指定配方。自动配方从内容包已解锁的无料配方中选；经验按产出的实际经验值统计，按单位基础生产点挑选作战记录配方。不能指定未解锁或消耗材料的配方。经验、混合或设有经验下限时，未指定的默认制造策略为 `auto`。 |
 | 人员 | `change_staff: false` 保留全部驻扎；`locked_rooms` 仅锁定指定槽位的人员，不锁配方。未完成施工的房间不参与。 |
 | 无人机 | 默认不用。`max_drones` 含期初库存，和仅用计划内自然恢复量的 `drain_natural_drones: true` 互斥。`max_drones_per_shift` 限制单次用量。`trade_first` 先交单后经验，`experience_first` 相反，`experience_only` 只加速经验。受限时可能剩余。 |
-| 搜索 | `beam`、`branches` 控制每班候选；`refine_rounds` 可继续组合多个房间；`boost_beam` 控制同一次上线比较多少种贸易加速顺序（1 为逐单贪心）。 |
+| 搜索 | `beam`、`branches` 控制每班候选；分支足够时比较所有自动制造站的赤金／经验组合，不够时轮换混产比例与房间；`refine_rounds` 可继续组合多个房间；`boost_beam` 控制同一次上线比较多少种贸易加速顺序（1 为逐单贪心）。 |
 
 ## 上线与换班
 
@@ -91,7 +91,7 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 - `orundum.min` 只计计划内新增交付的合成玉。上线时比较开玉站与切回赤金、龙门币的收益，达标后默认选净龙门币最多的方案。`min_lmd` 默认 0，负值允许净亏，钱包仍须足额。
 - 配方 13 用固源岩（`30012`），14 用装置（`30062`）。以内容包解锁条件为准，贸易站须解锁开采协力。玉站覆盖 `default_production`，同一制造站禁设 `room_production`。
 - 切回后旧订单保留，有碎片仍可交付。`accelerate_orders` 默认关闭，启用后只加速目标未达时可立即交付的玉单，不加速碎片制造。
-- `material_budget` 按材料 ID 限制实际消耗，含计划前已完成但领取时才扣料的批次。省略按库存，设 0 仅用已有碎片。报告列出逐班与累计消耗。
+- `material_budget` 按材料 ID 限制实际消耗，含计划前已完成但领取时才扣料的批次。材料预算不替代仓库和钱包限制。省略预算时按可用库存与龙门币排产，已有玉单足够时只安排所缺碎片；设 0 可使用现有碎片或已预付的批次。报告列出逐班与累计材料支出（含预付）。
 
 ## 命令行与报告
 
