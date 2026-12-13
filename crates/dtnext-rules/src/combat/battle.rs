@@ -1883,6 +1883,32 @@ pub(crate) fn write_dex_enemy(
     Ok(())
 }
 
+/// 演习也可能把未通关关卡标为 FAIL；敌情以历次正式尝试的实际遭遇为准。
+fn record_failed_encounters(
+    state: &mut PlayerState,
+    stage_id: &str,
+    report: &Value,
+) -> Result<Vec<String>, RuleError> {
+    let Some(enemies) = report["battleData"]["stats"]["enemyList"].as_object() else {
+        return Ok(Vec::new());
+    };
+    let mut recorded = match state.get(&["dexNav", "enemy", "stage", stage_id]) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(ids)) => ids,
+        _ => return Ok(Vec::new()),
+    };
+    let known: BTreeSet<_> = recorded.iter().filter_map(Value::as_str).collect();
+    let added: Vec<_> = enemies.keys()
+        .filter(|id| !id.trim().is_empty() && !known.contains(id.as_str()))
+        .cloned()
+        .collect();
+    if !added.is_empty() {
+        recorded.extend(added.iter().cloned().map(Value::String));
+        write_dex_enemy(state, stage_id, recorded)?;
+    }
+    Ok(added)
+}
+
 /// 普通关卡解密战报并按开战凭证结算。活动条件还会读取请求附带的战斗统计。
 pub fn battle_finish(
     state: &mut PlayerState,
@@ -2296,14 +2322,16 @@ fn battle_finish_checked(
             entry.ticket_cost - refund,
         )?;
     }
-    let activity_battle = crate::act12side::is_stage(&stage.stage_id)
-        .then(|| crate::act12side::active_id(package, now))
-        .flatten();
+    // 首开和复刻共享关卡 ID；过期战斗可结算关卡，但不能带入另一期的任务和标志物。
+    let dossoles_id = crate::act12side::is_stage(&stage.stage_id)
+        .then(|| crate::act12side::active_id(package, started_at))
+        .flatten()
+        .filter(|id| crate::act12side::active_id(package, now) == Some(*id));
     let charms: Vec<_> = pending.get("act12Charms")
         .and_then(Value::as_array)
         .into_iter().flatten()
         .filter_map(Value::as_str).map(str::to_owned).collect();
-    let activity_battle = activity_battle.map(|activity_id| crate::act12side::MissionBattle {
+    let activity_battle = dossoles_id.map(|activity_id| crate::act12side::MissionBattle {
         activity_id,
         stage_id: &stage.stage_id,
         complete_state,
@@ -2321,21 +2349,12 @@ fn battle_finish_checked(
         if settlement_policy.full_failure_refund && !continuous && interlock.is_none() {
             refund = ap_charged;
         }
-        let mut enemy_keys: Vec<Value> = report
-            .get("battleData")
-            .and_then(|value| value.get("stats"))
-            .and_then(|value| value.get("enemyList"))
-            .and_then(Value::as_object)
-            .map(|map| map.keys().cloned().map(Value::String).collect())
-            .unwrap_or_default();
-        let mut wrote_dex = false;
         {
             let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
             let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
             if state_before == 0 {
                 entry.set(DungeonStageField::State, FAIL_STATE);
                 outcome.state_after = FAIL_STATE;
-                wrote_dex = true;
             } else {
                 outcome.state_after = state_before;
             }
@@ -2348,21 +2367,13 @@ fn battle_finish_checked(
             }
             state.put_dungeon_stage_entry(entry)?;
         }
-        if !wrote_dex {
-            enemy_keys.clear();
+        if outcome.state_after == FAIL_STATE {
+            outcome.enemies = record_failed_encounters(state, &stage.stage_id, &report)?;
+            outcome.write_dex = !outcome.enemies.is_empty();
         }
-        outcome.write_dex = wrote_dex;
-        outcome.enemies = enemy_keys
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
         let refund = refund.max(0).min(ap_charged);
         outcome.ap_fail_return = refund + multiple.map_or(0, |count| (count - 1) * ap_charged);
         outcome.changed = true;
-        if !enemy_keys.is_empty() {
-            write_dex_enemy(state, &stage.stage_id, enemy_keys)?;
-        }
         if refund > 0 && !continuous && multiple.is_none() {
             crate::item::refund_ap(state, now, refund)?;
         }
@@ -2759,7 +2770,7 @@ fn battle_finish_checked(
                 );
             }
             crate::act12side::adjust_drops(
-                package, now, &stage, victory_state, &battle_id,
+                package, dossoles_id, &stage, victory_state, &battle_id,
                 &mut first_reward_bundles, &mut drop_bundles,
             );
             crate::act13side::battle::adjust_stage_drops(
