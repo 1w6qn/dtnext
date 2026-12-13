@@ -402,7 +402,8 @@ pub(super) fn confirm_mission(
     }
     mark_claimed(state, &meta.ty, &meta.id)?;
     complete_rewardless_activity_group(state, id, group)?;
-    settle_multiplay_v3_medals(state, pkg, now, id, None)?;
+    let medals = settle_multiplay_v3_medals(state, pkg, now, id, None)?;
+    crate::system_push::enqueue_medals(state, medals)?;
     out.changed = true;
     Ok(())
 }

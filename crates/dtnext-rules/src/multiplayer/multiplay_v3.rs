@@ -136,6 +136,7 @@ pub fn execute(
     season::refresh_daily(state, &season, now)?;
     let before = unlock_status(state, &season, now);
     let coin = buff_coin(state, &season);
+    let notices = crate::system_push::RequestNotices::capture(state);
     let mut result = match action {
         Action::GetInfo => {
             crate::mission::refresh_multiplay_v3_missions(state, package, now, activity_id)?;
@@ -154,7 +155,7 @@ pub fn execute(
         Action::BattleStart => battle::start(state, uid, &season, now, args, false),
         Action::GuideBattleStart => battle::start(state, uid, &season, now, args, true),
         Action::BattleFinish | Action::RecordOutcome => {
-            battle::finish_multi(state, package, uid, &season, now, args)
+            battle::finish_multi(state, package, uid, &season, now, args, action)
         }
         Action::GuideBattleFinish => battle::finish_guide(state, package, &season, now, args),
         Action::Report => collection::report(state, &season, now, args),
@@ -167,9 +168,8 @@ pub fn execute(
     // 后台回调没有客户端收件人。其他操作只带走自己触发的提示，保留待结算消息。
     let direct = !matches!(action, Action::RecordOutcome | Action::InviteReceive | Action::BattleFinish)
         && result["result"].as_i64().is_none_or(|code| code == 0);
-    let notices = direct.then(|| crate::system_push::RequestNotices::capture(state));
     notify_unlocks(state, &season, now, Some(before), coin)?;
-    if let Some(notices) = notices {
+    if direct {
         let messages = notices.take(state)?;
         if !messages.is_empty() {
             result["pushMessage"] = Value::Array(messages);
