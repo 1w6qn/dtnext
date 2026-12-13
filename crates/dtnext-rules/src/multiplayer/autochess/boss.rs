@@ -167,6 +167,15 @@ impl BossSimulation {
         Ok(())
     }
 
+    pub(super) fn receipt(&self, player_index: u8, sequence: i32) -> Option<&[StepAction]> {
+        let rows = if self.groups.is_empty() {
+            (player_index == 0).then_some(&self.receipts)?
+        } else {
+            self.multiplayer_receipts.get(&player_index)?
+        };
+        rows.get(&sequence).map(Vec::as_slice)
+    }
+
     // None 表示相同帧重传；首次空帧仍要记下序号并持久化，返回 Some(0)。
     pub fn apply(
         &mut self,
@@ -188,14 +197,7 @@ impl BossSimulation {
             return Err(RuleError::bad_request("卫戍协议领袖战单帧动作过多"));
         }
         let group = group.expect("validated boss group");
-        let existing = if self.groups.is_empty() {
-            self.receipts.get(&client_sequence)
-        } else {
-            self.multiplayer_receipts
-                .get(&player_index)
-                .and_then(|rows| rows.get(&client_sequence))
-        };
-        if let Some(received) = existing {
+        if let Some(received) = self.receipt(player_index, client_sequence) {
             return if received == actions {
                 Ok(None)
             } else {

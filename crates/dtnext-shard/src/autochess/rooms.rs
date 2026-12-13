@@ -657,7 +657,9 @@ impl RoomJournal {
                             .and_then(|round| u8::try_from(round).ok());
                         let mut captured = args.clone();
                         if command == "bossActions" {
-                            if actual != round || round.is_none() {
+                            // 终局只交由房间核对已受理的原帧，不能恢复活动帧游标。
+                            let expected = round.or_else(|| room.finished_boss_round());
+                            if actual != expected || expected.is_none() {
                                 return Err(
                                     RuleError::bad_request("卫戍协议领袖战回合不匹配").into()
                                 );

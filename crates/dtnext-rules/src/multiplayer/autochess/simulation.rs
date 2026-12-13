@@ -106,6 +106,8 @@ struct Run {
     legacy_reconnect_until: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     solo_battle_start: Option<SoloBattleStart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal_self_report: Option<String>,
     phase: Phase,
     game_code: i64,
     mode_range: i64,
@@ -770,6 +772,7 @@ fn compose_run(
         paused_preparation_phase: None,
         legacy_reconnect_until: None,
         solo_battle_start: None,
+        terminal_self_report: None,
         phase: Phase::Briefing,
         game_code: 0,
         mode_range,
@@ -1491,6 +1494,38 @@ pub(super) fn remaining_life(hp: i64, life_loss: i64) -> i64 {
     hp.saturating_sub(life_loss).max(0)
 }
 
+// 战报只按客户端负载去重，不把重连时变化的时钟、观战视角或聊天游标算进去。
+fn battle_report_key(args: &Value) -> Result<String, RuleError> {
+    let round = args["round"].as_u64().filter(|&n| n > 0)
+        .ok_or_else(|| RuleError::bad_request("卫戍协议战报回合不匹配"))?;
+    Ok(dtnext_data::resources::sha256(&serde_json::to_vec(&(
+        round, &args["fromRejoin"], &args["escaped"], &args["escapedTokens"],
+        &args["killed"], &args["characters"],
+    ))?))
+}
+
+// 终局后发送步号已复位。只读核对该席位已收的原动作，不再推进规则或重新结算。
+fn finished_boss_round(boss: &BossSimulation, run: &Run) -> u8 {
+    // 普通领袖获胜后可能已进入隐秘休整，round 已前进，胜利回执仍属于 pass_round。
+    if boss.hp == 0 { run.pass_round } else { run.round }
+}
+
+fn finished_boss_replay(boss: &BossSimulation, seat: u8, round: u8, args: &Value) -> bool {
+    if args["frameRound"].as_u64() != Some(u64::from(round))
+        || args["playerIndex"].as_u64() != Some(u64::from(seat))
+    {
+        return false;
+    }
+    let Some(seq) = args["sequence"].as_i64().and_then(|n| i32::try_from(n).ok()) else {
+        return false;
+    };
+    let Some(actions) = boss.receipt(seat, seq) else {
+        return false;
+    };
+    serde_json::from_value::<Vec<StepAction>>(args["actions"].clone())
+        .is_ok_and(|incoming| incoming == actions)
+}
+
 fn end_round(
     run: &mut Run,
     data: &AutoChessData,
@@ -1541,6 +1576,10 @@ fn end_round(
         .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
     run.effects.finish_battle(season, &mut run.economy)?;
     if run.hp == 0 {
+        if !data.is_legacy() {
+            // 失败回合不会增加 pass_round，需单独记住最后一份已受理战报。
+            run.terminal_self_report = Some(battle_report_key(args)?);
+        }
         finish(run, time, 2);
         return Ok(());
     }
@@ -1762,6 +1801,7 @@ pub fn socket_command(
             finish(&mut run, time, 1);
             true
         }
+        (false, "quit", Phase::Finished) if !data.is_legacy() && run.game_code == 1 => false,
         (false, "pause", Phase::Preparation) => {
             if data.is_legacy() {
                 let timeout = int(&data.shared["constData"], "singleReconnectTime");
@@ -1833,7 +1873,13 @@ pub fn socket_command(
                 true
             }
         }
+        (false, "selfBattleFinish", Phase::Finished)
+            if run.terminal_self_report.is_some()
+                && run.terminal_self_report.as_ref() == Some(&battle_report_key(args)?) => false,
         (false, "selfBattleFinish", _) if int(args, "round") <= i64::from(run.pass_round) => false,
+        (false, "bossActions", _) if !data.is_legacy() && run.boss.as_ref().is_some_and(|boss| {
+            boss.finished() && finished_boss_replay(boss, 0, finished_boss_round(boss, &run), args)
+        }) => false,
         (false, "bossActions" | "bossAdvance", Phase::Battle)
             if run.boss.is_some() && int(args, "frameRound") == i64::from(run.round) =>
         {

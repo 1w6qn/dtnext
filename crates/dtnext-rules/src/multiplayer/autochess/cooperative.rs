@@ -576,6 +576,12 @@ impl Room {
             .flatten()
     }
 
+    /// 仅允许同一场已完结的领袖战核对回执；计时、补帧仍只对进行中的战斗生效。
+    pub fn finished_boss_round(&self) -> Option<u8> {
+        let boss = self.boss.as_ref().filter(|boss| boss.finished())?;
+        self.seats.iter().map(|seat| finished_boss_round(boss, &seat.run)).max()
+    }
+
     pub fn chats_after(&self, revision: u64) -> Option<Value> {
         if self.chats.back()?.revision <= revision {
             return None;
@@ -1872,12 +1878,7 @@ impl Room {
         let report_key = if !team && !data.is_legacy()
             && matches!(action, "selfBattleFinish" | "helpBattleFinish")
         {
-            let round = args["round"].as_u64().filter(|&n| n > 0)
-                .ok_or_else(|| RuleError::bad_request("卫戍协议战报回合不匹配"))?;
-            let key = dtnext_data::resources::sha256(&serde_json::to_vec(&(
-                round, &args["fromRejoin"], &args["escaped"], &args["escapedTokens"],
-                &args["killed"], &args["characters"],
-            ))?);
+            let key = battle_report_key(args)?;
             let seat = &self.seats[index];
             let last = if action == "selfBattleFinish" { &seat.last_self_report } else { &seat.last_help_report };
             if last.as_ref() == Some(&key) {
@@ -1887,6 +1888,13 @@ impl Room {
         } else {
             None
         };
+        if !team && !data.is_legacy() && action == "bossActions"
+            && self.boss.as_ref().zip(self.finished_boss_round()).is_some_and(|(boss, round)| {
+                finished_boss_replay(boss, index as u8, round, args)
+            })
+        {
+            return Ok(self.view_observing(index, false, data, observation(args)));
+        }
         Self::refresh_equipment_stock(&mut self.seats, index);
         let season = self.template().season(data)?;
         if !team && self.phase == RoomPhase::Preparation
