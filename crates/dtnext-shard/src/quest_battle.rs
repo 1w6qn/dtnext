@@ -9,6 +9,7 @@ use std::ops::ControlFlow;
 mod activity;
 
 mod receipt;
+pub(super) use receipt::battle_receipt;
 mod reply;
 mod start;
 

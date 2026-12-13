@@ -95,9 +95,13 @@ fn cached_finish(
     }) else {
         return Ok(None);
     };
+    battle_receipt(player, &cached).map(Some)
+}
+
+pub(crate) fn battle_receipt(player: &mut PlayerWorker, cached: &Value) -> ShardResult {
     let reply = cached["body"]
         .as_str()
-        .ok_or_else(|| ShardError::internal("战斗结算回执无效"))?;
+        .ok_or_else(|| ShardError::internal("战斗回执无效"))?;
     let mut body: Value =
         dtnext_json::from_str(reply)?;
     let bytes = if cached_delta_current(&mut player.player, &body["playerDataDelta"]) {
@@ -108,7 +112,7 @@ fn cached_finish(
             dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
         serde_json::to_vec(&body)?
     };
-    Ok(Some(ShardReply::plain(bytes)))
+    Ok(ShardReply::plain(bytes))
 }
 
 // 战斗重试可以返回原奖励；只有仍吻合当前存档的绝对值补丁才能重发。

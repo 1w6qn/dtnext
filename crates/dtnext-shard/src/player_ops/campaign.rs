@@ -17,6 +17,7 @@ player_operation! {
 player_operation! {
     CampaignV2BattleStart {
         stage_id: Option<String>,
+        start_ts: Option<i64>,
         use_practice_ticket: bool,
         squad: serde_json::Value,
         assist_friend: Option<String>,
@@ -29,6 +30,7 @@ player_operation! {
             uid,
             now,
             stage_id.as_deref(),
+            start_ts,
             use_practice_ticket,
             &squad,
             assist_friend.as_deref(),
