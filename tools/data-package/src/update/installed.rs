@@ -3,8 +3,7 @@ use super::*;
 
 pub(super) struct Installed {
     manifest: PathBuf,
-    factory: PathBuf,
-    hot: PathBuf,
+    paths: ResourcePaths,
     pub(super) bytes: Vec<u8>,
     pub(super) version: Value,
     pub(super) list: Value,
@@ -113,8 +112,7 @@ impl Installed {
         let version = serde_json::json!({"clientVersion": client, "resVersion": res});
         Ok(Self {
             manifest,
-            factory: paths.factory,
-            hot: paths.hot,
+            paths,
             bytes,
             version,
             list,
@@ -123,7 +121,7 @@ impl Installed {
 
     pub(super) fn ensure_unchanged(&self) -> Result<()> {
         anyhow::ensure!(
-            read_file(&self.manifest, MAX_JSON)? == self.bytes,
+            self.paths.active_manifest()? == self.manifest && read_file(&self.manifest, MAX_JSON)? == self.bytes,
             "游戏正在更新资源，请等更新结束后重试"
         );
         Ok(())
@@ -131,7 +129,7 @@ impl Installed {
 
     pub(super) fn build(&self, game: &Path, hot_path: &Path, stage: &Path) -> Result<()> {
         let game = game.canonicalize()?;
-        let factory_manifest = inside(&game, &self.factory.join("hot_update_list.json"))?;
+        let factory_manifest = inside(&game, &self.paths.factory.join("hot_update_list.json"))?;
         let factory_bytes = read_file(&factory_manifest, MAX_JSON)?;
         let factory: Value = dtnext_json::from_slice(&factory_bytes)?;
         let base: BTreeMap<_, _> = factory["abInfos"]
@@ -176,14 +174,14 @@ impl Installed {
                 let m = p.metadata().ok()?;
                 (m.is_file() && m.len() == len).then_some(p)
             };
-            let path = verified_file(&self.hot.join(&key))
+            let path = verified_file(&self.paths.hot.join(&key))
                 .or_else(|| {
                     let old = base.get(key.as_str())?;
                     let hash = row["md5"].as_str().filter(|h| !h.is_empty())?;
                     if old["md5"].as_str() != Some(hash) || old["abSize"].as_u64() != Some(len) {
                         return None;
                     }
-                    verified_file(&self.factory.join(&key))
+                    verified_file(&self.paths.factory.join(&key))
                 })
                 .with_context(|| {
                     format!("安装目录缺少匹配的表包 {name}，请先在游戏里完成资源更新")
