@@ -863,11 +863,17 @@ fn roll_choice_rewards(
         pool
     } else if theme == "rogue_2" {
         caerula_archive::pool(state, detail, current, kind)
+    } else if theme == "rogue_5" && kind == "relic" {
+        jiyuan_mechanics::relic_pool(state, detail, current, false)
     } else {
         item_pool(detail, theme, kind)
     };
     if pool.is_empty() && kind == "totem" {
-        pool = item_pool(detail, theme, "relic");
+        pool = if theme == "rogue_5" {
+            jiyuan_mechanics::relic_pool(state, detail, current, false)
+        } else {
+            item_pool(detail, theme, "relic")
+        };
         pool_kind = PoolKind::ItemRelic;
     }
     if pool.is_empty() {

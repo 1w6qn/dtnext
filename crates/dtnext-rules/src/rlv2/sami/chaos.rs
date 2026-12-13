@@ -11,9 +11,10 @@ fn grade(current: &Value) -> i64 {
     current["game"]["modeGrade"].as_i64().unwrap_or(0)
 }
 
-fn chaos_ranges(chaos: &Record<'_>, mode: &str, grade: i64) -> Option<Vec<(i64, i64, i64)>> {
+fn chaos_ranges(chaos: &Record<'_>, mode: &str, grade: i64, predefined: Option<&str>) -> Option<Vec<(i64, i64, i64)>> {
     let key = match (mode, grade) {
-        ("CHALLENGE", _) => "rule_3",
+        ("CHALLENGE", _) if predefined == Some("rogue_3_challenge_05") => "rule_3",
+        ("CHALLENGE", _) => "rule_1",
         (_, 1..) => "rule_2",
         _ => "rule_1",
     };
@@ -38,10 +39,10 @@ fn chaos_ranges(chaos: &Record<'_>, mode: &str, grade: i64) -> Option<Vec<(i64, 
     Some(ranges)
 }
 
-pub(in crate::rlv2) fn initial_threshold(pkg: &Package, mode: &str, grade: i64) -> i64 {
+pub(in crate::rlv2) fn initial_threshold(pkg: &Package, mode: &str, grade: i64, predefined: Option<&str>) -> i64 {
     module(pkg)
         .and_then(|module| module.table("Chaos"))
-        .and_then(|chaos| chaos_ranges(&chaos, mode, grade))
+        .and_then(|chaos| chaos_ranges(&chaos, mode, grade, predefined))
         .and_then(|rows| rows.first().map(|row| row.2))
         .unwrap_or(4)
 }
@@ -118,7 +119,7 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
         return;
     };
     let mode = current["game"]["mode"].as_str().unwrap_or_default();
-    let Some(ranges) = chaos_ranges(&data, mode, grade(current)) else {
+    let Some(ranges) = chaos_ranges(&data, mode, grade(current), current["game"]["predefined"].as_str()) else {
         return;
     };
     let slots = data
@@ -222,10 +223,7 @@ pub(in crate::rlv2) fn growth_reward(
         .filter_map(|buff| buff.num("gain").map(|value| value as i64))
         .sum();
     if gain > 0 {
-        add_property_i64(player, "gold", gain);
-        if player["state"] != "INIT" {
-            run_counter_add(state, &["samiGold"], gain);
-        }
+        sami_modes::grant_gold(state, player, gain);
     }
 }
 
@@ -234,7 +232,7 @@ pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i
         return;
     };
     let mode = current["game"]["mode"].as_str().unwrap_or_default();
-    let Some(ranges) = chaos_ranges(&chaos, mode, grade(current)) else {
+    let Some(ranges) = chaos_ranges(&chaos, mode, grade(current), current["game"]["predefined"].as_str()) else {
         return;
     };
     let chaos = &current["module"]["chaos"];
@@ -394,7 +392,7 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
     change(current, pkg, added);
     match sami_modes::investigation(current) {
         Some(11) => change_vision(current, pkg, -2),
-        Some(13) if zone == 1 => change_level(current, pkg, 3),
+        Some(13) if zone == 1 => change(current, pkg, 12),
         _ => {}
     }
     if current["module"]["chaos"]["level"].as_i64().unwrap_or(0) < 3
@@ -858,12 +856,12 @@ pub(in crate::rlv2) fn victory_effects(
             let count = buff.num("count").unwrap_or(0.0) as i64;
             match buff.text("id").as_deref() {
                 Some("rogue_3_hp") => {
-                    add_hp(player, "current", count);
+                    let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(1);
+                    add_hp(player, "current", count.max(1 - hp.max(1)));
                     clamp_hp_current(player);
                 }
                 Some("rogue_3_gold") => {
-                    add_property_i64(player, "gold", count);
-                    run_counter_add(state, &["samiGold"], count.max(0));
+                    sami_modes::grant_gold(state, player, count);
                 }
                 Some("rogue_3_population") => {
                     let max = &mut player["property"]["population"]["max"];
@@ -879,24 +877,9 @@ pub(in crate::rlv2) fn victory_effects(
 pub(in crate::rlv2) fn battle_boxes(
     detail: &Record<'_>, current: &Value, stage: &str, battle_id: &str,
 ) -> Value {
-    let Some(constants) = detail.table("GameConst") else { return json!({}) };
-    let probs = scrap::row(detail, "Stages", stage).and_then(|row| row.list("BoxProb"));
     let mut rng = rng_for(current, &format!("boxes|{battle_id}"));
-    let mut boxes = Map::new();
-    for (index, field) in ["NormBoxTrapId", "RareBoxTrapId", "BadBoxTrapId"].iter().enumerate() {
-        let Some(id) = constants.str(field) else { continue };
-        if probs.as_ref().and_then(|values| values.f32(index))
-            .is_some_and(|rate| rng_chance(&mut rng, f64::from(rate)))
-        {
-            boxes.insert(id.into(), json!(1));
-        }
-    }
-    if boxes.is_empty() && sami_modes::investigation(current) == Some(3) {
-        if let Some(id) = constants.str("NormBoxTrapId") {
-            boxes.insert(id.into(), json!(1));
-        }
-    }
-    Value::Object(boxes)
+    let guaranteed = (sami_modes::investigation(current) == Some(3)).then_some(2);
+    super::super::battle::roll_chests(detail, stage, &mut rng, 1.0, guaranteed)
 }
 
 pub(in crate::rlv2) fn box_gold(pkg: &Package, current: &Value, report: &Value) -> i64 {

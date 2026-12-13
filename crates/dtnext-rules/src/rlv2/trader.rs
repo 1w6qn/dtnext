@@ -476,10 +476,12 @@ pub fn bank_withdraw(
     } else {
         taken
     };
-    add_property_i64(&mut player, "gold", gain);
     if theme == "rogue_3" {
-        run_counter_add(state, &["samiGold"], gain);
-    } else if theme == "rogue_5" {
+        super::sami_modes::grant_gold(state, &mut player, gain);
+    } else {
+        add_property_i64(&mut player, "gold", gain);
+    }
+    if theme == "rogue_5" {
         run_counter_add(state, &["goldGained"], gain);
     }
     let withdraw_after = withdraw_before + taken;

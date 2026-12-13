@@ -1566,9 +1566,8 @@ fn apply_reward_buffs(
         };
         let Some(id) = id.filter(|_| count != 0) else { continue };
         if matches!(id.as_str(), "pool_relic_rdm" | "pool_battle_1") {
-            let pool = divine::relic_pool(&detail, current, false);
             let random = seed(now, THEME, &format!("coin-relic|{id}|{}", next_event_index(state)?));
-            for relic in pick_n(random, &pool, (count as usize).min(pool.len())) {
+            for relic in jiyuan_mechanics::pick_relics(state, &detail, current, false, random, count as usize)? {
                 grant_reward_item(state, pkg, THEME, &detail, &mut player, current,
                     &json!({"id": relic, "count": 1}), now)?;
             }

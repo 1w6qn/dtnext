@@ -1042,24 +1042,19 @@ pub(in crate::rlv2) fn leave(
 }
 
 pub(in crate::rlv2) fn battle_rewards(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     current: &Value,
     now: i64,
     battle_id: &str,
-) -> Vec<Value> {
-    let held: BTreeSet<_> = current.pointer("/inventory/relic").and_then(Value::as_object)
-        .into_iter().flat_map(|items| items.values()).filter_map(|item| item["id"].as_str())
-        .collect();
-    let pool: Vec<_> = item_pool(detail, "rogue_5", "relic").into_iter()
-        .filter(|id| !held.contains(id.as_str())).collect();
-    let mut rng = SeededRng::new(seed(now, "rogue_5", &format!("sky-battle|{battle_id}")));
+) -> Result<Vec<Value>, RuleError> {
+    let random = seed(now, "rogue_5", &format!("sky-battle|{battle_id}"));
     let reward = |index: usize, id: &str, amount: i64| {
         json!({"index":index,"done":0,"items":[{"id":id,"count":amount,"sub":0}]})
     };
     let mut rewards = vec![reward(0, "rogue_5_divinationkit", 2)];
-    if !pool.is_empty() {
-        let relic = &pool[rng_below(&mut rng, pool.len())];
+    if let Some(relic) = jiyuan_mechanics::pick_relics(state, detail, current, false, random, 1)?.first() {
         rewards.push(reward(1, relic, 1));
     }
-    rewards
+    Ok(rewards)
 }

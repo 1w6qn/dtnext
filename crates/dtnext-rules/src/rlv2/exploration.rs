@@ -835,7 +835,7 @@ pub(super) fn move_to_event(
             current["player"]["cursor"] = json!({"zone":zone,"position":to});
             super::jiyuan_copper::agent::add_entry(pkg, &current, &mut scene);
             super::jiyuan_copper::divine_project_options(
-                pkg, &detail, &current, &current["player"], &mut scene,
+                state, pkg, &detail, &current, &current["player"], &mut scene, pool_config.as_ref(),
             );
         }
         if theme == super::sami_story::THEME {
@@ -1143,6 +1143,16 @@ fn generate_run_zone_inner(
         .as_ref()
         .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
         .transpose()?;
+    let investigation = (theme == super::sami_story::THEME)
+        .then(|| state.get(&["rlv2", "current"]))
+        .flatten();
+    if let Some(id) = investigation.as_ref().and_then(super::sami_modes::investigation) {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)
+            .ok_or_else(|| RuleError::internal("萨米主题配置缺失"))?;
+        return crate::rlv2::map::generate_investigation(
+            &detail, id, zone, seed, config.as_ref(), pool_config.as_ref(),
+        );
+    }
     let rogue5_options = if theme == "rogue_5" {
         super::jiyuan_mechanics::floor_options(state)
     } else {

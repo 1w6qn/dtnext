@@ -613,6 +613,11 @@ pub fn scrap_discard(
     let shop = at_shop(&current).filter(|(_, _, ty)| {
         *ty == SECRET_SHOP || buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_11")
     });
+    if shop.as_ref().is_some_and(|(_, _, ty)| *ty != SECRET_SHOP)
+        && player["pending"][0]["content"]["battleShop"]["hasBoss"] != true
+    {
+        return Err(RuleError::bad_request("行商已停业，无法出售零件"));
+    }
     let refresh = shop.is_some() && sale_refreshes_shop(&current, inst_id);
     let mut pushes = if shop.is_some() {
         sell(state, pkg, &mut current, &mut player, inst_id, now)?
