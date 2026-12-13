@@ -19,7 +19,7 @@ const CHAR: u8 = 0;
 const EQUIP: u8 = 1;
 const TOKEN: u8 = 3;
 const SOLO_BOSS_FIRST_ROW: i32 = 17;
-const SOLO_BOSS_MOVE_OFFSET: i32 = 15 << 16;
+pub(super) const SOLO_BOSS_MOVE_OFFSET: i32 = (SOLO_BOSS_FIRST_ROW - 2) << 16;
 
 // 规程内容表只给阶次。各阶单人份数采用 2026-11-24 黑蓑影卫攻略组的刷新统计。
 const CHARACTER_COPIES: [usize; 6] = [12, 14, 18, 16, 8, 5];
@@ -551,8 +551,9 @@ impl Economy {
         true
     }
 
-    pub fn use_solo_normal_board(&mut self, legacy_season: bool) {
+    pub fn use_solo_normal_board(&mut self, legacy_season: bool) -> bool {
         let normal = BoardCells::single_normal();
+        let changed = self.board_cells.battlefield != normal.battlefield;
         let first_boss_row = if legacy_season { 3 } else { SOLO_BOSS_FIRST_ROW };
         let boss = solo_boss_cells(first_boss_row);
         if self.board_cells.battlefield == boss {
@@ -573,6 +574,7 @@ impl Economy {
         }
         self.board_cells = normal;
         self.fill_bench();
+        changed
     }
 
     pub fn deployment_count(&self) -> usize {

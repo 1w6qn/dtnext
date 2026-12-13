@@ -543,7 +543,8 @@ impl Room {
     pub fn release_stale_lobby(&mut self, data: &AutoChessData, now: i64) -> bool {
         !self.disbanded && self.phase.is_lobby()
             && super::super::data::is_legacy_activity(self.activity()) == data.is_legacy()
-            && self.template().season(data).is_err()
+            && (self.template().season(data).is_err()
+                || data.active_version(now) != Some((self.activity(), self.template().version_id.as_str())))
             && self.admin_close(true, now)
     }
 
@@ -596,7 +597,12 @@ impl Room {
         }
         let actions = boss.frame_for(sequence, seat as u8);
         let last_saved_step = boss.last_saved_step();
-        let damage: Vec<_> = (0..self.seats.len()).map(|i| boss.damage_by_seat(i as u8)).collect();
+        let players: Vec<_> = self.seats.iter().enumerate().map(|(i, seat)| {
+            json!({
+                "bossDamage": boss.damage_by_seat(i as u8).min(i32::MAX as u64),
+                "finished": !seat.alive(),
+            })
+        }).collect();
         if advanced {
             self.changed();
         }
@@ -605,7 +611,7 @@ impl Room {
             return Ok(self.view_observing(seat, false, data, observer));
         }
         Ok(json!({
-            "bossFrame":true, "actions":actions, "lastSavedStep":last_saved_step, "damage":damage,
+            "bossFrame":true, "actions":actions, "lastSavedStep":last_saved_step, "players":players,
         }))
     }
 
@@ -2551,10 +2557,20 @@ impl Room {
                 player
             })
             .collect::<Vec<_>>());
-        view["boss"] = self.boss.as_ref().map(|boss| json!({
-            "history":boss.history_for(index as u8), "lastSavedStep":boss.last_saved_step(),
-            "hp":boss.initial_hp, "teamHp":boss.team_hp,
-        })).unwrap_or(Value::Null);
+        view["boss"] = self.boss.as_ref().map(|boss| {
+            // 隐秘休整仍需上一战历史补帧，共享生命则按开战时的存活席和待到账援护计算。
+            let hp = if matches!(self.phase, RoomPhase::Preparation | RoomPhase::SpecialPreparation) {
+                self.seats.iter().enumerate().filter(|(_, seat)| seat.alive())
+                    .map(|(i, seat)| seat.run.hp.saturating_add(self.pending_protection.get(&i).copied().unwrap_or(0)))
+                    .sum::<i64>()
+            } else {
+                i64::from(boss.team_hp)
+            };
+            json!({
+                "history":boss.history_for(index as u8), "lastSavedStep":boss.last_saved_step(),
+                "hp":boss.initial_hp, "teamHp":hp,
+            })
+        }).unwrap_or(Value::Null);
         // 领袖开战后，退出席仍属于原始部署，不能重排其他席位的组号和敌波归属。
         view["groups"] = match self.boss.as_ref().filter(|_| self.phase == RoomPhase::Battle) {
             Some(boss) => json!(boss.deployment_groups()),
