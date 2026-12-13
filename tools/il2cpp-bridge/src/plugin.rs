@@ -24,7 +24,7 @@
 use std::collections::VecDeque;
 use std::ffi::{c_char, CStr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -101,7 +101,6 @@ pub struct PluginHost {
     stop: Arc<AtomicBool>,
     started: AtomicBool,
     dynamic_shutdowns: Mutex<Vec<unsafe extern "C" fn()>>,
-    counters: [AtomicU64; 2],
 }
 
 static HOST: OnceLock<Arc<PluginHost>> = OnceLock::new();
@@ -159,7 +158,6 @@ impl PluginHost {
             stop: Arc::new(AtomicBool::new(false)),
             started: AtomicBool::new(false),
             dynamic_shutdowns: Mutex::new(Vec::new()),
-            counters: [AtomicU64::new(0), AtomicU64::new(0)],
         }
     }
 
@@ -248,33 +246,42 @@ impl PluginHost {
 
     /// 追加一条事件；环满时丢最旧的那条并计数。
     pub fn emit(&self, plugin: &str, kind: &str, text: impl AsRef<str>) {
-        let mut text = text.as_ref().to_string();
-        if text.len() > 4000 {
+        let text = text.as_ref();
+        let text = if text.len() > 4000 {
             let mut end = 4000;
             while !text.is_char_boundary(end) {
                 end -= 1;
             }
-            text.truncate(end);
-            text.push('…');
-        }
+            let mut line = String::with_capacity(end + '…'.len_utf8());
+            line.push_str(&text[..end]);
+            line.push('…');
+            line
+        } else {
+            text.to_owned()
+        };
+        let plugin = plugin.to_owned();
+        let kind = kind.to_owned();
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         inner.seq += 1;
         let seq = inner.seq;
-        if inner.events.len() >= self.capacity {
-            inner.events.pop_front();
+        let evicted = if inner.events.len() >= self.capacity {
             inner.dropped += 1;
-        }
+            inner.events.pop_front()
+        } else {
+            None
+        };
         inner.events.push_back(Event {
             seq,
             at_ms: now_ms(),
-            plugin: plugin.to_string(),
-            kind: kind.to_string(),
+            plugin,
+            kind,
             text,
         });
-        counters_inc(&self.counters[1]);
+        drop(inner);
+        drop(evicted);
     }
 
     /// 插件诊断与桥共用日志格式及文件。
@@ -291,7 +298,8 @@ impl PluginHost {
         let mut out: Vec<Event> = inner
             .events
             .iter()
-            .filter(|event| filter.since.map_or(true, |since| event.seq > since))
+            .rev()
+            .take_while(|event| filter.since.map_or(true, |since| event.seq > since))
             .filter(|event| {
                 filter
                     .plugin
@@ -304,17 +312,14 @@ impl PluginHost {
                     .as_deref()
                     .map_or(true, |kind| event.kind.eq_ignore_ascii_case(kind))
             })
+            .take(limit)
             .cloned()
             .collect();
-        if out.len() > limit {
-            out.drain(..out.len() - limit);
-        }
-        (
-            out,
-            inner.seq,
-            inner.dropped,
-            counters_get(&self.counters[1]),
-        )
+        let (seq, dropped) = (inner.seq, inner.dropped);
+        drop(inner);
+        // 选最新的匹配项，交付时仍按序号递增。每次发布恰好递增一次序号。
+        out.reverse();
+        (out, seq, dropped, seq)
     }
 
     pub fn plugin_list(&self) -> Vec<(String, &'static str, u64)> {
@@ -368,14 +373,6 @@ impl PluginHost {
             unsafe { shutdown() };
         }
     }
-}
-
-fn counters_inc(counter: &AtomicU64) {
-    counter.fetch_add(1, Ordering::Relaxed);
-}
-
-fn counters_get(counter: &AtomicU64) -> u64 {
-    counter.load(Ordering::Relaxed)
 }
 
 fn now_ms() -> u64 {
