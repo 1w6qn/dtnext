@@ -296,7 +296,7 @@ impl PreparationLab {
         }
         let mut next = episode.clone();
         next.effects
-            .end_preparation(season, BAND, &mut next.economy, next.round)?;
+            .end_preparation(season, VERSION_ID, BAND, &mut next.economy, next.round)?;
         next.economy.end_preparation();
         if self.waves.is_some() {
             next.awaiting_battle = true;

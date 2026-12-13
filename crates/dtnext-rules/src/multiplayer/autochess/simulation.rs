@@ -1076,8 +1076,9 @@ fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
 }
 
 fn end_preparation(run: &mut Run, season: &Value) -> Result<(), RuleError> {
-    run.effects
-        .end_preparation(season, &run.band_id, &mut run.economy, run.round)?;
+    run.effects.end_preparation(
+        season, &run.version_id, &run.band_id, &mut run.economy, run.round,
+    )?;
     run.enemy_plan
         .retain(|spawn| spawn.round != run.round || spawn.effect_instance_id == 0);
     for bounty in run
