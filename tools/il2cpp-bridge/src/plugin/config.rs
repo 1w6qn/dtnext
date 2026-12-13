@@ -7,10 +7,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
 static LOG_MASK: AtomicUsize = AtomicUsize::new(31);
+
+fn render_group(fields: &[schema::Field], render: impl Fn(&schema::Field) -> Value) -> Value {
+    Value::Object(fields.iter().map(|f| (f.key.into(), render(f))).collect())
+}
+
 fn assemble(render: impl Fn(&schema::Field) -> Value, hotkeys: Value) -> Value {
     let mut out = json!({"version":FORMAT,"plugins":{},"ui":{},"hotkeys":hotkeys});
     for &(id, fields) in GROUPS {
-        let values = Value::Object(fields.iter().map(|f| (f.key.into(), render(f))).collect());
+        let values = render_group(fields, &render);
         if id == "ui" {
             out["ui"] = values;
         } else {
@@ -18,6 +23,14 @@ fn assemble(render: impl Fn(&schema::Field) -> Value, hotkeys: Value) -> Value {
         }
     }
     out
+}
+
+fn group_defaults(id: &str) -> Option<Value> {
+    if id == "hotkeys" {
+        return Some(super::hotkeys::defaults());
+    }
+    let (_, fields) = GROUPS.iter().find(|(group, _)| *group == id)?;
+    Some(render_group(fields, schema::Field::default))
 }
 
 pub fn defaults() -> Value {
@@ -61,25 +74,21 @@ struct Store {
 }
 impl Store {
     fn load(path: PathBuf) -> Self {
-        let mut store = Self {
-            path,
-            data: defaults(),
-            error: None,
-        };
-        match std::fs::read_to_string(&store.path) {
+        let (data, error) = match std::fs::read_to_string(&path) {
             Ok(text) => match dtnext_json::from_str::<Value>(&text)
                 .context("配置不是有效 JSON")
                 .and_then(merge)
             {
-                Ok(data) => store.data = data,
-                Err(e) => {
-                    store.error = Some(format!("配置读取失败，使用默认值（原文件保留）：{e:#}"))
-                }
+                Ok(data) => (data, None),
+                Err(e) => (
+                    defaults(),
+                    Some(format!("配置读取失败，使用默认值（原文件保留）：{e:#}")),
+                ),
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => store.error = Some(format!("配置读取失败：{e}")),
-        }
-        store
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (defaults(), None),
+            Err(e) => (defaults(), Some(format!("配置读取失败：{e}"))),
+        };
+        Self { path, data, error }
     }
     fn commit(&mut self, candidate: Value) -> Result<Value> {
         atomic_write(&self.path, &serde_json::to_vec_pretty(&candidate)?)?;
@@ -96,15 +105,12 @@ impl Store {
     }
     fn reset(&mut self, id: &str) -> Result<Value> {
         let mut candidate = self.data.clone();
-        let mut default_config = defaults();
         *section(&mut candidate, id).context("未知插件")? =
-            section(&mut default_config, id).context("未知插件")?.take();
+            group_defaults(id).context("未知插件")?;
         if id == "battle" {
             for &(child, _) in BATTLE_CHILDREN {
                 *section(&mut candidate, child).context("未知战斗子模块")? =
-                    section(&mut default_config, child)
-                        .context("缺少战斗子模块默认配置")?
-                        .take();
+                    group_defaults(child).context("缺少战斗子模块默认配置")?;
             }
         }
         self.commit(candidate)

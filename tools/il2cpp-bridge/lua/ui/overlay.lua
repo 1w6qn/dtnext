@@ -137,7 +137,7 @@ local function entriesFor(category)
   local mgr=manager()
   local map={}
   for _,plugin in ipairs(mgr and mgr.catalog or {}) do map[plugin.id]=plugin end
-  for _,entry in ipairs(pages:navigation()) do map[entry.id]=entry end
+  pages:fillNavigation(map)
   local out={}
   for _,id in ipairs(categoryById[category].pages) do
     if map[id] then out[#out+1]=map[id] end

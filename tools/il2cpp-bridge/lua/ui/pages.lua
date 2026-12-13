@@ -3,7 +3,7 @@ local P={}
 P.__index=P
 
 function P.new(state,alive)
-  return setmetatable({state=state,alive=alive,order={},byId={}},P)
+  return setmetatable({state=state,alive=alive,order={},byId={},navEntries={}},P)
 end
 
 function P:register(id,page)
@@ -11,6 +11,7 @@ function P:register(id,page)
   assert(type(page)=='table','page descriptor must be a table')
   self.order[#self.order+1]=id
   self.byId[id]=page
+  self.navEntries[id]={id=id}
 end
 
 function P:resetSelection()
@@ -24,13 +25,15 @@ function P:get(id)
   return self.byId[id]
 end
 
-function P:navigation()
-  local entries={}
+function P:fillNavigation(entries)
   for _,id in ipairs(self.order) do
     local page=self.byId[id]
-    if page.name and (not page.available or page.available()) then entries[#entries+1]={id=id,name=page.name} end
+    if page.name and (not page.available or page.available()) then
+      local entry=self.navEntries[id]
+      entry.name=page.name
+      entries[id]=entry
+    end
   end
-  return entries
 end
 
 function P:active(id)
