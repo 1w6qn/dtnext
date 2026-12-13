@@ -23870,11 +23870,12 @@ pub mod response {
     }
 
     /// /pay/confirmOrder 的响应体（成功状态 200）。
-    pub fn pay_confirm_order_body(result: i64, good_id: &[u8], receive_items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn pay_confirm_order_body(result: i64, good_id: &[u8], receive_items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("goodId", Part::Json(good_id)),
             ("receiveItems", Part::Json(receive_items)),
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

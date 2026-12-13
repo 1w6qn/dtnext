@@ -231,6 +231,7 @@ pub(in crate::game_modes::sandbox_v2) fn refresh_shop(ctx: &mut Context<'_>) {
     }
     ctx.save["shop"]["slots"] = json!(slots);
     ctx.save["shop"]["day"] = json!(period);
+    ctx.shop_refreshed = true;
 }
 
 pub(in crate::game_modes::sandbox_v2) fn settle_supply(ctx: &mut Context<'_>) -> Result<()> {

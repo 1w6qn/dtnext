@@ -118,13 +118,12 @@ fn started_lines<'a>(
 }
 
 pub(super) fn v2(
-    topic: &str,
-    data: &Value,
+    ctx: &super::sandbox_v2::Context<'_>,
     before: &Value,
-    after: &Value,
     new_game: bool,
     closing_rift: bool,
 ) -> Vec<Value> {
+    let (topic, data, after) = (ctx.topic, ctx.data, &ctx.save);
     let mut out = Vec::new();
     let achievements = newly(
         array_at(before, "/collect/complete/achievement"),
@@ -173,12 +172,15 @@ pub(super) fn v2(
 
     let old = by_quest(before);
     let new = by_quest(after);
+    let completed = ctx
+        .initial_completed_lines
+        .unwrap_or(&before["quest"]["complete"]);
     each(
         &mut out,
         "sandboxV2QuestLineStart",
         topic,
         "questLineId",
-        started_lines(data, &old, &new, &before["quest"]["complete"]),
+        started_lines(data, &old, &new, completed),
     );
     each(
         &mut out,
@@ -194,7 +196,7 @@ pub(super) fn v2(
         "sandboxV2QuestLineFinish",
         topic,
         "questLineId",
-        newly(&before["quest"]["complete"], &after["quest"]["complete"]),
+        newly(completed, &after["quest"]["complete"]),
     );
     each(
         &mut out,
@@ -303,18 +305,7 @@ pub(super) fn v2(
             track2(&mut out, code, &[]);
         }
     }
-    let shop_a = &before["shop"];
-    let shop_b = &after["shop"];
-    if (shop_a["day"] != shop_b["day"] || shop_a["slots"] != shop_b["slots"])
-        && rows(&shop_b["slots"]).any(|row| {
-            row["price"].is_number()
-                && !rows(&shop_a["slots"]).any(|old| {
-                    old["id"] == row["id"]
-                        && old["price"] == row["price"]
-                        && shop_a["day"] == shop_b["day"]
-                })
-        })
-    {
+    if ctx.shop_refreshed && rows(&after["shop"]["slots"]).any(|row| row["price"].is_number()) {
         track2(&mut out, 3, &[]);
     }
     if flag(&before["supply"]["unlock"])

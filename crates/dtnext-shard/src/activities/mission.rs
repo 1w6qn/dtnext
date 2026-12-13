@@ -74,7 +74,7 @@ impl ShardWorker {
         if activity_id == dtnext_rules::rune::ACTIVITY_ID {
             return self.claim_act5d1(uid, now, claim, encode);
         }
-        self.commit_user_request_checked(
+        self.commit_reward_request(
             uid,
             now,
             persist::OP_ACTIVITY_MISSION,

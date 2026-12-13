@@ -359,6 +359,33 @@ pub(in crate::rlv2) fn mark_used(current: &mut Value, id: &str) {
     }
 }
 
+fn recruit_marker(pkg: &Package, id: &str) -> Option<String> {
+    relic_buffs(pkg, THEME, id)?
+        .iter()
+        .find(|effect| effect.key == "next_recruit_upgrade_char_buff")?
+        .text("char_buff")
+}
+
+pub(in crate::rlv2) fn assigned_on_recruit(
+    pkg: &Package,
+    before: &Value,
+    after: &Value,
+    buff: &str,
+) -> bool {
+    // bind_recruit 发完专属提示后会把对应藏品标为已使用。
+    instances(after)
+        .filter(|(slot, row)| {
+            row["used"].as_bool() == Some(true)
+                && before["inventory"]["relic"][*slot]["used"].as_bool() != Some(true)
+        })
+        .filter_map(|(_, row)| row["id"].as_str())
+        .any(|id| {
+            id.strip_prefix("rogue_6_relic_assign_").is_some_and(|ordinal| {
+                buff.strip_prefix("rogue_6_from_relic_") == Some(ordinal)
+            }) || recruit_marker(pkg, id).as_deref() == Some(buff)
+        })
+}
+
 pub(in crate::rlv2) fn bind_recruit(
     pkg: &Package,
     current: &mut Value,
@@ -398,10 +425,7 @@ pub(in crate::rlv2) fn bind_recruit(
                 return None;
             }
             let id = row["id"].as_str()?;
-            let marker = relic_buffs(pkg, THEME, id)?
-                .iter()
-                .find(|effect| effect.key == "next_recruit_upgrade_char_buff")?
-                .text("char_buff")?;
+            let marker = recruit_marker(pkg, id)?;
             Some((id.to_owned(), marker))
         })
         .collect();

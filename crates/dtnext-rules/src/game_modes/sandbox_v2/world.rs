@@ -208,6 +208,7 @@ fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
         )?;
         ctx.save["base"] = MAIN_LAYOUT["base"].clone();
         ctx.save["quest"] = MAIN_LAYOUT["quest"].clone();
+        ctx.initial_completed_lines = Some(&MAIN_LAYOUT["quest"]["complete"]);
         ctx.save["buff"]["rune"] = MAIN_LAYOUT["buff"].clone();
         ctx.save["challenge"]["unlock"] = MAIN_LAYOUT["challengeUnlock"].clone();
         for key in ["drink", "extraDrink"] {

@@ -55,19 +55,25 @@ impl PushSnapshot {
         let mut lost = Vec::new();
         let mut joined = Vec::new();
         for (id, new) in entries(b) {
-            if let Some(old) = a.get(id) {
-                let old_buffs = strings(&old["charBuff"]);
-                let new_buffs = strings(&new["charBuff"]);
-                for buff in new_buffs.difference(&old_buffs) {
-                    gained.entry(*buff).or_default().push(id);
-                }
-                if old_buffs.difference(&new_buffs).next().is_some() {
-                    lost.push(id);
-                }
-            } else if new["type"].as_str() == Some("MERCENARY") {
+            let old = a.get(id);
+            if old.is_none() && new["type"].as_str() == Some("MERCENARY") {
                 if let Some(char_id) = new["charId"].as_str() {
                     joined.push(char_id);
                 }
+            }
+            let old_buffs = old.map(|ch| strings(&ch["charBuff"])).unwrap_or_default();
+            let new_buffs = strings(&new["charBuff"]);
+            for buff in new_buffs.difference(&old_buffs) {
+                if old.is_none()
+                    && topic == "rogue_6"
+                    && blackstream_relics::assigned_on_recruit(package, &before, &after, buff)
+                {
+                    continue;
+                }
+                gained.entry(*buff).or_default().push(id);
+            }
+            if old_buffs.difference(&new_buffs).next().is_some() {
+                lost.push(id);
             }
         }
         if !lost.is_empty() {

@@ -228,13 +228,7 @@ impl ShardWorker {
         validate_order_id(order_id)?;
         let mut orders = self.pay_orders_load()?;
         let (outcome, part) = self.present_payment(uid, now, order_id, &mut orders)?;
-        Self::pay_confirm_response(
-            outcome.result,
-            &outcome.good_id,
-            &outcome.items,
-            &outcome.check_in_items,
-            &part,
-        )
+        Self::pay_confirm_response(&outcome, &part)
     }
 
     fn present_payment(
@@ -267,6 +261,7 @@ impl ShardWorker {
                     good_id,
                     items: outcome.0,
                     check_in_items: outcome.1,
+                    extended_monthly_sub: false,
                 },
                 part,
             ));
@@ -312,6 +307,9 @@ impl ShardWorker {
         )
         .map_err(ShardError::from)?;
         let part = if outcome.result == 0 {
+            if !emit_delta {
+                outcome.defer_subscription_notice(&mut prepared)?;
+            }
             if emit_delta {
                 orders
                     .iter_mut()
@@ -350,23 +348,17 @@ impl ShardWorker {
         Ok((outcome, part))
     }
 
-    fn pay_confirm_response(
-        result: i64,
-        good_id: &str,
-        items: &[dtnext_rules::GrantedItem],
-        check_in_items: &[dtnext_rules::GrantedItem],
-        part: &str,
-    ) -> ShardResult {
+    fn pay_confirm_response(outcome: &dtnext_rules::PayConfirmOutcome, part: &str) -> ShardResult {
         let receive_items = serde_json::to_vec(&serde_json::json!({
-            "items": items, "checkInItems": check_in_items,
-        }))
-        .map_err(|err| ShardError::internal(err.to_string()))?;
-        let good_id =
-            serde_json::to_vec(good_id).map_err(|err| ShardError::internal(err.to_string()))?;
+            "items": outcome.items, "checkInItems": outcome.check_in_items,
+        }))?;
+        let good_id = serde_json::to_vec(&outcome.good_id)?;
+        let push = crate::activities::push::append_encoded(None, outcome.subscription_notice())?;
         Ok(ShardReply::plain(response::pay_confirm_order_body(
-            result,
+            outcome.result,
             &good_id,
             &receive_items,
+            push.as_deref(),
             part.as_bytes(),
         )))
     }

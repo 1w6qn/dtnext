@@ -62,7 +62,7 @@ impl ShardWorker {
             battle_data,
             resources.stage_drop_patterns.as_ref(),
         )?;
-        let activities = if outcome.six_star_extra.is_some() {
+        let mut activities = if outcome.six_star_extra.is_some() {
             BattleActivities::default()
         } else { BattleActivities::settle(
             &mut prepared,
@@ -76,8 +76,22 @@ impl ShardWorker {
         if outcome.six_star_extra.is_none() {
             social::record_battle_assist(&mut prepared, package, uid, now, pending.as_ref(), &outcome)?;
         }
+        let mut activity_notices = if outcome.six_star_extra.is_some() {
+            Vec::new()
+        } else {
+            activity::take_notices(&mut prepared, outcome.applied)?
+        };
+        if outcome.applied {
+            let previous = &self.players.get(uid).expect("prepared battle player").player;
+            activity_notices.extend(dtnext_rules::system_push::reward_notices(
+                previous, &mut prepared, resources.shop.as_deref(), now,
+            )?);
+        }
+        let mut push = Self::quest_finish_push(act24_id, &mut outcome, &mut activities, activity_notices)?;
         let continued = match (round, package) {
             (Some(round), Some(package)) if outcome.applied => {
+                let mut notices: Vec<Value> = push.as_deref()
+                    .map(serde_json::from_slice).transpose()?.unwrap_or_default();
                 let receipt = continuous::advance(
                     round,
                     &mut prepared,
@@ -85,16 +99,13 @@ impl ShardWorker {
                     now,
                     &mut outcome,
                     next_battle_id.as_deref().unwrap_or(""),
+                    &mut notices,
                 )?;
+                push = crate::activities::push::append_encoded(None, notices)?;
                 continuous::remember_delta(&mut prepared)?;
                 Some(receipt)
             }
             _ => None,
-        };
-        let activity_notices = if outcome.six_star_extra.is_some() {
-            Vec::new()
-        } else {
-            activity::take_notices(&mut prepared, outcome.applied && !continuing)?
         };
         if let Some(key) = receipt_key.filter(|_| outcome.applied && !was_continuous) {
             entry.remember_receipt(&mut prepared, &outcome, &key)?;
@@ -140,8 +151,7 @@ impl ShardWorker {
             &entry,
             continued,
             outcome,
-            activities,
-            activity_notices,
+            push,
         )
     }
 

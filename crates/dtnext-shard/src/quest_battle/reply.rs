@@ -23,9 +23,8 @@ impl ShardWorker {
         uid: &str,
         entry: &FinishEntry<'_>,
         continued: Option<continuous::Continued>,
-        mut outcome: StandardBattleFinishOutcome,
-        activities: BattleActivities,
-        activity_notices: Vec<Value>,
+        outcome: StandardBattleFinishOutcome,
+        push_message: Option<Vec<u8>>,
     ) -> ShardResult {
         if entry.continuing {
             return match continued {
@@ -42,11 +41,8 @@ impl ShardWorker {
             complete_state = outcome.complete_state,
             "quest battleFinish"
         );
-        let push_message = Self::quest_finish_push(&mut outcome, activities, activity_notices)?;
-        if let Some(id) = entry.act24_id {
+        if entry.act24_id.is_some() {
             let part = self.take_player_delta_part(uid);
-            let push_message =
-                act24side::with_unlock_push(push_message, id, &outcome.act24side.unlocked_tools)?;
             let regular = Self::granted_items_json(&outcome.act24side.regular)?;
             let first = Self::granted_items_json(&outcome.act24side.first)?;
             let meal = Self::granted_items_json(&outcome.act24side.meal)?;
@@ -77,9 +73,10 @@ impl ShardWorker {
         self.quest_finish_receipt(uid, &outcome, push_message.as_deref(), None)
     }
 
-    fn quest_finish_push(
+    pub(super) fn quest_finish_push(
+        act24_id: Option<&str>,
         outcome: &mut StandardBattleFinishOutcome,
-        activities: BattleActivities,
+        activities: &mut BattleActivities,
         activity_notices: Vec<Value>,
     ) -> Result<Option<Vec<u8>>, ShardError> {
         let push_message = act46side::with_outer_open_push(
@@ -90,7 +87,7 @@ impl ShardWorker {
             act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
         let push_message = act55side::with_unlock_push(push_message, &outcome.newspaper_unlocks)?;
         let push_message =
-            push::append_encoded(push_message, activities.volcano_unlocks)?;
+            push::append_encoded(push_message, std::mem::take(&mut activities.volcano_unlocks))?;
         let push_message = act38side::with_unlock_push(push_message, &outcome.firework_unlocks)?;
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
@@ -110,7 +107,11 @@ impl ShardWorker {
         let push_message = push::append_encoded(push_message, activity_push)?;
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
-        act36side::with_unlock_push(push_message, &outcome.act36side_unlock)
+        let push = act36side::with_unlock_push(push_message, &outcome.act36side_unlock)?;
+        match act24_id {
+            Some(id) => act24side::with_unlock_push(push, id, &outcome.act24side.unlocked_tools),
+            None => Ok(push),
+        }
     }
 
     pub(super) fn quest_reply_delta(&mut self, uid: &str, cached: Option<&str>) -> String {

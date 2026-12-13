@@ -254,6 +254,7 @@ pub fn create_order(
 /// 确认发货结果。
 #[derive(Debug, Clone, Default)]
 pub struct PayConfirmOutcome {
+    pub extended_monthly_sub: bool,
     pub result: i64,
     pub good_id: String,
     pub items: Vec<GrantedItem>,
@@ -261,9 +262,21 @@ pub struct PayConfirmOutcome {
 }
 
 impl PayConfirmOutcome {
+    pub fn subscription_notice(&self) -> Option<serde_json::Value> {
+        self.extended_monthly_sub.then(|| json!({"path":"extendMonthlySub","payload":{}}))
+    }
+
+    pub fn defer_subscription_notice(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+        if let Some(message) = self.subscription_notice() {
+            crate::system_push::enqueue_messages(state, vec![message])?;
+        }
+        Ok(())
+    }
+
     fn ok(good_id: &str, items: Vec<GrantedItem>) -> Self {
         Self {
             result: 0,
+            extended_monthly_sub: false,
             good_id: good_id.to_string(),
             items,
             check_in_items: Vec::new(),
@@ -273,6 +286,7 @@ impl PayConfirmOutcome {
     fn reject(good_id: &str) -> Self {
         Self {
             result: 1,
+            extended_monthly_sub: false,
             good_id: good_id.to_string(),
             items: Vec::new(),
             check_in_items: Vec::new(),
@@ -436,11 +450,9 @@ fn deliver_subscription(
     } else {
         Vec::new()
     };
-    if active {
-        crate::system_push::enqueue(&mut prepared, "extendMonthlySub", json!({}))?;
-    }
     *state = prepared;
     Ok(Some(PayConfirmOutcome {
+        extended_monthly_sub: active,
         check_in_items,
         ..PayConfirmOutcome::ok(good_id, items)
     }))
