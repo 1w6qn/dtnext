@@ -1278,6 +1278,9 @@ fn advance_after_exit(
         state.set_value(&["rlv2", "current", "buff", "capsule"], Value::Null)?;
     }
     if zone > 0 && !returning_to_castle {
+        if matches!(theme, "rogue_1" | "rogue_2" | "rogue_4") {
+            run_counter_add(state, &["passedZones"], 1);
+        }
         super::collection::pass_zone(state, pkg, now)?;
     }
     if theme == "rogue_5" {

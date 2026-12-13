@@ -203,17 +203,15 @@ fn effect_ids(cause: &str, synergy: bool) -> Vec<String> {
         .collect()
 }
 
-fn elite_stage(
-    detail: &Record<'_>,
-    zone_id: &str,
-    grade_zone: i64,
-    rng_seed: u64,
-) -> Option<String> {
-    let zone_number = zone_id
+fn stage_floor(zone_id: &str, grade_zone: i64) -> i64 {
+    zone_id
         .strip_prefix("zone_s_")
         .or_else(|| zone_id.strip_prefix("zone_"))
         .and_then(|id| id.split('_').next()?.parse::<i64>().ok())
-        .unwrap_or(grade_zone.clamp(1, 7));
+        .unwrap_or(grade_zone.clamp(1, 7))
+}
+
+fn elite_stage(detail: &Record<'_>, zone_number: i64, rng_seed: u64) -> Option<String> {
     let prefix = format!("ro3_e_{zone_number}_");
     let stages = detail.list("Stages")?;
     let candidates = (0..stages.len())
@@ -337,10 +335,10 @@ pub fn use_totem(
             .map(|value| &value["nodes"][id])
             .unwrap_or(&Value::Null);
         let previous_type = real_type(node, truth);
-        let stage = if transformation == Some(ELITE) {
-            elite_stage(&detail, &zone_id, zone, seed(now, THEME, id))
-        } else {
-            None
+        let stage = match transformation {
+            Some(ELITE) => elite_stage(&detail, stage_floor(&zone_id, zone), seed(now, THEME, id)),
+            Some(EV_BATTLE_SHOP) => map::shop_stage(&detail, THEME, stage_floor(&zone_id, zone)),
+            _ => None,
         };
         if let Some(ty) = transformation.filter(|&ty| {
             ty != previous_type && !matches!(previous_type, 4 | EV_STORY | EV_STORY_HIDDEN)

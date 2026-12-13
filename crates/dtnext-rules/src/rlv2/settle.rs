@@ -483,7 +483,7 @@ fn jiyuan_passed_with_sky_return(
         return None;
     }
 
-    // Only the positive, witnessed return path can replace the legacy trace score.
+    // 天途额外层分只计入已核实的返回路径。
     let sky = current.pointer("/module/sky/zones")?.as_object()?;
     let private = crate::ext::ext_get(state, &["rlv2", "run", "sky"])?;
     let private_maps = private.get("maps")?.as_object()?;
@@ -554,19 +554,17 @@ fn build_score(
     outer: &Value,
     growth_score_cap: Option<i64>,
 ) -> Result<Value, RuleError> {
-    let cnt_zone = record_i64(record, "cntZone");
     let rl06 = theme == "rogue_6";
-    let legacy_tier = cnt_zone - if success == 1 { 0 } else { 1 };
     // 换层后到首个节点前，trace 尚未包含已进入的新层。
-    let zone_tier = if rl06 || (theme == super::sami_story::THEME && mode == "NORMAL") {
-        crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
-            .unwrap_or(0).saturating_add(i64::from(success == 1)).clamp(0, 7)
-    } else if theme == "rogue_5" && mode == "NORMAL" {
-        jiyuan_passed_with_sky_return(state, pkg, current, brief, success)
-            .unwrap_or(legacy_tier).clamp(0, 7)
+    let passed = crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
+        .unwrap_or(0).saturating_add(i64::from(success == 1));
+    let zone_tier = if theme == "rogue_5" && mode == "NORMAL" {
+        jiyuan_passed_with_sky_return(state, pkg, current, brief, success).unwrap_or(passed)
+    } else if theme == super::sami_story::THEME && mode != "NORMAL" {
+        record_i64(record, "cntZone") - i64::from(success != 1)
     } else {
-        legacy_tier.clamp(0, 7)
-    } as usize;
+        passed
+    }.clamp(0, 7) as usize;
     let table = if theme == "rogue_6" {
         ZONE_SCORES_ROGUE6
     } else {

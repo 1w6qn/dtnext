@@ -297,8 +297,12 @@ pub(in crate::rlv2) fn rest_reward(choice: &str) -> Option<Vec<(String, i64)>> {
         "8" => &[(sarkaz_mechanics::IDEA, 3)],
         "9" => &[("rogue_4_max_weight", 2)],
         "10" => &[("rogue_4_max_weight", 3)],
-        "11" => &[("rogue_4_population", 3), ("rogue_4_max_weight", 3), ("rogue_4_upgrade_ticket_all", 1)],
-        "12" => &[("rogue_4_recruit_ticket_all", 1)],
+        _ if super::story::trade_badge(choice) => &[
+            ("rogue_4_population", 3), ("rogue_4_max_weight", 3), ("rogue_4_upgrade_ticket_all", 1),
+        ],
+        _ if matches!(choice, "choice_ro4_rest3_11" | "choice_ro4_rest6_12") => {
+            &[("rogue_4_recruit_ticket_all", 1)]
+        }
         _ => return None,
     };
     Some(

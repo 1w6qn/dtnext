@@ -226,7 +226,6 @@ fn task_progress(
             "PassNodeType" => return Some(parameter.split(',')
                 .map(|kind| record["cntArrivedNodeType"][kind].as_i64().unwrap_or(0)).sum()),
             "PassNode" => return Some(count("cntArrivedNode")),
-            "PassFloor" => return Some((count("cntZone") - i64::from(!won)).max(0)),
             "BuyItemInStore" => return Some(count("cntShopBuy")),
             _ => {}
         }

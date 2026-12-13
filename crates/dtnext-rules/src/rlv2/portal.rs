@@ -11,7 +11,7 @@ pub(super) use sky::{
     choice_condition as sky_choice_condition, ending_gate as is_sky_ending_gate, enter as enter_sky,
     finish as finish_sky, is_zone as is_sky_zone, leave_if_exhausted as sky_leave_if_exhausted,
     leave_trial as leave_sky_trial, node_kind as sky_node_kind, origin_zone as sky_origin_zone, scene as sky_scene,
-    record_trade as record_sky_trade, scene_options as sky_scene_options,
+    record_trade as record_sky_trade, reveal_current_shops, scene_options as sky_scene_options,
     trade_available as sky_trade_available, visit as visit_sky,
 };
 

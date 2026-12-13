@@ -150,6 +150,7 @@ pub(super) fn generate(
         for (y, kind) in choices.into_iter().enumerate() {
             grid.set_type(x, y, kind);
             let stage = match kind {
+                BATTLE_SHOP => super::shop_stage(detail, "rogue_5", zone),
                 BATTLE_NORMAL => Some(draw_stage(&normal, &mut normal_left, &mut rng)?),
                 BATTLE_ELITE => Some(draw_stage(&elite, &mut elite_left, &mut rng)?),
                 BATTLE_BOSS => Some(

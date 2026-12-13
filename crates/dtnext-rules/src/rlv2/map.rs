@@ -396,6 +396,10 @@ pub(crate) fn generate_rogue4_hidden_zone(
                 grid.set_zone_end(x, y);
             }
             let pool = match ty {
+                &SHOP => {
+                    assign_shop_stage(&mut grid, detail, "rogue_4", source_floor, x, y);
+                    continue;
+                }
                 &BATTLE => &normal,
                 &ELITE => &elite,
                 &DUEL => &duel,
@@ -434,6 +438,7 @@ fn portal_stage(
     pool_config: Option<&RunPoolConfig>,
 ) -> Option<String> {
     let (prefix, kind) = match node_type {
+        BATTLE_SHOP => return shop_stage(detail, "rogue_3", floor),
         BATTLE_NORMAL => ("n", PoolKind::StageNormal),
         BATTLE_ELITE => ("e", PoolKind::StageElite),
         _ => return None,
@@ -1009,6 +1014,9 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     }
     grid.set_type(3, 0, BATTLE_SHOP);
     grid.set_type(3, 1, BATTLE_SHOP);
+    for y in 0..2 {
+        assign_shop_stage(&mut grid, detail, "rogue_3", 1, 3, y);
+    }
     grid.build_edges(false, Vertical::From(1), rules);
     // 隐藏战斗节点的关卡在生成时预分配（shadow）：finishBattleReward 只做拷贝，
     for x in 1..=2 {
@@ -1074,6 +1082,7 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
         }
     }
     grid.set_type(3, 0, BATTLE_SHOP);
+    assign_shop_stage(&mut grid, detail, "rogue_4", 1, 3, 0);
     grid.set_zone_end(3, 0);
     grid.build_edges(false, Vertical::ChanceFrom(1, 0.5), rules);
     grid
@@ -1157,12 +1166,24 @@ fn assign_battle_stage(
     }
 }
 
-/// rogue_2 的商店打劫关卡：前四层前用 `ro2_ev_4`，第 4 层起用 `ro2_ev_5`。
-///
-/// 官方 `rlv2_shopBattleStart` 抓包确认 zone3 的商店节点 stage=`ro2_ev_4`；
-/// PRTS 商店战斗条目确认第 4 层起切换为 `ro2_ev_5`（`ISW-NO 死箱/活木`）。
-/// 内容包没有把两个关卡挂到地图节点上，因此生成期按层数补齐；其它主题的
-/// 商店打劫保留节点已有的 stage。
+/// PRTS 国服四主题「诡意行商」（2026-12 核对）均从第四层切换关卡。
+/// 内容包 Stages 提供关卡和名称，没有商店到关卡的对应表。
+pub(super) fn shop_stages(theme: &str) -> Option<[&'static str; 2]> {
+    Some(match theme {
+        "rogue_2" => ["ro2_ev_4", "ro2_ev_5"],
+        "rogue_3" => ["ro3_ev_6", "ro3_ev_7"],
+        "rogue_4" => ["ro4_ev_1", "ro4_ev_2"],
+        "rogue_5" => ["ro5_ev_1", "ro5_ev_2"],
+        _ => return None,
+    })
+}
+
+pub(super) fn shop_stage(detail: &Record<'_>, theme: &str, floor: i64) -> Option<String> {
+    let stage = shop_stages(theme)?[usize::from(floor >= 4)];
+    detail.list("Stages")?.find_by_str("Key", stage)?;
+    Some(stage.to_owned())
+}
+
 fn assign_shop_stage(
     grid: &mut Grid,
     detail: &Record<'_>,
@@ -1171,12 +1192,8 @@ fn assign_shop_stage(
     x: usize,
     y: usize,
 ) {
-    if theme != "rogue_2" {
-        return;
-    }
-    let stage = if zone < 4 { "ro2_ev_4" } else { "ro2_ev_5" };
-    if first_stage(detail, stage).is_some() {
-        grid.set_stage(x, y, stage.to_string());
+    if let Some(stage) = shop_stage(detail, theme, zone) {
+        grid.set_stage(x, y, stage);
     }
 }
 
@@ -1211,6 +1228,9 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
     let boss = first_stage(detail, &format!("ro{n}_b_{zone}"));
     for (y, &ty) in tail.iter().enumerate() {
         grid.set_type(last, y, ty);
+        if ty == BATTLE_SHOP {
+            assign_shop_stage(grid, detail, theme, zone, last, y);
+        }
         grid.set_zone_end(last, y);
         if ty == BATTLE_BOSS {
             if let Some(stage) = &boss {
@@ -1512,6 +1532,7 @@ fn grid_rogue4_zone_inner(
             }
             grid.set_type(x, y, ty);
             match ty {
+                BATTLE_SHOP => assign_shop_stage(&mut grid, detail, "rogue_4", zone, x, y),
                 BATTLE_NORMAL => {
                     if !normal.is_empty() {
                         let stage = normal[normal_idx % normal.len()].clone();
