@@ -173,17 +173,17 @@ const RERUN_RATES: [[u64; 4]; 9] = [
 
 pub(crate) fn adjust_drops(
     package: &Package,
-    now: i64,
+    activity_id: Option<&str>,
     stage: &StandardBattleStage,
     victory: i64,
     battle_id: &str,
     first: &mut Vec<RewardBundle>,
     normal: &mut Vec<RewardBundle>,
 ) {
-    if !stage.stage_id.starts_with("act12side_") {
+    if !super::is_stage(&stage.stage_id) {
         return;
     }
-    let Some(id) = active_id(package, now) else {
+    let Some(id) = activity_id else {
         first.retain(|reward| reward.item_type != "CHARM");
         normal.retain(|reward| reward.item_type != "CHARM");
         return;
