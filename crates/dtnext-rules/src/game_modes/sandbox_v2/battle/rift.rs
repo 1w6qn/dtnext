@@ -268,16 +268,17 @@ fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<bool> {
     ctx.save["rift"] = dungeon;
     ctx.save["riftInfo"]["settleInfo"] = Value::Null;
     ctx.private["beforeRift"] = json!({"state":ctx.save["status"]["state"],
-        "usedChar":ctx.save["troop"]["usedChar"],"extraDrink":ctx.save["cook"]["extraDrink"],
+        "usedChar":ctx.save["troop"]["usedChar"],
         "nodeRunes":ctx.save["buff"]["rune"]["node"]});
     ctx.save["buff"]["rune"]["node"] = json!({});
     let hunt = reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"];
     let random = reservation["rift"] == ctx.data["riftConst"]["randomDungeonId"];
+    ctx.save["status"]["isRift"] = json!(true);
+    world::set_mode_runes(ctx);
     if random && level >= 3 {
         let efficiency = ctx.save["cook"]["extraDrink"].as_i64().unwrap_or(100);
         ctx.save["cook"]["extraDrink"] = json!(efficiency * 70 / 100);
     }
-    ctx.save["status"]["isRift"] = json!(true);
     ctx.save["status"]["state"] = json!(1);
     ctx.save["troop"]["usedChar"] = json!([]);
     if hunt {
@@ -669,9 +670,7 @@ fn close(ctx: &mut Context<'_>) -> Result<()> {
     ctx.save["troop"]["usedChar"] = ctx.private["beforeRift"]["usedChar"]
         .as_array()
         .map_or_else(|| json!([]), |ids| json!(ids));
-    if ctx.private["beforeRift"]["extraDrink"].is_number() {
-        ctx.save["cook"]["extraDrink"] = ctx.private["beforeRift"]["extraDrink"].clone();
-    }
+    world::set_mode_runes(ctx);
     if ctx.private["beforeRift"]["nodeRunes"].is_object() {
         ctx.save["buff"]["rune"]["node"] = ctx.private["beforeRift"]["nodeRunes"].clone();
     }

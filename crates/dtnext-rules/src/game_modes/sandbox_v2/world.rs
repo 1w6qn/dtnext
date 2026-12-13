@@ -287,23 +287,23 @@ fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn set_mode_runes(ctx: &mut Context<'_>) {
+pub(super) fn set_mode_runes(ctx: &mut Context<'_>) {
+    // basicConst.modeSelectTips：陌域和险途固定使用挑战基准，不覆盖大厅难度。
+    let status = &ctx.save["status"];
+    let guide = flag(&status["isGuide"]);
+    let challenge = flag(&status["isRift"])
+        || flag(&status["isChallenge"])
+        || number(&status["mode"]) == 0;
     let Some(mode_runes) = MAIN_LAYOUT["buff"]["global"].as_array() else {
         return;
     };
     let global = &mut ctx.save["buff"]["rune"]["global"];
     let mut runes = global.as_array().cloned().unwrap_or_default();
     runes.retain(|rune| !mode_runes.contains(rune));
-    if number(&ctx.save["status"]["mode"]) != 0 && !flag(&ctx.save["status"]["isGuide"]) {
+    if !guide && !challenge {
         runes.extend_from_slice(mode_runes);
     }
-    let efficiency =
-        if number(&ctx.save["status"]["mode"]) == 0 && !flag(&ctx.save["status"]["isGuide"]) {
-            50
-        } else {
-            100
-        };
-    ctx.save["cook"]["extraDrink"] = json!(efficiency);
+    ctx.save["cook"]["extraDrink"] = json!(if !guide && challenge { 50 } else { 100 });
     ctx.save["buff"]["rune"]["global"] = json!(runes);
 }
 
@@ -421,6 +421,9 @@ fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
         .map(|id| report::tech_cost(&ctx.data["developmentData"][id]))
         .sum::<i64>();
     ctx.save["tech"]["token"] = json!(number(&previous["tech"]["token"]).saturating_add(refunded));
+    // 新局的首日、节点和队伍编号可能与中断的上一局完全相同；保留递增序号而非未结凭证。
+    ctx.private["battle"] = Value::Null;
+    ctx.private["riftReservedDay"] = Value::Null;
     ctx.private["world"] = Value::Null;
     Ok(json!({}))
 }
@@ -495,6 +498,8 @@ fn load(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
             ctx.save[*key] = value.clone();
         }
     }
+    set_mode_runes(ctx);
+    ctx.private["riftReservedDay"] = snapshot["riftReservedDay"].clone();
     ctx.private["world"]["score"] = snapshot["score"].clone();
     ctx.private["world"]["raid"] = snapshot["raid"].clone();
     ctx.private["world"]["story"] = snapshot["story"].clone();
@@ -505,6 +510,7 @@ fn load(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         json!(number(&ctx.save["archive"]["loadTimes"]).saturating_add(1));
     if let Some(saves) = ctx.save["archive"]["save"].as_array_mut() {
         saves.retain(|save| number(&save["day"]) <= day);
+        reindex_archives(saves);
     }
     if number(&ctx.save["archive"]["daily"]["day"]) > day {
         ctx.save["archive"]["daily"] = Value::Null;
@@ -519,6 +525,12 @@ const ARCHIVE_SECTIONS: &[&str] = &[
     "supply", "shop", "riftInfo", "racing",
 ];
 
+fn reindex_archives(saves: &mut [Value]) {
+    for (slot, save) in saves.iter_mut().rev().enumerate() {
+        save["slot"] = json!(slot);
+    }
+}
+
 fn save_archive(ctx: &mut Context<'_>, assessment: bool) -> Result<()> {
     let day = number(&ctx.save["main"]["game"]["day"]);
     let synopsis = json!({"slot":0,"day":day,"maxAp":ctx.save["main"]["game"]["maxAp"],"season":ctx.save["main"]["map"]["season"],"ts":ctx.now});
@@ -531,9 +543,7 @@ fn save_archive(ctx: &mut Context<'_>, assessment: bool) -> Result<()> {
         if saves.len() > limit {
             saves.drain(..saves.len() - limit);
         }
-        for (slot, save) in saves.iter_mut().rev().enumerate() {
-            save["slot"] = json!(slot);
-        }
+        reindex_archives(saves);
         ctx.save["archive"]["daily"] = Value::Null;
     } else {
         ctx.save["archive"]["daily"] = synopsis;
@@ -548,6 +558,7 @@ fn save_archive(ctx: &mut Context<'_>, assessment: bool) -> Result<()> {
         .collect();
     ctx.private["world"]["archives"][day.to_string()] = json!({
         "save":values, "score":ctx.private["world"]["score"],
+        "riftReservedDay":ctx.private["riftReservedDay"],
         "raid":ctx.private["world"]["raid"], "story":ctx.private["world"]["story"]
     });
     trim_archives(ctx);
