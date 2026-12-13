@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::update::installed::ResourcePaths;
+use crate::update::installed::{ManifestSource, ResourcePaths};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
@@ -72,8 +72,8 @@ struct Bundle {
 }
 
 struct Inventory {
-    root: PathBuf,
-    manifest_path: PathBuf,
+    paths: ResourcePaths,
+    manifest: ManifestSource,
     manifest_bytes: Vec<u8>,
     version_id: String,
     bundles: BTreeMap<String, Bundle>,
@@ -121,17 +121,17 @@ impl Inventory {
             read_local(&root, &base_path, MAX_MANIFEST).context("无法读取游戏安装资源清单")?;
         let factory: Manifest =
             dtnext_json::from_slice(&base_bytes).context("游戏安装资源清单格式无效")?;
-        let (manifest_path, manifest_bytes, hot_manifest) = match paths.hot_manifest()? {
-            Some(hot_path) => {
-                let bytes =
-                    read_local(&root, &hot_path, MAX_MANIFEST).context("无法读取热更新资源清单")?;
-                let list: Manifest =
-                    dtnext_json::from_slice(&bytes).context("热更新资源清单格式无效")?;
-                (hot_path, bytes, Some(list))
-            }
-            None => (base_path, base_bytes, None),
+        let manifest = paths.active_manifest()?;
+        let prefer_hot = manifest.hot;
+        let (manifest_bytes, hot_manifest) = if prefer_hot {
+            let bytes = read_local(&root, &manifest.path, MAX_MANIFEST)
+                .context("无法读取热更新资源清单")?;
+            let list: Manifest =
+                dtnext_json::from_slice(&bytes).context("热更新资源清单格式无效")?;
+            (bytes, Some(list))
+        } else {
+            (base_bytes, None)
         };
-        let prefer_hot = hot_manifest.is_some();
         let active = hot_manifest.as_ref().unwrap_or(&factory);
         let factory: BTreeMap<_, _> = factory
             .ab_infos
@@ -190,8 +190,8 @@ impl Inventory {
             "没有可读取的本机资源包，请先完成游戏资源更新"
         );
         Ok(Self {
-            root,
-            manifest_path,
+            paths,
+            manifest,
             manifest_bytes,
             version_id: active.version_id.clone(),
             bundles,
@@ -201,14 +201,16 @@ impl Inventory {
 
     fn verify_manifest(&self) -> Result<()> {
         ensure!(
-            read_local(&self.root, &self.manifest_path, MAX_MANIFEST)? == self.manifest_bytes,
+            self.paths.active_manifest()? == self.manifest
+                && read_local(&self.paths.root, &self.manifest.path, MAX_MANIFEST)?
+                    == self.manifest_bytes,
             "游戏资源正在更新，更新结束后请重试"
         );
         Ok(())
     }
 
     fn assets(&self, bundle: &Bundle) -> Result<Vec<dtnext_unityfs::TextAsset>> {
-        let bytes = read_local(&self.root, &bundle.path, MAX_BUNDLE)
+        let bytes = read_local(&self.paths.root, &bundle.path, MAX_BUNDLE)
             .with_context(|| format!("无法读取本机资源包 {}", bundle.path.display()))?;
         ensure!(
             bytes.len() as u64 == bundle.length,

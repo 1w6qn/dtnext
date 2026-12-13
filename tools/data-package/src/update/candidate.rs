@@ -35,12 +35,24 @@ pub(super) fn build(
     Ok(Candidate { stage: staging, id })
 }
 
-fn excel_inputs(schemas: &Path, manifest: &[u8]) -> Result<Vec<u8>> {
+fn excel_inputs(
+    schemas: &Path,
+    manifest: &[u8],
+    installed: Option<&installed::Installed>,
+) -> Result<Vec<u8>> {
     let mut hashes = BTreeMap::new();
     hash_tree(schemas, schemas, &mut hashes)?;
-    Ok(serde_json::to_vec(&serde_json::json!({
+    let mut inputs = serde_json::json!({
         "hot_update_sha256": resources::sha256(manifest), "schemas": hashes,
-    }))?)
+    });
+    // 旧版安装目录构建可能误选残留热包；同一清单在出厂和热更模式下也不能互用。
+    if let Some(game) = installed {
+        inputs["installed_v2"] = serde_json::json!({
+            "client_version": game.version["clientVersion"],
+            "hot": game.manifest.hot,
+        });
+    }
+    Ok(serde_json::to_vec(&inputs)?)
 }
 
 fn matching_installed(
@@ -135,7 +147,7 @@ fn stage_package(
                 bail!("hot_update_list version does not match resVersion");
             }
         }
-        let inputs = excel_inputs(&schemas, &hot_bytes)?;
+        let inputs = excel_inputs(&schemas, &hot_bytes, installed.map(|(_, game)| game))?;
         let hot_path = stage.join("hot_update_list.json");
         fs::write(&hot_path, &hot_bytes)?;
         let mut reused = reuse_excel(update.baseline.as_ref(), stage, &inputs, manifest)?;
@@ -327,15 +339,7 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
             }
         }
     }
-    let mut keys = BTreeSet::new();
     for source in &cfg.json {
-        resources::validate_key(&source.key)?;
-        if !keys.insert(&source.key) {
-            bail!("duplicate JSON source: {}", source.key);
-        }
-        if source.merge_missing && (source.key != GACHA_DETAIL_KEY || source.sha256.is_none()) {
-            bail!("merge_missing requires the gacha detail key and a pinned sha256");
-        }
         let bytes = if source.source.starts_with("https://") || source.source.starts_with("http://")
         {
             get(client, &source.source, MAX_JSON, cfg.retries)?

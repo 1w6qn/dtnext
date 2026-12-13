@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) struct Installed {
-    manifest: PathBuf,
+    pub(super) manifest: ManifestSource,
     paths: ResourcePaths,
     pub(super) bytes: Vec<u8>,
     pub(super) version: Value,
@@ -45,6 +45,12 @@ pub(super) fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct ManifestSource {
+    pub(crate) path: PathBuf,
+    pub(crate) hot: bool,
+}
+
 pub(crate) struct ResourcePaths {
     pub(crate) root: PathBuf,
     pub(crate) factory: PathBuf,
@@ -65,18 +71,16 @@ impl ResourcePaths {
     }
 
     // An unreadable or invalid hot manifest must not silently fall back to factory.
-    pub(crate) fn hot_manifest(&self) -> Result<Option<PathBuf>> {
-        let path = self.hot.join("hot_update_list.json");
-        match path.symlink_metadata() {
-            Ok(_) => Ok(Some(path)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e).context("cannot inspect installed hot-update manifest"),
-        }
-    }
-
-    fn active_manifest(&self) -> Result<PathBuf> {
-        let path = self.hot_manifest()?.unwrap_or_else(|| self.factory.join("hot_update_list.json"));
-        inside(&self.root, &path)
+    pub(crate) fn active_manifest(&self) -> Result<ManifestSource> {
+        let hot_path = self.hot.join("hot_update_list.json");
+        let (path, hot) = match hot_path.symlink_metadata() {
+            Ok(_) => (hot_path, true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (self.factory.join("hot_update_list.json"), false)
+            }
+            Err(e) => return Err(e).context("cannot inspect installed hot-update manifest"),
+        };
+        Ok(ManifestSource { path: inside(&self.root, &path)?, hot })
     }
 }
 
@@ -93,7 +97,7 @@ fn resource_id(list: &Value) -> Result<&str> {
 }
 
 pub(super) fn resource_version(game: &Path) -> Result<String> {
-    let path = ResourcePaths::open(game)?.active_manifest()?;
+    let path = ResourcePaths::open(game)?.active_manifest()?.path;
     let list = dtnext_json::from_slice(&read_file(&path, MAX_JSON)?)?;
     Ok(resource_id(&list)?.to_owned())
 }
@@ -102,7 +106,7 @@ impl Installed {
     pub(super) fn open(game: &Path, client: &str, expected: Option<&str>) -> Result<Self> {
         let paths = ResourcePaths::open(game)?;
         let manifest = paths.active_manifest()?;
-        let bytes = read_file(&manifest, MAX_JSON)?;
+        let bytes = read_file(&manifest.path, MAX_JSON)?;
         let list = dtnext_json::from_slice(&bytes)?;
         let res = resource_id(&list)?;
         anyhow::ensure!(
@@ -121,7 +125,8 @@ impl Installed {
 
     pub(super) fn ensure_unchanged(&self) -> Result<()> {
         anyhow::ensure!(
-            self.paths.active_manifest()? == self.manifest && read_file(&self.manifest, MAX_JSON)? == self.bytes,
+            self.paths.active_manifest()? == self.manifest
+                && read_file(&self.manifest.path, MAX_JSON)? == self.bytes,
             "游戏正在更新资源，请等更新结束后重试"
         );
         Ok(())
@@ -129,9 +134,14 @@ impl Installed {
 
     pub(super) fn build(&self, game: &Path, hot_path: &Path, stage: &Path) -> Result<()> {
         let game = game.canonicalize()?;
-        let factory_manifest = inside(&game, &self.paths.factory.join("hot_update_list.json"))?;
-        let factory_bytes = read_file(&factory_manifest, MAX_JSON)?;
-        let factory: Value = dtnext_json::from_slice(&factory_bytes)?;
+        let factory_list: Value;
+        let factory = if self.manifest.hot {
+            let path = inside(&game, &self.paths.factory.join("hot_update_list.json"))?;
+            factory_list = dtnext_json::from_slice(&read_file(&path, MAX_JSON)?)?;
+            &factory_list
+        } else {
+            &self.list
+        };
         let base: BTreeMap<_, _> = factory["abInfos"]
             .as_array()
             .context("安装包缺少资源目录")?
@@ -174,18 +184,23 @@ impl Installed {
                 let m = p.metadata().ok()?;
                 (m.is_file() && m.len() == len).then_some(p)
             };
-            let path = verified_file(&self.paths.hot.join(&key))
-                .or_else(|| {
+            let factory_file = || verified_file(&self.paths.factory.join(&key));
+            let path = if self.manifest.hot {
+                verified_file(&self.paths.hot.join(&key)).or_else(|| {
                     let old = base.get(key.as_str())?;
                     let hash = row["md5"].as_str().filter(|h| !h.is_empty())?;
                     if old["md5"].as_str() != Some(hash) || old["abSize"].as_u64() != Some(len) {
                         return None;
                     }
-                    verified_file(&self.paths.factory.join(&key))
+                    factory_file()
                 })
-                .with_context(|| {
-                    format!("安装目录缺少匹配的表包 {name}，请先在游戏里完成资源更新")
-                })?;
+            } else {
+                // 没有热更清单时，同名同大小的残留文件也不能覆盖安装包。
+                factory_file()
+            }
+            .with_context(|| {
+                format!("安装目录缺少匹配的表包 {name}，请先在游戏里完成资源更新")
+            })?;
             lengths.insert(path.clone(), len);
             bundles.push((path, cid));
         }
