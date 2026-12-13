@@ -1043,7 +1043,6 @@ impl Room {
 
     fn deliver_beacon_gifts(&mut self, data: &AutoChessData, season: &Value) -> Result<(), RuleError> {
         self.delivered_beacon_gifts.clear();
-        let mut pending = Vec::new();
         let mut gifts = std::mem::take(&mut self.pending_beacon_gifts);
         let current_round = self.seats.iter().find(|seat| seat.alive()).map(|seat| seat.run.round);
         // Resolve all eligible selections before a grant can change the board
@@ -1055,13 +1054,28 @@ impl Room {
                 }
             }
         }
-        for gift in gifts {
-            if gift.selection.is_some() {
-                pending.push(gift);
-                continue;
-            }
-            let Some(index) = gift.recipient.filter(|&index| self.seats.get(index).is_some_and(Seat::alive)) else {
-                // A selected receiver is never changed on full-reserve retries.
+        gifts.retain(|gift| gift.selection.is_some()
+            || gift.recipient.is_some_and(|index| self.seats.get(index).is_some_and(Seat::alive)));
+        self.pending_beacon_gifts = gifts;
+        self.retry_beacon_gifts(data, season, None)
+    }
+
+    fn retry_beacon_gifts(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        recipient: Option<usize>,
+    ) -> Result<(), RuleError> {
+        let mut cursor = 0;
+        while cursor < self.pending_beacon_gifts.len() {
+            let gift = &self.pending_beacon_gifts[cursor];
+            let Some(index) = gift.recipient.filter(|&index| {
+                recipient.is_none_or(|target| target == index)
+                    && self.seats.get(index).is_some_and(|seat| {
+                        seat.alive() && seat.run.round >= gift.due_round
+                    })
+            }) else {
+                cursor += 1;
                 continue;
             };
             Self::refresh_equipment_stock(&mut self.seats, index);
@@ -1070,15 +1084,14 @@ impl Room {
                 data, season, mode_id: &run.mode_id, squad: &run.squad,
                 band_id: &run.band_id, round: run.round,
             };
-            if run.round >= gift.due_round
-                && run.effects.receive_team_beacon(&context, &mut run.economy, &gift.chess_id)?
-            {
-                self.delivered_beacon_gifts.push(gift);
+            if run.effects.receive_team_beacon(&context, &mut run.economy, &gift.chess_id)? {
+                self.delivered_beacon_gifts.push(self.pending_beacon_gifts.remove(cursor));
+                // 后到的赠送可能触发晋升并腾出空位。每次回查前队列都已缩短。
+                cursor = 0;
             } else {
-                pending.push(gift);
+                cursor += 1;
             }
         }
-        self.pending_beacon_gifts = pending;
         Ok(())
     }
 
@@ -1770,6 +1783,7 @@ impl Room {
                     self.use_protection(index, data, season, args)?;
                 } else {
                     apply_player_skill(&mut self.seats[index].run, data, season, args)?;
+                    self.retry_beacon_gifts(data, season, Some(index))?;
                 }
             }
             (false, "selfBattleFinish", RoomPhase::Battle)
@@ -1902,6 +1916,9 @@ impl Room {
                     self.queue_beacon_gift(index, source_item, data, season, args)?;
                 } else {
                     operate_economy(&mut self.seats[index].run, package, data, season, action, args)?;
+                }
+                if action != "shopFrozen" {
+                    self.retry_beacon_gifts(data, season, Some(index))?;
                 }
             }
             (_, "chat", _) => {

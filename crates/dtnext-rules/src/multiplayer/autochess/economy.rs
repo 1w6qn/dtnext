@@ -1643,7 +1643,7 @@ impl Economy {
                 self.equipment.remove(&mate_id);
                 self.equipment.remove(&equip_id);
                 self.positions.remove(&equip_id);
-                self.equipment.insert(fused_inst, Equipment {
+                self.receive_equipment(Equipment {
                     inst_id: fused_inst, chess_id: result.to_owned(),
                     chess_identifier: identifier, coin_jar_rounds: 0,
                 });
