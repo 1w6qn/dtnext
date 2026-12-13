@@ -357,7 +357,7 @@ impl EffectState {
         if effect.key != "skill_sell_char_bond_layer" {
             effects.resolve_reserve_rewards(context, economy, &mut next)?;
         }
-        effects.reprice_shop(context.season, context.band_id, &mut next)?;
+        effects.settle_shop_bonds(context, &mut next)?;
         *self = effects;
         *economy = next;
         Ok(())
@@ -586,7 +586,7 @@ impl EffectState {
                     return Err(effect.invalid_parameter("event"));
                 }
                 for _ in 0..effect.number("count")? {
-                    garrison::on_gain(context.season, context.mode_id, character, economy, self)?;
+                    garrison::on_gain(context, character, economy, self)?;
                 }
             }
             "skill_upgrade_char" => economy.promote_character(

@@ -467,7 +467,7 @@ pub(super) fn apply_tactic(
                 .ok_or_else(|| RuleError::internal("缺少卫戍协议战术决策盟约"))?;
             economy.grant_bond_layers(season, mode_id, ids, count)?;
             if let Some(effects) = effects {
-                effects.reprice_shop(season, context.band_id, economy)?;
+                effects.settle_shop_bonds(context, economy)?;
             }
             Ok(())
         }

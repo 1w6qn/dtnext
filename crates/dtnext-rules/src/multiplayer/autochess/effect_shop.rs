@@ -57,7 +57,7 @@ impl EffectState {
     ) -> Result<(), RuleError> {
         let mut next = economy.clone();
         let mut effects = self.clone();
-        effects.reprice_shop(context.season, context.band_id, &mut next)?;
+        effects.settle_shop_bonds(context, &mut next)?;
         let purchased = match action {
             "shopBuy" => purchased_good(&next, args).cloned(),
             _ => None,
@@ -109,7 +109,7 @@ impl EffectState {
             }
         }
         effects.resolve_reserve_rewards(context, economy, &mut next)?;
-        effects.reprice_shop(context.season, context.band_id, &mut next)?;
+        effects.settle_shop_bonds(context, &mut next)?;
         *economy = next;
         *self = effects;
         Ok(())
@@ -128,15 +128,30 @@ impl EffectState {
         after.refresh_item_bonds(context.season, context.mode_id)
     }
 
-    pub(crate) fn reprice_shop(
+    pub(crate) fn settle_shop_bonds(
         &mut self,
-        season: &Value,
-        band_id: &str,
+        context: &EffectContext<'_>,
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
+        let (season, band_id) = (context.season, context.band_id);
         for (id, status) in economy.bonds.iter().filter(|(_, bond)| bond.is_active) {
             let peak = self.peak_bond_layers.entry(id.clone()).or_default();
-            *peak = (*peak).max(status.stack_persist_cnt);
+            let layers = status.stack_persist_cnt;
+            if layers <= *peak {
+                continue;
+            }
+            if id == "visiShip" && !context.data.is_legacy() {
+                let effect = bond_effect(season, band_id, id);
+                for buff in buffs(season, effect).filter(|row| row.key == "bond_layer_gain_coin") {
+                    let interval = positive(&buff, "layer")?;
+                    let crossed = layers / interval - *peak / interval;
+                    if crossed > 0 {
+                        let reward = crossed.saturating_mul(positive(&buff, "count")?);
+                        economy.coin = add_coin(economy.coin, reward)?;
+                    }
+                }
+            }
+            *peak = layers;
         }
         for good in economy.goods.values_mut() {
             if good.chess_type == 0 {
@@ -202,7 +217,7 @@ impl EffectState {
             .saturating_add(i32::try_from(gained.len()).unwrap_or(i32::MAX));
         for unit in gained {
             self.after_strategy_acquisition(context, after, &unit.chess_id)?;
-            garrison::on_gain(context.season, context.mode_id, &unit, after, self)?;
+            garrison::on_gain(context, &unit, after, self)?;
         }
         Ok(())
     }
@@ -369,7 +384,7 @@ impl EffectState {
         let mut effects = self.clone();
         effects.grant_faction_recruits(context, &mut next, bond, count)?;
         effects.resolve_reserve_rewards(context, economy, &mut next)?;
-        effects.reprice_shop(context.season, context.band_id, &mut next)?;
+        effects.settle_shop_bonds(context, &mut next)?;
         *economy = next;
         *self = effects;
         Ok(())
@@ -567,7 +582,7 @@ impl EffectState {
         }
         let mut effects = self.clone();
         effects.resolve_reserve_rewards(context, economy, &mut next)?;
-        effects.reprice_shop(context.season, context.band_id, &mut next)?;
+        effects.settle_shop_bonds(context, &mut next)?;
         *economy = next;
         *self = effects;
         Ok(true)

@@ -1467,7 +1467,7 @@ impl Economy {
                 self.goods.insert(slot, offer);
             }
         }
-        if restocked && miracle.free_basis_points > 0 && self.free_refresh_cnt < i32::from(i8::MAX)
+        if restocked && miracle.free_basis_points > 0 && self.free_refresh_cnt == 0
             && self.sample(10_000).is_some_and(|roll| roll < miracle.free_basis_points)
         {
             self.grant_free_refreshes(1)?;
