@@ -239,8 +239,11 @@ impl ShardWorker {
     }
     pub(super) fn commit_timed_building_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker) -> ShardResult) -> ShardResult {
         let resources = self.resources.clone();
-        self.commit_user_request_checked(uid, now, op, move |staged, package| {
-            if package.is_some() { initialize_current_building_skill_scope(&mut staged.player, &resources, now)?; } action(staged)
+        self.commit_event_request(uid, now, op, move |staged, package| {
+            if package.is_some() {
+                initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
+            }
+            action(staged)
         })
     }
 }

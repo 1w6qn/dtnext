@@ -4167,7 +4167,8 @@ fn confirm_loaded_activity_mission(
         let medal_group = pkg
             .record(ACTIVITY_TABLE, "BasicInfo", &meta.mission_group)
             .and_then(|activity| activity.str("MedalGroupId"));
-        crate::medal_progress::settle_activity_medal_group(state, pkg, now, medal_group)?;
+        let medals = crate::medal_progress::settle_activity_medal_group(state, pkg, now, medal_group)?;
+        crate::system_push::enqueue_medals(state, medals)?;
     }
     if siracusano {
         crate::medal_progress::settle_siracusano_medals(state, pkg, now)?;

@@ -563,8 +563,21 @@ impl ShardWorker {
                     ),
                     _ => return Err(RuleError::bad_request("无效的卫戍协议命令").into()),
                 };
-                let bytes = crate::activities::push::attach(&mut player.player, bytes,
-                    |path| matches!(path, "autoChessSeasonUnlockMode" | "unlockAutoChessSkin"))?;
+                let activity = route_activity.or_else(|| {
+                    let version = if legacy && matches!(action, "syncInfo" | "report") {
+                        data.reward_version(now)
+                    } else {
+                        data.active_version(now)
+                    };
+                    version.map(|(id, _)| id)
+                });
+                let bytes = crate::activities::push::attach_matching(
+                    &mut player.player, bytes, |path, payload| match path {
+                        "autoChessSeasonUnlockMode" => activity.is_some_and(|id| payload["actId"] == id),
+                        "unlockAutoChessSkin" => true,
+                        _ => false,
+                    },
+                )?;
                 Ok(ShardReply::plain(bytes))
             });
         if action == "createTeam" {

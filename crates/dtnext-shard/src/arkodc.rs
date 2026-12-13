@@ -2,7 +2,7 @@ use crate::player_ops::arkodc::ArkOdcCommand;
 use dtnext_contract::encode::{self, Part};
 use dtnext_rules::arkodc;
 
-use super::{persist, response, ShardError, ShardResult, ShardWorker};
+use super::{persist, response, ShardError, ShardReply, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_arkodc(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -18,7 +18,8 @@ impl ShardWorker {
         now: i64,
         command: ArkOdcCommand,
     ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_ARKODC, "旅行小记内容包不可用", |player, package| {
+        self.commit_event_request(uid, now, persist::OP_ARKODC, |player, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable("旅行小记内容包不可用"))?;
             let state = &mut player.player;
             let bytes = match command {
                 ArkOdcCommand::BattleStart {
@@ -117,7 +118,7 @@ impl ShardWorker {
                     encode::body(&[("playerDataDelta", Part::Delta(delta.as_bytes()))])
                 }
             };
-            Ok(bytes)
+            Ok(ShardReply::plain(bytes))
         })
     }
 }

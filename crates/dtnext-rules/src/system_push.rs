@@ -101,14 +101,6 @@ impl RequestNotices {
     }
 }
 
-/// Take only the activity notifications carried by the current response.
-pub fn take_activity(
-    state: &mut PlayerState,
-    matches: impl Fn(&str) -> bool,
-) -> Result<Vec<Value>, RuleError> {
-    take_matching(state, |entry| entry["path"].as_str().is_some_and(&matches))
-}
-
 pub fn take_matching(
     state: &mut PlayerState,
     matches: impl Fn(&Value) -> bool,
