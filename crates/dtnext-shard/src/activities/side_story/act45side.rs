@@ -35,9 +35,7 @@ impl ShardWorker {
                     delta.as_bytes(),
                 ),
             };
-            crate::activities::push::attach(&mut player.player, body, |path| {
-                matches!(path, "act45sideUnlockPlatform" | "act45sideUnlockChar")
-            })
+            Ok(body)
         })
     }
 }

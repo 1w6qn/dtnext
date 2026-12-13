@@ -74,10 +74,7 @@ impl ShardWorker {
                     )
                 }
             };
-            crate::activities::push::attach_edition(
-                &mut player.player, bytes, activity_id,
-                &["act46sideOuterOpen", "act46sideMonoStageUnlock"],
-            )
+            Ok(bytes)
         })
     }
 }

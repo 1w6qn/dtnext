@@ -37,8 +37,7 @@ impl ShardWorker {
                 let items = serde_json::to_vec(&items)?;
                 response::siracusa_map_task_ring_gain_reward_body(&items, delta.as_bytes())
             };
-            crate::activities::push::attach(&mut player.player, bytes,
-                |path| path.starts_with("siracusaMap"))
+            Ok(bytes)
         })
     }
 }

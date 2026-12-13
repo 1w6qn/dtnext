@@ -69,10 +69,7 @@ impl ShardWorker {
                     )
                 }
             };
-            crate::activities::push::attach_edition(
-                &mut player.player, bytes, act_id,
-                &["act29sideUnlockToken"],
-            )
+            Ok(bytes)
         })
     }
 }
