@@ -174,10 +174,8 @@ pub(in crate::rlv2) fn start_values(
         THEME,
         current["module"]["dice"]["id"].as_str().unwrap_or_default(),
     );
-    let extra = super::super::blackstream_mechanics::has_relic(current, "rogue_2_band_18")
-        .then_some(15)
-        .unwrap_or(0);
-    let rolls = (0..1 + extra)
+    let count = super::super::caerula_difficulty::battle_dice_limit(pkg, current);
+    let rolls = (0..count)
         .map(|_| json!(1 + rng_below(&mut rng, face.max(1) as usize)))
         .collect::<Vec<_>>();
     let boxes = super::super::battle::roll_chests(detail, stage, &mut rng, 1.0, None);

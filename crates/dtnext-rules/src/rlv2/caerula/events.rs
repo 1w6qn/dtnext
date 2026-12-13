@@ -351,7 +351,7 @@ pub(in crate::rlv2) fn confirm_return(
             recruit::project_direct_upgrade(&source, operator);
             run_counter_add(&mut candidate, &["upgradeChar"], 1);
             run_counter_add(&mut candidate, &["caerulaUpgrades"], 1);
-            caerula_commission::recruited(&mut player, true);
+            // PRTS《水月与深蓝之树》地区委托：归队进阶计入探索统计，但不推进「传授经验」。
         }
     }
     if row["isCure"] == true {

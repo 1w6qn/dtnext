@@ -1120,6 +1120,7 @@ fn battle_finish_inner(
     let mut caerula_battle = super::caerula_combat::PostBattle::default();
     if theme == "rogue_2" {
         let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        super::caerula_commission::battle_dice(pkg, &mut current, &mut player, &pending[position], outcome);
         caerula_battle = super::caerula_combat::finish(
             state, pkg, &mut current, &mut player, zone, outcome,
             !final_battle && !zone_end && node_type & 4 == 0,
@@ -1135,7 +1136,6 @@ fn battle_finish_inner(
             }
         }
         super::caerula_archive::battle(state, pkg, &snapshot, outcome, stage, victory, battle_damage.1)?;
-        super::caerula_commission::battle_dice(&mut player, &pending[position], outcome);
         super::caerula_commission::battle(pkg, &mut player, &snapshot, outcome, victory);
         if victory && snapshot["caerulaHighmore"].as_bool() == Some(true) {
             run_counter_add(state, &["highmoreWins"], 1);
