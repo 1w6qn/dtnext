@@ -126,8 +126,7 @@ pub fn dice_choice(
                 super::caerula_combat::finish_treasure_roll(state, &event_index, &old_result, &mut pending)?;
                 crate::ext::ext_remove(state, &["rlv2", "run", "wish", &event_index])?;
             }
-            // r2 灯火检定来源的商店刷新：DICE LEAVE 时才真正换货。
-            // dnExt 只保存目标商店事件的 index。
+            // 商店只在 DICE LEAVE 时按最终骰点换货。
             let refresh_marker = crate::ext::ext_get(state, &["rlv2", "shopRefresh"]);
             let refresh_target = refresh_marker
                 .as_ref()
@@ -140,6 +139,7 @@ pub fn dice_choice(
                     .strip_prefix("e_")
                     .and_then(|value| value.parse::<i64>().ok());
                 if let Some(shop_event_index) = shop_event_index {
+                    let roll = old_result["diceRoll"].as_i64().unwrap_or_default();
                     if let Some(mut rebuilt) = rebuild_shop_for_event(
                         state,
                         pkg,
@@ -148,11 +148,11 @@ pub fn dice_choice(
                         &detail,
                         &current,
                         shop_event_index,
-                        1,
+                        super::shop::ShopRound::Dice(roll),
                     ) {
                         if theme == "rogue_2" {
                             super::shop::offer_caerula_refresh_relic(pkg, &detail, &current, &mut rebuilt,
-                                old_result["diceRoll"].as_i64().unwrap_or_default(), now, &refresh_target, pool_config.as_ref());
+                                roll, now, &refresh_target, pool_config.as_ref());
                         }
                         if let Some(shop_event) = pending.iter_mut().find(|event| {
                             event.get("index").and_then(Value::as_str)
@@ -162,7 +162,7 @@ pub fn dice_choice(
                                 if theme == "rogue_2" {
                                     super::shop::apply_caerula_roll(
                                         state, pkg, &current, &shop, &mut rebuilt,
-                                        old_result["diceRoll"].as_i64().unwrap_or_default(), now, &refresh_target,
+                                        roll, now, &refresh_target,
                                     );
                                 }
                                 rebuilt["bank"] = shop["bank"].clone();

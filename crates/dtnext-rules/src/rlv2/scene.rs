@@ -380,6 +380,7 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
                     && !(theme == "rogue_1" && phantom_endings::route_item(key))
                     && !(theme == "rogue_2" && caerula_story::quest_relic(key))
                     && !(theme == "rogue_3" && key.starts_with("rogue_3_relic_curse_"))
+                    && !(theme == "rogue_5" && matches!(key, jiyuan_mechanics::WHISTLE | jiyuan_mechanics::TOWER))
                     && !(matches!(theme, "rogue_4" | "rogue_5" | "rogue_6")
                         && key
                             .strip_prefix(&prefix)
@@ -599,9 +600,16 @@ pub(super) fn build_scene_content(
     let mut scenes = scene_pool(detail, theme, node_type);
     let rest = (theme == sarkaz_mechanics::THEME && node_type == EV_REST)
         .then(|| super::sarkaz_upgrade::rest_options(current));
-    if let Some((_, _, true)) = rest {
-        // 内容包只有 rest6 提供“寻找帮手”。
-        scenes.retain(|id| id == "scene_ro4_rest6_enter");
+    if let Some((_, _, recruit)) = rest {
+        // rest3 的第 11 项是寻找帮手，rest4–6 的第 11 项才是胸牌交易。
+        let badge = sarkaz_story::has_badge(current);
+        scenes.retain(|id| match id.as_str() {
+            "scene_ro4_rest1_enter" | "scene_ro4_rest2_enter" => !badge && !recruit,
+            "scene_ro4_rest3_enter" => !badge && recruit,
+            "scene_ro4_rest4_enter" | "scene_ro4_rest5_enter" => badge && !recruit,
+            "scene_ro4_rest6_enter" => badge && recruit,
+            _ => false,
+        });
     }
 
     if theme == "rogue_6" && node_type == 32 {
@@ -649,7 +657,7 @@ pub(super) fn build_scene_content(
     let family_prefix = format!("choice_{stem}_");
     let all_choices = detail_choices(detail);
     let exact = encounter::scene_choices(detail, &scene_id);
-    let selected: Vec<&ChoiceRow> = if let Some((options, count, recruit)) = rest {
+    let selected: Vec<&ChoiceRow> = if let Some((options, count, _)) = rest {
         let ids = options.map(|suffix| format!("{family_prefix}{suffix}"));
         let mut selected: Vec<_> = pool_pick_indices(
             &mut rng, &ids, count, pool_config, PoolKind::SceneChoice,
@@ -659,7 +667,7 @@ pub(super) fn build_scene_content(
         .collect();
         for suffix in [11, 12] {
             let id = format!("{family_prefix}{suffix}");
-            if (suffix == 11 && sarkaz_story::show_choice(current, &id)) || (suffix == 12 && recruit) {
+            if pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &id)) != Some(0) {
                 selected.extend(all_choices.iter().find(|choice| choice.id == id));
             }
         }

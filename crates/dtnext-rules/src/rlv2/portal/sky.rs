@@ -654,6 +654,44 @@ fn reveal_nodes(
     }
 }
 
+fn reveal_feature(pkg: &Package, item: &str, zone: &mut Value, rng: &mut SeededRng) -> bool {
+    let mut applied = false;
+    for effect in relic_buffs(pkg, "rogue_5", item).into_iter().flatten() {
+        if effect.key != "spzone_node_rand_unlock"
+            || effect.text("zone").is_some_and(|id| zone["id"] != id)
+        {
+            continue;
+        }
+        let kind = effect.text("node_sky").and_then(|name| {
+            KINDS.into_iter().find(|kind| kind.name == name).map(|kind| kind.value)
+        });
+        let count = effect.num("count").unwrap_or(1.).clamp(0., 99.) as usize;
+        reveal_nodes(zone, kind, count, rng);
+        applied = true;
+    }
+    applied
+}
+
+pub(in crate::rlv2) fn reveal_current_shops(
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value, now: i64,
+) -> Result<(), RuleError> {
+    let Some(key) = player["cursor"]["zone"].as_i64() else { return Ok(()) };
+    let Some(zone) = current.pointer_mut(&zone_path(key)) else { return Ok(()) };
+    let id = jiyuan_mechanics::SHUTTLE;
+    let mut rng = SeededRng::new(seed(now, "rogue_5", id));
+    let before = revealed(zone);
+    for buff in relic_buffs(pkg, "rogue_5", id).into_iter().flatten() {
+        if buff.key == "immediate_reward" && buff.text("zone_type").as_deref() == Some("SPZONE")
+            && buff.text("id").is_some_and(|item| reveal_feature(pkg, &item, zone, &mut rng))
+        {
+            crate::ext::ext_set_i64(state, &["rlv2", "run", "sky", "entryRewards", id], 1)?;
+            run_counter_add(state, &["skyUnlockedNodes"], revealed(zone) - before);
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn apply_entry_buffs(
     state: &mut PlayerState,
     pkg: &Package,
@@ -667,7 +705,6 @@ fn apply_entry_buffs(
         .into_iter().flat_map(|all| all.values())
         .filter_map(|relic| relic["id"].as_str()).collect();
     let mut ap = 0_i64;
-    let zone_id = zone["id"].as_str().unwrap_or_default().to_owned();
     let source_zone = format!("zone_{return_zone}");
     for id in relics {
         let used = ["rlv2", "run", "sky", "entryRewards", id];
@@ -687,19 +724,7 @@ fn apply_entry_buffs(
                         ap = ap.saturating_add(count);
                         consumed = true;
                     } else {
-                        for effect in relic_buffs(pkg, "rogue_5", &item).into_iter().flatten() {
-                            if effect.key != "spzone_node_rand_unlock"
-                                || effect.text("zone").is_some_and(|id| id != zone_id)
-                            {
-                                continue;
-                            }
-                            let kind = effect.text("node_sky").and_then(|name| {
-                                KINDS.into_iter().find(|kind| kind.name == name).map(|kind| kind.value)
-                            });
-                            let count = effect.num("count").unwrap_or(1.).clamp(0., 99.) as usize;
-                            reveal_nodes(zone, kind, count, rng);
-                            consumed = true;
-                        }
+                        consumed |= reveal_feature(pkg, &item, zone, rng);
                     }
                 }
                 _ => {}
@@ -724,8 +749,17 @@ pub(in crate::rlv2) fn enter(
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_5") {
         return Err(RuleError::bad_request("岁兽残识仅适用于岁的界园志异"));
     }
-    let (zone_id, layout) =
-        choice_zone(choice).ok_or_else(|| RuleError::bad_request("该选项不是岁兽残识入口"))?;
+    let (zone_id, layout) = if choice == jiyuan_mechanics::WHISTLE {
+        let destination = relic_buffs(pkg, "rogue_5", choice).into_iter().flatten()
+            .find(|buff| buff.key == "portal_teleport")
+            .and_then(|buff| buff.text("zone_id"));
+        match destination.as_deref() {
+            Some("zone_sky_1") => ("zone_sky_1", Layout::Feishi),
+            _ => return Err(RuleError::internal("镇陵哨的岁兽残识入口配置无效")),
+        }
+    } else {
+        choice_zone(choice).ok_or_else(|| RuleError::bad_request("该选项不是岁兽残识入口"))?
+    };
     let return_cursor = player.get("cursor").cloned()
         .ok_or_else(|| RuleError::bad_request("当前来源位置无效"))?;
     let return_zone = return_cursor["zone"].as_i64()

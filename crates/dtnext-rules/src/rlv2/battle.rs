@@ -1711,7 +1711,7 @@ fn battle_finish_inner(
         } else {
             gold
         };
-        json!({
+        let reward_event = json!({
             "index": format!("e_{event_index}"),
             "type": "BATTLE_REWARD",
             "content": { "battleReward": {
@@ -1905,7 +1905,11 @@ fn battle_finish_inner(
                 "show": if theme == "rogue_1" { "2" } else { "1" },
                 "state": 0,
             } }
-        })
+        });
+        if theme == "rogue_1" {
+            super::phantom_opening::refresh_mission(state, pkg, &mut player);
+        }
+        reward_event
     } else {
         state.set_value(
             &["rlv2", "current", "player", "property"],
@@ -1931,6 +1935,12 @@ fn battle_finish_inner(
         }
         if theme != "rogue_2" {
             record_step_battle(state, &player, &snapshot, victory, perfect, battle_damage.1, None)?;
+        }
+        if theme == "rogue_1" {
+            super::phantom_opening::refresh_mission(state, pkg, &mut player);
+            if !player["innerMission"].is_null() {
+                state.set_value(&["rlv2", "current", "player", "innerMission"], player["innerMission"].clone())?;
+            }
         }
         let summary = crate::rlv2::settle::build_summary(state, pkg, now, i64::from(victory))?;
         let event = summary.event(state, event_index);
@@ -1959,9 +1969,6 @@ fn battle_finish_inner(
         if !victory {
             crate::ext::ext_set_i64(state, &["rlv2", "run", "sky", "failedBattle"], 1)?;
         }
-    }
-    if theme == "rogue_1" {
-        super::phantom_opening::refresh_mission(state, pkg, &mut player);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     super::collection::battle_finished(state, pkg, now, &snapshot, outcome, victory, perfect)?;

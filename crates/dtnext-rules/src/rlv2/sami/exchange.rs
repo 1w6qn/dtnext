@@ -3,6 +3,22 @@ use super::super::*;
 
 const EXCHANGE: &[&str] = &["rlv2", "run", "sami", "exchange"];
 
+pub(in crate::rlv2) fn grant_trade_hope(pkg: &Package, current: &Value, player: &mut Value, trigger: &str) {
+    let id = "rogue_3_relic_explore_2";
+    if !blackstream_mechanics::has_relic(current, id) {
+        return;
+    }
+    let amount: i64 = relic_buffs(pkg, "rogue_3", id).into_iter().flatten()
+        .filter(|buff| buff.key == trigger && buff.text("id").as_deref() == Some("rogue_3_population"))
+        .filter_map(|buff| buff.num("count"))
+        .map(|count| count as i64)
+        .sum();
+    if amount > 0 {
+        let max = &mut player["property"]["population"]["max"];
+        *max = json!(max.as_i64().unwrap_or(0).saturating_add(amount));
+    }
+}
+
 fn kind(current: &Value, detail: &Record<'_>, slot: &str, totem: bool) -> Option<i64> {
     let id = if totem {
         current
@@ -136,13 +152,7 @@ pub(in crate::rlv2) fn resolve(
         let scene_id = format!("scene_{family}_{}", rarity - 1);
         scene["content"]["scene"] =
             super::super::choice::pinned_scene_content(&detail, &current, &current["player"], &scene_id);
-        if blackstream_mechanics::has_relic(&current, "rogue_3_relic_explore_2") {
-            let hope = player
-                .pointer("/property/population/max")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            player["property"]["population"]["max"] = json!(hope.saturating_add(1));
-        }
+        grant_trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
         run_counter_add(state, &["samiExchange"], 1);
         if totem {
             super::super::sami_chaos::record_changes(state, pkg, &current, now)?;

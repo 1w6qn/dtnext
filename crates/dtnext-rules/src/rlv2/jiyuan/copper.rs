@@ -345,11 +345,11 @@ pub(in crate::rlv2) fn reroll_node(
     let coin = &current["module"]["copper"]["bag"][&slot];
     let mut rng = SeededRng::new(seed(coin["ts"].as_i64().unwrap_or_default(), THEME,
         &format!("refresh|{zone}|{node}|{slot}|{}", coin["countDown"])));
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+        .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
+    let floor = player["cursor"]["zone"].as_i64().unwrap_or_default();
     let (kind, stage) = if kind == 0 {
         use super::super::event_kind::*;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
-        let floor = player["cursor"]["zone"].as_i64().unwrap_or_default();
         let groups = map["id"].as_str()
             .and_then(|zone_id| scrap::row(&detail, "RollNodeData", zone_id))
             .and_then(|row| row.list("Groups"));
@@ -384,6 +384,11 @@ pub(in crate::rlv2) fn reroll_node(
         choices.swap_remove(rng_below(&mut rng, choices.len()))
     } else {
         (kind, None)
+    };
+    let stage = if kind == EV_BATTLE_SHOP {
+        super::super::map::shop_stage(&detail, THEME, floor)
+    } else {
+        stage
     };
     let target = &mut current["map"]["zones"][&zone]["nodes"][node];
     target["type"] = json!(kind);

@@ -156,6 +156,7 @@ fn choose_stage(
     label: &str,
 ) -> Option<String> {
     let prefix = match kind {
+        SHOP => return map::shop_stage(detail, THEME, floor),
         NORMAL => format!("ro4_n_{floor}_"),
         ELITE => format!("ro4_e_{floor}_"),
         DUEL => "ro4_duel_".to_owned(),

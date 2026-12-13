@@ -488,6 +488,9 @@ pub(super) fn grant_reward_item(
                     super::jiyuan_copper::pacify(state, pkg, current)?;
                 }
                 if theme == "rogue_5" && count > 0 {
+                    if id == super::jiyuan_mechanics::SHUTTLE {
+                        super::portal::reveal_current_shops(state, pkg, current, player, now)?;
+                    }
                     for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
                         if buff.key != "immediate_reward" || buff.text("zone_type").is_some() {
                             continue;

@@ -693,6 +693,49 @@ pub(in crate::rlv2) fn profession_tickets(detail: &Record<'_>) -> Vec<String> {
 }
 
 const SHOP_REFRESH_LIMIT: i64 = 3;
+pub(in crate::rlv2) const WHISTLE: &str = "rogue_5_relic_explore_13";
+pub(in crate::rlv2) const TOWER: &str = "rogue_5_relic_legacy_164";
+pub(in crate::rlv2) const SHUTTLE: &str = "rogue_5_relic_explore_8";
+
+pub(in crate::rlv2) fn offer_whistle(state: &mut PlayerState, current: &Value) -> bool {
+    let path = ["rlv2", "run", "jiyuanWhistleOffered"];
+    if crate::ext::ext_get(state, &path).is_some() || has(current, WHISTLE) {
+        return false;
+    }
+    run_counter_add(state, &["jiyuanWhistleOffered"], 1);
+    true
+}
+
+fn sold_out(shop: &Value) -> bool {
+    shop["goods"].as_array().is_some_and(|goods| {
+        !goods.is_empty() && goods.iter().all(|good| good["count"] == 0)
+    })
+}
+
+pub(in crate::rlv2) fn on_purchase(current: &Value, shop: &mut Value) {
+    // 仅由最后一笔成功购买触发。额外次数随本店快照保存，刷新后恢复普通报价。
+    if has(current, SHUTTLE) && sold_out(shop) {
+        shop["refreshCnt"] = json!(shop["refreshCnt"].as_i64().unwrap_or(0) + 1);
+        shop["refreshCost"] = json!(0);
+        shop["showRefresh"] = json!(true);
+    }
+}
+
+pub(in crate::rlv2) fn refresh_quote(
+    state: &mut PlayerState, current: &Value, shop: &Value, sky: bool,
+) -> Option<i64> {
+    let count = shop["refreshCnt"].as_i64()?;
+    let free = shop["showRefresh"] == true && shop["refreshCost"] == 0 && sold_out(shop);
+    if count <= 0 || count > shop_refresh_limit(state, sky) + i64::from(free) {
+        return None;
+    }
+    Some(if free { 0 } else { shop_refresh_cost(current, count) })
+}
+
+pub(in crate::rlv2) fn next_shop_generation(state: &mut PlayerState) -> i64 {
+    // 免费补货不改变普通次数，货架代数独立递增。
+    crate::ext::ext_get_i64(state, &["rlv2", "run", "shopRefresh"]).unwrap_or(0).saturating_add(1)
+}
 
 pub(in crate::rlv2) fn shop_refresh_limit(state: &mut PlayerState, sky: bool) -> i64 {
     let skill = if sky { "rogue_5_outbuff_29" } else { "rogue_5_outbuff_5" };
@@ -747,7 +790,12 @@ pub(in crate::rlv2) fn sky_shop_stock(
     refreshes: i64,
 ) -> Result<Value, RuleError> {
     let event_index = next_event_index(state)?;
-    let round = shop_refresh_limit(state, true) - refreshes;
+    let round = if crate::ext::ext_get(state, &["rlv2", "run", "jiyuanShops", zone, node]).is_some() {
+        next_shop_generation(state)
+    } else {
+        0
+    };
+    let pool_config = active_pool_config(state, THEME)?;
     let mut shop = build_shop_content(
         state,
         detail,
@@ -759,8 +807,8 @@ pub(in crate::rlv2) fn sky_shop_stock(
         &[],
         now,
         event_index,
-        round,
-        None,
+        super::super::shop::ShopRound::Direct(round),
+        pool_config.as_ref(),
     );
     let hp = detail.table("GameConst")
         .and_then(|row| row.str("HpItemId"))
@@ -808,7 +856,9 @@ pub(in crate::rlv2) fn sky_shop_stock(
         if ended(state, "any") && !has(current, BOX) {
             goods.push(good("g_final", BOX, 5));
         }
-        goods.push(good("g_tower", "rogue_5_relic_legacy_164", 3));
+        if !has(current, TOWER) {
+            goods.push(good("g_tower", TOWER, 3));
+        }
     }
     if let Some(item) = shop["goods"]
         .as_array()
@@ -825,8 +875,11 @@ pub(in crate::rlv2) fn sky_shop_stock(
         .filter(|id| id.strip_prefix("rogue_5_recruit_ticket_").is_some_and(|suffix| {
             matches!(suffix, "pioneer" | "warrior" | "tank" | "sniper" | "medic" | "support" | "caster" | "special")
         })).collect();
-    if !tickets.is_empty() {
-        goods.push(good("g_ticket", &tickets[rng_below(&mut rng, tickets.len())], 2));
+    if let Some(index) = pool_index(&mut rng, &tickets, pool_config.as_ref(), item_pool_kind("ticket")) {
+        let ticket = super::super::battle_reward::recruit_ticket_variant(
+            pkg, current, THEME, &tickets[index], "shop",
+        );
+        goods.push(good("g_ticket", &ticket, 2));
     }
     if let Some((coin, _)) = super::super::jiyuan_copper::stock_coin(detail, now, &stock_seed, false) {
         goods.push(good("g_copper", &coin, 3));

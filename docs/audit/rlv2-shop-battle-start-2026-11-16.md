@@ -30,7 +30,7 @@
   `BATTLE`/`BATTLE_REWARD` 时静默 no-op，防止提前零价拿货。
 - 战后回到商店：`finish_battle_reward` 移除奖励后若仍剩 `BATTLE_SHOP`，state
   保持 `PENDING` 而不是错误进入 `WAIT_MOVE`。
-- rogue_2 商店关卡：`crates/dtnext-rules/src/rlv2_map.rs:1040` `assign_shop_stage`。
+- 商店关卡由 [map.rs](../../crates/dtnext-rules/src/rlv2/map.rs) 的 `shop_stages` 和 `shop_stage` 分配。国服内容包 `690cf020` 中水月、萨米、萨卡兹、界园按第 4 层切换关卡。四主题胜利后原店保留免费货架，本局后续普通商店按 `run.wonStages` 关闭服务。
 - shard：`Rlv2ShopBattleStart`、WAL `op=256`、worker 与 replay 分支
   （`crates/dtnext-shard/src/lib.rs:14212`、`:15129`；常量在
   `crates/dtnext-shard/src/persist.rs:1277`）。
@@ -76,5 +76,4 @@
 2. `addExcludeList` 的消费方与精确奖励池语义未知，本实现只忠实保存。
 3. 缺少商店战胜利后的连续官方样本；当前沿用通用 `battleFinish`/奖励链，商店战
    是否跳过普通 BATTLE_REWARD 仍需实测。
-4. 只有 rogue_2 的商店战斗关卡按样本/PRTS 分层补齐；rogue_3/5/6 的内容包虽有
-   商店战斗关卡，但分层/难度选择规则未在本切片猜测，导入档若无 stage 会 no-op。
+4. 地图生成、揭雾或节点刷新时补齐商店关卡。已有地图缺少 `stage` 时，开战入口仍不受理。

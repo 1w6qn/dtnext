@@ -229,6 +229,7 @@ pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<b
 /// 重掷后的战斗关卡：内容包 Stages 顺序是唯一池来源。
 fn reroll_stage(detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) -> Option<String> {
     let prefix = match ty {
+        EV_BATTLE_SHOP => return map::shop_stage(detail, "rogue_4", zone),
         1 => format!("ro4_n_{zone}_"),
         2 => format!("ro4_e_{zone}_"),
         _ => return None,
@@ -680,6 +681,18 @@ pub(super) fn move_to_event(
             )
         } else if let Some(previous) = previous {
             previous
+        } else if map::shop_stages(&theme).is_some_and(|stages| stages.into_iter().any(|stage| {
+            crate::ext::ext_get_i64(state, &["rlv2", "run", "wonStages", stage]).unwrap_or(0) > 0
+        })) {
+            // 战后原店沿用 pending 中的免费货架，后续空店不生成商品、不触发进店效果。
+            json!({
+                "id": format!("zone_{zone}_shop"),
+                "bank": {"open": false, "canPut": false, "canWithdraw": false, "withdraw": 0, "cost": 0},
+                "goods": [], "hasBoss": false, "canBattle": false, "recycleCount": 0,
+                "showRefresh": false, "refreshCnt": 0, "_done": false,
+                "withdrawMethod": if theme == "rogue_2" { "exchange" } else { "fee_add" },
+                "refreshMethod": if theme == "rogue_2" { "dice" } else { "direct" },
+            })
         } else {
             let mut shop = build_shop_content(
                 state,
@@ -692,17 +705,12 @@ pub(super) fn move_to_event(
                 &reward_keys,
                 now,
                 event_index,
-                0,
+                super::shop::ShopRound::Direct(0),
                 pool_config.as_ref(),
             );
             if theme == "rogue_1" {
                 super::trader::open_phantom_bank(state, &current, &detail, &mut shop, now, event_index)?;
                 super::phantom_battle::enter_shop(state, pkg, &mut current, &detail, &mut shop, now, event_index)?;
-            } else if theme == "rogue_3" {
-                super::shop::configure_sami_shop(
-                    state, &detail, &current, &mut shop, now, event_index, 0,
-                );
-                super::sami_totem::discount_shop(&mut shop, &target);
             }
             if theme == "rogue_6" {
                 let lost = super::shop::configure_rl06_shop(
@@ -1331,7 +1339,9 @@ pub(super) fn recompute_fog(
             let playable = boss.contains(&x) || node.get("fts").is_some()
                 || (cursor.is_none() && Some(x) == entry)
                 || next.iter().any(|edge| edge["x"] == node["pos"]["x"] && edge["y"] == node["pos"]["y"]);
-            if playable && node.get("stage").is_none() && real_ty & 0b111 != 0 {
+            if playable && node.get("stage").is_none()
+                && (real_ty & 0b111 != 0 || matches!(real_ty, EV_BATTLE_SHOP | EV_SHOP))
+            {
                 if let Some(stage) = truth_node
                     .and_then(|value| value.get("stage"))
                     .and_then(Value::as_str)

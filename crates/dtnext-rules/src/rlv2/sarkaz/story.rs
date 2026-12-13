@@ -262,8 +262,12 @@ pub(in crate::rlv2) fn uses_idea(choice: &str) -> bool {
     idea_cost(choice) > 0
 }
 
-fn trade_badge(choice: &str) -> bool {
-    choice.starts_with("choice_ro4_rest") && choice.ends_with("_11")
+pub(super) fn trade_badge(choice: &str) -> bool {
+    matches!(choice, "choice_ro4_rest4_11" | "choice_ro4_rest5_11" | "choice_ro4_rest6_11")
+}
+
+pub(in crate::rlv2) fn has_badge(current: &Value) -> bool {
+    holds_fragment(current, BADGE)
 }
 
 pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
@@ -271,7 +275,7 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
         return true;
     }
     if trade_badge(choice) {
-        return holds_fragment(current, BADGE);
+        return has_badge(current);
     }
     let babel = has(current, BABEL);
     let rolling = has(current, ROLLING_ANCESTOR);
