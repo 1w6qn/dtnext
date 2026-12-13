@@ -45,8 +45,9 @@ impl ShardWorker {
                 _ => None,
             };
             if let Some((good_id, cash)) = paid {
-                let (outcome, delta) = self.shop_claim_paid_good(uid, now, good_id, cash)?;
-                return project_reply(project, outcome, delta.as_bytes());
+                return self.shop_claim_paid_good(uid, now, good_id, cash, |outcome, delta| {
+                    project_reply(project, outcome, delta)
+                });
             }
         }
         command.check_goods(|id| self.require_purchase_allowed(uid, id, false))?;
