@@ -73,7 +73,7 @@
 - [普通商店](../crates/dtnext-rules/src/economy/shop_buy/purchase.rs)和[模板商店](../crates/dtnext-rules/src/economy/template_shop.rs)一次提交扣款、发货和限购变化。零元限领、票券兑换和开发模式直购走[普通提交](../crates/dtnext-shard/src/update/shop.rs)。现金商品和付费礼包按本账号同商品的[已付订单](../crates/dtnext-shard/src/pay.rs)发货，停售后仍可领取。发货和收据展示分别记录。
 - [支付回调](../crates/dtnext-net/src/server/external_pay/mod.rs)按订单号选分片，`ExternalPayCommand::try_execute` 投递[支付任务](../crates/dtnext-shard/src/player_ops/pay.rs)。账号取自订单，跳过玩家周期准备。[邮件领取](../crates/dtnext-shard/src/mail.rs)与支付发货均在同库事务中提交状态和收据，已领邮件返回空奖励。
 
-[分片线程](../crates/dtnext-shard/src/runtime.rs)串行处理玩家任务、管理控制队列、维护和关停。[全量与基建同步](../crates/dtnext-shard/src/player_ops/sync.rs)复用共享字节和 gzip 缓存，可交给[后台队列](../crates/dtnext-shard/src/response_gzip.rs)压缩并回复。
+[分片线程](../crates/dtnext-shard/src/runtime.rs)串行处理玩家任务、管理控制队列、维护和关停。两个队列均可唤醒空闲分片；优先检查玩家请求，管理读取不重置空闲维护期限。[全量与基建同步](../crates/dtnext-shard/src/player_ops/sync.rs)复用共享字节和 gzip 缓存，可交给[后台队列](../crates/dtnext-shard/src/response_gzip.rs)压缩并回复。
 
 ### 跨领域与跨玩家操作
 
