@@ -167,12 +167,9 @@ impl ShardWorker {
             AppendDurability::Flush
         };
         let mut processed_invite = None;
-        let reply = self.commit_user_partitions(
-            uid,
-            now,
-            persist::OP_TEAM_QUEST,
-            durability,
-            |player, package| {
+        let claim = matches!(command, TeamQuestCommand::Claim { .. });
+        let apply =
+            |player: &mut super::PlayerWorker, package: Option<&dtnext_data::Package>| {
                 if !rules::eligible(&mut player.player, content) {
                     return Err(RuleError::bad_request("共竞目标活动尚未解锁").into());
                 }
@@ -236,8 +233,12 @@ impl ShardWorker {
                     ),
                 };
                 Ok(ShardReply::plain(bytes))
-            },
-        )?;
+            };
+        let reply = if claim {
+            self.commit_event_request(uid, now, persist::OP_TEAM_QUEST, apply)
+        } else {
+            self.commit_user_partitions(uid, now, persist::OP_TEAM_QUEST, durability, apply)
+        }?;
         if let (Some(index), Some(journal)) = (processed_invite, &resources.team_quest_journal) {
             if let Err(error) = journal.acknowledge_invite(id, uid, index) {
                 tracing::warn!(

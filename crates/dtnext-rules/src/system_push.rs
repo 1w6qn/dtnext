@@ -108,9 +108,7 @@ impl RequestNotices {
                 return Ok(());
             };
             if queue.len() > self.0 {
-                for event in &mut queue[self.0..] {
-                    event[SCENE] = json!([activity, scene]);
-                }
+                mark_scene(&mut queue[self.0..], activity, scene);
                 ext::ext_set(state, PENDING, Value::Array(queue))?;
             }
         } else {
@@ -124,6 +122,19 @@ impl RequestNotices {
 }
 
 const SCENE: &str = "_scene";
+
+fn mark_scene(messages: &mut [Value], activity: &str, scene: &str) {
+    for event in messages {
+        event[SCENE] = json!([activity, scene]);
+    }
+}
+
+pub fn enqueue_scene_rewards(
+    state: &mut PlayerState, activity: &str, scene: &str, mut messages: Vec<Value>,
+) -> Result<(), RuleError> {
+    mark_scene(&mut messages, activity, scene);
+    enqueue_messages(state, messages)
+}
 
 fn wire_messages(mut messages: Vec<Value>) -> Vec<Value> {
     for message in &mut messages {

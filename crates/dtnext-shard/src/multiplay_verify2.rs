@@ -27,11 +27,8 @@ impl ShardWorker {
         action: Action,
         args: &Value,
     ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid,
-            now,
-            persist::OP_MULTIPLAY_VERIFY2,
-            |player, package| {
+        let apply =
+            |player: &mut super::PlayerWorker, package: Option<&dtnext_data::Package>| {
                 let package =
                     package.ok_or_else(|| ShardError::unavailable("罗德岛促融共竞内容包不可用"))?;
                 let mut response = multiplay_verify2::execute(
@@ -48,7 +45,11 @@ impl ShardWorker {
                     response["playerDataDelta"] = delta;
                 }
                 ShardReply::json(&response)
-            },
-        )
+            };
+        if action == Action::ClaimMilestone {
+            self.commit_event_request(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply)
+        } else {
+            self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply)
+        }
     }
 }
