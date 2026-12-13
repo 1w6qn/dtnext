@@ -1490,29 +1490,17 @@ impl Room {
                 }
             }
         }
-        if data.is_legacy() && self.activity() == "act2autochess" {
-            if let Some(kills) = report.and_then(|(reporter, _)| help.bounty_kills.get(reporter)) {
-                // 敌人身份来自原席已下发的波次，发给联防实际击杀席。
-                let mut coins = BTreeMap::<usize, i32>::new();
-                for (origin, seat) in self.seats.iter().enumerate() {
-                    for (id, _, spawn) in spawn_ids(&seat.run, origin) {
-                        let Some(&killer) = kills.get(&id) else { continue };
-                        if spawn.is_treasure() || spawn.effect_instance_id == 0 {
-                            continue;
-                        }
-                        if let Some(bounty) = seat.run.bounties.iter().find(|bounty| {
-                            bounty.effect_instance_id == spawn.effect_instance_id
-                                && !bounty.effect.reward_on_victory
-                                && bounty.active(seat.run.round)
-                        }) {
-                            *coins.entry(killer).or_default() += i32::from(bounty.effect.coin);
-                        }
-                    }
+        if let Some(kills) = report.and_then(|(reporter, _)| help.bounty_kills.get(reporter)) {
+            // 敌人身份来自原席已下发的波次，发给联防实际击杀席。
+            let mut coins = BTreeMap::<usize, i32>::new();
+            for (id, coin) in help_bounties(&self.seats) {
+                if let Some(&killer) = kills.get(&id) {
+                    *coins.entry(killer).or_default() += coin;
                 }
-                for (killer, coin) in coins {
-                    if self.seats[killer].alive() {
-                        self.seats[killer].run.effects.credit_next_round(coin)?;
-                    }
+            }
+            for (killer, coin) in coins {
+                if self.seats[killer].alive() {
+                    self.seats[killer].run.effects.credit_next_round(coin)?;
                 }
             }
         }
@@ -1851,7 +1839,7 @@ impl Room {
                     })
                     .cloned()
                     .collect();
-                credit_bounties(&mut seat.run, args)?;
+                credit_bounties(&mut seat.run, args, escaped.is_empty())?;
                 seat.run.effects.record_self_battle_survivors(
                     season,
                     &mut seat.run.economy,
@@ -1873,7 +1861,6 @@ impl Room {
                 }
             }
             (false, "helpBattleFinish", RoomPhase::HelpBattle) => {
-                let legacy_bounty = data.is_legacy() && self.activity() == "act2autochess";
                 let help = self.help.as_mut().expect("help phase has state");
                 if !self.seats[index].alive()
                     || !help.defenders.contains(&index)
@@ -1887,15 +1874,8 @@ impl Room {
                     return Err(RuleError::bad_request("卫戍协议联防战报回合不匹配"));
                 }
                 let escaped = help.read_escaped(&args["escaped"])?;
-                if legacy_bounty {
-                    let kills = help.read_kills(&args["killed"], &escaped, &self.seats, true);
-                    help.bounty_kills.insert(index, kills);
-                } else if !data.is_legacy() {
-                    let mut totals = BTreeMap::new();
-                    for killer in help.read_kills(&args["killed"], &escaped, &self.seats, false).into_values() {
-                        *totals.entry(killer).or_default() += 1;
-                    }
-                    help.kill_totals.insert(index, totals);
+                if !data.is_legacy() || self.seats[index].run.activity_id == "act2autochess" {
+                    help.record_kills(index, &args["killed"], &escaped, &self.seats, !data.is_legacy());
                 }
                 help.reports.insert(index, escaped);
                 if help.complete() {
@@ -2384,9 +2364,9 @@ impl HelpRound {
         Ok(ids.into_iter().collect())
     }
 
-    fn read_kills(
-        &self, raw: &Value, escaped: &[i32], seats: &[Seat], for_bounty: bool,
-    ) -> BTreeMap<i32, usize> {
+    fn record_kills(
+        &mut self, reporter: usize, raw: &Value, escaped: &[i32], seats: &[Seat], track_titles: bool,
+    ) {
         let mut known_attackers = BTreeMap::new();
         let mut deployed_attackers = BTreeMap::new();
         let mut offset = 0i32;
@@ -2400,18 +2380,17 @@ impl HelpRound {
             for id in ids.clone() {
                 known_attackers.insert(id.saturating_add(offset), index);
             }
-            if for_bounty {
-                for (&id, position) in &economy.positions {
-                    if economy.board_cells.battlefield.contains(&position.position) {
-                        deployed_attackers.insert(id.saturating_add(offset), index);
-                    }
+            for (&id, position) in &economy.positions {
+                if economy.board_cells.battlefield.contains(&position.position) {
+                    deployed_attackers.insert(id.saturating_add(offset), index);
                 }
             }
             // Match SeatBoard::rebase_instances, which appends the second defence
             // board's combat instances beyond the first board's IDs.
             offset = offset.saturating_add(ids.copied().max().unwrap_or(0));
         }
-        let mut owners = BTreeMap::new();
+        let mut title_owners = BTreeMap::new();
+        let mut bounty_owners = BTreeMap::new();
         for record in raw.as_array().into_iter().flatten() {
             let Some(killer) = record["killerIndex"]
                 .as_u64()
@@ -2428,32 +2407,57 @@ impl HelpRound {
             else {
                 continue;
             };
-            let valid_attacker = if for_bounty {
-                !enemy.token && attacker > 0
-                    && deployed_attackers.get(&attacker) == Some(&killer)
-                    && matches!(record["damageSource"].as_u64(), Some(0..=3))
-            } else {
-                matches!((record["damageSource"].as_u64(), attacker), (Some(1 | 2), 1..) | (Some(3), -1..))
-                    && known_attackers.get(&attacker).is_none_or(|&owner| owner == killer)
-            };
             if !self.defenders.contains(&killer)
                 || record["enemy"]["special"].as_bool().is_some_and(|special| special != enemy.special)
-                || !valid_attacker
                 || escaped.binary_search(&enemy.instance_id).is_ok()
             {
                 continue;
             }
-            owners
-                .entry(enemy.instance_id)
-                .and_modify(|owner| {
-                    if *owner != Some(killer) {
-                        *owner = None;
-                    }
-                })
-                .or_insert(Some(killer));
+            let source = record["damageSource"].as_u64();
+            let record_owner = |owners: &mut BTreeMap<i32, Option<usize>>| {
+                let owner = owners.entry(enemy.instance_id).or_insert(Some(killer));
+                if *owner != Some(killer) {
+                    *owner = None;
+                }
+            };
+            if track_titles && matches!((source, attacker), (Some(1 | 2), 1..) | (Some(3), -1..))
+                && known_attackers.get(&attacker).is_none_or(|&owner| owner == killer)
+            {
+                record_owner(&mut title_owners);
+            }
+            // 称号允许无法映射到棋子的伤害来源，发放赏金则必须确认部署实例。
+            if !enemy.token && attacker > 0 && matches!(source, Some(0..=3))
+                && deployed_attackers.get(&attacker) == Some(&killer)
+            {
+                record_owner(&mut bounty_owners);
+            }
         }
-        owners.into_iter().filter_map(|(id, killer)| killer.map(|killer| (id, killer))).collect()
+        if track_titles {
+            bounty_owners.retain(|id, killer| title_owners.get(id).is_none_or(|owner| owner == killer));
+            let mut totals = BTreeMap::new();
+            for killer in title_owners.into_values().flatten() {
+                *totals.entry(killer).or_default() += 1;
+            }
+            self.kill_totals.insert(reporter, totals);
+        }
+        let kills: BTreeMap<_, _> = help_bounties(seats)
+            .filter_map(|(id, _)| bounty_owners.get(&id).copied().flatten().map(|killer| (id, killer)))
+            .collect();
+        if !kills.is_empty() {
+            self.bounty_kills.insert(reporter, kills);
+        }
     }
+}
+
+fn help_bounties(seats: &[Seat]) -> impl Iterator<Item = (i32, i32)> + '_ {
+    seats.iter().enumerate()
+        .filter(|(_, seat)| !seat.run.bounties.is_empty())
+        .flat_map(|(origin, seat)| {
+            spawn_ids(&seat.run, origin).filter_map(move |(id, _, spawn)| {
+                let effect = spawn.bounty(&seat.run.bounties)?;
+                (!effect.reward_on_victory).then_some((id, i32::from(effect.coin)))
+            })
+        })
 }
 
 fn missed_bounty_value(
