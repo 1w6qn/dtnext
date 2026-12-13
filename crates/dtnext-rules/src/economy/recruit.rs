@@ -9,7 +9,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::char_grant::{grant_char, CharGetOutcome};
+use crate::char_grant::{grant_public_recruit, CharGetOutcome};
 use crate::item::Resource;
 use crate::RuleError;
 
@@ -68,7 +68,7 @@ fn strip_markup(line: &str) -> String {
     out
 }
 
-/// 解析 RecruitDetail：按星级段收集「可招募干员英文名 → 星级索引」。
+/// 解析 RecruitDetail：按星级段收集「可招募干员名 → 星级索引」。
 fn parse_recruitable(detail: &str) -> BTreeMap<String, i64> {
     // FBO 里段内换行是字面反斜杠 + n，先还原成真实换行。
     let normalized = detail.replace("\\n", "\n").replace('\r', "");
@@ -188,21 +188,28 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
         .unwrap_or_default();
     keys.sort();
     for char_id in keys {
+        // character_table 也收录同名陷阱；只接受可获得且与说明星级一致的干员。
+        if !char_id.starts_with("char_") {
+            continue;
+        }
         let Some(record) = package.record(CHARACTER_TABLE, CHARACTERS, &char_id) else {
             continue;
         };
         // 招募说明文本用的是客户端本地化名（中文），机器人/联动干员则是英文名；
         // 因此同时接受 Name 与 Appellation 两种键。
+        if record.bool("IsNotObtainable") == Some(true) {
+            continue;
+        }
+        let rarity = record.i64("Rarity").unwrap_or(0);
         let name = record.str("Name");
         let appellation = record.str("Appellation");
         let matched = name
             .into_iter()
             .chain(appellation)
-            .any(|candidate| recruitable.contains_key(candidate));
-        if !matched {
+            .any(|candidate| recruitable.get(candidate) == Some(&rarity));
+        if !matched || !(0..=5).contains(&rarity) {
             continue;
         }
-        let rarity = record.i64("Rarity").unwrap_or(0).clamp(0, 5);
         let mut tags: Vec<i64> = Vec::new();
         if let Some(list) = record.list("TagList") {
             for index in 0..list.len() {
@@ -515,13 +522,23 @@ pub struct RecruitStartRecord {
     pub selection: Option<RecruitSelection>,
 }
 
-fn planned_selection(state: &mut PlayerState, slot_id: i64) -> Option<RecruitSelection> {
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedSelection {
+    #[serde(flatten)]
+    selection: RecruitSelection,
+    // 旧槽在开招时已推进日周常任务，升级后不能重复入账。
+    #[serde(default)]
+    periodic_mission_pending: bool,
+}
+
+fn planned_selection(state: &mut PlayerState, slot_id: i64) -> Option<SavedSelection> {
     crate::ext::ext_get(state, &["recruit", "normalSelections", &slot_id.to_string()])
         .and_then(|value| serde_json::from_value(value).ok())
 }
 
 fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> Result<bool, RuleError> {
-    let Some(selection) = planned_selection(state, slot_id) else {
+    let Some(SavedSelection { selection, .. }) = planned_selection(state, slot_id) else {
         return Ok(false);
     };
     let tags: Vec<_> = read_select_tags(state, slot_id)
@@ -841,13 +858,17 @@ pub fn normal_gacha(
     write_slot_value(state, slot_id, "selectTags", Value::Array(select))?;
     write_slot_value(state, slot_id, "tags", json!(record.tags))?;
     if let Some(selection) = &record.selection {
-        crate::ext::ext_set(
-            state, &["recruit", "normalSelections", &slot_id.to_string()], json!(selection),
+        crate::ext::ext_write(
+            state,
+            &["recruit", "normalSelections", &slot_id.to_string()],
+            &SavedSelection {
+                selection: selection.clone(),
+                periodic_mission_pending: true,
+            },
         )?;
     }
     // 招募许可由专用规则扣减，不属于 /user/useItem 允许直接使用的物品。
     Resource::of("TKT_RECRUIT", RECRUIT_LICENSE_ID, None).debit(state, Some((package, now)), "招聘许可", 1)?;
-    // 任务事件：公开招募开始（NormalGacha / BoostNormalGacha）。
     crate::mission::on_recruit_start(state, package)?;
     Ok(record)
 }
@@ -855,6 +876,7 @@ pub fn normal_gacha(
 /// 加急完成招募：尚未到期时消耗 1 张加急许可，到期或已加急则不重复消费。
 pub fn boost_normal_gacha(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
     slot_id: i64,
 ) -> Result<(), RuleError> {
@@ -873,6 +895,9 @@ pub fn boost_normal_gacha(
     write_slot_i64(state, slot_id, "realFinishTs", now)?;
     complete_normal_slot(state, slot_id)?;
     Resource::of("TKT_INST_FIN", INSTANT_TICKET_ID, None).debit(state, None, "加急许可", 1)?;
+    if let Some(package) = package {
+        crate::mission::add_progress_branch(state, package, "BoostNormalGacha", "0", 1)?;
+    }
     Ok(())
 }
 
@@ -917,21 +942,29 @@ pub fn finish_normal_gacha(
             "招募尚未完成（请等待或用加急许可加速）",
         ));
     }
+    let planned = planned_selection(state, slot_id);
+    let periodic_pending = planned.as_ref().is_some_and(|saved| saved.periodic_mission_pending);
     let record = match recorded {
         Some(record) => record.clone(),
         None => {
             let data = load(package)?;
             let mut rng = Rng::new(seed);
-            let (char_id, filter_tags) = match planned_selection(state, slot_id) {
-                Some(selection) => (selection.char_id, selection.filter_tags),
-                None => generate_valid_tags(&data, &mut rng, duration, &read_select_tags(state, slot_id))?,
+            let (char_id, filter_tags) = match planned.map(|saved| saved.selection) {
+                // 合法干员不随换包重抽；旧版误选同名陷阱的槽在聘用时按原条件补选。
+                Some(selection) if selection.char_id.starts_with("char_") => {
+                    (selection.char_id, selection.filter_tags)
+                }
+                _ => generate_valid_tags(&data, &mut rng, duration, &read_select_tags(state, slot_id))?,
             };
             let tags = refresh_tags(&data, &mut rng)?;
             FinishRecord { char_id, filter_tags, tags }
         }
     };
     write_empty_slot(state, slot_id, &record.tags)?;
-    let char_get = grant_char(state, package, now, &record.char_id, "NORMAL")?;
+    let char_get = grant_public_recruit(state, package, now, &record.char_id)?;
+    if periodic_pending {
+        crate::mission::on_periodic_recruit_finished(state, package)?;
+    }
     crate::mission::on_act3d0_recruit_finished(state, package, now)?;
     crate::mission::on_collection_recruit_finished(state, package, now)?;
     crate::medal_progress::record_recruit(state);
