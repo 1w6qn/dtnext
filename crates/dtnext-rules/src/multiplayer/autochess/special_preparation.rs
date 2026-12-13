@@ -79,8 +79,8 @@ impl SpecialPreparation {
         let bounties = |prefix| bounty_candidates(season, prefix, regulation.map(|_| round));
         let (id, mut candidates) = match round {
             3 => ("enemy_initial_1", bounties("enemyeffect_3_")),
-            6 => ("equip_free_2", equipment_candidates(season)),
-            9 if ordinary => ("buff_select_1", tactic_candidates(season)),
+            6 => ("equip_free_2", equipment_candidates(season, 2..=5)),
+            9 if ordinary => ("buff_select_1", tactic_candidates(season, regulation)),
             9 => ("bossInitial_1", bounties("enemyeffect_b_")),
             11 => ("bounty_hunter_1", bounties("enemyeffect_16_")),
             _ => return Err(RuleError::internal("缺少卫戍协议机变回合处理")),
@@ -194,7 +194,7 @@ impl SpecialPreparation {
         } else if let Some(bounty) = bounty_effect(season, id) {
             Some(bounty)
         } else {
-            apply_tactic(season, mode_id, economy, id)?;
+            apply_tactic(season, mode_id, economy, effects, id)?;
             None
         };
         choice_player.choice = slot_id as i8;
@@ -222,7 +222,7 @@ impl SpecialPreparation {
     }
 }
 
-fn equipment_candidates(season: &Value) -> Vec<&str> {
+fn equipment_candidates(season: &Value, tiers: std::ops::RangeInclusive<i64>) -> Vec<&str> {
     season["trapShopChessDatas"]
         .as_object()
         .into_iter()
@@ -230,7 +230,7 @@ fn equipment_candidates(season: &Value) -> Vec<&str> {
         .filter(|(id, row)| {
             row["itemLevel"]
                 .as_i64()
-                .is_some_and(|level| (2..=5).contains(&level))
+                .is_some_and(|level| tiers.contains(&level))
                 && row["hideInShop"] != true
                 && season["trapChessDataDict"][*id]["identifier"].is_number()
         })
@@ -302,21 +302,33 @@ fn bounty_effect(season: &Value, effect_id: &str) -> Option<BountyEffect> {
     })
 }
 
-fn tactic_candidates(season: &Value) -> Vec<&str> {
+fn tactic_equipment<'a>(season: &'a Value, tactic: &Value) -> Option<Vec<&'a str>> {
+    match blackboard(tactic, "pool")?["valueStr"].as_str()? {
+        "pool_equip_shop_1" => Some(equipment_candidates(season, 1..=1)),
+        _ => None,
+    }
+}
+
+fn tactic_candidates<'a>(season: &'a Value, regulation: Option<&Economy>) -> Vec<&'a str> {
     season["effectBuffInfoDataDict"]
         .as_object()
         .into_iter()
         .flatten()
         .filter(|(id, rows)| {
             id.starts_with("allybuff_select_")
-                && matches!(
-                    rows[0]["key"].as_str(),
+                && match rows[0]["key"].as_str() {
                     Some(
                         "global_special_choice_gain_coin"
-                            | "global_special_choice_refresh_free"
-                            | "global_special_choice_bond_addlayer"
-                    )
-                )
+                        | "global_special_choice_refresh_free"
+                        | "global_special_choice_bond_addlayer",
+                    ) => true,
+                    Some("global_special_choice_gain_equip") => regulation.is_some_and(|economy| {
+                        tactic_equipment(season, &rows[0]).is_some_and(|pool| {
+                            pool.iter().any(|id| economy.equipment_available(id))
+                        })
+                    }),
+                    _ => false,
+                }
         })
         .map(|(id, _)| id.as_str())
         .collect()
@@ -330,12 +342,26 @@ pub(super) fn apply_tactic(
     season: &Value,
     mode_id: &str,
     economy: &mut Economy,
+    effects: Option<&mut EffectState>,
     id: &str,
 ) -> Result<(), RuleError> {
     let tactic = &season["effectBuffInfoDataDict"][id][0];
     let count = board_integer(tactic, "count")
         .ok_or_else(|| RuleError::internal("无效的卫戍协议战术决策数值"))?;
     match tactic["key"].as_str() {
+        Some("global_special_choice_gain_equip") => {
+            let effects = effects.ok_or_else(|| RuleError::internal("缺少卫戍协议列装效果状态"))?;
+            let mut pool = tactic_equipment(season, tactic)
+                .ok_or_else(|| RuleError::internal("未知的卫戍协议列装装备池"))?;
+            pool.sort_unstable();
+            for _ in 0..count {
+                let Some(index) = economy.sample_equipment(pool.iter().copied(), false) else {
+                    break;
+                };
+                effects.grant_selected_equipment(season, economy, pool[index])?;
+            }
+            economy.refresh_item_bonds(season, mode_id)
+        }
         Some("global_special_choice_gain_coin") => {
             economy.grant_coin(count.min((i32::from(u8::MAX) - economy.coin).max(0)))
         }
