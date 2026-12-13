@@ -367,7 +367,87 @@ pub struct MailClaim {
     pub items: Vec<MailReward>,
 }
 
-/// 邮件附件没有期限；联动单抽券的有效期与绑定池以当前内容包的表为准。
+/// 寻访券的有效期属于券本身，不能用投递或邮件过期时间代替。
+fn ticket_source(kind: &str) -> Option<(&'static str, Option<bool>)> {
+    match kind {
+        "LIMITED_TKT_GACHA_10" => Some(("LimitTenGachaItem", None)),
+        "LINKAGE_TKT_GACHA" => Some(("LinkageGachaItem", Some(false))),
+        "LINKAGE_TKT_GACHA_10" => Some(("LinkageGachaItem", Some(true))),
+        "EXCLUSIVE_TKT_GACHA" => Some(("NormalGachaItem", Some(false))),
+        "EXCLUSIVE_TKT_GACHA_10" => Some(("NormalGachaItem", Some(true))),
+        _ => None,
+    }
+}
+
+fn ticket_expiry(package: &dtnext_data::Package, id: &str, kind: &str) -> Option<i64> {
+    let (source, ten) = ticket_source(kind)?;
+    let row = package.record("gacha_table", source, id)?;
+    if row.str("ItemId") != Some(id) {
+        return None;
+    }
+    if let Some(ten) = ten {
+        if row.bool("IsTen").unwrap_or(false) != ten {
+            return None;
+        }
+        let pool = row.str("GachaPoolId").filter(|pool| !pool.is_empty())?;
+        package.record("gacha_table", "GachaPoolClient", pool)?;
+    }
+    row.i64("EndTime").filter(|expiry| *expiry > 0)
+}
+
+/// 元信息和发放共用静态判定。None 为普通附件，Err 为缺少发放依据的配置。
+fn attachment_expiry(
+    package: &dtnext_data::Package,
+    id: &str,
+    kind: &str,
+    count: i64,
+) -> Result<Option<i64>, crate::RuleError> {
+    use crate::RuleError;
+    if id.trim().is_empty() || count <= 0 || matches!(kind.trim(), "" | "NONE") {
+        return Err(RuleError::internal("邮件附件的物品定义或数量无效"));
+    }
+    let catalog_type = package
+        .record("item_table", "Items", id)
+        .and_then(|row| row.i64("ItemType"))
+        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value));
+    if ticket_source(kind).is_some() || catalog_type.and_then(ticket_source).is_some() {
+        if catalog_type != Some(kind) {
+            return Err(RuleError::internal("邮件附件的寻访券类型与内容包不符"));
+        }
+        let expiry = ticket_expiry(package, id, kind)
+            .ok_or_else(|| RuleError::internal("邮件附件的寻访券缺少有效配置或期限"))?;
+        return Ok(Some(expiry));
+    }
+    // 邮件没有逐项期限，不能把信件有效期当作理智药时长。
+    // 次生预案专用包在通用发奖中直接展开，不会写入消耗品实例。
+    let immediate_pack = kind == "ITEM_PACK" && id == crate::grant::HALFIDLE_ELITE_PACK;
+    if !immediate_pack
+        && (crate::item::is_consumable_type(kind)
+            || catalog_type.is_some_and(crate::item::is_consumable_type))
+    {
+        return Err(RuleError::internal("邮件消耗品缺少可核验的发放期限"));
+    }
+    Ok(None)
+}
+
+impl MailItem {
+    /// 一封信只能整封发放；任一券先到期，则整封不再可领，原信及附件仍可查阅。
+    fn claim_deadline(
+        &self,
+        package: Option<&dtnext_data::Package>,
+    ) -> Result<Option<i64>, crate::RuleError> {
+        let mut deadline = (self.expire_at > 0).then_some(self.expire_at);
+        if let Some(package) = package {
+            for item in &self.items {
+                if let Some(end) = attachment_expiry(package, &item.id, &item.ty, item.count)? {
+                    deadline = Some(deadline.map_or(end, |earlier| earlier.min(end)));
+                }
+            }
+        }
+        Ok(deadline)
+    }
+}
+
 /// 分片传入领取事务中的候选玩家；任何错误都不会提交附件或邮件收据。
 pub fn grant_claim_rewards(
     state: &mut dtnext_state::PlayerState,
@@ -379,36 +459,13 @@ pub fn grant_claim_rewards(
     use crate::grant::{grant_rewards_with_chars, merge_item, merge_items, GrantOutcome};
     use crate::{GrantedItem, RuleError};
 
-    const SINGLE_LINKAGE_TYPE: &str = "LINKAGE_TKT_GACHA";
-    let item_type = |id: &str| {
-        let row = package.record("item_table", "Items", id)?;
-        package.enum_name(crate::item::ITEM_TYPE_ENUM, row.i64("ItemType")?)
-    };
-
     let mut out = GrantOutcome::default();
     for reward in rewards {
-        let catalog_is_single = item_type(&reward.id) == Some(SINGLE_LINKAGE_TYPE);
-        if catalog_is_single || reward.item_type == SINGLE_LINKAGE_TYPE {
-            if !catalog_is_single
-                || reward.item_type != SINGLE_LINKAGE_TYPE
-                || i32::try_from(reward.count).map_or(true, |n| n <= 0)
-            {
-                return Err(RuleError::internal("邮件附件的联动单抽券定义无效"));
-            }
-            let expiry = package
-                .record("gacha_table", "LinkageGachaItem", &reward.id)
-                .filter(|ticket| {
-                    ticket.str("ItemId") == Some(reward.id.as_str())
-                        && !ticket.bool("IsTen").unwrap_or(false)
-                })
-                .and_then(|ticket| {
-                    let pool = ticket.str("GachaPoolId").filter(|pool| !pool.is_empty())?;
-                    package.record("gacha_table", "GachaPoolClient", pool)?;
-                    ticket.i64("EndTime").filter(|expiry| *expiry > 0)
-                })
-                .ok_or_else(|| RuleError::internal("邮件附件的联动单抽券缺少有效的绑定池或期限"))?;
+        if let Some(expiry) =
+            attachment_expiry(package, &reward.id, &reward.item_type, reward.count)?
+        {
             if now >= expiry {
-                return Err(RuleError::bad_request("邮件内的联动单抽券已过期"));
+                return Err(RuleError::bad_request("邮件内的寻访券已过期"));
             }
             consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
             merge_item(
@@ -425,6 +482,9 @@ pub fn grant_claim_rewards(
         } else {
             let grant =
                 grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
+            if reward.item_type == "CHAR" && grant.reward_items.len() as i64 != reward.count {
+                return Err(RuleError::internal("邮件干员附件数量无法完整发放"));
+            }
             merge_items(&mut out.items, grant.items);
             out.reward_items.extend(grant.reward_items);
         }
@@ -451,20 +511,41 @@ impl MailState {
     }
 
     pub fn meta_for(list: &[MailItem], now: i64) -> Vec<MailMetaInfo> {
-        list.iter()
-            .map(|mail| MailMetaInfo {
-                        mail_id: mail.mail_id,
-                        survey_mail_id: if mail.is_survey() {
-                            mail.survey_id()
-                        } else {
-                            String::new()
-                        },
-                        state: mail.state,
-                        create_time: mail.create_at,
-                        has_item: i64::from(mail.has_attachment() && !mail.expired(now)),
-                        ty: mail.ty.clone(),
-            })
-            .collect()
+        Self::meta_window(list, now, None).0
+    }
+
+    /// 元信息与缓存复用区间来自同一批期限，业务时间回拨时也要重新判断。
+    pub fn meta_window(
+        list: &[MailItem],
+        now: i64,
+        package: Option<&dtnext_data::Package>,
+    ) -> (Vec<MailMetaInfo>, i64, Option<i64>) {
+        let mut from = i64::MIN;
+        let mut until: Option<i64> = None;
+        let mut meta = Vec::with_capacity(list.len());
+        for mail in list {
+            let has_item = mail.has_attachment() && match mail.claim_deadline(package) {
+                Err(_) => false,
+                Ok(None) => true,
+                Ok(Some(end)) if end <= now => {
+                    from = from.max(end);
+                    false
+                }
+                Ok(Some(end)) => {
+                    until = Some(until.map_or(end, |next| next.min(end)));
+                    true
+                }
+            };
+            meta.push(MailMetaInfo {
+                mail_id: mail.mail_id,
+                survey_mail_id: if mail.is_survey() { mail.survey_id() } else { String::new() },
+                state: mail.state,
+                create_time: mail.create_at,
+                has_item: i64::from(has_item),
+                ty: mail.ty.clone(),
+            });
+        }
+        (meta, from, until)
     }
 
     /// 邮件列表：仅按该邮件类型对应的 id 列表匹配（三列表都为空 → 空列表）。
@@ -513,7 +594,7 @@ impl MailState {
         }
     }
 
-    /// 一键领取：按三个 id 列表过滤后批量标记。
+    /// 一键领取：按类别和 ID 过滤，跳过过期或已领取的邮件。
     pub fn receive_all(
         &mut self,
         uid: &str,
@@ -521,6 +602,7 @@ impl MailState {
         sys_mail_ids: &[i64],
         survey_mail_ids: &[String],
         now: i64,
+        package: Option<&dtnext_data::Package>,
     ) -> MailClaim {
         let Some(list) = self.user.get_mut(uid) else {
             return MailClaim::default();
@@ -530,7 +612,11 @@ impl MailState {
             if mail.is_survey() || !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
                 continue;
             }
-            if mail.receive_at != -1 || mail.expired(now) {
+            // 批领只跳过过期邮件；显式请求配置错误的附件仍由发放事务整批拒绝。
+            if mail.receive_at != -1
+                || mail.expired(now)
+                || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end)
+            {
                 continue;
             }
             mail.receive_at = now;

@@ -343,21 +343,12 @@ impl ShardWorker {
         } else {
             self.mail_ensure_row(uid, now)?
         };
-        let payload = serde_json::json!({ "result": MailState::meta_for(&list, now) });
+        let (meta, from, until) = MailState::meta_window(&list, now, self.resources.package.as_deref());
+        let payload = serde_json::json!({ "result": meta });
         let bytes = serde_json::to_vec(&payload)
             .map_err(|err| ShardError::internal(format!("encode mail meta: {err}")))?;
         let bytes = Bytes::from(bytes);
         if bytes.len() <= 16 * 1024 {
-            let mut from = i64::MIN;
-            let mut until: Option<i64> = None;
-            for mail in &list {
-                if !mail.has_attachment() || mail.expire_at <= 0 { continue; }
-                if mail.expire_at <= now {
-                    from = from.max(mail.expire_at);
-                } else {
-                    until = Some(until.map_or(mail.expire_at, |next| next.min(mail.expire_at)));
-                }
-            }
             if let Some(player) = self.players.get_mut(uid) {
                 player.mail_meta_cache = Some(CachedMailMeta { from, until, bytes: bytes.clone() });
             }
@@ -434,7 +425,9 @@ impl ShardWorker {
         );
         let mut state = MailState::default();
         state.user.insert(uid.to_string(), list);
-        let claim = state.receive_all(uid, mail_ids, sys_mail_ids, survey_mail_ids, now);
+        let claim = state.receive_all(
+            uid, mail_ids, sys_mail_ids, survey_mail_ids, now, self.resources.package.as_deref(),
+        );
         if claim.claims.is_empty() {
             return Ok(ShardReply::plain(response::receive_all_mail_body(b"[]", EMPTY_DELTA)));
         }
@@ -537,9 +530,8 @@ impl ShardWorker {
         // 旧邮箱允许不同类型的邮件共用编号，按领取前的收藏集合判重。
         let history = Self::mail_collection_history(&mut prepared, archive_source);
         let newly_unlocked = history.difference(previous.unwrap_or(&history));
-        let rewards: Vec<_> = Self::mail_grant_items_from_rewards(&claim.items)
-            .into_iter()
-            .map(|item| dtnext_rules::RewardBundle::new(item.id, item.count, item.item_type))
+        let rewards: Vec<_> = claim.items.iter()
+            .map(|item| dtnext_rules::RewardBundle::new(&item.id, item.count, &item.ty))
             .collect();
         let notices = dtnext_rules::system_push::RequestNotices::capture(&mut prepared);
         let outcome = dtnext_rules::mail::grant_claim_rewards(
@@ -652,18 +644,6 @@ impl ShardWorker {
         self.commit_event_request(uid, now, OP_GRANT_MAIL_ITEMS, |p, _| p.mail_grant_items_response(now, &rewards, all))
     }
 
-    /// 邮件附件（MailReward）→ 分片入账条目（过滤空 id / 非正数量）。
-    fn mail_grant_items_from_rewards(items: &[dtnext_rules::mail::MailReward]) -> Vec<MailGrantItem> {
-        items
-            .iter()
-            .filter(|item| item.count > 0 && !item.id.is_empty())
-            .map(|item| MailGrantItem {
-                id: item.id.clone(),
-                count: item.count,
-                item_type: item.ty.clone(),
-            })
-            .collect()
-    }
     /// /mailCollection/getList：按玩家的独立历史读取；旧已读邮件仅作保守回填来源。
     pub(super) fn mail_collection_snapshot(&mut self, uid: &str) -> ShardResult {
         let inbox = self.mail_row(uid)?.unwrap_or_default();
