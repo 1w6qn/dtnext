@@ -52,6 +52,7 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
             bad += 1;
             continue;
         }
+        drop(bytes);
         if let Some(indexes) = &table.indexes {
             let mut index_failed = false;
             for idx in indexes {

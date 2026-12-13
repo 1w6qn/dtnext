@@ -62,21 +62,23 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
                 continue;
             }
         };
-        let mut indexes = Vec::new();
-        for container in &containers {
+        let fbo_len = fbo.len();
+        drop(fbo);
+        let mut indexes = Vec::with_capacity(containers.len());
+        for container in containers {
             if container.keys.is_empty() {
                 continue;
             }
             let file = format!("index/{}.{}.idx", name, container.field);
-            let count = containers::write_index(container, fbo.len(), &package.join(&file))?;
+            let count = containers::write_index(&container, fbo_len, &package.join(&file))?;
             let extra = table.indexes.iter_mut().flatten()
                 .find(|previous| previous.field == container.field)
                 .map(|previous| std::mem::take(&mut previous.extra))
                 .unwrap_or_default();
             indexes.push(PackageIndex {
-                field: container.field.clone(),
+                field: container.field,
                 key_kind: Some(container.key_kind.to_owned()),
-                value_type: container.value_type.clone(),
+                value_type: container.value_type,
                 count: Some(count),
                 file,
                 extra,

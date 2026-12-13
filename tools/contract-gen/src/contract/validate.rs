@@ -158,7 +158,7 @@ fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Resu
 
 pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
     let mut rows = Vec::with_capacity(endpoints.len());
-    let mut seen: BTreeSet<(String, Method)> = BTreeSet::new();
+    let mut seen: BTreeSet<(&str, Method)> = BTreeSet::new();
     for e in endpoints {
         if e.path.is_empty() || !e.path.starts_with('/') {
             bail!("endpoint path must start with '/': {}", e.path);
@@ -170,7 +170,7 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
         if method == Method::Get && e.body.is_some() {
             bail!("GET cannot declare a body at {}", e.path);
         }
-        if !seen.insert((e.path.clone(), method)) {
+        if !seen.insert((e.path.as_str(), method)) {
             bail!("duplicate endpoint: {} {}", method.as_str(), e.path);
         }
         let envelope = Envelope::parse(&e.envelope)?;
@@ -182,8 +182,8 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                 }
                 let mode = GenBodyMode::parse(&def.mode)?;
                 let mut fields = Vec::with_capacity(def.fields.len());
-                let mut seen_names: BTreeSet<String> = BTreeSet::new();
-                let mut seen_wire: BTreeSet<String> = BTreeSet::new();
+                let mut seen_names: BTreeSet<&str> = BTreeSet::new();
+                let mut seen_wire: BTreeSet<&str> = BTreeSet::new();
                 for f in &def.fields {
                     if !is_rust_ident(&f.name) {
                         bail!(
@@ -191,7 +191,7 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                             f.name
                         );
                     }
-                    if !seen_names.insert(f.name.clone()) {
+                    if !seen_names.insert(&f.name) {
                         bail!("duplicate body field in {}: {}", e.path, f.name);
                     }
                     if f.wire.is_empty() {
@@ -205,7 +205,7 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                         if wire.is_empty() {
                             bail!("body field {} in {} has an empty wire name", f.name, e.path);
                         }
-                        if !seen_wire.insert(wire.clone()) {
+                        if !seen_wire.insert(wire) {
                             bail!("duplicate wire name {wire} in {}", e.path);
                         }
                     }
@@ -262,8 +262,8 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                     bail!("response layout in {} has no fields", e.path);
                 }
                 let mut fields = Vec::with_capacity(def.fields.len());
-                let mut seen_names: BTreeSet<String> = BTreeSet::new();
-                let mut seen_wire: BTreeSet<String> = BTreeSet::new();
+                let mut seen_names: BTreeSet<&str> = BTreeSet::new();
+                let mut seen_wire: BTreeSet<&str> = BTreeSet::new();
                 let mut deltas = 0usize;
                 for f in &def.fields {
                     if f.name.is_empty()
@@ -278,11 +278,11 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                             f.name
                         );
                     }
-                    if !seen_names.insert(f.name.clone()) {
+                    if !seen_names.insert(&f.name) {
                         bail!("duplicate response field in {}: {}", e.path, f.name);
                     }
                     let kind = RespKind::parse(&f.kind)?;
-                    let wire = f.wire.clone().unwrap_or_else(|| f.name.clone());
+                    let wire = f.wire.as_deref().unwrap_or(&f.name);
                     if wire.is_empty() {
                         bail!(
                             "response field {} in {} has an empty wire name",
@@ -314,12 +314,12 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                             e.path
                         );
                     }
-                    if !seen_wire.insert(wire.clone()) {
+                    if !seen_wire.insert(wire) {
                         bail!("duplicate response wire name {wire} in {}", e.path);
                     }
                     fields.push(ResponseFieldRow {
                         name: f.name.clone(),
-                        wire,
+                        wire: wire.to_owned(),
                         kind,
                         client,
                     });
@@ -543,18 +543,12 @@ fn is_service_code_name(name: &str) -> bool {
 }
 
 /// 校验客户端服务码面，并标注每个码是否已被端点表覆盖。
-pub(super) fn build_surface(surface: &SurfaceFile, rows: &[Row]) -> Result<Vec<SurfaceRow>> {
-    if surface.codes.is_empty() {
+pub(super) fn build_surface(codes: Vec<SurfaceCodeDef>, rows: &[Row]) -> Result<Vec<SurfaceRow>> {
+    if codes.is_empty() {
         bail!("service-code manifest has no codes");
     }
-    let implemented_paths: BTreeSet<&str> = rows
-        .iter()
-        .filter(|row| row.implemented)
-        .map(|row| row.path.as_str())
-        .collect();
-    let mut out = Vec::with_capacity(surface.codes.len());
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    for def in &surface.codes {
+    let mut out = Vec::with_capacity(codes.len());
+    for def in codes {
         if !is_service_code_name(&def.code) {
             bail!("service code must be UPPER_SNAKE ascii: {}", def.code);
         }
@@ -577,19 +571,30 @@ pub(super) fn build_surface(surface: &SurfaceFile, rows: &[Row]) -> Result<Vec<S
                 def.raw_path
             );
         }
-        seen.insert(path.clone());
         out.push(SurfaceRow {
-            code: def.code.clone(),
-            path: path.clone(),
+            code: def.code,
+            path,
             kind: SurfaceKind::parse(&def.match_kind)?,
             refs: def.refs,
-            implemented: implemented_paths.contains(path.as_str()),
+            implemented: false,
         });
     }
     out.sort_by(|a, b| a.path.cmp(&b.path).then(a.code.cmp(&b.code)));
+    // 两张表均按路径排序，同一路径可能有多个 HTTP 方法或多个服务码。
+    let mut implemented = rows.iter().filter(|row| row.implemented).peekable();
+    for code in &mut out {
+        while implemented.peek().is_some_and(|row| row.path < code.path) {
+            implemented.next();
+        }
+        code.implemented = implemented.peek().is_some_and(|row| row.path == code.path);
+    }
+    let mut paths = out.iter().peekable();
     // 双向校验：声明为 client 的端点路径必须出现在服务码面里（防止凭空发明路径）。
     for row in rows.iter().filter(|row| row.client_surface) {
-        if !seen.contains(&row.path) {
+        while paths.peek().is_some_and(|code| code.path < row.path) {
+            paths.next();
+        }
+        if paths.peek().is_none_or(|code| code.path != row.path) {
             bail!(
                 "endpoint {} is declared client surface but is not in the service-code manifest \
                  (add it there, or mark the endpoint \"surface\": \"generic\")",
