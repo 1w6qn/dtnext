@@ -1211,11 +1211,17 @@ impl Room {
                     Some((index, id.to_owned()))
                 })
                 .collect();
-            for (index, seat) in self.seats.iter_mut().enumerate().filter(|(_, seat)| seat.alive()) {
+            for index in 0..self.seats.len() {
+                if !self.seats[index].alive() || tactics.iter().all(|(source, _)| index == *source) {
+                    continue;
+                }
+                // 前一席的列装奖励（含满仓待领）已占用共享库存。
+                Self::refresh_equipment_stock(&mut self.seats, index);
+                let run = &mut self.seats[index].run;
                 for (source, id) in &tactics {
                     if index != *source {
                         super::super::special_preparation::apply_tactic(
-                            season, &seat.run.mode_id, &mut seat.run.economy, id,
+                            season, &run.mode_id, &mut run.economy, Some(&mut run.effects), id,
                         )?;
                     }
                 }
