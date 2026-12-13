@@ -240,11 +240,11 @@
 
 | 消息 | 触发与回包 | 载荷 |
 | --- | --- | --- |
-| `buildingBatchChangeWorkChar` | 批量换班实际变动，随操作响应 | `{num}` |
+| `buildingBatchChangeWorkChar` | 批量换班按操作前后已处理目标房间的最终席位差异计数，忽略跨房调动的中间状态，随操作响应 | `{num}` |
 | `buildingBatchRestChar` | 批量清岗或安置入宿，随操作响应 | `{num}`（清岗数加安置数） |
 | `buildingAssistFullFavor` | 当前基建副手消费 assist 气泡并首次跨到信赖上限，单领和全领均随操作响应 | `{charInstId}` |
 | `buildingUnlockMusic` | 内容包默认音乐或已拥有背景附赠音乐从未解锁转为解锁；默认与背景分别分组 | `{musicIdList}` |
 | `buildingUnlockWorkshopFormula` | 加工配方首次满足已有的房间与星数条件 | `{alert:[{text,param}]}` |
-| `buildingRecyclePoolUpdate` | 已观察过的回收站从一个非空奖池切到另一奖池 | `{newPoolId}` |
+| `buildingRecyclePoolUpdate` | 账号同步或轮询按当前时间刷新已启用回收站的奖池，不推进生产。已观察的非空奖池切换到另一个非空奖池时发送 | `{newPoolId}` |
 
 后三类由账号全量或推送轮询交付，使用真实音乐状态、已解锁配方和回收房间的奖池投影；首次观察时，现存配方及回收奖池只建立基准。隐藏分区只保存已观察状态，不存通知，不在 WAL 重放期间发送。加工提示文案是本地中文文案，尚无同版本官服样本确认原文或原生客户端实机表现。

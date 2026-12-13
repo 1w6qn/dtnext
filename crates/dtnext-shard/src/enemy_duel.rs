@@ -35,6 +35,7 @@ impl ShardWorker {
         }
 
         self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, |player, package| {
+            let notices = dtnext_rules::system_push::BattleNotices::capture(&mut player.player);
             let result = if matches!(action, "singleBattleStart" | "multiBattleStart") {
                 let sequence = player.player.get_i64(SEQUENCE).unwrap_or_default();
                 let next = sequence
@@ -61,7 +62,8 @@ impl ShardWorker {
             if action == "recordMulti" {
                 return ShardReply::json(&result);
             }
-            Ok(ShardReply::plain(reply_with_delta(player, result)?))
+            let push = notices.take(&mut player.player)?;
+            Ok(ShardReply::plain(reply_with_delta(player, result, push)?))
         })
     }
 }
@@ -74,13 +76,12 @@ fn required_string<'a>(args: &'a Value, name: &str) -> Result<&'a str, ShardErro
 }
 
 
-fn reply_with_delta(player: &mut PlayerWorker, mut result: Value) -> Result<Vec<u8>, ShardError> {
+fn reply_with_delta(player: &mut PlayerWorker, mut result: Value, push: Vec<Value>) -> Result<Vec<u8>, ShardError> {
     let fields = result
         .as_object_mut()
         .ok_or_else(|| ShardError::internal("无效的争锋频道响应"))?;
     let delta = dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
     fields.insert("playerDataDelta".into(), delta);
-    let push = dtnext_rules::system_push::take_activity(&mut player.player, |path| path == "enemyDuelUnlockMode")?;
     crate::activities::push::merge(&mut result, push)?;
     encode(&result).map_err(ShardError::from)
 }

@@ -249,8 +249,15 @@ fn chapter_stage_open(
 }
 
 pub(crate) fn accessible_special_stories(state: &mut PlayerState, package: &Package, now: i64) -> Vec<String> {
+    let entries = package.cached_projection(|| EntryStages::load(package));
     CHAPTERS.iter().flat_map(|chapter| chapter.special_stories.iter().copied())
-        .filter(|stage| player_stage_open(state, package, stage, now)).map(str::to_owned).collect()
+        .filter(|stage| entries.0.get(stage).is_some_and(|times| {
+            times.open(now) && chapter_stage_open(
+                state, package, times.chapter, stage, now, times.permanent_at(now),
+            )
+        }))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn is_special_story(package: &Package, stage: &str) -> bool {

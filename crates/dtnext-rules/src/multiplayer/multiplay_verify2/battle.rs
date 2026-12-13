@@ -162,6 +162,7 @@ pub(super) fn finish_multi(
     data: &Content,
     now: i64,
     args: &Value,
+    action: super::Action,
 ) -> Result<Value, RuleError> {
     let scene = args["sceneId"].as_str();
     if let Some(receipt) = ext_get(state, &[EXT, MULTI_RECEIPT]).filter(|receipt| {
@@ -170,7 +171,17 @@ pub(super) fn finish_multi(
             |scene| receipt["sceneId"] == scene,
         )
     }) {
-        return Ok(receipt["response"].clone());
+        let mut response = json!({"data":receipt["response"]["data"]});
+        if action == super::Action::BattleFinish && receipt["medals"].is_array() {
+            // 会话服先结算时，轮询和首次前台回执共用同一份待发消息。
+            let messages = crate::system_push::take_matching(state, |event| {
+                event["path"] == "medalFinish" && event["payload"]["idList"] == receipt["medals"]
+            })?;
+            if !messages.is_empty() {
+                response["pushMessage"] = Value::Array(messages);
+            }
+        }
+        return Ok(response);
     }
     let pending = pending_finish(state, package, now, MULTI_PENDING)?;
     let scene = scene
@@ -221,16 +232,19 @@ pub(super) fn finish_multi(
         reward,
     );
     let mut response = json!({"data":settlement});
+    let mut receipt = json!({
+        "sceneId":scene,"partnerUid":pending["partnerUid"],"response":response,
+    });
     if !medals.is_empty() {
-        response["pushMessage"] = json!([{"path":"medalFinish","payload":{"idList":medals}}]);
+        let payload = json!({"idList":medals});
+        if action == super::Action::RecordOutcome {
+            receipt["medals"] = Value::from(medals);
+            crate::system_push::enqueue(state, "medalFinish", payload)?;
+        } else {
+            response["pushMessage"] = json!([{"path":"medalFinish","payload":payload}]);
+        }
     }
-    ext_set(
-        state,
-        &[EXT, MULTI_RECEIPT],
-        json!({
-            "sceneId":scene,"partnerUid":pending["partnerUid"],"response":response,
-        }),
-    )?;
+    ext_set(state, &[EXT, MULTI_RECEIPT], receipt)?;
     ext_remove(state, &[EXT, MULTI_PENDING])?;
     Ok(response)
 }

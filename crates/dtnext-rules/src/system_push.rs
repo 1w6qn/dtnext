@@ -87,12 +87,17 @@ pub fn take_activity(
     state: &mut PlayerState,
     matches: impl Fn(&str) -> bool,
 ) -> Result<Vec<Value>, RuleError> {
+    take_matching(state, |entry| entry["path"].as_str().is_some_and(&matches))
+}
+
+pub fn take_matching(
+    state: &mut PlayerState,
+    matches: impl Fn(&Value) -> bool,
+) -> Result<Vec<Value>, RuleError> {
     let Some(queue) = ext::ext_get(state, PENDING).and_then(|mut v| v.as_array_mut().map(std::mem::take)) else {
         return Ok(Vec::new());
     };
-    let (push, remaining): (Vec<_>, Vec<_>) = queue.into_iter().partition(|entry| {
-        entry["path"].as_str().is_some_and(&matches)
-    });
+    let (push, remaining): (Vec<_>, Vec<_>) = queue.into_iter().partition(matches);
     if !push.is_empty() {
         if remaining.is_empty() {
             ext::ext_remove(state, PENDING)?;
@@ -152,12 +157,15 @@ fn positive(value: &Value) -> bool {
     value.as_i64().is_some_and(|n| n > 0)
 }
 
-const REWARD_PARTS: [&str; 6] = ["background", "homeTheme", "emoticon", "charm", "gallery", "shop"];
+const REWARD_PARTS: [&str; 9] = [
+    "background", "homeTheme", "emoticon", "charm", "gallery", "shop", "dungeon", "inventory", "troop",
+];
 
 /// 领奖响应只观察本次写过的分区；账号同步仍处理没有直接回包的解锁。
 pub fn reward_notices(
     previous: &PlayerState,
     state: &mut PlayerState,
+    package: Option<&Package>,
     shop: Option<&ShopTables>,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
@@ -172,11 +180,11 @@ pub fn reward_notices(
         .any(|(part, dirty)| *part == key && dirty);
     // 同分区早先的异步奖励仍由轮询投递，不能在本次写入中提前消费。
     let mut old = Seen::default();
-    collect_unlocks(&mut previous.fork(), &mut old, shop, now, &mut Vec::new(), changed_part);
+    collect_unlocks(&mut previous.fork(), &mut old, package, shop, now, &mut Vec::new(), changed_part);
     let mut seen = Seen::new(serde_json::from_value(baseline.clone()).ok());
     seen.excluded = old.current;
     let mut out = Vec::new();
-    collect_unlocks(state, &mut seen, shop, now, &mut out, changed_part);
+    collect_unlocks(state, &mut seen, package, shop, now, &mut out, changed_part);
     let next = json!(seen.current);
     if next != baseline {
         ext::ext_set(state, SEEN, next)?;
@@ -187,6 +195,7 @@ pub fn reward_notices(
 fn collect_unlocks(
     state: &mut PlayerState,
     seen: &mut Seen,
+    package: Option<&Package>,
     shop: Option<&ShopTables>,
     now: i64,
     out: &mut Vec<Value>,
@@ -245,6 +254,26 @@ fn collect_unlocks(
             ));
         }
     }
+    if let Some(package) = package.filter(|_| changed("dungeon") || changed("inventory")) {
+        let special = crate::mainss::accessible_special_stories(state, package, now);
+        let special = seen.take("special", special);
+        if !special.is_empty() {
+            out.push(message("specialStageUnlock", json!({"unlockList":special})));
+        }
+    }
+    if let Some(package) = package.filter(|_| changed("dungeon") || changed("troop")) {
+        for (inst, char_id, template, changed) in
+            crate::char_ops::eligible_template_notices(state, package)
+        {
+            let key = format!("{inst}:{template}");
+            if !seen.take("templates", [key]).is_empty() {
+                out.push(message(
+                    "unlockCharTemplate",
+                    json!({"instId":inst,"charId":char_id,"templateId":template,"changed":changed}),
+                ));
+            }
+        }
+    }
     if let Some(shop) = shop.filter(|_| changed("shop")) {
         let groups = seen.take(
             "lowShop",
@@ -268,7 +297,7 @@ pub fn refresh(
     let mut seen = Seen::new(before.clone().and_then(|v| serde_json::from_value(v).ok()));
     let mut out = Vec::new();
 
-    collect_unlocks(state, &mut seen, shop, now, &mut out, |_| true);
+    collect_unlocks(state, &mut seen, package, shop, now, &mut out, |_| true);
 
     if let Some(data) = marquee.and_then(|notice| notice.wire(now)) {
         let key = ["systemPush", "marquee"];
@@ -284,23 +313,6 @@ pub fn refresh(
     if let Some(package) = package {
         if crate::item::auto_use_expired_ap(state, package, now)? {
             out.push(message("apSupplyAutoUse", json!({})));
-        }
-        let special = crate::mainss::accessible_special_stories(state, package, now);
-        let special = seen.take("special", special);
-        if !special.is_empty() {
-            out.push(message("specialStageUnlock", json!({"unlockList":special})));
-        }
-
-        for (inst, char_id, template, changed) in
-            crate::char_ops::eligible_template_notices(state, package)
-        {
-            let key = format!("{inst}:{template}");
-            if !seen.take("templates", [key]).is_empty() {
-                out.push(message(
-                    "unlockCharTemplate",
-                    json!({"instId":inst,"charId":char_id,"templateId":template,"changed":changed}),
-                ));
-            }
         }
     }
     if let Some(crisis) = crisis {

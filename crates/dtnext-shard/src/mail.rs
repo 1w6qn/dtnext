@@ -406,6 +406,9 @@ impl ShardWorker {
         request_type: Option<&str>,
     ) -> ShardResult {
         let list = self.mail_ensure_row(uid, now)?;
+        let previous = Self::mail_collection_history(
+            &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player, &list,
+        );
         let mut state = MailState::default();
         state.user.insert(uid.to_string(), list);
         let claim = state.receive(uid, mail_id, request_type, now);
@@ -413,7 +416,7 @@ impl ShardWorker {
             return Ok(ShardReply::plain(response::receive_mail_body(0, b"[]", EMPTY_DELTA)));
         }
         let list = state.user.remove(uid).unwrap_or_default();
-        self.mail_commit(uid, now, &list, &list, &claim, MailReplyKind::Single)
+        self.mail_commit(uid, now, &list, &list, Some(&previous), &claim, MailReplyKind::Single)
     }
 
     /// /mail/receiveAllMail：所有邮件和奖励作为同一事务提交。
@@ -426,6 +429,9 @@ impl ShardWorker {
         survey_mail_ids: &[String],
     ) -> ShardResult {
         let list = self.mail_ensure_row(uid, now)?;
+        let previous = Self::mail_collection_history(
+            &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player, &list,
+        );
         let mut state = MailState::default();
         state.user.insert(uid.to_string(), list);
         let claim = state.receive_all(uid, mail_ids, sys_mail_ids, survey_mail_ids, now);
@@ -433,7 +439,7 @@ impl ShardWorker {
             return Ok(ShardReply::plain(response::receive_all_mail_body(b"[]", EMPTY_DELTA)));
         }
         let list = state.user.remove(uid).unwrap_or_default();
-        self.mail_commit(uid, now, &list, &list, &claim, MailReplyKind::Batch)
+        self.mail_commit(uid, now, &list, &list, Some(&previous), &claim, MailReplyKind::Batch)
     }
 
     /// /mail/removeAllReceivedMail：只删命中范围的已读邮件，保留独立收藏历史。
@@ -456,6 +462,7 @@ impl ShardWorker {
                 now,
                 &remaining,
                 &list,
+                None,
                 &dtnext_rules::mail::MailClaim::default(),
                 MailReplyKind::Remove,
             );
@@ -521,20 +528,15 @@ impl ShardWorker {
         now: i64,
         inbox: &[MailItem],
         archive_source: &[MailItem],
+        previous: Option<&BTreeSet<String>>,
         claim: &dtnext_rules::mail::MailClaim,
         kind: MailReplyKind,
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let claimed: HashSet<i64> = claim.claims.iter().map(|(id, _)| *id).collect();
-        let previously_read: Vec<_> = archive_source
-            .iter()
-            .filter(|mail| !claimed.contains(&mail.mail_id))
-            .cloned()
-            .collect();
-        let previous = Self::mail_collection_history(&mut prepared, &previously_read);
+        // 旧邮箱允许不同类型的邮件共用编号，按领取前的收藏集合判重。
         let history = Self::mail_collection_history(&mut prepared, archive_source);
-        let newly_unlocked: Vec<_> = history.difference(&previous).cloned().collect();
+        let newly_unlocked = history.difference(previous.unwrap_or(&history));
         let rewards: Vec<_> = Self::mail_grant_items_from_rewards(&claim.items)
             .into_iter()
             .map(|item| dtnext_rules::RewardBundle::new(item.id, item.count, item.item_type))
@@ -593,9 +595,9 @@ impl ShardWorker {
         };
         let mut messages = dtnext_rules::system_push::reward_notices(
             &self.players.get(uid).expect("prepared mail player").player,
-            &mut staged.player, self.resources.shop.as_deref(), now,
+            &mut staged.player, self.resources.package.as_deref(), self.resources.shop.as_deref(), now,
         )?;
-        messages.extend(newly_unlocked.iter().map(|id| serde_json::json!({
+        messages.extend(newly_unlocked.map(|id| serde_json::json!({
             "path": "unlockMailCollection", "payload": { "collectionId": id },
         })));
         let bytes = if messages.is_empty() {

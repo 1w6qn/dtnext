@@ -20,6 +20,7 @@ pub fn refresh(
     let mut messages = Vec::new();
     refresh_music(state, package, now, &mut messages)?;
     refresh_formulas(state, package, formulas, &mut messages)?;
+    crate::recycle::refresh_pool_ids(state, package, now)?;
     refresh_pools(state, &mut messages)?;
     Ok(messages)
 }
