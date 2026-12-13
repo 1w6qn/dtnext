@@ -1,6 +1,7 @@
 {
   "packages": {
     "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf": {
+      "captureDouble": true,
       "single": {
         "SINGLE_80_0_1": {
           "target": "char_4152_morphs",
@@ -19,6 +20,9 @@
         "CLASSIC_DOUBLE_76_0_3"
       ],
       "classicTargetSource": "https://ak.hypergryph.com/news/3064.html"
+    },
+    "37e0b96a97890a47cff5d60ca6c6091baa4d5d7387f3ecaac4788404a5dbe69b": {
+      "captureDouble": true
     }
   }
 }

@@ -388,10 +388,11 @@ impl GachaTables {
                 };
                 let rule_type = match rec.i64("GachaRuleType").unwrap_or(0) {
                     0 => "NORMAL".to_string(),
-                    value => package
-                        .enum_name(RULE_TYPE_ENUM, value)
-                        .unwrap_or("NORMAL")
-                        .to_string(),
+                    // 枚举缺失的非零规则可能有独立的候选约束，不能当成普通池。
+                    value => match package.enum_name(RULE_TYPE_ENUM, value) {
+                        Some(name) => name.to_string(),
+                        None => continue,
+                    },
                 };
                 let limit = dynamic_map(&rec, "LimitParam");
                 let linkage = dynamic_map(&rec, "LinkageParam");
@@ -583,13 +584,18 @@ impl GachaTables {
             }
         }
         let audited = audit_rules::load(package);
-        let kernel_target_rules = audited
-            .classic_target
-            .into_iter()
-            .filter_map(|pool_id| {
-                let pool = pools.get(&pool_id)?;
-                let detail = details.get(&pool_id)?;
-                kernel_target::from_capture(package, pool, detail).map(|rule| (pool_id, rule))
+        // 只认本池原始快照，不能从详情兜底、补全或相邻期推导选调目标。
+        let kernel_target_rules = pools
+            .values()
+            .filter(|pool| {
+                audited.capture_double
+                    || (pool.rule_type == "CLASSIC_DOUBLE"
+                        && audited.classic_target.contains(&pool.pool_id))
+            })
+            .filter_map(|pool| {
+                let source = detail?.get("details")?.get(&pool.pool_id)?;
+                let rule = kernel_target::from_capture(package, pool, source)?;
+                Some((pool.pool_id.clone(), rule))
             })
             .collect();
         // 节庆自选池的 UP 元数据可能早于详情发布，缺口只从真实中坚池补齐。
@@ -1178,11 +1184,10 @@ pub fn rule_container(rule_type: &str) -> &'static str {
         "LIMITED" => "limit",
         "SINGLE" => "single",
         "CLASSIC" | "CLASSIC_ATTAIN" => "classic",
-        "CLASSIC_DOUBLE" => "doubleGacha",
+        "CLASSIC_DOUBLE" | "DOUBLE" => "double",
         "FESCLASSIC" => "fesClassic",
         "SPECIAL" => "special",
         "BACKFLOW" => "backflow",
-        "DOUBLE" => "double",
         "NEWBEE" => "newbee",
         "LINKAGE" => "linkage",
         _ => "normal",
@@ -1603,13 +1608,9 @@ fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> Resul
     Ok(())
 }
 
-/// 新手池本次抽卡前的账本视图（换池视为重新起算）。
-fn newbee_cnt(state: &mut PlayerState, pool_id: &str) -> i64 {
-    if state.get_str(&["gacha", "newbee", "poolId"]).as_deref() == Some(pool_id) {
-        state.get_i64(&["gacha", "newbee", "cnt"]).unwrap_or(0)
-    } else {
-        0
-    }
+/// 不同期新人名单共用一个存档名额。首次确定后保留原名单和累计次数。
+fn newbee_cnt(state: &mut PlayerState) -> i64 {
+    state.get_i64(&["gacha", "newbee", "cnt"]).unwrap_or(0)
 }
 
 /// 新手池次数上限校验（在扣费与抽取之前）。
@@ -1621,8 +1622,15 @@ fn assert_newbee_quota(
     if pool.rule_type != "NEWBEE" || pool.times <= 0 {
         return Ok(());
     }
-    let used = newbee_cnt(state, &pool.pool_id);
-    if used + count > pool.times {
+    let used = newbee_cnt(state);
+    let assigned = state.get_str(&["gacha", "newbee", "poolId"]).filter(|id| !id.is_empty());
+    if assigned.as_ref().is_some_and(|id| *id != pool.pool_id)
+        || ((assigned.is_some() || used > 0)
+            && state.get_i64(&["gacha", "newbee", "openFlag"]) == Some(0))
+    {
+        return Err(RuleError::bad_request("该新人寻访未开放或已关闭"));
+    }
+    if used < 0 || used > pool.times - count {
         return Err(RuleError::bad_request(format!(
             "新手池抽取次数已用完（{used}/{}）",
             pool.times
@@ -1636,8 +1644,7 @@ fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo) -> Result<bool, Rule
     if pool.rule_type != "NEWBEE" {
         return Ok(false);
     }
-    let used = newbee_cnt(state, &pool.pool_id);
-    let next = used + 1;
+    let next = newbee_cnt(state) + 1;
     let limit = pool.times.max(0);
     state.set_value(
         &["gacha", "newbee", "poolId"],
@@ -1649,7 +1656,7 @@ fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo) -> Result<bool, Rule
     Ok(last)
 }
 
-/// 限定池每日免费次数刷新（leastFree 按自然日重置；DN 扩展 freeDay 记日序）。
+/// 限定池每日免费次数按国服游戏日刷新，窗口与实际抽取共用最后开放秒。
 fn refresh_limit_free(
     state: &mut PlayerState,
     tables: &GachaTables,
@@ -1659,7 +1666,7 @@ fn refresh_limit_free(
     let Some(free) = tables.free.get(pool_id) else {
         return Ok(false);
     };
-    let day = now.div_euclid(86_400);
+    let day = crate::reset::game_day_key(now);
     if ext_get_i64(state, &["gacha", "limit", pool_id, "freeDay"]) == Some(day) {
         return Ok(false);
     }
@@ -2517,7 +2524,7 @@ fn validate_payment_v3(
                 let available = tables
                     .free
                     .get(&pool.pool_id)
-                    .map(|entry| entry.count > 0 && now >= entry.open_time && now < entry.end_time)
+                    .map(|entry| entry.count > 0 && now >= entry.open_time && now <= entry.end_time)
                     .unwrap_or(false);
                 if !available {
                     return Err(RuleError::bad_request("当前卡池没有可用免费寻访"));
@@ -2926,8 +2933,11 @@ pub fn pool_detail(
     let object = out
         .as_object_mut()
         .ok_or_else(|| RuleError::internal("卡池详情格式异常"))?;
-    if pool.rule_type == "BACKFLOW"
-        || (generated && pool.rule_type == "SPECIAL" && tables.selections.contains_key(pool_id))
+    // 快照中的六星是待选范围；锁定后只展示实际可抽的六星。
+    if matches!(pool.rule_type.as_str(), "BACKFLOW" | "SPECIAL")
+        && tables.selections.get(pool_id).is_some_and(|ranks| {
+            ranks.iter().any(|entry| entry.rank == SIX_STAR && entry.percent == 1.0)
+        })
     {
         if let Some(rows) = object.get_mut("availCharInfo")
             .and_then(|info| info.get_mut("perAvailList"))

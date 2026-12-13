@@ -54,6 +54,14 @@ fn history_entry(package: &Package, now: i64, pool_id: &str, outcome: &GachaV3Ou
     let pool_name = package
         .record("gacha_table", "GachaPoolClient", pool_id)
         .and_then(|row| row.str("GachaPoolName"))
+        .or_else(|| {
+            // 新人表的 GachaPoolName 是带样式的保证说明，标题在详情首行。
+            let row = package.record("gacha_table", "NewbeeGachaPoolClient", pool_id)?;
+            let heading = row.str("GachaPoolDetail")?.lines().next()?;
+            let (_, title) = heading.split_once('【')?;
+            let (name, _) = title.split_once('】')?;
+            (!name.is_empty()).then_some(name)
+        })
         .unwrap_or(pool_id);
     let chars: Vec<_> = outcome.chars.iter().map(|item| {
         let definition = package.record("character_table", "Characters", &item.char_id);
