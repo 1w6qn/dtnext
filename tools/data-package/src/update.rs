@@ -254,9 +254,9 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
         anyhow::ensure!(!update.config.json.iter().any(|src| src.source.starts_with("https://") || src.source.starts_with("http://")),
             "从安装目录准备资源需要使用本地配置源");
         eprintln!("DTNEXT-PHASE 正在核对已安装的游戏资源。");
-        Some((dir, installed::Installed::open(dir, version, expected_res)?))
+        Some(installed::Installed::open(dir, version, expected_res)?)
     } else { None };
-    let candidate = candidate::build(&update, expected_res, installed.as_ref().map(|(dir, game)| (*dir, game)))?;
+    let candidate = candidate::build(&update, expected_res, installed.as_ref())?;
     let release = install_candidate(&update.root, candidate)?;
     match mode {
         Mode::Prepare { .. } => report_candidate(update.baseline.as_ref(), &release),

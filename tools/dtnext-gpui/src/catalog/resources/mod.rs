@@ -117,10 +117,40 @@ fn read_release(entry: &Path, id: &str) -> Result<(Release, Manifest)> {
                 .all(|part| !part.is_empty() && part.bytes().all(|x| x.is_ascii_digit()))
     );
     let expected_package = entry.join(package);
-    let package = expected_package.canonicalize()?;
-    ensure!(package == expected_package && package.join("manifest.json").is_file());
-    let hotlist = entry.join("hot_update_list.json");
-    ensure!(hotlist.canonicalize()? == hotlist && hotlist.is_file());
+    ensure!(expected_package.canonicalize()? == expected_package);
+    // 扫描只核对版本和包身份，不在界面线程逐个重算所有表、索引的摘要。
+    let metadata = |name: &str, limit: u64| -> Result<Vec<u8>> {
+        let path = entry.join(name);
+        ensure!(path.canonicalize()? == path && path.is_file());
+        let bytes = read_limit(&path, limit)?;
+        ensure!(manifest.files.get(name) == Some(&resources::sha256(&bytes)));
+        Ok(bytes)
+    };
+    #[derive(serde::Deserialize)]
+    struct HotList {
+        #[serde(rename = "versionId")]
+        version: String,
+    }
+    let hot: HotList = dtnext_json::from_slice(&metadata("hot_update_list.json", 64 * 1024 * 1024)?)?;
+    ensure!(hot.version == assets, "热更清单与发布版本不符");
+    if manifest.files.contains_key("version.json") {
+        let version: Value = dtnext_json::from_slice(&metadata("version.json", 1024 * 1024)?)?;
+        ensure!(version["clientVersion"] == client && version["resVersion"] == assets,
+            "客户端或资源版本与发布不符");
+    }
+    let pkg: dtnext_data::manifest::PackageManifest = dtnext_json::from_slice(
+        &metadata(&format!("{package}/manifest.json"), 2 * 1024 * 1024)?,
+    )?;
+    ensure!(package.strip_prefix("pkg/") == Some(pkg.content_hash.as_str()), "内容包指纹不符");
+    for table in &pkg.tables {
+        let hash = table.payload_sha256.as_deref().filter(|s| hex64(s)).context("表缺少摘要")?;
+        ensure!(manifest.files.get(&format!("{package}/{}", table.file)).map(String::as_str) == Some(hash),
+            "表摘要与发布不符");
+    }
+    for file in manifest.files.keys() {
+        ensure!(entry.join(file).is_file(), "发布缺少文件：{file}");
+    }
+    let package = expected_package;
     let release = Release {
         group: id.to_owned(),
         directory: entry.to_owned(),
@@ -202,6 +232,10 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         .context("请选择以 64 位 SHA-256 命名、包含 release.json 的完整发布目录")?;
     let (row, source_manifest) = read_release(source, id)?;
     ensure!(root.is_dir(), "资源根路径必须是目录");
+    ensure!(
+        !root.ancestors().any(|dir| dir.join("Arknights.exe").is_file() && dir.join("Arknights_Data").is_dir()),
+        "不能将资源库导入游戏安装目录"
+    );
     let folder = root.join("releases");
     match fs::create_dir(&folder) {
         Ok(()) => {}

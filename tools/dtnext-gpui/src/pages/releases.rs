@@ -132,8 +132,7 @@ impl Desktop {
                 self.select_release(index, cx);
                 self.launch.resource_pinned = true;
             } else {
-                self.launch.resource_pinned = false;
-                self.select_matching_resource(cx);
+                self.refresh_releases(cx);
             }
             Ok(())
         })();
@@ -246,7 +245,6 @@ impl Desktop {
                                         .context("导入结果未通过资源扫描")?;
                                     ui.resources.registry.edit(&ui.repo, &root, |lib| {
                                         lib.restore(row, &rows);
-                                        lib.selected = Some(id.clone());
                                         Ok(())
                                     })?;
                                     ui.refresh_releases(cx);
@@ -488,6 +486,12 @@ impl Desktop {
                 d.child(Input::new(&self.resources.query)).child(list)
             })
             .when(count > 0 && shown == 0, |d| d.child("没有匹配的发布。"))
+            .when(selected.is_none() && self.launch.resource_pinned, |d| {
+                d.child("固定的发布不可用。请恢复原发布、另选版本或切回「跟随游戏目录」。")
+            })
+            .when(selected.is_none() && !self.launch.resource_pinned && count > 0, |d| {
+                d.child("没有与当前游戏匹配的发布。可以从首页准备资源，或点选版本手动固定。")
+            })
             .when_some(detail, |d, detail| d.child(detail))
             .when_some(recycle, |d, recycle| d.child(recycle))
     }

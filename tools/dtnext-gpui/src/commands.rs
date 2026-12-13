@@ -44,8 +44,10 @@ impl Desktop {
             &self.repo, "server", &["tmp", "gpui-build"],
         )?;
         let (game, version) = self.resource_installation(cx).context("请先识别游戏目录和客户端版本。")?;
+        let (_, assets) = self.installed_resource_versions(cx).context("请重新检测游戏资源版本。")?;
         command.args(["--config", "config/dtnext.toml", "--prepare-resources",
-            "--resource-game-dir", &game, "--installed-client-version", &version]);
+            "--resource-game-dir", &game, "--installed-client-version", &version,
+            "--expect-res-version", assets]);
         Ok(TaskCommand::json(
             command,
             backend::report_dir(&self.repo, "prepare-resources")?,

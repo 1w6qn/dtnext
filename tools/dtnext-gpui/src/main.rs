@@ -367,7 +367,7 @@ impl Desktop {
     fn select_release(&mut self, index: usize, cx: &mut Context<Self>) {
         if !self.tasks.busy()
             && self.service.is_none()
-            && self.releases.get(index).is_some()
+            && index <= self.releases.len()
             && self.selected != index
         {
             self.history.invalidate_catalog();
@@ -429,10 +429,10 @@ impl Desktop {
     }
     fn scan_releases(&mut self, cx: &App) -> Result<usize> {
         let old = self.releases.get(self.selected).map(|r| r.id.clone());
+        let old_root = self.resources.scanned_root.take();
         self.releases.clear();
         self.selected = 0;
         self.launch.resource_pinned = false;
-        self.resources.scanned_root = None;
         self.resources.recycled.clear();
         let default_root = self.repo.join("data/resources");
         let root = if self.using_default_resource_root(cx) && !default_root.try_exists()? {
@@ -442,6 +442,7 @@ impl Desktop {
             backend::local(&self.value(Field::ReleaseRoot, cx))?
         };
         let index = crate::catalog::resources::releases(&root)?;
+        self.resources.registry = crate::catalog::resources::registry::Registry::load(&self.repo)?;
         let library = self.resources.registry.library(&root);
         let hidden = library.hidden_groups(&index.all);
         let default = index.all.get(index.selected).map(|r| r.id.clone());
@@ -449,17 +450,22 @@ impl Desktop {
         self.resources.recycled = recycled;
         self.releases = visible;
         let find = |id: &str| self.releases.iter().position(|r| r.id == id);
-        let pinned = library.selected.as_deref().and_then(find);
-        self.selected = pinned
-            .or_else(|| old.as_deref().and_then(find))
-            .or_else(|| default.as_deref().and_then(find))
-            .unwrap_or(0);
-        self.launch.resource_pinned = pinned.is_some();
-        if !self.launch.resource_pinned && self.external_server.is_none() {
-            if let Some(index) = self.matching_installed_resource(self.selected, cx) {
-                self.selected = index;
+        // 未命中时用列表尾后位置表示未选；固定项暂时缺失也不能改用其它内容。
+        self.launch.resource_pinned = library.selected.is_some();
+        self.selected = if let Some(pin) = library.selected.as_deref() {
+            find(pin).unwrap_or(self.releases.len())
+        } else {
+            let preferred = old.as_deref()
+                .filter(|_| old_root.as_ref() == Some(&root))
+                .and_then(find)
+                .or_else(|| default.as_deref().and_then(find))
+                .unwrap_or(0);
+            if self.external_server.is_none() && self.installed_resource_versions(cx).is_some() {
+                self.matching_installed_resource(preferred, cx).unwrap_or(self.releases.len())
+            } else {
+                preferred
             }
-        }
+        };
         self.resources.scanned_root = Some(root);
         Ok(index.rejected)
     }
@@ -475,11 +481,15 @@ impl Desktop {
                 .context("新资源未通过本机目录校验。")
         });
         match result {
-            Ok(index) => {
+            Ok(_) if self.launch.resource_pinned => {
+                self.tasks.status = "资源已准备，仍保留手动固定的版本。".into();
+            }
+            Ok(index) if self.matching_installed_resource(index, cx) == Some(index) => {
                 self.select_release(index, cx);
                 self.launch.resource_prepared();
                 self.tasks.status = "资源就绪，现在可以启动本机私服。".into();
             }
+            Ok(_) => self.tasks.status = "资源已准备，但与检测结果不符，请重新检测游戏安装。".into(),
             Err(err) => self.tasks.status = format!("{err:#}"),
         }
     }
