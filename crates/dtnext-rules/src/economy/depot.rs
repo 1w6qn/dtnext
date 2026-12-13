@@ -236,6 +236,23 @@ impl VoucherTable {
         })
     }
 
+    /// 商店发券不能把解析时缺省的 -1 当作明确的永久期限。
+    pub(super) fn permanent_char_pick(&self, package: &Package, id: &str) -> bool {
+        let Some(raw) = self.raw.get(id) else { return false };
+        if raw["voucherType"] != "CHAR_VOUCHER"
+            || raw["pickNum"] != 1
+            || raw["validTimeInfo"]["startTs"] != -1
+            || raw["validTimeInfo"]["endTs"] != -1
+        {
+            return false;
+        }
+        let Some(info) = voucher_info(Some(package), Some(self), id) else { return false };
+        raw["itemList"].as_array().is_some_and(|rows| {
+            rows.len() == info.items.len()
+                && rows.iter().all(|row| row["type"] == "CHAR" && row["count"] == 1)
+        }) && info.items.iter().all(|item| item.ty == "CHAR")
+    }
+
     pub fn get(&self, item_id: &str) -> Option<&VoucherInfo> {
         self.map.get(item_id)
     }
