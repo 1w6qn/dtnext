@@ -111,19 +111,21 @@ fn story_in_group<'a>(group: &Record<'a>, story_id: &str) -> Option<Record<'a>> 
 }
 
 fn story_review_entry_type<'a>(group: &Record<'_>, package: &'a Package) -> Option<&'a str> {
-    group
-        .i64("EntryType")
-        .and_then(|kind| package.enum_name("enum__Torappu_StoryReviewEntryType", kind))
+    // FlatBuffers 会省略默认枚举值；密录的 EntryType 正是这种情形。
+    package.enum_name(
+        "enum__Torappu_StoryReviewEntryType",
+        group.i64("EntryType").unwrap_or_default(),
+    )
 }
 
 fn is_story_collection(group: &Record<'_>, package: &Package) -> bool {
     story_review_entry_type(group, package) == Some("MINI_ACTIVITY")
 }
 
-/// 普通 SideStory 的活动关可先游玩；情报处理室入口须等到归档开放。
+/// 活动关可先游玩；活动与主线回顾均须等到章节的展示窗口开放。
 /// 仅约束回顾读取，不参与 /quest/finishStoryStage 或 /story/finishStory。
-fn side_story_archive_available(group: &Record<'_>, package: &Package, now: i64) -> bool {
-    if story_review_entry_type(group, package) != Some("ACTIVITY") {
+fn chapter_archive_available(group: &Record<'_>, package: &Package, now: i64) -> bool {
+    if !matches!(story_review_entry_type(group, package), Some("ACTIVITY" | "MAINLINE")) {
         return true;
     }
     group
@@ -197,6 +199,7 @@ fn character_story_unlocked(
     state: &mut PlayerState,
     package: &Package,
     group_id: &str,
+    now: i64,
 ) -> Option<bool> {
     for char_id in package.keys("handbook_info_table", "HandbookDict")? {
         let Some(character) = package.record("handbook_info_table", "HandbookDict", &char_id)
@@ -211,10 +214,11 @@ fn character_story_unlocked(
                 continue;
             };
             if group.str("StorySetId") == Some(group_id) {
+                // 与 addon_story_unlock 共用开放时间和实际解锁凭据，空占位不算解锁。
                 return Some(
-                    state
-                        .get(&["troop", "addon", &char_id, "story", group_id])
-                        .is_some_and(|entry| entry.is_object()),
+                    !group.i64("StoryGetTime").is_some_and(|start| start > now)
+                        && state.get_i64(&["troop", "addon", &char_id, "story", group_id, "fts"])
+                            .is_some_and(|fts| fts > 0),
                 );
             }
         }
@@ -276,7 +280,7 @@ fn story_can_seed(
         return false;
     }
     let eligible = (|| {
-        if !side_story_archive_available(group, package, now)
+        if !chapter_archive_available(group, package, now)
             || !review_group_available(state, package, group_id, group, now)
         {
             return false;
@@ -289,7 +293,7 @@ fn story_can_seed(
             Some("STAGE_CLEAR") => {
                 // 密录没有关卡条件；普通关卡剧情无需扫描干员手册。
                 if story.i64("StageCount").unwrap_or(0) == 0 {
-                    if let Some(unlocked) = character_story_unlocked(state, package, group_id) {
+                    if let Some(unlocked) = character_story_unlocked(state, package, group_id, now) {
                         return unlocked;
                     }
                 }
@@ -304,6 +308,14 @@ fn story_can_seed(
         let Some(dependence) = story.str("StoryDependence").filter(|id| !id.is_empty()) else {
             return true;
         };
+        // V080 主线中有按自己关卡条件独立开放的条目，StoryDependence 指向自身。
+        // 仅在刚刚通过实际关卡条件后视作本条；其他循环依赖仍由 visiting 拒绝。
+        if dependence == story_id && kind == Some("STAGE_CLEAR")
+            && story.i64("StageCount").is_some_and(|count| count > 0)
+            && story_review_entry_type(group, package) == Some("MAINLINE")
+        {
+            return true;
+        }
         if story_is_unlocked(groups, group_id, dependence) {
             return true;
         }
@@ -360,7 +372,7 @@ pub(crate) fn complete_test_stories(
             continue;
         };
         if !review_group_available(state, package, &group_id, &group, now)
-            || character_story_unlocked(state, package, &group_id) == Some(false)
+            || character_story_unlocked(state, package, &group_id, now) == Some(false)
         {
             continue;
         }
@@ -639,7 +651,9 @@ pub fn read_story(
             package
                 .record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &group_key)
                 .is_some_and(|group| {
-                    !side_story_archive_available(&group, package, now)
+                    !chapter_archive_available(&group, package, now)
+                        || (story_review_entry_type(&group, package) == Some("NONE")
+                            && character_story_unlocked(state, package, &group_key, now) == Some(false))
                         || (is_story_collection(&group, package)
                             && !review_group_available(state, package, &group_key, &group, now))
                 })

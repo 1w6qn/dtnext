@@ -1,6 +1,8 @@
 //! Read installed AVG TextAssets without opening the client or writing to the installation.
 
+mod catalogue;
 mod rift_orders;
+use dtnext_data::resources::sha256;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -24,7 +26,7 @@ pub(crate) enum Command {
     List {
         #[arg(long)]
         game_dir: PathBuf,
-        /// 按剧情 ID 或关卡编号筛选。
+        /// 按剧情 ID、章节名、标题或关卡编号筛选。
         #[arg(long)]
         search: Option<String>,
     },
@@ -37,6 +39,12 @@ pub(crate) enum Command {
         /// list 返回的可选资源包定位信息。
         #[arg(long)]
         bundle: Option<String>,
+        /// 目录返回的脚本摘要；用于同名脚本或检测刷新后的内容变化。
+        #[arg(long)]
+        sha256: Option<String>,
+        /// 复用已扫描的目录，要求资源来源未变，不再跨包查找篇名。
+        #[arg(long, requires = "sha256")]
+        source_id: Option<String>,
         /// 不整理对白，保留原始 AVG 脚本。
         #[arg(long)]
         raw: bool,
@@ -83,7 +91,9 @@ struct Inventory {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Story<'a> {
-    id: &'a str,
+    id: String,
+    title: String,
+    sha256: String,
     category: &'static str,
     bundle: &'a str,
     bytes: usize,
@@ -199,6 +209,10 @@ impl Inventory {
         })
     }
 
+    fn source_id(&self) -> String {
+        format!("{}:{}", self.manifest.hot, sha256(&self.manifest_bytes))
+    }
+
     fn verify_manifest(&self) -> Result<()> {
         ensure!(
             self.paths.active_manifest()? == self.manifest
@@ -261,24 +275,61 @@ fn script(asset: &dtnext_unityfs::TextAsset) -> Option<&str> {
     let meaningful = text.trim_start_matches('\u{feff}').trim_start();
     let structured = meaningful.starts_with('[')
         && meaningful.lines().take(12).any(|line| {
-            let line = line.trim_start().to_ascii_lowercase();
-            [
-                "[header",
-                "[dialog",
-                "[name=",
-                "[background",
-                "[charslot",
-                "[blocker",
-                "[decision",
-            ]
-            .iter()
-            .any(|tag| line.starts_with(tag))
+            line.trim_start().strip_prefix('[').is_some_and(|cue| {
+                matches!(
+                    cue_key(cue).as_str(),
+                    "header"
+                        | "dialog"
+                        | "name"
+                        | "background"
+                        | "charslot"
+                        | "blocker"
+                        | "decision"
+                        | "voicewithin"
+                        | "narration"
+                        | "tutorial"
+                        | "popupdialog"
+                        | "title"
+                        | "multiline"
+                        | "sticker"
+                        | "subtitle"
+                )
+            })
         });
     (structured
         && !text
             .chars()
             .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t')))
     .then_some(text)
+}
+
+fn cue_key(cue: &str) -> String {
+    cue.split(|ch: char| matches!(ch, '(' | '=' | ']') || ch.is_whitespace())
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+fn header_title(text: &str) -> Option<&str> {
+    let line = text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .lines()
+        .next()?;
+    let end = cue_end(line)?;
+    let cue = &line[1..end];
+    if cue_key(cue) != "header" {
+        return None;
+    }
+    [
+        attribute(cue, "name"),
+        attribute(cue, "title"),
+        Some(&line[end + 1..]),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|s| !s.is_empty())
 }
 
 fn cue_end(line: &str) -> Option<usize> {
@@ -356,7 +407,9 @@ fn attribute<'a>(cue: &'a str, key: &str) -> Option<&'a str> {
 
 fn transcript(text: &str) -> String {
     let mut view = String::new();
-    for line in text
+    // Long tutorial cues continue onto the next line with a backslash.
+    let joined = text.replace("\\\r\n", "").replace("\\\n", "");
+    for line in joined
         .trim_start_matches('\u{feff}')
         .lines()
         .map(str::trim)
@@ -364,17 +417,19 @@ fn transcript(text: &str) -> String {
     {
         if let Some(end) = line.starts_with('[').then(|| cue_end(line)).flatten() {
             let cue = &line[1..end];
-            let key = cue
-                .split(|ch: char| ch == '(' || ch == '=' || ch.is_whitespace())
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
+            let key = cue_key(cue);
             let body = line[end + 1..].trim();
             match key.as_str() {
-                "name" => {
+                "name" | "multiline" => {
                     if let (Some(speaker), false) = (attribute(cue, "name"), body.is_empty()) {
                         view.push_str(speaker);
                         view.push_str("：");
+                    }
+                }
+                "sticker" | "subtitle" => {
+                    if let Some(text) = attribute(cue, "text").filter(|s| !s.trim().is_empty()) {
+                        view.push_str(text);
+                        view.push('\n');
                     }
                 }
                 "decision" => {
@@ -421,40 +476,62 @@ pub(crate) fn run(command: Command) -> Result<()> {
             let inventory = Inventory::open(&game_dir)?;
             let query = search.unwrap_or_default().trim().to_ascii_lowercase();
             let mut stories = BTreeMap::new();
+            let mut review = catalogue::Review::default();
             let mut unreadable_bundles = 0;
             for (name, bundle) in inventory.ordered() {
                 match inventory.assets(bundle) {
                     Ok(assets) => {
-                        for asset in assets.into_iter().filter(|a| {
-                            script(a).is_some() && a.name.to_ascii_lowercase().contains(&query)
-                        }) {
-                            let key = asset.name.clone();
+                        for asset in assets {
+                            if review.observe(&asset) {
+                                continue;
+                            }
+                            let Some(text) = script(&asset) else { continue };
+                            let hash = sha256(&asset.script);
                             stories
-                                .entry(key)
-                                .or_insert((asset.name, name, asset.script.len()));
+                                .entry((asset.name.clone(), hash.clone()))
+                                .or_insert_with(|| Story {
+                                    id: asset.name.clone(),
+                                    title: header_title(text).unwrap_or(&asset.name).to_owned(),
+                                    category: category(&asset.name),
+                                    bundle: name,
+                                    bytes: asset.script.len(),
+                                    sha256: hash,
+                                });
                         }
                     }
                     Err(_) => unreadable_bundles += 1,
                 }
             }
             inventory.verify_manifest()?;
-            let stories: Vec<_> = stories
-                .values()
-                .map(|(id, bundle, bytes)| Story {
-                    id,
-                    category: category(id),
-                    bundle,
-                    bytes: *bytes,
-                })
-                .collect();
+            let titles = review.titles();
+            let mut counts = BTreeMap::new();
+            for story in stories.values() {
+                *counts.entry(story.id.to_ascii_lowercase()).or_insert(0) += 1;
+            }
+            let mut stories: Vec<_> = stories.into_values().collect();
+            for story in &mut stories {
+                let key = story.id.to_ascii_lowercase();
+                if counts[&key] > 1 {
+                    story.title.push_str(&format!(" · {}", &story.sha256[..8]));
+                } else if let Some(Some(title)) = titles.get(&key) {
+                    story.title.clone_from(title);
+                }
+            }
+            stories.retain(|story| {
+                story.id.to_ascii_lowercase().contains(&query)
+                    || story.title.to_ascii_lowercase().contains(&query)
+                    || story.category.contains(&query)
+            });
             print_json(
-                &json!({"versionId":inventory.version_id,"stories":stories,"missingBundles":inventory.missing_bundles,"unreadableBundles":unreadable_bundles}),
+                &json!({"versionId":inventory.version_id,"stories":stories,"sourceId":inventory.source_id(),"missingBundles":inventory.missing_bundles,"unreadableBundles":unreadable_bundles}),
             )
         }
         Command::Read {
             game_dir,
             id,
             bundle,
+            sha256: expected,
+            source_id,
             raw,
             plain,
             rift_revisits,
@@ -462,37 +539,63 @@ pub(crate) fn run(command: Command) -> Result<()> {
             let id = id.trim();
             ensure!(valid_id(id), "剧情 ID 格式不合法，请从列表选择");
             let inventory = Inventory::open(&game_dir)?;
-            let entries = if let Some(name) = bundle.as_ref() {
-                vec![(
-                    name,
-                    inventory
-                        .bundles
-                        .get(name)
-                        .context("剧情资源包未安装或已更新，请重新读取目录")?,
-                )]
-            } else {
-                inventory.ordered()
-            };
-            let strict = bundle.is_some();
-            let mut match_ = None;
-            for (_, bundle) in entries {
-                let assets = match inventory.assets(bundle) {
+            let current_source = inventory.source_id();
+            ensure!(
+                source_id
+                    .as_ref()
+                    .is_none_or(|expected| expected == &current_source),
+                "游戏资源已变化，请刷新剧情目录"
+            );
+            if let Some(name) = bundle.as_ref() {
+                ensure!(
+                    inventory.bundles.contains_key(name),
+                    "剧情资源包未安装或已更新，请重新读取目录"
+                );
+            }
+            let need_titles = source_id.is_none() && !plain && !rift_revisits;
+            let mut matches = BTreeMap::new();
+            let mut review = catalogue::Review::default();
+            for (name, current) in inventory.ordered() {
+                let selected = bundle.as_ref().is_none_or(|wanted| wanted == name);
+                if !selected && !need_titles {
+                    continue;
+                }
+                let assets = match inventory.assets(current) {
                     Ok(assets) => assets,
-                    Err(_) if !strict => continue,
+                    Err(_) if !selected || bundle.is_none() => continue,
                     Err(error) => return Err(error),
                 };
-                if let Some(asset) = assets
-                    .into_iter()
-                    .find(|asset| asset.name.eq_ignore_ascii_case(id) && script(asset).is_some())
-                {
-                    match_ = Some(asset);
-                    break;
+                for asset in assets {
+                    if (need_titles && review.observe(&asset))
+                        || !selected
+                        || !asset.name.eq_ignore_ascii_case(id)
+                        || script(&asset).is_none()
+                    {
+                        continue;
+                    }
+                    let hash = sha256(&asset.script);
+                    if expected
+                        .as_ref()
+                        .is_none_or(|wanted| wanted.eq_ignore_ascii_case(&hash))
+                    {
+                        matches.entry((asset.name.clone(), hash)).or_insert(asset);
+                    }
                 }
             }
-            let Some(asset) = match_ else {
+            inventory.verify_manifest()?;
+            if matches.keys().any(|(name, _)| name == id) {
+                matches.retain(|(name, _), _| name == id);
+            }
+            ensure!(
+                matches.len() <= 1,
+                "存在多份同名剧情，请从目录选择对应的 --bundle 和 --sha256"
+            );
+            let Some(((_, hash), asset)) = matches.into_iter().next() else {
+                if expected.is_some() {
+                    bail!("所选剧情已变化或不再可用，请刷新目录");
+                }
                 bail!("本机资源找不到剧情 {id}，请从目录选择或更新游戏资源");
             };
-            inventory.verify_manifest()?;
             let source = script(&asset).expect("verified AVG");
             if rift_revisits {
                 return print_json(&rift_orders::projection(&asset.name, source)?);
@@ -510,8 +613,14 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 }
                 Ok(())
             } else {
+                let titles = review.titles();
+                let title = titles
+                    .get(&asset.name.to_ascii_lowercase())
+                    .and_then(Option::as_deref)
+                    .or_else(|| header_title(source))
+                    .unwrap_or(&asset.name);
                 print_json(
-                    &json!({"id":asset.name,"category":category(&asset.name),"text":view,"raw":raw,"versionId":inventory.version_id}),
+                    &json!({"id":asset.name,"title":title,"sha256":hash,"sourceId":current_source,"category":category(&asset.name),"text":view,"raw":raw,"versionId":inventory.version_id}),
                 )
             }
         }
