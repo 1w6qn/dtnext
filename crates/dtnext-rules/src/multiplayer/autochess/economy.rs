@@ -10,7 +10,8 @@ use super::{
 };
 use crate::RuleError;
 
-const CHARACTER_RESERVE_FULL: &str = "卫戍协议干员整备区已满";
+pub(super) const CHARACTER_RESERVE_FULL: &str = "卫戍协议干员整备区已满";
+pub(super) const EQUIPMENT_RESERVE_FULL: &str = "卫戍协议装备整备区已满";
 const CHAR: u8 = 0;
 const EQUIP: u8 = 1;
 const TOKEN: u8 = 3;
@@ -1417,21 +1418,15 @@ impl Economy {
             for duplicate in duplicates {
                 self.remove_equipment(duplicate);
             }
+        }
+        // 规程的进阶成品回到装备区，消耗已佩戴的材料并不会腾出格位。
+        let full = if season.get("baseRewardDataList").is_some() {
+            id == good.chess_id && self.reserve_count(season) >= limit(season, "maxDeckChessCnt")?
         } else {
-            let (reserve, capacity) = if season.get("baseRewardDataList").is_some() {
-                (
-                    self.reserve_count(season),
-                    limit(season, "maxDeckChessCnt")?,
-                )
-            } else {
-                (
-                    self.equipment.len() - self.equipped_count(),
-                    limit(season, "maxDeckEquipmentChessCnt")?,
-                )
-            };
-            if reserve >= capacity {
-                return Err(RuleError::bad_request("卫戍协议装备整备区已满"));
-            }
+            self.equipment.len() - self.equipped_count() >= limit(season, "maxDeckEquipmentChessCnt")?
+        };
+        if full {
+            return Err(RuleError::bad_request(EQUIPMENT_RESERVE_FULL));
         }
         let inst_id = self.allocate_id()?;
         if id != good.chess_id {
@@ -1492,6 +1487,18 @@ impl Economy {
             .sum()
     }
 
+    fn equipped_ids(&self) -> BTreeSet<i32> {
+        self.characters.values()
+            .flat_map(|unit| unit.equip_inst_ids.iter().copied())
+            .collect()
+    }
+
+    pub(super) fn discard_overflow_equipment(&mut self) {
+        self.fill_bench();
+        let equipped = self.equipped_ids();
+        self.equipment.retain(|id, _| self.positions.contains_key(id) || equipped.contains(id));
+    }
+
     fn fill_bench(&mut self) {
         self.token_positions.retain(|token| {
             self.positions.get(&token.inst_id)
@@ -1503,11 +1510,7 @@ impl Economy {
             .filter(|id| !self.positions.contains_key(id))
             .copied()
             .collect();
-        let equipped: BTreeSet<_> = self
-            .characters
-            .values()
-            .flat_map(|unit| unit.equip_inst_ids.iter().copied())
-            .collect();
+        let equipped = self.equipped_ids();
         let missing_equipment: Vec<_> = self
             .equipment
             .keys()

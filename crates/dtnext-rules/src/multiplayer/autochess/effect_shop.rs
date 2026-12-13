@@ -1,7 +1,9 @@
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::{json, Value};
 
-use super::super::economy::{character_candidates, Economy, ShopGood};
+use super::super::economy::{
+    character_candidates, Economy, ShopGood, CHARACTER_RESERVE_FULL, EQUIPMENT_RESERVE_FULL,
+};
 use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
 use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState, COIN_JAR_EFFECT};
@@ -106,15 +108,24 @@ impl EffectState {
                 garrison::on_sale(context, unit, &mut next, &mut effects)?;
             }
         }
-        effects.retry_reward_characters(context, &mut next)?;
-        effects.on_new_characters(context, economy, &mut next)?;
-        effects.reveal_special_recruit(context, &mut next)?;
-        effects.retry_reward_equipment(context.season, &mut next)?;
-        next.refresh_item_bonds(context.season, context.mode_id)?;
+        effects.resolve_reserve_rewards(context, economy, &mut next)?;
         effects.reprice_shop(context.season, context.band_id, &mut next)?;
         *economy = next;
         *self = effects;
         Ok(())
+    }
+
+    pub(super) fn resolve_reserve_rewards(
+        &mut self,
+        context: &EffectContext<'_>,
+        before: &Economy,
+        after: &mut Economy,
+    ) -> Result<(), RuleError> {
+        self.retry_reward_characters(context, after)?;
+        self.on_new_characters(context, before, after)?;
+        self.reveal_special_recruit(context, after)?;
+        self.retry_reward_equipment(context.season, after)?;
+        after.refresh_item_bonds(context.season, context.mode_id)
     }
 
     pub(crate) fn reprice_shop(
@@ -384,8 +395,7 @@ impl EffectState {
             return Ok(());
         }
         match economy.grant_equipment(season, chess_id, 0) {
-            Err(RuleError::BadRequest(message)) if message == "卫戍协议装备整备区已满" =>
-            {
+            Err(RuleError::BadRequest(message)) if message == EQUIPMENT_RESERVE_FULL => {
                 economy.reserve_equipment_reward(chess_id);
                 self.overflow_rewards.push(chess_id.to_owned());
                 Ok(())
@@ -556,9 +566,7 @@ impl EffectState {
             return Ok(false);
         }
         let mut effects = self.clone();
-        effects.on_new_characters(context, economy, &mut next)?;
-        effects.retry_reward_equipment(context.season, &mut next)?;
-        next.refresh_item_bonds(context.season, context.mode_id)?;
+        effects.resolve_reserve_rewards(context, economy, &mut next)?;
         effects.reprice_shop(context.season, context.band_id, &mut next)?;
         *economy = next;
         *self = effects;
@@ -578,8 +586,7 @@ impl EffectState {
             context.squad,
             chess_id,
         ) {
-            Err(RuleError::BadRequest(message)) if message == "卫戍协议干员整备区已满" =>
-            {
+            Err(RuleError::BadRequest(message)) if message == CHARACTER_RESERVE_FULL => {
                 self.overflow_character_rewards.push(chess_id.to_owned());
                 Ok(())
             }

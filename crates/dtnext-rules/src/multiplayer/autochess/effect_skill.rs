@@ -353,7 +353,7 @@ impl EffectState {
             _ => return Err(unavailable()),
         }
         if effect.key != "skill_sell_char_bond_layer" {
-            effects.on_new_characters(context, economy, &mut next)?;
+            effects.resolve_reserve_rewards(context, economy, &mut next)?;
         }
         effects.reprice_shop(context.season, context.band_id, &mut next)?;
         *self = effects;

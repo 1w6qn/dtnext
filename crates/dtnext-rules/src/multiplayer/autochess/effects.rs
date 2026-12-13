@@ -245,6 +245,7 @@ impl EffectState {
     pub fn end_preparation(
         &mut self,
         season: &Value,
+        version_id: &str,
         band_id: &str,
         economy: &mut Economy,
         round: u8,
@@ -328,6 +329,13 @@ impl EffectState {
         self.credit_next_round(next_round_coin)?;
         self.carry_coin = carry;
         self.pending_special_recruits.clear();
+        if super::data::is_regulation_version(version_id) {
+            economy.discard_overflow_equipment();
+            self.overflow_character_rewards.clear();
+            for id in self.overflow_rewards.drain(..) {
+                economy.release_equipment_reward(&id);
+            }
+        }
         for (id, price) in sale_prices {
             if let Some(unit) = economy.characters.get_mut(&id) {
                 unit.sold_price = price;
