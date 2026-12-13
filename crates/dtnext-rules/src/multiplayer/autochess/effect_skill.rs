@@ -841,6 +841,7 @@ fn preferred_refresh(
         economy.shop_level
     };
     let mut candidates = pool(context, tier)?;
+    economy.retain_shop_candidates(context, &mut candidates, true)?;
     match effect.key {
         "skill_refresh_shop_high_tier" => {
             candidates
@@ -886,6 +887,7 @@ fn replace_shop_character(
     }
     let tier = character_tier(context.season, &original.chess_id)?;
     let mut candidates = pool(context, tier)?;
+    economy.retain_shop_candidates(context, &mut candidates, false)?;
     match effect.key {
         "skill_transform_char_same_tier" => candidates
             .retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier)),

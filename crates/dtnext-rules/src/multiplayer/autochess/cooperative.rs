@@ -367,6 +367,21 @@ fn replaceable_queue(phase: RoomPhase, auto_match: bool, members: usize) -> bool
 }
 
 impl Room {
+    fn refresh_character_stock(seats: &mut [Seat], index: usize, season: &Value) {
+        if !super::super::data::is_regulation_version(&seats[index].run.version_id) {
+            return;
+        }
+        let mut counts = BTreeMap::new();
+        for (other, seat) in seats.iter().enumerate() {
+            if other != index && seat.alive() {
+                seat.run.economy.count_characters(season, &mut counts);
+            }
+        }
+        // 自选槽位标识在各席复用，不能据此合并玩家各自带入的干员。
+        counts.retain(|id, _| season["diyChessDict"][id].is_null());
+        seats[index].run.economy.set_other_character_copies(counts);
+    }
+
     fn refresh_equipment_stock(seats: &mut [Seat], index: usize) {
         if seats[index].run.version_id != REGULATION_EXPANSION_ID {
             return;
@@ -912,6 +927,7 @@ impl Room {
         let mut deadline = None;
         let mut special = false;
         for index in 0..self.seats.len() {
+            Self::refresh_character_stock(&mut self.seats, index, season);
             Self::refresh_equipment_stock(&mut self.seats, index);
             let seat = &mut self.seats[index];
             if seat.alive() {
@@ -1655,6 +1671,9 @@ impl Room {
         }
         Self::refresh_equipment_stock(&mut self.seats, index);
         let season = self.template().season(data)?;
+        if !team && matches!(action, "shopRefresh" | "useSkill" | "useEquip") {
+            Self::refresh_character_stock(&mut self.seats, index, season);
+        }
         let owner = self.owner_uid == uid;
         if !team && data.is_legacy() && self.activity() == "act2autochess"
             && args["fromRejoin"] == true
