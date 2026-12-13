@@ -1932,6 +1932,11 @@ impl Room {
                     self.end_help(data, now)?;
                 }
             }
+            (false, "bossAdvance", _) if self.active_boss_round()
+                .is_none_or(|round| int(args, "frameRound") != i64::from(round)) =>
+            {
+                return Ok(self.view_observing(index, team, data, observation(args)));
+            }
             (false, "bossActions" | "bossAdvance", RoomPhase::Battle) if self.boss.is_some() => {
                 let step = i32::try_from(int(args, "step"))
                     .map_err(|_| RuleError::bad_request("无效的卫戍协议步进帧"))?;
