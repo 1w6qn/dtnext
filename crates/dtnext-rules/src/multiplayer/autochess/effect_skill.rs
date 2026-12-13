@@ -148,7 +148,12 @@ impl EffectState {
         self.directive_choice.as_ref()
     }
 
-    pub(in super::super) fn pick_directive(&mut self, args: &Value) -> Result<(), RuleError> {
+    pub(in super::super) fn pick_directive(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        args: &Value,
+    ) -> Result<(), RuleError> {
         let slot = args["slotId"]
             .as_u64()
             .and_then(|n| u8::try_from(n).ok())
@@ -162,8 +167,15 @@ impl EffectState {
             .iter()
             .find(|option| option.slot_id == slot)
             .ok_or_else(|| RuleError::bad_request("卫戍协议指令选项不存在"))?;
-        self.selected_directive = Some(option.unit_id.clone());
-        self.directive_choice = None;
+        let mut effects = self.clone();
+        let mut next = economy.clone();
+        effects.selected_directive = Some(option.unit_id.clone());
+        effects.directive_choice = None;
+        let band = effects.directive_band(context.season, context.band_id);
+        next.reset_promotion_bonuses(context.data, context.season, band)?;
+        effects.settle_shop_bonds(context, &mut next)?;
+        *self = effects;
+        *economy = next;
         Ok(())
     }
 

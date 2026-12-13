@@ -22,6 +22,10 @@ pub(crate) struct EffectContext<'a> {
 }
 
 impl EffectState {
+    fn directive_buffs<'a>(&self, context: &EffectContext<'a>) -> impl Iterator<Item = super::Buff<'a>> {
+        band_buffs(context.season, self.directive_band(context.season, context.band_id))
+    }
+
     pub(crate) fn operate_economy(
         &mut self,
         context: &EffectContext<'_>,
@@ -58,6 +62,8 @@ impl EffectState {
         let mut next = economy.clone();
         let mut effects = self.clone();
         effects.settle_shop_bonds(context, &mut next)?;
+        // A pending bond payout is income, not a discount on this operation.
+        let balance_before_action = next.coin;
         let purchased = match action {
             "shopBuy" => purchased_good(&next, args).cloned(),
             _ => None,
@@ -81,7 +87,7 @@ impl EffectState {
         if matches!(action, "shopBuy" | "shopRefresh" | "shopUpgrade") {
             effects.round_coin_cost = effects
                 .round_coin_cost
-                .saturating_add(economy.coin.saturating_sub(next.coin).max(0));
+                .saturating_add(balance_before_action.saturating_sub(next.coin).max(0));
         }
         if action == "shopUpgrade" {
             effects.after_strategy_upgrade(context, &mut next)?;
@@ -137,7 +143,8 @@ impl EffectState {
         if !context.data.is_legacy() {
             economy.record_bond_peaks();
         }
-        let (season, band_id) = (context.season, context.band_id);
+        let season = context.season;
+        let band_id = self.directive_band(season, context.band_id);
         for (id, status) in economy.bonds.iter().filter(|(_, bond)| bond.is_active) {
             let peak = self.peak_bond_layers.entry(id.clone()).or_default();
             let layers = status.stack_persist_cnt;
@@ -232,7 +239,7 @@ impl EffectState {
         economy: &mut Economy,
         args: &Value,
     ) -> Result<bool, RuleError> {
-        let Some(buff) = band_buffs(context.season, context.band_id)
+        let Some(buff) = self.directive_buffs(context)
             .find(|row| row.key == "sell_char_swap_shop_char")
         else {
             return Ok(false);
@@ -264,7 +271,7 @@ impl EffectState {
         economy: &mut Economy,
         chess: &str,
     ) -> Result<(), RuleError> {
-        for buff in band_buffs(context.season, context.band_id)
+        for buff in self.directive_buffs(context)
             .filter(|row| row.key == "gain_bond_cnt_shop_up_discount")
         {
             let threshold = positive(&buff, "count")?;
@@ -289,7 +296,7 @@ impl EffectState {
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
         self.strategy_upgrade_progress = 0;
-        for buff in band_buffs(context.season, context.band_id)
+        for buff in self.directive_buffs(context)
             .filter(|row| row.key == "shop_up_bond_refresh_once")
         {
             let mut matched = false;
@@ -313,7 +320,7 @@ impl EffectState {
         economy: &mut Economy,
         good: &ShopGood,
     ) -> Result<(), RuleError> {
-        for buff in band_buffs(context.season, context.band_id)
+        for buff in self.directive_buffs(context)
             .filter(|row| row.key == "buy_bond_char_cnt_gain_equip")
         {
             if good.chess_type != 0 || !economy.intrinsic.has_bond(context.season, &good.chess_id, buff.text("bond")?)
@@ -340,7 +347,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
-        for buff in band_buffs(context.season, context.band_id)
+        for buff in self.directive_buffs(context)
             .filter(|row| row.key == "refresh_shop_count_gain_coin_bond_char_chess")
         {
             let interval = positive(&buff, "refresh_count")?;
@@ -361,7 +368,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
-        for buff in band_buffs(context.season, context.band_id)
+        for buff in self.directive_buffs(context)
             .filter(|row| row.key == "gain_bond_char_per_round")
         {
             let elapsed = i32::from(context.round) - positive(&buff, "round")?;
@@ -654,6 +661,7 @@ impl EffectState {
         economy: &Economy,
         purchased: &ShopGood,
     ) -> Result<(), RuleError> {
+        let band_id = self.directive_band(season, band_id);
         for buff in band_buffs(season, band_id).filter(|row| row.key == "round_buy_bond_char_price")
         {
             if economy.intrinsic.has_bond(season, &purchased.chess_id, buff.text("bond")?) {

@@ -927,9 +927,15 @@ impl Room {
         data: &AutoChessData,
         now: i64,
     ) -> Result<(), RuleError> {
+        let duration = enter_seconds(package, data, "BAND_CHECK")?;
+        if super::super::data::is_regulation_version(&self.template().version_id) {
+            // 规程预览结束时随机确定玩家区顺序，之后由房间快照固定席位。
+            use rand::seq::SliceRandom;
+            self.seats.shuffle(&mut StdRng::seed_from_u64(self.seed));
+        }
         self.phase = RoomPhase::Strategy;
         self.strategy_cursor = 0;
-        self.deadline = now.saturating_add(enter_seconds(package, data, "BAND_CHECK")?);
+        self.deadline = now.saturating_add(duration);
         for seat in &mut self.seats {
             seat.run.phase = Phase::Strategy;
         }
@@ -948,14 +954,13 @@ impl Room {
         let used = |id: &str| self.seats.iter().any(|seat| seat.run.band_id == id);
         let run = &self.seats[self.strategy_cursor].run;
         let candidate = if band.is_empty() {
-            bands
-                .iter()
-                .filter(|(id, row)| {
-                    !used(id) && band_allowed(run, id, row)
-                })
-                .min_by_key(|(id, row)| (int(row, "sortId"), id.as_str()))
-                .map(|(id, _)| id.as_str())
-                .ok_or_else(|| RuleError::internal("卫戍协议可选策略不足"))?
+            timeout_strategy(
+                run,
+                self.strategy_cursor,
+                bands.iter().filter(|(id, row)| !used(id) && band_allowed(run, id, row)),
+            )
+            .map(|(id, _)| id.as_str())
+            .ok_or_else(|| RuleError::internal("卫戍协议可选策略不足"))?
         } else if used(band) {
             return Err(RuleError::bad_request("策略已被同盟成员选用"));
         } else {
@@ -1399,7 +1404,7 @@ impl Room {
             }
         }
         let groups = self.groups();
-        let customer = mystery_customer(season, self.seats.iter().filter(|seat| seat.alive()).map(|seat| seat.run.band_id.as_str()));
+        let customer = mystery_customer(season, self.seats.iter().filter(|seat| seat.alive()).map(|seat| seat.run.effects.directive_band(season, &seat.run.band_id)));
         for (index, seat) in self.seats.iter_mut().enumerate() {
             if !seat.alive() {
                 continue;
@@ -1827,12 +1832,27 @@ impl Room {
         action: &str,
         args: &Value,
     ) -> Result<Value, RuleError> {
-        let index = self.index(uid)?;
-        let team = self.token_scope(index, args)?;
+        let team = self.token_scope(self.index(uid)?, args)?;
         let time = RunTime::socket(args, now);
+        let before_sync = self.revision;
         self.sync(package, data, now, time.business)?;
         if self.disbanded {
             return Ok(json!({"left":true}));
+        }
+        // 预览超时或最后一人确认都可能触发排位，不能跨相位复用旧席号。
+        let index = self.index(uid)?;
+        // 截止时先提交超时结果。策略和共享机变即使相位不变，也可能已经轮到下一席。
+        if self.revision != before_sync
+            && super::super::data::is_regulation_version(&self.template().version_id)
+            && !matches!(action,
+                "connect" | "backTeam" | "tick" | "chat" | "observe" | "cancelObserve" | "leave" | "quit"
+            )
+        {
+            let mut view = self.view_observing(index, team, data, observation(args));
+            if !team {
+                view["phaseExpired"] = json!(true);
+            }
+            return Ok(view);
         }
         // 请求来自观战画面时，即便目标刚离场也不能把其槽号和实例号套用到本人。
         if !team && !data.is_legacy() && observation(args).is_some()
@@ -2033,7 +2053,7 @@ impl Room {
             (false, "selfChoicePick", RoomPhase::Preparation)
                 if self.seats[index].alive() && !self.seats[index].ready =>
             {
-                self.seats[index].run.effects.pick_directive(args)?;
+                apply_directive_choice(&mut self.seats[index].run, data, season, args)?;
             }
             (false, "useSkill", RoomPhase::Preparation)
                 if self.seats[index].alive() && !self.seats[index].ready =>
@@ -2139,7 +2159,11 @@ impl Room {
                     self.finish_boss(data, time)?;
                 }
             }
-            (false, "quit", phase) if !phase.is_lobby() => self.quit(uid, data, now, time.business)?,
+            (false, "quit", phase) if !phase.is_lobby() => {
+                // quit 已在实际退场时推进修订号；终局重试只读取结果。
+                self.quit(uid, data, now, time.business)?;
+                return Ok(self.view_observing(index, team, data, observation(args)));
+            }
             (false, action, RoomPhase::Preparation)
                 if ECONOMY_ACTIONS.contains(&action) && self.seats[index].alive() && !self.seats[index].ready =>
             {
@@ -2185,7 +2209,7 @@ impl Room {
             _ => return Err(RuleError::bad_request("当前卫戍协议联合相位不接受该操作")),
         }
         self.changed();
-        Ok(self.view_observing(index, team, data, observation(args)))
+        Ok(self.view_observing(self.index(uid)?, team, data, observation(args)))
     }
 
     fn change_mode(

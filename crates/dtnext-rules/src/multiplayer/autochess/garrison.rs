@@ -459,7 +459,8 @@ pub(super) fn on_gain(
         .filter(|bond| bond.is_active && !context.data.is_legacy())
     {
         let layers = bond.stack_persist_cnt.saturating_add(bond.stack_tmp_cnt);
-        let effect = super::bond_effect(context.season, context.band_id, "investShip");
+        let band = effects.directive_band(context.season, context.band_id);
+        let effect = super::bond_effect(context.season, band, "investShip");
         for buff in super::buffs(context.season, effect)
             .filter(|buff| buff.key == "bond_layer_char_garrison_bonus")
         {
