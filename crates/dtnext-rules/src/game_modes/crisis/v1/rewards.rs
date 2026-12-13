@@ -1,4 +1,5 @@
 use super::*;
+use crate::economy::consumable::{self, GrantSource};
 
 const BOUNTY: (&str, &str) = ("CRISIS_SHOP_COIN", "CRS_SHOP_COIN");
 const PROTOCOL: (&str, &str) = ("CRISIS_RUNE_COIN", "CRS_RUNE_COIN");
@@ -76,9 +77,42 @@ fn grant(
             ty if ty == PROTOCOL.1 && bundle.id == PROTOCOL.0 => {
                 grant_currency(root, season_id, 0, bundle.count, items)?
             }
+            "VOUCHER_MGACHA" => {
+                grant_supply(state, package, bundle, items)?;
+            }
             _ => crate::grant::merge_items(items, grant_rewards(state, package, now, &[bundle])?),
         }
     }
+    Ok(())
+}
+
+// 赛季补给与训练物资均须写入数字实例，不能落到通用发奖的旧空键。
+fn grant_supply(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    bundle: RewardBundle,
+    items: &mut Vec<GrantedItem>,
+) -> Result<(), RuleError> {
+    if let Some(pkg) = package {
+        let ty = pkg
+            .record("item_table", "Items", &bundle.id)
+            .and_then(|item| item.i64("ItemType"))
+            .and_then(|ty| pkg.enum_name(crate::item::ITEM_TYPE_ENUM, ty));
+        if ty != Some(bundle.item_type.as_str())
+            || pkg.record("item_table", "ItemTimeLimit", &bundle.id).is_some()
+        {
+            return Err(RuleError::internal("危机合约 V1 物资补给类型或期限不符"));
+        }
+    }
+    consumable::grant(state, &bundle.id, bundle.count, -1, GrantSource::Crisis)?;
+    merge_item(
+        items,
+        GrantedItem {
+            id: bundle.id,
+            count: bundle.count,
+            ty: bundle.item_type,
+        },
+    );
     Ok(())
 }
 
@@ -319,7 +353,13 @@ pub(super) fn queue_season_boxes(
         }
         let reward = entry
             .table("CrisisRuneCoinUnlockItem")
-            .filter(|item| item.i64("Count") == Some(1) && item.i64("Type") == Some(30))
+            .filter(|item| {
+                item.i64("Count") == Some(1)
+                    && item
+                        .i64("Type")
+                        .and_then(|ty| package.enum_name(crate::item::ITEM_TYPE_ENUM, ty))
+                        == Some("VOUCHER_MGACHA")
+            })
             .and_then(|item| item.str("Id"))
             .filter(|id| !id.is_empty())
             .ok_or_else(|| RuleError::internal("危机合约 V1 赛季物资定义缺失"))?;
@@ -357,16 +397,23 @@ pub fn v1_get_all_items_live(
         let count = box_item["count"]
             .as_i64()
             .filter(|count| (1..=MAX_CLIENT).contains(count));
-        let allowed_type = matches!(box_item["type"].as_str(), Some("VOUCHER_MGACHA"))
-            || box_item["type"].as_i64() == Some(30);
+        let ty = box_item["type"].as_str().or_else(|| {
+            package?.enum_name(crate::item::ITEM_TYPE_ENUM, box_item["type"].as_i64()?)
+        });
+        let allowed_type = ty == Some("VOUCHER_MGACHA");
         let (Some(id), Some(count), true) = (id, count, allowed_type) else {
             return Err(RuleError::internal("危机合约 V1 物资箱条目非法"));
         };
         let reward = RewardBundle::new(id, count, "VOUCHER_MGACHA");
         rewards.push(reward);
     }
-    let items = grant_rewards(state, package, now, &rewards)?;
+    let mut next = state.fork();
+    let mut items = Vec::new();
+    for reward in rewards {
+        grant_supply(&mut next, package, reward, &mut items)?;
+    }
     root["box"] = json!([]);
-    store_crisis(state, &root)?;
+    store_crisis(&mut next, &root)?;
+    *state = next;
     Ok((items, root["shop"].clone(), root["box"].clone()))
 }

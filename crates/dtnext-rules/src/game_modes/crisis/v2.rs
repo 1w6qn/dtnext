@@ -9,6 +9,7 @@ mod snapshot;
 mod squad;
 
 pub(super) use battle::pending_current;
+pub(super) use squad::ProfessionMasks;
 pub use battle::{v2_battle_finish, v2_battle_start_live};
 pub(super) use history::{Season as HistorySeason, load as load_history};
 pub use rewards::v2_confirm_missions;

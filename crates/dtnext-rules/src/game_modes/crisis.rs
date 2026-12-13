@@ -65,6 +65,7 @@ pub struct CrisisTables {
     v2_history: BTreeMap<String, v2::HistorySeason>,
     v1_rules: v1::Rules,
     v1_level_three_cost: Option<i64>,
+    v2_professions: std::sync::Arc<v2::ProfessionMasks>,
     /// PRTS fixed-revision historical catalog; values are not official goodIds.
     pub shop: shop::Catalog,
 }
@@ -130,6 +131,7 @@ impl CrisisTables {
             v1,
             v1_rules,
             v1_level_three_cost: None,
+            v2_professions: Default::default(),
             v2,
             v2_schedule,
             v2_history,
@@ -154,6 +156,7 @@ impl CrisisTables {
     }
 
     pub fn with_package(mut self, package: Option<&Package>) -> Self {
+        self.v2_professions = package.map(v2::ProfessionMasks::load).unwrap_or_default();
         self.v1_level_three_cost = package
             .and_then(|package| package.root_record("crisis_table", "clz_Torappu_CrisisClientData"))
             .and_then(|record| record.i64("UnlockCoinLv3"))
@@ -200,6 +203,12 @@ fn read_season(src: &dyn BlobSource, season: &str) -> Option<Value> {
 }
 
 // ==================== 通用 JSON/状态辅助 ====================
+
+fn abandoned(report: &Value) -> bool {
+    ["giveUp", "interrupt"]
+        .iter()
+        .any(|flag| report[*flag].as_bool() == Some(true) || report[*flag].as_i64() == Some(1))
+}
 
 fn json_i64(value: &Value, key: &str) -> i64 {
     value.get(key).and_then(Value::as_i64).unwrap_or(0)

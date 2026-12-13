@@ -1,7 +1,7 @@
 use dtnext_data::Package;
 use serde_json::{Map, Value};
 
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE};
+use super::squad::profile_id;
 
 pub(super) fn evaluate(
     package: Option<&Package>,
@@ -95,19 +95,8 @@ fn profession_count(
     let count = squad
         .iter()
         .chain(assist)
-        .filter_map(|operator| {
-            let id = operator["charId"].as_str()?;
-            let profile = operator["currentTmpl"]
-                .as_str()
-                .filter(|profile| !profile.is_empty())
-                .unwrap_or(id);
-            let row = package
-                .record(CHARACTER_TABLE, CHARS_CONTAINER, profile)
-                .or_else(|| package.record(CHAR_PATCH_TABLE, "PatchChars", profile))?;
-            row.str("Profession").or_else(|| {
-                package.enum_name(crate::quest::PROFESSION_ENUM, row.i64("Profession")?)
-            })
-        })
+        .filter_map(profile_id)
+        .filter_map(|id| crate::quest::char_profession(package, id))
         .filter(|profession| *profession == kind)
         .count();
     i64::try_from(count).ok()
