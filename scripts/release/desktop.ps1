@@ -32,7 +32,7 @@ Write-ReleasePackage $manifest {
         $zip = [IO.Compression.ZipFile]::OpenRead($part.Archive)
         try {
             # Never extract a path supplied by an archive or its manifest.
-            foreach ($rule in & (Join-Path $PSScriptRoot 'components.ps1') $platform) {
+            foreach ($rule in & (Join-Path $PSScriptRoot 'components.ps1') $platform -DesktopOnly) {
                 $rows = @($part.Manifest.components | Where-Object { $_.id -ceq $rule.Id -and $_.file -ceq $rule.Path })
                 if ($rows.Count -ne 1) { throw "Invalid component in $platform package: $($rule.Id)" }
                 $dest = Join-Path $stage $rule.Path

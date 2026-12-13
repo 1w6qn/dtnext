@@ -64,7 +64,8 @@ function Write-ReleasePackage([System.Collections.IDictionary]$Manifest, [script
         }
         [IO.File]::WriteAllText((Join-Path $stage 'SHA256SUMS.txt'), (($sha | Sort-Object) -join "`n") + "`n")
         if ($windows) {
-            [IO.Compression.ZipFile]::CreateFromDirectory($stage, $tempArchive)
+            $level = [IO.Compression.CompressionLevel]::SmallestSize ?? [IO.Compression.CompressionLevel]::Optimal
+            [IO.Compression.ZipFile]::CreateFromDirectory($stage, $tempArchive, $level, $false)
         } else {
             tar --format=ustar -C $stage -czf $tempArchive .
             if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed.' }
