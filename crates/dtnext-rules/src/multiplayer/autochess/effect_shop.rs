@@ -422,7 +422,7 @@ impl EffectState {
         economy: &mut Economy,
         chess_id: &str,
     ) -> Result<(), RuleError> {
-        match economy.grant_equipment(season, chess_id, 0) {
+        match economy.receive_selected_equipment(season, chess_id, 0) {
             Err(RuleError::BadRequest(message)) if message == EQUIPMENT_RESERVE_FULL => {
                 economy.reserve_equipment_reward(chess_id);
                 self.overflow_rewards.push(chess_id.to_owned());
@@ -619,13 +619,9 @@ impl EffectState {
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
         for id in std::mem::take(&mut self.overflow_rewards) {
+            // 待领份额转入装备区，即使其他席位买入旧货架商品导致超额，也无需再抽库存。
             economy.release_equipment_reward(&id);
-            if economy.equipment_available(season, &id) {
-                self.grant_or_defer_equipment(season, economy, &id)?;
-            } else {
-                economy.reserve_equipment_reward(&id);
-                self.overflow_rewards.push(id);
-            }
+            self.grant_selected_equipment(season, economy, &id)?;
         }
         Ok(())
     }

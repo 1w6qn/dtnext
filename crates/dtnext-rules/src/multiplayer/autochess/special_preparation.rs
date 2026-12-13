@@ -250,7 +250,7 @@ impl SpecialPreparation {
             if let Some(effects) = effects.filter(|_| option.price == 0) {
                 effects.grant_selected_equipment(season, economy, id)?;
             } else {
-                economy.grant_equipment(season, id, option.price)?;
+                economy.receive_selected_equipment(season, id, option.price)?;
             }
             None
         } else if let Some(bounty) = bounty_effect(season, id) {
