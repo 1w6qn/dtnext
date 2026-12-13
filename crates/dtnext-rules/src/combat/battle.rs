@@ -1518,6 +1518,20 @@ pub fn campaign_battle_start(
 ) -> Result<StandardBattleStartOutcome, RuleError> {
     let rejected = || StandardBattleStartOutcome { result: 1, ..Default::default() };
     let Some(package) = package else { return Ok(rejected()); };
+    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
+        return Ok(rejected());
+    };
+    // 退役后的剿灭战模拟仍是正式作战，不能把训练开放表当作演习资格。
+    let predefined = record.bool("IsPredefined") == Some(true)
+        || record.bool("IsHardPredefined") == Some(true);
+    if (options.use_practice_ticket && record.bool("CanPractice") != Some(true))
+        || (options.is_replay
+            && (record.bool("CanBattleReplay") != Some(true)
+                || load_battle_replay(state, stage_id).is_empty()))
+        || !standard_squad_valid(state, squad, predefined)
+    {
+        return Ok(rejected());
+    }
     let mut draft = state.fork();
     crate::campaign::refresh(&mut draft, package, now)?;
     let kind = match crate::campaign::validate_campaign_stage(&mut draft, package, now, stage_id) {
@@ -1792,7 +1806,10 @@ fn battle_start_checked(
         let parts = cart::configured_parts(state, package, &stage.stage_id, options.is_replay);
         ext_set(state, &["battle", PENDING_BATTLE, "cartParts"], json!(parts))?;
     }
-    crate::mission::on_cost_ap(state, package, ap_debit)?;
+    // 剿灭预扣的理智可能全额退还，实际消耗在歼灭数结算时才确定。
+    if !stage.is_campaign() {
+        crate::mission::on_cost_ap(state, package, ap_debit)?;
+    }
     Ok(StandardBattleStartOutcome {
         result: 0,
         stage_id: stage.stage_id.clone(),
@@ -2428,6 +2445,7 @@ fn battle_finish_checked(
         outcome.gold_gain = gain.gold_gain;
         outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
         if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
+        crate::mission::on_cost_ap(state, package, ap_charged - outcome.ap_fail_return)?;
     }
     if let Some(settlement) = &interlock {
         outcome.ap_fail_return = settlement.refund.min(ap_charged);

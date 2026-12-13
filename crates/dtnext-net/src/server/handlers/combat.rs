@@ -147,6 +147,7 @@ pub(crate) async fn campaign_v2_battle_start(
     let is_replay = req.is_replay.unwrap_or(false);
     player
         .execute(player_ops::campaign::CampaignV2BattleStart {
+            start_ts: req.start_ts,
             stage_id: req.stage_id,
             use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
             squad: req.squad,

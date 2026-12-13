@@ -5,6 +5,19 @@ use super::*;
 mod reply;
 pub(super) use reply::FinishFields;
 
+fn save_campaign_receipt(
+    state: &mut PlayerState,
+    name: &str,
+    key: serde_json::Value,
+    body: &[u8],
+) -> ShardResult<()> {
+    let body = std::str::from_utf8(body).map_err(|error| ShardError::internal(error.to_string()))?;
+    dtnext_rules::ext::ext_set(
+        state, &["battle", "pendingBattle", name], serde_json::json!({ "key": key, "body": body }),
+    )?;
+    Ok(())
+}
+
 impl ShardWorker {
     /// 拒绝开战或重复结算时丢弃规则改动，仍交付并消费此前待发的 delta。
     fn commit_battle_attempt<T>(
@@ -30,6 +43,7 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         stage_id: Option<&str>,
+        start_ts: Option<i64>,
         use_practice_ticket: bool,
         squad: &serde_json::Value,
         assist_friend: Option<&str>,
@@ -37,8 +51,30 @@ impl ShardWorker {
         provider_is_friend: bool,
         is_replay: bool,
     ) -> ShardResult {
+        let start_ts = start_ts.filter(|ts| *ts > 0);
+        let key = serde_json::json!([
+            start_ts, stage_id, use_practice_ticket, squad, assist_friend, provider_uid, is_replay
+        ]);
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let login = dtnext_rules::login_time_of(&mut player.player);
+        if let Some(pending) = dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"])
+            .filter(|pending| pending["loginTime"].as_i64() == Some(login) && pending["campaignStart"].is_object())
+        {
+            let settled = pending["settled"].as_i64() == Some(1);
+            let same = pending["campaignStart"]["key"] == key;
+            if same && !settled {
+                return quest_battle::battle_receipt(player, &pending["campaignStart"]);
+            }
+            // 无时间戳的请求只能在未结算时去重，结算后新一局可以沿用原编队。
+            if !settled || (same && start_ts.is_some()) {
+                return Ok(ShardReply::plain(response::campaign_v2_battle_start_body(
+                    1, br#""""#, 0, 0, false, false, player.take_delta_part().as_bytes(),
+                )));
+            }
+        }
         let battle_id = training_battle_id(now, uid);
-        self.commit_battle_attempt(uid, now, OP_CAMPAIGN_V2_BATTLE_START, |prepared, package| {
+        self.commit_user_request_checked(uid, now, OP_CAMPAIGN_V2_BATTLE_START, |player, package| {
+            let prepared = &mut player.player;
             let outcome = dtnext_rules::battle::campaign_battle_start(
                 prepared,
                 package,
@@ -69,14 +105,16 @@ impl ShardWorker {
                     )?;
                 }
             }
-            Ok((outcome.result == 0, outcome))
-        }, |outcome, delta| {
             tracing::info!(stage_id = stage_id.unwrap_or(""), result = outcome.result, "campaignV2 battleStart");
-            let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
-            Ok(response::campaign_v2_battle_start_body(
-                outcome.result, &battle_id, outcome.ap_fail_return, outcome.is_ap_protect,
-                outcome.in_ap_protect_period, outcome.notify_power_score_not_enough_if_failed, delta,
-            ))
+            let body = response::campaign_v2_battle_start_body(
+                outcome.result, &serde_json::to_vec(&outcome.battle_id)?, outcome.ap_fail_return, outcome.is_ap_protect,
+                outcome.in_ap_protect_period, outcome.notify_power_score_not_enough_if_failed,
+                player.take_delta_part().as_bytes(),
+            );
+            if outcome.result == 0 {
+                save_campaign_receipt(&mut player.player, "campaignStart", key, &body)?;
+            }
+            Ok(ShardReply::plain(body))
         })
     }
 
@@ -90,6 +128,14 @@ impl ShardWorker {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.campaign_v2_battle_finish_shell(uid, 1);
         };
+        use sha2::{Digest, Sha256};
+        let key = format!("{:x}", Sha256::digest(data.as_bytes()));
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if let Some(receipt) = dtnext_rules::ext::ext_get(
+            &mut player.player, &["battle", "pendingBattle", "campaignFinish"],
+        ).filter(|receipt| receipt["key"].as_str() == Some(key.as_str())) {
+            return quest_battle::battle_receipt(player, &receipt);
+        }
         let store_available = self.store.is_some();
         self.commit_event_request(uid, now, OP_CAMPAIGN_V2_BATTLE_FINISH, |player, package| {
             let state = &mut player.player;
@@ -117,7 +163,7 @@ impl ShardWorker {
                 "campaignV2 battleFinish"
             );
             let push_message = Self::equipment_mission_push(&outcome.equip_missions);
-            Ok(ShardReply::plain(response::campaign_v2_battle_finish_body(
+            let body = response::campaign_v2_battle_finish_body(
                 outcome.result,
                 outcome.ap_fail_return,
                 &fields.exp_scale,
@@ -138,11 +184,15 @@ impl ShardWorker {
                 outcome.campaign_fee_after,
                 push_message.as_deref(),
                 part.as_bytes(),
-            )))
+            );
+            if outcome.applied {
+                save_campaign_receipt(&mut player.player, "campaignFinish", key.into(), &body)?;
+            }
+            Ok(ShardReply::plain(body))
         })
     }
 
-    /// /campaignV2/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
+    /// /campaignV2/battleFinish 的空壳响应（缺 data）。
     fn campaign_v2_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
         let part = self.take_player_delta_part(uid);
         Ok(ShardReply::plain(response::campaign_v2_battle_finish_body(
