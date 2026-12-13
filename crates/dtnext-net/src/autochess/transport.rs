@@ -248,9 +248,10 @@ async fn connection(
                 tokio::select! {
                     result = &mut read => break result??,
                     _ = boss_tick.tick(), if is_boss_battle(&snapshot) => {
+                        let frame_round = number(&snapshot, "round");
                         if ticket.cooperative {
                             let updated = ticket.command(state, clock, "tick", json!({
-                                "observer":observer, "frameSequence":next_step, "frameRound":snapshot["round"],
+                                "observer":observer, "frameSequence":next_step, "frameRound":frame_round,
                             })).await?;
                             if updated["bossFrame"] == true {
                                 let actions = &updated["actions"];
@@ -264,12 +265,21 @@ async fn connection(
                         }
                         let reduce_time = number(&snapshot["current"], "bossReduceSeconds");
                         let elapsed_ms = i64::from(next_step) * BOSS_STEP_MS as i64;
-                        if is_boss_battle(&snapshot) && reduce_time > 0 && elapsed_ms >= reduce_time * 1000 && elapsed_ms % 1000 == 0
+                        if is_boss_battle(&snapshot) && number(&snapshot, "round") == frame_round
+                            && reduce_time > 0 && elapsed_ms >= reduce_time * 1000 && elapsed_ms % 1000 == 0
                             && i64::from(next_step) >= number(&snapshot["boss"], "lastSavedStep")
                         {
-                            snapshot = ticket.command(state, clock, "bossAdvance", json!({"step":next_step,"observer":observer})).await?;
+                            snapshot = ticket.command(state, clock, "bossAdvance", json!({
+                                "step":next_step, "observer":observer, "frameRound":frame_round,
+                            })).await?;
                         }
-                        if is_boss_battle(&snapshot) {
+                        if is_boss_battle(&snapshot) && number(&snapshot, "round") != frame_round {
+                            // 连接可能错过两场领袖战之间的休整，必须先下发新场景再从零步进。
+                            send(&mut writer, ticket.project(&snapshot, false)?).await?;
+                            send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
+                            next_step = 0;
+                            boss_tick.reset_immediately();
+                        } else if is_boss_battle(&snapshot) {
                             send(&mut writer, boss_step(&snapshot, next_step)?).await?;
                             next_step += 1;
                         } else {
@@ -424,9 +434,14 @@ async fn connection(
                     let changed = updated != snapshot;
                     let was_boss = is_boss_battle(&snapshot);
                     let old = std::mem::replace(&mut snapshot, updated);
-                    if !was_boss && is_boss_battle(&snapshot) {
+                    if is_boss_battle(&snapshot) && (!was_boss || old["round"] != snapshot["round"]) {
                         next_step = 0;
                         boss_tick.reset_immediately();
+                        if was_boss {
+                            send_update(&mut writer, &ticket, &old, &snapshot).await?;
+                            send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
+                            continue;
+                        }
                     }
                     if command == "specialPreparationPick" && !ticket.cooperative {
                         let special = &snapshot["specialPreparation"];

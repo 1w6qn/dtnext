@@ -1637,7 +1637,9 @@ pub fn socket_command(
             }
         }
         (false, "selfBattleFinish", _) if int(args, "round") <= i64::from(run.pass_round) => false,
-        (false, "bossActions" | "bossAdvance", Phase::Battle) if run.boss.is_some() => {
+        (false, "bossActions" | "bossAdvance", Phase::Battle)
+            if run.boss.is_some() && int(args, "frameRound") == i64::from(run.round) =>
+        {
             let step = i32::try_from(int(args, "step"))
                 .map_err(|_| RuleError::bad_request("卫戍协议领袖步进序号无效"))?;
             let boss = run.boss.as_mut().expect("checked boss phase");
@@ -1655,6 +1657,7 @@ pub fn socket_command(
             record_boss_outcome(&mut run, data, season, now)?;
             true
         }
+        (false, "bossAdvance", _) => false,
         (false, action, Phase::Preparation) if ECONOMY_ACTIONS.contains(&action) => {
             operate_economy(&mut run, package, data, season, action, args)?;
             true
