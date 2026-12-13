@@ -680,12 +680,23 @@ impl Economy {
         self.check_regular_shop()?;
         let shop = Shop::new(data, season, mode_id, squad)?;
         let mut next = self.clone();
-        next.restock(&shop, false, preferred)?;
-        // 指令保留冻结商品，只有实际补入干员时才结算本次刷新。
-        if !next.goods.values().any(|good| good.chess_type == CHAR && !good.is_frozen) {
+        next.restock_targeted(&shop, preferred)?;
+        *self = next;
+        Ok(())
+    }
+
+    fn restock_targeted(&mut self, shop: &Shop<'_>, preferred: &[ShopGood]) -> Result<(), RuleError> {
+        if preferred.is_empty() {
+            return Err(RuleError::bad_request("卫戍协议无可刷新的目标干员"));
+        }
+        self.restock(shop, false, preferred)?;
+        // 冻结保留的同名商品和普通补位都不能单独满足定向刷新。
+        if !self.goods.values().any(|good| {
+            good.chess_type == CHAR && !good.is_frozen
+                && preferred.iter().any(|target| target.chess_id == good.chess_id)
+        }) {
             return Err(RuleError::bad_request("卫戍协议无可刷新的干员栏位"));
         }
-        *self = next;
         Ok(())
     }
 
@@ -713,7 +724,7 @@ impl Economy {
             preferred.push(good.clone());
         }
         next.goods.clear();
-        next.restock(&shop, false, &preferred)?;
+        next.restock_targeted(&shop, &preferred)?;
         *self = next;
         Ok(())
     }
