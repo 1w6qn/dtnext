@@ -434,6 +434,18 @@ async fn connection(
                     let changed = updated != snapshot;
                     let was_boss = is_boss_battle(&snapshot);
                     let old = std::mem::replace(&mut snapshot, updated);
+                    // 其他席位可能已结束领袖战，表情或观战响应也会先于定时步进带回新场景。
+                    if was_boss && !is_boss_battle(&snapshot)
+                        && (ticket.cooperative || matches!(kind, Reply::BossActions))
+                    {
+                        finish_boss_frames(&mut writer, &snapshot, next_step).await?;
+                        next_step = 0;
+                        send_update(&mut writer, &ticket, &old, &snapshot).await?;
+                        if matches!(kind, Reply::Phase | Reply::BossActions | Reply::Chat | Reply::Silent) {
+                            send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
+                            continue;
+                        }
+                    }
                     if is_boss_battle(&snapshot) && (!was_boss || old["round"] != snapshot["round"]) {
                         next_step = 0;
                         boss_tick.reset_immediately();
@@ -488,13 +500,7 @@ async fn connection(
                         }
                         Reply::Phase if changed => Some(ticket.project(&snapshot, false)?),
                         Reply::Phase => None,
-                        Reply::BossActions if was_boss && !is_boss_battle(&snapshot) => {
-                            finish_boss_frames(&mut writer, &snapshot, next_step).await?;
-                            next_step = 0;
-                            Some(ticket.project(&snapshot, false)?)
-                        }
-                        Reply::BossActions => None,
-                        Reply::Silent => None,
+                        Reply::BossActions | Reply::Silent => None,
                         Reply::Chat => {
                             send_chat(&mut writer, &ticket, &snapshot).await?;
                             None
@@ -584,7 +590,12 @@ async fn finish_boss_frames(
     snapshot: &Value,
     next_step: i32,
 ) -> io::Result<()> {
-    let terminal = number(&snapshot["boss"], "lastSavedStep") as i32;
+    let Some(terminal) = snapshot["boss"]["lastSavedStep"].as_i64() else {
+        return Ok(());
+    };
+    let terminal = i32::try_from(terminal).map_err(|_| io::Error::new(
+        io::ErrorKind::InvalidData, "卫戍协议领袖战末帧序号超限",
+    ))?;
     for sequence in next_step..=terminal {
         send(writer, boss_step(snapshot, sequence)?).await?;
     }
