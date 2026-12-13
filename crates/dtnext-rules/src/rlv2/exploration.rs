@@ -27,8 +27,8 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             if matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
                 return super::jiyuan_progress::finish_opening_event(state, pkg, now, current, player);
             }
-            super::recruit::require_initial_tickets(pending, &current)?;
         }
+        super::recruit::require_initial_tickets(pending, &current)?;
     }
     if theme == super::sarkaz_mechanics::THEME {
         let current = super::sarkaz_mechanics::current(state)?;
@@ -180,15 +180,12 @@ pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
     let mut player = common::require_player(state)?;
     common::ensure_active(&player)?;
     let mut pending = common::pending_events(&player);
-    let Some(pos) = pending
-        .iter()
-        .position(|event| event.get("type").and_then(Value::as_str) == Some("PREDICT"))
-    else {
+    if pending.first().and_then(|event| event["type"].as_str()) != Some("PREDICT") {
         return Err(RuleError::bad_request("当前没有待确认的预测"));
-    };
-    pending.remove(pos);
+    }
+    pending.remove(0);
+    player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
     player["pending"] = Value::Array(pending);
-    player["state"] = json!("WAIT_MOVE");
     state.set_value(&["rlv2", "current", "player"], player)?;
     Ok(())
 }
@@ -219,28 +216,14 @@ pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
 /// `/rlv2/confirmZoneReward`：消费区域奖励展示通知。
 ///
 /// 官方抓包里 `zoneReward` 是在物品已经入包后的纯展示队列；确认接口不发奖、
-/// 不动 inventory/outer，只删除 `player.zoneReward[itemType]` 并把 state 回
-/// `WAIT_MOVE`。响应通过 `deleted` 路径让客户端真正移除旧键。
+/// 只删除对应的展示键，保留当前事件队列和行动状态。
 pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<bool, RuleError> {
     if item_type.is_empty() {
         return Err(RuleError::bad_request("区域奖励类型不能为空"));
     }
-    let theme = common::require_theme(state)?;
-    let player = common::require_player(state)?;
-    common::ensure_active(&player)?;
-
-    let reward_path = ["rlv2", "current", "player", "zoneReward", item_type];
-    if theme == super::sarkaz_mechanics::THEME {
-        return state.remove_value_with_delta(&reward_path).map_err(Into::into);
-    }
-    let mut changed = false;
-    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
-        changed |= state.set_value(&["rlv2", "current", "player", "state"], json!("WAIT_MOVE"))?;
-    }
-    if state.contains(&reward_path) {
-        changed |= state.remove_value_with_delta(&reward_path)?;
-    }
-    Ok(changed)
+    common::ensure_active(&common::require_player(state)?)?;
+    state.remove_value_with_delta(&["rlv2", "current", "player", "zoneReward", item_type])
+        .map_err(Into::into)
 }
 
 /// 重掷后的战斗关卡：内容包 Stages 顺序是唯一池来源。
@@ -404,7 +387,11 @@ pub fn reroll_node(
         if let Some(stage) = next_stage {
             object.insert("stage".into(), json!(stage));
         } else {
-            object.remove("stage");
+            if object.remove("stage").is_some() {
+                state.remove_value_with_delta(&[
+                    "rlv2", "current", "map", "zones", zone_key, "nodes", node_index, "stage",
+                ])?;
+            }
         }
         let refresh = object
             .entry("refresh".to_string())
@@ -920,7 +907,7 @@ pub(super) fn move_to_event(
             .get("map")
             .cloned()
             .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
-        recompute_fog(state, &zone_key, &mut map, &[x])?;
+        recompute_fog(state, &zone_key, &mut map, &[x], Some(&json!({"x":x,"y":y})))?;
         current["map"] = map;
     }
     if theme == "rogue_2" {
@@ -1036,6 +1023,9 @@ pub(super) fn check_reachable(
             if cx == x && cy == y {
                 return Err(RuleError::bad_request("已经在该节点"));
             }
+            if nodes.values().any(|node| node_position_is(node, x, y) && node.get("fts").is_some()) {
+                return Err(RuleError::bad_request("目标节点已经过"));
+            }
             let current_node = nodes
                 .values()
                 .find(|node| node_position_is(node, cx, cy))
@@ -1063,9 +1053,10 @@ pub(super) fn check_reachable(
     }
 }
 
-/// 清空本局迷雾真相（createGame / giveUp 时调用；新局重新生成）。
-pub(super) fn clear_rlv2_truth(state: &mut PlayerState) -> Result<(), RuleError> {
-    crate::ext::ext_remove(state, &["rlv2", "truth"])?;
+pub(super) fn clear_run_context(state: &mut PlayerState) -> Result<(), RuleError> {
+    for key in ["truth", "battle", "shopRefresh"] {
+        crate::ext::ext_remove(state, &["rlv2", key])?;
+    }
     Ok(())
 }
 
@@ -1273,6 +1264,7 @@ pub(super) fn recompute_fog(
     zone_key: &str,
     map: &mut Value,
     visible_columns: &[i64],
+    cursor: Option<&Value>,
 ) -> Result<bool, RuleError> {
     let is_portal_zone = map
         .get("zones")
@@ -1309,6 +1301,9 @@ pub(super) fn recompute_fog(
     let before = Value::Object(nodes.clone());
     let visited = visited_columns(nodes);
     let boss = boss_columns(&truth);
+    let entry = nodes.values().filter_map(node_pos_x).min();
+    let next = cursor.and_then(|pos| nodes.values().find(|node| &node["pos"] == pos))
+        .and_then(|node| node["next"].as_array()).cloned().unwrap_or_default();
     for (index, node) in nodes.iter_mut() {
         let Some(x) = node_pos_x(node) else {
             continue;
@@ -1332,7 +1327,10 @@ pub(super) fn recompute_fog(
                     node["attach"] = json!(["node_effect_B_E5_a"]);
                 }
             }
-            if node.get("stage").is_none() && real_ty & 0b111 != 0 {
+            let playable = boss.contains(&x) || node.get("fts").is_some()
+                || (cursor.is_none() && Some(x) == entry)
+                || next.iter().any(|edge| edge["x"] == node["pos"]["x"] && edge["y"] == node["pos"]["y"]);
+            if playable && node.get("stage").is_none() && real_ty & 0b111 != 0 {
                 if let Some(stage) = truth_node
                     .and_then(|value| value.get("stage"))
                     .and_then(Value::as_str)
@@ -1350,8 +1348,10 @@ pub(super) fn recompute_fog(
             if has_visibility {
                 node["visibility"] = json!(kind);
             }
-            if let Some(object) = node.as_object_mut() {
-                object.remove("stage");
+            if node.as_object_mut().and_then(|object| object.remove("stage")).is_some() {
+                state.remove_value_with_delta(&[
+                    "rlv2", "current", "map", "zones", zone_key, "nodes", index, "stage",
+                ])?;
             }
         }
     }
@@ -1376,7 +1376,7 @@ fn reveal_entry_layer(
     let entry_x = nodes.values().filter_map(node_pos_x).min().unwrap_or(0);
     let count = (vision - 1).max(1);
     let visible: Vec<i64> = (entry_x..entry_x + count).collect();
-    recompute_fog(state, zone_key, map, &visible)
+    recompute_fog(state, zone_key, map, &visible, None)
 }
 
 /// 按 current 里 cursor 的位置刷新迷雾（chooseBattleReward/selectChoice 结算后）。
@@ -1418,7 +1418,9 @@ pub(super) fn refresh_cursor_fog(
     };
     let vision = current_vision(current);
     let visible: Vec<i64> = (cx..cx + vision.max(1)).collect();
-    recompute_fog(state, &zone.to_string(), &mut map, &visible)?;
+    recompute_fog(
+        state, &zone.to_string(), &mut map, &visible, current.pointer("/player/cursor/position"),
+    )?;
     current["map"] = map;
     Ok(())
 }

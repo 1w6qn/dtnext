@@ -1,4 +1,4 @@
-use super::exploration::{clear_rlv2_truth, set_vision_value, vision_max, vision_value};
+use super::exploration::{clear_run_context, set_vision_value, vision_max, vision_value};
 use super::*;
 
 mod prepare_policy;
@@ -134,7 +134,7 @@ fn create_game_inner(
         game.insert("activity".into(), json!(activity));
     }
 
-    clear_rlv2_truth(state)?;
+    clear_run_context(state)?;
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
     if theme == "rogue_6" && args.blackstream_pool_revision == BlackstreamPoolRevision::RarityV1 {
         crate::ext::ext_set(state, blackstream::reward_pools::REVISION, json!(args.blackstream_pool_revision))?;

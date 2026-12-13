@@ -317,7 +317,7 @@ pub(super) fn start_battle_at_node(
         }
     }
     // moveAndBattleStart 揭示目标列与紧邻的下一列（官方 1675/1689/1703）。
-    recompute_fog(state, &zone_key, &mut map, &[x, x + 1])?;
+    recompute_fog(state, &zone_key, &mut map, &[x, x + 1], Some(&json!({"x":x,"y":y})))?;
     let event_index = next_event_index(state)?;
     let sky_battle = sky_zone && stage_id.starts_with("ro5_sv_");
     let battle_id = if sky_battle {
@@ -411,7 +411,7 @@ pub(super) fn start_battle_at_node(
     }
     if theme == "rogue_1" {
         super::monthly::visit_node(state, pkg, node_type);
-        super::phantom_battle::move_resources(state, &current, &mut player, zone, true)?;
+        super::phantom_battle::move_resources(state, pkg, &current, &mut player, zone, true)?;
         let mut battle = player["pending"][0]["content"]["battle"].take();
         super::phantom_battle::start(
             pkg, &mut current, &mut player, &detail, &stage_id, &battle_id, &mut battle, now,
@@ -1063,7 +1063,6 @@ fn battle_finish_inner(
     let mut caerula_battle = super::caerula_combat::PostBattle::default();
     if theme == "rogue_2" {
         let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
-        let resources_before = super::caerula_commission::resource(&player, &current);
         caerula_battle = super::caerula_combat::finish(
             state, pkg, &mut current, &mut player, zone, outcome,
             !final_battle && !zone_end && node_type & 4 == 0,
@@ -1079,7 +1078,6 @@ fn battle_finish_inner(
             }
         }
         super::caerula_archive::battle(state, pkg, &snapshot, outcome, stage, victory, battle_damage.1)?;
-        super::caerula_commission::resources(&mut player, &current, resources_before);
         super::caerula_commission::battle_dice(&mut player, &pending[position], outcome);
         super::caerula_commission::battle(pkg, &mut player, &snapshot, outcome, victory);
         if victory && snapshot["caerulaHighmore"].as_bool() == Some(true) {
@@ -1167,7 +1165,9 @@ fn battle_finish_inner(
             victory &= hp > battle_damage.1;
         }
         sami_perfect &= victory;
+        let before = current["module"]["chaos"]["value"].as_i64().unwrap_or(0);
         super::sami_chaos::battle_result(&mut current, pkg, sami_perfect);
+        super::sami_chaos::growth_reward(state, pkg, &current, &mut player, before);
         super::sami_chaos::record_changes(state, pkg, &current, now)?;
         state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
         super::sami_modes::record_battle(state, &snapshot, outcome, victory, sami_perfect);
@@ -1490,6 +1490,9 @@ fn battle_finish_inner(
                 exp_bonus.push(super::development::phantom_display_total(state, pkg, "display_exp"));
                 if let Some(current) = state.get(&["rlv2", "current"]) {
                     exp_bonus.extend(super::phantom_battle::relic_modifiers(pkg, &current, "up_reward", "rogue_1_exp"));
+                    if node_type & 4 != 0 {
+                        exp_bonus.extend(super::phantom_battle::boss_exp(pkg, &current));
+                    }
                 }
                 if phantom.capsule == 3 {
                     exp_bonus.push(100);
@@ -1531,8 +1534,8 @@ fn battle_finish_inner(
                     .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
                 let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome)
                     .unwrap_or_else(|| super::sami_chaos::battle_exp(&current, zone, node_type, stage));
+                exp_bonus.extend(super::phantom_battle::relic_modifiers(pkg, &current, "up_reward", "rogue_3_exp"));
                 let exp = super::sami_progress::battle_exp(state, pkg, &current, exp);
-                run_counter_add(state, &["samiExp"], exp);
                 Some(exp)
             } else {
                 None
@@ -1561,6 +1564,9 @@ fn battle_finish_inner(
                     sami_exp.or(rl06_base.map(|(exp, _)| exp))
                 },
             );
+            if theme == "rogue_3" {
+                run_counter_add(state, &["samiExp"], earn["exp"].as_i64().unwrap_or(0));
+            }
             if theme == "rogue_2" {
                 run_counter_add(state, &["expEarned"], earn["exp"].as_i64().unwrap_or(0));
                 run_counter_add(state, &["hopeGained"], earn["populationMax"].as_i64().unwrap_or(0));
@@ -1573,7 +1579,7 @@ fn battle_finish_inner(
                 run_counter_add(state, &["hopeGained"], earn["populationMax"].as_i64().unwrap_or(0));
                 run_counter_add(state, &["phantomExp"], earn["exp"].as_i64().unwrap_or(0));
             }
-            if matches!(theme.as_str(), "rogue_5" | "rogue_6") {
+            if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") {
                 run_counter_add(
                     state,
                     &["levelUps"],
@@ -1629,7 +1635,8 @@ fn battle_finish_inner(
         player["property"] = property;
         let mut rl05_loot = (0, 0);
         if theme == "rogue_5" && victory {
-            if let Some(current) = state.get(&["rlv2", "current"]) {
+            if let Some(mut current) = state.get(&["rlv2", "current"]) {
+                super::jiyuan_combat::level_rewards(state, pkg, &mut current, &mut player, before_level, now)?;
                 if !jiyuan_duel {
                     super::jiyuan_combat::battle_recovery(pkg, &current, &mut player, &mut earn);
                 }

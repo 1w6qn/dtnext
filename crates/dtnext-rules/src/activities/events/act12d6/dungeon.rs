@@ -310,6 +310,8 @@ pub(super) fn pick_relic(run: &mut Run<'_>, rarity: Option<&str>) -> Option<Stri
         .filter(|(id, data)| {
             data["type"] == "RELIC"
                 && number(&data["value"]) > 0
+                // 首开图鉴中事件、结局、行动奖励和难度专属藏品同样有估值。
+                && !matches!(number(&data["sortId"]), 26 | 160..=170 | 177..=182)
                 && rarity.is_none_or(|value| data["rarity"] == value)
                 && available(run, id)
                 && !owns(run, id)
@@ -541,7 +543,7 @@ pub(super) fn finish_node(run: &mut Run<'_>) -> Result<Value, RuleError> {
     if floor == 5 || (floor == 4 && !owns(run, "relic_168")) {
         let ending = if floor == 5 {
             "ro_ending_3"
-        } else if owns(run, "relic_161") {
+        } else if node(run, pos)["stageId"] == "ro_b_5" {
             "ro_ending_2"
         } else {
             "ro_ending_1"
@@ -565,8 +567,9 @@ fn encounter(run: &mut Run<'_>, kind: &str) -> Result<Value, RuleError> {
     } else {
         let counts = &run.meta.counters["choice_count"];
         let normal_clear = number(&run.stable["mode"]["normal"]["cnt"]) > 0;
+        // 全开期可直接进入铁皮箱支线，童话三事件仍限定整装出勤与苦难之路。
         let can_route =
-            run.meta.full_unlock || (normal_clear && run.current["status"]["mode"] != "easy");
+            (run.meta.full_unlock || normal_clear) && run.current["status"]["mode"] != "easy";
         let chosen = if owns(run, "relic_170") && !owns(run, "relic_168") {
             26
         } else if (run.meta.full_unlock || number(&run.stable["ending"]["ro_ending_2"]["cnt"]) > 0)

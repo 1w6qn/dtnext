@@ -47,7 +47,7 @@ pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> 
         return options;
     }
     if let Some(options) = super::sami_exchange::scene_options(scene_id)
-        .or_else(|| super::sami_story::scene_options(scene_id))
+        .or_else(|| super::sami_story::scene_options(detail, scene_id))
     {
         return options;
     }

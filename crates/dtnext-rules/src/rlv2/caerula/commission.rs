@@ -133,12 +133,6 @@ pub(in crate::rlv2) fn gold_spent(player: &mut Value, amount: i64) {
     }
 }
 
-pub(in crate::rlv2) fn spent_dice(player: &mut Value, amount: i64) {
-    if active(player) == Some(5) {
-        advance(player, amount);
-    }
-}
-
 pub(in crate::rlv2) fn rolled(player: &mut Value, roll: i64) {
     match active(player) {
         Some(12) if roll >= 6 => advance(player, 1),
@@ -173,10 +167,10 @@ fn lineup_condition(pkg: &Package, current: &Value, player: &Value, squad: &Valu
         _ => return true,
     };
     !super::super::jiyuan_mechanics::squad_members(squad).iter().any(|id| {
-        let char_id = current["troop"]["chars"][id]["charId"]
-            .as_str()
-            .unwrap_or_default();
-        pkg.record("character_table", "Characters", char_id)
+        let member = &current["troop"]["chars"][id];
+        member["currentTmpl"].as_str()
+            .and_then(|form| pkg.record(crate::char_ops::CHAR_PATCH_TABLE, "PatchChars", form))
+            .or_else(|| pkg.record("character_table", "Characters", member["charId"].as_str()?))
             .and_then(|row| row.i64("Profession"))
             .and_then(|value| pkg.enum_name("enum__Torappu_ProfessionCategory", value))
             .is_some_and(|profession| excluded.contains(&profession))

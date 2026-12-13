@@ -385,7 +385,7 @@ fn result(coin: &Coins, family: &str, id: u16, outcome: &mut Outcome) -> u16 {
     }
 }
 
-fn relic_pool(detail: &Record<'_>, current: &Value, rare: bool) -> Vec<String> {
+pub(super) fn relic_pool(detail: &Record<'_>, current: &Value, rare: bool) -> Vec<String> {
     let held: BTreeSet<_> = current["inventory"]["relic"]
         .as_object()
         .into_iter()
@@ -528,7 +528,7 @@ pub(in crate::rlv2) fn begin(
         .ok_or_else(|| RuleError::bad_request("钱盒里没有通宝"))?;
     let seq = next_event_index(state)?;
     let random_seed = seed(now, THEME, &format!("divine|{choice}|{seq}"));
-    let indexes: Vec<_> = bag.keys().cloned().collect();
+    let indexes: Vec<_> = bag.keys().filter(|index| drawable(&bag[*index])).cloned().collect();
     if family == "chest" {
         let held = coin_counts(pkg, &coins, bag, bag.keys())?;
         if (id == 4 && held.flower == 0) || (id == 5 && held.hazard == 0) {

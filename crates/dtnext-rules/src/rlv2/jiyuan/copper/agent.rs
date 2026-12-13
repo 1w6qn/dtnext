@@ -176,6 +176,7 @@ pub(super) fn reroll_coins(
         .as_object_mut()
         .ok_or_else(|| RuleError::internal("界园钱盒缺失"))?;
     let mut gained = Vec::with_capacity(bag.len());
+    let mut lost = Vec::with_capacity(bag.len());
     for coin in bag.values_mut() {
         let id = random_coin(
             pkg,
@@ -185,10 +186,13 @@ pub(super) fn reroll_coins(
             rng,
         )
         .ok_or_else(|| RuleError::internal("代理人事件缺少通宝候选"))?;
-        *coin = coin_instance(pkg, &coins[id], id, now);
+        lost.push(std::mem::replace(coin, coin_instance(pkg, &coins[id], id, now)));
         gained.push(id);
     }
     current["player"] = player.take();
+    for item in &lost {
+        coin_lost(state, pkg, &coins, current, item, now)?;
+    }
     for id in &gained {
         coin_gained(state, pkg, &coins, current, id, now)?;
     }

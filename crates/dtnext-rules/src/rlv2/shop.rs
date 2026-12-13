@@ -268,11 +268,13 @@ pub(super) fn build_shop_content(
     if theme_no == 2 {
         sync_caerula_gold_prices(pkg, current, &mut goods);
     }
-    let open = if sarkaz {
-        current["game"]["mode"].as_str() == Some("NORMAL")
-    } else {
-        theme_no != 1 && (has("bank_reward_1") || has("bank_reward_2") || has("bank_reward_3"))
-    };
+    // 首笔投资发生在解锁任何银行奖励之前，傀影首次开通另行判定。
+    let mode = current["game"]["mode"].as_str();
+    let open = theme_no != 1 && investment && mode != Some("MONTH_TEAM")
+        && (!sarkaz || mode == Some("NORMAL"));
+    let bank_max = detail.table("GameConst").and_then(|row| row.i64("BankMaxGold"))
+        .filter(|value| *value > 0).unwrap_or(999);
+    let can_put = open && state.get_i64(&["rlv2", "outer", theme, "bank", "current"]).unwrap_or(0) < bank_max;
     let can_withdraw = open && has("bank_reward_1");
     let can_battle = theme_no != 1 && has("bank_reward_2");
     let can_refresh = if sarkaz {
@@ -284,7 +286,7 @@ pub(super) fn build_shop_content(
     let refresh_method = if theme_no == 2 { "dice" } else { "direct" };
     let mut bank = json!({
         "open": open,
-        "canPut": open,
+        "canPut": can_put,
         "canWithdraw": can_withdraw,
         "withdraw": 0,
         "cost": if theme_no == 2 { 0 } else { 1 },
@@ -902,7 +904,7 @@ fn pay_shop_price(
             super::caerula_commission::gold_spent(player, price_count);
             super::caerula_archive::shop_spend(state, price_count);
         }
-        if matches!(theme, "rogue_1" | "rogue_5" | "rogue_6") {
+        if matches!(theme, "rogue_1" | "rogue_4" | "rogue_5" | "rogue_6") {
             run_counter_add(state, &["goldSpent"], price_count);
         }
         return true;
@@ -1043,7 +1045,7 @@ fn buy_shop_good(
         if theme == "rogue_6" {
             count_exploration_item(state, theme, 1);
         }
-        if matches!(theme, "rogue_5" | "rogue_6") {
+        if matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") {
             run_counter_add(state, &["activeTools"], 1);
         }
     } else if kind == "EXPLORE_TOOL" {
@@ -1320,9 +1322,6 @@ pub fn shop_action_with_pushes(
     recycle: &[String],
     leave: bool,
 ) -> Result<(bool, Vec<Value>), RuleError> {
-    if !matches!(current_theme(state).as_deref(), Some(super::sarkaz_mechanics::THEME | "rogue_5" | "rogue_6")) {
-        return apply_shop_action(state, pkg, now, buy, recycle, leave);
-    }
     // 一次结账可能修改收集、奖励和探索计数，所有动作成功后才发布。
     let mut candidate = state.fork();
     let outcome = apply_shop_action(&mut candidate, pkg, now, buy, recycle, leave)?;
@@ -1353,15 +1352,14 @@ fn apply_shop_action(
     if pending_has_battle(pending) {
         return Ok((false, Vec::new()));
     }
-    let Some(shop_position) = find_shop_event(pending) else {
+    let Some(shop_position) = find_shop_event(pending).filter(|&pos| pos == 0) else {
         return Ok((false, Vec::new()));
     };
     let rl06_node_type = if theme == "rogue_6" {
         let node_type = cursor_node(&current)
             .and_then(|(_, node)| node["type"].as_i64())
             .unwrap_or(0);
-        if shop_position != 0
-            || !(is_rl06_merchant(node_type) || node_type == super::mercenary::NODE)
+        if !(is_rl06_merchant(node_type) || node_type == super::mercenary::NODE)
         {
             return Ok((false, Vec::new()));
         }
@@ -1454,20 +1452,16 @@ fn apply_shop_action(
             sold += 1;
         }
     }
-    if bought == 0 && sold == 0 && !leave {
+    if bought == 0 && sold == 0 && (!leave || !buy.is_empty() || !recycle.is_empty()) {
         return Ok((false, Vec::new()));
     }
     if theme == super::sarkaz_mechanics::THEME {
         sync_sarkaz_recycle(&mut shop, &current, &detail);
     }
     // 先完成商品附带的招募，再从商店推进地图。
-    let leave = leave
-        && !player["pending"].as_array().is_some_and(|pending| pending_has_copper(pending))
-        && !(matches!(theme.as_str(), "rogue_1" | "rogue_6")
-            && (!ticket_indexes.is_empty()
-                || player["pending"]
-                    .as_array()
-                    .is_some_and(|events| find_shop_event(events) != Some(0))));
+    let leave = leave && bought == buy.len() as i64 && sold == recycle.len() as i64
+        && ticket_indexes.is_empty()
+        && player["pending"].as_array().is_some_and(|events| find_shop_event(events) == Some(0));
     if theme == "rogue_6" && !employ {
         sync_rl06_merchant_shelf(pkg, &detail, &current, &mut shop);
         if can_recycle {
@@ -1511,8 +1505,8 @@ fn apply_shop_action(
             event.get("index").and_then(Value::as_str) != Some(event_index.as_str())
         });
     }
+    player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
     player["pending"] = Value::Array(pending);
-    player["state"] = json!(if leave { "WAIT_MOVE" } else { "PENDING" });
 
     let mut map_changed = false;
     if leave {
@@ -1771,7 +1765,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     if pending_has_battle(&pending) {
         return Ok(false);
     }
-    let Some(shop_position) = find_shop_event(&pending) else {
+    let Some(shop_position) = find_shop_event(&pending).filter(|&pos| pos == 0) else {
         return Ok(false);
     };
     let event_index_text = pending[shop_position]
@@ -1882,6 +1876,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
         if dice_count <= 0 {
             return Ok(false);
         }
+        let mission_before = super::caerula_commission::resource(&player, &current);
         let module = current
             .get_mut("module")
             .ok_or_else(|| RuleError::bad_request("骰子模块缺失"))?;
@@ -1893,7 +1888,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
             .and_then(Value::as_i64)
             .unwrap_or(100);
         super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
-        super::caerula_commission::spent_dice(&mut player, 1);
+        super::caerula_commission::resources(&mut player, &current, mission_before);
         let base =
             sancheck_group(pkg, &theme, san).unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
         let mode = current
@@ -1924,6 +1919,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
                 pool_config.as_ref(),
             ),
         });
+        let mut shop = shop;
+        shop["refreshCnt"] = json!(refresh_cnt - 1);
+        replace_shop_content(&mut pending[shop_position], shop);
         pending.insert(0, dice_event);
         set_event_seq(state, seq + 1)?;
         player["pending"] = Value::Array(pending);
@@ -1945,10 +1943,10 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
         return Ok(true);
     }
 
-    // direct：r3/r4 抓包刷新不扣 gold；其他主题若有 shopRefreshCostId，按 1 次消耗。
+    // direct：r3/r4 抓包刷新不扣 gold；其他主题若有 ShopRefreshCostId，按 1 次消耗。
     let cost_id = detail
         .table("GameConst")
-        .and_then(|consts| consts.str("shopRefreshCostId"))
+        .and_then(|consts| consts.str("ShopRefreshCostId"))
         .unwrap_or_default()
         .to_string();
     if !cost_id.is_empty()
@@ -1961,12 +1959,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     else {
         return Ok(false);
     };
+    rebuilt["bank"] = shop["bank"].clone();
     if theme == super::sarkaz_mechanics::THEME {
-        if shop["bank"].is_object() {
-            rebuilt["bank"] = shop["bank"].clone();
-            rebuilt["bank"]["withdrawLimit"] =
-                json!(super::trader::sarkaz_withdraw_limit(&detail, &current));
-        }
         rebuilt["recycleCount"] = shop["recycleCount"].clone();
         sync_sarkaz_recycle(&mut rebuilt, &current, &detail);
     }
@@ -2020,7 +2014,7 @@ pub fn shop_battle_start(
     else {
         return Ok(false);
     };
-    if theme == "rogue_6" && shop_position != 0 {
+    if shop_position != 0 {
         return Ok(false);
     }
     let Some(mut shop) = shop_content(&pending[shop_position]) else {

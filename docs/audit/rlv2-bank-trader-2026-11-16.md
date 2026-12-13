@@ -23,7 +23,7 @@
   - `reward[rewardId]=1`
   - `UNLOCK_WITHDRAW` 更新当前商店 `bank.canWithdraw`
   - `UNLOCK_SHOP_BATTLE` 更新当前商店 `canBattle`
-  - `UNLOCK_ITEM` 从 desc 的【名称】匹配 Items 并发放藏品
+  - `UNLOCK_ITEM` 从 desc 的【名称】匹配 Items，解锁局外收藏记录，保留已取得状态，不向当前对局发放藏品
   - `ADD_SHOP_POS` 通过 reward key 供后续商店生成追加货位
 - 抓包 r3：gold `2→1→0`、`status.bankPut 1→2→3`、outer `current/totalPut/record`
   同步 `39→40→41`；`bank_reward_1` 在累计 25 时写入。

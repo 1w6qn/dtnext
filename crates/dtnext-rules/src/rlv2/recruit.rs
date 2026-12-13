@@ -596,6 +596,21 @@ fn has_recruit_pending(player: &Value, ticket_index: &str) -> bool {
         .any(|event| pending_ticket_index(event) == Some(ticket_index))
 }
 
+fn remove_recruit_pending(player: &mut Value, id: &str) -> bool {
+    let Some(events) = player["pending"].as_array_mut() else {
+        return false;
+    };
+    let before = events.len();
+    events.retain(|event| pending_ticket_index(event) != Some(id));
+    if events.len() == before {
+        return false;
+    }
+    if events.is_empty() && player["state"] == "PENDING" {
+        player["state"] = json!("WAIT_MOVE");
+    }
+    true
+}
+
 fn ensure_recruit_pending(
     state: &mut PlayerState,
     player: &mut Value,
@@ -1261,7 +1276,7 @@ pub fn get_ticket_assist_list(
             if let Some(rarity) = rarity {
                 let new_pricing = revision >= 2;
                 let best_profession_only = revision >= 3 && char_id == AMIYA;
-                let base = recruit_population_for(&theme, rarity)
+                let base = base_hope(&theme, rarity, false)
                     + if new_pricing { super::sarkaz_mechanics::tinman_recruit_hope_delta(&theme, source) } else { 0 };
                 let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
                 let effects = candidate_effects(
@@ -1354,7 +1369,7 @@ fn build_assist_recruit_candidate(
     let mut candidate = json!({
         "instId": index.to_string(),
         "type": "ASSIST",
-        "population": recruit_population_for(theme, rarity),
+        "population": base_hope(theme, rarity, false),
         "isUpgrade": false,
         "charId": char_id,
         "evolvePhase": evolve_phase,
@@ -1682,23 +1697,8 @@ fn recruit_assist_char_inner(
     ticket["list"] = json!([]);
     ticket["assistList"] = json!({});
     ticket["starFriendAssistList"] = json!({});
-    super::settle::record_recruit(state, &current, &ticket, &result, cost)?;
+    record_recruit(state, &current, &ticket, &result, cost)?;
     let upgrade = result["isUpgrade"].as_bool() == Some(true);
-    if theme == "rogue_6" {
-        run_counter_add(state, &["hopeSpent"], cost);
-        if upgrade {
-            run_counter_add(state, &["upgradedChars"], 1);
-        } else {
-            run_counter_add(state, &["hiredChars"], 1);
-        }
-        if result["type"].as_str() == Some("FREE")
-            || ticket["id"]
-                .as_str()
-                .is_some_and(|id| id.contains("_temp_"))
-        {
-            run_counter_add(state, &["tempRecruits"], 1);
-        }
-    }
     ticket["result"] = result.clone();
     if theme == "rogue_2" && !upgrade {
         run_counter_add(state, &["recruits"], 1);
@@ -1738,18 +1738,7 @@ fn recruit_assist_char_inner(
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
     }
 
-    let mut pending = common::pending_events(&player);
-    pending.retain(|event| {
-        let is_recruit = event.get("type").and_then(Value::as_str) == Some("RECRUIT");
-        let same_ticket = event
-            .get("content")
-            .and_then(|content| content.get("recruit"))
-            .and_then(|recruit| recruit.get("ticket"))
-            .and_then(Value::as_str)
-            == Some(ticket_index);
-        !(is_recruit && same_ticket)
-    });
-    player["pending"] = Value::Array(pending);
+    remove_recruit_pending(&mut player, ticket_index);
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(
         &["rlv2", "current", "inventory"],
@@ -1760,7 +1749,6 @@ fn recruit_assist_char_inner(
     scrap::on_recruit(state)?;
     super::training::recruit(state, &current, &result, candle)?;
     super::collection::recruit(state, pkg, now, assist_char_id)?;
-    super::common::run_counter_add(state, &["assistRecruits"], 1);
     finish_ticket_recruit_effects(
         state,
         ticket_index,
@@ -1774,6 +1762,33 @@ fn recruit_assist_char_inner(
         pushes,
         changed: true,
     })
+}
+
+fn record_recruit(
+    state: &mut PlayerState,
+    current: &Value,
+    ticket: &Value,
+    result: &Value,
+    cost: i64,
+) -> Result<(), RuleError> {
+    super::settle::record_recruit(state, current, ticket, result, cost)?;
+    let upgrade = result["isUpgrade"] == true;
+    if upgrade {
+        run_counter_add(state, &["upgradeChar"], 1);
+    }
+    if matches!(current["game"]["theme"].as_str(), Some("rogue_4" | "rogue_5" | "rogue_6")) {
+        run_counter_add(state, &["hopeSpent"], cost);
+        if !upgrade {
+            run_counter_add(state, &["hiredChars"], 1);
+            if result["type"] == "ASSIST" {
+                run_counter_add(state, &["assistRecruits"], 1);
+            }
+            if result["type"] == "FREE" || ticket["id"].as_str().is_some_and(|id| id.contains("_temp_")) {
+                run_counter_add(state, &["tempRecruits"], 1);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn add_recruit_population(player: &mut Value, cost: i64) -> Result<(), RuleError> {
@@ -1884,17 +1899,7 @@ fn stash_recruit_ticket_inner(
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    let mut pending = common::pending_events(&player);
-    pending.retain(|event| {
-        event.get("type").and_then(Value::as_str) != Some("RECRUIT")
-            || event
-                .get("content")
-                .and_then(|content| content.get("recruit"))
-                .and_then(|recruit| recruit.get("ticket"))
-                .and_then(Value::as_str)
-                != Some(ticket_index)
-    });
-    player["pending"] = Value::Array(pending);
+    remove_recruit_pending(&mut player, ticket_index);
     current["player"] = player;
     state.set_value(
         &["rlv2", "current", "inventory"],
@@ -2040,8 +2045,6 @@ impl RecruitOutcome {
     }
 }
 
-/// 招募候选的希望在内容包里没有表（report §3 / tmp/s185 NOTES 标 WEAK）：
-/// rogue_5/6 是 [0,0,0,0,2,6]，其余主题 [0,0,0,2,3,6]（参考实现 recruit.ts:221-233）。
 fn band_recruit_effect(
     state: &mut PlayerState,
     pkg: &Package,
@@ -2156,20 +2159,24 @@ pub(super) fn project_direct_upgrade(source: &Value, candidate: &mut Value) {
     candidate["upgradePhase"] = json!(1);
 }
 
-fn recruit_population_for(theme: &str, rarity_idx: i64) -> i64 {
-    let table = if theme == "rogue_5" || theme == "rogue_6" {
-        [0, 0, 0, 0, 2, 6]
-    } else {
-        [0, 0, 0, 2, 3, 6]
+/// PRTS《集成战略》r448680，萨卡兹起采用新的招募与进阶希望表。
+fn base_hope(theme: &str, rarity: i64, upgrade: bool) -> i64 {
+    let modern = matches!(theme, "rogue_4" | "rogue_5" | "rogue_6");
+    let costs = match (modern, upgrade) {
+        (false, false) => [0, 0, 0, 2, 3, 6],
+        (false, true) => [0, 0, 0, 1, 2, 3],
+        (true, false) => [0, 0, 0, 0, 2, 6],
+        (true, true) => [0, 0, 0, 1, 1, 3],
     };
-    if rarity_idx < 0 {
-        return 0;
-    }
-    table.get(rarity_idx as usize).copied().unwrap_or(0)
+    costs.get(rarity as usize).copied().unwrap_or(0)
 }
 
 /// RecruitTickets / UpgradeTickets 的条目（都是 dict<string, Data>，dtnext-data 只暴露 list 视图）。
 fn recruit_ticket_info<'a>(detail: &Record<'a>, ticket_id: &str) -> Option<Record<'a>> {
+    ticket_definition(detail, ticket_id).map(|(info, _)| info)
+}
+
+fn ticket_definition<'a>(detail: &Record<'a>, ticket_id: &str) -> Option<(Record<'a>, bool)> {
     for field in ["RecruitTickets", "UpgradeTickets"] {
         let Some(list) = detail.list(field) else {
             continue;
@@ -2181,7 +2188,7 @@ fn recruit_ticket_info<'a>(detail: &Record<'a>, ticket_id: &str) -> Option<Recor
                 .map(|key| key == ticket_id)
                 .unwrap_or(false)
             {
-                return entry.table("Value");
+                return Some((entry.table("Value")?, field == "UpgradeTickets"));
             }
         }
     }
@@ -2508,7 +2515,7 @@ fn activate_recruit_ticket_in_current(
         current["inventory"]["recruit"][id] = ticket;
         return Ok(true);
     }
-    let Some(info) = recruit_ticket_info(&detail, &ticket_id) else {
+    let Some((info, upgrade_only)) = ticket_definition(&detail, &ticket_id) else {
         return Ok(false);
     };
     let Some(professions) = info.list("ProfessionList") else {
@@ -2534,14 +2541,14 @@ fn activate_recruit_ticket_in_current(
     let tactical_upgrades = super::recruit_effects::caerula_tactical_upgrades(state, pkg, &current)?;
     let effects = band_recruit_effect(state, pkg, &current);
     let mut owned = std::collections::BTreeMap::new();
-    let can_promote = matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_5" | "rogue_6");
+
     let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") {
         2
     } else {
         0
     };
     let temporary = ticket_id.contains("_recruit_ticket_temp_");
-    let selected_totem_temp = if theme == "rogue_3" && !initial && !temporary {
+    let selected_totem_temp = if theme == "rogue_3" && !initial && !temporary && !upgrade_only {
         super::sami_totem::temporary_recruit_rarities(pkg, &current)
             .into_iter()
             .filter(|&rarity| list_contains_i64(&rarities, rarity))
@@ -2576,7 +2583,9 @@ fn activate_recruit_ticket_in_current(
         rarities.i64(0).unwrap_or(5)
     };
     let direct_temporary = theme == "rogue_6" && temporary && ticket_id.ends_with("_up");
-    let temp_char = if let Some((_, char_id)) = totem_temp {
+    let temp_char = if upgrade_only {
+        None
+    } else if let Some((_, char_id)) = totem_temp {
         Some(char_id)
     } else if temporary || guaranteed {
         let run_seed = if theme == "rogue_6" {
@@ -2668,20 +2677,10 @@ fn activate_recruit_ticket_in_current(
                     })
                 })
             {
-                if can_promote
-                    && existing["upgradeLimited"].as_bool() == Some(true)
+                if existing["upgradeLimited"].as_bool() == Some(true)
                     && source["evolvePhase"].as_i64() == Some(2)
                 {
-                    let costs = if matches!(theme.as_str(), "rogue_1" | "rogue_6") {
-                        [0, 0, 0, 1, 2, 3]
-                    } else {
-                        [0, 0, 0, 1, 1, 3]
-                    };
-                    let base = if ticket_id.contains("_upgrade_ticket_") {
-                        0
-                    } else {
-                        costs.get(rarity as usize).copied().unwrap_or(0)
-                    };
+                    let base = if upgrade_only { 0 } else { base_hope(&theme, rarity, true) };
                     let recruit_effects = candidate_effects(
                         state,
                         pkg,
@@ -2729,7 +2728,7 @@ fn activate_recruit_ticket_in_current(
                 }
                 continue;
             }
-            if ticket_id.contains("_upgrade_ticket_") && can_promote {
+            if upgrade_only {
                 continue;
             }
             let index = rows.len();
@@ -2751,7 +2750,7 @@ fn activate_recruit_ticket_in_current(
                     recruit_effects.recruit_cost_once_slots.clone(),
                 );
             }
-            let base = recruit_population_for(&theme, rarity)
+            let base = base_hope(&theme, rarity, false)
                 + if new_pricing { super::sarkaz_mechanics::tinman_recruit_hope_delta(&theme, &source) } else { 0 };
             let base = base
                 + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, false)
@@ -2858,9 +2857,9 @@ fn activate_recruit_ticket_in_current(
         let mut order: Vec<usize> = (0..rows.len()).collect();
         order.sort_by_key(|index| (rarities[*index], *index));
         let third = order[2];
-        if rows[third].1["isUpgrade"].as_bool() != Some(true) {
-                rows[third].1["type"] = json!("THIRD_LOW");
-            }
+        if rows[third].1["type"] == "NORMAL" {
+            rows[third].1["type"] = json!("THIRD_LOW");
+        }
     }
     let list: Vec<Value> = rows
         .into_iter()
@@ -3132,23 +3131,7 @@ fn recruit_char_inner(
     ticket["state"] = json!(2);
     ticket["list"] = json!([]);
     if !custom_only {
-        super::settle::record_recruit(state, &current, &ticket, &result, cost)?;
-    }
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6") {
-        let upgraded = result["isUpgrade"].as_bool() == Some(true);
-        run_counter_add(state, &["hopeSpent"], cost);
-        if upgraded {
-            run_counter_add(state, &["upgradedChars"], 1);
-        } else {
-            run_counter_add(state, &["hiredChars"], 1);
-        }
-        if result["type"].as_str() == Some("FREE")
-            || ticket["id"]
-                .as_str()
-                .is_some_and(|id| id.contains("_temp_"))
-        {
-            run_counter_add(state, &["tempRecruits"], 1);
-        }
+        record_recruit(state, &current, &ticket, &result, cost)?;
     }
     ticket["result"] = result.clone();
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_2") && !upgrade && !cure_only {
@@ -3195,18 +3178,7 @@ fn recruit_char_inner(
     if current["module"] != module_before {
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
     }
-    let mut pending = common::pending_events(&player);
-    pending.retain(|event| {
-        let is_recruit = event.get("type").and_then(Value::as_str) == Some("RECRUIT");
-        let same_ticket = event
-            .get("content")
-            .and_then(|content| content.get("recruit"))
-            .and_then(|recruit| recruit.get("ticket"))
-            .and_then(Value::as_str)
-            == Some(ticket_index);
-        !(is_recruit && same_ticket)
-    });
-    player["pending"] = Value::Array(pending);
+    remove_recruit_pending(&mut player, ticket_index);
     current["player"] = player;
     let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let inventory = current
@@ -3270,8 +3242,12 @@ fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool,
     let Some(mut ticket) = recruit.get(id).cloned() else {
         return Ok(false);
     };
-    if ticket.get("state").and_then(Value::as_i64) == Some(3) {
-        return Ok(false);
+    if matches!(ticket["state"].as_i64(), Some(2 | 3)) {
+        if !remove_recruit_pending(&mut current["player"], id) {
+            return Ok(false);
+        }
+        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+        return Ok(true);
     }
     let theme = current.pointer("/game/theme").and_then(Value::as_str);
     let strict_initial =
@@ -3279,25 +3255,14 @@ fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool,
     if strict_initial && !blackstream_initial_ticket_ready(&current, id) {
         return Ok(false);
     }
-    let stashed = ticket["from"].as_str() == Some("stash");
     ticket["state"] = json!(3);
     ticket["list"] = json!([]);
     recruit.insert(id.to_string(), ticket);
     finish_ticket_recruit_effects(state, id, None, false)?;
     inventory["recruit"] = Value::Object(recruit);
-    let borrowed = inventory["recruit"][id]["id"].as_str() == Some(super::jiyuan_mechanics::BORROW_TICKET);
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    if strict_initial
-        || (stashed && matches!(theme, Some("rogue_5" | "rogue_6")))
-        || (borrowed && theme == Some("rogue_5"))
-    {
-        if let Some(pending) = current
-            .pointer_mut("/player/pending")
-            .and_then(Value::as_array_mut)
-        {
-            pending.retain(|event| pending_ticket_index(event) != Some(id));
-            state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
-        }
+    if remove_recruit_pending(&mut current["player"], id) {
+        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
     }
     Ok(true)
 }
