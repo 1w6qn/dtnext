@@ -3,7 +3,7 @@ use dtnext_rules::{interlock, StandardBattleFinishOutcome};
 use serde_json::{json, to_vec};
 
 use super::{persist, random_battle_id, response};
-use super::{PlayerWorker, ShardError, ShardResult, ShardWorker};
+use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_interlock(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -19,7 +19,9 @@ impl ShardWorker {
         activity_id: &str,
         command: InterlockCommand,
     ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_INTERLOCK, "联锁竞赛内容包不可用", |player, package| {
+        let starting = matches!(command, InterlockCommand::Start { .. });
+        let apply = |player: &mut PlayerWorker, package: Option<&dtnext_data::Package>| {
+            let package = package.ok_or_else(|| ShardError::unavailable("联锁竞赛内容包不可用"))?;
             let state = &mut player.player;
             let bytes = match command {
                 InterlockCommand::Claim { milestone_id } => {
@@ -113,8 +115,14 @@ impl ShardWorker {
                     finish_reply(player, result, final_trial)?
                 }
             };
-            Ok(bytes)
-        })
+            Ok(ShardReply::plain(bytes))
+        };
+        if starting {
+            // 替换连续代理凭证时转入队列的通知属于旧战斗，由账号同步取回。
+            self.commit_reward_request(uid, now, persist::OP_INTERLOCK, apply)
+        } else {
+            self.commit_event_request(uid, now, persist::OP_INTERLOCK, apply)
+        }
     }
 }
 
