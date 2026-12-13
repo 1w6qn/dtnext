@@ -209,24 +209,28 @@ fn challenge_tasks<'a>(challenge: &Record<'a>) -> impl Iterator<Item = (&'a str,
     dtnext_data::record::key_values(challenge.list("ChallengeTasks"))
 }
 
-pub(crate) fn update_challenge(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
-    let game = state.get(&["rlv2", "current", "game"]).unwrap_or(Value::Null);
+pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package) -> Option<Value> {
+    let game = state.get(&["rlv2", "current", "game"])?;
     if game["theme"].as_str() != Some(THEME) || game["mode"].as_str() != Some("CHALLENGE") {
-        return Ok(());
+        return None;
     }
-    let id = game["predefined"].as_str().unwrap_or_default();
-    let Some(challenge) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .and_then(|detail| scrap::row(&detail, "Challenges", id))
-    else {
-        return Ok(());
-    };
+    let id = game["predefined"].as_str()?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
+    let challenge = scrap::row(&detail, "Challenges", id)?;
     let missions: Vec<_> = challenge_tasks(&challenge).filter_map(|(id, task)| {
         let [value, target] = progress(state, &task)?;
         Some(json!({"tmpl":task.str("CompletionClass")?, "id":id, "progress":[value.min(target), target]}))
     }).collect();
+    Some(Value::Array(missions))
+}
+
+pub(crate) fn update_challenge(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
+    let Some(missions) = challenge_missions(state, pkg) else {
+        return Ok(());
+    };
     let path = ["rlv2", "current", "player", "innerMission"];
-    if state.get(&path) != Some(json!(missions)) {
-        state.set_value(&path, json!(missions))?;
+    if state.get(&path).as_ref() != Some(&missions) {
+        state.set_value(&path, missions)?;
     }
     Ok(())
 }

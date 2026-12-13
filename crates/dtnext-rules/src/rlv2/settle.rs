@@ -1108,8 +1108,8 @@ impl SettleSummary {
 /// - cntBattleNormal/Elite/Boss 与 cntKillEnemy 不能由 trace 推导（官方计数与到达数
 ///   有 ±1 偏差），故走 dnExt 运行计数；
 /// - band = inventory.relic 里分队 id（抓包 706 与 264 佐证）；
-/// - endZoneId = 终战所在层（dnExt.rlv2.battle.zone），giveUp 时回退 cursor.zone
-///   （抓包 5/6 为 cursor.zone，702 的 zone_7 只能由终战层解释，WEAK）。
+/// - 水月通关按首次到达顺序取末层。抓包 702 从绀碧摇篮返回第五层终战，
+///   endZoneId 仍与 record.zones 和 san.zone 的末项 zone_7 一致。
 pub fn build_summary(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1290,7 +1290,12 @@ pub fn build_summary(
         .filter(|start| *start > 0)
         .unwrap_or(now);
     let cursor_zone = cursor.get("zone").and_then(Value::as_i64).unwrap_or(1);
-    let ended_zone = battle_zone.unwrap_or(cursor_zone);
+    let ended_zone = if theme == "rogue_2" && success == 1 {
+        zone_order.last().copied().or(battle_zone)
+    } else {
+        battle_zone
+    }
+    .unwrap_or(cursor_zone);
     let end_zone_id = matches!(theme.as_str(), "rogue_1" | "rogue_4" | "rogue_6")
         .then(|| current["map"]["zones"][ended_zone.to_string()]["id"].as_str())
         .flatten().map(str::to_owned).unwrap_or_else(|| format!("zone_{ended_zone}"));
