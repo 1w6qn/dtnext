@@ -37,7 +37,6 @@ const BOSS_STEP_MS: u64 = 100;
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     let address = listener.local_addr()?;
-    let clock = clock.for_realtime_phases();
     let capture = match Capture::open(address.ip().is_loopback()) {
         Ok(capture) => capture.map(Arc::new),
         Err(error) => {
@@ -81,6 +80,7 @@ async fn send(writer: &mut (impl AsyncWrite + Unpin), frame: Frame) -> io::Resul
 type Subscriptions = Mutex<BTreeMap<String, BTreeMap<String, usize>>>;
 
 struct Ticket<'a> {
+    business_clock: Clock,
     join: JoinRequest<'a>,
     team: bool,
     cooperative: bool,
@@ -157,6 +157,7 @@ impl Ticket<'_> {
         args["serverId"] = json!(self.join.server_id);
         args["serverToken"] = json!(self.join.server_token);
         args["command"] = json!(command);
+        args["businessNow"] = json!(self.business_clock.server_time_seconds());
         if self.cooperative && self.team && command == "tick" {
             args["teamTick"] = json!(true);
         }
@@ -281,6 +282,7 @@ async fn connection(
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit());
     let mut ticket = Ticket {
+        business_clock: clock,
         join,
         team,
         cooperative: room_code || room_scene,
@@ -289,6 +291,7 @@ async fn connection(
         subscriptions,
         subscribed: false,
     };
+    let clock = clock.for_realtime_phases();
     let valid_uid = state.autochess_uid_is_valid(ticket.join.uid);
     let joined = if valid_shape && valid_uid {
         match ticket.command(state, clock, "connect", json!({})).await {
@@ -575,6 +578,7 @@ async fn connection(
                             || old["round"] != snapshot["round"]
                             || old["sceneLost"] != snapshot["sceneLost"]
                             || old["specialPreparation"] != snapshot["specialPreparation"]
+                            || boss_preparation_changed(&old, &snapshot)
                             || teammate_changed(&old, &snapshot))
                     {
                         send_update(&mut writer, &ticket, &old, &snapshot).await?;
@@ -762,6 +766,13 @@ fn teammate_changed(previous: &Value, current: &Value) -> bool {
         .any(|(index, (old, new))| index != own && old != new)
 }
 
+// 席位状态包不含领袖分组和共享生命，休整期间这两项变化都需要重发场景。
+fn boss_preparation_changed(previous: &Value, current: &Value) -> bool {
+    matches!(string(current, "phase"), "preparation" | "specialPreparation")
+        && !current["bossTeamHp"].is_null()
+        && (current["groups"] != previous["groups"] || current["bossTeamHp"] != previous["bossTeamHp"])
+}
+
 async fn send_update(
     writer: &mut (impl AsyncWrite + Unpin),
     ticket: &Ticket<'_>,
@@ -825,12 +836,8 @@ async fn send_update(
             return send(writer, ticket.project(current, false)?).await;
         }
     }
-    // 席位状态包不含领袖分组和共享生命，休整中有人离开时需同步完整场景。
-    let boss_preparation_changed = ticket.cooperative
-        && matches!(string(current, "phase"), "preparation" | "specialPreparation")
-        && !string(&current["current"], "bossId").is_empty()
-        && (current["groups"] != previous["groups"] || current["boss"]["teamHp"] != previous["boss"]["teamHp"]);
-    if ticket.team || boss_preparation_changed || current["phase"] != previous["phase"] || current["round"] != previous["round"]
+    if ticket.team || boss_preparation_changed(previous, current)
+        || current["phase"] != previous["phase"] || current["round"] != previous["round"]
         || current["sceneLost"] != previous["sceneLost"]
     {
         send(writer, ticket.project(current, false)?).await

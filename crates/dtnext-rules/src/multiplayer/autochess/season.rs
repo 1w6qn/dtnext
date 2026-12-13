@@ -535,7 +535,6 @@ struct CheckedSeason {
     activity: String,
     version: String,
     partition: PartitionStamp,
-    has_run: bool,
     bonus: Option<i64>,
     checked_at: i64,
     next_start: i64,
@@ -563,22 +562,22 @@ impl AccountSquads {
             None
         } else {
             state.partition_stamp("autochessPerm").map(|stamp| {
-                (stamp, state.get_i64(&regulation_bonus_path(activity)), simulation::has_run(state, activity))
+                (stamp, state.get_i64(&regulation_bonus_path(activity)))
             })
         };
-        let reusable = self.season.as_ref().zip(inputs.as_ref()).is_some_and(|(last, (stamp, bonus, has_run))| {
+        let reusable = self.season.as_ref().zip(inputs.as_ref()).is_some_and(|(last, (stamp, bonus))| {
             last.package.as_ptr() == Arc::as_ptr(package)
                 && last.data.as_ptr() == Arc::as_ptr(data)
                 && last.activity == activity && last.version == version
                 && (last.checked_at..last.next_start).contains(&now)
                 && last.partition.matches(stamp)
-                && last.bonus == *bonus && last.has_run == *has_run
+                && last.bonus == *bonus
         });
         if !refresh_season(state, package, data, activity, version, now, reusable)? {
             return Ok(());
         }
         // 只复用整次刷新未改写的分区，避免把本轮解锁结果当成已经核对过的输入。
-        if let Some((partition, bonus, has_run)) = inputs.filter(|(before, _, _)| {
+        if let Some((partition, bonus)) = inputs.filter(|(before, _)| {
             !reusable && state.partition_stamp("autochessPerm").is_some_and(|after| before.matches(&after))
         }) {
             let modes = data.season(activity, version).and_then(|s| s.get("modeDataDict"));
@@ -592,7 +591,6 @@ impl AccountSquads {
                 activity: activity.to_owned(),
                 version: version.to_owned(),
                 partition,
-                has_run,
                 bonus,
                 checked_at: now,
                 next_start,
@@ -708,12 +706,6 @@ fn refresh_permanent(
         ("farmCoin", json!(0)), ("soldOut", json!(false)), ("missionPoint", json!({"point": 0, "recv": []})),
     ] {
         current.entry(key.to_string()).or_insert(value);
-    }
-    if !simulation::has_run(state, activity_id) {
-        let team = object(current, "team")?;
-        for key in ["teamId", "serverAddress", "serverToken"] {
-            team.insert(key.into(), json!(""));
-        }
     }
     let modes = object(current, "mode")?;
     let rows = season.get("modeDataDict").and_then(Value::as_object)

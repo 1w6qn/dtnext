@@ -64,12 +64,10 @@ pub struct EffectState {
     next_coin: i32,
     purchase_bonus_coin: i32,
     round_refreshes: u32,
-    skill_uses: u8,
+    directive_progress: BTreeMap<String, effect_skill::DirectiveProgress>,
     selected_directive: Option<String>,
     directive_choice: Option<effect_skill::DirectiveChoice>,
-    skill_available_round: u8,
     round_directive_uses: BTreeMap<String, u8>,
-    skill_cost_discount: i32,
     previous_coin_cost: i32,
     skill_bond_max_add: BTreeMap<i32, i16>,
     extra_preparation_end: Option<(i32, u8)>,
@@ -297,7 +295,7 @@ impl EffectState {
                 StdRng::seed_from_u64((u64::from(self.seed as u32) << 8) | u64::from(round));
             for candidates in characters.values() {
                 let unit = candidates[rng.gen_range(0..candidates.len())];
-                for id in economy.intrinsic.ids(season, &unit.chess_id) {
+                for id in economy.character_bond_ids(season, unit) {
                     if let Some(status) = bonds.get_mut(id) {
                         add_activated_bond_layer(season, id, status, layer);
                     }

@@ -20,6 +20,13 @@ const MAP_TILE: u8 = 5;
 const CHAR: i32 = 0;
 const EQUIP: u8 = 1;
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub(super) struct DirectiveProgress {
+    uses: u8,
+    available_round: u8,
+    cost_discount: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BattleSkillEffect {
@@ -157,9 +164,6 @@ impl EffectState {
             .ok_or_else(|| RuleError::bad_request("卫戍协议指令选项不存在"))?;
         self.selected_directive = Some(option.unit_id.clone());
         self.directive_choice = None;
-        self.skill_uses = 0;
-        self.skill_cost_discount = 0;
-        self.skill_available_round = 0;
         Ok(())
     }
 
@@ -187,10 +191,11 @@ impl EffectState {
         let count = byte(&skill["skillAvailCount"]);
         // FBO keeps the numeric enum values from the client instead of JSON names.
         let availability = &skill["skillAvailType"];
+        let progress = self.directive_progress.get(id).copied().unwrap_or_default();
         let round_uses = self.round_directive_uses.get(id).copied().unwrap_or_default();
         let (used_count, limit) = match (availability.as_i64(), availability.as_str()) {
-            (Some(3), _) | (_, Some("COOLDOWN")) => (self.skill_uses, 0),
-            (Some(2), _) | (_, Some("ALL_LIMIT")) => (self.skill_uses, count),
+            (Some(3), _) | (_, Some("COOLDOWN")) => (progress.uses, 0),
+            (Some(2), _) | (_, Some("ALL_LIMIT")) => (progress.uses, count),
             (Some(1), _) | (_, Some("ROUND_RESET")) => (round_uses, count),
             _ => (round_uses, 0),
         };
@@ -198,10 +203,10 @@ impl EffectState {
             .find(|effect| effect.key == "skill_cost_grow_per_use")
             .and_then(|effect| effect.number("count").ok())
             .unwrap_or(0)
-            .saturating_mul(i32::from(self.skill_uses));
+            .saturating_mul(i32::from(progress.uses));
         let cost = i32::from(byte(&skill["skillCost"]))
             .saturating_add(growth)
-            .saturating_sub(self.skill_cost_discount)
+            .saturating_sub(progress.cost_discount)
             .clamp(0, i32::from(u8::MAX)) as u8;
         let skill_band = skill["bandId"].as_str().unwrap_or(band_id);
         let yan_summons = band_id == "band_yan2"
@@ -223,12 +228,12 @@ impl EffectState {
                 && (skill_band != "band_protect"
                     || season["modeDataDict"][mode_id]["modeType"] == "MULTI"
                     || season["modeDataDict"][mode_id]["modeType"] == 2)
-                && round >= self.skill_available_round
+                && round >= progress.available_round
                 && (limit == 0 || used_count < limit),
             cost,
             used_count,
             limit,
-            available_round: self.skill_available_round,
+            available_round: progress.available_round,
             unlock_progress,
             unlock_target,
         }
@@ -310,7 +315,7 @@ impl EffectState {
         let effect = active_skill(context.season, status.id).ok_or_else(unavailable)?;
         let mut next = economy.clone();
         let mut effects = self.clone();
-        let mut rng = effects.skill_rng(context.round);
+        let mut rng = effects.skill_rng(context.round, status.id);
         effects.spend_skill(&mut next, &status)?;
         match (skill["targetType"].as_str(), target_type, params) {
             (Some("NO_TARGET"), NO_TARGET, []) => {
@@ -327,7 +332,7 @@ impl EffectState {
                     return Err(unavailable());
                 }
                 effects
-                    .use_on_character(context, &mut next, &effect, skill, &character, &mut rng)?;
+                    .use_on_character(context, &mut next, &effect, status.id, &character, &mut rng)?;
             }
             (Some("SHOP_SLOT"), SHOP_SLOT, [slot_id]) => {
                 if effect.key == "skill_mark_shop_equip_tag" {
@@ -425,7 +430,7 @@ impl EffectState {
         let coin =
             u8::try_from(effect.number("coin")?).map_err(|_| effect.invalid_parameter("coin"))?;
         self.spend_skill(economy, &status)?;
-        self.skill_available_round = context
+        self.progress_mut(status.id).available_round = context
             .round
             .saturating_add(byte(&skill["skillAvailCount"]));
         Ok((id.to_owned(), *position, coin))
@@ -448,7 +453,7 @@ impl EffectState {
                 }
                 let reward = rng.gen_range(min..=max);
                 economy.coin = add_coin(economy.coin, reward)?;
-                self.skill_available_round = context.round.saturating_add(reward as u8);
+                self.progress_mut(id).available_round = context.round.saturating_add(reward as u8);
             }
             "skill_next_equip_buy_discount" => {
                 if effect.number("times")? != 1 {
@@ -479,7 +484,7 @@ impl EffectState {
                         "skill_cost_round_grow_reset_on_use" | "skill_cost_reduce_on_buy_bond"
                     )
                 }) {
-                    self.skill_cost_discount = 0;
+                    self.progress_mut(id).cost_discount = 0;
                 }
             }
             "skill_take_shop_char" | "skill_gain_all_shop_char" => {
@@ -498,7 +503,7 @@ impl EffectState {
                     slots.shuffle(rng);
                     slots.truncate(count);
                 } else {
-                    self.skill_cost_discount = 0;
+                    self.progress_mut(id).cost_discount = 0;
                 }
                 for slot in slots {
                     let good = economy.goods.remove(&slot).ok_or_else(unavailable)?;
@@ -538,7 +543,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         effect: &Buff<'_>,
-        skill: &Value,
+        skill_id: &str,
         character: &Character,
         rng: &mut StdRng,
     ) -> Result<(), RuleError> {
@@ -563,18 +568,16 @@ impl EffectState {
             }
             "skill_act_bond_grow_garr_cnt" => {
                 let bonds: Vec<_> = economy
-                    .bonds
-                    .iter()
-                    .filter(|(id, status)| {
-                        status.is_active && economy.intrinsic.has_bond(context.season, &character.chess_id, id)
-                    })
-                    .map(|(id, _)| id.clone())
+                    .character_bond_ids(context.season, character)
+                    .into_iter()
+                    .filter(|id| economy.bonds.get(*id).is_some_and(|status| status.is_active))
                     .collect();
                 let layers = effect
                     .number("initial_count")?
                     .min(effect.number("max_count")?);
                 economy.grant_bond_layers(context.season, context.mode_id, bonds, layers)?;
-                self.skill_available_round = context
+                let skill = &context.season["skillInfoDataDict"][skill_id];
+                self.progress_mut(skill_id).available_round = context
                     .round
                     .saturating_add(byte(&skill["skillAvailCount"]));
             }
@@ -774,12 +777,12 @@ impl EffectState {
         round: u8,
         economy: &Economy,
     ) -> Result<(), RuleError> {
-        for effect in buffs(season, self.directive_id(season, band_id, round, economy))
+        let id = self.directive_id(season, band_id, round, economy);
+        for effect in buffs(season, id)
             .filter(|effect| effect.key == "skill_cost_round_grow_reset_on_use")
         {
-            self.skill_cost_discount = self
-                .skill_cost_discount
-                .saturating_add(effect.number("delta")?);
+            let progress = self.progress_mut(id);
+            progress.cost_discount = progress.cost_discount.saturating_add(effect.number("delta")?);
         }
         Ok(())
     }
@@ -791,16 +794,13 @@ impl EffectState {
         purchased: &ShopGood,
     ) -> Result<(), RuleError> {
         let season = context.season;
-        for effect in buffs(
-            season,
-            self.directive_id(season, context.band_id, context.round, economy),
-        )
-        .filter(|effect| effect.key == "skill_cost_reduce_on_buy_bond")
+        let id = self.directive_id(season, context.band_id, context.round, economy);
+        for effect in buffs(season, id)
+            .filter(|effect| effect.key == "skill_cost_reduce_on_buy_bond")
         {
             if economy.intrinsic.has_bond(season, &purchased.chess_id, effect.text("bond")?) {
-                self.skill_cost_discount = self
-                    .skill_cost_discount
-                    .saturating_add(effect.number("count")?);
+                let progress = self.progress_mut(id);
+                progress.cost_discount = progress.cost_discount.saturating_add(effect.number("count")?);
             }
         }
         Ok(())
@@ -814,16 +814,22 @@ impl EffectState {
         let cost = i32::from(status.cost);
         economy.spend(cost)?;
         self.round_coin_cost = self.round_coin_cost.saturating_add(cost);
-        self.skill_uses = self.skill_uses.saturating_add(1);
+        let progress = self.progress_mut(status.id);
+        progress.uses = progress.uses.saturating_add(1);
         let uses = self.round_directive_uses.entry(status.id.to_owned()).or_default();
         *uses = uses.saturating_add(1);
         Ok(())
     }
 
-    fn skill_rng(&self, round: u8) -> StdRng {
+    fn progress_mut(&mut self, id: &str) -> &mut DirectiveProgress {
+        self.directive_progress.entry(id.to_owned()).or_default()
+    }
+
+    fn skill_rng(&self, round: u8, id: &str) -> StdRng {
+        let uses = self.directive_progress.get(id).map_or(0, |progress| progress.uses);
         let seed = (u64::from(self.seed as u32) << 16)
             | (u64::from(round) << 8)
-            | u64::from(self.skill_uses);
+            | u64::from(uses);
         StdRng::seed_from_u64(seed)
     }
 }

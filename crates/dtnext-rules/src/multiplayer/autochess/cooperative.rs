@@ -347,10 +347,14 @@ fn admit(
         return Err(RuleError::bad_request("当前卫戍协议模式不可联合"));
     }
     season::check_entry(state, activity)?;
-    if has_run(state, activity) {
-        return Err(RuleError::bad_request("请先结束当前卫戍协议个人模拟"));
-    }
     let (active, version) = season::active_version(data, now)?;
+    if let Some(run) = Run::read(state, activity)? {
+        if !run.stale_lobby(data, version) {
+            return Err(RuleError::bad_request("请先结束当前卫戍协议个人模拟"));
+        }
+        state.remove_value(&Run::path(activity))?;
+        clear_team(state, activity)?;
+    }
     season::refresh(state, package, data, now)?;
     let content = data
         .season(active, version)
@@ -437,6 +441,7 @@ impl Room {
         let mut seat = admit(state, package, data, uid, now, args, identity, false)?;
         seat.ready = true;
         seat.search_range = auto_match.then_some(range);
+        let now = args["phaseNow"].as_i64().unwrap_or(now);
         let (phase, deadline) = if auto_match {
             (RoomPhase::Matching, now.saturating_add(match_time(data)))
         } else {
@@ -675,13 +680,14 @@ impl Room {
         now: i64,
         mut identity: RunIdentity,
         search_range: Option<i64>,
+        phase_now: i64,
     ) -> Result<i64, RuleError> {
         let invited = search_range.is_none();
         if self.index(uid).is_ok() {
             return Ok(0);
         }
         if self.disbanded
-            || self.is_expired(now)
+            || self.is_expired(phase_now)
             || !matches!(self.phase, RoomPhase::Building | RoomPhase::Matching)
         {
             return Ok(4);
@@ -689,8 +695,8 @@ impl Room {
         if self.seats.len() == MAX_SEATS {
             return Ok(5);
         }
-        if (self.phase == RoomPhase::Matching && now >= self.deadline)
-            || (!invited && !self.is_matchmaking(now))
+        if (self.phase == RoomPhase::Matching && phase_now >= self.deadline)
+            || (!invited && !self.is_matchmaking(phase_now))
         {
             return Ok(4);
         }
@@ -719,7 +725,7 @@ impl Room {
         seat.ready = self.phase == RoomPhase::Matching;
         self.seats.push(seat);
         if self.phase == RoomPhase::Matching && self.seats.len() == MAX_SEATS {
-            self.start_briefing(package, data, now)?;
+            self.start_briefing(package, data, phase_now)?;
         }
         self.changed();
         Ok(0)
@@ -768,21 +774,18 @@ impl Room {
         Ok(())
     }
 
-    pub fn scene(&self, data: &AutoChessData, uid: &str, wanted: &str) -> Result<Value, RuleError> {
-        let seat = &self.seats[self.index(uid)?];
-        Ok(
-            if self.phase.is_lobby()
-                || seat.run.scene_id != wanted
-                || seat.settled
-                || seat.run.season(data).is_err()
-            {
-                json!({"result": 6, "sceneId": "", "address": "", "token": ""})
-            } else {
-                let mut value = seat.run.scene_info();
-                value["result"] = json!(0);
-                value
-            },
-        )
+    pub fn scene(
+        &mut self, data: &AutoChessData, uid: &str, wanted: &str, address: &str,
+    ) -> Result<Value, RuleError> {
+        let index = self.index(uid)?;
+        let seat = &self.seats[index];
+        if self.phase.is_lobby() || seat.run.scene_id != wanted || seat.settled || seat.run.season(data).is_err() {
+            return Ok(json!({"result": 6, "sceneId": "", "address": "", "token": ""}));
+        }
+        self.set_address(uid, address)?;
+        let mut value = self.seats[index].run.scene_info();
+        value["result"] = json!(0);
+        Ok(value)
     }
 
     fn token_scope(&self, index: usize, args: &Value) -> Result<bool, RuleError> {
@@ -995,7 +998,7 @@ impl Room {
 
     fn expire_loading(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
         for seat in &mut self.seats {
-            if !seat.ready {
+            if seat.alive() && !seat.ready {
                 finish(&mut seat.run, now, 1);
                 seat.earns_rewards = false;
             }
@@ -1921,7 +1924,7 @@ impl Room {
                 self.match_open = args["matchFlag"] == true;
             }
             (true, "changeMode", RoomPhase::Building) if owner => {
-                self.change_mode(state, package, data, text(args, "modeId"), now)?;
+                self.change_mode(state, package, data, text(args, "modeId"), args["businessNow"].as_i64().unwrap_or(now))?;
             }
             (true, "startMatch", RoomPhase::Building) if owner && self.all_ready() => {
                 if self.match_open && self.seats.len() < MAX_SEATS {
@@ -2351,8 +2354,7 @@ impl Room {
             return Err(RuleError::bad_request("卫戍协议场景不匹配"));
         }
         if action == "multiBattleStart" {
-            if run.login_time.is_none() {
-                run.login_time = Some(crate::battle::report::login_time_of(state));
+            if run.refresh_report_login(state) {
                 self.changed();
             }
             return Ok(json!({"result": 0, "battleId": self.seats[index].run.battle_id}));
@@ -2371,6 +2373,7 @@ impl Room {
         package: &Package,
         data: &AutoChessData,
         uid: &str,
+        now: i64,
     ) -> Result<Value, RuleError> {
         let index = self.index(uid)?;
         let seat = &self.seats[index];
@@ -2392,6 +2395,11 @@ impl Room {
         let mut response = settlement::settle_cooperative(
             state, package, data, &seat.run, seat.earns_rewards, first_leave,
         )?;
+        if !data.is_legacy() && seat.earns_rewards && seat.run.game_code == 3
+            && data.active_version(now).is_some_and(|(active, _)| active == activity)
+        {
+            season::refresh(state, package, data, now)?;
+        }
         let output = &mut response["gameSettleData"];
         let finished = self.phase == RoomPhase::Finished;
         output["gameFinished"] = json!(finished);
@@ -2477,11 +2485,8 @@ impl Room {
         let selected = observer.unwrap_or(index);
         let own = &seat.run;
         let mut view = own.view(team, data);
-        let view_round = self
-            .seats
-            .iter()
-            .find(|seat| seat.alive())
-            .map_or(own.round, |seat| seat.run.round);
+        // 全员退场时仍保留场景到达的最后一轮，个人战绩由各席独立投影。
+        let view_round = self.seats.iter().map(|seat| seat.run.round).max().unwrap_or(own.round);
         let phase = serde_json::to_value(self.phase).expect("room phase");
         if team && self.phase.is_lobby() {
             view["scene"] = json!({});
@@ -2557,20 +2562,21 @@ impl Room {
                 player
             })
             .collect::<Vec<_>>());
-        view["boss"] = self.boss.as_ref().map(|boss| {
-            // 隐秘休整仍需上一战历史补帧，共享生命则按开战时的存活席和待到账援护计算。
-            let hp = if matches!(self.phase, RoomPhase::Preparation | RoomPhase::SpecialPreparation) {
-                self.seats.iter().enumerate().filter(|(_, seat)| seat.alive())
-                    .map(|(i, seat)| seat.run.hp.saturating_add(self.pending_protection.get(&i).copied().unwrap_or(0)))
-                    .sum::<i64>()
-            } else {
-                i64::from(boss.team_hp)
-            };
-            json!({
-                "history":boss.history_for(index as u8), "lastSavedStep":boss.last_saved_step(),
-                "hp":boss.initial_hp, "teamHp":hp,
-            })
-        }).unwrap_or(Value::Null);
+        // 常规领袖休整还没有战斗实例，隐秘休整则需保留上一战历史补帧。
+        if matches!(self.phase, RoomPhase::Preparation | RoomPhase::SpecialPreparation)
+            && own.rounds.get(&view_round).is_some_and(|round| !round.boss_id.is_empty())
+        {
+            let hp = self.seats.iter().enumerate().filter(|(_, seat)| seat.alive())
+                .map(|(i, seat)| seat.run.hp.saturating_add(self.pending_protection.get(&i).copied().unwrap_or(0)))
+                .sum::<i64>();
+            view["bossTeamHp"] = json!(hp);
+        } else if let Some(boss) = &self.boss {
+            view["bossTeamHp"] = json!(boss.team_hp);
+        }
+        view["boss"] = self.boss.as_ref().map(|boss| json!({
+            "history":boss.history_for(index as u8), "lastSavedStep":boss.last_saved_step(),
+            "hp":boss.initial_hp,
+        })).unwrap_or(Value::Null);
         // 领袖开战后，退出席仍属于原始部署，不能重排其他席位的组号和敌波归属。
         view["groups"] = match self.boss.as_ref().filter(|_| self.phase == RoomPhase::Battle) {
             Some(boss) => json!(boss.deployment_groups()),
