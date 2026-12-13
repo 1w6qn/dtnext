@@ -440,36 +440,12 @@ pub(in crate::rlv2) fn battle_boxes(current: &Value, pkg: &Package, stage: &str,
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return json!({});
     };
-    let Some(probs) = scrap::row(&detail, "Stages", stage)
-        .and_then(|row| row.list("BoxProb"))
-        .filter(|list| !list.is_empty())
-    else {
-        return json!({});
-    };
-    let Some(constants) = detail.table("GameConst") else {
-        return json!({});
-    };
-    let ids = ["NormBoxTrapId", "RareBoxTrapId", "BadBoxTrapId"];
-    let choices = ids
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| probs.f32(*index).is_some_and(|weight| weight > 0.0))
-        .filter_map(|(_, id)| constants.str(id))
-        .collect::<Vec<_>>();
-    if choices.is_empty() {
+    if !scrap::row(&detail, "Stages", stage).and_then(|row| row.list("BoxProb"))
+        .is_some_and(|slots| !slots.is_empty())
+    {
         return json!({});
     }
-    let mut boxes = Map::new();
-    let mut rng = SeededRng::new(seed);
-    let first = rng_below(&mut rng, choices.len());
-    boxes.insert(choices[first].into(), json!(1));
-    if choices.len() == 1 {
-        boxes.insert(choices[first].into(), json!(2));
-    } else {
-        let next = (first + 1 + rng_below(&mut rng, choices.len() - 1)) % choices.len();
-        boxes.insert(choices[next].into(), json!(1));
-    }
-    Value::Object(boxes)
+    super::super::battle::roll_chests(&detail, stage, &mut SeededRng::new(seed), 1.0, Some(2))
 }
 
 pub(in crate::rlv2) fn upgrade_hope(current: &Value, upgrade: bool) -> i64 {

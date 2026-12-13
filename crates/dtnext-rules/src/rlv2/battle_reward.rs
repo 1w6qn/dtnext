@@ -306,9 +306,10 @@ pub(super) fn grant_reward_item(
     let phantom_exploring = theme == "rogue_1" && player["state"] != "INIT";
     match kind.as_str() {
         "GOLD" => {
-            add_property_i64(player, "gold", count);
-            if theme == "rogue_3" && count > 0 && player["state"].as_str() != Some("INIT") {
-                run_counter_add(state, &["samiGold"], count);
+            if theme == "rogue_3" {
+                super::sami_modes::grant_gold(state, player, count);
+            } else {
+                add_property_i64(player, "gold", count);
             }
             if phantom_exploring && count > 0 {
                 run_counter_add(state, &["goldGained"], count);
@@ -733,6 +734,9 @@ pub(super) fn grant_reward_item(
         "ACTIVE_TOOL" if theme == "rogue_5" && count > 0 => {
             add_active_tool(current, id, now);
             run_counter_add(state, &["activeTools"], 1);
+        }
+        "EXPLORE_TOOL" if theme == "rogue_3" && count > 0 => {
+            super::sami_modes::gain_tool(state, current, id, count, now)?;
         }
         "EXPLORE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_explore_tool(current, id, count, now);

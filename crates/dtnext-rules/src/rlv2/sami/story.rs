@@ -59,13 +59,15 @@ pub(in crate::rlv2) fn prepare_floor(
         .filter_map(exploration::node_pos_x)
         .max()
         .unwrap_or(0);
-    if floor == 5 {
-        if let Some(stage) = super::super::sami_modes::boss_stage(current, floor_seed) {
-            if let Some(index) = column(nodes, last, false) {
-                set_node(nodes, truth, &index, 4, Some(stage));
-            }
-            return Ok(());
+    let investigation = sami_modes::investigation(current);
+    if investigation.is_some() && floor == 5 {
+        if let (Some(stage), Some(index)) = (
+            sami_modes::boss_stage(current, floor_seed),
+            column(nodes, last, false),
+        ) {
+            set_node(nodes, truth, &index, 4, Some(stage));
         }
+        return Ok(());
     }
     let mut rng = SeededRng::new(floor_seed);
     let grade = current["game"]["equivalentGrade"]
@@ -73,7 +75,7 @@ pub(in crate::rlv2) fn prepare_floor(
         .or_else(|| current["game"]["modeGrade"].as_i64())
         .unwrap_or(0);
     let boss = match floor {
-        3 => {
+        3 if !matches!(investigation, Some(6 | 13)) => {
             let count = if expansion_open(detail, 1, now) { 3 } else { 2 };
             Some(1 + rng_below(&mut rng, count) as i64)
         }
@@ -90,6 +92,10 @@ pub(in crate::rlv2) fn prepare_floor(
             set_node(nodes, truth, &index, 4, Some(&stage));
         }
     }
+    // 固定路线、交替列和奇偶层已限定节点，保留其他调查的特殊节点补位。
+    if matches!(investigation, Some(4 | 6 | 7 | 12 | 13)) {
+        return Ok(());
+    }
     if (2..=5).contains(&floor) {
         let additions = [(5, EV_SACRIFICE), (6, EV_PORTAL), (7, EV_EXPEDITION)];
         let mut candidates: Vec<_> = nodes
@@ -104,7 +110,7 @@ pub(in crate::rlv2) fn prepare_floor(
             .collect();
         for (buff, ty) in additions {
             if !candidates.is_empty()
-                && (sami_modes::investigation(current).is_some() || sami_progress::unlocked(state, buff))
+                && (investigation.is_some() || sami_progress::unlocked(state, buff))
             {
                 let pick = rng_below(&mut rng, candidates.len());
                 let index = candidates.swap_remove(pick);
@@ -123,7 +129,7 @@ pub(in crate::rlv2) fn prepare_floor(
             pin(state, &key, &index, "scene_ro3_story1_enter")?;
         }
     }
-    if sami_modes::investigation(current).is_none() && (3..=6).contains(&floor)
+    if (3..=6).contains(&floor)
         && blackstream_mechanics::has_relic(current, ROAD)
         && !blackstream_mechanics::has_relic(current, FLOWER)
         && crate::ext::ext_get_i64(state, &["rlv2", "run", "sami", "roadFloor"]) == Some(floor)
@@ -443,9 +449,9 @@ pub(in crate::rlv2) fn portal_variation(current: &Value, zone: &str) -> Option<&
     .find(|id| values.iter().any(|value| value.as_str() == Some(id)))
 }
 
-pub(in crate::rlv2) fn enter_portal(current: &Value, player: &mut Value, zone: &str) {
+pub(in crate::rlv2) fn enter_portal(state: &mut PlayerState, current: &Value, player: &mut Value, zone: &str) {
     match portal_variation(current, zone) {
-        Some("variation_shop") => add_property_i64(player, "gold", 15),
+        Some("variation_shop") => sami_modes::grant_gold(state, player, 15),
         Some("variation_6") => {
             add_hp(player, "max", 3);
             add_hp(player, "current", 3);
@@ -679,7 +685,7 @@ pub(in crate::rlv2) fn confirm_expedition_return(
                 Some("rogue_3_vision") => {
                     super::super::sami_chaos::change_vision(&mut current, pkg, count)
                 }
-                Some("rogue_3_gold") => add_property_i64(&mut current["player"], "gold", count),
+                Some("rogue_3_gold") => sami_modes::grant_gold(state, &mut current["player"], count),
                 _ => {}
             }
         }

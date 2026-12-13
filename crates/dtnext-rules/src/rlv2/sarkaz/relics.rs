@@ -481,15 +481,6 @@ pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> BattleFact
     facts
 }
 
-pub(in crate::rlv2) fn box_count(boxes: &Value) -> i64 {
-    boxes
-        .as_object()
-        .into_iter()
-        .flat_map(|rows| rows.values())
-        .filter_map(Value::as_i64)
-        .sum()
-}
-
 pub(in crate::rlv2) fn battle_boxes(
     pkg: &Package,
     detail: &Record<'_>,
@@ -500,30 +491,8 @@ pub(in crate::rlv2) fn battle_boxes(
     if super::super::sarkaz_challenge::id(current) == Some(12) {
         return super::super::sarkaz_challenge::battle_boxes(current, pkg, stage, battle_seed);
     }
-    let mut boxes = Map::new();
-    let Some(slots) = scrap::row(detail, "Stages", stage).and_then(|row| row.list("BoxProb"))
-    else {
-        return Value::Object(boxes);
-    };
-    let mut rng = SeededRng::new(battle_seed);
-    let boost = if super::super::sarkaz_era::prosperity(current) {
-        2.0
-    } else {
-        1.0
-    };
-    for index in 0..slots.len() {
-        let chance = f64::from(slots.f32(index).unwrap_or_default()) * boost;
-        if rng_chance(&mut rng, chance.min(1.0)) {
-            let id = match rng_below(&mut rng, 13) {
-                0..=8 => BOX_IDS[0],
-                9..=11 => BOX_IDS[1],
-                _ => BOX_IDS[2],
-            };
-            let count = boxes.get(id).and_then(Value::as_i64).unwrap_or(0);
-            boxes.insert(id.into(), json!(count + 1));
-        }
-    }
-    Value::Object(boxes)
+    let boost = if super::super::sarkaz_era::prosperity(current) { 2.0 } else { 1.0 };
+    super::super::battle::roll_chests(detail, stage, &mut SeededRng::new(battle_seed), boost, None)
 }
 
 fn chest_gold(pkg: &Package, current: &Value, outcome: &super::super::battle::BattleOutcome) -> i64 {

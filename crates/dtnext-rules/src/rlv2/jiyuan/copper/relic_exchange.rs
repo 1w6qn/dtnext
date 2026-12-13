@@ -4,7 +4,7 @@ use crate::ext::{ext_get, ext_remove, ext_set};
 const EXCHANGE: &[&str] = &["rlv2", "run", "jiyuanRelicExchange"];
 const CUP: &str = "rogue_5_relic_legacy_120";
 const LOCK: &str = "rogue_5_relic_farmer_1";
-pub(super) const UPGRADED_LOCK: &str = "rogue_5_relic_farmer_2";
+pub(in crate::rlv2) const UPGRADED_LOCK: &str = "rogue_5_relic_farmer_2";
 
 enum Trade {
     Normal,
@@ -145,14 +145,9 @@ pub(in crate::rlv2) fn resolve(
             _ => (tier - 2) as usize,
         };
         let (scene, accept) = trade.result(variant);
-        let archive = candidate.get(&["rlv2", "outer", THEME, "collect", "relic"]).unwrap_or_default();
         let config = active_pool_config(&mut candidate, THEME)?;
-        let pool = divine::relic_pool(&detail, &current, false).into_iter()
+        let pool = jiyuan_mechanics::relic_pool(&mut candidate, &detail, &current, false).into_iter()
             .filter(|item| rarity(&detail, item).is_some()
-                && scrap::row(&detail, "Items", item).is_some_and(|row| {
-                    row.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
-                        || archive[item]["state"].as_i64().unwrap_or(0) >= 1
-                })
                 && relic_buffs(pkg, THEME, item).is_some())
             .collect::<Vec<_>>();
         let mut ids = if id == LOCK {

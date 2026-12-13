@@ -5,7 +5,33 @@ use super::exploration::{
 use super::*;
 use super::content::stage_pool;
 
-// 移动开战与战斗结算
+// BoxProb 是按位置排列的 double 数组，箱型分布未公开，沿用 9:3:1 的估算。
+pub(super) fn roll_chests(
+    detail: &Record<'_>, stage: &str, rng: &mut SeededRng, boost: f64, guaranteed: Option<usize>,
+) -> Value {
+    let Some(constants) = detail.table("GameConst") else { return json!({}) };
+    let slots = scrap::row(detail, "Stages", stage).and_then(|row| row.list("BoxProb"));
+    let count = guaranteed.unwrap_or_else(|| slots.as_ref().map_or(0, |slots| {
+        (0..slots.len()).filter(|&i| slots.f64(i).is_some_and(|p| rng_chance(rng, (p * boost).min(1.0)))).count()
+    }));
+    let mut boxes = Map::new();
+    for _ in 0..count {
+        let field = match rng_below(rng, 13) {
+            0..=8 => "NormBoxTrapId",
+            9..=11 => "RareBoxTrapId",
+            _ => "BadBoxTrapId",
+        };
+        if let Some(id) = constants.str(field) {
+            let amount = boxes.get(id).and_then(Value::as_i64).unwrap_or(0);
+            boxes.insert(id.into(), json!(amount + 1));
+        }
+    }
+    Value::Object(boxes)
+}
+
+pub(super) fn chest_count(boxes: &Value) -> i64 {
+    boxes.as_object().into_iter().flat_map(Map::values).filter_map(Value::as_i64).sum()
+}
 
 /// 一场战斗的权威结果：battleFinish 请求里的 data（AES 战报）解密后得到。
 #[derive(Debug, Clone)]
@@ -415,7 +441,7 @@ pub(super) fn start_battle_at_node(
         let battle = &mut player["pending"][0]["content"]["battle"];
         battle["isFailProtect"] = json!(super::sami_modes::retreat_cost(pkg, &current, node_type).is_some());
         if super::sami_modes::investigation(&current) == Some(3) {
-            battle["chestCnt"] = json!(boxes.as_object().map_or(0, Map::len));
+            battle["chestCnt"] = json!(chest_count(&boxes));
         }
     }
     if theme == "rogue_5" {
@@ -440,7 +466,7 @@ pub(super) fn start_battle_at_node(
         let boxes = super::sarkaz_relics::battle_boxes(pkg, &detail, &current, &stage_id, seed(now, &theme, &battle_id));
         let battle = &mut player["pending"][0]["content"]["battle"];
         if super::sarkaz_challenge::id(&current) == Some(12) {
-            battle["chestCnt"] = json!(super::sarkaz_relics::box_count(&boxes));
+            battle["chestCnt"] = json!(chest_count(&boxes));
         }
         battle["boxInfo"] = boxes;
         battle["isFailProtect"] = json!(super::sarkaz_rescue::protection(
@@ -688,7 +714,7 @@ fn start_queued_battle_inner(
             runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
             let boxes = super::sarkaz_relics::battle_boxes(pkg, &detail, &current, &stage, seed(now, &theme, &battle_id));
             if super::sarkaz_challenge::id(&current) == Some(12) {
-                battle.insert("chestCnt".into(), json!(super::sarkaz_relics::box_count(&boxes)));
+                battle.insert("chestCnt".into(), json!(chest_count(&boxes)));
             }
             battle.insert("boxInfo".into(), boxes);
             let protect = super::sarkaz_rescue::protection(
@@ -730,7 +756,7 @@ fn start_queued_battle_inner(
             let kind = map["zones"][&zone_key]["nodes"][&node_index]["type"].as_i64().unwrap_or(0);
             battle.insert("isFailProtect".into(), json!(super::sami_modes::retreat_cost(pkg, &current, kind).is_some()));
             if id == 3 {
-                battle.insert("chestCnt".into(), json!(boxes.as_object().map_or(0, Map::len)));
+                battle.insert("chestCnt".into(), json!(chest_count(&boxes)));
             }
         }
         battle.insert("boxInfo".into(), boxes);
@@ -1180,7 +1206,7 @@ fn battle_finish_inner(
     run_counter_add(state, &["killEnemy"], outcome.kill_cnt);
     let event_index = next_event_index(state)?;
     let mut push_messages = Vec::new();
-    let mut sami_heal = 0;
+    let mut sami_hp_delta = 0;
     if theme == "rogue_3" && !outcome.interrupt
         && (!outcome.give_up || state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("CHALLENGE"))
     {
@@ -1220,7 +1246,7 @@ fn battle_finish_inner(
                 .ok_or_else(|| RuleError::internal("缺少萨米主题内容"))?;
             let rows = super::sami_modes::level_table(&detail, &current)
                 .ok_or_else(|| RuleError::internal("缺少调查等级表"))?;
-            let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome)
+            let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome, victory, stage)
                 .ok_or_else(|| RuleError::internal("缺少调查击杀熟练度配置"))?;
             let exp = super::sami_progress::battle_exp(state, pkg, &current, exp);
             let bonuses = super::phantom_battle::relic_modifiers(pkg, &current, "up_reward", "rogue_3_exp");
@@ -1253,7 +1279,7 @@ fn battle_finish_inner(
             }
         }
         if victory {
-            sami_heal = super::sami_chaos::victory_effects(
+            sami_hp_delta = super::sami_chaos::victory_effects(
                 state, pkg, &mut current, &mut player, snapshot["battleId"].as_str().unwrap_or_default(),
             )?;
             run_counter_add(state, &["wonStages", stage], 1);
@@ -1337,10 +1363,7 @@ fn battle_finish_inner(
         if matches!(node_type, EV_BATTLE_SHOP | EV_SHOP)
             && map::shop_stages(&theme).is_some_and(|stages| stages.contains(&stage))
         {
-            if outcome.blackstream_trader_escaped && !outcome.give_up && !outcome.interrupt {
-                let gold = player["property"]["gold"].as_i64().unwrap_or(0).clamp(0, 99);
-                add_property_i64(&mut player, "gold", -gold);
-            }
+            super::blackstream_battle::settle_shop_loot(&mut player, outcome);
             super::blackstream_battle::close_shop(
                 state, &current, &zone.to_string(), &node_index, victory,
             )?;
@@ -1626,7 +1649,7 @@ fn battle_finish_inner(
                 let current = state
                     .get(&["rlv2", "current"])
                     .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
-                let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome)
+                let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome, victory, stage)
                     .unwrap_or_else(|| super::sami_chaos::battle_exp(&current, zone, node_type, stage));
                 exp_bonus.extend(super::phantom_battle::relic_modifiers(pkg, &current, "up_reward", "rogue_3_exp"));
                 let exp = super::sami_progress::battle_exp(state, pkg, &current, exp);
@@ -1703,8 +1726,8 @@ fn battle_finish_inner(
         if recovered > 0 {
             earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + recovered);
         }
-        if sami_heal > 0 {
-            earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + sami_heal);
+        if sami_hp_delta != 0 {
+            earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + sami_hp_delta);
         }
         if phantom.hp_reward > 0 {
             earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + phantom.hp_reward);
@@ -1870,11 +1893,11 @@ fn battle_finish_inner(
                     let current = state.get(&["rlv2", "current"])
                         .ok_or_else(|| RuleError::internal("岁兽残识对局缺失"))?;
                     let mut rewards = super::portal::sky_battle_rewards(
-                        &detail,
+                        state, &detail,
                         &current,
                         now,
                         snapshot["battleId"].as_str().unwrap_or_default(),
-                    );
+                    )?;
                     super::jiyuan_combat::append_gold(pkg, &current, rl05_base.map_or(0, |base| base.1), &mut rewards);
                     let copper_gift = super::jiyuan_copper::battle_drops(pkg, &current, &mut rewards);
                     super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot, copper_gift);
@@ -1921,8 +1944,12 @@ fn battle_finish_inner(
                             }
                         }
                         if elite {
-                            let pool = item_pool(&detail, &theme, "relic");
-                            if let Some(id) = pool.get(rng_below(&mut rng, pool.len())) {
+                            let current = state.get(&["rlv2", "current"])
+                                .ok_or_else(|| RuleError::internal("界园对局缺失"))?;
+                            let pool = super::jiyuan_mechanics::relic_pool(state, &detail, &current, false);
+                            let config = active_pool_config(state, &theme)?;
+                            if let Some(index) = pool_index(&mut rng, &pool, config.as_ref(), PoolKind::ItemRelic) {
+                                let id = &pool[index];
                                 rewards.push(json!({"index": rewards.len(), "done": 0, "items": [{"id": id, "count": 1, "sub": 0}]}));
                             }
                         }
@@ -1969,6 +1996,9 @@ fn battle_finish_inner(
                             }
                         }
                         let investigation = super::sami_modes::investigation(&current);
+                        if investigation.is_some() && node_type & 4 != 0 {
+                            super::sami_modes::boss_tools(pkg, &detail, &current, battle_id, now, &mut rewards);
+                        }
                         ordinary_rewards = matches!(investigation, None | Some(2));
                         if matches!(investigation, None | Some(3)) && outcome.sami_box_gold > 0 {
                             let index = rewards.len().min(1);

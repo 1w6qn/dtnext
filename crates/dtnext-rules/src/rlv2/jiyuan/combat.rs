@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use super::super::*;
 
 const THEME: &str = "rogue_5";
@@ -949,17 +947,7 @@ pub(in crate::rlv2) fn duel_rewards(
         reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
     }
     if won && matches!(group, 2 | 3) {
-        let held: BTreeSet<_> = current["inventory"]["relic"]
-            .as_object()
-            .into_iter()
-            .flat_map(|items| items.values())
-            .filter_map(|item| item["id"].as_str())
-            .collect();
-        let pool: Vec<_> = item_pool(detail, THEME, "relic")
-            .into_iter()
-            .filter(|id| !held.contains(id.as_str()))
-            .collect();
-        if let Some(id) = pick_n(roll ^ 2, &pool, 1).first() {
+        if let Some(id) = jiyuan_mechanics::pick_relics(state, detail, &current, false, roll ^ 2, 1)?.first() {
             reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
         }
     }

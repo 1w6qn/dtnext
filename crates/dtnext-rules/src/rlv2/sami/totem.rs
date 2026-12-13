@@ -412,7 +412,7 @@ pub fn use_totem(
         add_hp(player, "current", node_count.saturating_mul(2));
     }
     if cause_id == "G_E7" {
-        add_property_i64(player, "gold", node_count.saturating_mul(4));
+        super::modes::grant_gold(state, player, node_count.saturating_mul(4));
     }
     clamp_hp_current(player);
 

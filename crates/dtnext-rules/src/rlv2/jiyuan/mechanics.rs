@@ -647,6 +647,46 @@ pub(in crate::rlv2) fn settle_stele(
     Ok(())
 }
 
+pub(in crate::rlv2) fn relic_pool(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &Value,
+    rare: bool,
+) -> Vec<String> {
+    let archive = state.get(&["rlv2", "outer", THEME, "collect", "relic"]).unwrap_or_default();
+    let held: BTreeSet<_> = current["inventory"]["relic"].as_object().into_iter()
+        .flat_map(|items| items.values().filter_map(|item| item["id"].as_str()))
+        .collect();
+    dtnext_data::record::key_values(detail.list("Items"))
+        .filter(|(id, row)| {
+            row.i64("Type") == Some(9)
+                && row.i64("Rarity").is_some_and(|r| r >= if rare { 3 } else { 2 })
+                && !held.contains(*id)
+                && !matches!(*id, TOWER | jiyuan_copper::relic_exchange::UPGRADED_LOCK)
+                && id.starts_with("rogue_5_")
+                && !id.contains("_boss_")
+                && !id.starts_with("rogue_5_relic_final_")
+                && !id.starts_with("rogue_5_relic_explore_")
+                && (row.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
+                    || archive[*id]["state"].as_i64().unwrap_or(0) >= 1)
+        })
+        .map(|(id, _)| id.to_owned())
+        .collect()
+}
+
+pub(in crate::rlv2) fn pick_relics(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &Value,
+    rare: bool,
+    random: u64,
+    count: usize,
+) -> Result<Vec<String>, RuleError> {
+    let config = active_pool_config(state, THEME)?;
+    let pool = relic_pool(state, detail, current, rare);
+    Ok(pick_pool_n(random, &pool, count, config.as_ref(), PoolKind::ItemRelic))
+}
+
 pub(in crate::rlv2) fn battle_rewards(
     detail: &Record<'_>,
     stage: &str,
@@ -1070,8 +1110,22 @@ pub(in crate::rlv2) fn validate_squad(state: &mut PlayerState, squad: &Value) ->
     Ok(())
 }
 
+fn promote_returning(state: &mut PlayerState, pkg: &Package, op: &mut Value) -> bool {
+    if op["upgradeLimited"] != true {
+        return false;
+    }
+    let Some(owned) = super::super::recruit::upgrade_source(state, pkg, op)
+        .filter(|owned| owned["evolvePhase"] == 2) else {
+        return false;
+    };
+    super::super::recruit::project_direct_upgrade(&owned, op);
+    run_counter_add(state, &["upgradeChar"], 1);
+    true
+}
+
 pub(in crate::rlv2) fn final_roster(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
     choice: &str,
 ) -> Result<(), RuleError> {
@@ -1079,6 +1133,7 @@ pub(in crate::rlv2) fn final_roster(
         .pointer("/troop/chars")
         .and_then(Value::as_object)
         .ok_or_else(|| RuleError::internal("当前队伍缺失"))?;
+    let mut guided = Vec::new();
     let mut removed = Vec::new();
     let mut details = Map::new();
     for (inst, ch) in chars {
@@ -1087,10 +1142,21 @@ pub(in crate::rlv2) fn final_roster(
         } else {
             current["troop"]["expeditionDetails"][inst].as_i64() == Some(GUIDED)
         };
-        if !stays {
+        if stays && choice == "choice_ro5_end3_1" {
+            guided.push(inst.clone());
+        } else if !stays {
             removed.push(json!(inst));
             details.insert(inst.clone(), json!(NON_GUIDED));
         }
+    }
+    if !guided.is_empty() {
+        let mut back = Vec::new();
+        for inst in guided {
+            let upgraded = promote_returning(state, pkg, &mut current["troop"]["chars"][&inst]);
+            back.push(json!({"instId": inst, "isUpgrade": upgraded, "isCure": false, "isCandle": false}));
+        }
+        current["troop"]["expeditionReturn"] = json!({"char": back, "rewards": []});
+        current["troop"]["hasExpeditionReturn"] = json!(true);
     }
     if let Some(old) = current["troop"]["expeditionDetails"].as_object() {
         for inst in old.keys().filter(|inst| !details.contains_key(*inst)) {
@@ -1194,15 +1260,7 @@ pub(in crate::rlv2) fn on_new_floor(
         };
         let mut upgraded = false;
         if matches!(ty.as_i64(), Some(0 | 2)) {
-            if op["upgradeLimited"] == true {
-                if let Some(owned) = super::super::recruit::upgrade_source(state, pkg, op)
-                    .filter(|owned| owned["evolvePhase"] == 2)
-                {
-                    super::super::recruit::project_direct_upgrade(&owned, op);
-                    run_counter_add(state, &["upgradeChar"], 1);
-                    upgraded = true;
-                }
-            }
+            upgraded = promote_returning(state, pkg, op);
             // PRTS《岁的界园志异》先行一步仅列奖励种类，690cf020 未给基础数量，暂估每人 5 锭、2 票。
             let mut tickets = 2i64;
             let kind = if ty == 2 { "CANDLE" } else { "NORMAL" };
@@ -1246,8 +1304,12 @@ pub(in crate::rlv2) fn on_new_floor(
     if !rewards.is_empty() {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
             .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
-        for reward in &rewards {
+        for reward in &mut rewards {
+            let before = player["property"]["gold"].as_i64().unwrap_or_default();
             grant_reward_item(state, pkg, THEME, &detail, player, current, reward, now)?;
+            if reward["id"] == "rogue_5_gold" {
+                reward["count"] = json!(player["property"]["gold"].as_i64().unwrap_or_default() - before);
+            }
         }
         state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
     }

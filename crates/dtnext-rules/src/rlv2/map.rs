@@ -29,6 +29,8 @@ use super::{RLV2_DETAILS, RLV2_TABLE};
 mod castle;
 mod config;
 mod rogue5;
+mod investigation;
+pub(super) use investigation::generate_investigation;
 
 pub(super) fn jiyuan_battle_pool(detail: &Record<'_>, zone: i64, difficulty: &str) -> Vec<String> {
     rogue5::battle_pool(detail, zone, difficulty)
@@ -978,9 +980,7 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid
 }
 
-/// rogue_3：4 列 9/10 节点；x0 两个起点战斗（关卡不同），x3 两个 BATTLE_SHOP 终点；
-/// 非起点列按迷雾规则下发 type=256 + visibility。
-fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
+fn sami_opening_heights(seed: u64) -> Vec<usize> {
     // 抓包 6 份样本只有 2/3/2、2/3/3、2/2/3 三种列高组合（节点数 9 或 10），
     // 从不存在 2/2 的中间列：h1 偏向 3，h1=2 时 h2 强制 3。
     let mut rng = Rng::new(seed, "map|y_size|rogue_3|1|1");
@@ -993,7 +993,12 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     } else {
         2
     };
-    let mut grid = Grid::new(seed, "1", 1, 1, vec![2, h1, h2, 2], None);
+    vec![2, h1, h2, 2]
+}
+
+/// rogue_3：4 列 9/10 节点；x0 两个起点战斗（关卡不同），x3 两个 BATTLE_SHOP 终点。
+fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
+    let mut grid = Grid::new(seed, "1", 1, 1, sami_opening_heights(seed), None);
     let normal = stage_pool(detail, "ro3_n_1_");
     let n = normal.len();
     if n > 0 {

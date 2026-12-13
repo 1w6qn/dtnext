@@ -385,28 +385,6 @@ fn result(coin: &Coins, family: &str, id: u16, outcome: &mut Outcome) -> u16 {
     }
 }
 
-pub(super) fn relic_pool(detail: &Record<'_>, current: &Value, rare: bool) -> Vec<String> {
-    let held: BTreeSet<_> = current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|relics| relics.values().filter_map(|item| item["id"].as_str()))
-        .collect();
-    records(detail, "Items")
-        .into_iter()
-        .filter_map(|(id, row)| {
-            (row.i64("Type") == Some(9)
-                && !held.contains(id)
-                && row
-                    .i64("Rarity")
-                    .is_some_and(|rarity| rarity >= if rare { 3 } else { 2 })
-                && !matches!(id, jiyuan_mechanics::TOWER | super::relic_exchange::UPGRADED_LOCK)
-                && !id.starts_with("rogue_5_relic_final_")
-                && !id.starts_with("rogue_5_relic_explore_"))
-            .then(|| id.to_owned())
-        })
-        .collect()
-}
-
 fn coin_counts<'a>(
     pkg: &Package,
     coins: &BTreeMap<&str, Record<'_>>,
@@ -431,11 +409,13 @@ fn coin_counts<'a>(
 }
 
 pub(in crate::rlv2) fn project_options(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     player: &Value,
     scene: &mut Value,
+    config: Option<&RunPoolConfig>,
 ) {
     let Some(options) = scene["choices"].as_object_mut() else {
         return;
@@ -473,12 +453,12 @@ pub(in crate::rlv2) fn project_options(
         .map(|n| format!("choice_ro5_chest_{n}"))
         .filter(|id| options.get(id).and_then(Value::as_i64) == Some(1))
         .collect();
-    let pool = relic_pool(detail, current, false);
+    let pool = jiyuan_mechanics::relic_pool(state, detail, current, false);
     let start = current["game"]["start"].as_i64().unwrap_or(0);
     let random_seed = seed(start, THEME, &format!("chest|{}", player["cursor"]));
     for (id, relic) in active
         .into_iter()
-        .zip(pick_n(random_seed, &pool, 3.min(pool.len())))
+        .zip(pick_pool_n(random_seed, &pool, 3, config, PoolKind::ItemRelic))
     {
         scene["choiceAdditional"][id]["rewards"] = json!([{"id":relic,"count":1,"type":"ITEM"}]);
     }
@@ -564,8 +544,7 @@ pub(in crate::rlv2) fn begin(
         }
     }
     if outcome.relics > 0 {
-        let pool = relic_pool(detail, current, outcome.rare);
-        for id in pick_n(random_seed ^ 1, &pool, outcome.relics.min(pool.len())) {
+        for id in jiyuan_mechanics::pick_relics(state, detail, current, outcome.rare, random_seed ^ 1, outcome.relics)? {
             outcome.item(&id, 1);
         }
     }
@@ -837,8 +816,7 @@ pub(in crate::rlv2) fn followup(
             };
             gain_wrath(state, pkg, current, wrath)?;
         }
-        let pool = relic_pool(detail, current, false);
-        for id in pick_n(rng.next_f64().to_bits(), &pool, relics.min(pool.len())) {
+        for id in jiyuan_mechanics::pick_relics(state, detail, current, false, rng.next_f64().to_bits(), relics)? {
             grant(state, pkg, detail, current, player, &id, 1, now)?;
         }
         return Ok(true);
@@ -871,8 +849,7 @@ pub(in crate::rlv2) fn followup(
             grant_ticket(state, pkg, detail, current, player, now, event, 1)?;
         }
         "choice_ro5_spband_49" | "choice_ro5_spband1_37" => {
-            let pool = relic_pool(detail, current, false);
-            for id in pick_n(rng.next_f64().to_bits(), &pool, 3.min(pool.len())) {
+            for id in jiyuan_mechanics::pick_relics(state, detail, current, false, rng.next_f64().to_bits(), 3)? {
                 grant(state, pkg, detail, current, player, &id, 1, now)?;
             }
             grant(
@@ -982,14 +959,13 @@ pub(in crate::rlv2) fn followup(
                     .then(|| slot.clone())
                 })
                 .collect();
-            let pool = relic_pool(detail, current, false);
-            let count = slots.len().min(pool.len());
-            for (slot, replacement) in
-                slots
-                    .into_iter()
-                    .take(count)
-                    .zip(pick_n(rng.next_f64().to_bits(), &pool, count))
-            {
+            let replacements = jiyuan_mechanics::pick_relics(
+                state, detail, current, false, rng.next_f64().to_bits(), slots.len(),
+            )?;
+            if replacements.len() != slots.len() {
+                return Err(RuleError::bad_request("批量交换没有足够可用的收藏品"));
+            }
+            for (slot, replacement) in slots.into_iter().zip(replacements) {
                 current["inventory"]["relic"]
                     .as_object_mut()
                     .ok_or_else(|| RuleError::internal("界园收藏品状态缺失"))?

@@ -154,6 +154,9 @@ pub(super) fn build_shop_content(
         if kind == "relic" {
             return relic_pool.clone();
         }
+        if kind == "ticket" && theme_no == 5 {
+            return super::jiyuan_mechanics::profession_tickets(detail);
+        }
         item_pool(detail, theme, kind).into_iter().filter(|id| available(id)).collect()
     };
     let mut specs: Vec<(String, i64)> = Vec::new();
@@ -591,15 +594,24 @@ fn apply_sami_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goods:
     }
 }
 
-// 界园的映射池有八组，双职业券只有四种。按同一分队的职业表生成现有单职业券。
+// 前四组有对应的协议券，岁影回音的其余组合回退到分队减免希望的职业。
 fn jiyuan_shop_tickets(pkg: &Package, current: &Value, detail: &Record<'_>) -> Vec<String> {
     let mut tickets = std::collections::BTreeSet::new();
     for row in current["inventory"]["relic"].as_object().into_iter().flat_map(|rows| rows.values()) {
         let Some(id) = row["id"].as_str().filter(|_| row["used"] != true) else { continue };
         let Some(buffs) = relic_buffs(pkg, "rogue_5", id) else { continue };
-        if !buffs.iter().any(|buff| buff.key == "change_shop_slot_pool"
-            && buff.text("mapping").is_some_and(|mapping| mapping.starts_with("pool_recruit_2:pool_recruit_double_")))
-        {
+        let Some(ticket) = buffs.iter().filter(|buff| buff.key == "change_shop_slot_pool")
+            .find_map(|buff| {
+                let mapping = buff.text("mapping")?;
+                let (slot, pool) = mapping.split_once(':')?;
+                if !matches!(slot, "pool_recruit_2" | "pool_shop_upgrade") {
+                    return None;
+                }
+                let group = pool.strip_prefix("pool_recruit_double_")?;
+                Some(format!("rogue_5_recruit_ticket_double_{group}"))
+            }) else { continue };
+        if scrap::row(detail, "RecruitTickets", &ticket).is_some() {
+            tickets.insert(ticket);
             continue;
         }
         for jobs in buffs.iter().filter(|buff| buff.key == "recruit_cost").filter_map(|buff| buff.text("profession")) {

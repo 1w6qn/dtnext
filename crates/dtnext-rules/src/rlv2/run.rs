@@ -697,14 +697,14 @@ pub fn choose_initial_explore_tool(
         player["state"] = json!("WAIT_MOVE");
     }
     current["player"] = player.clone();
-    add_explore_tool(&mut current, &item_id, count, now);
+    if current["game"]["theme"] == "rogue_3" && current["game"]["mode"] == "CHALLENGE" {
+        super::sami_modes::gain_tool(state, &mut current, &item_id, count, now)?;
+    } else {
+        add_explore_tool(&mut current, &item_id, count, now);
+    }
     state.set_value(&["rlv2", "current", "player"], player)?;
     if let Some(inventory) = current.get("inventory").cloned() {
         state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    }
-    if current["game"]["theme"].as_str() == Some("rogue_3") && current["game"]["mode"].as_str() == Some("CHALLENGE") {
-        state.set_value(&["rlv2", "outer", "rogue_3", "challenge", "collect", "exploreTool", &item_id],
-            json!({"state":2,"progress":null}))?;
     }
     Ok(true)
 }

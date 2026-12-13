@@ -500,14 +500,12 @@ pub(super) fn module_state(
         out.insert("dice".into(), json!({ "id": "", "count": count }));
     }
     if module.table("Chaos").is_some() {
-        // curMaxValue=4 来自参考实现（内容包只有 ChaosRanges 的 8/7/4 三档与 MaxChaosLevel=8，
-        // 没有初值字段；先用参考实现值，等官服 createGame 抓包校正）。
         out.insert(
             "chaos".into(),
             json!({
                 "value": 0,
                 "level": 0,
-                "curMaxValue": sami_chaos::initial_threshold(pkg, mode, mode_grade),
+                "curMaxValue": sami_chaos::initial_threshold(pkg, mode, mode_grade, predefined),
                 "chaosList": [],
                 "predict": "",
                 "deltaChaos": { "dValue": 0, "preLevel": 0, "afterLevel": 0, "dChaos": [] },

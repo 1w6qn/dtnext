@@ -286,6 +286,8 @@ fn choice_deterministic_items(
     } else if theme == "rogue_2" { super::caerula_archive::pool(state, detail, current, kind)
     } else if theme == super::sami_story::THEME && kind == "relic" {
         super::sami_chaos::relic_pool(state, detail, current, now)
+    } else if theme == "rogue_5" && kind == "relic" {
+        super::jiyuan_mechanics::relic_pool(state, detail, current, false)
     } else { item_pool(detail, theme, kind) };
     if pool.is_empty() {
         return rewards;
@@ -2145,7 +2147,7 @@ fn select_choice_inner(
                     merge_generated_zones(&mut map, &generated);
                     current["map"] = map;
                     crate::ext::ext_set(state, &["rlv2", "truth", &zone_index.to_string()], truth)?;
-                    super::sami_story::enter_portal(&current, &mut player, &zone_index.to_string());
+                    super::sami_story::enter_portal(state, &current, &mut player, &zone_index.to_string());
                     map_changed = true;
                 }
                 player["cursor"] = json!({ "zone": zone_index, "position": null });
@@ -2246,7 +2248,7 @@ fn select_choice_inner(
         CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL
             if theme == "rogue_5" && matches!(choice, "choice_ro5_end2_1" | "choice_ro5_end3_1") =>
         {
-            super::jiyuan_mechanics::final_roster(state, &mut current, choice)?;
+            super::jiyuan_mechanics::final_roster(state, pkg, &mut current, choice)?;
             let seq = next_event_index(state)?;
             events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq));
             set_event_seq(state, seq + 1)?;
@@ -2563,7 +2565,7 @@ fn select_choice_inner(
         for event in &mut events {
             if let Some(scene) = event.pointer_mut("/content/scene") {
                 super::jiyuan_mechanics::filter_scene(state, &current, scene);
-                super::jiyuan_copper::divine_project_options(pkg, &detail, &current, &player, scene);
+                super::jiyuan_copper::divine_project_options(state, pkg, &detail, &current, &player, scene, pool_config.as_ref());
                 super::jiyuan_copper::agent::project_box(scene, choice, &event_index, now);
             }
         }

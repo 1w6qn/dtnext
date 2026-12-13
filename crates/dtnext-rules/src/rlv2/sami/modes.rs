@@ -21,6 +21,13 @@ pub(in crate::rlv2) fn investigation(current: &Value) -> Option<u8> {
         .ok()
 }
 
+pub(in crate::rlv2) fn grant_gold(state: &mut PlayerState, player: &mut Value, count: i64) {
+    add_property_i64(player, "gold", count);
+    if count > 0 && player["state"] != "INIT" {
+        run_counter_add(state, &["samiGold"], count);
+    }
+}
+
 fn completed(outer: &Value, id: &str) -> bool {
     outer["challenge"]["grade"][id].as_i64() == Some(2)
         || outer["challenge"]["reward"][id].as_i64() == Some(1)
@@ -373,6 +380,8 @@ pub(in crate::rlv2) fn battle_exp(
     current: &Value,
     kind: i64,
     outcome: &BattleOutcome,
+    won: bool,
+    stage: &str,
 ) -> Option<i64> {
     let challenge = investigation(current)?;
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
@@ -400,6 +409,8 @@ pub(in crate::rlv2) fn battle_exp(
             .saturating_mul(scores.first().copied().unwrap_or(0)),
     );
     let node_factor = match kind {
+        _ if !won => 100,
+        1 if challenge == 6 && stage.starts_with("ro3_b_") => 300,
         2 => 150,
         4 => 300,
         _ => 100,
@@ -503,6 +514,34 @@ pub(in crate::rlv2) fn level_table(
             })
             .collect(),
     )
+}
+
+pub(in crate::rlv2) fn boss_tools(
+    pkg: &Package, detail: &Record<'_>, current: &Value, battle_id: &str, now: i64, rewards: &mut Vec<Value>,
+) {
+    if !relic_buffs(pkg, THEME, "rogue_3_feature_explore").into_iter().flatten().any(|buff| {
+        buff.key == "boss_extra_3_in_1" && buff.text("pool_id").as_deref() == Some("pool_explore_tools")
+    }) {
+        return;
+    }
+    let tools = current["inventory"]["exploreTool"].as_object();
+    let pool: Vec<_> = key_values(detail.list("ExploreTools"))
+        .filter(|(id, _)| !tools.is_some_and(|slots| slots.values().any(|tool| tool["id"] == *id)))
+        .map(|(id, _)| id.to_owned()).collect();
+    let items: Vec<_> = pick_n(seed(now, THEME, &format!("boss-tools|{battle_id}")), &pool, 3)
+        .into_iter().enumerate().map(|(sub, id)| json!({"id":id,"count":1,"sub":sub})).collect();
+    if !items.is_empty() {
+        rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
+    }
+}
+
+pub(in crate::rlv2) fn gain_tool(
+    state: &mut PlayerState, current: &mut Value, id: &str, count: i64, now: i64,
+) -> Result<(), RuleError> {
+    add_explore_tool(current, id, count, now);
+    state.set_value(&["rlv2", "outer", THEME, "challenge", "collect", "exploreTool", id],
+        json!({"state":2,"progress":null}))?;
+    Ok(())
 }
 
 pub(in crate::rlv2) fn level_rewards(

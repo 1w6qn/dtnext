@@ -180,22 +180,8 @@ pub(in crate::rlv2) fn start_values(
     let rolls = (0..1 + extra)
         .map(|_| json!(1 + rng_below(&mut rng, face.max(1) as usize)))
         .collect::<Vec<_>>();
-    let mut boxes = Map::new();
-    if let Some(rows) = detail.list("Stages") {
-        let stage_row = rows.find_by_str("Key", stage)
-            .and_then(|row| row.table("Value"));
-        if let Some(probs) = stage_row.and_then(|row| row.list("BoxProb")) {
-            for (i, trap) in BOX_TRAPS.iter().enumerate() {
-                if probs
-                    .f32(i)
-                    .is_some_and(|prob| rng_chance(&mut rng, f64::from(prob)))
-                {
-                    boxes.insert((*trap).into(), json!(1));
-                }
-            }
-        }
-    }
-    (json!(rolls), Value::Object(boxes))
+    let boxes = super::super::battle::roll_chests(detail, stage, &mut rng, 1.0, None);
+    (json!(rolls), boxes)
 }
 
 #[derive(Default)]

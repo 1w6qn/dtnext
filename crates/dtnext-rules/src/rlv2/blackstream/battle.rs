@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 const BATTLE: &[&str] = &["rlv2", "battle"];
 const THEME: &str = "rogue_6";
+const TRADER: &str = "enemy_2153_shcan";
 
 pub(in crate::rlv2) fn trader_escaped(report: &Value) -> bool {
     report["battleData"]["stats"]["enemyStats"]
@@ -12,10 +13,43 @@ pub(in crate::rlv2) fn trader_escaped(report: &Value) -> bool {
         .flatten()
         .any(|row| {
             let key = &row["Key"];
-            key["enemyId"] == "enemy_2153_shcan"
+            key["enemyId"] == TRADER
                 && (key["counterType"] == "REACH_EXIT" || key["counterType"] == 2)
                 && row["Value"].as_i64().unwrap_or(0) > 0
         })
+}
+
+pub(in crate::rlv2) fn settle_shop_loot(player: &mut Value, outcome: &BattleOutcome) {
+    if outcome.give_up || outcome.interrupt {
+        return;
+    }
+    if outcome.blackstream_trader_escaped {
+        let gold = player["property"]["gold"].as_i64().unwrap_or(0).clamp(0, 99);
+        add_property_i64(player, "gold", -gold);
+    } else if !outcome.enemy_kills.contains_key(TRADER) {
+        return;
+    }
+    let Some(pending) = player["pending"].as_array_mut() else { return };
+    pending.retain_mut(|event| {
+        if event["type"] != "BATTLE_SHOP" {
+            return true;
+        }
+        if outcome.blackstream_trader_escaped {
+            return false;
+        }
+        // 战报尚未确认保险柜拾取与货位的对应关系。击倒暂开放首件余货，保留原货位编号。
+        let Some(goods) = event["content"]["battleShop"]["goods"].as_array_mut() else {
+            return false;
+        };
+        let mut kept = false;
+        for good in goods {
+            if good["count"].as_i64().unwrap_or(0) > 0 {
+                good["count"] = json!(i64::from(!kept));
+                kept = true;
+            }
+        }
+        kept
+    });
 }
 
 pub(in crate::rlv2) fn close_shop(
