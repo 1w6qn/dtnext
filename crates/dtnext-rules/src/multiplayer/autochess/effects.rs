@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -84,7 +84,6 @@ pub struct EffectState {
     earned_traits: BTreeMap<String, i32>,
     overflow_rewards: Vec<String>,
     overflow_character_rewards: Vec<String>,
-    pending_special_recruits: VecDeque<(i32, i32)>,
     round_coin_cost: i32,
     round_gained_characters: i32,
     bond_receipts: BTreeMap<i16, BondReceipt>,
@@ -328,7 +327,6 @@ impl EffectState {
         self.directive_choice = None;
         self.credit_next_round(next_round_coin)?;
         self.carry_coin = carry;
-        self.pending_special_recruits.clear();
         if super::data::is_regulation_version(version_id) {
             economy.discard_overflow_equipment();
             self.overflow_character_rewards.clear();

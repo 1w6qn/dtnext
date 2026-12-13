@@ -537,6 +537,10 @@ impl Economy {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let mut next = self.clone();
         next.restock(&shop, false, preferred)?;
+        // 指令保留冻结商品，只有实际补入干员时才结算本次刷新。
+        if !next.goods.values().any(|good| good.chess_type == CHAR && !good.is_frozen) {
+            return Err(RuleError::bad_request("卫戍协议无可刷新的干员栏位"));
+        }
         *self = next;
         Ok(())
     }

@@ -124,7 +124,6 @@ impl EffectState {
         self.retry_reward_characters(context, after)?;
         self.retain_character_targets(after);
         self.on_new_characters(context, before, after)?;
-        self.reveal_special_recruit(context, after)?;
         self.retry_reward_equipment(context.season, after)?;
         after.refresh_item_bonds(context.season, context.mode_id)
     }
@@ -519,38 +518,31 @@ impl EffectState {
         Ok(())
     }
 
-    pub(super) fn queue_special_recruit(&mut self, tier: i32, source: i32) {
-        self.pending_special_recruits.push_back((tier, source));
-    }
-
-    fn reveal_special_recruit(
-        &mut self,
+    pub(super) fn queue_sale_recruit(
+        &self,
         context: &EffectContext<'_>,
         economy: &mut Economy,
+        tier: i32,
+        source: i32,
     ) -> Result<(), RuleError> {
-        while economy.special_goods.is_empty() {
-            let Some((tier, source)) = self.pending_special_recruits.pop_front() else {
+        let mut pool = character_candidates(
+            context.data, context.season, context.mode_id, context.squad, tier,
+        )?;
+        pool.retain(|option| {
+            character_tier(context.season, &option.chess_id).ok() == Some(tier)
+        });
+        let mut rng = self.reward_rng(context.round, source);
+        let mut offers = std::collections::BTreeMap::new();
+        for slot in 0..3 {
+            if pool.is_empty() {
                 break;
-            };
-            let mut pool = character_candidates(
-                context.data,
-                context.season,
-                context.mode_id,
-                context.squad,
-                tier,
-            )?;
-            pool.retain(|option| matches!(character_tier(context.season, &option.chess_id), Ok(level) if level == tier));
-            let mut rng = self.reward_rng(context.round, source);
-            for slot in 0..3 {
-                if pool.is_empty() {
-                    break;
-                }
-                let mut offer = pool.swap_remove(rng.gen_range(0..pool.len()));
-                offer.slot_id = slot;
-                offer.price = 0;
-                economy.special_goods.insert(slot, offer);
             }
+            let mut offer = pool.swap_remove(rng.gen_range(0..pool.len()));
+            offer.slot_id = slot;
+            offer.price = 0;
+            offers.insert(slot, offer);
         }
+        economy.enqueue_special_goods(offers);
         Ok(())
     }
 
