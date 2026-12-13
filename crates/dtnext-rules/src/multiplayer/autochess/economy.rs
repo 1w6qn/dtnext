@@ -1705,7 +1705,7 @@ impl Economy {
         Ok(())
     }
 
-    fn is_deployed(&self, inst_id: i32) -> bool {
+    pub(super) fn is_deployed(&self, inst_id: i32) -> bool {
         self.positions
             .get(&inst_id)
             .is_some_and(|position| self.board_cells.battlefield.contains(&position.position))

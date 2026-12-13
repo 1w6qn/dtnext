@@ -326,7 +326,7 @@ impl EffectState {
                     .get(instance_id)
                     .cloned()
                     .ok_or_else(unavailable)?;
-                if !is_deployed(&next, *instance_id) {
+                if !next.is_deployed(*instance_id) {
                     return Err(unavailable());
                 }
                 effects
@@ -855,7 +855,7 @@ fn preferred_refresh(
             let deployed: BTreeSet<_> = economy
                 .characters
                 .values()
-                .filter(|unit| is_deployed(economy, unit.inst_id))
+                .filter(|unit| economy.is_deployed(unit.inst_id))
                 .map(|unit| normal_character(context.season, &unit.chess_id))
                 .collect();
             candidates.retain(|good| deployed.contains(good.chess_id.as_str()));
@@ -976,13 +976,6 @@ fn pool(context: &EffectContext<'_>, tier: i32) -> Result<Vec<ShopGood>, RuleErr
         context.squad,
         tier,
     )
-}
-
-fn is_deployed(economy: &Economy, instance_id: i32) -> bool {
-    economy
-        .positions
-        .get(&instance_id)
-        .is_some_and(|position| economy.board_cells.battlefield.contains(&position.position))
 }
 
 fn normal_character<'a>(season: &'a Value, chess_id: &'a str) -> &'a str {

@@ -21,7 +21,7 @@ pub(super) fn preparation_bonds(
     let board: Vec<_> = economy
         .characters
         .values()
-        .filter(|unit| is_deployed(economy, unit))
+        .filter(|unit| economy.is_deployed(unit.inst_id))
         .collect();
     let bench: Vec<_> = economy
         .characters
@@ -40,7 +40,7 @@ pub(super) fn preparation_bonds(
                     .and_then(|value| value["valueStr"].as_str())
                 {
                     None => true,
-                    Some("character_target_inboard") => is_deployed(economy, unit),
+                    Some("character_target_inboard") => economy.is_deployed(unit.inst_id),
                     _ => false,
                 }
             })
@@ -58,7 +58,7 @@ pub(super) fn preparation_bonds(
                     }
                 }
                 "SERVER_ONCE_GOLD" if event == "SERVER_PREP_FIN"
-                    && (is_deployed(economy, unit) || is_in_reserve(economy, unit)) =>
+                    && (economy.is_deployed(unit.inst_id) || is_in_reserve(economy, unit)) =>
                 {
                     let count = effect.number("count")?;
                     if count < 0 {
@@ -201,7 +201,7 @@ pub(super) fn start_round(
     let units: Vec<_> = economy
         .characters
         .values()
-        .filter(|unit| is_deployed(economy, unit))
+        .filter(|unit| economy.is_deployed(unit.inst_id))
         .cloned()
         .collect();
     let mut pool: Vec<_> = season["trapShopChessDatas"]
@@ -293,7 +293,7 @@ fn start_condition(
                 .characters
                 .values()
                 .filter(|target| {
-                    is_deployed(economy, target)
+                    economy.is_deployed(target.inst_id)
                         && economy.positions[&target.inst_id].position >> 16 == row
                 })
                 .count() as i32;
@@ -347,13 +347,13 @@ pub(super) fn record_survivor_bonds(
         .filter_map(|row| {
             let id = i32::try_from(row["instanceId"].as_i64()?).ok()?;
             let unit = economy.characters.get(&id)?;
-            (row["hpRatio"].as_u64()? > 0 && is_deployed(economy, unit)).then_some(id)
+            (row["hpRatio"].as_u64()? > 0 && economy.is_deployed(unit.inst_id)).then_some(id)
         })
         .collect();
     for unit in economy
         .characters
         .values()
-        .filter(|unit| is_deployed(economy, unit))
+        .filter(|unit| economy.is_deployed(unit.inst_id))
     {
         for effect in garrison_effects(season, unit, "SERVER_BATTLE_FIN")
             .filter(|row| row.key == "SERVER_ADD_ACTIVATED_BOND_BY_ALIVE_CHAR")
@@ -379,7 +379,7 @@ pub(super) fn end_sale_prices(
     for unit in economy
         .characters
         .values()
-        .filter(|unit| is_deployed(economy, unit))
+        .filter(|unit| economy.is_deployed(unit.inst_id))
     {
         let mut price = unit.sold_price;
         for effect in preparation_effects(season, economy, unit, "SERVER_PREP_FIN")
@@ -611,7 +611,7 @@ pub(super) fn after_refresh(
     for unit in economy
         .characters
         .values()
-        .filter(|unit| is_deployed(economy, unit) || is_in_reserve(economy, unit))
+        .filter(|unit| economy.is_deployed(unit.inst_id) || is_in_reserve(economy, unit))
     {
         for effect in garrison_effects(season, unit, "SERVER_REFRESH_SHOP")
             .filter(|row| row.key == "SERVER_GAIN_BOND_LAYER_BY_REFRESH_CNT")
@@ -632,7 +632,7 @@ pub(super) fn convert_temporary_bonds(
     for unit in economy
         .characters
         .values()
-        .filter(|unit| is_deployed(economy, unit))
+        .filter(|unit| economy.is_deployed(unit.inst_id))
     {
         for effect in garrison_effects(season, unit, "SERVER_BATTLE_FIN") {
             let limit = match effect.key {
@@ -643,7 +643,7 @@ pub(super) fn convert_temporary_bonds(
                         .characters
                         .values()
                         .filter(|unit| {
-                            is_deployed(economy, unit)
+                            economy.is_deployed(unit.inst_id)
                                 && economy.intrinsic.has_bond(season, &unit.chess_id, counted_bond)
                         })
                         .count();
@@ -705,13 +705,6 @@ fn garrison_rows<'a>(
             let row = &season["garrisonDataDict"][key];
             (row["eventType"].as_str() == Some(event)).then_some((key, row))
         })
-}
-
-fn is_deployed(economy: &Economy, unit: &Character) -> bool {
-    economy
-        .positions
-        .get(&unit.inst_id)
-        .is_some_and(|position| economy.board_cells.battlefield.contains(&position.position))
 }
 
 fn is_in_reserve(economy: &Economy, unit: &Character) -> bool {
