@@ -296,6 +296,11 @@ impl ShardWorker {
         } else {
             AppendDurability::Flush
         };
+        let other_catalogue = if legacy {
+            self.resources.autochess.clone()
+        } else {
+            self.resources.autochess_season.clone()
+        };
         let result =
             self.commit_staged_request(uid, |player, package| {
                 if matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
@@ -323,7 +328,7 @@ impl ShardWorker {
                     package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
                 let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
                 let shared = if let Some(rooms) = rooms.as_ref() {
-                    rooms.command(&mut player.player, package, &data, uid, now, action, args, wal_usable)?
+                    rooms.command(&mut player.player, package, &data, other_catalogue.as_deref(), uid, now, action, args, wal_usable)?
                 } else {
                     if matches!(
                         action,

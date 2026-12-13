@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::{
     boss::{BossSimulation, StepAction},
     data::REGULATION_EXPANSION_ID,
-    economy::{BondStatus, Economy},
+    economy::{BondStatus, Economy, SOLO_BOSS_MOVE_OFFSET},
     equipment_stock::EquipmentStock,
     effects::{mystery_customer, BondLayerChange, EffectContext, EffectState, MysteryCustomer},
     season,
@@ -946,11 +946,8 @@ fn prepare_round_economy(
     let income = run
         .effects
         .begin_round(season, &run.band_id, run.round, base_income)?;
-    if round.boss_id.is_empty() {
-        run.economy.use_solo_normal_board(data.is_legacy());
-    } else {
-        run.economy.use_solo_boss_board(data.is_legacy());
-    }
+    let boss = !round.boss_id.is_empty();
+    set_round_board(run, boss, data.is_legacy());
     run.economy
         .begin_round(data, season, &run.band_id, &run.mode_id, &run.squad, run.round, income)?;
     run.effects.grant_preparation_rewards(
@@ -963,6 +960,46 @@ fn prepare_round_economy(
         run.round,
     )?;
     Ok(())
+}
+
+fn set_round_board(run: &mut Run, boss: bool, legacy: bool) -> bool {
+    let changed = if boss {
+        run.economy.use_solo_boss_board(legacy)
+    } else {
+        run.economy.use_solo_normal_board(legacy)
+    };
+    if legacy || !changed {
+        return changed;
+    }
+    let cells = &run.economy.board_cells.battlefield;
+    let offset = if boss { SOLO_BOSS_MOVE_OFFSET } else { -SOLO_BOSS_MOVE_OFFSET };
+    let mut occupied = BTreeSet::new();
+    let mut unmatched = Vec::new();
+    for bounty in run.bounties.iter_mut().filter(|b| !b.removed) {
+        let Some(position) = &mut bounty.fixed_position else { continue };
+        if !cells.contains(position) {
+            let target = position.saturating_add(offset);
+            if !cells.contains(&target) {
+                unmatched.push((position, target));
+                continue;
+            }
+            *position = target;
+        }
+        occupied.insert(*position);
+    }
+    // 领袖专属格没有普通盘对应格，先保留其他宝藏的原位，再就近放置。
+    for (position, target) in unmatched {
+        let distance = |cell: i32| {
+            (cell >> 16).abs_diff(target >> 16) + (cell & 0xffff).abs_diff(target & 0xffff)
+        };
+        if let Some(cell) = cells.iter().copied()
+            .min_by_key(|&cell| (occupied.contains(&cell), distance(cell), cell))
+        {
+            *position = cell;
+            occupied.insert(cell);
+        }
+    }
+    changed
 }
 
 fn round_special<'a>(
@@ -1562,7 +1599,7 @@ pub fn socket_command(
     let corrected_boss_board = !data.is_legacy()
         && matches!(run.phase, Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle)
         && run.rounds.get(&run.round).is_some_and(|round| !round.boss_id.is_empty())
-        && run.economy.use_solo_boss_board(false);
+        && set_round_board(&mut run, true, false);
     if !matches!(action, "connect" | "tick" | "leave" | "quit")
         && run.deadline > 0 && now >= run.deadline
     {

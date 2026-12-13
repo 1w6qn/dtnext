@@ -369,10 +369,12 @@ async fn connection(
                                 }
                                 snapshot["boss"]["lastSavedStep"] = updated["lastSavedStep"].clone();
                                 let mut changed = ticket.update_connections(&mut snapshot);
-                                for (i, damage) in updated["damage"].as_array().into_iter().flatten().enumerate() {
-                                    if snapshot["seats"][i]["bossDamage"] != *damage {
-                                        snapshot["seats"][i]["bossDamage"] = damage.clone();
-                                        changed = true;
+                                for (i, player) in updated["players"].as_array().into_iter().flatten().enumerate() {
+                                    for field in ["bossDamage", "finished"] {
+                                        if snapshot["seats"][i][field] != player[field] {
+                                            snapshot["seats"][i][field] = player[field].clone();
+                                            changed = true;
+                                        }
                                     }
                                 }
                                 if changed {
@@ -823,7 +825,12 @@ async fn send_update(
             return send(writer, ticket.project(current, false)?).await;
         }
     }
-    if ticket.team || current["phase"] != previous["phase"] || current["round"] != previous["round"]
+    // 席位状态包不含领袖分组和共享生命，休整中有人离开时需同步完整场景。
+    let boss_preparation_changed = ticket.cooperative
+        && matches!(string(current, "phase"), "preparation" | "specialPreparation")
+        && !string(&current["current"], "bossId").is_empty()
+        && (current["groups"] != previous["groups"] || current["boss"]["teamHp"] != previous["boss"]["teamHp"]);
+    if ticket.team || boss_preparation_changed || current["phase"] != previous["phase"] || current["round"] != previous["round"]
         || current["sceneLost"] != previous["sceneLost"]
     {
         send(writer, ticket.project(current, false)?).await

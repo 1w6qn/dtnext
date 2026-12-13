@@ -243,14 +243,14 @@ impl RoomJournal {
         Ok(self.member_room(uid)?.is_some_and(|room| !room.is_expired(now) && !room.is_disbanded()))
     }
 
-    fn active(
-        &self, uid: &str, activity: &str, data: &AutoChessData, now: i64,
+    fn active<'a>(
+        &self, uid: &str, catalogues: impl IntoIterator<Item = &'a AutoChessData>, now: i64,
     ) -> Result<Option<Room>, ShardError> {
         let Some(mut room) = self.member_room(uid)? else {
             return Ok(None);
         };
         if room.is_expired(now) || room.is_disbanded()
-            || (room.activity() == activity && room.release_stale_lobby(data, now))
+            || catalogues.into_iter().any(|data| room.release_stale_lobby(data, now))
         {
             self.write(&room, &members(&room), now)?;
             return Ok(None);
@@ -279,7 +279,7 @@ impl RoomJournal {
     ) -> Result<Option<Value>, ShardError> {
         let _lock = self.lock()?;
         let Some(room) = self
-            .active(uid, activity, data, now)?
+            .active(uid, [data], now)?
             .filter(|room| room.activity() == activity)
         else {
             season::clear_stale_team(state, activity)?;
@@ -316,7 +316,7 @@ impl RoomJournal {
         &self, uid: &str, activity: &str, data: &AutoChessData, now: i64,
     ) -> Result<Option<String>, ShardError> {
         let _lock = self.lock()?;
-        Ok(self.active(uid, activity, data, now)?.filter(|room| room.activity() == activity && room.can_invite())
+        Ok(self.active(uid, [data], now)?.filter(|room| room.activity() == activity && room.can_invite())
             .map(|room| room.id().to_owned()))
     }
 
@@ -338,6 +338,7 @@ impl RoomJournal {
         state: &mut PlayerState,
         package: &Package,
         data: &AutoChessData,
+        other_catalogue: Option<&AutoChessData>,
         uid: &str,
         now: i64,
         action: &str,
@@ -373,7 +374,13 @@ impl RoomJournal {
             }
             return Ok(None);
         }
-        let mut room = self.active(uid, activity, data, now)?;
+        // Socket 先核对服务实例，再清理对应大厅并返回离队原因。
+        let catalogues = [Some(data), other_catalogue];
+        let mut room = if action == "socket" {
+            self.active(uid, [], now)?
+        } else {
+            self.active(uid, catalogues.into_iter().flatten(), now)?
+        };
         if action == "socket" {
             let server_id = string(args, "serverId");
             room = room.filter(|room| room.id() == server_id || room.scene_id() == server_id);
@@ -528,7 +535,7 @@ impl RoomJournal {
                 let mut next = if generation == self.room_generation.load(Ordering::Relaxed) {
                     optimistic?
                 } else {
-                    if let Some(room) = self.active(uid, activity, data, now)? {
+                    if let Some(room) = self.active(uid, catalogues.into_iter().flatten(), now)? {
                         return Ok(Some(reply(json!({"result": i32::from(room.activity() != activity || room.mode() != mode)}))));
                     }
                     after = None;

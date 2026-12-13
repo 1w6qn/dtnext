@@ -133,6 +133,10 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
+        // 下一次休整操作可能让盟约失活，不能等到开战才记录解锁和蚀刻章所用的峰值。
+        if !context.data.is_legacy() {
+            economy.record_bond_peaks();
+        }
         let (season, band_id) = (context.season, context.band_id);
         for (id, status) in economy.bonds.iter().filter(|(_, bond)| bond.is_active) {
             let peak = self.peak_bond_layers.entry(id.clone()).or_default();
