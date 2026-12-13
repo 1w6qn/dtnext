@@ -425,8 +425,18 @@ impl Battles {
         self.outbox.load_checkpoint()
     }
 
-    pub fn save_checkpoint(&self, bytes: Vec<u8>, completed: Option<&Delivery>) -> Result<()> {
-        self.outbox.save_checkpoint(bytes, completed)
+    pub fn restore_connections(&self, lobby: &mut crate::lobby::Lobby) -> Result<()> {
+        lobby.restore_connections(self.outbox.load_presence()?)
+    }
+
+    pub fn save_checkpoint(
+        &mut self,
+        bytes: Option<Vec<u8>>,
+        completed: Option<&Delivery>,
+        lobby: &crate::lobby::Lobby,
+    ) -> Result<()> {
+        self.outbox
+            .save_checkpoint(bytes, completed, lobby.has_online_match())
     }
 
     pub fn scenes(&self) -> &BTreeMap<String, Battle> {

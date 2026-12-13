@@ -3,7 +3,7 @@
 //! This runtime owns matchmaking, membership and squad/ready transitions. It
 //! emits typed effects; sockets, connection queues, wire frames and scene
 //! synchronization remain in the network adapter. The owner serializes calls
-//! with the application-service lock. Ongoing rooms remain process-local.
+//! with the application-service lock. Connections are never checkpointed.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -70,8 +70,9 @@ pub struct Member {
     ready: bool,
     #[serde(skip)]
     connection: Option<u64>,
-    #[serde(with = "crate::time_codec")]
-    last_seen: Instant,
+    // 数值是首次接入或断线的计时起点；在线匹配席使用大厅共用的持久心跳。
+    #[serde(with = "crate::time_codec::option")]
+    last_seen: Option<Instant>,
 }
 
 impl Member {
@@ -86,7 +87,7 @@ impl Member {
             confirmed: None,
             ready: false,
             connection: None,
-            last_seen: Instant::now(),
+            last_seen: Some(Instant::now()),
         }
     }
 
@@ -240,7 +241,7 @@ impl Room {
 
     pub fn attach(&mut self, uid: &str, connection: u64) {
         let member = self.members.get_mut(uid).expect("authorized member exists");
-        member.last_seen = Instant::now();
+        member.last_seen = (!self.matched || self.in_scene).then(Instant::now);
         member.connection = Some(connection);
         self.effects.push(Effect::Status);
     }
@@ -252,7 +253,7 @@ impl Room {
             .filter(|member| member.connection == Some(connection))
         {
             member.connection = None;
-            member.last_seen = Instant::now();
+            member.last_seen = Some(Instant::now());
             member.ready = false;
             self.effects.push(Effect::Status);
         }
@@ -421,6 +422,10 @@ impl Room {
             self.close();
             return;
         }
+        self.expire_members(instant);
+    }
+
+    fn expire_members(&mut self, instant: Instant) {
         let max_retry = if self.matched {
             MATCH_CONNECTION_TIME
         } else {
@@ -430,7 +435,10 @@ impl Room {
             .members
             .iter()
             .filter(|(_, member)| {
-                member.connection.is_none() && instant.duration_since(member.last_seen) >= max_retry
+                member.connection.is_none()
+                    && member
+                        .last_seen
+                        .is_none_or(|since| instant.duration_since(since) >= max_retry)
             })
             .map(|(uid, _)| uid.clone())
             .collect();
@@ -489,6 +497,46 @@ impl Lobby {
         }
         Ok(())
     }
+    pub(crate) fn has_online_match(&self) -> bool {
+        self.rooms.values().any(|room| {
+            room.matched
+                && !room.closed
+                && !room.in_scene
+                && room
+                    .members
+                    .values()
+                    .any(|member| member.connection.is_some())
+        })
+    }
+
+    pub(crate) fn restore_connections(
+        &mut self,
+        last_online: Option<Instant>,
+    ) -> anyhow::Result<()> {
+        let now = Instant::now();
+        for room in self
+            .rooms
+            .values_mut()
+            .filter(|r| r.matched && !r.in_scene && !r.closed)
+        {
+            for member in room.members.values_mut() {
+                if member.last_seen.is_none() {
+                    let anchor = last_online
+                        .ok_or_else(|| anyhow::anyhow!("missing Multiplay lobby heartbeat"))?;
+                    member.last_seen = Some(anchor.min(now));
+                    member.ready = false;
+                }
+            }
+            // 首次 tick 之前也不能接回已超时的匹配队伍。
+            if now >= room.deadline {
+                room.close();
+            } else {
+                room.expire_members(now);
+            }
+        }
+        Ok(())
+    }
+
     pub fn rooms_mut(&mut self) -> &mut BTreeMap<String, Room> {
         &mut self.rooms
     }

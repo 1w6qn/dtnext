@@ -11,6 +11,11 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 const CHECKPOINT: &str = "multiplay-authority-v1:checkpoint";
+const PRESENCE: &str = "multiplay-authority-v1:presence";
+
+#[derive(Serialize, Deserialize)]
+struct Presence(#[serde(with = "crate::time_codec")] Instant);
+
 pub const MAX_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
 const PREFIX: &str = "multiplay-outcome-v1:";
 const MAX_OUTCOMES: usize = 4096;
@@ -130,6 +135,7 @@ pub(crate) struct Outbox {
     pending: BTreeMap<String, Pending>,
     preparations: BTreeMap<String, (Instant, bool)>,
     next_attempt: u64,
+    last_presence: Option<Instant>,
 }
 
 impl Outbox {
@@ -190,24 +196,58 @@ impl Outbox {
         Ok(bytes)
     }
 
+    pub(crate) fn load_presence(&self) -> Result<Option<Instant>> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        store
+            .aux_get(PRESENCE)?
+            .map(|bytes| dtnext_json::from_slice::<Presence>(&bytes).map(|stamp| stamp.0))
+            .transpose()
+            .map_err(Into::into)
+    }
+
     // Advance the durable room state and remove a confirmed outbox row in
     // one transaction. Recovery cannot forget which player already applied.
     pub(crate) fn save_checkpoint(
-        &self,
-        bytes: Vec<u8>,
+        &mut self,
+        bytes: Option<Vec<u8>>,
         completed: Option<&Delivery>,
+        online_match: bool,
     ) -> Result<()> {
         let Some(store) = &self.store else {
             return Ok(());
         };
         ensure!(
-            bytes.len() <= MAX_CHECKPOINT_BYTES,
-            "Multiplay checkpoint size exceeds limit"
+            completed.is_none() || bytes.is_some(),
+            "cannot complete Multiplay delivery without a checkpoint"
         );
+        let mut rows = Vec::new();
+        if let Some(bytes) = bytes {
+            ensure!(
+                bytes.len() <= MAX_CHECKPOINT_BYTES,
+                "Multiplay checkpoint size exceeds limit"
+            );
+            rows.push((CHECKPOINT.to_owned(), bytes));
+        }
+        // 有人在线匹配时单独刷新停机前的时间锚，不为心跳重写整份战斗历史。
+        let now = Instant::now();
+        let refresh_presence = online_match
+            && (!rows.is_empty()
+                || self
+                    .last_presence
+                    .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)));
+        if refresh_presence {
+            rows.push((PRESENCE.to_owned(), serde_json::to_vec(&Presence(now))?));
+        }
         let removals = completed
             .map(|row| vec![row.key.clone()])
             .unwrap_or_default();
-        store.aux_apply_durable(&[(CHECKPOINT.to_owned(), bytes)], &removals)
+        store.aux_apply_durable(&rows, &removals)?;
+        if refresh_presence {
+            self.last_presence = Some(now);
+        }
+        Ok(())
     }
     pub fn is_empty(&self) -> bool {
         self.pending.is_empty()

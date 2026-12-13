@@ -27,7 +27,7 @@ pub(super) fn restore(lobby: &mut Lobby) -> anyhow::Result<()> {
     let Some(bytes) = lobby.runtime.battles.load_checkpoint()? else {
         return Ok(());
     };
-    let snapshot: Snapshot = dtnext_json::from_slice(&bytes)?;
+    let mut snapshot: Snapshot = dtnext_json::from_slice(&bytes)?;
     anyhow::ensure!(
         snapshot.version == 1 && snapshot.rooms.len() <= 1024,
         "incompatible Multiplay checkpoint"
@@ -64,6 +64,10 @@ pub(super) fn restore(lobby: &mut Lobby) -> anyhow::Result<()> {
             .all(|(id, room)| !room.in_scene() || snapshot.rooms.contains_key(id)),
         "missing Multiplay battle projection"
     );
+    lobby
+        .runtime
+        .battles
+        .restore_connections(&mut snapshot.lobby)?;
     lobby.runtime.battles.restore_scenes(snapshot.battles)?;
     lobby.runtime.lobby = snapshot.lobby;
     lobby.rooms = snapshot.rooms;
@@ -79,14 +83,13 @@ pub(super) fn save(lobby: &mut Lobby, completed: Option<&Delivery>) -> io::Resul
     })
     .map_err(io::Error::other)?;
     let digest = Sha256::digest(&bytes).into();
-    if lobby.digest != Some(digest) || completed.is_some() {
-        lobby
-            .runtime
-            .battles
-            .save_checkpoint(bytes, completed)
-            .map_err(io::Error::other)?;
-        lobby.digest = Some(digest);
-    }
+    let changed = lobby.digest != Some(digest) || completed.is_some();
+    lobby
+        .runtime
+        .battles
+        .save_checkpoint(changed.then_some(bytes), completed, &lobby.runtime.lobby)
+        .map_err(io::Error::other)?;
+    lobby.digest = Some(digest);
     Ok(())
 }
 thread_local! {
