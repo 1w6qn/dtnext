@@ -393,7 +393,7 @@ TOP 遗留（按优先级）：
 - `rlv2VehicleRandMove { }`：内容表 `IsRandomMove` 载具成功抵达后随网格移动响应发送；走路、普通载具、未完成移动不发送。实际落点依旧由 delta 表达。
 - `rlv2GotNodeBuoy { id }`：新布置的特殊气泡随进层或剧情揭示响应发送，`id` 是气泡资源 ID，不是地图索引。剧情原地揭示同时发送 `rlv2NodeChange { nodeList }`；已有相同附件不重发。
 - 零件损毁／切回步行、再生／随机获得、超载提示等随触发它们的跨层、招募、场景或缓存领取响应发送。容量本身走 delta，不发 RL04 的负荷提示。网格空步、零步确认和派遣仅在有推送时带可选 `pushMessage`。先行一步的零件奖励继续在归队面板展示，超载仍有独立提示。
-- 探险者死亡保留原剧情状态，不将探险者死亡冒充 `rlv2BattleEventSimple` 或 RL05 的 `rlv2BattleEventSimpleEvilTemple`；PC 2.7.91 已注册这两种消息，但尚未核实对应战斗事件。WAL 不新增事件或格式，重放不对客户端投递历史弹窗。
+- 探险者死亡保留原剧情状态，不将探险者死亡冒充 `rlv2BattleEventSimple` 或 RL05 的 `rlv2BattleEventSimpleEvilTemple`；RL05 的雕伥伤害由界园结算单独判定。WAL 不新增事件或格式，重放不对客户端投递历史弹窗。
 
 
 ## PC 2.7.91 集成战略 PushMessage 补充
@@ -409,6 +409,7 @@ TOP 遗留（按优先级）：
 
 - 片段、上限、干员增益移除的字段采用实况或客户端 DTO；其他新增触发点来自现有结算规则和对应 DTO，尚未在 PC 客户端逐项实机验证。
 - 推送和触发它的状态 delta 同响应返回，失败、无变化、WAL 重放不补发，也不写入存档。挑战已解锁到已完成不等于再次解锁。
-- 注册表共 **38** 个集成战略路径，服务端目前 **34** 个有发送代码。剩余 `rlv2BattleEventSimple`、`rlv2BattleEventSimpleEvilTemple` 缺少已核实的战斗事件输入；`rlv2FinishRelicMission` 依赖界园残识的 `node_finish_all_reward` 结算；`rlv2ItemRandMultiply` 依赖界园藏品 `rogue_5_relic_res_2` 的 `item_rand_multiply` 资源结算。后两条游戏机制尚未接线，不发不带真实效果的提示。旧常量 `rlv2TraderReturn` 不在 PC 2.7.91 注册表内。
+- PC 2.7.91 的 `UIPushMsgPath` 含 39 个集成战略常量，服务端有 37 个发送路径。界园雕伥结算伤害、残识藏品任务完成、资源实际倍增分别触发 `rlv2BattleEventSimpleEvilTemple`、`rlv2FinishRelicMission`、`rlv2ItemRandMultiply`。`rlv2BattleEventSimple` 缺少已核实的事件输入，`rlv2TraderReturn` 有常量但未确认需要独立通知。常量不代表客户端处理器已注册。
+- 同局新入队干员以空增益集为比较基准。黑流树海招募时已用藏品专属消息提示的标记不再重复发通用增益提示。该时机按仓内新增增益口径处理，未核实官服展示。
 
 2026 年 11 月的集成战略招募记录见[第 184 切片](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md#rlv2-recruit)和[当期审计](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/route-audit-2026-11.md#rlv2-recruit)。

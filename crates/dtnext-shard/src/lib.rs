@@ -442,7 +442,12 @@ impl ShardWorker {
         if !dtnext_rules::mission::mission_period_due(&mut player.player, now) {
             return Ok(());
         }
-        self.commit_current_mission_request(uid, now, persist::OP_MISSION_PERIOD_REFRESH, |_, _| Ok(()))
+        self.commit_user_request_checked(uid, now, persist::OP_MISSION_PERIOD_REFRESH, |player, package| {
+            if let Some(package) = package {
+                dtnext_rules::mission::refresh_mission_period(&mut player.player, package, now)?;
+            }
+            Ok(())
+        })
     }
 
     fn equipment_mission_push(missions: &[dtnext_rules::EquipMissionAdvance]) -> Option<Vec<u8>> {
@@ -1638,13 +1643,13 @@ impl ShardWorker {
 
     /// 签到和团队领奖使用相同的准备、WAL、提交顺序。
     fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_CHECK_IN, |player, package| {
+        self.commit_reward_request(uid, now, OP_CHECK_IN, |player, package| {
             player.check_in_response(now, package)
         })
     }
 
     fn long_term_check_in_reward(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
+        self.commit_reward_request(uid, now, OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
             player.long_term_check_in_reward_response(now, group_id, package)
         })
     }
@@ -2076,21 +2081,21 @@ impl ShardWorker {
 
     /// 开服连签奖励以已验证分区写入当前 WAL 镜像。
     fn chain_login_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_reward_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.chain_login_reward_response(now, index, package)
         })
     }
 
     /// 开服连签终奖以已验证分区写入当前 WAL 镜像。
     fn chain_login_final_rewards(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_reward_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.chain_login_final_rewards_response(now, package)
         })
     }
 
     /// 开服累计签到奖励以已验证分区写入当前 WAL 镜像。
     fn open_server_checkin_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_reward_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.open_server_checkin_reward_response(now, index, package)
         })
     }
@@ -3187,7 +3192,7 @@ impl ShardWorker {
     }
 
     fn use_items(&mut self, uid: &str, now: i64, items: &serde_json::Value) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_USE_ITEMS, |player, package| {
+        self.commit_reward_request(uid, now, OP_USE_ITEMS, |player, package| {
             player.use_items_response(items, now, package)
         })
     }
@@ -3200,7 +3205,7 @@ impl ShardWorker {
         inst_id: Option<&str>,
         count: i64,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_USE_ITEM, |player, _| {
+        self.commit_reward_request(uid, now, OP_USE_ITEM, |player, _| {
             player.use_item_response(now, item_id, inst_id, count)
         })
     }

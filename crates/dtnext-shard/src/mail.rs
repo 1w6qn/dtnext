@@ -591,12 +591,16 @@ impl ShardWorker {
             MailReplyKind::Batch => response::receive_all_mail_body(&items, part.as_bytes()),
             MailReplyKind::Remove => response::remove_all_received_mail_body(part.as_bytes()),
         };
-        let bytes = if newly_unlocked.is_empty() {
+        let mut messages = dtnext_rules::system_push::reward_notices(
+            &self.players.get(uid).expect("prepared mail player").player,
+            &mut staged.player, self.resources.shop.as_deref(), now,
+        )?;
+        messages.extend(newly_unlocked.iter().map(|id| serde_json::json!({
+            "path": "unlockMailCollection", "payload": { "collectionId": id },
+        })));
+        let bytes = if messages.is_empty() {
             encoded
         } else {
-            let messages = newly_unlocked.iter().map(|id| serde_json::json!({
-                "path": "unlockMailCollection", "payload": { "collectionId": id },
-            })).collect();
             crate::response_push::attach(&encoded, messages, false)?
         };
         let rows = if matches!(kind, MailReplyKind::Remove) {
@@ -644,7 +648,7 @@ impl ShardWorker {
         let rewards: Vec<dtnext_rules::RewardBundle> = items.iter().map(|item| {
             dtnext_rules::RewardBundle::new(item.id.clone(), item.count, item.item_type.clone())
         }).collect();
-        self.commit_user_request_checked(uid, now, OP_GRANT_MAIL_ITEMS, |p, _| p.mail_grant_items_response(now, &rewards, all))
+        self.commit_reward_request(uid, now, OP_GRANT_MAIL_ITEMS, |p, _| p.mail_grant_items_response(now, &rewards, all))
     }
 
     /// 邮件附件（MailReward）→ 分片入账条目（过滤空 id / 非正数量）。

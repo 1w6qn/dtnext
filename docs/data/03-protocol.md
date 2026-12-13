@@ -94,6 +94,8 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 这组 27 类消息由各业务的状态变化触发。能随当次响应发送的消息直接返回。账号同步和推送轮询复用状态观察及待发事件，首次安装只给旧的解锁状态建基准。待发事件与业务状态一起持久化，发送时原子取出，重试或重启不会补发已消费的事件。
 
+任务、签到、邮件、商店、物品使用和关卡结算等领奖入口对照提交前后的拥有状态，同响应发送本次新增的背景、主题、表情、挂件、形艺收藏和资质凭证商店档位。账号同步仍处理其他来源的解锁。月卡续期在确认订单时发货的随确认响应返回，后台发货的留给账号同步。连续代理将中间轮通知按顺序保存在本次代理进度中，正常结束随最终结算返回，续战提前中止时转入待发队列。以上为服务端投递时机，客户端没有逐条确认，提交后丢包仍可能漏显示。
+
 | 类型 | 触发方式 |
 | --- | --- |
 | `newBackground`、`newHomeTheme`、`emoticonThemeGain`、`newCharmGet`、`galleryGainItem` | 已拥有列表实际新增背景、主题、表情主题、挂件、特辑封面或收藏贴。 |
@@ -118,7 +120,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 | V2 沙洲遗闻（14 项） | `Achievement` 达成成就；`BuildRecipe`、`CookRecipe` 新增配方；`MonthReward` 首胜并实际发放战争浪潮奖励；`QuestFinish`、`QuestLineStart`、`QuestLineFinish` 单项任务完成及任务线进度；`RiftMainStart`、`RiftMainFinish`、`RiftMainFail`、`RiftSubFinish` 险境目标进度；`Track` 记录 1–11 类玩法变化；`UnlockChallengeMode` 首次满足挑战解锁条件；`ZoneUnlock` 解锁区域。 |
 | V3 重启锚点（9 项） | `Achievement` 达成成就；`HomeShopGoodUnlock` 新增基地商店商品；`QuestFinish`、`QuestLineStart`、`QuestLineFinish` 单项任务完成及任务线进度；`RandItemHit` 购买随机商品并获得实际抽取物；`Track` 记录档案剧情、音乐、任务开始和难度解锁；`UnlockBand` 新增便携作战装备解锁；`ZoneUnlock` 解锁区域。 |
 
-消息与同一次操作的状态更新一同返回，不作为奖励来源。仅加载已有存档、V2 回溯或重放已保存的战斗结算时不补发历史消息。路径和字段按客户端注册表和 DTO；V2 的 `QuestLineStart`、`Track`、`ZoneUnlock` 另有官服响应样本，其余项目未逐项在 PC 客户端验证显示效果。
+消息与同一次操作的状态更新一同返回，不作为奖励来源。V2 开局模板中已完成的引导任务线不触发完成提示，商店实际刷新且有折扣时才发 Track 3。仅加载已有存档、V2 回溯或重放已保存的战斗结算时不补发历史消息。路径和字段按客户端注册表和 DTO；V2 的 `QuestLineStart`、`Track`、`ZoneUnlock` 另有官服响应样本，其余项目未逐项在 PC 客户端验证显示效果。
 
 
 ### 活动、周年与联机 PushMessage（PC 2.7.91）
@@ -127,7 +129,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 | 消息 | 触发时机 |
 | --- | --- |
-| `act1halfidleGetChar`、`act1halfidleGetItem`、`act1halfidleGetTrap`、`act1halfidleUnlockStage` | 次生预案新增自有干员实例、首次取得活动道具、新解锁装置，或关卡满足开放条件并实际进入存档。助战、已有装置和仅加载旧记录不触发。 |
+| `act1halfidleGetChar`、`act1halfidleGetItem`、`act1halfidleGetTrap`、`act1halfidleUnlockStage` | 次生预案新增自有干员实例、首次取得活动道具（含重复招募返还的特约邀请函）、新解锁装置，或关卡满足开放条件并实际进入存档。助战、已有装置和仅加载旧记录不触发。 |
 | `act24sideUnlockHuntInfoBook`、`act29sideUnlockToken`、`unlockCarFactory` | 猎人笔记实发调查线索并解锁详细条目；循心觅迹按日实际新增查访凭证；理想城首次通关内容表指定的工坊关卡。 |
 | `act4funPassTrainingStage`、`act4funGoodEndingForTheFirstTime`、`act4funCameraLvUpdate` | 主播 U 首次完成教学、首次达成内容表标记的好结局、有效完播后相机等级确实提升。重复结算仍可返回相同结果但不带新提示。 |
 | `exploreUnlock`、`exploreUnlockNewStage` | 五周年隐秘战线入口首次开放；探索确认推进时实际进入新阶段。 |

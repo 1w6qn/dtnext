@@ -450,6 +450,13 @@ pub(super) fn recruit_normal(
     if kind == PoolKind::Normal {
         ext_set_i64(player, PITY, pity)?;
     }
+    if let Some((ticket, _)) = rebate {
+        super::notify_items(
+            player,
+            &progress.inventory,
+            &BTreeMap::from([(ticket.to_owned(), tickets)]),
+        )?;
+    }
     progress.inventory.insert(item.to_owned(), balance);
     if let Some((ticket, stock)) = rebate {
         progress.inventory.insert(ticket.to_owned(), stock);

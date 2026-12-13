@@ -73,6 +73,8 @@ pub(crate) struct Context<'a> {
     racing: Option<&'a content::RacingBoxRule>,
     pub(super) save: Value,
     pub(super) private: Value,
+    pub(super) initial_completed_lines: Option<&'static Value>,
+    pub(super) shop_refreshed: bool,
     pub(super) uid: &'a str,
     pub(super) now: i64,
 }
@@ -178,6 +180,8 @@ fn context<'a>(
         racing: content.racing.get(topic),
         save,
         private,
+        initial_completed_lines: None,
+        shop_refreshed: false,
         uid,
         now,
     }
@@ -298,8 +302,10 @@ pub fn apply(
     let save_changed = ctx.save != previous;
     if save_changed && !matches!(action, Load | ToLoad) {
         let notices = super::sandbox_push::v2(
-            topic, ctx.data, &previous, &ctx.save,
-            matches!(action, CreateGame | GuideLoad), action == RiftClose,
+            &ctx,
+            &previous,
+            matches!(action, CreateGame | GuideLoad),
+            action == RiftClose,
         );
         super::sandbox_push::merge(&mut response, notices);
     }

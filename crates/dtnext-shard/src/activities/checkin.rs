@@ -90,8 +90,8 @@ impl ShardWorker {
             CheckinAction::VersusSign { act_id: Some(id), taste_choice: Some(choice) } =>
                 self.commit_activity_vote_request(uid, now, id, *choice, apply),
             CheckinAction::FloatParade { .. } =>
-                self.commit_user_request_checked(uid, now, persist::OP_FLOAT_PARADE, apply),
-            _ => self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, apply),
+                self.commit_reward_request(uid, now, persist::OP_FLOAT_PARADE, apply),
+            _ => self.commit_reward_request(uid, now, OP_ACTIVITY_CHECKIN, apply),
         }
     }
 

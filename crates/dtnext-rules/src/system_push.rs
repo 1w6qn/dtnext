@@ -42,10 +42,17 @@ pub(crate) fn enqueue(
     path: &str,
     payload: Value,
 ) -> Result<(), RuleError> {
+    enqueue_messages(state, vec![message(path, payload)])
+}
+
+pub(crate) fn enqueue_messages(state: &mut PlayerState, messages: Vec<Value>) -> Result<(), RuleError> {
+    if messages.is_empty() {
+        return Ok(());
+    }
     let mut queue = ext::ext_get(state, PENDING)
         .and_then(|mut value| value.as_array_mut().map(std::mem::take))
         .unwrap_or_default();
-    queue.push(message(path, payload));
+    queue.extend(messages);
     ext::ext_set(state, PENDING, Value::Array(queue))?;
     Ok(())
 }
@@ -77,21 +84,29 @@ fn message(path: &str, payload: Value) -> Value {
 
 #[derive(Default)]
 struct Seen {
-    previous: Option<BTreeMap<String, BTreeSet<String>>>,
+    initialized: bool,
+    excluded: BTreeMap<String, BTreeSet<String>>,
     current: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Seen {
     fn new(previous: Option<BTreeMap<String, BTreeSet<String>>>) -> Self {
-        let current = previous.clone().unwrap_or_default();
-        Self { previous, current }
+        Self {
+            initialized: previous.is_some(),
+            current: previous.unwrap_or_default(),
+            ..Self::default()
+        }
     }
 
     fn take(&mut self, kind: &str, present: impl IntoIterator<Item = String>) -> Vec<String> {
+        let excluded = self.excluded.get(kind);
         let existing = self.current.entry(kind.to_owned()).or_default();
         let mut newly = BTreeSet::new();
         for id in present {
-            if !id.is_empty() && existing.insert(id.clone()) && self.previous.is_some() {
+            if id.is_empty() || excluded.is_some_and(|ids| ids.contains(&id)) {
+                continue;
+            }
+            if existing.insert(id.clone()) && self.initialized {
                 newly.insert(id);
             }
         }
@@ -112,6 +127,110 @@ fn positive(value: &Value) -> bool {
     value.as_i64().is_some_and(|n| n > 0)
 }
 
+const REWARD_PARTS: [&str; 6] = ["background", "homeTheme", "emoticon", "charm", "gallery", "shop"];
+
+/// 领奖响应只观察本次写过的分区；账号同步仍处理没有直接回包的解锁。
+pub fn reward_notices(
+    previous: &PlayerState,
+    state: &mut PlayerState,
+    shop: Option<&ShopTables>,
+    now: i64,
+) -> Result<Vec<Value>, RuleError> {
+    let changed = REWARD_PARTS.map(|key| !previous.shares_partition(state, key));
+    if !changed.contains(&true) {
+        return Ok(Vec::new());
+    }
+    let Some(baseline) = ext::ext_get(state, SEEN) else {
+        return Ok(Vec::new());
+    };
+    let changed_part = |key: &str| REWARD_PARTS.iter().zip(changed)
+        .any(|(part, dirty)| *part == key && dirty);
+    // 同分区早先的异步奖励仍由轮询投递，不能在本次写入中提前消费。
+    let mut old = Seen::default();
+    collect_unlocks(&mut previous.fork(), &mut old, shop, now, &mut Vec::new(), changed_part);
+    let mut seen = Seen::new(serde_json::from_value(baseline.clone()).ok());
+    seen.excluded = old.current;
+    let mut out = Vec::new();
+    collect_unlocks(state, &mut seen, shop, now, &mut out, changed_part);
+    let next = json!(seen.current);
+    if next != baseline {
+        ext::ext_set(state, SEEN, next)?;
+    }
+    Ok(out)
+}
+
+fn collect_unlocks(
+    state: &mut PlayerState,
+    seen: &mut Seen,
+    shop: Option<&ShopTables>,
+    now: i64,
+    out: &mut Vec<Value>,
+    changed: impl Fn(&str) -> bool,
+) {
+    if changed("background") {
+        let backgrounds = seen.take(
+            "backgrounds",
+            owned(state, &["background", "bgs"], |v| positive(&v["unlock"])),
+        );
+        if !backgrounds.is_empty() {
+            out.push(message("newBackground", json!({"bgIdList":backgrounds})));
+        }
+    }
+    if changed("homeTheme") {
+        let themes = seen.take(
+            "themes",
+            owned(state, &["homeTheme", "themes"], |v| positive(&v["unlock"])),
+        );
+        if !themes.is_empty() {
+            out.push(message("newHomeTheme", json!({"themeIdList":themes})));
+        }
+    }
+    if changed("emoticon") {
+        let emoji = state.get(&["emoticon", "unlockTheme"]).unwrap_or_default();
+        for id in seen.take(
+            "emoticons",
+            emoji
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        ) {
+            out.push(message("emoticonThemeGain", json!({"themeId":id})));
+        }
+    }
+    if changed("charm") {
+        for id in seen.take("charms", owned(state, &["charm", "charms"], positive)) {
+            out.push(message("newCharmGet", json!({"charmId":id})));
+        }
+    }
+    if changed("gallery") {
+        let leaves = seen.take(
+            "leaves",
+            owned(state, &["gallery", "leafMap"], Value::is_object),
+        );
+        let stickers = seen.take(
+            "stickers",
+            owned(state, &["gallery", "stickerMap"], positive),
+        );
+        if !(leaves.is_empty() && stickers.is_empty()) {
+            out.push(message(
+                "galleryGainItem",
+                json!({"leafList":leaves,"stickerList":stickers}),
+            ));
+        }
+    }
+    if let Some(shop) = shop.filter(|_| changed("shop")) {
+        let groups = seen.take(
+            "lowShop",
+            crate::shop::active_unlocked_low_groups(state, shop, now),
+        );
+        if !groups.is_empty() && state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0) > 0 {
+            out.push(message("unlockNewLowShopGroup", json!({"groups":groups})));
+        }
+    }
+}
+
 pub fn refresh(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -124,49 +243,7 @@ pub fn refresh(
     let mut seen = Seen::new(before.clone().and_then(|v| serde_json::from_value(v).ok()));
     let mut out = Vec::new();
 
-    let backgrounds = seen.take(
-        "backgrounds",
-        owned(state, &["background", "bgs"], |v| positive(&v["unlock"])),
-    );
-    if !backgrounds.is_empty() {
-        out.push(message("newBackground", json!({"bgIdList":backgrounds})));
-    }
-    let themes = seen.take(
-        "themes",
-        owned(state, &["homeTheme", "themes"], |v| positive(&v["unlock"])),
-    );
-    if !themes.is_empty() {
-        out.push(message("newHomeTheme", json!({"themeIdList":themes})));
-    }
-    let emoji = state.get(&["emoticon", "unlockTheme"]).unwrap_or_default();
-    for id in seen.take(
-        "emoticons",
-        emoji
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned),
-    ) {
-        out.push(message("emoticonThemeGain", json!({"themeId":id})));
-    }
-    for id in seen.take("charms", owned(state, &["charm", "charms"], positive)) {
-        out.push(message("newCharmGet", json!({"charmId":id})));
-    }
-    let leaves = seen.take(
-        "leaves",
-        owned(state, &["gallery", "leafMap"], Value::is_object),
-    );
-    let stickers = seen.take(
-        "stickers",
-        owned(state, &["gallery", "stickerMap"], positive),
-    );
-    if !(leaves.is_empty() && stickers.is_empty()) {
-        out.push(message(
-            "galleryGainItem",
-            json!({"leafList":leaves,"stickerList":stickers}),
-        ));
-    }
+    collect_unlocks(state, &mut seen, shop, now, &mut out, |_| true);
 
     if let Some(data) = marquee.and_then(|notice| notice.wire(now)) {
         let key = ["systemPush", "marquee"];
@@ -212,16 +289,6 @@ pub fn refresh(
             }
         }
     }
-    if let Some(shop) = shop {
-        let groups = seen.take(
-            "lowShop",
-            crate::shop::active_unlocked_low_groups(state, shop, now),
-        );
-        if !groups.is_empty() && state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0) > 0 {
-            out.push(message("unlockNewLowShopGroup", json!({"groups":groups})));
-        }
-    }
-
     let next = json!(seen.current);
     if before.as_ref() != Some(&next) {
         ext::ext_set(state, SEEN, next)?;

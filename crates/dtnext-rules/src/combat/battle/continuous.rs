@@ -73,6 +73,8 @@ struct Run {
     index: i64,
     ap_cost: i64,
     rewards: Rewards,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notices: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous: Option<Continued>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,6 +227,7 @@ pub fn start(
         index: 0,
         ap_cost,
         rewards: Rewards::default(),
+        notices: Vec::new(),
         previous: None,
         reply_delta: None,
     };
@@ -325,8 +328,10 @@ pub fn advance(
     now: i64,
     outcome: &mut StandardBattleFinishOutcome,
     next_battle_id: &str,
+    notices: &mut Vec<Value>,
 ) -> Result<Continued, RuleError> {
     round.run.rewards.record(outcome);
+    round.run.notices.append(notices);
     round.run.reply_delta = None;
     let current_id = round.pending["battleId"].as_str().unwrap_or("").to_owned();
     let stage_id = round.pending["stageId"].as_str().unwrap_or("");
@@ -378,6 +383,12 @@ pub fn advance(
     round.run.rewards.ap_fail_return = outcome.ap_fail_return + unplayed;
     round.run.rewards.item_return = outcome.item_return.clone();
     round.run.previous = None;
+    // 续战提前中止时只返回续战回执，改由账号同步投递。结算重试不携带历史提示。
+    if !next_battle_id.is_empty() {
+        crate::system_push::enqueue_messages(state, std::mem::take(&mut round.run.notices))?;
+    } else {
+        *notices = std::mem::take(&mut round.run.notices);
+    }
     save(state, &round.run)?;
     round.run.rewards.write_receipt(outcome);
     Ok(Continued {
