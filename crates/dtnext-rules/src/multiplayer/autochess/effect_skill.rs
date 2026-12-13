@@ -846,9 +846,6 @@ fn preferred_refresh(
         "skill_refresh_shop_high_tier" => {
             candidates
                 .retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
-            if candidates.is_empty() {
-                return Err(unavailable());
-            }
         }
         "skill_refresh_shop_bond_char" => {
             let bond = effect.text("bond")?;
