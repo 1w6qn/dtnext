@@ -465,12 +465,11 @@ async fn connection(
                                 && !ticket.legacy_season
                                 && snapshot["phase"] == "paused" =>
                         {
-                            // The client has marked a user pause. This reason closes
-                            // the departing scene through QuitGame without settlement.
-                            Some(Frame {
+                            // 暂离后由新连接恢复。旧场景的迟到放弃请求不能结算保留中的对局。
+                            return send(&mut writer, Frame {
                                 message_id: wire::BATTLE_PLAYER_KICK_DN,
                                 body: vec![battle_protocol::SCENE_END_QUIT],
-                            })
+                            }).await;
                         }
                         Reply::Phase if changed => Some(ticket.project(&snapshot, false)?),
                         Reply::Phase => None,
