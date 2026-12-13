@@ -14,6 +14,12 @@ use super::{
 
 const MAX_BOOST_STEPS: usize = 8;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Product {
+    Reserve,
+    Experience,
+}
+
 pub(super) struct Boost {
     pub(super) state: PlayerState,
     pub(super) cost: i64,
@@ -67,6 +73,22 @@ fn efficiency_gt(a: &Boost, b: &Boost) -> bool {
 }
 
 impl Model<'_> {
+    // 显式指定无人机数量时规则按剩余基础工作量推进，不能按整份的默认费用收取。
+    fn factory_cost(
+        &self,
+        state: &mut PlayerState,
+        slot: &str,
+        formula: &rules::ManufactFormula,
+        units: i64,
+    ) -> i64 {
+        let progress = state
+            .get_f64(&["building", "rooms", "MANUFACTURE", slot, "processPoint"])
+            .unwrap_or_default();
+        let points = units as f64 * formula.cost_point as f64 - progress;
+        let unit = rules::manufact_reduce_time_unit(self.package);
+        ((points / unit as f64).ceil() as i64).max(1)
+    }
+
     fn boost_moves(
         &self,
         state: &mut PlayerState,
@@ -83,7 +105,9 @@ impl Model<'_> {
             return Ok(Vec::new());
         }
         let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
-        let available = state.inventory_count(GOLD_BAR).saturating_sub(self.delivery_floor);
+        let available = state
+            .inventory_count(GOLD_BAR)
+            .saturating_sub(self.delivery_floor);
         let mut orders = self.gold_orders(state);
         if allow_setup {
             for r in self.rooms.iter().filter(|r| r.kind == "TRADING") {
@@ -138,17 +162,10 @@ impl Model<'_> {
                 else {
                     continue;
                 };
-                let point = state
-                    .get_f64(&["building", "rooms", "MANUFACTURE", &room.id, "processPoint"])
-                    .unwrap_or_default();
-                let per_drone = rules::manufact_reduce_time_unit(self.package);
                 let mut costs = BTreeSet::new();
                 for need in needs.iter().take(if allow_setup { 3 } else { 1 }) {
                     let units = need.saturating_add(formula.count - 1) / formula.count;
-                    let cost = (((units as f64 * formula.cost_point as f64 - point)
-                        / per_drone as f64)
-                        .ceil() as i64)
-                        .max(1);
+                    let cost = self.factory_cost(state, &room.id, formula, units);
                     if cost <= budget {
                         costs.insert(cost);
                     }
@@ -259,37 +276,54 @@ impl Model<'_> {
         Ok(best)
     }
 
-    // 收完可立即兑现的收益后，把余额用于会留下真实生产进度的加速。
-    pub(super) fn boost_experience(
+    pub(super) fn boost_products(
         &self,
         state: &PlayerState,
         now: i64,
         budget: i64,
+        product: Product,
     ) -> Result<Boost> {
         let mut result = Boost::initial(state);
         while result.cost < budget {
+            if product == Product::Reserve
+                && result.state.inventory_count(GOLD_BAR) >= self.delivery_floor
+            {
+                break;
+            }
             let left = budget - result.cost;
             let mut best = None::<(i64, i64, String, PlayerState)>;
             for room in self.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
                 let Some(f) = current_formula(&mut result.state, &room.id)
                     .and_then(|id| self.formulas.get(&id))
-                    .filter(|f| self.exp_items.contains_key(&f.item_id) && free_formula(f))
+                    .filter(|f| f.cost_point > 0 && f.count > 0 && free_formula(f))
                 else {
                     continue;
                 };
+                let unit_value = match product {
+                    Product::Reserve if f.item_id == GOLD_BAR => 1,
+                    Product::Reserve => continue,
+                    Product::Experience => match self.exp_items.get(&f.item_id) {
+                        Some(value) => *value,
+                        None => continue,
+                    },
+                };
+                let cost = self.factory_cost(&mut result.state, &room.id, f, 1);
+                if cost > left {
+                    continue;
+                }
                 let mut trial = result.state.fork();
-                let step = self.accelerate_factory(&mut trial, &room.id, None, now)?;
+                let step = self.accelerate_factory(&mut trial, &room.id, Some(cost), now)?;
                 if !step.applied || step.produced == 0 || !(1..=left).contains(&step.drone_cost) {
                     continue;
                 }
-                let exp = self.exp_items[&f.item_id]
+                let value = unit_value
                     .saturating_mul(f.count)
                     .saturating_mul(step.produced);
                 if best.as_ref().is_none_or(|(other, other_cost, _, _)| {
-                    i128::from(exp) * i128::from(*other_cost)
+                    i128::from(value) * i128::from(*other_cost)
                         > i128::from(*other) * i128::from(step.drone_cost)
                 }) {
-                    best = Some((exp, step.drone_cost, room.id.clone(), trial));
+                    best = Some((value, step.drone_cost, room.id.clone(), trial));
                 }
             }
             let Some((_, cost, slot, mut trial)) = best else {
@@ -300,7 +334,7 @@ impl Model<'_> {
             result.state = trial;
             result.cost += cost;
             result.actions.extend([
-                json!({"route":"/building/accelerateSolution","body":{"slotId":slot}}),
+                json!({"route":"/building/accelerateSolution","body":{"slotId":slot, "cost":cost}}),
                 collect_action(slots),
             ]);
         }
@@ -363,27 +397,22 @@ impl Model<'_> {
                 continue;
             }
             let mut next = None;
-            let per_drone = rules::manufact_reduce_time_unit(self.package);
             for room in self.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
                 let mut trial = tail.state.fork();
                 let Some(id) = current_formula(&mut trial, &room.id) else {
                     continue;
                 };
                 let Some(f) = self.formulas.get(&id).filter(|f| {
-                    (if exp_only {
-                        self.exp_items.contains_key(&f.item_id)
-                    } else {
-                        f.item_id == GOLD_BAR
-                    }) && f.count > 0
+                    ((!exp_only && f.item_id == GOLD_BAR)
+                        || ((exp_only || room.production.enabled)
+                            && self.exp_items.contains_key(&f.item_id)))
+                        && f.count > 0
+                        && f.cost_point > 0
                         && free_formula(f)
                 }) else {
                     continue;
                 };
-                let progress = trial
-                    .get_f64(&["building", "rooms", "MANUFACTURE", &room.id, "processPoint"])
-                    .unwrap_or_default();
-                let cost = (((f.cost_point as f64 - progress) / per_drone as f64).ceil() as i64)
-                    .clamp(1, left);
+                let cost = self.factory_cost(&mut trial, &room.id, f, 1).min(left);
                 let step = self.accelerate_factory(&mut trial, &room.id, Some(cost), now)?;
                 if !step.applied || step.drone_cost <= 0 || step.drone_cost > left {
                     continue;
