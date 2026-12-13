@@ -149,6 +149,30 @@ fn pool(package: &Package, now: i64) -> Option<Pool> {
         .max_by(|a, b| (a.start, &a.id).cmp(&(b.start, &b.id)))
 }
 
+/// 账号轮询只刷新已启用回收站的奖池，不推进产出或消耗加速时间。
+pub(crate) fn refresh_pool_ids(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    if ext_get_i64(state, ACTIVE).is_none_or(|enabled_at| now < enabled_at) {
+        return Ok(());
+    }
+    let rooms = slots(state);
+    if rooms.is_empty() {
+        return Ok(());
+    }
+    let Some(current) = pool(package, now) else {
+        return Ok(());
+    };
+    for slot in rooms {
+        if phase(state, package, &slot).is_some() {
+            state.set_value(&room_path(&slot, "poolId"), json!(current.id))?;
+        }
+    }
+    Ok(())
+}
+
 fn draw(
     state: &mut PlayerState,
     package: &Package,

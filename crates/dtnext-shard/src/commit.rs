@@ -67,7 +67,7 @@ impl ShardWorker {
         let mut body = apply(&mut staged, self.resources.package.as_deref())?;
         let current = self.players.get_mut(uid).expect("player was prepared");
         let notices = dtnext_rules::system_push::reward_notices(
-            &current.player, &mut staged, self.resources.shop.as_deref(), now,
+            &current.player, &mut staged, self.resources.package.as_deref(), self.resources.shop.as_deref(), now,
         )?;
         crate::activities::push::merge(&mut body, notices)?;
         let partitions = persist::changed_partitions(&mut current.player, &mut staged)?;
@@ -107,7 +107,7 @@ impl ShardWorker {
     ) -> Result<(), ShardError> {
         let previous = &self.players.get(uid).expect("prepared player").player;
         let messages = dtnext_rules::system_push::reward_notices(
-            previous, staged, self.resources.shop.as_deref(), now,
+            previous, staged, self.resources.package.as_deref(), self.resources.shop.as_deref(), now,
         )?;
         if !messages.is_empty() {
             reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();

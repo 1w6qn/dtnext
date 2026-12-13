@@ -14,7 +14,7 @@
 - 所有权存于隐藏分区 `dnExt.mailCollection.collections`，不进入客户端全量或 delta。
 - 当前实现选择在成功阅读／领取带 `collectionId` 的邮件时记录收藏；和奖励、领取标记一起原子提交。兼容旧的已读／已领邮件历史，查询时合并历史与账本，去重并保持确定顺序。
 - 删除已读邮件前保留其收藏；删除后和冷启动后均不丢失。空历史返回 `collections:[]`，不再返回整个目录。
-- 新解锁随成功响应发送 `pushMessage:[{path:"unlockMailCollection",payload:{collectionId:"..."}}]`；重复领取不重复推送。`extra:[]` 保留。
+- 按领取前后的收藏集合差异判定新解锁，避免跨邮件类型同编号造成重复提示。新解锁随成功响应发送 `pushMessage:[{path:"unlockMailCollection",payload:{collectionId:"..."}}]`；重复领取不重复推送。`extra:[]` 保留。
 - 已持有的 ID 不按服务端展示目录过滤。实测服务端目录有 92 项、客户端有 94 项；客户端认识而服务端目录缺失的 `mail_thxfes_2026_1` 原先会被错误过滤，现可正常保留、反序列化并在重启后恢复。
 - 没有证据确认请求字段 `from` 具有筛选语义，未添加猜测性过滤。
 

@@ -101,7 +101,7 @@ pub fn execute(
         ),
         Action::GuideBattleFinish => battle::finish_training(state, package, data, now, args),
         Action::BattleFinish | Action::RecordOutcome => {
-            battle::finish_multi(state, package, data, now, args)
+            battle::finish_multi(state, package, data, now, args, action)
         }
         Action::Report => lobby::report(state, data, now, args),
         Action::ClaimMilestone => {

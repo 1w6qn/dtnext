@@ -616,17 +616,11 @@ fn apply_batch_change_work_char(
         ..BatchOutcome::default()
     };
     let tracked = crate::specialization::training_assist_enabled(state);
-    let mut applied = false;
+    let mut applied_slots = Vec::with_capacity(targets.len());
     for (sid, target) in targets {
         if tracked && tracked_training_conflict(state, &sid, &target).is_some() {
             continue;
         }
-        applied = true;
-        // 记录处理前的排班（用于统计变化干员数）。
-        let before: Vec<serde_json::Value> = state
-            .get(&["building", "roomSlots", sid.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
-            .unwrap_or_default();
         // 先把这些干员从其它房间清成 -1（目标房间随后整体覆盖）。
         let wanted: HashSet<i64> = target.iter().copied().filter(|id| *id > 0).collect();
         let current_slots = room_slots(state);
@@ -636,7 +630,6 @@ fn apply_batch_change_work_char(
             }
             clear_ids_from_slot(state, other, &wanted)?;
         }
-        // 整体写入目标房间（-1 空位原样保留，数组顺序即客户端顺序）。
         let list: Vec<serde_json::Value> = target
             .iter()
             .map(|id| serde_json::Value::from(*id))
@@ -645,14 +638,24 @@ fn apply_batch_change_work_char(
             &["building", "roomSlots", sid.as_str(), "charInstIds"],
             serde_json::Value::Array(list),
         )?;
-        if slots.get(&sid).and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM) {
-            let old: Vec<_> = before.iter().map(|value| value.as_i64().unwrap_or(-1)).collect();
+        if slots[&sid]["roomId"].as_str() == Some(DORMITORY_ROOM) {
+            let old: Vec<_> = current_slots.get(&sid)
+                .and_then(|slot| slot["charInstIds"].as_array())
+                .into_iter().flatten()
+                .map(|value| value.as_i64().unwrap_or(-1))
+                .collect();
             count_dorm_entries(state, package, now, &old, &target)?;
             if dorm_entry_order_enabled(state) {
                 apply_dorm_entries(state, package, &sid, &old, &target)?;
             }
         }
-        let changed = positional_changes(&before, &target);
+        applied_slots.push(sid);
+    }
+    let applied = !applied_slots.is_empty();
+    // 不同房间的预设可包含同一干员，后处理的房间会清空先前的席位。
+    for sid in applied_slots {
+        let before = slots[&sid]["charInstIds"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let changed = positional_changes(before, &current_assignment(state, &sid));
         if changed > 0 {
             outcome.changed_count += changed;
             outcome.changed_slots.push(sid);
