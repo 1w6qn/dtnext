@@ -721,6 +721,7 @@ impl PlayerWorker {
         stage_id: &str,
         package: Option<&Package>,
     ) -> Result<(ShardReply, Option<&'static str>), ShardError> {
+        let notices = dtnext_rules::system_push::RequestNotices::capture(&mut self.player);
         let outcome = dtnext_rules::finish_story_stage(&mut self.player, package, now, stage_id)
             .map_err(ShardError::from)?;
         let counter = match package {
@@ -758,7 +759,10 @@ impl PlayerWorker {
         let push = push::append_encoded(push, volcano_unlocks)?;
         let push = act38side::with_unlock_push(push, &outcome.firework_unlocks)?;
         let push = act44side::with_unlock_push(push, outcome.informant_unlock.as_deref())?;
-        let push = push::append_encoded(push, outcome.activity_push)?;
+        let push = push::append_encoded(
+            push,
+            outcome.activity_push.into_iter().chain(notices.take(&mut self.player)?),
+        )?;
         let part = self.take_delta_part();
         Ok((
             ShardReply::plain(response::quest_finish_story_stage_body(
