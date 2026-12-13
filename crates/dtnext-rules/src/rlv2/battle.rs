@@ -1187,73 +1187,80 @@ fn battle_finish_inner(
             }
         }
     }
-    if theme == "rogue_6" {
-        if let Some(mut current) = state.get(&["rlv2", "current"]) {
-            if !duel && !outcome.give_up && !outcome.interrupt && outcome.blackstream_dog_exits > 0
-            {
-                let before = current["module"]["gridZone"]["stepRemain"].clone();
-                super::blackstream_difficulty::apply_battle_ap_penalty(
-                    pkg,
-                    &mut current,
-                    outcome.blackstream_dog_exits,
-                );
-                let after = &current["module"]["gridZone"]["stepRemain"];
-                if *after != before {
-                    state.set_value(
-                        &["rlv2", "current", "module", "gridZone", "stepRemain"],
-                        after.clone(),
-                    )?;
-                }
-            }
-            if !duel {
-                let hp = player["property"]["hp"]["current"]
-                    .as_i64()
-                    .unwrap_or(0)
-                    .max(0);
-                let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
-                if !outcome.give_up && !outcome.interrupt {
-                    if let Some(left) = outcome.blackstream_hp_left {
-                        let loss = hp.saturating_add(shield).saturating_sub(left).max(0);
-                        let hp_loss = loss.saturating_sub(shield).clamp(0, hp);
-                        battle_damage = (loss.min(shield), hp_loss);
-                        add_property_i64(&mut player, "shield", -battle_damage.0);
-                        add_hp(&mut player, "current", -hp_loss);
-                        observed_hp_loss = Some(hp_loss);
-                    } else if outcome.perfect() {
-                        observed_hp_loss = Some(0);
-                    }
-                    let extra =
-                        scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
-                    battle_damage.0 = battle_damage.0.saturating_add(extra.0);
-                    battle_damage.1 = battle_damage.1.saturating_add(extra.1);
-                    observed_hp_loss = observed_hp_loss.map(|loss| loss.saturating_add(extra.1));
-                }
-            }
-            if battle_damage.1 > 0
-                && player
-                    .pointer("/property/hp/current")
-                    .and_then(Value::as_i64)
-                    == Some(0)
-            {
-                victory = false;
-            }
-            if !outcome.give_up && !outcome.interrupt {
-                super::blackstream_relic_archive::record_battle(
-                    state,
-                    pkg,
-                    &current,
-                    &snapshot,
-                    stage,
-                    victory,
-                    observed_hp_loss,
+    let blackstream_current = if theme == "rogue_6" {
+        let mut current = state.get(&["rlv2", "current"])
+            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        if !duel && !outcome.give_up && !outcome.interrupt && outcome.blackstream_dog_exits > 0
+        {
+            let before = current["module"]["gridZone"]["stepRemain"].clone();
+            super::blackstream_difficulty::apply_battle_ap_penalty(
+                pkg,
+                &mut current,
+                outcome.blackstream_dog_exits,
+            );
+            let after = &current["module"]["gridZone"]["stepRemain"];
+            if *after != before {
+                state.set_value(
+                    &["rlv2", "current", "module", "gridZone", "stepRemain"],
+                    after.clone(),
                 )?;
             }
-            push_messages = scrap::on_battle(
-                &mut current,
-                outcome.perfect() && outcome.leaked_enemies == 0,
-            )?;
-            scrap::save(state, &current)?;
         }
+        if !duel {
+            let hp = player["property"]["hp"]["current"]
+                .as_i64()
+                .unwrap_or(0)
+                .max(0);
+            let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
+            if !outcome.give_up && !outcome.interrupt {
+                if let Some(left) = outcome.blackstream_hp_left {
+                    let loss = hp.saturating_add(shield).saturating_sub(left).max(0);
+                    let hp_loss = loss.saturating_sub(shield).clamp(0, hp);
+                    battle_damage = (loss.min(shield), hp_loss);
+                    add_property_i64(&mut player, "shield", -battle_damage.0);
+                    add_hp(&mut player, "current", -hp_loss);
+                    observed_hp_loss = Some(hp_loss);
+                } else if outcome.perfect() {
+                    observed_hp_loss = Some(0);
+                }
+                let extra =
+                    scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
+                battle_damage.0 = battle_damage.0.saturating_add(extra.0);
+                battle_damage.1 = battle_damage.1.saturating_add(extra.1);
+                observed_hp_loss = observed_hp_loss.map(|loss| loss.saturating_add(extra.1));
+            }
+        }
+        if battle_damage.1 > 0
+            && player
+                .pointer("/property/hp/current")
+                .and_then(Value::as_i64)
+                == Some(0)
+        {
+            victory = false;
+        }
+        if !outcome.give_up && !outcome.interrupt {
+            super::blackstream_relic_archive::record_battle(
+                state,
+                pkg,
+                &current,
+                &snapshot,
+                stage,
+                victory,
+                observed_hp_loss,
+            )?;
+        }
+        Some(current)
+    } else {
+        None
+    };
+    // 以结算后的实际扣血为准，仅损失护盾仍算完美。
+    let perfect = victory && battle_damage.1 == 0 && match theme.as_str() {
+        "rogue_3" => sami_perfect,
+        _ => outcome.perfect() || battle_damage.0 > 0,
+    };
+    if let Some(mut current) = blackstream_current {
+        push_messages.extend(scrap::on_battle(&mut current, perfect)?);
+        scrap::save(state, &current)?;
         if let Some(leave) = super::mercenary::retire(state, &snapshot)? {
             push_messages.push(leave);
         }
@@ -1365,7 +1372,7 @@ fn battle_finish_inner(
             stage,
             snapshot["battleId"].as_str().unwrap_or_default(),
             victory,
-            outcome.perfect() && battle_damage.1 == 0,
+            perfect,
             hunt,
             outcome.blackstream_artifact_kills,
             now,
@@ -1404,11 +1411,6 @@ fn battle_finish_inner(
             )?);
         }
     }
-    // 仅损失护盾仍算完美。没有剩余生命数据时沿用战报判定。
-    let perfect = victory && battle_damage.1 == 0 && match theme.as_str() {
-        "rogue_3" => sami_perfect,
-        _ => outcome.perfect() || battle_damage.0 > 0,
-    };
     run_counter_add(state, &["perfectBattle"], i64::from(perfect));
     let streak = player["property"]["conPerfectBattle"].as_i64().unwrap_or(0);
     player["property"]["conPerfectBattle"] = json!(if perfect { streak.saturating_add(1) } else { 0 });
@@ -1657,13 +1659,13 @@ fn battle_finish_inner(
             let level = player["property"]["level"].as_i64().unwrap_or(before_level);
             let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
             let rewards = if victory || sarkaz_draw {
-                super::sarkaz_mechanics::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, sarkaz_draw)
+                super::sarkaz_mechanics::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, sarkaz_draw, perfect)
             } else {
                 Vec::new()
             };
             super::sarkaz_relics::battle_finished(
                 state, pkg, &detail, &mut current, &mut player, stage, node_type,
-                victory, outcome, before_level, level, now,
+                victory, perfect, outcome, before_level, level, now,
             )?;
             super::sarkaz_mechanics::finish_battle(pkg, &mut current, before_level, level);
             if victory {

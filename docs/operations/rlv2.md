@@ -43,7 +43,8 @@ JSON 按 **主题 ID → 池名 → 候选 ID → 权重** 组织。权重为 `0
 | `scene_choice` | 当前场景家族的 `Choices`，控制展示的场景选项。 |
 | `stage_normal` / `stage_elite` / `stage_boss` | `Stages` 中对应主题、层号和战斗类型的关卡池。 |
 | `stage_duel` | 预留给特殊决斗战斗池；当前没有通用决斗抽取入口时不生效。 |
-| `item_relic` / `item_boss_relic` | 藏品和首领藏品。 |
+| `item_relic` | 普通藏品。 |
+| `item_boss_relic` | 配置与局内快照可读取该键。普通商店不抽取首领藏品，视界邀约由剧情条件单独判定。 |
 | `item_totem` / `item_ticket` / `item_tool` / `item_vision` / `item_fragment` | 图腾、招募券、战术道具、抗干扰指数和碎片。 |
 | `recruit_ticket` | 初始招募组按职业券池随机发放的候选。 |
 | `recruit_free_candidate` | 预留给招募候选的额外免费位抽样。 |

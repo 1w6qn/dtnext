@@ -253,7 +253,7 @@ pub(in crate::rlv2) fn pool(
     kind: &str,
 ) -> Vec<String> {
     let mut pool = item_pool(detail, THEME, kind);
-    if !matches!(kind, "relic" | "boss_relic") {
+    if kind != "relic" {
         return pool;
     }
     let Some(rows) = relics(detail) else {

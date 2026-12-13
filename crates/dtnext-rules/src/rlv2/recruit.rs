@@ -2373,6 +2373,23 @@ pub(super) fn build_recruit_candidate(
     Value::Object(obj)
 }
 
+fn temporary_chance(pkg: &Package, current: &Value, theme: &str) -> f64 {
+    // PRTS《集成战略》r448680 未公布基础概率；690cf020 的 pa 暂按倍率处理。
+    let base = if matches!(super::caerula_modes::investigation(current), Some(9..=12)) {
+        0.30
+    } else {
+        0.10
+    };
+    let multiplier = current["inventory"]["relic"].as_object().into_iter().flatten()
+        .filter(|(_, item)| item["used"] != true)
+        .filter_map(|(_, item)| item["id"].as_str())
+        .flat_map(|id| relic_buffs(pkg, theme, id).unwrap_or_default())
+        .filter(|buff| buff.key == "recruit_extra_prob")
+        .filter_map(|buff| buff.num("pa"))
+        .fold(1.0, f64::max);
+    (base * multiplier).min(1.0)
+}
+
 fn temporary_pool(
     pkg: &Package,
     current: &Value,
@@ -2436,7 +2453,7 @@ fn temporary_recruit_candidate(
         skill["unlock"] = json!(i64::from(unlock <= phase));
         skill["specializeLevel"] = json!(if phase == 2 && unlock <= phase { 3 } else { 0 });
     }
-    let equips = char_equips(pkg, char_id);
+    let equips = if phase == 2 { char_equips(pkg, char_id) } else { Vec::new() };
     if let Some(equip) = equips.last() {
         candidate["currentEquip"] = json!(equip.id);
         candidate["equip"] = Value::Object(
@@ -2613,17 +2630,16 @@ fn activate_recruit_ticket_in_current(
             } else if temporary {
                 return Err(RuleError::bad_request("没有符合条件的临时干员"));
             }
-        } else if !initial {
-            let mut candidates = if theme == "rogue_3" {
+        } else if info.i64("ExtraEliteNum").unwrap_or(0) == 0 {
+            let mut candidates = if !initial && theme == "rogue_3" {
                 super::sami_totem::temporary_recruit_rarities(pkg, current)
             } else {
                 BTreeSet::new()
             };
-            if matches!(super::caerula_modes::investigation(current), Some(9..=12)) {
-                // 深入调查提高临时招募概率，未公布具体概率。
-                let start = current["game"]["start"].as_i64().unwrap_or(now);
-                let mut rng = SeededRng::new(seed(start, &theme, &format!("investigation-temp|{id}")));
-                if rng_chance(&mut rng, 0.3) {
+            if candidates.is_empty() {
+                let start = current["game"]["start"].as_i64().unwrap_or(run_seed);
+                let mut rng = SeededRng::new(seed(start, &theme, &format!("temporary|{id}")));
+                if rng_chance(&mut rng, temporary_chance(pkg, current, &theme)) {
                     candidates.extend(3..=5);
                 }
             }
@@ -2849,9 +2865,6 @@ fn activate_recruit_ticket_in_current(
     }
     if let Some(extras) = info.list("ExtraCharIds") {
         for char_id in dtnext_data::record::strings(Some(extras)) {
-            if theme != "rogue_6" && super::mercenary::in_troop(&current, char_id, false) {
-                continue;
-            }
             if rows
                 .iter()
                 .any(|(_, candidate)| candidate["charId"].as_str() == Some(char_id))
@@ -3062,22 +3075,11 @@ fn recruit_char_inner(
         result["charBuff"] = json!(buffs);
         Some(inst)
     } else {
-        if let Some(char_id) = result["charId"].as_str() {
-            if super::mercenary::in_troop(&current, char_id, false) {
-                let reserve = is_blackstream
-                    && ticket["id"]
-                        .as_str()
-                    .and_then(|id| {
-                        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6")?;
-                        recruit_ticket_info(&detail, id)?.list("ExtraCharIds")
-                    })
-                        .is_some_and(|reserves| {
-                            (0..reserves.len()).any(|index| reserves.str(index) == Some(char_id))
-                        });
-                if !reserve {
-                    return Ok(RecruitOutcome::empty());
-                }
-            }
+        // 只有券的 ExtraCharIds 生成 THIRD_LOW 预备干员，同名可多次入队。
+        if result["type"] != "THIRD_LOW"
+            && result["charId"].as_str().is_some_and(|id| super::mercenary::in_troop(&current, id, false))
+        {
+            return Ok(RecruitOutcome::empty());
         }
         None
     };

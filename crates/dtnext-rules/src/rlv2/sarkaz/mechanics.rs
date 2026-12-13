@@ -1130,6 +1130,7 @@ pub(in crate::rlv2) fn battle_rewards(
     node_type: i64,
     outcome: &super::super::battle::BattleOutcome,
     draw: bool,
+    perfect: bool,
 ) -> Vec<Value> {
     let mut rewards = Vec::new();
     let mut grant = |id: &str, count| {
@@ -1178,6 +1179,6 @@ pub(in crate::rlv2) fn battle_rewards(
     if draw {
         rewards
     } else {
-        super::super::sarkaz_relics::battle_drops(pkg, current, battle_id, outcome, rewards, now)
+        super::super::sarkaz_relics::battle_drops(pkg, current, battle_id, outcome, perfect, rewards, now)
     }
 }

@@ -1576,14 +1576,14 @@ fn select_choice_inner(
         }
         let kind = pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty);
         if matches!(kind, Some("GILD_COPPER" | "GILD_COPPER_ALL")) {
+            let all = kind == Some("GILD_COPPER_ALL");
             let event = super::jiyuan_copper::gild_event(
-                state, pkg, &data.description, kind == Some("GILD_COPPER_ALL"), &event, &data.next_scene,
+                state, pkg, &data.description, all, &event, &data.next_scene,
             )?;
-            let random_all = event["content"]["gildCopper"]["type"].is_null();
             let mut player = player;
             player["pending"][pos] = event;
             state.set_value(&["rlv2", "current", "player"], player)?;
-            if random_all {
+            if all {
                 super::jiyuan_copper::copper_command(
                     state, pkg, now, &super::jiyuan_copper::CopperCommand::Gild { choice: None, leave: false },
                 )?;

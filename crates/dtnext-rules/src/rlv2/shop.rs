@@ -96,10 +96,34 @@ pub(super) fn build_shop_content(
         theme,
         &format!("shop|{zone}|{event_index}|{refresh_generation}"),
     ));
-    let caerula_relics = (theme == "rogue_2").then(|| super::caerula_archive::pool(state, detail, current, "relic"));
+    let locked = if matches!(theme_no, 3..=5) {
+        let archive = state.get(&["rlv2", "outer", theme, "collect", "relic"]).unwrap_or_default();
+        dtnext_data::record::key_values(detail.list("Items"))
+            .filter(|(id, item)| {
+                item.i64("Type") == Some(9)
+                    // 这三项由 relic_candidates 按印象重建节点判定。
+                    && !matches!(*id, "rogue_4_relic_res_8" | "rogue_4_relic_res_9" | "rogue_4_relic_res_16")
+                    && item.str("UnlockCondDesc").is_some_and(|desc| !desc.trim().is_empty())
+                    && archive[*id]["state"].as_i64().unwrap_or(0) < 1
+            })
+            .map(|(id, _)| id)
+            .collect::<std::collections::BTreeSet<_>>()
+    } else {
+        Default::default()
+    };
+    let fixed_candle = theme_no == 5 && zone == 1;
+    let relic_pool = match theme_no {
+        2 => super::caerula_archive::pool(state, detail, current, "relic"),
+        4 | 6 => Vec::new(),
+        _ => item_pool(detail, theme, "relic").into_iter()
+            .filter(|id| !locked.contains(id.as_str())
+                && !(fixed_candle && id == "rogue_5_relic_legacy_151")
+                && !super::blackstream_mechanics::has_relic(current, id))
+            .collect(),
+    };
     let draw = |kind: &str| {
-        if let Some(pool) = caerula_relics.as_ref().filter(|_| kind == "relic") {
-            return pool.clone();
+        if kind == "relic" {
+            return relic_pool.clone();
         }
         item_pool(detail, theme, kind)
     };
@@ -129,14 +153,8 @@ pub(super) fn build_shop_content(
             pool_config,
         );
     }
-    if theme_no == 1 {
-        for reward in ["bank_reward_1", "bank_reward_5"] {
-            if has(reward) {
-                take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
-            }
-        }
-    }
-    if !matches!(theme_no, 1 | 6) && has("bank_reward_4") {
+    // 萨米半价商店的样本包含设备和密文板，投资第四档仅解锁坎诺特印记。
+    if theme_no == 3 && half {
         take_shop_item(
             &draw,
             "vision",
@@ -147,31 +165,18 @@ pub(super) fn build_shop_content(
         );
         take_shop_item(&draw, "totem", 8, &mut rng, &mut specs, pool_config);
     }
-    if !matches!(theme_no, 1 | 6) && has("bank_reward_2") {
-        take_shop_item(
-            &draw,
-            "boss_relic",
-            1,
-            &mut rng,
-            &mut specs,
-            pool_config,
-        );
-    }
-    if !matches!(theme_no, 1 | 6) {
-        for reward in ["bank_reward_3", "bank_reward_5"] {
-            if has(reward) {
-                take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
-            }
-        }
-    }
     if sarkaz {
         if let Some((id, price)) = super::sarkaz_weights::shop_fragment(pkg, &mut rng) {
             specs.push((id.to_owned(), price));
         }
     }
-    // 抓包商品数：r4 zone_1_shop 9、其余 r4 店 10；r3 半价店 9、普通店 6-7。
-    // 内容包没有货架槽位表，只能按店 id 补齐藏品候选（WEAK：类型分布未取证）。
-    let target_goods = match theme_no {
+    // 按店型估算基础货位，额外货位在补齐前计入目标；黑流用独立货架追加。
+    let extra_slots = match theme_no {
+        1 => ["bank_reward_1", "bank_reward_5"].into_iter().filter(|id| has(id)).count(),
+        6 => 0,
+        _ => ["bank_reward_3", "bank_reward_5"].into_iter().filter(|id| has(id)).count(),
+    };
+    let target_goods = extra_slots + match theme_no {
         3 if half => 9,
         3 => 6 + rng_below(&mut rng, 2),
         4 if id == "zone_1_shop" => 9,
@@ -185,7 +190,7 @@ pub(super) fn build_shop_content(
             for tier in [rarity, 2, 3, 4] {
                 let candidates = super::sarkaz_mechanics::relic_candidates(pkg, current, tier..=tier).unwrap_or_default();
                 let available: Vec<_> = candidates.into_iter()
-                    .filter(|id| specs.iter().all(|(selected, _)| selected != id))
+                    .filter(|id| !locked.contains(*id) && specs.iter().all(|(selected, _)| selected != id))
                     .collect();
                 if !available.is_empty() {
                     specs.push((available[rng_below(&mut rng, available.len())].into(), tier * 4));
@@ -200,7 +205,7 @@ pub(super) fn build_shop_content(
         }
     }
     if theme == "rogue_5" && (1..=8).contains(&zone) {
-        if zone == 1 {
+        if fixed_candle && !super::blackstream_mechanics::has_relic(current, "rogue_5_relic_legacy_151") {
             specs.push(("rogue_5_relic_legacy_151".into(), 8));
         }
         if let Some(coin) = super::jiyuan_copper::stock_coin(detail, now, &format!("shop-copper|{zone}|{event_index}|{refresh_generation}"), false) {
@@ -2106,7 +2111,8 @@ fn take_shop_item(
     out: &mut Vec<(String, i64)>,
     pool_config: Option<&RunPoolConfig>,
 ) {
-    let pool = draw(kind);
+    let mut pool = draw(kind);
+    pool.retain(|id| !out.iter().any(|(selected, _)| selected == id));
     if pool.is_empty() {
         return;
     }

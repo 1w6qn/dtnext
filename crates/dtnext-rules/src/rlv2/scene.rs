@@ -393,7 +393,6 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
             "tool" => ty == 13 && key.starts_with(&prefix),
             "vision" => ty == 28 && key.starts_with(&prefix),
             "fragment" => ty == 33 && key.starts_with(&prefix),
-            "boss_relic" => ty == 9 && key.contains("_boss_"),
             _ => false,
         };
         if matched {
@@ -411,7 +410,6 @@ pub(super) fn item_pool_kind(kind: &str) -> PoolKind {
         "tool" => PoolKind::ItemTool,
         "vision" => PoolKind::ItemVision,
         "fragment" => PoolKind::ItemFragment,
-        "boss_relic" => PoolKind::ItemBossRelic,
         _ => PoolKind::ItemRelic,
     }
 }
