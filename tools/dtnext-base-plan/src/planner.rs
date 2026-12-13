@@ -1080,6 +1080,8 @@ pub(crate) fn solve(
         );
         // 从空槽开始，只使用规划区间内实际恢复的无人机。
         state.set_i64(&["building", "status", "labor", "value"], 0)?;
+        state.set_i64(&["building", "status", "labor", "processPoint"], 0)?;
+        state.set_i64(&["building", "status", "labor", "lastUpdateTime"], start)?;
         rules::ext::ext_remove(&mut state, &["building", "laborProgress"])?;
     }
     let plan_drones = drone_balance(&mut state);
