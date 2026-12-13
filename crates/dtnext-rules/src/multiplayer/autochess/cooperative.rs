@@ -1210,33 +1210,33 @@ impl Room {
                 seat.ready = false;
             }
         }
-        if super::super::data::is_regulation_version(&self.template().version_id) {
-            // 选择者已在 pick 时领取。所有席位确定后再向其余存活席发放全队战术。
-            let tactics: Vec<_> = self.seats.iter().enumerate()
-                .filter(|(_, seat)| seat.alive())
-                .filter_map(|(index, seat)| {
-                    let id = seat.run.special_preparation.as_ref()?.chosen_team_tactic(season)?;
-                    Some((index, id.to_owned()))
-                })
-                .collect();
-            for index in 0..self.seats.len() {
-                if !self.seats[index].alive() || tactics.iter().all(|(source, _)| index == *source) {
-                    continue;
-                }
-                // 前一席的列装奖励（含满仓待领）已占用共享库存。
-                Self::refresh_equipment_stock(&mut self.seats, index);
-                let run = &mut self.seats[index].run;
-                let context = EffectContext {
-                    data, season, mode_id: &run.mode_id, squad: &run.squad,
-                    band_id: &run.band_id, round: run.round,
-                };
-                for (source, id) in &tactics {
-                    if index != *source {
-                        super::super::special_preparation::apply_tactic(
-                            &context, &mut run.economy, Some(&mut run.effects), id,
-                        )?;
-                    }
-                }
+        // 已选槽位不会因退出而释放。保留其全队战术，个人战术只发给仍在场的选择者。
+        let tactics: Vec<_> = self.seats.iter_mut().enumerate()
+            .filter_map(|(source, seat)| {
+                let id = seat.run.special_preparation.as_mut()?.take_pending_tactic()?;
+                let team = season["effectBuffInfoDataDict"][&id][0]["key"]
+                    .as_str().is_some_and(|key| key.starts_with("global_special_choice_"));
+                Some((source, team, id))
+            })
+            .collect();
+        for index in 0..self.seats.len() {
+            let mut rewards = tactics.iter()
+                .filter(|(source, team, _)| *team || *source == index)
+                .peekable();
+            if !self.seats[index].alive() || rewards.peek().is_none() {
+                continue;
+            }
+            // 前一席的列装奖励（含满仓待领）已占用共享库存。
+            Self::refresh_equipment_stock(&mut self.seats, index);
+            let run = &mut self.seats[index].run;
+            let context = EffectContext {
+                data, season, mode_id: &run.mode_id, squad: &run.squad,
+                band_id: &run.band_id, round: run.round,
+            };
+            for (_, _, id) in rewards {
+                super::super::special_preparation::apply_tactic(
+                    &context, &mut run.economy, Some(&mut run.effects), id,
+                )?;
             }
         }
         // 驰援触发晋升后，可能已有空位接收本轮待领的信标赠送。
@@ -2309,9 +2309,7 @@ impl Room {
         view["observer"] = json!(observer.map_or(-1, |index| index as i32));
         view["economy"] = json!(self.seats[selected].run.economy);
         view["observationSeat"] = json!(selected);
-        if self.phase == RoomPhase::SpecialPreparation {
-            view["globalBattleEffects"] = Value::Null;
-        } else if !seat.alive() {
+        if !seat.alive() {
             // 已出局的观战者可能未参与后续机变，全场效果以存活席为准。
             if let Some(active) = self.seats.iter().find(|seat| seat.alive()) {
                 view["globalBattleEffects"] = json!(active.run.effects.global_battle_effects());

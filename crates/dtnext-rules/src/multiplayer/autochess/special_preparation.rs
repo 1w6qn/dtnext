@@ -45,6 +45,8 @@ pub struct SpecialPreparation {
     pub fin_ts: i64,
     pub curr_queue_index: i8,
     pub is_coop_selection: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_tactic: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,17 +206,12 @@ impl SpecialPreparation {
             fin_ts: now.saturating_add(duration),
             curr_queue_index: 0,
             is_coop_selection: false,
+            pending_tactic: None,
         }))
     }
 
-    pub(super) fn chosen_team_tactic(&self, season: &Value) -> Option<&str> {
-        let slot = u8::try_from(self.players_queue.first()?.choice).ok()?;
-        let option = self.options.iter().find(|option| option.slot_id == slot)?;
-        let id = option.unit_id.as_str();
-        season["effectBuffInfoDataDict"][id][0]["key"]
-            .as_str()?
-            .starts_with("global_special_choice_")
-            .then_some(id)
+    pub(super) fn take_pending_tactic(&mut self) -> Option<String> {
+        self.pending_tactic.take()
     }
 
     pub fn pick(
@@ -247,6 +244,10 @@ impl SpecialPreparation {
             None
         } else if let Some(bounty) = bounty_effect(season, id) {
             Some(bounty)
+        } else if effects.is_some() && context.mode_id.starts_with("mode_multi_") {
+            // 联合机变先锁定选择，最后一席确定后才结算战术。
+            self.pending_tactic = Some(id.clone());
+            None
         } else {
             apply_tactic(context, economy, effects, id)?;
             None
@@ -453,7 +454,11 @@ pub(super) fn apply_tactic(
         Some("global_special_choice_bond_addlayer") => {
             let ids = tactic_bonds(tactic)
                 .ok_or_else(|| RuleError::internal("缺少卫戍协议战术决策盟约"))?;
-            economy.grant_bond_layers(season, mode_id, ids, count)
+            economy.grant_bond_layers(season, mode_id, ids, count)?;
+            if let Some(effects) = effects {
+                effects.reprice_shop(season, context.band_id, economy)?;
+            }
+            Ok(())
         }
         _ => Err(RuleError::internal("缺少卫戍协议战术决策处理")),
     }
