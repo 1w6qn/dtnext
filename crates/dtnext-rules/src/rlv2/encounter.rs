@@ -9,6 +9,13 @@ fn scene_stem(scene_id: &str) -> &str {
 }
 
 pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> {
+    if let Some((family, branch)) = scene_id.strip_prefix("scene_ro5_rest").and_then(|id| id.split_once('_')) {
+        return match branch {
+            "enter" => Vec::new(),
+            "8" | "9" => vec![format!("choice_ro5_rest{family}_10")],
+            _ => vec!["choice_leave".into()],
+        };
+    }
     if let Some(options) = super::jiyuan_copper::divine_scene_options(scene_id) {
         return options;
     }

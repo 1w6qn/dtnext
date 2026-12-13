@@ -27,6 +27,7 @@ pub(crate) fn stage_ending(stage: &str, zone: i64, current: &Value) -> Option<&'
 pub(in crate::rlv2) fn next_floor(current: &Value, floor: i64) -> Option<i64> {
     match floor {
         1..=4 => Some(floor + 1),
+        _ if sami_modes::investigation(current).is_some() => None,
         5 | 6 if blackstream_mechanics::has_relic(current, FLUID) => Some(7),
         5 if blackstream_mechanics::has_relic(current, FLOWER) => Some(6),
         _ => None,
@@ -102,7 +103,9 @@ pub(in crate::rlv2) fn prepare_floor(
             .map(|(index, _)| index.clone())
             .collect();
         for (buff, ty) in additions {
-            if !candidates.is_empty() && super::super::sami_progress::unlocked(state, buff) {
+            if !candidates.is_empty()
+                && (sami_modes::investigation(current).is_some() || sami_progress::unlocked(state, buff))
+            {
                 let pick = rng_below(&mut rng, candidates.len());
                 let index = candidates.swap_remove(pick);
                 set_node(nodes, truth, &index, ty, None);
@@ -120,7 +123,7 @@ pub(in crate::rlv2) fn prepare_floor(
             pin(state, &key, &index, "scene_ro3_story1_enter")?;
         }
     }
-    if (3..=6).contains(&floor)
+    if sami_modes::investigation(current).is_none() && (3..=6).contains(&floor)
         && blackstream_mechanics::has_relic(current, ROAD)
         && !blackstream_mechanics::has_relic(current, FLOWER)
         && crate::ext::ext_get_i64(state, &["rlv2", "run", "sami", "roadFloor"]) == Some(floor)
@@ -245,7 +248,7 @@ pub(in crate::rlv2) fn scene(
     {
         return scene.as_str().map(str::to_owned);
     }
-    if ty == 32
+    if sami_modes::investigation(current).is_none() && ty == 32
         && zone
             .parse::<i64>()
             .is_ok_and(|floor| (1..=6).contains(&floor))
@@ -404,13 +407,14 @@ pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, sc
     let Some(choices) = scene["choices"].as_object_mut() else {
         return;
     };
+    let investigation = sami_modes::investigation(current).is_some();
     if choices.contains_key("choice_ro3_scout_3")
-        && (!super::super::sami_progress::has_clear(state, "ro3_ending_2")
+        && (investigation || !super::super::sami_progress::has_clear(state, "ro3_ending_2")
             || blackstream_mechanics::has_relic(current, ROAD))
     {
         choices.remove("choice_ro3_scout_3");
     }
-    if !super::super::sami_progress::has_clear(state, "ro3_ending_1") {
+    if investigation || !super::super::sami_progress::has_clear(state, "ro3_ending_1") {
         for id in [
             "choice_ro3_sacrifice1_14",
             "choice_ro3_sacrifice1a_14",

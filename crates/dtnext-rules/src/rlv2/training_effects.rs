@@ -371,7 +371,8 @@ pub(super) fn battle_runes(
             };
             if matches!(
                 band,
-                "rogue_5_band_3" | "rogue_5_band_4" | "rogue_6_band_3" | "rogue_6_band_22"
+                "rogue_5_band_3" | "rogue_5_band_4" | "rogue_5_feature_rest_levelcharlimit"
+                    | "rogue_6_band_3" | "rogue_6_band_22"
             ) {
                 runes.extend(
                     relic_buffs(pkg, theme, band)

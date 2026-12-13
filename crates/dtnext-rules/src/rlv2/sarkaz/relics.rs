@@ -420,19 +420,17 @@ pub struct BattleFacts {
     trader_died: bool,
     machines_escaped: i64,
     trader_escaped: i64,
+    pub(in crate::rlv2) exit_damage: i64,
 }
 
-impl BattleFacts {
-    // 仅在战报没有 leftHp 时使用。巧械与飞械目标价值为 0，古德因纳夫先生为 5。
-    pub(in crate::rlv2) fn exit_damage(&self, exits: i64) -> i64 {
-        exits.saturating_sub(self.machines_escaped)
-            .saturating_sub(self.trader_escaped)
-            .max(0)
-            .saturating_add(self.trader_escaped.saturating_mul(5))
-    }
+// EnemyStatKey 没有敌人等级。缺失 leftHp 时使用内容包基础等级的目标价值。
+fn life_point_reduce(pkg: &Package, enemy: &str) -> Option<i64> {
+    let levels = pkg.record_list("enemy_database", "Enemies", enemy)?;
+    let loss = levels.table(0)?.table("EnemyData")?.table("LifePointReduce")?;
+    (loss.bool("MDefined") == Some(true)).then(|| loss.i64("MValue").unwrap_or(0).max(0))
 }
 
-pub(in crate::rlv2) fn battle_facts(report: &Value) -> BattleFacts {
+pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> BattleFacts {
     let stats = &report["battleData"]["stats"];
     let info = &stats["extraBattleInfo"];
     let count_key = |key: &str| {
@@ -456,12 +454,19 @@ pub(in crate::rlv2) fn battle_facts(report: &Value) -> BattleFacts {
         trader_died: count_key("SIMPLE,trap_764_skzshp,killed") > 0,
         ..Default::default()
     };
+    let needs_damage = !stats["leftHp"].as_i64().is_some_and(|left| left >= 0);
     for row in stats["enemyStats"].as_array().into_iter().flatten() {
         let key = &row["Key"];
         if key["counterType"].as_i64() != Some(2) && key["counterType"] != "REACH_EXIT" {
             continue;
         }
         let count = row["Value"].as_i64().unwrap_or(0).max(0);
+        if needs_damage {
+            let loss = key["enemyId"].as_str()
+                .and_then(|id| life_point_reduce(pkg, id))
+                .unwrap_or(1);
+            facts.exit_damage = facts.exit_damage.saturating_add(count.saturating_mul(loss));
+        }
         match key["enemyId"].as_str() {
             Some("enemy_2063_skzlch") => facts.maze_exits = facts.maze_exits.saturating_add(count),
             Some("enemy_2069_skzbox" | "enemy_2070_skzfbx") => {

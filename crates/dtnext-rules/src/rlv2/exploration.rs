@@ -480,6 +480,13 @@ pub fn move_to(
     }
 }
 
+pub(super) fn shop_closed(state: &mut PlayerState, theme: &str, node_type: i64) -> bool {
+    matches!(node_type, EV_BATTLE_SHOP | EV_SHOP)
+        && map::shop_stages(theme).is_some_and(|stages| stages.into_iter().any(|stage| {
+            crate::ext::ext_get_i64(state, &["rlv2", "run", "wonStages", stage]).unwrap_or(0) > 0
+        }))
+}
+
 pub(super) fn move_to_event(
     state: &mut PlayerState,
     pkg: &Package,
@@ -614,6 +621,9 @@ pub(super) fn move_to_event(
     super::portal::visit_sky(state, &mut current, zone, &node_index, false)?;
     // 落点事件（BATTLE_SHOP / SCENE）。银行档位从 outer[theme].bank.reward 读。
     let event_index = next_event_index(state)?;
+    if theme == "rogue_3" && target.get("fts").is_none() {
+        super::sami_chaos::node_rewards(state, pkg, &detail, &mut current, node_type, x, now, event_index)?;
+    }
     if theme == "rogue_5" {
         super::jiyuan_mechanics::on_enter(state, &mut current, zone, node_type)?;
         if target.get("fts").is_none() {
@@ -658,7 +668,8 @@ pub(super) fn move_to_event(
         || employ
         || (theme == "rogue_6" && node_type == super::shop::RL06_SCRAP_SHOP)
     {
-        let previous = if theme == "rogue_6" {
+        let closed = shop_closed(state, &theme, node_type);
+        let previous = if theme == "rogue_6" && !closed {
             crate::ext::ext_get(
                 state,
                 &["rlv2", "run", "scrapShops", &zone_key, &node_index],
@@ -684,9 +695,7 @@ pub(super) fn move_to_event(
             )
         } else if let Some(previous) = previous {
             previous
-        } else if map::shop_stages(&theme).is_some_and(|stages| stages.into_iter().any(|stage| {
-            crate::ext::ext_get_i64(state, &["rlv2", "run", "wonStages", stage]).unwrap_or(0) > 0
-        })) {
+        } else if closed {
             // 战后原店沿用 pending 中的免费货架，后续空店不生成商品、不触发进店效果。
             json!({
                 "id": format!("zone_{zone}_shop"),
@@ -796,6 +805,7 @@ pub(super) fn move_to_event(
             )
         } else {
             build_scene_content(
+                pkg,
                 state,
                 &detail,
                 &theme,

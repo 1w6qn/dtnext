@@ -399,6 +399,7 @@ pub(super) fn relic_pool(detail: &Record<'_>, current: &Value, rare: bool) -> Ve
                 && row
                     .i64("Rarity")
                     .is_some_and(|rarity| rarity >= if rare { 3 } else { 2 })
+                && !matches!(id, jiyuan_mechanics::TOWER | super::relic_exchange::UPGRADED_LOCK)
                 && !id.starts_with("rogue_5_relic_final_")
                 && !id.starts_with("rogue_5_relic_explore_"))
             .then(|| id.to_owned())

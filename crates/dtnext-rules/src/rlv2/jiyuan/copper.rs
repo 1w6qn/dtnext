@@ -299,6 +299,33 @@ fn project_node_refresh(pkg: &Package, current: &mut Value) {
     }
 }
 
+fn link_vertical_neighbors(nodes: &mut Value, node: &str, x: i64, y: i64) {
+    let Some(nodes) = nodes.as_object_mut() else { return };
+    let mut neighbors = Vec::new();
+    for other in nodes.values_mut() {
+        let Some(row) = other["pos"]["y"].as_i64() else { continue };
+        if other["pos"]["x"] == x && row.abs_diff(y) == 1 && other["zone_end"] != true {
+            neighbors.push(row);
+            link_vertical_edge(other, x, y);
+        }
+    }
+    if let Some(target) = nodes.get_mut(node) {
+        for row in neighbors {
+            link_vertical_edge(target, x, row);
+        }
+    }
+}
+
+fn link_vertical_edge(node: &mut Value, x: i64, y: i64) {
+    let Some(edges) = node["next"].as_array_mut() else { return };
+    if let Some(edge) = edges.iter_mut().find(|edge| edge["x"] == x && edge["y"] == y) {
+        edge["key"] = json!(true);
+    } else {
+        edges.push(json!({"x": x, "y": y, "key": true}));
+        edges.sort_by_key(|edge| (edge["x"].as_i64(), edge["y"].as_i64()));
+    }
+}
+
 pub(in crate::rlv2) fn reroll_node(
     state: &mut PlayerState,
     pkg: &Package,
@@ -398,6 +425,14 @@ pub(in crate::rlv2) fn reroll_node(
         target["stage"] = json!(stage);
     } else if target.as_object_mut().and_then(|obj| obj.remove("stage")).is_some() {
         candidate.remove_value_with_delta(&["rlv2", "current", "map", "zones", &zone, "nodes", node, "stage"])?;
+    }
+    if matches!(kind, EV_BATTLE_SHOP | EV_PORTAL) {
+        let options = jiyuan_mechanics::floor_options(&mut candidate);
+        if (kind == EV_BATTLE_SHOP && options.merchant_paths)
+            || (kind == EV_PORTAL && x > 0 && options.winding_paths)
+        {
+            link_vertical_neighbors(&mut current["map"]["zones"][&zone]["nodes"], node, x, y);
+        }
     }
     let coin = &mut current["module"]["copper"]["bag"][slot];
     coin["countDown"] = json!(coin["countDown"].as_i64().unwrap_or(1).saturating_sub(1));
@@ -1021,9 +1056,7 @@ fn prepare_redraw(
     freeze_indexes: &[String],
     now: i64,
 ) -> Result<CopperDraw, RuleError> {
-    let player = &current["player"];
-    let draw_pending = player["pending"][0]["type"].as_str() == Some("DRAW_COPPER");
-    if player["state"].as_str() != Some("WAIT_MOVE") && !draw_pending {
+    if current["player"]["state"] != "WAIT_MOVE" {
         return Err(RuleError::bad_request("当前不能重投通宝"));
     }
     initial_bag(state, pkg, current, coins, now)?;
@@ -1092,12 +1125,23 @@ fn prepare_redraw(
     let pending = current["player"]["pending"]
         .as_array_mut()
         .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
-    if draw_pending {
-        pending[0] = event;
-    } else {
-        pending.insert(0, event);
-    }
+    pending.insert(0, event);
     Ok(result)
+}
+
+fn settle_draw(
+    state: &mut PlayerState,
+    pkg: &Package,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &mut Value,
+    event: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let draw = &event["content"]["drawCopper"];
+    apply_draw_rewards(state, pkg, coins, current, draw, now)?;
+    super::super::jiyuan_combat::confirm_divine_draw(state, pkg, current, draw, now)?;
+    run_counter_add(state, &["copperDraws"], 1);
+    Ok(())
 }
 
 pub fn copper_command(
@@ -1122,6 +1166,12 @@ pub fn copper_command(
             if divine::pending(&mut candidate, front) {
                 return Err(RuleError::bad_request("事件投钱检定不能重投"));
             }
+            if front["type"] == "DRAW_COPPER" {
+                // 连投时先按旧钱盒结算上一次投钱，留钱不会在下一次重复触发。
+                let event = remove_event(&mut current, "DRAW_COPPER")?;
+                settle_draw(&mut candidate, pkg, &coins, &mut current, &event, now)?;
+                current["player"]["state"] = json!("WAIT_MOVE");
+            }
             result = prepare_redraw(
                 &mut candidate,
                 pkg,
@@ -1137,18 +1187,7 @@ pub fn copper_command(
             if divine::confirm(&mut candidate, pkg, &mut current, &event, now)? {
                 candidate.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
             } else {
-                apply_draw_rewards(
-                    &mut candidate,
-                    pkg,
-                    &coins,
-                    &mut current,
-                    &event["content"]["drawCopper"],
-                    now,
-                )?;
-                super::super::jiyuan_combat::confirm_divine_draw(
-                    &mut candidate, pkg, &mut current, &event["content"]["drawCopper"], now,
-                )?;
-                run_counter_add(&mut candidate, &["copperDraws"], 1);
+                settle_draw(&mut candidate, pkg, &coins, &mut current, &event, now)?;
             }
         }
         CopperCommand::Change { index } => {
@@ -1575,6 +1614,7 @@ pub(in crate::rlv2) fn active_buffs(pkg: &Package, current: &Value) -> Vec<Relic
                     Some("GAIN") => matches!(
                         buff.key.as_str(),
                         "node_finish_reward" | "battle_extra_drop" | "node_extra_exp" | "unlock_system"
+                            | "expedition_extra_pool_reward"
                     ),
                     _ => false,
                 })

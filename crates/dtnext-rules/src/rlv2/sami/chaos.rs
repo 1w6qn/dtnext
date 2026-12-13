@@ -392,6 +392,11 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
         0
     };
     change(current, pkg, added);
+    match sami_modes::investigation(current) {
+        Some(11) => change_vision(current, pkg, -2),
+        Some(13) if zone == 1 => change_level(current, pkg, 3),
+        _ => {}
+    }
     if current["module"]["chaos"]["level"].as_i64().unwrap_or(0) < 3
         || has_relic(current, "rogue_3_band_12")
     {
@@ -734,13 +739,174 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
     runes
 }
 
-pub(in crate::rlv2) fn box_gold(pkg: &Package, report: &Value) -> i64 {
+fn effects(pkg: &Package, current: &Value, keys: &[&str]) -> Vec<(String, RelicBuff)> {
+    let mut effects = Vec::new();
+    for (slot, relic) in current["inventory"]["relic"].as_object().into_iter().flatten() {
+        if relic["used"].as_bool() == Some(true) {
+            continue;
+        }
+        let Some(id) = relic["id"].as_str() else { continue };
+        for buff in relic_buffs(pkg, THEME, id).into_iter().flatten() {
+            if keys.contains(&buff.key.as_str()) {
+                effects.push((slot.clone(), buff));
+            }
+        }
+    }
+    effects.sort_by(|a, b| a.0.cmp(&b.0));
+    effects
+}
+
+fn move_reward(
+    pkg: &Package, current: &Value, buff: &RelicBuff, salt: &str,
+) -> Option<(String, i64)> {
+    let weights = buff.text("weights")?.split(',')
+        .map(|text| text.parse::<usize>().ok()).collect::<Option<Vec<_>>>()?;
+    let total = weights.iter().sum::<usize>();
+    if total == 0 { return None; }
+    let mut roll = rng_below(&mut rng_for(current, salt), total);
+    let index = weights.iter().position(|weight| {
+        if roll < *weight { return true; }
+        roll -= *weight;
+        false
+    })?;
+    let count = buff.text("counts")?.split(',').nth(index)?.parse().ok()?;
+    let id = match buff.text("rewards")?.split(',').nth(index)? {
+        "EMPTY" => return None,
+        "pool_all_totem" => random_totem(current, pkg, &format!("totem|{salt}"))?,
+        id => id.to_owned(),
+    };
+    Some((id, count))
+}
+
+pub(in crate::rlv2) fn node_rewards(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &mut Value,
+    node_type: i64, x: i64, now: i64, event: i64,
+) -> Result<(), RuleError> {
+    let vision = exploration::vision_value(&current["module"]);
+    let direction = current["player"]["cursor"]["position"]["x"].as_i64()
+        .map(|old| if old == x { "VERTICAL" } else { "HORIZONTAL" });
+    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type).unwrap_or_default();
+    let mut grants = Vec::new();
+    if node_type == EV_PORTAL && sami_modes::investigation(current) == Some(4) {
+        grants.push(("rogue_3_vision".to_owned(), 1));
+    }
+    for (slot, buff) in effects(pkg, current, &["move_reward", "condition_node_into_reward", "node_into_reward"]) {
+        if let Some(id) = buff.text("condition_id") {
+            let threshold = buff.num("condition_count").unwrap_or(0.0) as i64;
+            if id != "rogue_3_vision" || !match buff.text("condition").as_deref() {
+                Some("UPPER") => vision <= threshold,
+                Some("LOWER") => vision >= threshold,
+                _ => false,
+            } {
+                continue;
+            }
+        }
+        if buff.key == "move_reward" {
+            if direction.is_some() && buff.text("move_type").as_deref() == direction {
+                let salt = format!("move|{event}|{slot}");
+                grants.extend(move_reward(pkg, current, &buff, &salt));
+            }
+        } else if buff.text("node").is_some_and(|types| types.split(',').any(|ty| {
+            ty == node || (ty == "NOBAT" && node_type != 0 && node_type & (7 | EV_BATTLE_SHOP | 134_217_728) == 0)
+        })) {
+            if let (Some(id), Some(count)) = (buff.text("id"), buff.num("count")) {
+                grants.push((id, count as i64));
+            }
+        }
+    }
+    if !grants.is_empty() {
+        let mut player = current["player"].take();
+        for (id, count) in grants {
+            grant_reward_item(state, pkg, THEME, detail, &mut player, current, &json!({"id":id,"count":count}), now)?;
+        }
+        current["player"] = player;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn chaos_exp_bonus(pkg: &Package, current: &Value) -> i64 {
+    let level = current["module"]["chaos"]["level"].as_i64().unwrap_or(0);
+    effects(pkg, current, &["chaos_player_exp_up"]).into_iter().map(|(_, buff)| {
+        let step = (buff.num("count").unwrap_or(1.0) as i64).max(1);
+        (level / step) * (100.0 * buff.num("up").unwrap_or(0.0)).round() as i64
+    }).sum()
+}
+
+pub(in crate::rlv2) fn victory_effects(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    player: &mut Value,
+    battle_id: &str,
+) -> Result<i64, RuleError> {
+    let mut rng = rng_for(current, &format!("victory|{battle_id}"));
+    let before = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+    for (slot, buff) in effects(pkg, current, &["layer_after_battle_data", "battle_extra_reward"]) {
+        if !rng_chance(&mut rng, buff.num("prob").unwrap_or(1.0)) {
+            continue;
+        }
+        if buff.key == "layer_after_battle_data" {
+            let layer = &mut current["inventory"]["relic"][&slot]["layer"];
+            let old = layer.as_i64().unwrap_or(0);
+            let max = buff.num("max").unwrap_or(i64::MAX as f64) as i64;
+            let new = old.saturating_add(buff.num("scale").unwrap_or(1.0) as i64).min(max);
+            if new != old {
+                *layer = json!(new);
+                state.set_value(&["rlv2", "current", "inventory", "relic", &slot, "layer"], json!(new))?;
+            }
+        } else {
+            let count = buff.num("count").unwrap_or(0.0) as i64;
+            match buff.text("id").as_deref() {
+                Some("rogue_3_hp") => {
+                    add_hp(player, "current", count);
+                    clamp_hp_current(player);
+                }
+                Some("rogue_3_gold") => {
+                    add_property_i64(player, "gold", count);
+                    run_counter_add(state, &["samiGold"], count.max(0));
+                }
+                Some("rogue_3_population") => {
+                    let max = &mut player["property"]["population"]["max"];
+                    *max = json!(max.as_i64().unwrap_or(0).saturating_add(count));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(player["property"]["hp"]["current"].as_i64().unwrap_or(before) - before)
+}
+
+pub(in crate::rlv2) fn battle_boxes(
+    detail: &Record<'_>, current: &Value, stage: &str, battle_id: &str,
+) -> Value {
+    let Some(constants) = detail.table("GameConst") else { return json!({}) };
+    let probs = scrap::row(detail, "Stages", stage).and_then(|row| row.list("BoxProb"));
+    let mut rng = rng_for(current, &format!("boxes|{battle_id}"));
+    let mut boxes = Map::new();
+    for (index, field) in ["NormBoxTrapId", "RareBoxTrapId", "BadBoxTrapId"].iter().enumerate() {
+        let Some(id) = constants.str(field) else { continue };
+        if probs.as_ref().and_then(|values| values.f32(index))
+            .is_some_and(|rate| rng_chance(&mut rng, f64::from(rate)))
+        {
+            boxes.insert(id.into(), json!(1));
+        }
+    }
+    if boxes.is_empty() && sami_modes::investigation(current) == Some(3) {
+        if let Some(id) = constants.str("NormBoxTrapId") {
+            boxes.insert(id.into(), json!(1));
+        }
+    }
+    Value::Object(boxes)
+}
+
+pub(in crate::rlv2) fn box_gold(pkg: &Package, current: &Value, report: &Value) -> i64 {
     let Some(consts) = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)
         .and_then(|detail| detail.table("GameConst"))
     else {
         return 0;
     };
+    let bonuses = effects(pkg, current, &["extra_gold_from_chest"]);
     let events = &report["battleData"]["stats"]["extraBattleInfo"];
     [
         ("NormBoxTrapId", 2),
@@ -762,7 +928,11 @@ pub(in crate::rlv2) fn box_gold(pkg: &Package, report: &Value) -> i64 {
             })
             .unwrap_or(0)
             .clamp(0, 99);
-        Some(count * gold)
+        let extra: i64 = bonuses.iter()
+            .filter(|(_, buff)| buff.text("id").as_deref() == Some(id))
+            .filter_map(|(_, buff)| buff.num("count").map(|count| count as i64))
+            .sum();
+        Some(count * (gold + extra))
     })
     .sum()
 }
@@ -787,10 +957,18 @@ pub(in crate::rlv2) fn battle_rewards(
     } else {
         2 + zone.min(6) / 2
     };
-    if current["game"]["mode"].as_str() == Some("CHALLENGE") {
-        return Vec::new();
+    let mut groups = Vec::new();
+    for (slot, buff) in effects(pkg, current, &["add_totem_drop"]) {
+        if rng_chance(&mut rng, buff.num("rate").unwrap_or(0.0)) {
+            if let Some(id) = random_totem(current, pkg, &format!("extra|{salt}|{slot}")) {
+                groups.push(vec![json!({"id":id,"count":1,"sub":0})]);
+            }
+        }
     }
-    let mut groups = vec![vec![json!({"id":"rogue_3_gold","count":gold,"sub":0})]];
+    if current["game"]["mode"].as_str() == Some("CHALLENGE") {
+        return groups;
+    }
+    groups.insert(0, vec![json!({"id":"rogue_3_gold","count":gold,"sub":0})]);
     let totem_count = if boss {
         3
     } else if rng.next_f64() < if elite { 0.8 } else { 0.4 } {
@@ -827,7 +1005,8 @@ pub(in crate::rlv2) fn invite_available(
     current: &Value,
     now: i64,
 ) -> bool {
-    super::super::sami_story::expansion_open(detail, 2, now)
+    sami_modes::investigation(current).is_none()
+        && super::super::sami_story::expansion_open(detail, 2, now)
         && scrap::row(detail, "Enrolls", "rogue_3_enroll_2")
             .and_then(|row| row.i64("EnrollTime"))
             .is_some_and(|release| super::super::sami_progress::has_clear_since(state, release))

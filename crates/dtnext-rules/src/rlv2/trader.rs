@@ -93,7 +93,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .and_then(Value::as_str)
         .unwrap_or_default();
     if mode == "MONTH_TEAM"
-        || (matches!(theme.as_str(), "rogue_1" | "rogue_2") && mode == "CHALLENGE")
+        || (matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3") && mode == "CHALLENGE")
         || (theme == super::sarkaz_mechanics::THEME && mode != "NORMAL")
     {
         return Ok(false);
@@ -118,6 +118,9 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .pointer("/bank/canPut")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if theme == "rogue_6" && shop["hasBoss"] == false {
+        return Ok(false);
+    }
     let open = shop
         .pointer("/bank/open")
         .and_then(Value::as_bool)
@@ -307,7 +310,7 @@ pub fn bank_withdraw(
         .unwrap_or_default();
     let sarkaz = theme == super::sarkaz_mechanics::THEME;
     if mode == "MONTH_TEAM"
-        || (matches!(theme.as_str(), "rogue_1" | "rogue_2") && mode == "CHALLENGE")
+        || (matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3") && mode == "CHALLENGE")
         || (sarkaz && mode != "NORMAL")
     {
         return Ok(false);
@@ -328,6 +331,9 @@ pub fn bank_withdraw(
     let Some(mut shop) = shop_content(&pending[shop_position]) else {
         return Err(RuleError::bad_request("商店事件内容缺失"));
     };
+    if theme == "rogue_6" && shop["hasBoss"] == false {
+        return Ok(false);
+    }
     let open = shop
         .pointer("/bank/open")
         .and_then(Value::as_bool)
@@ -511,9 +517,7 @@ pub fn bank_withdraw(
         }
     }
     run_counter_add(state, &["bankWithdraw"], taken);
-    if theme == "rogue_3" {
-        super::sami_modes::refresh_investigation_tasks(state, pkg)?;
-    } else if theme == "rogue_5" {
+    if theme == "rogue_5" {
         super::jiyuan_progress::update_challenge(state, pkg)?;
     }
     Ok(true)
