@@ -8,6 +8,34 @@ use crate::RuleError;
 
 const SLUG_TRAINING: &str = "enemyeffect_5_1";
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(super) enum BattleTactic {
+    Global,
+    BenchAtLeast(usize),
+    BenchAtMost(usize),
+    SameRowAtLeast(usize),
+}
+
+impl BattleTactic {
+    fn read(rows: &Value) -> Option<Self> {
+        // 首条是激活条件，后续战斗效果由客户端按同一 effectId 解析。
+        rows[1]["key"].as_str()?;
+        let condition = &rows[0];
+        let count = || usize::try_from(board_integer(condition, "count")?).ok();
+        match condition["key"].as_str()? {
+            "global_special_choice_all_activated" => Some(Self::Global),
+            "global_special_choice_prep_finish_bench_at_least" => Some(Self::BenchAtLeast(count()?)),
+            "global_special_choice_prep_finish_bench_at_most" => {
+                // 锐利的阈值为零，内容表可省略默认数值。
+                let zero = blackboard(condition, "count")?["value"].is_null();
+                Some(Self::BenchAtMost(if zero { 0 } else { count()? }))
+            }
+            "global_special_choice_prep_finish_same_row_at_least" => Some(Self::SameRowAtLeast(count()?)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpecialPreparation {
@@ -357,7 +385,7 @@ fn tactic_candidates<'a>(season: &'a Value, regulation: Option<&Economy>) -> Vec
                         | "single_special_choice_gloden_equip_chess"
                         | "single_special_choice_gain_bond_chess",
                     ) => regulation.is_some(),
-                    _ => false,
+                    _ => regulation.is_some() && BattleTactic::read(rows).is_some(),
                 }
         })
         .map(|(id, _)| id.as_str())
@@ -379,7 +407,13 @@ pub(super) fn apply_tactic(
     id: &str,
 ) -> Result<(), RuleError> {
     let (season, mode_id) = (context.season, context.mode_id);
-    let tactic = &season["effectBuffInfoDataDict"][id][0];
+    let rows = &season["effectBuffInfoDataDict"][id];
+    if let Some(tactic) = BattleTactic::read(rows) {
+        effects.ok_or_else(|| RuleError::internal("缺少卫戍协议战斗战术状态"))?
+            .battle_tactics.insert(id.to_owned(), tactic);
+        return Ok(());
+    }
+    let tactic = &rows[0];
     let count = board_integer(tactic, "count")
         .ok_or_else(|| RuleError::internal("无效的卫戍协议战术决策数值"))?;
     match tactic["key"].as_str() {
