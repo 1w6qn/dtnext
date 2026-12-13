@@ -475,11 +475,11 @@ fn shuffle<T>(pool: &mut [T], rng: &mut Rng) {
 fn candidate(package: Option<&Package>, card: Value) -> Option<Candidate> {
     let profession = card_profession(package, &card)?;
     let char_id = at_str(&card, "charId");
-    let group = package.and_then(|pkg| pkg.record_list("char_meta_table", "SpCharGroups", char_id));
-    let family = dtnext_data::record::strings(group)
-        .min()
-        .unwrap_or(char_id)
-        .to_owned();
+    // SpCharGroups 仅以本体为键，异格也要反查到同一组；仅在本轮候选内去重。
+    let family = package
+        .and_then(|pkg| crate::progression::favor::family(pkg, char_id))
+        .and_then(|members| members.first().cloned())
+        .unwrap_or_else(|| char_id.to_owned());
     Some(Candidate {
         card,
         profession,

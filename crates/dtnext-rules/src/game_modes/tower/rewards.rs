@@ -46,15 +46,8 @@ pub(super) fn ensure_period(
         }
         let detail = detail_const(package);
         for id in &info.towers {
-            let Some(record) = root["outer"]["towers"].get_mut(id) else {
-                continue;
-            };
-            let historical = uses_historical_records(package, info, id, now);
-            for hard in [false, true] {
-                let (_, _, flag) = mode_fields(hard);
-                let best = sweep_best(state, id, hard, historical)
-                    .min(tower_levels(package, id, hard).len() as i64);
-                record[flag] = json!(now >= detail.sweep_start && best >= sweep_open(&detail, hard));
+            if let Some(record) = root["outer"]["towers"].get_mut(id) {
+                refresh_sweep_flags(state, package, info, id, record, now, &detail);
             }
         }
         let mut saved = root["season"].take();
@@ -171,6 +164,25 @@ fn sweep_best(state: &mut PlayerState, tower: &str, hard: bool, historical: bool
     }
 }
 
+// 领奖和结算都可能首次创建区域记录，首写即与周期刷新投影相同。
+fn refresh_sweep_flags(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    season: &SeasonInfo,
+    tower: &str,
+    record: &mut Value,
+    now: i64,
+    detail: &DetailConst,
+) {
+    let historical = uses_historical_records(package, season, tower, now);
+    for hard in [false, true] {
+        let (_, _, flag) = mode_fields(hard);
+        let best = sweep_best(state, tower, hard, historical)
+            .min(tower_levels(package, tower, hard).len() as i64);
+        record[flag] = json!(now >= detail.sweep_start && best >= sweep_open(detail, hard));
+    }
+}
+
 pub fn settle_game(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -229,7 +241,7 @@ fn update_records(
     cleared: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    let (best_field, no_assist_field, sweep_field) = mode_fields(hard);
+    let (best_field, no_assist_field, _) = mode_fields(hard);
     let record = &mut root["outer"]["towers"][tower];
     record[best_field] = json!(at_i64(record, best_field).max(cleared));
     let best = cycle_best(state, tower, best_field).max(cleared);
@@ -251,11 +263,7 @@ fn update_records(
             json!(best),
         )?;
     }
-    let detail = detail_const(package);
-    let historical = uses_historical_records(package, season, tower, now);
-    let best = sweep_best(state, tower, hard, historical)
-        .min(tower_levels(package, tower, hard).len() as i64);
-    record[sweep_field] = json!(now >= detail.sweep_start && best >= sweep_open(&detail, hard));
+    refresh_sweep_flags(state, package, season, tower, record, now, &detail_const(package));
     Ok(())
 }
 
@@ -347,7 +355,14 @@ pub fn layer_reward(
     } else {
         wanted.extend(1..=best);
     }
+    let new_record = root["outer"]["towers"].get(&tower).is_none();
     let granted = claim_layer_rewards(package, &mut root, &tower, wanted);
+    if new_record {
+        if let Some(record) = root["outer"]["towers"].get_mut(&tower) {
+            let detail = detail_const(package);
+            refresh_sweep_flags(state, package, &season, &tower, record, now, &detail);
+        }
+    }
     grant_rewards(state, now, &granted)?;
     store_tower(state, root)?;
     Ok(granted)

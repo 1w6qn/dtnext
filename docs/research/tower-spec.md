@@ -1,6 +1,6 @@
 # 保全派驻
 
-服务端按国服 2026 年 4 月优化后的规则实现，历史业务时间使用对应内容包赛季。协议字段核对 PC 2.7.71 `Torappu.UI.ClimbTower`，项目当前包覆盖至 `tower_season_12`。复刻和代理规则见 [国服公告](https://ak.hypergryph.com/news/1461) 与 [PRTS r434086](https://prts.wiki/w/保全派驻?oldid=434086)。
+服务端按国服 2026 年 4 月优化后的规则实现，历史业务时间使用对应内容包赛季。协议字段核对 PC 2.7.71 `Torappu.UI.ClimbTower`，PC 2.8.01 内容包 `bd798852` 的 `SeasonInfos` 覆盖至 `tower_season_13`，第 13 季自北京时间 2026 年 12 月 16 日 04:00 开始，复刻区域为 `tower_n_12`、`tower_n_14`。复刻和代理规则见 [国服公告](https://ak.hypergryph.com/news/1461) 与 [PRTS r434086](https://prts.wiki/w/保全派驻?oldid=434086)。
 
 ## 对局流程
 
@@ -9,7 +9,7 @@
 | 开始委托 | `/tower/createGame` | 读取 `DetailConst` 的主线与模组条件。演练按 `PreTowerId` 顺序开放并使用关卡预置阵容。正式区域从当前 `SeasonInfos.Towers` 选取，标准补给完整通关后开放对应应急补给。 |
 | 任务准备 | `/tower/initGodCard`、`/tower/initGame`、`/tower/initCard` | 主元件来自当前周期公共卡或区域专属卡。战术装备按职业校验，首次完成正式委托后开放 B 类。初始队伍按内容包人数校验，助战从服务端社交名片取得快照。 |
 | 分层作战 | `/tower/battleStart`、`/tower/battleFinish` | 只打开当前未通关层。战报校验开战凭证和战斗结果，失败留在当前层，完成后推进。局内自有干员练度在下次开战前刷新。 |
-| 临时增调 | `/tower/recruit` | 进入第 2、3、5、6 层前各两轮。按 `groupId` 与 `charId` 选择客户端分组中的干员，也可放弃本轮。候选按职业区分，临时干员补足自有候选。 |
+| 临时增调 | `/tower/recruit` | 进入第 2、3、5、6 层前各两轮。按 `groupId` 与 `charId` 选择客户端分组中的干员，也可放弃本轮。同一轮候选不重复职业，也不同时提供同组异格；临时干员补足自有候选。 |
 | 配件甄选 | `/tower/chooseSubGodCard` | 进入 `DetailConst.SubcardStageSort` 指定层前，选择当前主元件配套的配件。 |
 | 结束委托 | `/tower/settleGame` | 按已连续完成的层数写入纪录和报酬。完整通关登记元件、编队记忆和通关任务，结算后清空当前委托。 |
 | 领取记录 | `/tower/layerReward`、`/tower/seasonMissonsAward` | 周期清理记录按 `Towers.TaskInfo` 的物品组合发放，含模组数据块。任务条件和奖励取 `MissionGroup` 与 `MissionData`，保留客户端 `Missons` 的拼写。 |
