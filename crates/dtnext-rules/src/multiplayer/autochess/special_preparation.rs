@@ -157,10 +157,14 @@ impl SpecialPreparation {
         }))
     }
 
-    pub(super) fn chosen_tactic(&self) -> Option<&str> {
+    pub(super) fn chosen_team_tactic(&self, season: &Value) -> Option<&str> {
         let slot = u8::try_from(self.players_queue.first()?.choice).ok()?;
         let option = self.options.iter().find(|option| option.slot_id == slot)?;
-        option.unit_id.starts_with("allybuff_select_").then_some(option.unit_id.as_str())
+        let id = option.unit_id.as_str();
+        season["effectBuffInfoDataDict"][id][0]["key"]
+            .as_str()?
+            .starts_with("global_special_choice_")
+            .then_some(id)
     }
 
     pub fn pick(
@@ -327,6 +331,9 @@ fn tactic_candidates<'a>(season: &'a Value, regulation: Option<&Economy>) -> Vec
                             pool.iter().any(|id| economy.equipment_available(id))
                         })
                     }),
+                    Some("single_special_choice_gloden_char_chess" | "single_special_choice_gloden_equip_chess") => {
+                        regulation.is_some()
+                    }
                     _ => false,
                 }
         })
@@ -349,6 +356,14 @@ pub(super) fn apply_tactic(
     let count = board_integer(tactic, "count")
         .ok_or_else(|| RuleError::internal("无效的卫戍协议战术决策数值"))?;
     match tactic["key"].as_str() {
+        Some("single_special_choice_gloden_char_chess") => {
+            economy.pending_character_upgrades = economy.pending_character_upgrades.saturating_add(count);
+            Ok(())
+        }
+        Some("single_special_choice_gloden_equip_chess") => {
+            economy.pending_equipment_upgrades = economy.pending_equipment_upgrades.saturating_add(count);
+            Ok(())
+        }
         Some("global_special_choice_gain_equip") => {
             let effects = effects.ok_or_else(|| RuleError::internal("缺少卫戍协议列装效果状态"))?;
             let mut pool = tactic_equipment(season, tactic)
