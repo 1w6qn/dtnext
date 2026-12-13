@@ -270,7 +270,7 @@ pub(super) fn start_round(
                         .cloned()
                         .collect();
                     for target in targets {
-                        on_gain(season, context.mode_id, &target, economy, effects)?;
+                        on_gain(context, &target, economy, effects)?;
                     }
                 }
                 _ => {}
@@ -449,6 +449,38 @@ pub(super) fn purchase_discount(season: &Value, chess_id: &str) -> Result<i32, R
 }
 
 pub(super) fn on_gain(
+    context: &EffectContext<'_>,
+    unit: &Character,
+    economy: &mut Economy,
+    effects: &mut EffectState,
+) -> Result<(), RuleError> {
+    let mut executions = 1;
+    if let Some(bond) = economy.bonds.get("investShip")
+        .filter(|bond| bond.is_active && !context.data.is_legacy())
+    {
+        let layers = bond.stack_persist_cnt.saturating_add(bond.stack_tmp_cnt);
+        let effect = super::bond_effect(context.season, context.band_id, "investShip");
+        for buff in super::buffs(context.season, effect)
+            .filter(|buff| buff.key == "bond_layer_char_garrison_bonus")
+        {
+            // 内容包中首档保留 layer 键，零值可省略。
+            let threshold = match buff.parameter("layer") {
+                Some(row) if row["value"].is_null() => 0,
+                _ => buff.number("layer")?,
+            };
+            if buff.text("event")? == "SERVER_GAIN" && layers >= threshold {
+                executions = executions.max(buff.number("count")?);
+            }
+        }
+    }
+    // 同一次获得按触发前的档位执行，每次独立推进成长型特质和奖励抽取。
+    for _ in 0..executions {
+        execute_gain(context.season, context.mode_id, unit, economy, effects)?;
+    }
+    Ok(())
+}
+
+fn execute_gain(
     season: &Value,
     mode_id: &str,
     unit: &Character,

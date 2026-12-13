@@ -243,7 +243,7 @@ impl EffectState {
         let mut bonds = prepared.bonds.clone();
         garrison::preparation_bonds(season, &prepared, &mut bonds, "SERVER_PREP_START", &effects)?;
         prepared.bonds = bonds;
-        effects.reprice_shop(season, band_id, &mut prepared)?;
+        effects.settle_shop_bonds(&context, &mut prepared)?;
         *economy = prepared;
         *self = effects;
         Ok(())
