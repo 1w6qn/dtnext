@@ -92,7 +92,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 ## PushMessage 路径覆盖
 
-本机 PC 客户端元数据（`global-metadata.dat`，SHA-256 前缀 `b441c2bcee7b8fd3`）的 `UIPushMsgPath` 含 138 个不同路径。服务端有 137 个对应路径，尚未确认的 `rlv2TraderReturn` 见[集成战略推送](../audit/rlv2.md#pc-2791-集成战略-pushmessage-补充)。此计数不含主播 U 的三条 Lua 消息和本服 `serverNotice`。路径覆盖只说明静态对应关系，未逐项验证客户端收到和显示。
+本机 PC 客户端元数据（`global-metadata.dat`，SHA-256 前缀 `b441c2bcee7b8fd3`）的 `UIPushMsgPath` 含 138 个不同路径。服务端有 137 个对应路径，仅 `rlv2TraderReturn` 未出现在客户端字符串字面量表，按[驮兽离队状态](../audit/rlv2-bank-trader-2026-11-16.md#交易者返回)处理。此计数不含主播 U 的三条 Lua 消息和本服 `serverNotice`。路径覆盖只说明静态对应关系，未逐项验证客户端收到和显示。
 
 ### 大厅、基建、成长与系统的 PushMessage（PC 2.7.91）
 

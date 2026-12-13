@@ -481,87 +481,11 @@ pub fn bank_withdraw(
     Ok(true)
 }
 
-/// `/rlv2/confirmTraderReturn`：发放 leaveShop 预置的商人返回礼物并回 WAIT_MOVE。
-pub fn confirm_trader_return(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<bool, RuleError> {
-    let theme = common::require_theme(state)?;
-    let detail = common::theme_detail(pkg, &theme)?;
-    let mut current = common::require_current(state)?;
-    let mut player = common::player_from_current(&current)?;
-    let inventory_before = current.get("inventory").cloned();
-    let troop_before = current.get("troop").cloned();
-    let buff_before = current.get("buff").cloned();
-    let module_before = current.get("module").cloned();
-    let rewards = player
-        .pointer("/status/traderReturn")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let mut changed = false;
-    let mut reward_items = Vec::new();
-    for reward in rewards.values() {
-        match reward {
-            Value::Array(items) => reward_items.extend(items.iter().cloned()),
-            Value::Object(_) => reward_items.push(reward.clone()),
-            _ => {}
-        }
+/// 驮兽离队奖励在进层时已入包，确认只清除展示标记。
+pub fn confirm_trader_return(state: &mut PlayerState) -> Result<bool, RuleError> {
+    if common::require_theme(state)? != super::sarkaz_mechanics::THEME {
+        return Ok(false);
     }
-    for reward in reward_items {
-        let id = reward.get("id").and_then(Value::as_str).unwrap_or_default();
-        if id.is_empty() {
-            continue;
-        }
-        let item = json!({
-            "id": id,
-            "type": "ITEM",
-            "count": reward.get("count").and_then(Value::as_i64).unwrap_or(1),
-        });
-        grant_reward_item(
-            state,
-            pkg,
-            &theme,
-            &detail,
-            &mut player,
-            &mut current,
-            &item,
-            now,
-        )?;
-        changed = true;
-    }
-    if let Some(status) = player.get_mut("status").and_then(Value::as_object_mut) {
-        if status.get("traderReturn") != Some(&Value::Null) {
-            status.insert("traderReturn".into(), Value::Null);
-            changed = true;
-        }
-    }
-    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
-        player["state"] = json!("WAIT_MOVE");
-        changed = true;
-    }
-    current["player"] = player.clone();
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    if current.get("inventory") != inventory_before.as_ref() {
-        if let Some(inventory) = current.get("inventory").cloned() {
-            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-        }
-    }
-    if current.get("troop") != troop_before.as_ref() {
-        if let Some(troop) = current.get("troop").cloned() {
-            state.set_value(&["rlv2", "current", "troop"], troop)?;
-        }
-    }
-    if current.get("buff") != buff_before.as_ref() {
-        if let Some(buff) = current.get("buff").cloned() {
-            state.set_value(&["rlv2", "current", "buff"], buff)?;
-        }
-    }
-    if current.get("module") != module_before.as_ref() {
-        if let Some(module) = current.get("module").cloned() {
-            state.set_value(&["rlv2", "current", "module"], module)?;
-        }
-    }
-    Ok(changed)
+    state.remove_value_with_delta(&["rlv2", "current", "player", "traderReturn"])
+        .map_err(Into::into)
 }

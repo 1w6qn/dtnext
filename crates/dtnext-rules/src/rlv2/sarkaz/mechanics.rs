@@ -128,7 +128,7 @@ pub(in crate::rlv2) fn add_fragment(
     current: &mut Value,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<String, RuleError> {
     let row = definition(pkg, id).ok_or_else(|| RuleError::bad_request("未知思绪"))?;
     let weight = effective_weight(&row, &weight_changes(pkg, current));
     let slots = current
@@ -147,7 +147,7 @@ pub(in crate::rlv2) fn add_fragment(
             json!({"state":2,"progress":null}),
         )?;
     }
-    Ok(())
+    Ok(index)
 }
 
 fn active(current: &Value, index: &str) -> Result<Value, RuleError> {

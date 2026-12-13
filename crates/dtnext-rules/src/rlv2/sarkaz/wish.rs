@@ -1,6 +1,6 @@
 use super::super::*;
 
-const BELL: &str = "rogue_4_relic_explore_5";
+pub(super) const BELL: &str = "rogue_4_relic_explore_5";
 const YEARNING: &str = "rogue_4_relic_explore_6";
 const BUY_ALL: &str = "choice_ro4_chest2_10";
 const IDEA_COST: i64 = 3;
