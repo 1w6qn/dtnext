@@ -202,7 +202,7 @@ impl EffectState {
             if buff.key == "prep_start_random_equip_in_round" {
                 let tier = prepared.shop_level;
                 if let Some(chess) = prepared.draw_reward_equipment(data, season, mode_id, squad, tier)? {
-                    effects.grant_or_defer_equipment(season, &mut prepared, &chess)?;
+                    effects.grant_selected_equipment(season, &mut prepared, &chess)?;
                 }
                 continue;
             }
@@ -216,7 +216,7 @@ impl EffectState {
                 for _ in 0..count {
                     match kind {
                         "char" => effects.grant_or_defer_character(&context, &mut prepared, chess)?,
-                        "equip" => effects.grant_or_defer_equipment(season, &mut prepared, chess)?,
+                        "equip" => effects.grant_fixed_equipment(season, &mut prepared, chess)?,
                         _ => return Err(buff.invalid_parameter("type")),
                     }
                 }

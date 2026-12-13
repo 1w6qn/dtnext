@@ -232,7 +232,7 @@ pub(super) fn start_round(
                         | (u64::from(context.round) << 24)
                         | u64::from(unit.inst_id as u32);
                     let index = StdRng::seed_from_u64(seed).gen_range(0..available.len());
-                    effects.grant_or_defer_equipment(season, economy, available[index])?;
+                    effects.grant_selected_equipment(season, economy, available[index])?;
                 }
                 "SERVER_UPGRADE_SELF_EQUIP" => promote_equipped(season, economy, &unit)?,
                 "SERVER_MOST_BOND" if start_condition(economy, &unit, &effect)? => {
@@ -496,7 +496,7 @@ pub(super) fn on_gain(
                     return Err(effect.invalid_parameter("count"));
                 }
                 for _ in 0..count {
-                    effects.grant_or_defer_equipment(season, economy, chess_id)?;
+                    effects.grant_fixed_equipment(season, economy, chess_id)?;
                 }
             }
             "SERVER_POOL_EQUIP" => effects.grant_equipment_pool(
