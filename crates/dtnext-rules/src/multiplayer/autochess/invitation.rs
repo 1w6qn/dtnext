@@ -12,6 +12,7 @@ pub fn execute(
     action: &str,
     args: &Value,
     room: Option<&str>,
+    in_room: bool,
 ) -> Result<i64, RuleError> {
     let active = data.active_version(now).is_some_and(|(id, _)| id == activity);
     let path = ["invite", "ACTIVITY", activity];
@@ -23,6 +24,11 @@ pub fn execute(
         .unwrap_or(120);
     inbox.retain(|row| active && row["ts"].as_i64().is_some_and(|ts| ts.saturating_add(ttl) > now));
     let mut result = 0;
+    let unavailable = |state: &mut PlayerState| -> Result<bool, RuleError> {
+        Ok(in_room || season::check_entry(state, activity).is_err()
+            || state.get_i64(&season::state_path(activity, &["match", "bannedUntilTs"])).unwrap_or(0) > now
+            || super::simulation::solo_blocks_invite(state, data, activity, now)?)
+    };
     match action {
         "inviteRefresh" => {}
         "inviteSwitch" => entry["closeAccept"] = json!(!accept(args)?),
@@ -30,8 +36,8 @@ pub fn execute(
             let Some(room) = room.filter(|_| active && entry["closeAccept"] != true) else {
                 return Ok(3);
             };
-            if season::check_entry(state, activity).is_err() {
-                return Ok(3);
+            if unavailable(state)? {
+                return Ok(2);
             }
             let from = sender(args)?;
             let cooldown = data.shared["constData"]["invitationSendCd"].as_i64().unwrap_or(0);
@@ -58,7 +64,7 @@ pub fn execute(
             let accept = accept(args)?;
             if let Some(i) = inbox.iter().position(|row| row["uid"] == from && row["idx"] == index) {
                 let entry = inbox.remove(i);
-                if accept && (room.is_none() || entry["msg"][0].as_str() != room) {
+                if accept && (room.is_none() || entry["msg"][0].as_str() != room || unavailable(state)?) {
                     result = 2;
                 }
             } else {

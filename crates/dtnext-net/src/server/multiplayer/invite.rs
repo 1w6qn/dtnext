@@ -101,7 +101,7 @@ pub(crate) async fn send(ctx: PostContext<'_>, req: request::InviteRequest) -> P
                 id,
                 now,
                 "inviteReceive",
-                json!({"fromUid":uid}),
+                json!({"fromUid":uid, "phaseNow":ctx.clock.for_realtime_phases().server_time_seconds()}),
             )
             .await
         }
@@ -155,6 +155,7 @@ pub(crate) async fn process(
                 "inviteProcess",
                 json!({
                     "fromUid":from, "fromIdx":index, "operate":operate, "canAccept":can_accept(),
+                    "phaseNow":ctx.clock.for_realtime_phases().server_time_seconds(),
                 }),
             )
             .await

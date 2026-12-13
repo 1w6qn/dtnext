@@ -734,23 +734,9 @@ pub(super) fn battle_status(
             players,
         })
         .collect();
-    let boss_id = seats
-        .iter()
-        .filter(|seat| seat["finished"] != true)
-        .find_map(|seat| {
-            seat["current"]["bossId"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-        })
-        .unwrap_or_else(|| string(&selected["current"], "bossId"));
+    let boss_id = string(&view["current"], "bossId");
     let team_hp = if coop {
-        view["boss"]["teamHp"].as_i64().unwrap_or_else(|| {
-            runtime
-                .iter()
-                .filter(|player| !player.finished)
-                .map(|player| i64::from(player.hp))
-                .sum()
-        })
+        number(view, "bossTeamHp")
     } else {
         number(own_view, "hp")
     };

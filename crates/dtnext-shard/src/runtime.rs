@@ -24,7 +24,7 @@ pub(super) fn run_shard(
     let waker = Waker::from(Arc::new(ShardThread(thread::current())));
     let mut worker = ShardWorker::new(id, seed, resources, settings, opened, social_directory);
     worker.recover_arkhub_exchanges(id, shards);
-    worker.recover_autochess_switches(shards);
+    worker.recover_autochess_commits(shards);
     loop {
         let req = match recv_timeout(&mut rx, &waker, poll_interval) {
             Ok(req) => req,
@@ -32,7 +32,7 @@ pub(super) fn run_shard(
                 // 空闲轮询档期：先把管理面控制命令处理掉，再落快照。
                 drain_control(&mut worker, &mut ctx_rx, 8);
                 worker.recover_arkhub_exchanges(id, shards);
-                worker.recover_autochess_switches(shards);
+                worker.recover_autochess_commits(shards);
                 worker.maybe_snapshot();
                 continue;
             }

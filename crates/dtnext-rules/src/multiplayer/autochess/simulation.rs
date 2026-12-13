@@ -255,6 +255,22 @@ impl Run {
             .ok_or_else(|| RuleError::internal("missing AutoChess simulation season"))
     }
 
+    fn stale_lobby(&self, data: &AutoChessData, version: &str) -> bool {
+        self.phase.is_lobby() && (self.content_hash != data.content_hash || self.version_id != version)
+    }
+
+    fn refresh_report_login(&mut self, state: &mut PlayerState) -> bool {
+        if self.phase == Phase::Finished {
+            return false;
+        }
+        let login_time = crate::battle::report::login_time_of(state);
+        if self.login_time == Some(login_time) {
+            return false;
+        }
+        self.login_time = Some(login_time);
+        true
+    }
+
     fn team_info(&self) -> Value {
         json!({"teamId": self.team_id, "serverAddress": self.address, "serverToken": self.team_token})
     }
@@ -534,9 +550,8 @@ pub fn create_team(
     season::refresh(state, package, data, now)?;
     let mode = text(args, "modeId");
     let address = text(args, "serverAddress");
-    if let Some(mut run) = Run::read(state, activity)? {
-        if run.phase.is_lobby() && run.mode_id == mode && run.content_hash == data.content_hash
-            && run.version_id == version {
+    if let Some(mut run) = Run::read(state, activity)?.filter(|run| !run.stale_lobby(data, version)) {
+        if run.phase.is_lobby() && run.mode_id == mode {
             if run.address != address {
                 run.address = address.to_owned();
                 season::set_team(state, activity, run.team_info())?;
@@ -544,9 +559,7 @@ pub fn create_team(
             }
             return Ok(json!({"result": 0, "team": run.team_info()}));
         }
-        if !run.phase.is_lobby() || run.content_hash == data.content_hash && run.version_id == version {
-            return Ok(json!({"result": 1, "team": empty_team()}));
-        }
+        return Ok(json!({"result": 1, "team": empty_team()}));
     }
     let season = data
         .season(activity, version)
@@ -781,6 +794,15 @@ fn empty_team() -> Value {
 
 pub(super) fn has_run(state: &mut PlayerState, activity: &str) -> bool {
     state.contains(&Run::path(activity))
+}
+
+pub(super) fn solo_blocks_invite(
+    state: &mut PlayerState, data: &AutoChessData, activity: &str, now: i64,
+) -> Result<bool, RuleError> {
+    let Some((_, version)) = data.active_version(now).filter(|(id, _)| *id == activity) else {
+        return Ok(true);
+    };
+    Ok(Run::read(state, activity)?.is_some_and(|run| !run.stale_lobby(data, version)))
 }
 
 fn empty_battle(activity: &str) -> Value {
@@ -2087,14 +2109,8 @@ pub fn http_command(
             if run.scene_id != text(args, "sceneId") || run.phase.is_lobby() {
                 return Ok(json!({"result": 1, "battleId": ""}));
             }
-            // 重新登录后从暂离场景再开战，后续战报属于本次进场，局号与棋盘仍沿用原局。
-            let reenter = run.phase == Phase::Paused && super::data::is_regulation_version(&run.version_id);
-            if run.phase != Phase::Finished && (run.login_time.is_none() || reenter) {
-                let login_time = crate::battle::report::login_time_of(state);
-                if run.login_time != Some(login_time) {
-                    run.login_time = Some(login_time);
-                    run.save(state)?;
-                }
+            if run.refresh_report_login(state) {
+                run.save(state)?;
             }
             Ok(json!({"result": 0, "battleId": run.battle_id}))
         }

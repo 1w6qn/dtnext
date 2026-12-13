@@ -57,14 +57,12 @@ pub(crate) async fn create_team(
     let Some(server_address) = ctx.state.autochess_address(ctx.host) else {
         return service_unavailable();
     };
-    // 房间的首个阶段截止时间与网关使用同一持续推进的时钟。
     let args = json!({
         "activityId": request.activity_id,
         "modeId": request.mode_id,
         "matchOpt": request.match_opt,
         "matchFlag": request.match_flag,
         "serverAddress": server_address,
-        "phaseNow": ctx.clock.for_realtime_phases().server_time_seconds(),
     });
     execute(&ctx, now, "createTeam", args).await
 }
@@ -100,7 +98,8 @@ pub(crate) async fn query_match(
     request: request::AutoChessQueryMatchRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId":request.activity_id, "needLeave":request.need_leave});
+    let args = json!({"activityId":request.activity_id, "needLeave":request.need_leave,
+        "serverAddress":ctx.state.autochess_address(ctx.host)});
     execute(&ctx, now, "queryMatch", args).await
 }
 
@@ -355,6 +354,7 @@ async fn execute(
     if ctx.endpoint.path.starts_with("/activity/autochessSeason/") {
         args["legacySeason"] = json!(true);
     }
+    args["phaseNow"] = json!(ctx.clock.for_realtime_phases().server_time_seconds());
     let out = send_to_shard(&ctx.state, &ctx.uid, now, AutoChess { action, args }).await;
     shard_reply(out, 200)
 }

@@ -20,25 +20,28 @@ use super::*;
 const ROOM: &str = "room:";
 const PLAYER: &str = "player:";
 const MATCH: &str = "match:";
-const SINGLE_SWITCH: &str = "single-switch:";
-const SINGLE_SWITCH_RECEIPT: &[&str] = &["dnExt", "autochess", "lastSingleSwitch"];
+const PENDING: &str = "pending-room:";
+const ROOM_RECEIPT: &[&str] = &["dnExt", "autochess", "lastRoomCommit"];
+
+type RoomLock<'a> = std::sync::MutexGuard<'a, BTreeMap<String, (u8, i32)>>;
 
 #[derive(Serialize, Deserialize)]
-struct SingleSwitch {
-    previous: Room,
+struct PendingRoom {
     receipt: u64,
-    now: i64,
+    changes: RoomChanges,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct RoomChanges {
     upserts: Vec<(String, Vec<u8>)>,
     removals: Vec<String>,
 }
 
-pub(in crate::autochess) struct RoomReply {
-    pub value: Value,
-    pub settled: Option<String>,
+impl RoomChanges {
+    fn contains_room(&self, id: &str) -> bool {
+        let key = format!("{ROOM}{id}");
+        self.upserts.iter().any(|(k, _)| k == &key) || self.removals.contains(&key)
+    }
 }
 
 pub(crate) struct RoomJournal {
@@ -46,7 +49,7 @@ pub(crate) struct RoomJournal {
     // Room state, membership, and the matching index are written in one database transaction.
     writer: Mutex<BTreeMap<String, (u8, i32)>>,
     room_generation: AtomicU64,
-    switches: Mutex<BTreeMap<String, SingleSwitch>>,
+    pending_rooms: Mutex<BTreeMap<String, PendingRoom>>,
 }
 
 impl RoomJournal {
@@ -54,25 +57,33 @@ impl RoomJournal {
         std::fs::create_dir_all(log_dir)?;
         let store =
             dtnext_store::AuxStore::open(&log_dir.join("autochess-rooms.redb"), 8 * 1024 * 1024)?;
-        let mut switches = BTreeMap::new();
-        for (key, bytes) in store.aux_scan(SINGLE_SWITCH)? {
-            switches.insert(key[SINGLE_SWITCH.len()..].to_owned(), dtnext_json::from_slice(&bytes)?);
+        let mut pending_rooms = BTreeMap::new();
+        for (key, bytes) in store.aux_scan(PENDING)? {
+            pending_rooms.insert(key[PENDING.len()..].to_owned(), dtnext_json::from_slice(&bytes)?);
         }
         Ok(Self {
             store,
             writer: Mutex::new(BTreeMap::new()),
             room_generation: AtomicU64::new(0),
-            switches: Mutex::new(switches),
+            pending_rooms: Mutex::new(pending_rooms),
         })
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, BTreeMap<String, (u8, i32)>>, ShardError> {
+    fn lock(&self) -> Result<RoomLock<'_>, ShardError> {
         self.writer
             .lock()
             .map_err(|_| ShardError::unavailable("卫戍协议联合状态不可用"))
     }
 
+    fn ensure_available(&self, id: &str) -> Result<(), ShardError> {
+        if self.pending_rooms().values().any(|entry| entry.changes.contains_room(id)) {
+            return Err(ShardError::unavailable("卫戍协议房间等待玩家日志恢复"));
+        }
+        Ok(())
+    }
+
     fn read(&self, room_id: &str) -> Result<Option<Room>, ShardError> {
+        self.ensure_available(room_id)?;
         self.store
             .aux_get(&format!("{ROOM}{room_id}"))
             .map_err(anyhow_to_shard)?
@@ -129,11 +140,15 @@ impl RoomJournal {
     }
 
     fn member_room(&self, uid: &str) -> Result<Option<Room>, ShardError> {
-        self.store.aux_follow(&format!("{PLAYER}{uid}"), ROOM)
+        let room: Option<Room> = self.store.aux_follow(&format!("{PLAYER}{uid}"), ROOM)
             .map_err(anyhow_to_shard)?
             .map(|bytes| dtnext_json::from_slice(&bytes)
                 .map_err(|error| ShardError::internal(error.to_string())))
-            .transpose()
+            .transpose()?;
+        if let Some(room) = &room {
+            self.ensure_available(room.id())?;
+        }
+        Ok(room)
     }
 
     fn write(&self, room: &Room, previous: &[String], now: i64) -> Result<(), ShardError> {
@@ -189,52 +204,65 @@ impl RoomJournal {
         Ok(())
     }
 
-    fn switches(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, SingleSwitch>> {
-        self.switches.lock().unwrap_or_else(|error| error.into_inner())
+    fn pending_rooms(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, PendingRoom>> {
+        self.pending_rooms.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    pub(super) fn switching_players(&self) -> Vec<String> {
-        self.switches().keys().cloned().collect()
+    pub(super) fn pending_players(&self) -> Vec<String> {
+        self.pending_rooms().keys().cloned().collect()
     }
 
-    pub(super) fn switching(&self, uid: &str) -> bool {
-        self.switches().contains_key(uid)
+    pub(super) fn has_pending_commit(&self, uid: &str) -> bool {
+        self.pending_rooms().contains_key(uid)
     }
 
-    // 调用方持有房间写锁。旧单人队列和索引暂存为一条可恢复记录，暂存期间不能匹配或复用房号。
-    fn reserve_single_switch(
-        &self, uid: &str, previous: Room, receipt: u64, now: i64,
+    // 玩家 WAL 和房间库独立提交。先保存不可见的实际变更，直到玩家回执持久化。
+    fn prepare<'a>(
+        &'a self, uid: &str, state: &mut PlayerState, changes: RoomChanges,
+        frames: RoomLock<'a>, held: &mut Option<RoomLock<'a>>,
     ) -> Result<(), ShardError> {
-        let id = previous.id();
-        let removals = [
-            format!("{ROOM}{id}"), format!("{PLAYER}{uid}"),
-            format!("{MATCH}{}:{}:{id}", previous.activity(), previous.mode()),
-        ];
-        let switch = SingleSwitch { previous, receipt, now };
-        let bytes = serde_json::to_vec(&switch)?;
-        self.commit(&RoomChanges {
-            upserts: vec![(format!("{SINGLE_SWITCH}{uid}"), bytes)],
-            removals: removals.into(),
-        })?;
-        self.switches().insert(uid.to_owned(), switch);
+        let receipt = state.get(ROOM_RECEIPT).and_then(|value| value.as_u64())
+            .unwrap_or_default().checked_add(1)
+            .ok_or_else(|| ShardError::internal("卫戍协议房间提交序号已用尽"))?;
+        state.set_value(ROOM_RECEIPT, json!(receipt)).map_err(anyhow_to_shard)?;
+        let pending = PendingRoom { receipt, changes };
+        self.store.aux_set_durable(&format!("{PENDING}{uid}"), &serde_json::to_vec(&pending)?)
+            .map_err(anyhow_to_shard)?;
+        self.pending_rooms().insert(uid.to_owned(), pending);
+        self.room_generation.fetch_add(1, Ordering::Relaxed);
+        *held = Some(frames);
         Ok(())
     }
 
-    pub(super) fn finish_single_switch(&self, uid: &str, state: &mut PlayerState) -> Result<(), ShardError> {
-        let mut frames = self.lock()?;
-        let mut switches = self.switches();
-        let Some(switch) = switches.get(uid) else { return Ok(()); };
-        let room = &switch.previous;
+    fn prepare_room<'a>(
+        &'a self, uid: &str, state: &mut PlayerState, room: &Room, previous: &[String],
+        now: i64, frames: RoomLock<'a>, held: &mut Option<RoomLock<'a>>,
+    ) -> Result<(), ShardError> {
         let mut changes = RoomChanges::default();
-        let committed = state.get(SINGLE_SWITCH_RECEIPT)
-            .and_then(|value| value.as_u64()) == Some(switch.receipt);
-        if !committed {
-            self.stage_room(&mut changes, room, &[], switch.now)?;
+        self.stage_room(&mut changes, room, previous, now)?;
+        self.prepare(uid, state, changes, frames, held)
+    }
+
+    pub(super) fn finish_room_commit<'a>(
+        &'a self, uid: &str, state: &mut PlayerState, held: Option<RoomLock<'a>>,
+    ) -> Result<(), ShardError> {
+        let mut frames = match held { Some(guard) => guard, None => self.lock()? };
+        let mut pending_rooms = self.pending_rooms();
+        let Some(pending) = pending_rooms.get(uid) else { return Ok(()); };
+        let committed = state.get(ROOM_RECEIPT).and_then(|value| value.as_u64()) == Some(pending.receipt);
+        let mut removals = vec![format!("{PENDING}{uid}")];
+        let upserts = if committed {
+            removals.extend_from_slice(&pending.changes.removals);
+            pending.changes.upserts.as_slice()
+        } else {
+            &[]
+        };
+        self.store.aux_apply_durable(upserts, &removals).map_err(anyhow_to_shard)?;
+        self.room_generation.fetch_add(1, Ordering::Relaxed);
+        for key in &removals {
+            if let Some(id) = key.strip_prefix(ROOM) { frames.remove(id); }
         }
-        changes.removals.push(format!("{SINGLE_SWITCH}{uid}"));
-        self.commit(&changes)?;
-        if committed { frames.remove(room.id()); }
-        switches.remove(uid);
+        pending_rooms.remove(uid);
         Ok(())
     }
 
@@ -244,13 +272,23 @@ impl RoomJournal {
     }
 
     fn active<'a>(
-        &self, uid: &str, catalogues: impl IntoIterator<Item = &'a AutoChessData>, now: i64,
+        &self, uid: &str, state: Option<&mut PlayerState>,
+        catalogues: impl IntoIterator<Item = &'a AutoChessData>, now: i64, business_now: i64,
     ) -> Result<Option<Room>, ShardError> {
         let Some(mut room) = self.member_room(uid)? else {
             return Ok(None);
         };
+        // 已入账的席位不应因房间确认中断而再次出现在玩家的活动队伍里。
+        if state.is_some_and(|player| {
+            player.get(&["dnExt", "autochess", "settlements", room.activity(), "gameId"]).as_ref()
+                .is_some_and(|game| game == room.scene_id())
+        }) {
+            room.acknowledge_settlement(uid)?;
+            self.write(&room, &members(&room), now)?;
+            return Ok(None);
+        }
         if room.is_expired(now) || room.is_disbanded()
-            || catalogues.into_iter().any(|data| room.release_stale_lobby(data, now))
+            || catalogues.into_iter().any(|data| room.release_stale_lobby(data, business_now))
         {
             self.write(&room, &members(&room), now)?;
             return Ok(None);
@@ -264,6 +302,7 @@ impl RoomJournal {
         activity: &str,
         now: i64,
     ) -> Result<Option<i64>, ShardError> {
+        let _lock = self.lock()?;
         Ok(self.member_room(uid)?
             .filter(|room| room.activity() == activity)
             .and_then(|room| room.public_battle_expire(uid, now)))
@@ -276,10 +315,11 @@ impl RoomJournal {
         activity: &str,
         data: &AutoChessData,
         now: i64,
+        phase_now: i64,
     ) -> Result<Option<Value>, ShardError> {
         let _lock = self.lock()?;
         let Some(room) = self
-            .active(uid, [data], now)?
+            .active(uid, Some(state), [data], phase_now, now)?
             .filter(|room| room.activity() == activity)
         else {
             season::clear_stale_team(state, activity)?;
@@ -290,6 +330,7 @@ impl RoomJournal {
     }
 
     pub(super) fn socket_activity(&self, uid: &str, server_id: &str) -> Result<Option<String>, ShardError> {
+        let _lock = self.lock()?;
         Ok(self.member_room(uid)?
             .filter(|room| room.id() == server_id || room.scene_id() == server_id)
             .map(|room| room.activity().to_owned()))
@@ -313,28 +354,20 @@ impl RoomJournal {
     }
 
     pub(super) fn invite_room(
-        &self, uid: &str, activity: &str, data: &AutoChessData, now: i64,
-    ) -> Result<Option<String>, ShardError> {
+        &self, uid: &str, recipient: &str, activity: &str, data: &AutoChessData,
+        other: Option<&AutoChessData>, now: i64, phase_now: i64,
+    ) -> Result<(Option<String>, bool), ShardError> {
         let _lock = self.lock()?;
-        Ok(self.active(uid, [data], now)?.filter(|room| room.activity() == activity && room.can_invite())
-            .map(|room| room.id().to_owned()))
+        let room = self.active(uid, None, [data], phase_now, now)?
+            .filter(|room| room.activity() == activity && room.can_invite())
+            .map(|room| room.id().to_owned());
+        let in_room = self.active(recipient, None, [Some(data), other].into_iter().flatten(), phase_now, now)?.is_some();
+        Ok((room, in_room))
     }
 
-    pub fn acknowledge(&self, uid: &str, room_id: &str, now: i64) -> Result<(), ShardError> {
-        let mut frames = self.lock()?;
-        if let Some(mut room) = self.read(room_id)? {
-            let previous = members(&room);
-            room.acknowledge_settlement(uid)?;
-            self.write(&room, &previous, now)?;
-            if room.all_settled() {
-                frames.remove(room_id);
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn command(
-        &self,
+    pub(super) fn command<'a>(
+        &'a self,
+        held: &mut Option<RoomLock<'a>>,
         state: &mut PlayerState,
         package: &Package,
         data: &AutoChessData,
@@ -344,7 +377,7 @@ impl RoomJournal {
         action: &str,
         args: &Value,
         player_wal_usable: bool,
-    ) -> Result<Option<RoomReply>, ShardError> {
+    ) -> Result<Option<Value>, ShardError> {
         if !matches!(
             action,
             "createTeam"
@@ -366,33 +399,41 @@ impl RoomJournal {
             .or_else(|| args.get("actId"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        // 阶段计时随网关推进，赛季、解锁与内容有效性仍按业务时间判断。
+        let business_now = args["businessNow"].as_i64().unwrap_or(now);
+        let now = args["phaseNow"].as_i64().unwrap_or(now);
         let mut frames = self.lock()?;
         if action == "createTeam" && !player_wal_usable {
             let active = self.member_room(uid)?.is_some_and(|room| !room.is_expired(now) && !room.is_disbanded());
-            if active || cooperative::multi_mode(data, package, activity, string(args, "modeId"), now) {
+            if active || cooperative::multi_mode(data, package, activity, string(args, "modeId"), business_now) {
                 return Err(ShardError::unavailable("切换卫戍协议联合队伍需要可用的玩家日志"));
             }
             return Ok(None);
         }
+        if !player_wal_usable && (matches!(action, "joinTeam" | "startMatch" | "queryMatch")
+            || args["command"] == "changeMode"
+            || matches!(action, "settleGame" | "getSceneInfo") && self.member_room(uid)?.is_some())
+        {
+            return Err(ShardError::unavailable("卫戍协议联合房间提交需要可用的玩家日志"));
+        }
         // Socket 先核对服务实例，再清理对应大厅并返回离队原因。
         let catalogues = [Some(data), other_catalogue];
         let mut room = if action == "socket" {
-            self.active(uid, [], now)?
+            self.active(uid, None, [], now, business_now)?
         } else {
-            self.active(uid, catalogues.into_iter().flatten(), now)?
+            self.active(uid, Some(state), catalogues.into_iter().flatten(), now, business_now)?
         };
         if action == "socket" {
             let server_id = string(args, "serverId");
             room = room.filter(|room| room.id() == server_id || room.scene_id() == server_id);
-            if let Some(stale) = room.take_if(|room| room.release_stale_lobby(data, now)) {
+            if let Some(stale) = room.take_if(|room| room.release_stale_lobby(data, business_now)) {
                 self.write(&stale, &members(&stale), now)?;
                 if args["command"] == "connect" {
                     return Err(RuleError::bad_request("卫戍协议队伍所需内容版本不可用").into());
                 }
-                return Ok(Some(reply(json!({"left":true, "kickReason":0}))));
+                return Ok(Some(json!({"left":true, "kickReason":0})));
             }
         }
-        let mut settled = None;
         let value = match action {
             "settleLike" => {
                 let target = string(args, "uid");
@@ -424,9 +465,9 @@ impl RoomJournal {
                     // Build and validate the requested mode before abandoning the old
                     // queue. Locked or malformed selections must leave it intact.
                     let old_members = members(&old);
-                    if cooperative::multi_mode(data, package, activity, requested_mode, now) {
+                    if cooperative::multi_mode(data, package, activity, requested_mode, business_now) {
                         let replacement = Room::new(
-                            state, package, data, uid, now, args,
+                            state, package, data, uid, business_now, args,
                             self.new_room_identity(data.is_legacy())?, false,
                         )?;
                         let team = replacement.team(uid)?;
@@ -434,78 +475,74 @@ impl RoomJournal {
                         let mut changes = RoomChanges::default();
                         self.stage_room(&mut changes, &old, &old_members, now)?;
                         self.stage_room(&mut changes, &replacement, &[], now)?;
-                        self.commit(&changes)?;
-                        frames.remove(old.id());
-                        return Ok(Some(reply(team_result(0, Some(team)))));
+                        self.prepare(uid, state, changes, frames, held)?;
+                        return Ok(Some(team_result(0, Some(team))));
                     }
                     let value = autochess::simulation::create_team(
-                        state, package, data, uid, now, args, super::single_identity(),
+                        state, package, data, uid, business_now, args, super::single_identity(),
                     )?;
                     if value["result"] == 0 {
-                        let receipt = state.get(SINGLE_SWITCH_RECEIPT).and_then(|value| value.as_u64())
-                            .unwrap_or_default().checked_add(1)
-                            .ok_or_else(|| ShardError::internal("卫戍协议队伍切换序号已用尽"))?;
-                        state.set_value(SINGLE_SWITCH_RECEIPT, json!(receipt))
-                            .map_err(anyhow_to_shard)?;
-                        self.reserve_single_switch(uid, old, receipt, now)?;
+                        old.cancel_queue(uid, now)?;
+                        self.prepare_room(uid, state, &old, &old_members, now, frames, held)?;
                     }
-                    return Ok(Some(reply(value)));
+                    return Ok(Some(value));
                 }
                 if let Some(mut room) = room {
+                    if room.activity() != activity || room.mode() != requested_mode {
+                        return Ok(Some(team_result(1, None)));
+                    }
                     let before = room.revision();
                     room.set_address(uid, string(args, "serverAddress"))?;
                     if room.revision() != before {
-                        self.write(&room, &members(&room), now)?;
+                        self.prepare_room(uid, state, &room, &members(&room), now, frames, held)?;
                     }
-                    let team =
-                        if room.activity() == activity && room.mode() == string(args, "modeId") {
-                            room.team(uid)?
-                        } else {
-                            return Ok(Some(reply(team_result(1, None))));
-                        };
-                    return Ok(Some(reply(team_result(0, Some(team)))));
+                    return Ok(Some(team_result(0, Some(room.team(uid)?))));
                 }
-                if !cooperative::multi_mode(data, package, activity, string(args, "modeId"), now) {
+                if !cooperative::multi_mode(data, package, activity, string(args, "modeId"), business_now) {
                     return Ok(None);
                 }
                 let identity = self.new_room_identity(data.is_legacy())?;
-                let room = Room::new(state, package, data, uid, now, args, identity, false)?;
-                self.write(&room, &[], now)?;
+                let room = Room::new(state, package, data, uid, business_now, args, identity, false)?;
+                self.prepare_room(uid, state, &room, &[], now, frames, held)?;
                 team_result(0, Some(room.team(uid)?))
             }
             "joinTeam" => {
                 let team_id = string(args, "teamId");
-                if let Some(room) = room {
-                    let same = room.id() == team_id && room.activity() == activity;
-                    return Ok(Some(reply(if same {
-                        team_result(0, Some(room.team(uid)?))
-                    } else {
-                        team_result(1, None)
-                    })));
+                if let Some(mut room) = room {
+                    if room.id() != team_id || room.activity() != activity {
+                        return Ok(Some(team_result(1, None)));
+                    }
+                    let before = room.revision();
+                    room.set_address(uid, string(args, "serverAddress"))?;
+                    if room.revision() != before {
+                        self.prepare_room(uid, state, &room, &members(&room), now, frames, held)?;
+                    }
+                    return Ok(Some(team_result(0, Some(room.team(uid)?))));
                 }
                 let Some(mut room) = self
                     .read(team_id)?
                     .filter(|room| room.activity() == activity)
                 else {
-                    return Ok(Some(reply(team_result(4, None))));
+                    return Ok(Some(team_result(4, None)));
                 };
                 let previous = members(&room);
-                if room.release_stale_lobby(data, now) {
+                if room.release_stale_lobby(data, business_now) {
                     self.write(&room, &previous, now)?;
-                    return Ok(Some(reply(team_result(4, None))));
+                    return Ok(Some(team_result(4, None)));
                 }
                 let code = room.join(
                     state,
                     package,
                     data,
                     uid,
-                    now,
+                    business_now,
                     identity(String::new()),
                     None,
+                    now,
                 )?;
                 if code == 0 {
                     room.set_address(uid, string(args, "serverAddress"))?;
-                    self.write(&room, &previous, now)?;
+                    self.prepare_room(uid, state, &room, &previous, now, frames, held)?;
                     team_result(0, Some(room.team(uid)?))
                 } else {
                     team_result(code, None)
@@ -519,9 +556,9 @@ impl RoomJournal {
                     .filter(|range| (0..=1).contains(range))
                     .ok_or_else(|| RuleError::bad_request("无效的卫戍协议匹配选项"))?;
                 if let Some(room) = room {
-                    return Ok(Some(reply(
+                    return Ok(Some(
                         json!({"result": i32::from(room.activity() != activity || room.mode() != mode)}),
-                    )));
+                    ));
                 }
                 let trophy = Room::player_trophy(state, activity);
                 let prefix = format!("{MATCH}{activity}:{mode}:");
@@ -531,45 +568,45 @@ impl RoomJournal {
                 drop(frames);
                 let optimistic = self.next_matching_room(&prefix, &mut after, &qualifies);
                 // A room or membership mutation during the scan invalidates its priority.
-                let _match_writer = self.lock()?;
+                let frames = self.lock()?;
                 let mut next = if generation == self.room_generation.load(Ordering::Relaxed) {
                     optimistic?
                 } else {
-                    if let Some(room) = self.active(uid, catalogues.into_iter().flatten(), now)? {
-                        return Ok(Some(reply(json!({"result": i32::from(room.activity() != activity || room.mode() != mode)}))));
+                    if let Some(room) = self.active(uid, Some(state), catalogues.into_iter().flatten(), now, business_now)? {
+                        return Ok(Some(json!({"result": i32::from(room.activity() != activity || room.mode() != mode)})));
                     }
                     after = None;
                     self.next_matching_room(&prefix, &mut after, &qualifies)?
                 };
                 while let Some(mut candidate) = next {
                     let previous = members(&candidate);
-                    if candidate.release_stale_lobby(data, now) {
+                    if candidate.release_stale_lobby(data, business_now) {
                         self.write(&candidate, &previous, now)?;
-                    } else if candidate.join(state, package, data, uid, now, identity(String::new()), Some(range))? == 0 {
+                    } else if candidate.join(state, package, data, uid, business_now, identity(String::new()), Some(range), now)? == 0 {
                         candidate.set_address(uid, string(args, "serverAddress"))?;
-                        self.write(&candidate, &previous, now)?;
-                        return Ok(Some(reply(json!({"result":0}))));
+                        self.prepare_room(uid, state, &candidate, &previous, now, frames, held)?;
+                        return Ok(Some(json!({"result":0})));
                     }
                     next = self.next_matching_room(&prefix, &mut after, &qualifies)?;
                 }
                 let args = json!({"activityId":activity, "modeId":mode, "matchOpt":range, "matchFlag":true,
-                    "serverAddress":string(args, "serverAddress")});
+                    "serverAddress":string(args, "serverAddress"),"phaseNow":now});
                 let room = Room::new(
                     state,
                     package,
                     data,
                     uid,
-                    now,
+                    business_now,
                     &args,
                     self.new_room_identity(data.is_legacy())?,
                     true,
                 )?;
-                self.write(&room, &[], now)?;
+                self.prepare_room(uid, state, &room, &[], now, frames, held)?;
                 json!({"result":0})
             }
             "queryMatch" => {
                 let Some(mut room) = room.filter(|room| room.activity() == activity) else {
-                    return Ok(Some(reply(json!({"result":2, "team":null}))));
+                    return Ok(Some(json!({"result":2, "team":null})));
                 };
                 let previous = members(&room);
                 let before = room.revision();
@@ -577,8 +614,11 @@ impl RoomJournal {
                 room.sync(package, data, now)?;
                 let cancelled = args["needLeave"].as_i64() == Some(1)
                     && room.cancel_queue(uid, now)?;
+                if !cancelled {
+                    room.set_address(uid, string(args, "serverAddress"))?;
+                }
                 if room.revision() != before {
-                    self.write(&room, &previous, now)?;
+                    self.prepare_room(uid, state, &room, &previous, now, frames, held)?;
                 }
                 if cancelled {
                     json!({"result":1, "team":null})
@@ -632,8 +672,11 @@ impl RoomJournal {
                         result
                     }
                     "getSceneInfo" => {
-                        room.set_address(uid, string(args, "serverAddress"))?;
-                        room.scene(data, uid, string(args, "gameId"))?
+                        let scene = room.scene(data, uid, string(args, "gameId"), string(args, "serverAddress"))?;
+                        if scene["result"] == 0 {
+                            season::set_team(state, activity, room.team(uid)?)?;
+                        }
+                        scene
                     }
                     "quitGame" => {
                         if room.scene_id() != string(args, "gameId") {
@@ -650,15 +693,19 @@ impl RoomJournal {
                         if args["quitBattle"] == true {
                             room.quit(uid, data, now)?;
                         }
-                        let value = room.settle_player(state, package, data, uid)?;
+                        let value = room.settle_player(state, package, data, uid, business_now)?;
                         if value["result"] == 0 {
-                            settled = Some(room.id().to_owned());
+                            room.acknowledge_settlement(uid)?;
                         }
                         value
                     }
                     _ => unreachable!("room endpoints filtered"),
                 };
                 if room.revision() != before {
+                    if matches!(action, "settleGame" | "getSceneInfo") || args["command"] == "changeMode" {
+                        self.prepare_room(uid, state, room, &previous, now, frames, held)?;
+                        return Ok(Some(value));
+                    }
                     self.write(room, &previous, now)?;
                 }
                 // 扣血和终局可能需要落盘，提交失败时不能提前推进已发布帧号。
@@ -675,7 +722,7 @@ impl RoomJournal {
                 value
             }
         };
-        Ok(Some(RoomReply { value, settled }))
+        Ok(Some(value))
     }
 
     fn next_matching_room(
@@ -691,6 +738,7 @@ impl RoomJournal {
             for (key, id) in queue {
                 *after = Some(key);
                 let id = std::str::from_utf8(&id).map_err(|error| ShardError::internal(error.to_string()))?;
+                if self.ensure_available(id).is_err() { continue; }
                 if let Some(room) = self.read(id)?.filter(&qualifies) {
                     return Ok(Some(room));
                 }
@@ -708,7 +756,7 @@ impl RoomJournal {
             } else {
                 rng.gen_range(100_000..1_000_000).to_string()
             };
-            if !self.switches().values().any(|switch| switch.previous.id() == id)
+            if self.ensure_available(&id).is_ok()
                 && self.read(&id)?.is_none() {
                 return Ok(identity(id));
             }
@@ -727,13 +775,6 @@ fn string<'a>(value: &'a Value, field: &str) -> &'a str {
 
 fn team_result(result: i64, team: Option<Value>) -> Value {
     json!({"result":result, "team":team.unwrap_or_else(|| json!({"teamId":"", "serverAddress":"", "serverToken":""}))})
-}
-
-fn reply(value: Value) -> RoomReply {
-    RoomReply {
-        value,
-        settled: None,
-    }
 }
 
 fn identity(team_id: String) -> RunIdentity {
