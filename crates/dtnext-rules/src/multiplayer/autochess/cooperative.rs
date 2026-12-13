@@ -1409,6 +1409,25 @@ impl Room {
             .collect()
     }
 
+    fn advance_if_reported(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        match self.phase {
+            RoomPhase::Battle if self.boss.is_none() => {
+                if self.seats.iter().filter(|seat| seat.alive()).all(|seat| seat.report.is_some()) {
+                    self.end_self_battle(data, now)?;
+                }
+            }
+            RoomPhase::HelpBattle => {
+                // 部署顺序决定联防实例号和战报优先级，退出只解除等待，不移除部署或已收战报。
+                let help = self.help.as_ref().expect("help phase has state");
+                if help.defenders.iter().all(|&index| !self.seats[index].alive() || help.done(index)) {
+                    self.end_help(data, now)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn end_self_battle(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
         let mut enemies = Vec::new();
         let mut defenders = Vec::new();
@@ -1522,21 +1541,16 @@ impl Room {
                     characters: Vec::new(),
                     scene_lost: true,
                 });
-                if self.seats.iter().filter(|seat| seat.alive()).all(|seat| seat.report.is_some()) {
-                    self.end_self_battle(data, now)?;
-                }
             }
             ("helpBattleFinish", RoomPhase::HelpBattle) => {
                 let help = self.help.as_mut().expect("help phase has state");
                 if !help.defenders.contains(&index) || !help.scene_lost.insert(index) {
                     return Ok(false);
                 }
-                if help.complete() {
-                    self.end_help(data, now)?;
-                }
             }
             _ => return Ok(false),
         }
+        self.advance_if_reported(data, now)?;
         Ok(true)
     }
 
@@ -1943,21 +1957,13 @@ impl Room {
                     characters,
                     scene_lost: false,
                 });
-                if self
-                    .seats
-                    .iter()
-                    .filter(|seat| seat.alive())
-                    .all(|seat| seat.report.is_some())
-                {
-                    self.end_self_battle(data, now)?;
-                }
+                self.advance_if_reported(data, now)?;
             }
             (false, "helpBattleFinish", RoomPhase::HelpBattle) => {
                 let help = self.help.as_mut().expect("help phase has state");
                 if !self.seats[index].alive()
                     || !help.defenders.contains(&index)
-                    || help.reports.contains_key(&index)
-                    || help.scene_lost.contains(&index)
+                    || help.done(index)
                     || args["fromRejoin"] == true
                 {
                     return Ok(self.view_observing(index, team, data, observation(args)));
@@ -1970,9 +1976,7 @@ impl Room {
                     help.record_kills(index, &args["killed"], &escaped, &self.seats, !data.is_legacy());
                 }
                 help.reports.insert(index, escaped);
-                if help.complete() {
-                    self.end_help(data, now)?;
-                }
+                self.advance_if_reported(data, now)?;
             }
             (false, "bossActions", RoomPhase::Battle) if self.boss.is_some() => {
                 let step = i32::try_from(int(args, "step"))
@@ -2180,6 +2184,8 @@ impl Room {
         finish(&mut seat.run, now, 1);
         if self.seats.iter().all(|seat| !seat.alive()) {
             self.finalize(now);
+        } else if matches!(self.phase, RoomPhase::Battle | RoomPhase::HelpBattle) {
+            self.advance_if_reported(data, now)?;
         } else if self.phase == RoomPhase::SpecialPreparation {
             if let Some(queue) = &self.special_queue {
                 let current = usize::try_from(queue.curr_queue_index).ok()
@@ -2413,9 +2419,7 @@ impl Room {
                 player["ready"] = json!(seat.ready);
                 player["finished"] = json!(!seat.alive());
                 player["reported"] = json!(seat.report.is_some());
-                player["helpReported"] = json!(self.help.as_ref().is_some_and(|help| {
-                    help.reports.contains_key(&seat_index) || help.scene_lost.contains(&seat_index)
-                }));
+                player["helpReported"] = json!(self.help.as_ref().is_some_and(|help| help.done(seat_index)));
                 player["trophy"] = json!(seat.trophy);
                 player["passedStrategy"] = json!(seat.passed_strategy);
                 player
@@ -2448,10 +2452,8 @@ impl Room {
 }
 
 impl HelpRound {
-    fn complete(&self) -> bool {
-        self.defenders.iter().all(|index| {
-            self.reports.contains_key(index) || self.scene_lost.contains(index)
-        })
+    fn done(&self, index: usize) -> bool {
+        self.reports.contains_key(&index) || self.scene_lost.contains(&index)
     }
 
     fn reported_enemy(&self, value: &Value) -> Option<&HelpEnemy> {
