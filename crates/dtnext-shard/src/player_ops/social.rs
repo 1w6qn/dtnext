@@ -12,8 +12,8 @@ player_operation! {
 }
 
 player_operation! {
-    SocialContext {}
-    [Skip -> SocialProfileContext] |worker, uid, now| worker.social_context(uid, now)
+    SocialContext { phase_now: i64 }
+    [Skip -> SocialProfileContext] |worker, uid, now| worker.social_context(uid, now, phase_now)
 }
 
 player_operation! {

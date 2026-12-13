@@ -53,20 +53,23 @@ pub(crate) struct RoomJournal {
 }
 
 impl RoomJournal {
-    pub fn open(log_dir: &Path) -> anyhow::Result<Self> {
+    pub fn open(log_dir: &Path, create: bool) -> anyhow::Result<Option<Self>> {
+        let path = log_dir.join("autochess-rooms.redb");
+        if !create && !path.try_exists()? {
+            return Ok(None);
+        }
         std::fs::create_dir_all(log_dir)?;
-        let store =
-            dtnext_store::AuxStore::open(&log_dir.join("autochess-rooms.redb"), 8 * 1024 * 1024)?;
+        let store = dtnext_store::AuxStore::open(&path, 8 * 1024 * 1024)?;
         let mut pending_rooms = BTreeMap::new();
         for (key, bytes) in store.aux_scan(PENDING)? {
             pending_rooms.insert(key[PENDING.len()..].to_owned(), dtnext_json::from_slice(&bytes)?);
         }
-        Ok(Self {
+        Ok(Some(Self {
             store,
             writer: Mutex::new(BTreeMap::new()),
             room_generation: AtomicU64::new(0),
             pending_rooms: Mutex::new(pending_rooms),
-        })
+        }))
     }
 
     fn lock(&self) -> Result<RoomLock<'_>, ShardError> {
@@ -325,6 +328,10 @@ impl RoomJournal {
             season::clear_stale_team(state, activity)?;
             return Ok(None);
         };
+        if room.pending_match(uid)? {
+            season::clear_stale_team(state, activity)?;
+            return Ok(None);
+        }
         season::set_team(state, activity, room.team(uid)?)?;
         Ok(Some(room.summary(uid)?))
     }
@@ -488,7 +495,7 @@ impl RoomJournal {
                     return Ok(Some(value));
                 }
                 if let Some(mut room) = room {
-                    if room.activity() != activity || room.mode() != requested_mode {
+                    if room.activity() != activity || room.mode() != requested_mode || room.pending_match(uid)? {
                         return Ok(Some(team_result(1, None)));
                     }
                     let before = room.revision();
@@ -509,7 +516,7 @@ impl RoomJournal {
             "joinTeam" => {
                 let team_id = string(args, "teamId");
                 if let Some(mut room) = room {
-                    if room.id() != team_id || room.activity() != activity {
+                    if room.id() != team_id || room.activity() != activity || room.pending_match(uid)? {
                         return Ok(Some(team_result(1, None)));
                     }
                     let before = room.revision();
@@ -555,10 +562,14 @@ impl RoomJournal {
                     .as_i64()
                     .filter(|range| (0..=1).contains(range))
                     .ok_or_else(|| RuleError::bad_request("无效的卫戍协议匹配选项"))?;
+                let existing_match = |room: &Room| -> Result<Value, RuleError> {
+                    if room.activity() != activity || room.mode() != mode {
+                        return Ok(json!({"result":1}));
+                    }
+                    room.match_result(uid)
+                };
                 if let Some(room) = room {
-                    return Ok(Some(
-                        json!({"result": i32::from(room.activity() != activity || room.mode() != mode)}),
-                    ));
+                    return Ok(Some(existing_match(&room)?));
                 }
                 let trophy = Room::player_trophy(state, activity);
                 let prefix = format!("{MATCH}{activity}:{mode}:");
@@ -573,7 +584,7 @@ impl RoomJournal {
                     optimistic?
                 } else {
                     if let Some(room) = self.active(uid, Some(state), catalogues.into_iter().flatten(), now, business_now)? {
-                        return Ok(Some(json!({"result": i32::from(room.activity() != activity || room.mode() != mode)})));
+                        return Ok(Some(existing_match(&room)?));
                     }
                     after = None;
                     self.next_matching_room(&prefix, &mut after, &qualifies)?
@@ -584,8 +595,9 @@ impl RoomJournal {
                         self.write(&candidate, &previous, now)?;
                     } else if candidate.join(state, package, data, uid, business_now, identity(String::new()), Some(range), now)? == 0 {
                         candidate.set_address(uid, string(args, "serverAddress"))?;
+                        let result = candidate.match_result(uid)?;
                         self.prepare_room(uid, state, &candidate, &previous, now, frames, held)?;
-                        return Ok(Some(json!({"result":0})));
+                        return Ok(Some(result));
                     }
                     next = self.next_matching_room(&prefix, &mut after, &qualifies)?;
                 }

@@ -11,7 +11,7 @@ pub(super) mod rooms;
 
 impl ShardWorker {
     pub(super) fn control_stronghold_save(
-        &mut self, uid: &str, now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
+        &mut self, uid: &str, now: i64, phase_now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: &str,
     ) -> dtnext_ops::stronghold::SaveResult {
         use dtnext_ops::stronghold::{SaveError, valid_key};
@@ -23,9 +23,12 @@ impl ShardWorker {
         if !self.known_player(uid).map_err(|_| SaveError::Unavailable)? {
             return Err(SaveError::Missing);
         }
+        if edit.is_some() && self.resources.autochess_rooms_unavailable {
+            return Err(SaveError::Unavailable);
+        }
         let data = self.resources.autochess.clone();
         let co_op = self.resources.autochess_rooms.as_ref()
-            .map(|rooms| if rooms.has_pending_commit(uid) { Ok(true) } else { rooms.has_active_member(uid, now) }).transpose()
+            .map(|rooms| if rooms.has_pending_commit(uid) { Ok(true) } else { rooms.has_active_member(uid, phase_now) }).transpose()
             .map_err(|_| SaveError::Unavailable)?.unwrap_or(false);
         let persistent = self.store.is_some();
         let player = &mut self.player_mut(uid).map_err(|_| SaveError::Unavailable)?.player;
@@ -102,6 +105,9 @@ fn assist_season<'a>(
 impl super::resources::ShardResources {
     // 覆盖 dnExt 会丢失房间发布所需的玩家 WAL 回执。
     pub(super) fn check_room_commit_before_save_replace(&self, uid: &str) -> Result<(), &'static str> {
+        if self.autochess_rooms_unavailable {
+            return Err("卫戍协议房间库不可用，无法核对待提交记录，请在恢复后重试");
+        }
         if self.autochess_rooms.as_ref().is_some_and(|rooms| rooms.has_pending_commit(uid)) {
             return Err("卫戍协议房间提交尚未完成，请在恢复后重试");
         }
@@ -464,15 +470,15 @@ impl ShardWorker {
                             value["battleInfo"] = summary;
                         }
                     }
-                } else if matches!(action, "createTeam" | "joinTeam" | "queryMatch")
-                    && value["result"] == 0 && value["team"].is_object()
+                } else if matches!(action, "createTeam" | "joinTeam" | "startMatch" | "queryMatch")
+                    && (value["result"] == 0 || action == "queryMatch")
                 {
                     if let Some(activity) = args["activityId"].as_str() {
-                        autochess::season::set_team(&mut player.player, activity, value["team"].clone())?;
-                    }
-                } else if action == "queryMatch" && value["result"] != 0 {
-                    if let Some(activity) = args["activityId"].as_str() {
-                        autochess::season::clear_stale_team(&mut player.player, activity)?;
+                        if value["result"] == 0 && value["team"].is_object() {
+                            autochess::season::set_team(&mut player.player, activity, value["team"].clone())?;
+                        } else {
+                            autochess::season::clear_stale_team(&mut player.player, activity)?;
+                        }
                     }
                 } else if action == "settleGame" && !legacy && value["result"] == 0 {
                     autochess::shop::sync_permanent_balance(&mut player.player, &data, now)?;

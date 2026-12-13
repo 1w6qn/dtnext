@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
 use bytes::Bytes;
+use dtnext_clock::Clock;
 use dtnext_contract::request;
 use dtnext_rules::social::SocialReject;
 use dtnext_shard::{player_ops, PlayerOperation};
@@ -400,7 +401,7 @@ pub(crate) async fn get_friend_list(
     } = ctx;
     let id_list = req.id_list.unwrap_or_default();
     let (profiles, id_list) =
-        match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
+        match social_profiles_for_rows(&state, &uid, clock, &id_list, &[], None)
             .await
         {
             Ok(rows) => rows
@@ -465,7 +466,7 @@ pub(crate) async fn get_friend_request_list(
     } = ctx;
     let id_list = req.id_list.unwrap_or_default();
     let (profiles, id_list) =
-        match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
+        match social_profiles_for_rows(&state, &uid, clock, &id_list, &[], None)
             .await
         {
             Ok(rows) => rows
@@ -578,7 +579,7 @@ pub(crate) async fn search_player(
     } = ctx;
     let id_list = req.id_list.unwrap_or_default();
     let (profiles, id_list) =
-        match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
+        match social_profiles_for_rows(&state, &uid, clock, &id_list, &[], None)
             .await
         {
             Ok(rows) => rows
@@ -630,7 +631,7 @@ pub(crate) async fn get_sort_list_info(
                 let profiles = match social_profiles_matching(
                     &state,
                     &uid,
-                    clock.server_time_seconds(),
+                    clock,
                     &candidates,
                     &sort_keys,
                     Some(Arc::new((nick_name.to_owned(), nick_number.to_owned()))),
@@ -651,7 +652,7 @@ pub(crate) async fn get_sort_list_info(
             // GET_FRIEND_LIST：好友名片按客户端给的 sortKeyList 裁剪（uid 必带）。
             let ids = social_friend_ids(&state, &uid);
             let now = clock.server_time_seconds();
-            let profiles = match social_profiles_for(&state, &uid, now, &ids, &sort_keys).await {
+            let profiles = match social_profiles_for(&state, &uid, clock, &ids, &sort_keys).await {
                 Ok(profiles) => profiles,
                 Err(response) => return response,
             };
@@ -686,7 +687,7 @@ pub(crate) async fn get_sort_list_info(
             let profiles = match social_profiles_for(
                 &state,
                 &uid,
-                clock.server_time_seconds(),
+                clock,
                 &ids,
                 &sort_keys,
             )
@@ -788,7 +789,7 @@ pub(crate) async fn get_name_card_with_status(
     let profiles = match social_profiles_for(
         &state,
         &uid,
-        clock.server_time_seconds(),
+        clock,
         std::slice::from_ref(&req.uid),
         &[],
     )
@@ -989,23 +990,22 @@ async fn building_visitor_profiles(
 async fn social_profiles_for(
     state: &ServerState,
     viewer: &str,
-    now: i64,
+    clock: Clock,
     uids: &[String],
     sort_keys: &[String],
 ) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
-    social_profiles_matching(state, viewer, now, uids, sort_keys, None).await
+    social_profiles_matching(state, viewer, clock, uids, sort_keys, None).await
 }
 
 async fn social_profiles_matching(
     state: &ServerState,
     viewer: &str,
-    now: i64,
+    clock: Clock,
     uids: &[String],
     sort_keys: &[String],
     nickname: Option<Arc<(String, String)>>,
 ) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
-    let context = social_query(state, viewer, now, player_ops::social::SocialContext {}).await?;
-    social_profiles_with(state, now, uids, Some(Arc::new(context)), sort_keys, true, nickname)
+    social_profiles_for_rows(state, viewer, clock, uids, sort_keys, nickname)
         .await
         .map(|rows| rows.into_iter().map(|(_, profile)| profile).collect())
 }
@@ -1013,12 +1013,15 @@ async fn social_profiles_matching(
 async fn social_profiles_for_rows(
     state: &ServerState,
     viewer: &str,
-    now: i64,
+    clock: Clock,
     uids: &[String],
     sort_keys: &[String],
+    nickname: Option<Arc<(String, String)>>,
 ) -> Result<Vec<(String, Vec<u8>)>, Response<Full<Bytes>>> {
-    let context = social_query(state, viewer, now, player_ops::social::SocialContext {}).await?;
-    social_profiles_with(state, now, uids, Some(Arc::new(context)), sort_keys, true, None).await
+    let now = clock.server_time_seconds();
+    let phase_now = clock.for_realtime_phases().server_time_seconds();
+    let context = social_query(state, viewer, now, player_ops::social::SocialContext { phase_now }).await?;
+    social_profiles_with(state, now, uids, Some(Arc::new(context)), sort_keys, true, nickname).await
 }
 async fn social_profiles_with(
     state: &ServerState,

@@ -14,6 +14,7 @@ use serde_json::{json, Map, Value};
 pub struct SocialProfileContext {
     pub viewer_uid: String,
     pub now: i64,
+    pub phase_now: i64,
     /// 当前业务日内，已成功记录访问的好友 uid。
     pub visited_friend_ids: Vec<String>,
     /// 请求者当前有效库存中，按赠送者 uid 统计的线索张数，不是历史赠送总量。
@@ -25,6 +26,7 @@ pub fn social_profile_context(
     viewer: &mut PlayerState,
     viewer_uid: &str,
     now: i64,
+    phase_now: i64,
 ) -> SocialProfileContext {
     // 旧名单只有 UTC 日编号，没有各次访问的时间。UTC 20:00（本地04:00）以后，
     // 同一 UTC 日里的访问可能属于前一个业务日，此时不能拿旧名单推断“今日已访”。
@@ -79,6 +81,7 @@ pub fn social_profile_context(
     SocialProfileContext {
         viewer_uid: viewer_uid.to_string(),
         now,
+        phase_now,
         visited_friend_ids: visited_friend_ids.into_iter().collect(),
         received_clue_count,
     }

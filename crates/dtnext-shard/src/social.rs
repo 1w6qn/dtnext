@@ -149,9 +149,9 @@ impl ShardWorker {
         self.player_mut(uid).map(Some).map_err(anyhow_to_shard)
     }
 
-    pub(super) fn social_context(&mut self, uid: &str, now: i64) -> ShardResult<SocialProfileContext> {
+    pub(super) fn social_context(&mut self, uid: &str, now: i64, phase_now: i64) -> ShardResult<SocialProfileContext> {
         let player = self.existing_social_player(uid)?;
-        Ok(dtnext_rules::social_profile::social_profile_context(&mut player.player, uid, now))
+        Ok(dtnext_rules::social_profile::social_profile_context(&mut player.player, uid, now, phase_now))
     }
 
     pub(super) fn social_ready(&mut self, uid: &str, flag: bool) -> bool {
@@ -225,7 +225,7 @@ impl ShardWorker {
                             return None;
                         }
                         let rooms = resources.autochess_rooms.as_ref()?;
-                        let expire = rooms.public_battle_expire(uid, id, context.now).ok()?;
+                        let expire = rooms.public_battle_expire(uid, id, context.phase_now).ok()?;
                         return Some(dtnext_rules::social_sort::battle_presence(expire));
                     }
                     crate::team_quest::public_view(state, &resources, id, uid, context.now)
