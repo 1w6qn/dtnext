@@ -577,12 +577,16 @@ impl RoomJournal {
                         }
                         let frame = round.filter(|_| command == "tick" && actual == round)
                             .zip(args["frameSequence"].as_u64().and_then(|step| i32::try_from(step).ok()));
-                        if let Some((active, sequence)) = frame {
+                        let mut result = if let Some((active, sequence)) = frame {
                             published_frame = Some((active, sequence));
                             room.boss_frame(data, uid, args, sequence, now)?
                         } else {
                             room.socket(state, package, data, uid, now, command, &captured)?
+                        };
+                        if let Some(chats) = args["chatSince"].as_u64().and_then(|rev| room.chats_after(rev)) {
+                            result["chats"] = chats;
                         }
+                        result
                     }
                     "getSceneInfo" => {
                         room.set_address(uid, string(args, "serverAddress"))?;
