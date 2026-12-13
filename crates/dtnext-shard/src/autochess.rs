@@ -173,7 +173,7 @@ impl ShardWorker {
                 }
                 player.account_squads.refresh(&mut player.player, package, &data, activity, version, now)?;
                 if let Some(rooms) = rooms.as_ref() {
-                    rooms.sync_team(&mut player.player, uid, activity, now)?;
+                    rooms.sync_team(&mut player.player, uid, activity, &data, now)?;
                 }
                 Ok(())
             })?;
@@ -301,7 +301,7 @@ impl ShardWorker {
                 if matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
                     let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
                     let room = match (rooms.as_ref(), args["fromUid"].as_str()) {
-                        (Some(rooms), Some(sender)) if args["canAccept"] != false => rooms.invite_room(sender, activity, now)?,
+                        (Some(rooms), Some(sender)) if args["canAccept"] != false => rooms.invite_room(sender, activity, &data, now)?,
                         _ => None,
                     };
                     let result = autochess::invitation::execute(
@@ -422,7 +422,7 @@ impl ShardWorker {
                     if let (Some(rooms), Some(activity)) = (rooms.as_ref(), args["actId"].as_str())
                     {
                         if let Some(summary) =
-                            rooms.sync_team(&mut player.player, uid, activity, now)?
+                            rooms.sync_team(&mut player.player, uid, activity, &data, now)?
                         {
                             value["battleInfo"] = summary;
                         }

@@ -82,13 +82,20 @@ impl BossSimulation {
         self.last_rule_step
     }
 
+    pub(super) fn expires_at(&self, started_at: i64) -> Option<i64> {
+        (started_at > 0 && self.reduce_time_seconds > 0).then(|| {
+            started_at.saturating_add(self.reduce_time_seconds)
+                .saturating_add(self.overtime_hp_lost)
+                .saturating_add(i64::from(self.team_hp))
+        })
+    }
+
     pub(super) fn elapsed_step(&self, started_at: i64, now: i64) -> i32 {
-        if started_at == 0 || self.reduce_time_seconds == 0 {
+        let Some(end) = self.expires_at(started_at) else {
             return self.last_rule_step;
-        }
+        };
         // 离线时间超过全队生命耗尽时刻时，至多追到终局帧。
-        let terminal = self.reduce_time_seconds + self.overtime_hp_lost + i64::from(self.team_hp);
-        let seconds = now.saturating_sub(started_at).clamp(0, terminal);
+        let seconds = now.min(end).saturating_sub(started_at).max(0);
         let step = seconds.saturating_mul(1000) / i64::from(STEP_DURATION_MS);
         self.last_rule_step.max(i32::try_from(step).unwrap_or(i32::MAX))
     }
@@ -166,6 +173,7 @@ impl BossSimulation {
         client_sequence: i32,
         step_sequence: i32,
         actions: &[StepAction],
+        active: impl Fn(u8) -> bool,
     ) -> Result<usize, RuleError> {
         let group = if self.groups.is_empty() {
             (player_index == 0).then_some(SOLO_GROUP)
@@ -232,7 +240,9 @@ impl BossSimulation {
                     let summoned = !self.enemy_ids.contains(&target);
                     if action.operation != ENEMY_KILLED {
                         if action.params[1] == 0 {
-                            if let Some(next) = self.groups.values().copied().find(|&other| other != group) {
+                            if let Some(next) = self.groups.iter().find_map(|(&seat, &other)| {
+                                (other != group && active(seat)).then_some(other)
+                            }) {
                                 self.transfers.insert(target, (next, 1));
                                 published.push(StepAction {
                                     operation: if summoned { 6 } else { 5 },

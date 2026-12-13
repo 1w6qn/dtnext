@@ -447,6 +447,12 @@ impl Economy {
         self.title_counters.as_ref()
     }
 
+    pub(super) fn record_shop_refresh(&mut self) {
+        if let Some(counters) = &mut self.title_counters {
+            counters.shop_refreshes = counters.shop_refreshes.saturating_add(1);
+        }
+    }
+
     pub fn begin_round(
         &mut self,
         data: &AutoChessData,
@@ -629,9 +635,6 @@ impl Economy {
                     next.goods.clear();
                 }
                 next.restock(&shop, true, &[])?;
-                if let Some(counters) = &mut next.title_counters {
-                    counters.shop_refreshes = counters.shop_refreshes.saturating_add(1);
-                }
             }
             "shopBuy" => {
                 let slot = argument(args, "slotId")?;
