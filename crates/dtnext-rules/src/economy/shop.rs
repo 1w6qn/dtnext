@@ -513,10 +513,33 @@ impl ShopTables {
             for (store, ids) in map {
                 let Some(ids) = ids.as_array() else { continue };
                 let history = state.get(&["shop", store]);
-                let purchased = purchase_counts(history.as_ref());
+                let mut purchased = purchase_counts(history.as_ref());
+                let catalog = match store.as_str() {
+                    "HS" => Some(&self.high),
+                    "CLASSIC" => Some(&self.classic),
+                    _ => None,
+                };
+                // 阶梯完成只记在 progressInfo；同一套时装也可能在另一家店取得。
+                // 两者都不能靠补写本店购买流水来表示。
+                if let Some(catalog) = catalog {
+                    for good in catalog["goodList"].as_array().into_iter().flatten() {
+                        let Some(id) = good["goodId"].as_str() else { continue };
+                        let completed = good["progressGoodId"].as_str()
+                            .and_then(|key| history.as_ref()?.get("progressInfo")?.get(key))
+                            .and_then(|entry| entry["count"].as_i64())
+                            .is_some_and(|count| count > 0);
+                        let owned = good["item"]["type"] == "CHAR_SKIN"
+                            && good["item"]["id"].as_str().is_some_and(|skin| {
+                                crate::shop_buy::owns_skin(state, skin)
+                            });
+                        if completed || owned {
+                            purchased.insert(id, 1);
+                        }
+                    }
+                }
                 for id in ids {
                     let Some(id) = id.as_str() else { continue };
-                    let state_code = if purchased.contains_key(id) {
+                    let state_code = if purchased.get(id).is_some_and(|count| *count > 0) {
                         -1
                     } else {
                         1

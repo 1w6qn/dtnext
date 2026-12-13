@@ -58,6 +58,7 @@ pub struct ShopInputs<'a> {
     pub package: Option<&'a Package>,
     pub shop: &'a ShopTables,
     pub gacha: Option<&'a GachaTables>,
+    pub voucher: Option<&'a crate::VoucherTable>,
     pub free_cash: bool,
     pub gacha_skin_seed: Option<u64>,
 }
@@ -70,11 +71,11 @@ pub fn purchase_shop_good(
 ) -> Result<BuyOutcome, RuleError> {
     let state = player.state;
     let ShopInputs {
-        package, shop, gacha, free_cash, gacha_skin_seed,
+        package, shop, free_cash, gacha_skin_seed, ..
     } = inputs;
     let outcome = match purchase {
         ShopPurchase::Store { kind, good_id, count } => {
-            buy_store_good(state, package, now, shop, gacha, *kind, good_id, *count)
+            buy_store_good(state, &inputs, now, *kind, good_id, *count)
         }
         ShopPurchase::FurniGood { good_id, buy_count, cost_type } => {
             buy_furni_good(state, package, now, shop, good_id, *buy_count, cost_type.as_deref())

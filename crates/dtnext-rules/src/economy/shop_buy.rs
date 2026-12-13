@@ -477,14 +477,13 @@ pub fn refresh_monthly_shop(
 
 fn buy_store_good(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    inputs: &ShopInputs<'_>,
     now: i64,
-    tables: &ShopTables,
-    gacha: Option<&crate::gacha::GachaTables>,
     kind: ShopListKind,
     good_id: &str,
     count: i64,
 ) -> Result<BuyOutcome, RuleError> {
+    let ShopInputs { package, shop: tables, gacha, voucher, .. } = *inputs;
     let count = positive_count(count)?;
     if matches!(
         kind,
@@ -537,13 +536,7 @@ fn buy_store_good(
         let Some((item_id, item_ty, item_count)) = good_item(&good) else {
             return Ok(BuyOutcome::rejected());
         };
-        if item_id == firework_exchange::PERFUMER_SKIN
-            && item_ty == "CHAR_SKIN"
-            && state
-                .get_i64(&["skin", "characterSkins", &item_id])
-                .unwrap_or_default()
-                > 0
-        {
+        if item_ty == "CHAR_SKIN" && owns_skin(state, &item_id) {
             return Ok(BuyOutcome::rejected());
         }
         let price =
@@ -588,6 +581,7 @@ fn buy_store_good(
         let Some(items) = settle_flat_good(
             state,
             package,
+            None,
             now,
             store,
             good_id,
@@ -672,6 +666,7 @@ fn buy_store_good(
     let Some(items) = settle_flat_good(
         state,
         package,
+        voucher.filter(|_| kind == ShopListKind::Low),
         now,
         store,
         good_id,
@@ -771,6 +766,7 @@ fn chosen_festival_shop_char(
 fn settle_flat_good(
     state: &mut PlayerState,
     package: Option<&Package>,
+    voucher: Option<&crate::VoucherTable>,
     now: i64,
     store: &str,
     good_id: &str,
@@ -793,9 +789,10 @@ fn settle_flat_good(
     }
     record_purchase(state, store, good_id, count)?;
     let (item_id, item_ty, _) = item;
-    let items = grant_rewards(
+    let items = crate::shop_items::grant_rewards_with_voucher(
         state,
         package,
+        voucher,
         now,
         &[RewardBundle::new(item_id, qty, item_ty)],
     )?;
@@ -1060,6 +1057,7 @@ fn buy_furni_good(
     let Some(items) = settle_flat_good(
         state,
         package,
+        None,
         now,
         "FURNI",
         good_id,
@@ -1206,8 +1204,7 @@ fn buy_skin_good(
     if !skin_exists(package, &skin_id) {
         return Ok(BuyOutcome::rejected());
     }
-    let owned_path = ["skin", "characterSkins", skin_id.as_str()];
-    if state.get_i64(&owned_path).unwrap_or(0) > 0 {
+    if owns_skin(state, &skin_id) {
         return Ok(BuyOutcome::rejected());
     }
     let currency = Currency::item(DIAMOND, Some("DIAMOND"));
@@ -1281,7 +1278,7 @@ pub fn redeem_review_skin(
     })
 }
 
-fn owns_skin(state: &mut PlayerState, id: &str) -> bool {
+pub(super) fn owns_skin(state: &mut PlayerState, id: &str) -> bool {
     state.get_i64(&["skin", "characterSkins", id]).unwrap_or(0) > 0
 }
 

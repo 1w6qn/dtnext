@@ -110,7 +110,11 @@ fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
     })
 }
 
-fn consumable_expiry(package: &Package, reward: &RewardBundle) -> Result<i64, RuleError> {
+fn consumable_expiry(
+    package: &Package,
+    voucher: Option<&crate::VoucherTable>,
+    reward: &RewardBundle,
+) -> Result<i64, RuleError> {
     let item_type = package
         .record("item_table", "Items", &reward.id)
         .and_then(|item| item.i64("ItemType"))
@@ -121,9 +125,10 @@ fn consumable_expiry(package: &Package, reward: &RewardBundle) -> Result<i64, Ru
     let timed_items = package
         .keys("item_table", "ItemTimeLimit")
         .ok_or_else(|| RuleError::internal("商店物品期限索引未加载"))?;
-    if verified_permanent_type(&reward.id) == Some(reward.item_type.as_str())
-        && !timed_items.iter().any(|id| id == &reward.id)
-    {
+    let permanent = verified_permanent_type(&reward.id) == Some(reward.item_type.as_str())
+        || (reward.item_type == "VOUCHER_PICK"
+            && voucher.is_some_and(|table| table.permanent_char_pick(package, &reward.id)));
+    if permanent && !timed_items.iter().any(|id| id == &reward.id) {
         return Ok(-1);
     }
     // AP_SUPPLY.HasTs 只说明限时，不能推出天数；任务周常期限也不能套用到商店来源。
@@ -165,6 +170,7 @@ fn ordinary_reward_supported(item_type: &str) -> bool {
 /// 收藏包严格展开，不能复用通用管道里跳过缺失条目、夹断数量的宽松解码。
 fn plan_reward(
     package: Option<&Package>,
+    voucher: Option<&crate::VoucherTable>,
     reward: &RewardBundle,
     depth: usize,
     plan: &mut Vec<PlannedReward>,
@@ -202,6 +208,7 @@ fn plan_reward(
                 .ok_or_else(|| RuleError::internal("商店家具收藏包奖励数量无效或溢出"))?;
             plan_reward(
                 Some(package),
+                None,
                 &RewardBundle::new(id, count, item_type),
                 depth + 1,
                 plan,
@@ -213,7 +220,7 @@ fn plan_reward(
         || reward.item_type == "LINKAGE_TKT_GACHA"
     {
         let package = package.ok_or_else(|| RuleError::internal("商店消耗品奖励需要内容包"))?;
-        Some(consumable_expiry(package, reward)?)
+        Some(consumable_expiry(package, voucher, reward)?)
     } else {
         if !ordinary_reward_supported(&reward.item_type) {
             return Err(RuleError::internal(format!(
@@ -247,9 +254,19 @@ pub(crate) fn grant_rewards(
     now: i64,
     rewards: &[RewardBundle],
 ) -> Result<Vec<GrantedItem>, RuleError> {
+    grant_rewards_with_voucher(state, package, None, now, rewards)
+}
+
+pub(super) fn grant_rewards_with_voucher(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    voucher: Option<&crate::VoucherTable>,
+    now: i64,
+    rewards: &[RewardBundle],
+) -> Result<Vec<GrantedItem>, RuleError> {
     let mut plan = Vec::new();
     for reward in rewards {
-        plan_reward(package, reward, 0, &mut plan)?;
+        plan_reward(package, voucher, reward, 0, &mut plan)?;
     }
     let mut totals = BTreeMap::<(&str, &str), i64>::new();
     for planned in &plan {

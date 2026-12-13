@@ -53,12 +53,14 @@ impl ShardWorker {
         command.check_goods(|id| self.require_purchase_allowed(uid, id, false))?;
         let shop = self.resources.shop.clone().unwrap_or_default();
         let gacha = self.resources.gacha.clone();
+        let voucher = self.resources.voucher.clone();
         let gacha_skin_seed = matches!(command, ShopPurchase::GachaSkin { .. }).then(rand::random);
         self.commit_update(uid, now, operation, project, |player, package| {
             let inputs = ShopInputs {
                 package,
                 shop: &shop,
                 gacha: gacha.as_deref(),
+                voucher: voucher.as_deref(),
                 free_cash,
                 gacha_skin_seed,
             };
