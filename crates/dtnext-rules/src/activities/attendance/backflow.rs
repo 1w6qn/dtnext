@@ -328,7 +328,7 @@ fn initialize(
     ext_set_i64(state, MISSION_STATUS_ENCODING, NATIVE_MISSION_STATUS_ENCODING)?;
     ext_set_i64(state, LOGIN_DAY, game_day_key(now) - 1)?;
     ext_set_i64(state, OPEN_DAY, game_day_key(now))?;
-    refresh(state, pkg, now, true)
+    refresh(state, pkg, now)
 }
 
 fn refresh_open(
@@ -408,7 +408,6 @@ fn refresh(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    online: bool,
 ) -> Result<(), RuleError> {
     upgrade_mission_status_encoding(state)?;
     let Some(mut current) = owned_current(state) else {
@@ -420,7 +419,7 @@ fn refresh(
     refresh_open(state, pkg, now, &mut current)?;
     let day = game_day_key(now);
     let old = ext_get_i64(state, LOGIN_DAY).unwrap_or(day);
-    if online && day > old {
+    if day > old {
         if !finish(&current, now) {
             if let Some((data, cfg)) = table(pkg)
                 .and_then(|data| group(data, current["groupId"].as_str()?).map(|cfg| (data, cfg)))
@@ -523,7 +522,7 @@ pub fn refresh_online(
     if let (true, Some((data, cfg))) = (login, offer) {
         initialize(state, pkg, data, cfg, now, last_online)?;
     } else if current.is_some() {
-        refresh(state, pkg, now, true)?;
+        refresh(state, pkg, now)?;
     }
     if !login && offer.is_some() {
         ext_set(
@@ -556,7 +555,7 @@ pub(crate) fn advance(
     if finish(&current, now) || now < value_i64(&current["start"]) {
         return Ok(());
     }
-    refresh(state, pkg, now, false)?;
+    refresh(state, pkg, now)?;
     let Some(mut current) = owned_current(state) else {
         return Ok(());
     };
@@ -569,12 +568,7 @@ pub(crate) fn advance(
         "long"
     };
     if bucket == "daily" && ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now)) {
-        // 跨日后的首个实际业务请求亦算在线；不会因为客户端没先主动 sync 而漏记。
-        refresh(state, pkg, now, true)?;
-        let Some(refreshed) = owned_current(state) else {
-            return Ok(());
-        };
-        current = refreshed;
+        return Ok(());
     }
     if let Some(groups) = current["mission"][bucket].as_object_mut() {
         for (id, rows) in groups {
@@ -696,10 +690,9 @@ fn claim_inner(
     let Some(data) = table(pkg) else {
         return Ok(GrantOutcome::default());
     };
-    upgrade_mission_status_encoding(state)?;
-    let mut draft = state.fork();
-    refresh(&mut draft, pkg, now, false)?;
-    let Some(mut cur) = owned_current(&mut draft) else {
+    // 领奖可能先于跨日同步到达。即使没有可领奖励，回执也应带回新签到和重置后的日任务。
+    refresh(state, pkg, now)?;
+    let Some(mut cur) = owned_current(state) else {
         return Ok(GrantOutcome::default());
     };
     if now < value_i64(&cur["start"]) || (finish(&cur, now) && kind != "loginPack") {
@@ -748,7 +741,7 @@ fn claim_inner(
         }
         "mission" | "missionGroup" | "allMissions" => {
             for bucket in ["daily", "long"] {
-                if bucket == "daily" && ext_get_i64(&mut draft, LOGIN_DAY) != Some(game_day_key(now)) {
+                if bucket == "daily" && ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now)) {
                     continue;
                 }
                 let Some(groups) = cur["mission"][bucket].as_object_mut() else {
@@ -837,6 +830,7 @@ fn claim_inner(
     if selected.is_empty() {
         return Ok(GrantOutcome::default());
     }
+    let mut draft = state.fork();
     let mut outcome = GrantOutcome::default();
     for item in selected {
         if matches!(
@@ -941,7 +935,7 @@ pub(crate) fn mark_pack_purchased(
             Ok(Some(GrantOutcome::default()))
         }
         PackOffer::Progress { .. } => {
-            refresh(state, pkg, now, true)?;
+            refresh(state, pkg, now)?;
             let mut current = owned_current(state).expect("active offer implies current period");
             current["cumulativeLoginPack"]["hasBought"] = json!(true);
             state.set_value(CURRENT, current)?;
