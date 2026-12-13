@@ -1,9 +1,6 @@
 //! 结局战斗只消费实际关卡和战报中的单位事件。
 use super::*;
 
-const EXCAVATED: i64 = 4;
-const SECOND_DEATH: i64 = 2;
-const FIRST_DEATH: i64 = 1;
 fn explorer_constants(pkg: &Package) -> Option<Record<'_>> {
     pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?
         .table("GridZone")?
@@ -14,9 +11,10 @@ fn event_units<'a>(constants: &Record<'a>, key: &str) -> Vec<&'a str> {
     dtnext_data::record::strings(constants.list(key)).collect()
 }
 
-pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> i64 {
+pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> ExplorerBattleFacts {
+    let mut facts = ExplorerBattleFacts::default();
     let Some(constants) = explorer_constants(pkg) else {
-        return 0;
+        return facts;
     };
     let first = event_units(&constants, "ShadvrFirstDieTrapIds");
     let excavation = event_units(&constants, "ShadvrTrapIds");
@@ -33,25 +31,23 @@ pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> i64 {
         .into_iter()
         .flatten()
         .filter_map(|row| Some((row["Key"].as_str()?, &row["Value"])));
-    keyed.chain(pairs).fold(0, |facts, (key, value)| {
+    for (key, value) in keyed.chain(pairs) {
         if !value.as_i64().is_some_and(|count| count > 0) {
-            return facts;
+            continue;
         }
         let Some((unit, event)) = key.strip_prefix("SIMPLE,").and_then(|s| s.split_once(','))
         else {
-            return facts;
+            continue;
         };
-        facts
-            | if event == exited && excavation.contains(&unit) {
-                EXCAVATED
-            } else if event == died && first.contains(&unit) {
-                FIRST_DEATH
-            } else if event == died && (excavation.contains(&unit) || unit == "trap_348_shadvr2") {
-                SECOND_DEATH
-            } else {
-                0
-            }
-    })
+        if event == exited && excavation.contains(&unit) {
+            facts.excavated = true;
+        } else if event == died && first.contains(&unit) {
+            facts.first_death.get_or_insert_with(|| (unit.to_owned(), event.to_owned()));
+        } else if event == died && (excavation.contains(&unit) || unit == "trap_348_shadvr2") {
+            facts.second_death = true;
+        }
+    }
+    facts
 }
 
 pub(in crate::rlv2) fn battle_runes(
@@ -96,10 +92,12 @@ pub(in crate::rlv2) fn after_battle(
     stage: &str,
     island: bool,
     victory: bool,
-    facts: i64,
+    facts: &ExplorerBattleFacts,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
-    if (!island && stage != ASH_PIT) || facts == 0 {
+    if (!island && stage != ASH_PIT)
+        || (facts.first_death.is_none() && !facts.second_death && !facts.excavated)
+    {
         return Ok(Vec::new());
     }
     let Some(constants) = explorer_constants(pkg) else {
@@ -113,14 +111,19 @@ pub(in crate::rlv2) fn after_battle(
     }
     let deaths = crate::ext::ext_get_i64(state, EXPLORER).unwrap_or(0);
     let mut pushes = Vec::new();
-    if deaths == 0 && facts & FIRST_DEATH != 0 {
+    if let Some((unit, event)) = facts.first_death.as_ref().filter(|_| deaths == 0) {
         crate::ext::ext_set_i64(state, EXPLORER, 1)?;
-    } else if deaths == 1 && has_relic(&current, OMEN) && facts & (FIRST_DEATH | SECOND_DEATH) != 0
+        pushes.push(push::message("rlv2BattleEventSimple", json!({
+            "eventId": event,
+            "unitId": unit,
+        })));
+    } else if deaths == 1 && has_relic(&current, OMEN)
+        && (facts.first_death.is_some() || facts.second_death)
     {
         crate::ext::ext_set_i64(state, EXPLORER, 2)?;
     } else if stage == ASH_PIT
         && victory
-        && facts & EXCAVATED != 0
+        && facts.excavated
         && explorer_available(state, &current)
     {
         let id = constants.str("ShadvrFinalRelicId").unwrap_or(PACT);

@@ -56,7 +56,7 @@ impl ShardWorker {
             .sandbox_v2
             .as_ref()
             .ok_or_else(|| ShardError::unavailable("沙洲遗闻内容不可用"))?;
-        self.commit_user_request_checked(uid, now, persist::OP_SANDBOX_V2, |player, package| {
+        let apply = |player: &mut super::player::PlayerWorker, package: Option<&dtnext_data::Package>| {
             let package = package.ok_or_else(|| ShardError::unavailable("沙洲遗闻内容包不可用"))?;
             let response = sandbox_v2::apply(
                 &mut player.player,
@@ -70,7 +70,12 @@ impl ShardWorker {
             )
             .map_err(sandbox_error)?;
             sandbox_response(response, player)
-        })
+        };
+        if matches!(action, Action::MonthBattleFinish | Action::GetChallengeReward) {
+            self.commit_event_request(uid, now, persist::OP_SANDBOX_V2, apply)
+        } else {
+            self.commit_user_request_checked(uid, now, persist::OP_SANDBOX_V2, apply)
+        }
     }
 
     pub(super) fn refresh_sandbox_v3(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {

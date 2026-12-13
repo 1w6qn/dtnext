@@ -126,7 +126,7 @@ impl ShardWorker {
             (_, _, Some(task)) => (OP_CRISIS_CHALLENGE_REWARD_TASK, V1Claim::Task(task)),
             _ => return Err(ShardError::from(dtnext_rules::RuleError::bad_request("缺少危机合约 V1 挑战标识"))),
         };
-        self.crisis_transaction(uid, now, op, |player, package| {
+        self.commit_event_request(uid, now, op, |player, package| {
             let out = dtnext_rules::crisis::v1_claim_live(
                 &mut player.player, package, &tables, now, season_id, kind, claim,
             )
@@ -180,7 +180,7 @@ impl ShardWorker {
         perm: Option<i64>,
     ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_BUY_GOODS, |player, package| {
+        self.commit_event_request(uid, now, OP_CRISIS_BUY_GOODS, |player, package| {
             let out = dtnext_rules::crisis::shop::buy(
                 &mut player.player,
                 package,
@@ -201,7 +201,7 @@ impl ShardWorker {
 
     pub(super) fn crisis_get_all_items(&mut self, uid: &str, now: i64) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_GET_ALL_ITEMS, |player, package| {
+        self.commit_event_request(uid, now, OP_CRISIS_GET_ALL_ITEMS, |player, package| {
             let (items, shop, boxes) = dtnext_rules::crisis::v1_get_all_items_live(
                 &mut player.player, package, &tables, now,
             ).map_err(ShardError::from)?;
@@ -215,7 +215,7 @@ impl ShardWorker {
 
     pub(super) fn crisis_unlock_map_rank(&mut self, uid: &str, now: i64, map_id: &str, level: Option<i64>) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_UNLOCK_MAP_RANK, |player, package| {
+        self.commit_event_request(uid, now, OP_CRISIS_UNLOCK_MAP_RANK, |player, package| {
             let items = dtnext_rules::crisis::v1_unlock_map_rank_live(
                 &mut player.player, package, &tables, now, map_id, level,
             ).map_err(ShardError::from)?;
@@ -407,7 +407,7 @@ impl ShardWorker {
         perm: Option<i64>,
     ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_V2_BUY_GOOD, |player, package| {
+        self.commit_event_request(uid, now, OP_CRISIS_V2_BUY_GOOD, |player, package| {
             dtnext_rules::crisis::v2_check_entry(&mut player.player).map_err(ShardError::from)?;
             let items = dtnext_rules::crisis::shop::buy_v2(
                 &mut player.player, package, &tables, now, good_id, count, perm,
@@ -429,7 +429,7 @@ impl ShardWorker {
         missions: serde_json::Value,
     ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(
+        self.commit_event_request(
             uid,
             now,
             OP_CRISIS_V2_CONFIRM_MISSIONS,

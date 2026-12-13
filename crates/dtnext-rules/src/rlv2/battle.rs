@@ -21,7 +21,7 @@ pub struct BattleOutcome {
     pub radian_kill_event: i64,
     pub jiyuan: super::jiyuan_mechanics::JiyuanBattleFacts,
     pub blackstream_dog_exits: i64,
-    pub blackstream_ending_facts: i64,
+    pub blackstream_ending_facts: super::blackstream_story::ExplorerBattleFacts,
     pub blackstream_artifact_kills: i64,
     pub blackstream_hp_left: Option<i64>,
     pub phantom: super::phantom_battle::PhantomBattleFacts,
@@ -1301,7 +1301,7 @@ fn battle_finish_inner(
             stage,
             island,
             victory,
-            outcome.blackstream_ending_facts,
+            &outcome.blackstream_ending_facts,
             now,
         )?);
     }

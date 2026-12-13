@@ -16,7 +16,7 @@ pub fn dice_choice(
     pkg: &Package,
     now: i64,
     choice: &str,
-) -> Result<bool, RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
     let detail = common::theme_detail(pkg, &theme)?;
@@ -97,8 +97,9 @@ pub fn dice_choice(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            let mut pushes = Vec::new();
             for reward in rewards.into_iter().chain(virtue_rewards) {
-                grant_reward_item(
+                pushes.extend(grant_reward_item(
                     state,
                     pkg,
                     &theme,
@@ -107,7 +108,7 @@ pub fn dice_choice(
                     &mut current,
                     &reward,
                     now,
-                )?;
+                )?);
             }
             if theme == "rogue_2" {
                 super::caerula_commission::resources(&mut player, &current, mission_before);
@@ -197,7 +198,7 @@ pub fn dice_choice(
                     state.set_value(&["rlv2", "current", "buff"], buff)?;
                 }
             }
-            Ok(true)
+            Ok(pushes)
         }
         "REROLL" => {
             let reroll_count = dice.get("rerollCount").and_then(Value::as_i64).unwrap_or(0);
@@ -267,7 +268,7 @@ pub fn dice_choice(
             let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
             state.set_value(&["rlv2", "current", "player"], player)?;
             state.set_value(&["rlv2", "current", "module"], module)?;
-            Ok(true)
+            Ok(Vec::new())
         }
         other => Err(RuleError::bad_request(format!(
             "未知的骰子选项：{other}（仅 LEAVE/REROLL）"
