@@ -531,7 +531,10 @@ pub struct Recovery {
     pub next_seq: u64,
 }
 
-struct RecoveryPlan {
+/// 只读扫描结果。分片层持有对应数据库的独占权，全部分片就绪后才激活写入。
+pub struct RecoveryPlan {
+    dir: PathBuf,
+    checkpoint: u64,
     next_seq: u64,
     pending: HashMap<String, Vec<PendingRecord>>,
     segments: Vec<(u64, PathBuf)>,
@@ -539,9 +542,11 @@ struct RecoveryPlan {
 }
 
 impl RecoveryPlan {
-    fn scan(dir: &Path, checkpoint: u64) -> Result<Self> {
+    pub fn scan(dir: &Path, checkpoint: u64, max_player_seq: u64) -> Result<Self> {
         let mut files = list_wal_files(dir)?.into_iter().peekable();
         let mut plan = Self {
+            dir: dir.to_owned(),
+            checkpoint,
             next_seq: checkpoint,
             pending: HashMap::new(),
             segments: Vec::new(),
@@ -588,10 +593,21 @@ impl RecoveryPlan {
             }
             plan.segments.push((scan.end_seq, path));
         }
+        // 逐出与增量快照允许玩家领先于检查点，但不能超过完整日志末尾，否则续写会复用序号。
+        ensure!(
+            plan.next_seq >= max_player_seq,
+            "WAL next sequence {} behind player baseline {max_player_seq} (checkpoint {checkpoint}) at {}; restore a consistent backup",
+            plan.next_seq, dir.display()
+        );
         Ok(plan)
     }
 
-    fn open(self, dir: &Path, checkpoint: u64) -> Result<Recovery> {
+    pub fn pending_uids(&self) -> impl Iterator<Item = &String> {
+        self.pending.keys()
+    }
+
+    pub fn activate(self) -> Result<Recovery> {
+        let checkpoint = self.checkpoint;
         if let Some((ref path, valid)) = self.incomplete_tail {
             let file = OpenOptions::new().write(true).open(path)?;
             file.set_len(valid)
@@ -606,7 +622,7 @@ impl RecoveryPlan {
                     .with_context(|| format!("sync recovered WAL {}", path.display()))?;
             }
         }
-        let path = dir.join(format!("wal-{}.log", self.next_seq));
+        let path = self.dir.join(format!("wal-{}.log", self.next_seq));
         let existing = self.segments.iter().any(|(_, seen)| seen == &path);
         let mut wal = WalWriter::open(path, self.next_seq, existing)?;
         wal.previous = self
@@ -621,26 +637,4 @@ impl RecoveryPlan {
             next_seq: self.next_seq,
         })
     }
-}
-
-/// 先只读验证检查点之后的连续记录，再开放写入与已覆盖段的回收。
-pub fn recover(dir: &Path, shard_id: u32, checkpoint: u64, max_player_seq: u64) -> Result<Recovery> {
-    fs::create_dir_all(dir).with_context(|| format!("create shard dir {}", dir.display()))?;
-    validate_directory_format(dir)?;
-    let plan = RecoveryPlan::scan(dir, checkpoint)?;
-    // 淘汰或增量快照可使单个玩家领先于检查点，但不应超过完整日志末尾。
-    // 若复用较小的序号，新写入会在下次按玩家基线恢复时被过滤掉。
-    ensure!(
-        plan.next_seq >= max_player_seq,
-        "shard {shard_id}: WAL next sequence {} behind player baseline {max_player_seq} (checkpoint {checkpoint}); restore a consistent backup",
-        plan.next_seq
-    );
-    let recovery = plan.open(dir, checkpoint)?;
-    tracing::info!(
-        shard = shard_id,
-        snapshot_seq = checkpoint,
-        next_seq = recovery.next_seq,
-        "recovered shard state"
-    );
-    Ok(recovery)
 }

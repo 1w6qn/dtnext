@@ -316,7 +316,7 @@ impl DirectoryEntries {
 }
 
 impl SocialDirectory {
-    pub(super) fn from_stores(stores: &[Option<crate::ShardStore>]) -> anyhow::Result<Self> {
+    pub(super) fn from_stores(stores: &[Option<crate::storage::PreparedStore>]) -> anyhow::Result<Self> {
         use anyhow::Context as _;
         let mut entries = DirectoryEntries::default();
         for (shard, store) in stores.iter().enumerate() {

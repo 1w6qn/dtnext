@@ -3,6 +3,7 @@
 use super::resources::{ShardResources, ShardSettings};
 use crate::execution::PlayerTask;
 use super::runtime::run_shard;
+use super::storage::PreparedStore;
 use super::*;
 use tokio::sync::mpsc;
 
@@ -331,15 +332,16 @@ impl ShardRouter {
         anyhow::ensure!((1..=1024).contains(&settings.cache_mib), "invalid shard cache size");
         anyhow::ensure!(!require_storage || settings.log_dir.is_some(), "durable shards need log_dir");
         // 已有分片恢复失败时在收取请求之前退出，防止把存档当成易失的新账号。
-        let stores = (0..shards)
-            .map(|id| match settings.log_dir.as_deref() {
-                Some(root) => ShardStore::open(
-                    root, id, settings.cache_mib * 1024 * 1024, settings.database, require_storage,
-                ).with_context(|| format!("open shard storage {id}")),
-                None => Ok(None),
-            })
+        let prepared = (0..shards)
+            .map(|id| settings.log_dir.as_deref().map(|root| {
+                PreparedStore::open(root, id, settings.cache_mib * 1024 * 1024, settings.database)
+                    .with_context(|| format!("open shard storage {id}"))
+            }).transpose())
             .collect::<Result<Vec<_>>>()?;
-        let social_directory = Arc::new(SocialDirectory::from_stores(&stores)?);
+        let social_directory = Arc::new(SocialDirectory::from_stores(&prepared)?);
+        let stores = prepared.into_iter()
+            .map(|store| store.map(PreparedStore::activate).transpose())
+            .collect::<Result<Vec<_>>>()?;
         layout.publish()?;
         let mut handles = Vec::with_capacity(shards);
         let mut controls = Vec::with_capacity(shards);
