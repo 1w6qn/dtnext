@@ -236,9 +236,16 @@ impl Schedule {
                     json_i64(stage, "rewardEndTime").saturating_add(1),
                 ]
             });
+        // 额外槽可能晚于来源地图开放，轮询必须在槽自身的开放时间重新判定。
+        let rune_times = main_map(info)
+            .and_then(|map| info["mapDetailDataMap"][map]["dailyRuneUnlcokDataMap"].as_object())
+            .into_iter()
+            .flat_map(|slots| slots.values())
+            .map(|slot| json_i64(slot, "startTs"));
         [self.start_ts, self.battle_end_ts, self.reward_end_ts]
             .into_iter()
             .chain(stage_times)
+            .chain(rune_times)
             .filter(|ts| *ts > 0)
             .map(|ts| self.shift_time(ts))
             .filter(|ts| *ts > now)
