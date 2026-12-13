@@ -55,8 +55,14 @@ pub fn clear_stale_team(state: &mut PlayerState, activity: &str) -> Result<(), R
     Ok(())
 }
 
+pub(in crate::multiplayer) fn has_entry_clear(state: &mut PlayerState) -> bool {
+    // 通关包括 PASS（二星）和 COMPLETE（三星）。
+    state.get_i64(&["dungeon", "stages", "main_01-10", "state"])
+        .is_some_and(|rank| rank > crate::battle::FAIL_STATE)
+}
+
 pub fn check_entry(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
-    if state.get_i64(&["dungeon", "stages", "main_01-10", "state"]).unwrap_or(0) < 3 {
+    if !has_entry_clear(state) {
         return Err(RuleError::bad_request("卫戍协议需要通关主线 1-10"));
     }
     let ban_path = if is_legacy_activity(activity) {
@@ -494,7 +500,7 @@ fn refresh_default_band_unlocks(
 }
 
 fn ensure_regulation_activity(state: &mut PlayerState, activity_id: &str) -> Result<(), RuleError> {
-    if state.get_i64(&["dungeon", "stages", "main_01-10", "state"]).unwrap_or(0) < 3 {
+    if !has_entry_clear(state) {
         return Ok(());
     }
     // The native terminal reads PlayerActivity.actAutoChessActivityList (JSON

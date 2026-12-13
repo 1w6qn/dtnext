@@ -130,11 +130,7 @@ pub fn execute(
     if args["actId"] != ID || !catalog.rewarding(package, now) {
         return Err(invalid("卫戍协议未开放"));
     }
-    if state
-        .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-        .unwrap_or(0)
-        < 3
-    {
+    if !super::autochess::season::has_entry_clear(state) {
         return Err(invalid("卫戍协议需要通关主线 1-10"));
     }
     if !catalog.playing(package, now) && !matches!(action, "settleGame" | "syncChessPool") {
