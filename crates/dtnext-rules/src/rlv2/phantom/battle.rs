@@ -351,6 +351,7 @@ pub(in crate::rlv2) struct BattleEffects {
     pub boxes: i64,
     pub shield_loss: i64,
     pub hp_loss: i64,
+    pub lethal: bool,
     pub hp_reward: i64,
 }
 
@@ -400,13 +401,14 @@ pub(in crate::rlv2) fn finish(
             };
             add_property_i64(player, "shield", -effects.shield_loss);
             add_hp(player, "current", -effects.hp_loss);
+            effects.lethal = effects.hp_loss >= current_hp;
             if zone_has(&current, &zone, "variation_18") {
                 let gold = player["property"]["gold"].as_i64().unwrap_or(0).max(0);
                 add_property_i64(player, "gold", -effects.hp_loss.min(gold));
             }
         }
     }
-    if victory {
+    if victory && !effects.lethal {
         let spawned = battle["goldTrapCnt"].as_i64().unwrap_or(0).max(0);
         effects.boxes = spawned.saturating_sub(outcome.phantom.boxes_taken).max(0);
         run_counter_add(state, &["protectBox"], effects.boxes);

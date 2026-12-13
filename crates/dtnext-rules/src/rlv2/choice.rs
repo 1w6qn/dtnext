@@ -141,10 +141,12 @@ fn item_exists(detail: &Record<'_>, item_id: &str) -> bool {
 fn choice_deterministic_items(
     state: &mut PlayerState,
     current: &Value,
+    player: &Value,
     theme: &str,
     detail: &Record<'_>,
     choice: &ChoiceData,
     choice_id: &str,
+    previewed: bool,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<(String, i64)> {
@@ -159,7 +161,7 @@ fn choice_deterministic_items(
     }
     let effects = description_get_effects(&choice.description);
     for (value, context) in &effects {
-        let suffix = if context.contains("目标生命上限") || (theme == "rogue_5" && context.contains("目标生命值上限")) {
+        let suffix = if context.contains("目标生命上限") || context.contains("目标生命值上限") {
             Some("hpmax")
         } else if context.contains("目标生命") || context.contains("生命值") {
             Some("hp")
@@ -189,7 +191,13 @@ fn choice_deterministic_items(
         if let Some(suffix) = suffix {
             let id = format!("{theme}_{suffix}");
             if item_exists(detail, &id) {
-                let count = value.parse::<i64>().unwrap_or(1).max(0);
+                let count = if suffix == "hp" && matches!(value.as_str(), "所有" | "全部") {
+                    let hp = &player["property"]["hp"];
+                    hp["max"].as_i64().unwrap_or(0)
+                        .saturating_sub(hp["current"].as_i64().unwrap_or(0)).max(0)
+                } else {
+                    value.parse::<i64>().unwrap_or(1).max(0)
+                };
                 add_choice_reward(&mut rewards, id, count);
             }
         }
@@ -206,7 +214,12 @@ fn choice_deterministic_items(
             );
         }
     }
-    if !rewards.is_empty() {
+    // 复合奖励的 ItemId 只标注主资源，链式场景没有预抽的收藏品。
+    let has_fixed = !rewards.is_empty();
+    let extra_relic = has_fixed && !previewed && matches!(theme, "rogue_3" | "rogue_5")
+        && choice.description.contains("随机收藏品");
+    rewards.retain(|(_, count)| *count > 0);
+    if has_fixed && !extra_relic {
         return rewards;
     }
 
@@ -236,13 +249,15 @@ fn choice_deterministic_items(
             .collect();
     }
 
-    if !suffix.is_empty() && suffix != "unknown" {
+    if !extra_relic && !suffix.is_empty() && suffix != "unknown" {
         let candidate = format!("{theme}_{suffix}");
         if item_exists(detail, &candidate) {
             return vec![(candidate, description_get_count(&choice.description))];
         }
     }
-    let random_kind = if choice.description.contains("密文板") || icon == "totem" {
+    let random_kind = if extra_relic {
+        Some("relic")
+    } else if choice.description.contains("密文板") || icon == "totem" {
         Some("totem")
     } else if choice.description.contains("收藏品") {
         Some("relic")
@@ -273,7 +288,7 @@ fn choice_deterministic_items(
         super::sami_chaos::relic_pool(state, detail, current, now)
     } else { item_pool(detail, theme, kind) };
     if pool.is_empty() {
-        return Vec::new();
+        return rewards;
     }
     let mut rng = SeededRng::new(seed(now, theme, &format!("choice-reward|{choice_id}")));
     let count = if kind == "relic" {
@@ -286,7 +301,7 @@ fn choice_deterministic_items(
     } else {
         pool_pick_indices(&mut rng, &pool, count, pool_config, item_pool_kind(kind))
     };
-    selected
+    rewards.extend(selected
         .into_iter()
         .filter_map(|index| pool.get(index).cloned())
         .map(|id| {
@@ -299,8 +314,8 @@ fn choice_deterministic_items(
                 .and_then(|(value, _)| value.parse::<i64>().ok())
                 .unwrap_or(1);
             (id, count)
-        })
-        .collect()
+        }));
+    rewards
 }
 
 fn tagged_loss(description: &str) -> Option<(&str, &str)> {
@@ -1208,7 +1223,7 @@ fn advance_after_exit(
         super::sarkaz_challenge::configure_floor(pkg, current, next_zone, &mut generated["zones"][next_zone.to_string()], map_seed);
         super::sarkaz_refresh::project(state, pkg, current, &mut generated["zones"][next_zone.to_string()]);
         super::sarkaz_mechanics::on_floor(state, pkg, current, player, next_zone, now)?;
-        super::blackstream_expedition::prepare_sarkaz_return(state, current)?;
+        super::blackstream_expedition::prepare_sarkaz_return(state, pkg, current)?;
         state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
     } else if theme == "rogue_2" {
         super::caerula_archive::floor(state, pkg, current, player, zone)?;
@@ -1293,7 +1308,7 @@ fn advance_after_exit(
             super::sami_chaos::growth_reward(state, pkg, current, player, before);
             super::sami_progress::enter_zone(state, pkg, current, next_zone);
             super::sami_chaos::record_changes(state, pkg, current, now)?;
-            super::sami_story::prepare_expedition_return(state, current, next_zone, now)?;
+            super::sami_story::prepare_expedition_return(state, pkg, current, next_zone, now)?;
             state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
             run_counter_add(state, &["passedZones"], 1);
             let seq = next_event_index(state)?;
@@ -1518,6 +1533,8 @@ fn select_choice_inner(
     if choice == "choice_ro3_ex3_1" {
         let mut rng = SeededRng::new(seed(now, &theme, &event_index));
         data.next_scene = format!("scene_ro3_ex3_{}", 1 + rng_below(&mut rng, 5));
+    } else if let Some(scene) = super::sarkaz_story::auction_result(choice, now, &event_index) {
+        data.next_scene = scene;
     }
     let quiet_room = theme == "rogue_6" && scene["id"].as_str()
         .is_some_and(|id| id.starts_with("scene_ro6_surprise_"));
@@ -1559,20 +1576,18 @@ fn select_choice_inner(
         }
         let kind = pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty);
         if matches!(kind, Some("GILD_COPPER" | "GILD_COPPER_ALL")) {
-            let continuation = if data.next_scene.is_empty() {
-                None
-            } else {
-                let seq = next_event_index(state)?;
-                set_event_seq(state, seq + 1)?;
-                let scene = pinned_scene_content(&detail, &current, &player, &data.next_scene);
-                Some(pending_event("SCENE", seq + 1, json!({"scene": scene})))
-            };
             let event = super::jiyuan_copper::gild_event(
-                state, pkg, &data.description, kind == Some("GILD_COPPER_ALL"), continuation,
+                state, pkg, &data.description, kind == Some("GILD_COPPER_ALL"), &event, &data.next_scene,
             )?;
+            let random_all = event["content"]["gildCopper"]["type"].is_null();
             let mut player = player;
             player["pending"][pos] = event;
             state.set_value(&["rlv2", "current", "player"], player)?;
+            if random_all {
+                super::jiyuan_copper::copper_command(
+                    state, pkg, now, &super::jiyuan_copper::CopperCommand::Gild { choice: None, leave: false },
+                )?;
+            }
             return Ok(SelectChoiceOutcome::default());
         }
     }
@@ -1745,6 +1760,7 @@ fn select_choice_inner(
             clamp_hp_current(&mut player);
         } else if !divine_applied && (event_type == "GAME_INIT_SUPPORT" || phantom_node == 128
             || (is_incident && (theme == "rogue_1" || incident_has_cost(&data.description)))
+            || (choice.starts_with("choice_ro4_ent3_") && incident_has_cost(&data.description))
             || (theme == "rogue_2" && event_type == "SCENE" &&
                 (tagged_loss(&data.description).is_some() || choice == "choice_ro2_5_1"))
             || (theme == "rogue_2"
@@ -1797,7 +1813,9 @@ fn select_choice_inner(
         } else if previewed_rewards && data.item_id.is_empty() {
             Vec::new()
         } else {
-            choice_deterministic_items(state, &current, &theme, &detail, &data, choice, now, pool_config.as_ref())
+            choice_deterministic_items(
+                state, &current, &player, &theme, &detail, &data, choice, previewed_rewards, now, pool_config.as_ref(),
+            )
         };
         if theme == "rogue_2" {
             super::caerula_commission::reward_items(state, &detail, &current, choice, now, &mut deterministic_items);
@@ -2296,12 +2314,13 @@ fn select_choice_inner(
             let sami_stage = super::sami_story::choice_stage(choice)
                 .map(str::to_owned)
                 .or_else(|| super::sami_exchange::battle_stage(&detail, choice, now));
-            let caerula_stage = match choice {
+            let event_stage = match choice {
                 "choice_ro2_liar2_3" => Some("ro2_ev_1"),
                 "choice_ro2_san1_4" => Some("ro2_ev_2"),
+                "choice_ro4_ent3_7" => Some("ro4_e_t_2"),
                 _ => None,
             };
-            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some() || terminal_battle || caerula_stage.is_some() || sami_stage.is_some())
+            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some() || terminal_battle || event_stage.is_some() || sami_stage.is_some())
                 && data.next_scene.is_empty()
             {
                 if let Some(stage) = sami_stage {
@@ -2324,9 +2343,9 @@ fn select_choice_inner(
                     current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                     map_changed = true;
                 }
-                if let Some(stage) = jiyuan_stage.as_deref().or(caerula_stage) {
+                if let Some(stage) = jiyuan_stage.as_deref().or(event_stage) {
                     if !stage_exists(&detail, stage) {
-                        return Err(RuleError::internal("界园遭遇战关卡不在内容包中"));
+                        return Err(RuleError::internal("遭遇战关卡不在内容包中"));
                     }
                     let (zone, node, ..) = cursor_node_with_index(&current)
                         .ok_or_else(|| RuleError::bad_request("遭遇战节点位置缺失"))?;

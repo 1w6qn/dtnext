@@ -222,6 +222,22 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
 
 pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
     let (stem, opts): (&str, &[u8]) = match scene {
+        "scene_ro5_gild8_enter" => ("gild8", &[1, 6, 7, 8, 9, 10, 11, 2, 3]),
+        "scene_ro5_gild8_1" | "scene_ro5_gild8_2" | "scene_ro5_gild8_4" => ("gild8", &[5]),
+        id if id.starts_with("scene_ro5_gild") => {
+            let (stem, step) = id.strip_prefix("scene_ro5_")?.rsplit_once('_')?;
+            if !matches!(stem.strip_prefix("gild")?.parse::<u8>().ok()?, 1..=7) {
+                return None;
+            }
+            let choices: &[u8] = match step {
+                "enter" => &[1, 2, 3, 4],
+                "2" => &[5, 6, 7, 8],
+                "3" => &[9, 10, 11, 8],
+                "1" | "4" | "5" => return Some(vec!["choice_leave".into()]),
+                _ => return None,
+            };
+            (stem, choices)
+        }
         "scene_ro5_end1_enter" => ("end1", &[1, 2, 3, 4]),
         "scene_ro5_end2_enter" => ("end2", &[1]),
         "scene_ro5_end2_1" => ("end2", &[2]),

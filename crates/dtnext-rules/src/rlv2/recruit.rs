@@ -1211,6 +1211,7 @@ pub fn get_ticket_assist_list(
     let mut used = BTreeSet::new();
     let mut next_index = 0;
     let mut once_slots_by_option = BTreeMap::new();
+    let mut limited_direct_options = Vec::new();
     let revision = super::recruit_effects::hope_pricing_revision(state);
     for orig in profiles {
         let Some(uid) = orig.get("uid").and_then(Value::as_str) else {
@@ -1298,6 +1299,9 @@ pub fn get_ticket_assist_list(
                 }
                 if effects.direct_upgrade && source["evolvePhase"].as_i64() == Some(2) {
                     project_direct_upgrade(source, &mut recruit);
+                    if effects.limited_direct_upgrade {
+                        limited_direct_options.push(effect_key);
+                    }
                 }
                 let cost = super::training_effects::hope_cost(
                     state,
@@ -1336,7 +1340,7 @@ pub fn get_ticket_assist_list(
         state,
         ticket_index,
         &once_slots_by_option,
-        &[],
+        &limited_direct_options,
         Some(&format!("assist:{profession}:")),
     )?;
     Ok(())
@@ -1795,7 +1799,7 @@ fn record_recruit(
             if result["type"] == "ASSIST" {
                 run_counter_add(state, &["assistRecruits"], 1);
             }
-            if result["type"] == "FREE" || ticket["id"].as_str().is_some_and(|id| id.contains("_temp_")) {
+            if matches!(result["type"].as_str(), Some("FREE" | "THIRD")) || ticket["id"].as_str().is_some_and(|id| id.contains("_temp_")) {
                 run_counter_add(state, &["tempRecruits"], 1);
             }
         }
@@ -2077,6 +2081,23 @@ pub(super) fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<
         .cloned()
 }
 
+pub(super) fn upgrade_source(state: &mut PlayerState, pkg: &Package, operator: &Value) -> Option<Value> {
+    let char_id = operator["charId"].as_str()?;
+    match operator["type"].as_str() {
+        Some("ASSIST") => {
+            let inst = value_to_string(&operator["instId"]);
+            crate::ext::ext_get(state, &["rlv2", "run", "assistUpgrade", &inst])
+                .filter(|source| source["charId"] == char_id)
+        }
+        Some("FREE" | "THIRD") => {
+            let rarity = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?.i64("Rarity")?;
+            temporary_recruit_candidate(pkg, char_id, 0, rarity, true, &[])
+        }
+        Some("THIRD_LOW") => None,
+        _ => owned_operator(state, operator),
+    }
+}
+
 fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64, initial: bool) -> i64 {
     if super::caerula_difficulty::grade(current) >= 4 {
         return i64::from(rarity >= 2);
@@ -2352,6 +2373,34 @@ pub(super) fn build_recruit_candidate(
     Value::Object(obj)
 }
 
+fn temporary_pool(
+    pkg: &Package,
+    current: &Value,
+    professions: i64,
+    rarity: Option<i64>,
+) -> Vec<String> {
+    let predefined = pkg
+        .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        .and_then(|root| root.table("Constant"))
+        .and_then(|constant| constant.list("PredefinedChars"));
+    let mut pool = dtnext_data::record::key_values(predefined)
+        .filter(|(_, row)| match rarity {
+            Some(_) => row.bool("CanBeFree") == Some(true),
+            None => row.i64("RecruitType") == Some(6), // THIRD，罗德岛精英干员
+        })
+        .filter(|(id, _)| {
+            !super::mercenary::in_troop(current, id, false)
+                && pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_some_and(|ch| {
+                    rarity.is_none_or(|rarity| ch.i64("Rarity") == Some(rarity))
+                        && ch.i64("Profession").is_some_and(|mask| mask & professions != 0)
+                })
+        })
+        .map(|(id, _)| id.to_owned())
+        .collect::<Vec<_>>();
+    pool.sort_unstable();
+    pool
+}
+
 fn temporary_recruit_char(
     pkg: &Package,
     current: &Value,
@@ -2359,27 +2408,7 @@ fn temporary_recruit_char(
     professions: i64,
     rng_seed: u64,
 ) -> Option<String> {
-    let mut pool = pkg
-        .keys(CHARACTER_TABLE, CHARS_CONTAINER)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|id| {
-            id.starts_with("char_")
-                && !id.contains("amiya")
-            && !super::mercenary::in_troop(current, id, false)
-                && pkg
-                    .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
-                    .is_some_and(|ch| {
-                ch.i64("Rarity") == Some(rarity)
-                            && ch
-                                .i64("Profession")
-                                .is_some_and(|profession| profession & professions != 0)
-                    && ch.bool("IsNotObtainable") != Some(true)
-                    })
-        })
-        .collect::<Vec<_>>();
-    pool.sort_unstable();
-    pick_n(rng_seed, &pool, 1).pop()
+    pick_n(rng_seed, &temporary_pool(pkg, current, professions, Some(rarity)), 1).pop()
 }
 
 fn temporary_recruit_candidate(
@@ -2437,11 +2466,6 @@ fn temporary_recruit_candidate(
     Some(candidate)
 }
 
-/// 激活招募券（0 → 1），生成候选并前插 RECRUIT。
-///
-/// 候选池由主账号 troop.chars 和票配置 ExtraCharIds 组成，账号干员按 ProfessionList/RarityList 过滤；
-/// 随机只有 FREE（extraFreeRarity 命中项里挑一个）与 THIRD_LOW（稀有度第 3 低），
-/// 由业务时间、主题和票号派生 FNV 种子。
 pub fn active_recruit_ticket(
     state: &mut PlayerState,
     pkg: &Package,
@@ -2560,70 +2584,74 @@ fn activate_recruit_ticket_in_current(
         0
     };
     let temporary = ticket_id.contains("_recruit_ticket_temp_");
-    let selected_totem_temp = if theme == "rogue_3" && !initial && !temporary && !upgrade_only {
-        super::sami_totem::temporary_recruit_rarities(pkg, &current)
-            .into_iter()
-            .filter(|&rarity| list_contains_i64(&rarities, rarity))
-            .filter_map(|rarity| {
-                let seed = seed(now, &theme, &format!("totem-temp|{id}|{rarity}"));
-                temporary_recruit_char(pkg, &current, rarity, professions, seed)
-                    .map(|char_id| (rarity, char_id))
-            })
-            .collect::<Vec<_>>()
+    let run_seed = if theme == "rogue_6" {
+        super::blackstream_opening::run_seed(state, &current) as i64
     } else {
-        Vec::new()
+        now
     };
-    let totem_index = rng_below(
-        &mut SeededRng::new(seed(now, &theme, &format!("totem-rarity|{id}"))),
-        selected_totem_temp.len(),
-    );
-    let totem_temp = selected_totem_temp.into_iter().nth(totem_index);
-    let sarkaz_temporary = super::sarkaz_challenge::guaranteed_temporary(&current, initial, &ticket_id);
-    let phantom_advanced = theme == "rogue_1" && ticket_id.ends_with("_sp");
-    let phantom_red = theme == "rogue_1" && ticket_id.ends_with("_red");
-    let guaranteed = (theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET)
-        || sarkaz_temporary || phantom_advanced || phantom_red;
-    let temp_rarity = if let Some((rarity, _)) = &totem_temp {
-        *rarity
-    } else if phantom_red {
-        5
-    } else if phantom_advanced || sarkaz_temporary {
-        3
-    } else if guaranteed {
-        4
-    } else {
-        rarities.i64(0).unwrap_or(5)
-    };
-    let direct_temporary = theme == "rogue_6" && temporary && ticket_id.ends_with("_up");
-    let temp_char = if upgrade_only {
-        None
-    } else if let Some((_, char_id)) = totem_temp {
-        Some(char_id)
-    } else if temporary || guaranteed {
-        let run_seed = if theme == "rogue_6" {
-            super::blackstream_opening::run_seed(state, &current) as i64
-        } else {
-            now
-        };
-        Some(
-            temporary_recruit_char(
-                pkg,
-                &current,
-                temp_rarity,
-                professions,
-                seed(run_seed, &theme, &format!("recruit-temp|{id}")),
-            )
-            .ok_or_else(|| RuleError::bad_request("没有符合条件的临时干员"))?,
-        )
-    } else if !initial && matches!(super::caerula_modes::investigation(&current), Some(9..=12)) {
-        // 条目公布临时招募出现率提高，概率未公开。按招募券实例固定抽样。
-        let start = current["game"]["start"].as_i64().unwrap_or(now);
-        let pick_seed = seed(start, &theme, &format!("investigation-temp|{id}"));
-        let mut rng = SeededRng::new(pick_seed);
-        rng_chance(&mut rng, 0.3).then(|| temporary_recruit_char(pkg, &current, temp_rarity, professions, pick_seed)).flatten()
+    let free = info.list("ExtraFreeRarity").and_then(|list| list.i64(0));
+    let guaranteed = if temporary {
+        rarities.i64(0)
+    } else if free.is_some() {
+        free
+    } else if theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET {
+        Some(4)
+    } else if super::sarkaz_challenge::guaranteed_temporary(&current, initial, &ticket_id) {
+        Some(3)
     } else {
         None
     };
+    let direct_temporary = temporary && ticket_id.strip_suffix("_candle").unwrap_or(&ticket_id).ends_with("_up");
+    let mut temporary_chars = Vec::new();
+    if !upgrade_only {
+        if let Some(rarity) = guaranteed {
+            let picked = temporary_recruit_char(
+                pkg, current, rarity, professions, seed(run_seed, &theme, &format!("recruit-temp|{id}")),
+            );
+            if let Some(char_id) = picked {
+                temporary_chars.push((char_id, rarity, "FREE"));
+            } else if temporary {
+                return Err(RuleError::bad_request("没有符合条件的临时干员"));
+            }
+        } else if !initial {
+            let mut candidates = if theme == "rogue_3" {
+                super::sami_totem::temporary_recruit_rarities(pkg, current)
+            } else {
+                BTreeSet::new()
+            };
+            if matches!(super::caerula_modes::investigation(current), Some(9..=12)) {
+                // 深入调查提高临时招募概率，未公布具体概率。
+                let start = current["game"]["start"].as_i64().unwrap_or(now);
+                let mut rng = SeededRng::new(seed(start, &theme, &format!("investigation-temp|{id}")));
+                if rng_chance(&mut rng, 0.3) {
+                    candidates.extend(3..=5);
+                }
+            }
+            let pool: Vec<_> = candidates.into_iter()
+                .filter(|&rarity| list_contains_i64(&rarities, rarity))
+                .filter_map(|rarity| {
+                    let roll = seed(run_seed, &theme, &format!("extra-temp|{id}|{rarity}"));
+                    temporary_recruit_char(pkg, current, rarity, professions, roll)
+                        .map(|char_id| (char_id, rarity, "FREE"))
+                })
+                .collect();
+            let mut rng = SeededRng::new(seed(run_seed, &theme, &format!("extra-rarity|{id}")));
+            if let Some(candidate) = pool.get(rng_below(&mut rng, pool.len())) {
+                temporary_chars.push(candidate.clone());
+            }
+        }
+        let elite_count = info.i64("ExtraEliteNum").unwrap_or(0).max(0) as usize;
+        if elite_count > 0 {
+            let pool = temporary_pool(pkg, current, professions, None);
+            for char_id in pick_n(seed(run_seed, &theme, &format!("elite|{id}")), &pool, elite_count) {
+                if let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)
+                    .and_then(|row| row.i64("Rarity"))
+                {
+                    temporary_chars.push((char_id, rarity, "THIRD"));
+                }
+            }
+        }
+    }
     if !temporary {
         let mut chars = state.get(&["troop", "chars"])
             .and_then(|value| value.as_object().cloned())
@@ -2631,17 +2659,14 @@ fn activate_recruit_ticket_in_current(
         // 助战和临时招募使用本次探索的养成数据，即使本人持有同名干员。
         for (inst, member) in current["troop"]["chars"].as_object().into_iter().flatten() {
             let Some(char_id) = member["charId"].as_str() else { continue };
-            let source = match member["type"].as_str() {
-                Some("ASSIST") => crate::ext::ext_get(state, &["rlv2", "run", "assistUpgrade", inst]),
-                Some("FREE") if member["upgradeLimited"] == true => {
-                    pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-                        .and_then(|row| row.i64("Rarity"))
-                        .and_then(|rarity| temporary_recruit_candidate(pkg, char_id, 0, rarity, true, &max_levels))
-                }
-                _ => continue,
-            };
+            if !matches!(member["type"].as_str(), Some("ASSIST" | "FREE" | "THIRD" | "THIRD_LOW")) {
+                continue;
+            }
             chars.retain(|_, character| character["charId"] != char_id);
-            if let Some(source) = source {
+            if member["upgradeLimited"] != true {
+                continue;
+            }
+            if let Some(source) = upgrade_source(state, pkg, member) {
                 chars.insert(format!("guest:{inst}"), source);
             }
         }
@@ -2663,7 +2688,7 @@ fn activate_recruit_ticket_in_current(
             let Some(char_id) = source.get("charId").and_then(Value::as_str) else {
                 continue;
             };
-            if temp_char.as_deref() == Some(char_id) {
+            if temporary_chars.iter().any(|(id, _, _)| id == char_id) {
                 continue;
             }
             let Some(data) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
@@ -2751,7 +2776,6 @@ fn activate_recruit_ticket_in_current(
                         json!("UPGRADE")
                     };
                     super::training_effects::project_char(state, &theme, char_id, &mut result);
-                    mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
                     rows.push((rarity, result));
                 }
                 continue;
@@ -2803,14 +2827,13 @@ fn activate_recruit_ticket_in_current(
             if recruit_effects.limited_direct_upgrade && !tactical_upgrade {
                 limited_direct_options.push(index.to_string());
             }
-            mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
             if theme == "rogue_6" {
                 owned.insert(char_id.to_owned(), source);
             }
             rows.push((rarity, result));
         }
     }
-    if let Some(char_id) = temp_char {
+    for (char_id, temp_rarity, kind) in temporary_chars {
         let mut candidate = temporary_recruit_candidate(
             pkg,
             &char_id,
@@ -2820,6 +2843,7 @@ fn activate_recruit_ticket_in_current(
             &max_levels,
         )
             .ok_or_else(|| RuleError::internal("临时招募干员养成数据缺失"))?;
+        candidate["type"] = json!(kind);
         super::training_effects::project_char(state, &theme, &char_id, &mut candidate);
         rows.push((temp_rarity, candidate));
     }
@@ -2832,8 +2856,8 @@ fn activate_recruit_ticket_in_current(
                 .iter()
                 .any(|(_, candidate)| candidate["charId"].as_str() == Some(char_id))
             {
-                    continue;
-                }
+                continue;
+            }
             let Some(rarity) = pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
                 .and_then(|row| row.i64("Rarity"))
@@ -2845,48 +2869,12 @@ fn activate_recruit_ticket_in_current(
             };
             let mut candidate =
                 build_recruit_candidate(&source, rows.len(), rarity, 0, &max_levels);
-                candidate["type"] = json!("THIRD_LOW");
-                candidate["favorPoint"] = json!(crate::intimacy::load_max_favor(pkg));
-                candidate["mainSkillLvl"] = json!(7);
-                candidate["upgradeLimited"] = json!(false);
-                super::training_effects::project_char(state, &theme, char_id, &mut candidate);
-                rows.push((rarity, candidate));
-            }
-        }
-    // FREE：extraFreeRarity 命中的候选中按确定性 rng 挑一个（参考实现用 random()，这里不能）。
-    let free_rarities: Vec<i64> = info
-        .list("ExtraFreeRarity")
-        .map(|list| {
-            (0..list.len())
-                .filter_map(|i| list.i64(i))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if !free_rarities.is_empty() {
-        let candidates: Vec<usize> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, (rarity, result))| {
-                free_rarities.contains(rarity) && result["isUpgrade"].as_bool() != Some(true)
-            })
-            .map(|(index, _)| index)
-            .collect();
-        if !candidates.is_empty() {
-            let mut rng = SeededRng::new(seed(now, &theme, &format!("recruit-active|{id}")));
-            let pick = (rng.next_f64() * candidates.len() as f64) as usize;
-            let picked = candidates[pick.min(candidates.len() - 1)];
-            rows[picked].1["type"] = json!("FREE");
-            rows[picked].1["population"] = json!(0);
-        }
-    }
-    // THIRD_LOW：按稀有度升序第 3 个（稳定排序，同稀有度保持候选顺序）。
-    if theme != "rogue_6" && rows.len() >= 3 {
-        let rarities: Vec<i64> = rows.iter().map(|(rarity, _)| *rarity).collect();
-        let mut order: Vec<usize> = (0..rows.len()).collect();
-        order.sort_by_key(|index| (rarities[*index], *index));
-        let third = order[2];
-        if rows[third].1["type"] == "NORMAL" {
-            rows[third].1["type"] = json!("THIRD_LOW");
+            candidate["type"] = json!("THIRD_LOW");
+            candidate["favorPoint"] = json!(crate::intimacy::load_max_favor(pkg));
+            candidate["mainSkillLvl"] = json!(7);
+            candidate["upgradeLimited"] = json!(false);
+            super::training_effects::project_char(state, &theme, char_id, &mut candidate);
+            rows.push((rarity, candidate));
         }
     }
     let list: Vec<Value> = rows
@@ -2895,6 +2883,7 @@ fn activate_recruit_ticket_in_current(
             if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
                 effects.project_direct_recruit(pkg, source, &mut value);
             }
+            mark_candle_ticket(&mut value, pkg, &theme, &ticket_id);
             project_capped_skills(pkg, &mut value);
             value
         })
@@ -3142,6 +3131,12 @@ fn recruit_char_inner(
         inventory = current["inventory"].take();
     }
     let mut troop_char = result.clone();
+    if upgrade {
+        let origin = &current["troop"]["chars"][&troop_no]["type"];
+        if matches!(origin.as_str(), Some("ASSIST" | "FREE" | "THIRD" | "THIRD_LOW")) {
+            troop_char["type"] = origin.clone();
+        }
+    }
     if let Some(object) = troop_char.as_object_mut() {
         for key in ["isUpgrade", "isCure", "population", "troopInstId"] {
             object.remove(key);
@@ -3200,7 +3195,7 @@ fn recruit_char_inner(
     if current["game"]["theme"] == "rogue_1" {
         super::phantom_opening::recruit(
             state, pkg, &mut player, result["charId"].as_str().unwrap_or_default(), cost,
-            upgrade, false, matches!(result["type"].as_str(), Some("FREE" | "THIRD_LOW")),
+            upgrade, false, matches!(result["type"].as_str(), Some("FREE" | "THIRD" | "THIRD_LOW")),
         );
     }
     if current["module"] != module_before {

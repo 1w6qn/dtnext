@@ -1119,6 +1119,7 @@ fn battle_finish_inner(
             state, &mut player, &pending[position]["content"]["battle"], outcome, victory,
         )?;
         battle_damage = (effects.shield_loss, effects.hp_loss);
+        victory &= !effects.lethal;
         run_counter_add(state, &["enemyEscapes"], outcome.leaked_enemies);
         effects
     } else {
@@ -1957,7 +1958,7 @@ fn battle_finish_inner(
         super::phantom_opening::refresh_mission(state, pkg, &mut player);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
-    super::collection::battle_finished(state, pkg, now, &snapshot, outcome, victory)?;
+    super::collection::battle_finished(state, pkg, now, &snapshot, outcome, victory, perfect)?;
     super::sarkaz_challenge::update(state, pkg)?;
     crate::ext::ext_remove(state, &["rlv2", "battle"])?;
     Ok(BattleFinishOutcome {

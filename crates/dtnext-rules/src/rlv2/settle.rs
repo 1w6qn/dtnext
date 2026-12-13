@@ -1213,8 +1213,7 @@ pub fn build_summary(
         match item.get("type").and_then(Value::as_str).unwrap_or("NORMAL") {
             "FREE" => cnt_recruit_free += 1,
             "ASSIST" => cnt_recruit_assist += 1,
-            // 官方把 THIRD_LOW（低星临时招募）计作 NPC 招募（6/6 抓包）。
-            "THIRD_LOW" => cnt_recruit_npc += 1,
+            "THIRD" | "THIRD_LOW" => cnt_recruit_npc += 1,
             _ => {}
         }
         if let Some(char_id) = item.get("charId").and_then(Value::as_str) {

@@ -169,7 +169,7 @@ pub fn dice_choice(
             }
             let next_state = if pending.is_empty() {
                 if theme == "rogue_2" && dice["_isSancheck"] == true {
-                    troop_changed |= super::caerula_events::prepare_return(state, &mut current, &player);
+                    troop_changed |= super::caerula_events::prepare_return(state, pkg, &mut current, &player);
                 }
                 "WAIT_MOVE"
             } else {

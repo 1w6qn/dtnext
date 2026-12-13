@@ -609,6 +609,7 @@ pub(in crate::rlv2) fn expedition_choice(
 
 pub(in crate::rlv2) fn prepare_expedition_return(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
     zone: i64,
     now: i64,
@@ -625,7 +626,7 @@ pub(in crate::rlv2) fn prepare_expedition_return(
     };
     let operator = &current["troop"]["chars"][&inst];
     let is_upgrade = operator["upgradeLimited"].as_bool() == Some(true)
-        && recruit::owned_operator(state, operator)
+        && recruit::upgrade_source(state, pkg, operator)
             .is_some_and(|op| op["evolvePhase"].as_i64() == Some(2));
     let mut rewards = vec![json!({"id":"rogue_3_vision","count":1,"instId":inst})];
     let grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
@@ -662,7 +663,7 @@ pub(in crate::rlv2) fn confirm_expedition_return(
         .ok_or_else(|| RuleError::bad_request("派遣归来缺少干员"))?;
     if report["isUpgrade"].as_bool() == Some(true) {
         let op = &current["troop"]["chars"][inst];
-        if let Some(owned) = recruit::owned_operator(state, op) {
+        if let Some(owned) = recruit::upgrade_source(state, pkg, op).filter(|ch| ch["evolvePhase"] == 2) {
             recruit::project_direct_upgrade(&owned, &mut current["troop"]["chars"][inst]);
             run_counter_add(state, &["upgradeChar"], 1);
         }

@@ -1037,17 +1037,6 @@ fn buy_shop_good(
     } else if is_ticket {
         let index = add_recruit_ticket_entry(current, &item_id, now);
         ticket_indexes.push(index);
-    } else if kind == "ACTIVE_TOOL" && theme != "rogue_1" {
-        add_active_tool(current, &item_id, now);
-        if theme == "rogue_2" {
-            super::caerula_progress::note_collectible(state, &item_id)?;
-        }
-        if theme == "rogue_6" {
-            count_exploration_item(state, theme, 1);
-        }
-        if matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") {
-            run_counter_add(state, &["activeTools"], 1);
-        }
     } else if kind == "EXPLORE_TOOL" {
         add_explore_tool(current, &item_id, 1, now);
         count_exploration_item(state, theme, 1);

@@ -104,6 +104,7 @@ pub(super) fn battle_finished(
     snapshot: &Value,
     outcome: &BattleOutcome,
     victory: bool,
+    perfect: bool,
 ) -> Result<(), RuleError> {
     if outcome.give_up || outcome.interrupt {
         return Ok(());
@@ -127,7 +128,7 @@ pub(super) fn battle_finished(
         .iter()
         .map(|(id, count)| ("Rlv2KillCertainEnemy", id.as_str(), *count))
         .collect();
-    if victory && outcome.complete_state == 3 {
+    if perfect {
         updates.push(("Rlv2PerfectBattle", "", 1));
     }
     updates.extend(

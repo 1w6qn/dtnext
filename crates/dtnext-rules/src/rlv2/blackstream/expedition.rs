@@ -155,6 +155,7 @@ fn sarkaz_dispatch(
 
 pub(in crate::rlv2) fn prepare_sarkaz_return(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
 ) -> Result<(), RuleError> {
     if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
@@ -171,7 +172,7 @@ pub(in crate::rlv2) fn prepare_sarkaz_return(
     for inst in expedition.iter().filter_map(Value::as_str) {
         let operator = &current["troop"]["chars"][inst];
         let upgraded = operator["upgradeLimited"].as_bool() == Some(true)
-            && super::super::recruit::owned_operator(state, operator)
+            && super::super::recruit::upgrade_source(state, pkg, operator)
                 .is_some_and(|owned| owned["evolvePhase"].as_i64() == Some(2));
         operators.push(json!({"instId":inst,"isUpgrade":upgraded,"isCure":false}));
         rewards.push(json!({"id":"rogue_4_population","count":2,"instId":inst}));
@@ -193,7 +194,7 @@ fn confirm_sarkaz_return(state: &mut PlayerState, pkg: &Package, now: i64) -> Re
     for operator in returned["char"].as_array().into_iter().flatten() {
         let Some(inst) = operator["instId"].as_str() else { continue; };
         let Some(entry) = current["troop"]["chars"].get_mut(inst) else { continue; };
-        if let Some(owned) = super::super::recruit::owned_operator(state, entry).filter(|owned| {
+        if let Some(owned) = super::super::recruit::upgrade_source(state, pkg, entry).filter(|owned| {
             operator["isUpgrade"].as_bool() == Some(true) && owned["evolvePhase"].as_i64() == Some(2)
         }) {
             super::super::recruit::project_direct_upgrade(&owned, entry);
@@ -269,7 +270,7 @@ pub(in crate::rlv2) fn on_new_floor(
     if !ending {
         let operator = &mut current["troop"]["chars"][&inst];
         if operator["upgradeLimited"].as_bool() == Some(true) {
-            if let Some(owned) = super::super::recruit::owned_operator(state, operator)
+            if let Some(owned) = super::super::recruit::upgrade_source(state, pkg, operator)
                 .filter(|owned| owned["evolvePhase"].as_i64() == Some(2))
             {
                 super::super::recruit::project_direct_upgrade(&owned, operator);
