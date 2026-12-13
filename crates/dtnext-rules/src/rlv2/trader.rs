@@ -74,11 +74,19 @@ fn item_id_by_name(detail: &Record<'_>, name: &str) -> Option<String> {
     None
 }
 
+fn unlock_bank_relic(state: &mut PlayerState, theme: &str, id: &str) -> Result<(), RuleError> {
+    let path = ["rlv2", "outer", theme, "collect", "relic", id];
+    if state.get(&path).and_then(|entry| entry["state"].as_i64()).unwrap_or(0) < 1 {
+        state.set_value(&path, json!({"state": 1, "progress": null}))?;
+    }
+    Ok(())
+}
+
 /// `/rlv2/bankPut`：每次投入 1 源石锭，累计历史投资并按 BankRewards 解锁。
 pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
-    let mut current = common::require_current(state)?;
+    let current = common::require_current(state)?;
     let mode = current
         .get("game")
         .and_then(|game| game.get("mode"))
@@ -95,7 +103,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     if pending_has_battle(&pending) {
         return Ok(false);
     }
-    let Some(shop_position) = find_shop_event(&pending) else {
+    let Some(shop_position) = find_shop_event(&pending).filter(|&pos| pos == 0) else {
         return Ok(false);
     };
     let event_index = pending[shop_position]
@@ -155,7 +163,6 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .cloned()
         .unwrap_or_default();
 
-    let inventory_before = current.get("inventory").cloned();
     let phantom = theme == "rogue_1";
     let mut can_withdraw = rewards.contains_key(if phantom { "bank_reward_3" } else { "bank_reward_1" });
     let mut can_battle = !phantom && rewards.contains_key("bank_reward_2");
@@ -182,10 +189,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
                         _ => None,
                     };
                     if let Some(relic) = relic {
-                        let path = ["rlv2", "outer", &theme, "collect", "relic", relic];
-                        if state.get_i64(&[path[0], path[1], path[2], path[3], path[4], path[5], "state"]).unwrap_or(0) < 1 {
-                            state.set_value(&path, json!({"state": 1, "progress": null}))?;
-                        }
+                        unlock_bank_relic(state, &theme, relic)?;
                     }
                 }
                 "UNLOCK_ITEM" if !relic_unlock => {
@@ -195,7 +199,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
                         .and_then(|(_, rest)| rest.split_once('】').map(|(name, _)| name));
                     if let Some(name) = name {
                         if let Some(item_id) = item_id_by_name(&detail, name) {
-                            gain_exploration_relic(state, pkg, &mut current, &theme, &item_id, now)?;
+                            unlock_bank_relic(state, &theme, &item_id)?;
                         }
                     }
                 }
@@ -225,7 +229,11 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
             }
         }
         bank_view.insert("canPut".into(), json!(next_current < bank_max && !broken));
-        bank_view.insert("canWithdraw".into(), json!(can_withdraw));
+        let limit = bank_view.get("withdrawLimit").and_then(Value::as_i64)
+            .or_else(|| detail.table("GameConst").and_then(|row| row.i64("BankDrawLimit")))
+            .unwrap_or(0);
+        let withdrawn = bank_view.get("withdraw").and_then(Value::as_i64).unwrap_or(0);
+        bank_view.insert("canWithdraw".into(), json!(can_withdraw && (theme == "rogue_2" || limit <= 0 || withdrawn < limit)));
     }
     shop["canBattle"] = json!(can_battle);
     if let Some(event) = pending
@@ -235,7 +243,6 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         replace_shop_content(event, shop);
     }
     player["pending"] = Value::Array(pending);
-    current["player"] = player.clone();
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
     if theme == "rogue_6" {
@@ -246,11 +253,6 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         let mut outer = state.get(path).unwrap_or_default();
         super::caerula_archive::project(state, &detail, &mut outer, now);
         state.set_value(path, outer)?;
-    }
-    if current.get("inventory") != inventory_before.as_ref() {
-        if let Some(inventory) = current.get("inventory").cloned() {
-            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-        }
     }
     run_counter_add(state, &["bankPut"], 1);
     Ok(true)
@@ -308,7 +310,7 @@ pub fn bank_withdraw(
     if pending_has_battle(&pending) {
         return Ok(false);
     }
-    let Some(shop_position) = find_shop_event(&pending) else {
+    let Some(shop_position) = find_shop_event(&pending).filter(|&pos| pos == 0) else {
         return Ok(false);
     };
     let event_index = pending[shop_position]
@@ -354,13 +356,16 @@ pub fn bank_withdraw(
     let exchange_key_cost = if method == "exchange" {
         detail
             .table("GameConst")
-            .and_then(|consts| consts.str("bankCostId"))
+            .and_then(|consts| consts.str("BankCostId"))
             .unwrap_or_default()
             .to_string()
     } else {
         String::new()
     };
-    if !exchange_key_cost.is_empty() {
+    if method == "exchange" {
+        if exchange_key_cost.is_empty() {
+            return Ok(false);
+        }
         let key_count = current
             .pointer(&format!("/inventory/consumable/{}", exchange_key_cost))
             .and_then(Value::as_i64)
@@ -375,7 +380,7 @@ pub fn bank_withdraw(
         .unwrap_or(0);
     let bank_draw_limit = detail
         .table("GameConst")
-        .and_then(|consts| consts.i64("bankDrawLimit"))
+        .and_then(|consts| consts.i64("BankDrawLimit"))
         .unwrap_or(0)
         .max(0);
     let withdraw_limit = if sarkaz {
@@ -458,6 +463,12 @@ pub fn bank_withdraw(
             fee(withdraw_after + 1)
         };
         bank_view.insert("cost".into(), json!(next_cost));
+        if method != "exchange" && withdraw_limit > 0 && withdraw_after >= withdraw_limit {
+            bank_view.insert("canWithdraw".into(), json!(false));
+        }
+        if theme != "rogue_1" || crate::ext::ext_get_i64(state, PHANTOM_BANK_BROKEN) != Some(1) {
+            bank_view.insert("canPut".into(), json!(true));
+        }
         if sarkaz {
             bank_view.insert("withdrawLimit".into(), json!(withdraw_limit));
         }

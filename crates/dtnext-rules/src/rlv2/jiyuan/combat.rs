@@ -18,6 +18,31 @@ fn held_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
         .collect()
 }
 
+pub(in crate::rlv2) fn level_rewards(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    player: &mut Value,
+    previous_level: i64,
+    now: i64,
+) -> Result<(), RuleError> {
+    let level = player["property"]["level"].as_i64().unwrap_or(previous_level);
+    if level <= previous_level {
+        return Ok(());
+    }
+    for buff in held_buffs(pkg, current).into_iter().filter(|buff| buff.key == "player_level_rewards") {
+        let threshold = buff.num("level").unwrap_or(0.) as i64;
+        if previous_level < threshold && threshold <= level {
+            let Some(id) = buff.text("id") else { continue };
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+                .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
+            let count = buff.num("count").unwrap_or(1.) as i64;
+            grant_reward_item(state, pkg, THEME, &detail, player, current, &json!({"id": id, "count": count}), now)?;
+        }
+    }
+    Ok(())
+}
+
 fn battle_bonus(buffs: &[RelicBuff], item: &str) -> Vec<i64> {
     buffs
         .iter()

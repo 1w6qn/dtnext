@@ -281,22 +281,43 @@ pub(in crate::rlv2) fn scene(
     (ty == EV_EXPEDITION).then(|| "scene_ro3_scout_enter".into())
 }
 
-pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
+// 抓包确认 2 → 1、7 → 2。8..11 按内容包同族环境的顺序推定为 3..6。
+const PORTAL_CHOICES: [u8; 6] = [2, 7, 8, 9, 10, 11];
+
+pub(in crate::rlv2) fn portal_destination(detail: &Record<'_>, choice: &str) -> Option<(String, i64)> {
+    let (family, option) = choice.strip_prefix("choice_ro3_portal")?.rsplit_once('_')?;
+    let option = option.parse::<u8>().ok()?;
+    let variation = PORTAL_CHOICES.iter().position(|&id| id == option)? + 1;
+    let zones = detail.table("GameConst")?.list("PortalZones")?;
+    let target = if family == "sample" {
+        let suffix = format!("_{variation}");
+        (0..zones.len()).filter_map(|i| zones.str(i))
+            .find(|id| id.starts_with("zone_s_") && id.ends_with(&suffix))?.to_owned()
+    } else {
+        let (floor, layout) = family.strip_prefix('0')?.split_once('0')?;
+        format!("zone_s_{floor}_{layout}_{variation}")
+    };
+    let index = (0..zones.len()).find(|&i| zones.str(i) == Some(target.as_str()))?;
+    Some((target, 8 + index as i64))
+}
+
+pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
     if let Some((family, step)) = scene
         .strip_prefix("scene_ro3_portal")
         .and_then(|id| id.rsplit_once('_'))
     {
-        let options: &[u8] = match step {
-            "enter" => &[1, 2],
-            "1" => &[3, 4, 5, 6],
+        let choice = |id| format!("choice_ro3_portal{family}_{id}");
+        let options = match step {
+            "enter" => std::iter::once(choice(1)).chain(
+                PORTAL_CHOICES.into_iter().map(choice)
+                    .filter(|id| portal_destination(detail, id).is_some()),
+            ).collect::<Vec<_>>(),
+            "1" => (3..=6).map(choice).collect(),
             _ => return None,
         };
-        return Some(
-            options
-                .iter()
-                .map(|n| format!("choice_ro3_portal{family}_{n}"))
-                .collect(),
-        );
+        return Some(options.into_iter()
+            .filter(|id| scrap::row(detail, "Choices", id).is_some())
+            .collect());
     }
     let (stem, options): (&str, &[u8]) = match scene {
         "scene_ro3_story1_enter" => ("story1", &[1, 2]),
@@ -356,6 +377,30 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option
 }
 
 pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, scene: &mut Value) {
+    if let Some(family) = scene["id"].as_str()
+        .and_then(|id| id.strip_prefix("scene_ro3_portal"))
+        .and_then(|id| id.strip_suffix("_enter"))
+    {
+        let candidates: Vec<_> = PORTAL_CHOICES.into_iter()
+            .map(|id| format!("choice_ro3_portal{family}_{id}"))
+            .filter(|id| scene["choices"].get(id).is_some())
+            .collect();
+        if candidates.len() > 1 {
+            let start = current["game"]["start"].as_i64().unwrap_or(0);
+            let key = format!("portal|{family}|{}", current["player"]["cursor"]);
+            let mut rng = SeededRng::new(seed(start, THEME, &key));
+            let selected = rng_below(&mut rng, candidates.len());
+            for (index, id) in candidates.iter().enumerate() {
+                if index != selected {
+                    for field in ["choices", "choiceAdditional"] {
+                        if let Some(map) = scene[field].as_object_mut() {
+                            map.remove(id);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let Some(choices) = scene["choices"].as_object_mut() else {
         return;
     };

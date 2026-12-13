@@ -206,6 +206,29 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
     chaos["predict"] = json!(predict);
 }
 
+pub(in crate::rlv2) fn growth_reward(
+    state: &mut PlayerState, pkg: &Package, current: &Value, player: &mut Value, before: i64,
+) {
+    if current["module"]["chaos"]["value"].as_i64().unwrap_or(0) <= before {
+        return;
+    }
+    let gain: i64 = current["inventory"]["relic"].as_object().into_iter().flat_map(Map::values)
+        .filter(|row| row["used"].as_bool() != Some(true))
+        .filter_map(|row| row["id"].as_str())
+        .flat_map(|id| relic_buffs(pkg, THEME, id).into_iter().flatten())
+        .filter(|buff| buff.key == "extra_gain_on_cost"
+            && buff.text("id1").as_deref() == Some("rogue_3_chaos_purify")
+            && buff.text("id2").as_deref() == Some("rogue_3_gold"))
+        .filter_map(|buff| buff.num("gain").map(|value| value as i64))
+        .sum();
+    if gain > 0 {
+        add_property_i64(player, "gold", gain);
+        if player["state"] != "INIT" {
+            run_counter_add(state, &["samiGold"], gain);
+        }
+    }
+}
+
 pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i64) {
     let Some(chaos) = module(pkg).and_then(|module| module.table("Chaos")) else {
         return;

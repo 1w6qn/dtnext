@@ -126,7 +126,7 @@ pub fn dice_choice(
                 super::caerula_combat::finish_treasure_roll(state, &event_index, &old_result, &mut pending)?;
                 crate::ext::ext_remove(state, &["rlv2", "run", "wish", &event_index])?;
             }
-            // r2 灯火检定来源的商店刷新：DICE LEAVE 时才真正换货并消耗 refreshCnt。
+            // r2 灯火检定来源的商店刷新：DICE LEAVE 时才真正换货。
             // dnExt 只保存目标商店事件的 index。
             let refresh_marker = crate::ext::ext_get(state, &["rlv2", "shopRefresh"]);
             let refresh_target = refresh_marker
@@ -158,7 +158,10 @@ pub fn dice_choice(
                             event.get("index").and_then(Value::as_str)
                                 == Some(refresh_target.as_str())
                         }) {
-                            replace_shop_content(shop_event, rebuilt);
+                            if let Some(shop) = shop_content(shop_event) {
+                                rebuilt["bank"] = shop["bank"].clone();
+                                replace_shop_content(shop_event, rebuilt);
+                            }
                         }
                     }
                     crate::ext::ext_remove(state, &["rlv2", "shopRefresh"])?;
@@ -214,7 +217,7 @@ pub fn dice_choice(
             let wish = (theme == "rogue_2").then(|| {
                 crate::ext::ext_get(state, &["rlv2", "run", "wish", &event_index])
             }).flatten();
-            if wish.is_none() && dice_count <= 0 {
+            if dice_count <= 0 {
                 return Err(RuleError::bad_request("骰子数量不足，无法重投"));
             }
             let mut history = dice
@@ -248,19 +251,15 @@ pub fn dice_choice(
             pending[0] = event;
             if wish.is_none() {
                 player["diceRerollUsed"] = json!(true);
-                if let Some(module_dice) = module.get_mut("dice").and_then(Value::as_object_mut) {
-                    module_dice.insert("count".into(), json!(dice_count - 1));
-                }
-                super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
             }
+            let mission_before = super::caerula_commission::resource(&player, &current);
+            module["dice"]["count"] = json!(dice_count - 1);
+            super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
             player["state"] = json!("PENDING");
             player["pending"] = Value::Array(pending);
-            let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
             current["module"] = module;
             if theme == "rogue_2" {
-                if wish.is_none() {
-                    super::caerula_combat::on_spend_dice(pkg, &mut current, 1);
-                }
+                super::caerula_combat::on_spend_dice(pkg, &mut current, 1);
                 super::caerula_commission::resources(&mut player, &current, mission_before);
             }
             current["player"] = player;

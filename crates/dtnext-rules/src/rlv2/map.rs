@@ -29,6 +29,10 @@ use super::{RLV2_DETAILS, RLV2_TABLE};
 mod castle;
 mod config;
 mod rogue5;
+
+pub(super) fn jiyuan_battle_pool(detail: &Record<'_>, zone: i64, difficulty: &str) -> Vec<String> {
+    rogue5::battle_pool(detail, zone, difficulty)
+}
 pub mod rogue6;
 pub(crate) use castle::{generate_castle_zone, mask_castle_zone, refresh_castle_fog};
 use config::FloorConfig;

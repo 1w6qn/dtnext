@@ -759,6 +759,11 @@ pub(in crate::rlv2) fn enter(
     let ap = stored_ap(current, ap_item)
         .saturating_add(bonus)
         .saturating_add(apply_entry_buffs(state, pkg, current, return_zone, ap_item, &mut sky_zone, &mut rng)?);
+    let path = ["rlv2", "run", "sky", "copperReveal"];
+    if let Some(count) = crate::ext::ext_get(state, &path).and_then(|value| value.as_u64()) {
+        reveal_nodes(&mut sky_zone, None, count as usize, &mut rng);
+        crate::ext::ext_remove(state, &path)?;
+    }
     if reveal {
         reveal_nodes(&mut sky_zone, None, 1, &mut rng);
     }

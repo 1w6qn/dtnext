@@ -60,7 +60,7 @@ fn advance_buff_score(before: i64, gain: i64, cap: Option<i64>) -> i64 {
 }
 
 pub(crate) fn clear_current(state: &mut PlayerState) -> Result<(), RuleError> {
-    crate::ext::ext_remove(state, &["rlv2", "truth"])?;
+    super::exploration::clear_run_context(state)?;
     crate::rlv2::collection::clear(state)?;
     state.set_value(
         &["rlv2", "current"],

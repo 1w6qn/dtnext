@@ -315,9 +315,7 @@ pub(in crate::rlv2) fn finish_opening(
         .unwrap_or_default();
     let event = pending.first().cloned().unwrap_or(Value::Null);
     let Some(kind @ ("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) = event["type"].as_str() else {
-        if current["game"]["mode"].as_str() != Some("NORMAL")
-            && !crate::rlv2::recruit::initial_tickets_processed(pending, &current)
-        {
+        if !crate::rlv2::recruit::initial_tickets_processed(pending, &current) {
             return Err(RuleError::bad_request("请先完成萨米初始招募与装备选择"));
         }
         return Ok(None);

@@ -285,6 +285,10 @@ fn earn_experience(run: &mut Run<'_>, stage: &str, kind: &str) -> Value {
         *capacity = json!((number(capacity) + number(&next["squadCapacityUp"])).min(cap));
     }
     run.current["status"]["level"] = json!(level);
-    json!({"exp":xp,"populationMax":number(&run.current["status"]["populationMax"]) - old_population,
+    let population = number(&run.current["status"]["populationMax"]) - old_population;
+    if population > 0 {
+        inc(&mut run.meta.counters["gain_resource"]["population"], population);
+    }
+    json!({"exp":xp,"populationMax":population,
         "squadCapacity":number(&run.current["status"]["squadCapacity"]) - old_capacity,"hp":0})
 }

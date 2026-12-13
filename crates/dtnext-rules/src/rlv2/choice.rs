@@ -344,7 +344,9 @@ fn apply_choice_cost(
     }
     let amount = numeric_loss(&choice.description).unwrap_or(0);
     if choice.description.contains("提升") && choice.description.contains("坍缩值") {
+        let before = current["module"]["chaos"]["value"].as_i64().unwrap_or(0);
         super::sami_chaos::change(current, pkg, amount);
+        super::sami_chaos::growth_reward(state, pkg, current, player, before);
         return Ok(());
     }
     if theme == "rogue_6" {
@@ -444,7 +446,7 @@ fn apply_choice_cost(
         if theme == "rogue_2" {
             super::caerula_commission::gold_spent(player, cost);
         }
-        if matches!(theme, "rogue_1" | "rogue_5" | "rogue_6") {
+        if matches!(theme, "rogue_1" | "rogue_4" | "rogue_5" | "rogue_6") {
             run_counter_add(state, &["goldSpent"], cost);
         }
         return Ok(());
@@ -851,41 +853,7 @@ fn portal_scene_destination(
     if node.get("type").and_then(Value::as_i64) != Some(EV_PORTAL) {
         return None;
     }
-    let selector = choice.strip_prefix("choice_ro3_portal")?;
-    let (portal, option) = selector.rsplit_once('_')?;
-    option.parse::<u8>().ok()?;
-    let portal_zones = detail.table("GameConst")?.list("PortalZones")?;
-    if portal == "sample" {
-        let index = (0..portal_zones.len()).find(|&index| {
-            portal_zones
-                .str(index)
-                .is_some_and(|zone| zone.starts_with("zone_s_"))
-        })?;
-        return Some((portal_zones.str(index)?.to_string(), 8 + index as i64));
-    }
-    let portal = portal.strip_prefix('0')?.as_bytes();
-    if portal.len() != 4 || portal[1] != b'0' {
-        return None;
-    }
-    let floor = portal[0];
-    let branch = portal[2];
-    let letter = portal[3];
-    if !(b'2'..=b'6').contains(&floor)
-        || !(b'1'..=b'3').contains(&branch)
-        || !(b'a'..=b'e').contains(&letter)
-    {
-        return None;
-    }
-    let zone_id = format!(
-        "zone_s_{}_{}{}_{}",
-        char::from(floor),
-        char::from(branch),
-        char::from(letter),
-        char::from(branch)
-    );
-    (0..portal_zones.len())
-        .find(|&index| portal_zones.str(index) == Some(zone_id.as_str()))
-        .map(|index| (zone_id, 8 + index as i64))
+    super::sami_story::portal_destination(detail, choice)
 }
 
 fn stage_exists(detail: &Record<'_>, stage_id: &str) -> bool {
@@ -1071,8 +1039,13 @@ fn advance_after_exit(
         pushes: Vec::new(),
     };
     let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or_default();
-    if super::portal::is_sky_zone(current, zone) {
-        let failed = crate::ext::ext_remove(state, &["rlv2", "run", "sky", "failedBattle"])?;
+    let sky = super::portal::is_sky_zone(current, zone);
+    let failed = sky && crate::ext::ext_remove(state, &["rlv2", "run", "sky", "failedBattle"])?;
+    if theme == "rogue_5" && !failed && player.pointer("/cursor/position/x").is_some() {
+        let battle = current.pointer("/player/pending/0/type").and_then(Value::as_str) == Some("BATTLE_REWARD");
+        super::jiyuan_copper::finish_node(pkg, current, player, battle);
+    }
+    if sky {
         if let (false, Some(x), Some(y)) = (
             failed,
             player.pointer("/cursor/position/x").and_then(Value::as_i64),
@@ -1342,7 +1315,9 @@ fn advance_after_exit(
             if let Some(id) = super::sami_chaos::take_prediction(current) {
                 super::battle_reward::gain_sami_totem(state, pkg, current, &id, now)?;
             }
+            let before = current["module"]["chaos"]["value"].as_i64().unwrap_or(0);
             super::sami_chaos::enter_zone(current, pkg, next_zone);
+            super::sami_chaos::growth_reward(state, pkg, current, player, before);
             super::sami_progress::enter_zone(state, pkg, current, next_zone);
             super::sami_chaos::record_changes(state, pkg, current, now)?;
             super::sami_story::prepare_expedition_return(state, current, next_zone, now)?;

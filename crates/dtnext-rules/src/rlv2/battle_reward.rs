@@ -316,7 +316,7 @@ pub(super) fn grant_reward_item(
             {
                 run_counter_add(state, &["goldEarned"], count);
             }
-            if (matches!(theme, "rogue_5" | "rogue_6") || phantom_exploring) && count < 0 {
+            if (matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") || phantom_exploring) && count < 0 {
                 run_counter_add(state, &["goldSpent"], count.saturating_neg());
             }
             if theme == "rogue_5" && count > 0 {
@@ -426,7 +426,7 @@ pub(super) fn grant_reward_item(
                         }
                     }
                 }
-                if matches!(theme, "rogue_5" | "rogue_6") {
+                if matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") {
                     run_counter_add(state, &["levelUps"], (level - before).max(0));
                 }
                 property.insert("level".into(), json!(level));
@@ -434,6 +434,9 @@ pub(super) fn grant_reward_item(
                 player["property"] = Value::Object(property);
                 if theme == "rogue_2" {
                     super::caerula_archive::record_capacity(state, &player["property"])?;
+                }
+                if theme == "rogue_5" {
+                    super::jiyuan_combat::level_rewards(state, pkg, current, player, before, now)?;
                 }
                 if theme == "rogue_6" {
                     super::blackstream_relics::triggers::level_rewards(
@@ -485,6 +488,18 @@ pub(super) fn grant_reward_item(
                     super::jiyuan_copper::pacify(state, pkg, current)?;
                 }
                 if theme == "rogue_5" && count > 0 {
+                    for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
+                        if buff.key != "immediate_reward" || buff.text("zone_type").is_some() {
+                            continue;
+                        }
+                        let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
+                        if resource != id && amount > 0.0 {
+                            pushes.extend(grant_reward_item(
+                                state, pkg, theme, detail, player, current,
+                                &json!({"id":resource,"count":amount as i64}), now,
+                            )?);
+                        }
+                    }
                     super::jiyuan_mechanics::on_story_relic(current, player, id);
                     for (resource, extra, multiplier) in
                         super::jiyuan_mechanics::random_item_multipliers(pkg, detail, current, player, id, now)
@@ -509,7 +524,7 @@ pub(super) fn grant_reward_item(
                         let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
                         match roguelike_item_type(pkg, detail, &resource).as_deref() {
                             Some("HP") => apply_resource_gain(&mut player["property"], &resource, amount as i64),
-                            Some("GOLD" | "POPULATION" | "SQUAD_CAPACITY" | "EXP") => {
+                            Some("GOLD" | "POPULATION" | "SQUAD_CAPACITY" | "EXP" | "UPGRADE_TICKET") => {
                                 pushes.extend(grant_reward_item(
                                     state, pkg, theme, detail, player, current,
                                     &json!({"id":resource,"count":amount as i64}), now,
@@ -563,7 +578,7 @@ pub(super) fn grant_reward_item(
                         let Some(resource) = buff.text("id") else { continue };
                         let Some(amount) = buff.num("count") else { continue };
                         let Some(kind) = roguelike_item_type(pkg, detail, &resource) else { continue };
-                        if matches!(kind.as_str(), "HPMAX" | "HP" | "GOLD" | "VISION" | "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" | "SHIELD" | "POPULATION" | "SQUAD_CAPACITY") {
+                        if matches!(kind.as_str(), "HPMAX" | "HP" | "GOLD" | "VISION" | "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" | "SHIELD" | "POPULATION" | "SQUAD_CAPACITY" | "UPGRADE_TICKET") {
                             pushes.extend(grant_reward_item(
                                 state, pkg, theme, detail, player, current,
                                 &json!({"id":resource,"count":sign * amount as i64}), now,
@@ -652,7 +667,9 @@ pub(super) fn grant_reward_item(
         "RECRUIT_TICKET" | "UPGRADE_TICKET" | "CUSTOM_TICKET"
             if kind != "CUSTOM_TICKET" || id.ends_with("_candle") =>
         {
-            gain_recruit_ticket(state, pkg, player, current, id, now)?;
+            for _ in 0..count {
+                gain_recruit_ticket(state, pkg, player, current, id, now)?;
+            }
         }
         "VISION" if theme == "rogue_3" => {
             current["player"] = player.clone();
@@ -661,11 +678,13 @@ pub(super) fn grant_reward_item(
             *player = current["player"].clone();
         }
         "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" if theme == "rogue_3" => {
+            let before = current["module"]["chaos"]["value"].as_i64().unwrap_or(0);
             match kind.as_str() {
                 "CHAOS" => super::sami_chaos::change(current, pkg, count),
                 "CHAOS_PURIFY" => super::sami_chaos::change(current, pkg, count.saturating_neg()),
                 _ => super::sami_chaos::change_level(current, pkg, count),
             }
+            super::sami_chaos::growth_reward(state, pkg, current, player, before);
             super::sami_chaos::record_changes(state, pkg, current, now)?;
         }
         "TOTEM" if theme == "rogue_3" => {
@@ -683,9 +702,9 @@ pub(super) fn grant_reward_item(
             super::phantom_battle::record_collection(state, "activeTool", "activeToolsList", id)?;
             run_counter_add(state, &["activeTools"], 1);
         }
-        "ACTIVE_TOOL" if theme == "rogue_5" && count > 0 => {
+        "ACTIVE_TOOL" if matches!(theme, "rogue_3" | "rogue_4") && count > 0 => {
             add_active_tool(current, id, now);
-            run_counter_add(state, &["activeTools"], 1);
+            super::collection::gain_item(state, pkg, now, "ACTIVE_TOOL")?;
         }
         "MAX_WEIGHT" if theme == super::sarkaz_mechanics::THEME => {
             super::sarkaz_mechanics::limit_bonus(current, count);
@@ -801,6 +820,9 @@ pub fn choose_battle_reward(
     else {
         return Ok((false, Vec::new()));
     };
+    if pos != 0 {
+        return Err(RuleError::bad_request("请先处理前序事件"));
+    }
     let Some(rewards) = pending[pos]
         .get("content")
         .and_then(|c| c.get("battleReward"))
@@ -971,7 +993,7 @@ fn finish_battle_reward_inner(
     else {
         return Err(RuleError::bad_request("当前没有待领取的战斗奖励"));
     };
-    if theme == "rogue_6" && pos != 0 {
+    if pos != 0 {
         return Err(RuleError::bad_request("当前还有未完成的奖励事件"));
     }
     let event_index = pending[pos]

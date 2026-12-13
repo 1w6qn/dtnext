@@ -1,5 +1,7 @@
 # 集成战略 rlv2（27 条路由）语义审计
 
+> 2026-12-13 复核使用内容包 `690cf020` 与 PRTS《集成战略》r448680。萨米入口可见列与可用关卡分开处理，参见[迷雾抓包](../research/rlv2-fog-nodes.md)。[传送门样本](../research/rlv2-move-scene.md)确认选项 2、7 分别对应环境 1、2，选项 8–11 对应环境 3–6 为顺序推定。界园通宝参照 [PRTS 藏钱木盒](https://prts.wiki/w/通宝) 的内容拓展Ⅱ说明，普通节点刷新和随机收藏品权重未经官服样本验证。本轮未执行实机回归。
+
 > **当前对照（2026-12-09）**：以下切片统计有历史口径。`gameSettle` 已接且有隔离结算记录，界园 TAKE_OUT 已有状态与改券入口，傀影已有基础金币奖励；四类未接 Push 与现存证据见[复核索引](../roadmap.md#文档未接项复核)。
 
 > 范围：集成战略已实现路由的行为审计。2026-11-23 新增助战列表、助战招募、存票与取票四条招募券操作，见细节 18。机制按 PRTS Wiki《集成战略》r448680（2026-11-08）校核；助战招募抓包 response102 含 `chars` 与 `playerDataDelta`，优先于反编译类的 delta-only 形状；本次未执行真实客户端回归。
@@ -200,7 +202,7 @@ TOP 遗留（按优先级）：
 - **职业位掩码坑（探针抓到）**：券的 `ProfessionList` 是 `ProfessionID` 枚举序号（WARRIOR=0/SNIPER=1/TANK=2/MEDIC=3/SUPPORT=4/CASTER=5…），而 `character_table.Characters[].Profession` 是 `ProfessionCategory` 位掩码（`1<<ProfessionID`，术师=32）。第一版直接相等比较导致坦克票拿到 42 个狙击、术师票 0 个候选；改为 `profession_mask()` 按位匹配后坦克/术师/狙击票分别 32/43/42 个候选（`rlv2.rs:3455`）。
 - **候选形状以抓包为准**（res1049/res1051）：保留 `skills/equip/currentEquip`（不照参考实现精简 `skills:[]`）；E2 干员首次招募降为 E1 满级（`level=gamedata_const.MaxLevel[rarity][1]`、`exp=0`）。
 - **局内技能**：国服 PC 2.7.91 从常规干员技能字段及已选升变的 `tmpl` 读取技能。降阶后按内容包条件更新技能解锁，选择已解锁的默认技能、清零专精并卸下超过当前阶段或等级的模组。进阶恢复常驻养成。既有对局的干员与已生成候选在存档加载时修复并写入 WAL。[PRTS 招募规则](https://prts.wiki/w/集成战略?oldid=448680)
-- **希望成本**：`player.property.population.cost += 候选 population`，population 曲线 `[0,0,0,2,3,6]`（rogue_5/6 `[0,0,0,0,2,6]`，0-based 稀有度，参考实现 `recruit.ts:221-233`）；超出 max-cost → 400「希望不足」。
+- **希望成本**按一至六星排列。傀影、水月、萨米招募使用 `[0,0,0,2,3,6]`，进阶使用 `[0,0,0,1,2,3]`。萨卡兹起招募使用 `[0,0,0,0,2,6]`，进阶使用 `[0,0,0,1,1,3]`。实际扣费以应用券和分队效果后的候选希望为准。
 - **troop 编号**：`troop.chars` 的 key 是 `"1"/"2"/"3"` 字符串、`instId` 是数字 1/2/3（抓包），而 response `chars[0].instId` 保留选项号字符串——两者不能混用。
 - **WAL**：op=226/227/228 只在 changed=true 记录；active 重放用 `record.ts` 作 now 复算候选；recruit payload `{ticketIndex,optionId}`、close payload `{id}`，全部重放幂等。
 - **验证**：`tmp/s185/probe.mjs` **106 断言 / 0 FAIL**（真实档零差异、三票全链、重复 active no-op、非法 option 200 空 chars 不改档、close 三态、kill -9 重放、无局三端点 400 且不写 WAL、PERF sync p50 12ms）。

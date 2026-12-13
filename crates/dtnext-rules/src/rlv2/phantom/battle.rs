@@ -73,12 +73,29 @@ const GOLD_ON_ENTRY: &[&str] = &["rlv2", "run", "paranoiaEntryGold"];
 
 pub(in crate::rlv2) fn move_resources(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     player: &mut Value,
     zone: i64,
     battle: bool,
 ) -> Result<(), RuleError> {
     let zone = zone.to_string();
+    let kind = if battle { "BAT" } else { "NOBAT" };
+    for buff in active_buffs(pkg, current).filter(|buff| buff.key == "node_into_cost") {
+        if !buff.text("node").is_some_and(|nodes| nodes.split(',').any(|node| node == kind)) {
+            continue;
+        }
+        let count = (buff.num("count").unwrap_or(0.) as i64).max(0);
+        match buff.text("id").as_deref() {
+            Some("rogue_1_hp") => lose_hp(player, count),
+            Some("rogue_1_gold") => {
+                let cost = count.min(player["property"]["gold"].as_i64().unwrap_or(0).max(0));
+                add_property_i64(player, "gold", -cost);
+                run_counter_add(state, &["goldSpent"], cost);
+            }
+            _ => {}
+        }
+    }
     let mut gold = 0;
     if zone_has(current, &zone, "variation_5") {
         if crate::ext::ext_get_i64(state, GOLD_ON_ENTRY).is_none() {
@@ -110,13 +127,24 @@ pub(in crate::rlv2) fn cross_zone(state: &mut PlayerState, player: &mut Value) -
     Ok(())
 }
 
-pub(in crate::rlv2) fn relic_modifiers(pkg: &Package, current: &Value, key: &str, item: &str) -> Vec<i64> {
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(Map::values)
+fn active_buffs<'a>(pkg: &'a Package, current: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
+    let theme = current["game"]["theme"].as_str().unwrap_or(THEME);
+    current["inventory"]["relic"].as_object().into_iter().flat_map(Map::values)
+        .filter(|row| row["used"].as_bool() != Some(true))
         .filter_map(|row| row["id"].as_str())
-        .flat_map(|id| relic_buffs(pkg, THEME, id).into_iter().flatten())
+        .flat_map(move |id| relic_buffs(pkg, theme, id).into_iter().flatten())
+}
+
+pub(in crate::rlv2) fn boss_exp(pkg: &Package, current: &Value) -> Vec<i64> {
+    active_buffs(pkg, current)
+        .filter(|buff| buff.key == "node_extra_exp" && buff.text("node").as_deref() == Some("BATTLE_BOSS"))
+        .filter_map(|buff| buff.num("ratio"))
+        .map(|ratio| (ratio * 100.0).round() as i64)
+        .collect()
+}
+
+pub(in crate::rlv2) fn relic_modifiers(pkg: &Package, current: &Value, key: &str, item: &str) -> Vec<i64> {
+    active_buffs(pkg, current)
         .filter(|buff| buff.key == key && buff.text("id").as_deref() == Some(item))
         .filter_map(|buff| buff.num("up"))
         .map(|multiplier| (multiplier * 100.0).round() as i64)
@@ -808,7 +836,7 @@ pub(in crate::rlv2) fn node_enter(
 ) -> Result<(), RuleError> {
     let capsule = drama_id(current);
     let mut player = current["player"].clone();
-    move_resources(state, current, &mut player, zone, false)?;
+    move_resources(state, pkg, current, &mut player, zone, false)?;
     current["player"] = player.clone();
     let mut more = Vec::new();
     let mut retain = false;
