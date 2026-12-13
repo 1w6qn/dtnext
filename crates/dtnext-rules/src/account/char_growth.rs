@@ -781,6 +781,7 @@ pub fn evolve_char_use_item(
     set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
+    crate::mission::on_evolve_char(state, package, 2)?;
     record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: phase })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
@@ -820,6 +821,7 @@ pub fn upgrade_char_level_max_use_item(
     crate::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     set_char_value(state, char_inst_id, "level", json!(max_level))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
+    crate::mission::refresh_growth_counts(state, package)?;
     record_operator(state, package, now, char_inst_id, OperatorEvent::Level {
         previous: char_i64(&char, "level").unwrap_or(1),
     })?;
@@ -892,5 +894,6 @@ pub fn upgrade_specialized_skill_use_item(
         "skills",
         Value::Array(skills.into_iter().collect()),
     )?;
+    crate::mission::on_upgrade_specialization(state, package, 3)?;
     Ok(GrowthOutcome::done(char_inst_id))
 }

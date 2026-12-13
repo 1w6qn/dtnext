@@ -693,6 +693,20 @@ fn settle_skill(
     crate::char_ops::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)
 }
 
+/// 仅真实升级推进任务。清理已满专精的旧训练记录仍只复位技能状态。
+fn finish_training(
+    state: &mut PlayerState,
+    package: &Package,
+    inst: i64,
+    index: i64,
+    target_level: i64,
+) -> Result<(), RuleError> {
+    if settle_skill(state, inst, index, target_level)? {
+        crate::mission::on_upgrade_specialization(state, package, target_level)?;
+    }
+    Ok(())
+}
+
 /// 选训练室：优先该干员已在的房，其次空训练位，最后第一个房间（参考实现口径）。
 fn choose_room<'a>(
     rooms: &'a Map<String, Value>,
@@ -1084,7 +1098,7 @@ pub fn upgrade_specialization(
         && stored_skill == target_skill
         && matches!(room_state, 1 | 2);
     if instant && matching_plan && skill_state == 1 && complete_at > 0 {
-        settle_skill(state, char_inst_id, target_skill, target_level)?;
+        finish_training(state, package, char_inst_id, target_skill, target_level)?;
         if training_assist_enabled(state) && room_state == 1 {
             assistance::clear(state, &slot_id)?;
             if training_wisdom_enabled(state) {
@@ -1145,7 +1159,7 @@ pub fn upgrade_specialization(
                 wisdom_points(room) >= WISDOM_CAP
             };
             if matches && full {
-                settle_skill(state, char_inst_id, target_skill, target_level)?;
+                finish_training(state, package, char_inst_id, target_skill, target_level)?;
                 if track_wisdom {
                     wisdom::consume(state, package, &slot_id, room, trainer)?;
                 } else {
@@ -1161,7 +1175,7 @@ pub fn upgrade_specialization(
     }
 
     if instant {
-        settle_skill(state, char_inst_id, target_skill, target_level)?;
+        finish_training(state, package, char_inst_id, target_skill, target_level)?;
         reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
         out.applied = true;
         out.instant = true;
@@ -1322,7 +1336,7 @@ fn complete_upgrade_specialization_prepared(
         return Ok(out);
     }
     let settled_level = specialize_level + 1;
-    settle_skill(state, inst, skill_index, settled_level)?;
+    finish_training(state, package, inst, skill_index, settled_level)?;
     // 仅结算成功才复位 trainee（保留对象）。
     reset_trainee_waiting(state, &slot_id, inst, now)?;
     out.settled_level = settled_level;
@@ -1340,7 +1354,5 @@ fn complete_upgrade_specialization_prepared(
         }
     }
     out.applied = true;
-    // 任务事件：专精等级结算（参考实现 char.ts / construction.ts 在结算后 emit UpgradeSpecialization）。
-    crate::mission::on_upgrade_specialization(state, package, settled_level)?;
     Ok(out)
 }

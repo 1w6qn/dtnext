@@ -1223,6 +1223,8 @@ fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
             }
             0
         }
+        "UpgradeChar" | "EvolveChar" if param_at(meta, 0) == "1" => growth_count(state, meta),
+        "UpgradeSpecialization" if param_at(meta, 0) == "1" => mastery_attained(state, meta),
         "HasChar" => has_char_value(state, pkg, meta),
         "HasRoom" => has_room_value(state, meta),
         "SetAssistCharList" if param_at(meta, 0) == "1" => {
@@ -1667,7 +1669,45 @@ pub fn on_workshop_synthesis(
     })
 }
 
-/// 事件：干员升级（`UpgradeChar` 分支 0 计次；分支 1 按升级后的精英阶段与等级判定）。
+/// 人数门槛按名册回算。精英化重置等级，但高阶段已跨过低阶段的等级要求。
+fn growth_count(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+    let Ok(phase) = param_at(meta, 2).parse::<i64>() else { return -1 };
+    let level = if meta.template == "UpgradeChar" {
+        let Ok(level) = param_at(meta, 3).parse::<i64>() else { return -1 };
+        level
+    } else {
+        0
+    };
+    let Some(chars) = state.object_rows(&["troop", "chars"]) else { return 0 };
+    chars.filter(|(_, row)| {
+        row.get_str("charId").is_some_and(|id| !id.is_empty())
+            && (row.get_i64("evolvePhase").unwrap_or(0), row.get_i64("level").unwrap_or(1))
+                >= (phase, level)
+    }).count() as i64
+}
+
+pub(crate) fn refresh_growth_counts(
+    state: &mut PlayerState,
+    pkg: &Package,
+) -> Result<usize, RuleError> {
+    let index = mission_refresh_index(pkg);
+    let mut touched = 0;
+    for bucket in state.object_keys(&["mission", "missions"]).unwrap_or_default() {
+        for (_, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_ACTIVE)) {
+            if !matches!(meta.template.as_str(), "EvolveChar" | "UpgradeChar")
+                || param_at(&meta, 0) != "1" || meta.ty != bucket || !conditions_met(state, pkg, &meta)
+            {
+                continue;
+            }
+            let before = state.version();
+            refresh_mission(state, pkg, &meta)?;
+            touched += usize::from(state.version() != before);
+        }
+    }
+    Ok(touched)
+}
+
+/// 强化次数与达到门槛的干员人数分别统计。
 pub fn on_char_upgrade(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1675,31 +1715,17 @@ pub fn on_char_upgrade(
 ) -> Result<usize, RuleError> {
     let mut touched = add_progress_branch(state, pkg, "UpgradeChar", "0", 1)?;
     if char_inst_id > 0 {
-        let key = char_inst_id.to_string();
-        let phase = state
-            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-            .unwrap_or(0);
-        let level = state
-            .get_i64(&["troop", "chars", key.as_str(), "level"])
-            .unwrap_or(0);
-        touched += add_progress_where(state, pkg, "UpgradeChar", 1, &|meta| {
-            param_at(meta, 0) == "1"
-                && phase >= int_or(param_at(meta, 2), 0)
-                && level >= int_or(param_at(meta, 3), 0)
-        })?;
+        touched += refresh_growth_counts(state, pkg)?;
     }
     Ok(touched)
 }
 
-/// 事件：干员精英化（`EvolveChar` 分支 1，按目标精英阶段判定）。
 pub fn on_evolve_char(
     state: &mut PlayerState,
     pkg: &Package,
-    new_phase: i64,
+    _new_phase: i64,
 ) -> Result<usize, RuleError> {
-    add_progress_where(state, pkg, "EvolveChar", 1, &|meta| {
-        param_at(meta, 0) == "1" && new_phase >= int_or(param_at(meta, 2), 1)
-    })
+    refresh_growth_counts(state, pkg)
 }
 
 /// 事件：技能升级（`UpgradeSkill` 分支 0 计次；分支 1 记录达到的最高等级）。
@@ -2916,6 +2942,31 @@ pub fn on_diy_comfort(
         }
     }
     Ok(touched)
+}
+
+/// 专精等级链可能在训练结束后才解锁，切换职业也不应丢失其他模板上的专精。
+fn mastery_attained(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+    let Ok(need) = param_at(meta, 1).parse::<i64>() else { return -1 };
+    if need <= 0 || saved_value(state, meta) > 0 {
+        return -1;
+    }
+    let reached = |skills: &Value| {
+        skills.as_array().is_some_and(|entries| entries.iter().any(|skill| {
+            skill.get("specializeLevel").and_then(Value::as_i64).is_some_and(|rank| rank >= need)
+        }))
+    };
+    let Some(mut chars) = state.object_rows(&["troop", "chars"]) else { return 0 };
+    i64::from(chars.any(|(_, row)| {
+        if row.get_i64("evolvePhase").unwrap_or(0) < 2 {
+            return false;
+        }
+        if let Some(Value::Object(profiles)) = row.get_value("tmpl") {
+            if !profiles.is_empty() {
+                return profiles.values().any(|profile| profile.get("skills").is_some_and(reached));
+            }
+        }
+        row.get_value("skills").as_ref().is_some_and(reached)
+    }))
 }
 
 /// 事件：专精等级结算（`UpgradeSpecialization`）。
