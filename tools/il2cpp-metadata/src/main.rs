@@ -894,6 +894,31 @@ fn flags_text(ty: &TypeDef) -> String {
     parts.join(" ")
 }
 
+fn format_full_name(out: &mut String, namespace: &str, name: &str) {
+    out.clear();
+    if !namespace.is_empty() {
+        out.push_str(namespace);
+        out.push('.');
+    }
+    out.push_str(name);
+}
+
+fn page_with_total<T>(
+    items: impl Iterator<Item = T>,
+    offset: usize,
+    limit: usize,
+) -> (Vec<T>, usize) {
+    let mut page = Vec::new();
+    let mut total = 0;
+    for item in items {
+        if total >= offset && page.len() < limit {
+            page.push(item);
+        }
+        total += 1;
+    }
+    (page, total)
+}
+
 fn types(
     md: &Metadata,
     namespace: Option<&str>,
@@ -903,25 +928,21 @@ fn types(
     json: bool,
 ) -> Result<()> {
     let filter_lower = filter.map(|f| f.to_ascii_lowercase());
-    let selected: Vec<&TypeDef> = md
-        .types()
-        .iter()
-        .filter(|ty| {
-            if let Some(ns) = namespace {
-                if md.strings().get_lossy(ty.namespace_index) != ns {
-                    return false;
-                }
-            }
-            if let Some(needle) = &filter_lower {
-                if !type_full_name(md, ty).to_ascii_lowercase().contains(needle) {
-                    return false;
-                }
-            }
-            true
-        })
-        .collect();
-    let total = selected.len();
-    let page: Vec<&TypeDef> = selected.into_iter().skip(offset).take(limit).collect();
+    let pool = md.strings();
+    let mut full_name = String::new();
+    let selected = md.types().iter().filter(|ty| {
+        if namespace.is_none() && filter_lower.is_none() {
+            return true;
+        }
+        let ns = pool.get_lossy_ref(ty.namespace_index);
+        if namespace.is_some_and(|expected| ns != expected) {
+            return false;
+        }
+        let Some(needle) = &filter_lower else { return true };
+        format_full_name(&mut full_name, &ns, &pool.get_lossy_ref(ty.name_index));
+        contains_ignore_ascii_case(&full_name, needle)
+    });
+    let (page, total) = page_with_total(selected, offset, limit);
 
     if json {
         let rows: Vec<_> = page
@@ -1517,17 +1538,10 @@ fn strings(
 ) -> Result<()> {
     let needle = filter.map(|f| f.to_ascii_lowercase());
     let pool = md.strings();
-    let all = pool.all();
-    let selected: Vec<(u32, String)> = all
-        .into_iter()
-        .filter(|(_, s)| match &needle {
-            Some(n) => s.to_ascii_lowercase().contains(n),
-            None => true,
-        })
-        .map(|(idx, s)| (idx, s.to_string()))
-        .collect();
-    let total = selected.len();
-    let page: Vec<_> = selected.into_iter().skip(offset).take(limit).collect();
+    let selected = pool.iter().filter(|(_, text)| {
+        needle.as_deref().is_none_or(|n| contains_ignore_ascii_case(text, n))
+    });
+    let (page, total) = page_with_total(selected, offset, limit);
 
     if json {
         let rows: Vec<_> = page
@@ -1547,6 +1561,38 @@ fn strings(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DumpField<'a> {
+    name: &'a str,
+    token: u32,
+    type_index: i32,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DumpMethod<'a> {
+    name: &'a str,
+    parameter_count: u16,
+    return_type_index: i32,
+    token: u32,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DumpType<'a> {
+    field_start: i32,
+    fields: &'a [DumpField<'a>],
+    flags: u32,
+    full_name: &'a str,
+    index: usize,
+    method_start: i32,
+    methods: &'a [DumpMethod<'a>],
+    name: &'a str,
+    namespace: &'a str,
+    token: u32,
+}
+
 fn dump(md: &Metadata, out: &std::path::Path, limit: Option<usize>) -> Result<()> {
     use std::io::{BufWriter, Write};
 
@@ -1554,8 +1600,6 @@ fn dump(md: &Metadata, out: &std::path::Path, limit: Option<usize>) -> Result<()
     let file = std::fs::File::create(out).with_context(|| format!("创建 {}", out.display()))?;
     let mut writer = BufWriter::with_capacity(1 << 20, file);
 
-    // 流式写出：之前先构造 112 MB 的 serde_json::Value 再 to_string_pretty，
-    // 峰值内存接近文件大小的数倍；现在逐类型写 BufWriter，内存基本恒定。
     let images: Vec<_> = md
         .images()
         .iter()
@@ -1582,41 +1626,41 @@ fn dump(md: &Metadata, out: &std::path::Path, limit: Option<usize>) -> Result<()
         take
     )?;
 
+    let mut fields = Vec::new();
+    let mut methods = Vec::new();
+    let mut full_name = String::new();
+    let pool = md.strings();
     for (idx, ty) in md.types().iter().enumerate().take(take) {
         if idx > 0 {
             writer.write_all(b",\n")?;
         }
-        let fields: Vec<_> = md
-            .fields_of(ty)
-            .iter()
-            .map(|f| {
-                serde_json::json!({ "name": md.field_name(f), "typeIndex": f.type_index, "token": f.token })
-            })
-            .collect();
-        let methods: Vec<_> = md
-            .methods_of(ty)
-            .iter()
-            .map(|m| {
-                serde_json::json!({
-                    "name": md.method_name(m),
-                    "returnTypeIndex": m.return_type,
-                    "parameterCount": m.parameter_count,
-                    "token": m.token,
-                })
-            })
-            .collect();
-        let doc = serde_json::json!({
-            "index": idx,
-            "fullName": type_full_name(md, ty),
-            "namespace": md.strings().get_lossy(ty.namespace_index),
-            "name": md.type_name(ty),
-            "token": ty.token,
-            "flags": ty.flags,
-            "fieldStart": ty.field_start,
-            "methodStart": ty.method_start,
-            "fields": fields,
-            "methods": methods,
-        });
+        fields.clear();
+        fields.extend(md.fields_of(ty).iter().map(|f| DumpField {
+            name: md.field_name(f),
+            token: f.token,
+            type_index: f.type_index,
+        }));
+        methods.clear();
+        methods.extend(md.methods_of(ty).iter().map(|m| DumpMethod {
+            name: md.method_name(m),
+            parameter_count: m.parameter_count,
+            return_type_index: m.return_type,
+            token: m.token,
+        }));
+        let namespace = pool.get_lossy_ref(ty.namespace_index);
+        format_full_name(&mut full_name, &namespace, &pool.get_lossy_ref(ty.name_index));
+        let doc = DumpType {
+            field_start: ty.field_start,
+            fields: &fields,
+            flags: ty.flags,
+            full_name: &full_name,
+            index: idx,
+            method_start: ty.method_start,
+            methods: &methods,
+            name: md.type_name(ty),
+            namespace: &namespace,
+            token: ty.token,
+        };
         serde_json::to_writer(&mut writer, &doc)?;
     }
     writer.write_all(b"\n  ]\n}\n")?;

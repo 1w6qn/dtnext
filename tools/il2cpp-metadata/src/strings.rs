@@ -51,13 +51,18 @@ impl<'a> StringPool<'a> {
 
     /// 取字符串，忽略 UTF-8 错误（用于展示不可信数据）。
     pub fn get_lossy(&self, index: u32) -> String {
+        self.get_lossy_ref(index).into_owned()
+    }
+
+    /// 有效 UTF-8 直接借用池中内容，只有替换非法字节或展示错误时才分配。
+    pub fn get_lossy_ref(&self, index: u32) -> std::borrow::Cow<'a, str> {
         let start = index as usize;
         if start >= self.data.len() {
-            return format!("<bad string {index:#x}>");
+            return format!("<bad string {index:#x}>").into();
         }
         let tail = &self.data[start..];
         let end = tail.iter().position(|b| *b == 0).unwrap_or(tail.len());
-        String::from_utf8_lossy(&tail[..end]).into_owned()
+        String::from_utf8_lossy(&tail[..end])
     }
 
     /// 按名字线性扫描池，返回第一个完全匹配的下标（调试/测试用，元数据里没有名字索引）。
@@ -78,17 +83,23 @@ impl<'a> StringPool<'a> {
 
     /// 顺序遍历池里的全部字符串（`(下标, 内容)`），非法 UTF-8 的条目被跳过。
     pub fn all(&self) -> Vec<(u32, &'a str)> {
-        let mut out = Vec::new();
+        self.iter().collect()
+    }
+
+    /// 惰性遍历以 NUL 结尾的有效字符串，保留原始字节偏移。
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &'a str)> + 'a {
+        let data = self.data;
         let mut start = 0usize;
-        while start < self.data.len() {
-            let Some(nul) = self.data[start..].iter().position(|b| *b == 0) else {
-                break;
-            };
-            if let Ok(text) = std::str::from_utf8(&self.data[start..start + nul]) {
-                out.push((start as u32, text));
+        std::iter::from_fn(move || {
+            while start < data.len() {
+                let offset = start;
+                let len = data[offset..].iter().position(|&b| b == 0)?;
+                start += len + 1;
+                if let Ok(text) = std::str::from_utf8(&data[offset..offset + len]) {
+                    return Some((offset as u32, text));
+                }
             }
-            start += nul + 1;
-        }
-        out
+            None
+        })
     }
 }

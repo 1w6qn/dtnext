@@ -147,9 +147,10 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
     for _,item in ipairs(inventory.top or {}) do
       right[#right+1]='  '..compact(item.name or item.id,30)..'  '..fmtNumber(item.count)
     end
-    text(M.accountLeft,table.concat(left,string.char(10)))
-    text(M.accountRight,table.concat(right,string.char(10)))
-    M.accountText=table.concat(left,string.char(10))..string.char(10)..string.char(10)..table.concat(right,string.char(10))
+    local leftText,rightText=table.concat(left,'\n'),table.concat(right,'\n')
+    text(M.accountLeft,leftText)
+    text(M.accountRight,rightText)
+    M.accountText=leftText..'\n\n'..rightText
   end
   function M:CopyAccount()
     if not M.accountText or M.accountText=='' then M:Notify('账户摘要尚未就绪','warn'); return end
@@ -347,9 +348,9 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
       for _,b in ipairs({M.clearButton,M.olderButton,M.newerButton}) do active(b.go,show) end
       active(M.logBox.gameObject,show)
       if show then
-        local logs={}; local last=math.max(0,#M.lines-M.logOffset)
-        for i=math.max(1,last-LOG_ROWS+1),last do logs[#logs+1]=M.lines[i] end
-        text(M.bodyText,#logs>0 and table.concat(logs,string.char(10)) or '<color=#5F5F5F>// 暂无日志</color>')
+        local last=#M.lines-M.logOffset
+        text(M.bodyText,last>0 and table.concat(M.lines,'\n',math.max(1,last-LOG_ROWS+1),last)
+          or '<color=#5F5F5F>// 暂无日志</color>')
       end
     end,
   })
