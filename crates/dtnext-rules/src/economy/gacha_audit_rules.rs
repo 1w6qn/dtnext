@@ -22,6 +22,8 @@ pub(super) struct PackageRules {
     pub classic_shared: HashSet<String>,
     #[serde(default)]
     pub classic_target: HashSet<String>,
+    #[serde(default)]
+    pub capture_double: bool,
     #[serde(default, rename = "classicSharedSource")]
     _classic_shared_source: Option<String>,
     #[serde(default, rename = "classicTargetSource")]

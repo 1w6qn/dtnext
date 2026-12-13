@@ -1,4 +1,4 @@
-//! V080 historically captured Core transfer: two one-time character guarantees,
+//! V080 captured standard and Core transfers: two one-time character guarantees,
 //! separate from the shared six-star rarity counter.
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -20,19 +20,18 @@ pub(super) struct Rule {
     second_threshold: i64,
 }
 
-/// An audited capture must agree with the matching package's native UP pair.
+/// A matching capture supplies the UP pair. Core also declares it in the native table.
 /// Read the thresholds from capture text, not the banner ID or window.
 pub(super) fn from_capture(package: &Package, pool: &PoolInfo, detail: &Value) -> Option<Rule> {
-    if pool.rule_type != "CLASSIC_DOUBLE" {
-        return None;
-    }
+    let (name, family) = match pool.rule_type.as_str() {
+        "DOUBLE" => ("标准选调", "标准寻访"),
+        "CLASSIC_DOUBLE" => ("中坚选调", "中坚寻访"),
+        _ => return None,
+    };
     let native = package.record(super::GACHA_TABLE, "GachaPoolClient", &pool.pool_id)?;
-    if native.str("GuaranteeName") != Some("中坚选调")
-        || pool.main_6_rarity_char_id == pool.sub_6_rarity_char_id
-    {
+    if native.str("GuaranteeName") != Some(name) {
         return None;
     }
-    let expected = [pool.main_6_rarity_char_id.as_str(), pool.sub_6_rarity_char_id.as_str()];
     let text = detail
         .get("gachaObjList")?
         .as_array()?
@@ -45,7 +44,7 @@ pub(super) fn from_capture(package: &Package, pool: &PoolInfo, detail: &Value) -
     let number_between = super::guarantee::number_between;
     let first_threshold = number_between(
         &text,
-        "【中坚选调】在本期【中坚寻访】中，累计寻访",
+        &format!("【{name}】在本期【{family}】中，累计寻访"),
         "次后，则下次招募到的六星干员必定为本期出率上升的六星干员之一（仅限一次）",
     )?;
     let second_threshold = number_between(
@@ -54,19 +53,20 @@ pub(super) fn from_capture(package: &Package, pool: &PoolInfo, detail: &Value) -
         "次后，则下次招募到的六星干员必定为本期出率上升的另一名六星干员（仅限一次）",
     )?;
     if first_threshold >= second_threshold
-        || !text.contains("该累计次数会在本期【中坚寻访】的结束时清零")
+        || !text.contains(&format!("该累计次数会在本期【{family}】的结束时清零"))
     {
         return None;
     }
     let row = per_char_entry(detail, SIX_STAR)?;
     let up: [String; 2] = string_list(row.get("charIdList")).try_into().ok()?;
     let avail = avail_chars(detail, SIX_STAR);
-    if up[0] == up[1]
-        || up.iter().any(|id| {
-            !expected.contains(&id.as_str())
-                || char_rarity(package, id) != Some(SIX_STAR)
-                || !avail.contains(id)
-        })
+    if row["count"].as_i64() != Some(2)
+        || up[0] == up[1]
+        || up.iter().any(|id| char_rarity(package, id) != Some(SIX_STAR) || !avail.contains(id))
+        || (pool.rule_type == "CLASSIC_DOUBLE"
+            && (pool.main_6_rarity_char_id == pool.sub_6_rarity_char_id
+                || !up.contains(&pool.main_6_rarity_char_id)
+                || !up.contains(&pool.sub_6_rarity_char_id)))
     {
         return None;
     }
@@ -195,13 +195,13 @@ impl Draw<'_> {
             match self.hint() {
                 Hint::Either => {
                     if !self.rule.up.iter().any(|id| id == char_id) {
-                        return Err(RuleError::internal("首次中坚选调结果不在当期双UP中"));
+                        return Err(RuleError::internal("首次双UP选调结果不在当期双UP中"));
                     }
                     self.ledger.first = Some(char_id.to_string());
                 }
                 Hint::Other(id) => {
                     if id != char_id {
-                        return Err(RuleError::internal("第二次中坚选调结果不是剩余目标"));
+                        return Err(RuleError::internal("第二次双UP选调结果不是剩余目标"));
                     }
                     self.ledger.second_used = true;
                 }
@@ -215,9 +215,9 @@ impl Draw<'_> {
             Hint::Other(id) => (2, id),
         };
         let show_cnt = i32::try_from(ordinal)
-            .map_err(|_| RuleError::internal("中坚选调显示计数溢出"))?;
+            .map_err(|_| RuleError::internal("双UP选调显示计数溢出"))?;
         let private = serde_json::to_value(&self.ledger)
-            .map_err(|error| RuleError::internal(format!("中坚选调账本编码失败：{error}")))?;
+            .map_err(|error| RuleError::internal(format!("双UP选调账本编码失败：{error}")))?;
         let id = pool.pool_id.as_str();
         state.set_value(&["dnExt", "gacha", PRIVATE, id], private)?;
         // Client's C# doubleGacha member is serialized under "double".
