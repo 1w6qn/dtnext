@@ -101,6 +101,11 @@ struct Seat {
     joined_by_search: bool,
     ready: bool,
     report: Option<RoundReport>,
+    // 随席位保留两类最后一次受理的战报，跨相位重传不依赖已清空的战场数据。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_self_report: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_help_report: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reconnect_checkpoint: Option<ReconnectCheckpoint>,
     #[serde(default)]
@@ -201,6 +206,8 @@ impl Seat {
             ready,
             trophy,
             report: None,
+            last_self_report: None,
+            last_help_report: None,
             reconnect_checkpoint: None,
             waiting_after_self_report: false,
             settled: false,
@@ -1861,6 +1868,25 @@ impl Room {
         {
             return Err(RuleError::bad_request("请先退出观战再操作自己的休整区"));
         }
+        // 只比较战报本身。重连可切换观战视角，聊天游标和连接时间也会改变。
+        let report_key = if !team && !data.is_legacy()
+            && matches!(action, "selfBattleFinish" | "helpBattleFinish")
+        {
+            let round = args["round"].as_u64().filter(|&n| n > 0)
+                .ok_or_else(|| RuleError::bad_request("卫戍协议战报回合不匹配"))?;
+            let key = dtnext_data::resources::sha256(&serde_json::to_vec(&(
+                round, &args["fromRejoin"], &args["escaped"], &args["escapedTokens"],
+                &args["killed"], &args["characters"],
+            ))?);
+            let seat = &self.seats[index];
+            let last = if action == "selfBattleFinish" { &seat.last_self_report } else { &seat.last_help_report };
+            if last.as_ref() == Some(&key) {
+                return Ok(self.view_observing(index, team, data, observation(args)));
+            }
+            Some(key)
+        } else {
+            None
+        };
         Self::refresh_equipment_stock(&mut self.seats, index);
         let season = self.template().season(data)?;
         if !team && self.phase == RoomPhase::Preparation
@@ -2113,6 +2139,7 @@ impl Room {
                     &args["characters"],
                 )?;
                 seat.reconnect_checkpoint = None;
+                seat.last_self_report = report_key;
                 seat.report = Some(RoundReport {
                     escaped,
                     tokens,
@@ -2138,6 +2165,7 @@ impl Room {
                     help.record_kills(index, &args["killed"], &escaped, &self.seats, !data.is_legacy());
                 }
                 help.reports.insert(index, escaped);
+                self.seats[index].last_help_report = report_key;
                 self.advance_if_reported(data, time)?;
             }
             (false, "bossActions", RoomPhase::Battle) if self.boss.is_some() => {
@@ -2151,9 +2179,11 @@ impl Room {
                     .map_err(|_| RuleError::bad_request("无效的卫戍协议动作序号"))?;
                 let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
                     .map_err(|_| RuleError::bad_request("无效的卫戍协议领袖动作"))?;
-                let applied = boss.apply(index as u8, sequence, step, &actions, |seat| {
+                let Some(applied) = boss.apply(index as u8, sequence, step, &actions, |seat| {
                     self.seats.get(usize::from(seat)).is_some_and(Seat::alive)
-                })?;
+                })? else {
+                    return Ok(self.view_observing(index, team, data, observation(args)));
+                };
                 apply_boss_bonds(&mut self.seats[index].run, season, &actions[..applied])?;
                 if boss.finished() {
                     self.finish_boss(data, time)?;

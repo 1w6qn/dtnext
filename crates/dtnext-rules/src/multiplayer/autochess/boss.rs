@@ -167,6 +167,7 @@ impl BossSimulation {
         Ok(())
     }
 
+    // None 表示相同帧重传；首次空帧仍要记下序号并持久化，返回 Some(0)。
     pub fn apply(
         &mut self,
         player_index: u8,
@@ -174,7 +175,7 @@ impl BossSimulation {
         step_sequence: i32,
         actions: &[StepAction],
         active: impl Fn(u8) -> bool,
-    ) -> Result<usize, RuleError> {
+    ) -> Result<Option<usize>, RuleError> {
         let group = if self.groups.is_empty() {
             (player_index == 0).then_some(SOLO_GROUP)
         } else {
@@ -196,7 +197,7 @@ impl BossSimulation {
         };
         if let Some(received) = existing {
             return if received == actions {
-                Ok(0)
+                Ok(None)
             } else {
                 Err(RuleError::bad_request("卫戍协议领袖战帧与已接收内容冲突"))
             };
@@ -299,7 +300,7 @@ impl BossSimulation {
                 .insert(client_sequence, actions.to_vec());
         }
         self.append_actions(step_sequence, published);
-        Ok(applied)
+        Ok(Some(applied))
     }
 
     pub fn timeout(&mut self, step_sequence: i32) -> Result<bool, RuleError> {
