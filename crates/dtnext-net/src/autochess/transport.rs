@@ -340,6 +340,10 @@ async fn connection(
     let mut boss_tick = time::interval(Duration::from_millis(BOSS_STEP_MS));
     boss_tick.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
     let mut next_step = 0;
+    // 仅接入快照携带追帧目标，首个步进前的表情或观战响应可能替换快照。
+    let mut catch_up = snapshot["boss"]["elapsedStep"].as_i64()
+        .and_then(|step| i32::try_from(step).ok())
+        .map(|step| (number(&snapshot, "round"), step));
     loop {
         let frame = {
             let read = time::timeout(IDLE_TIMEOUT, codec::read_frame(&mut reader, MAX_PAYLOAD));
@@ -350,9 +354,9 @@ async fn connection(
                     _ = boss_tick.tick(), if ticket.boss_active(&snapshot) => {
                         let frame_round = number(&snapshot, "round");
                         if ticket.cooperative {
-                            let target = snapshot["boss"]["elapsedStep"].as_i64()
-                                .and_then(|step| i32::try_from(step).ok())
-                                .unwrap_or_default().max(next_step);
+                            let target = catch_up.take()
+                                .filter(|(round, _)| *round == frame_round)
+                                .map_or(next_step, |(_, step)| step.max(next_step));
                             let mut updated = ticket.command(state, clock, "tick", json!({
                                 "observer":snapshot["observer"], "frameSequence":target, "frameRound":frame_round,
                                 "catchUp":target > next_step,

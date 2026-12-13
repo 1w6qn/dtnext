@@ -243,11 +243,15 @@ impl RoomJournal {
         Ok(self.member_room(uid)?.is_some_and(|room| !room.is_expired(now) && !room.is_disbanded()))
     }
 
-    fn active(&self, uid: &str, now: i64) -> Result<Option<Room>, ShardError> {
-        let Some(room) = self.member_room(uid)? else {
+    fn active(
+        &self, uid: &str, activity: &str, data: &AutoChessData, now: i64,
+    ) -> Result<Option<Room>, ShardError> {
+        let Some(mut room) = self.member_room(uid)? else {
             return Ok(None);
         };
-        if room.is_expired(now) || room.is_disbanded() {
+        if room.is_expired(now) || room.is_disbanded()
+            || (room.activity() == activity && room.release_stale_lobby(data, now))
+        {
             self.write(&room, &members(&room), now)?;
             return Ok(None);
         }
@@ -270,11 +274,12 @@ impl RoomJournal {
         state: &mut PlayerState,
         uid: &str,
         activity: &str,
+        data: &AutoChessData,
         now: i64,
     ) -> Result<Option<Value>, ShardError> {
         let _lock = self.lock()?;
         let Some(room) = self
-            .active(uid, now)?
+            .active(uid, activity, data, now)?
             .filter(|room| room.activity() == activity)
         else {
             season::clear_stale_team(state, activity)?;
@@ -299,14 +304,19 @@ impl RoomJournal {
                 2
             }
             Some(room) if room.active_member_ids().any(|member| member == uid) => return Ok(None),
+            Some(room) if room.member_ids().any(|member| member == uid) => {
+                return Ok(Some(json!({"left":true})));
+            }
             Some(_) => 1,
         };
         Ok(Some(json!({"left":true, "kickReason":reason})))
     }
 
-    pub(super) fn invite_room(&self, uid: &str, activity: &str, now: i64) -> Result<Option<String>, ShardError> {
+    pub(super) fn invite_room(
+        &self, uid: &str, activity: &str, data: &AutoChessData, now: i64,
+    ) -> Result<Option<String>, ShardError> {
         let _lock = self.lock()?;
-        Ok(self.active(uid, now)?.filter(|room| room.activity() == activity && room.can_invite())
+        Ok(self.active(uid, activity, data, now)?.filter(|room| room.activity() == activity && room.can_invite())
             .map(|room| room.id().to_owned()))
     }
 
@@ -363,10 +373,17 @@ impl RoomJournal {
             }
             return Ok(None);
         }
-        let mut room = self.active(uid, now)?;
+        let mut room = self.active(uid, activity, data, now)?;
         if action == "socket" {
             let server_id = string(args, "serverId");
             room = room.filter(|room| room.id() == server_id || room.scene_id() == server_id);
+            if let Some(stale) = room.take_if(|room| room.release_stale_lobby(data, now)) {
+                self.write(&stale, &members(&stale), now)?;
+                if args["command"] == "connect" {
+                    return Err(RuleError::bad_request("卫戍协议队伍所需内容版本不可用").into());
+                }
+                return Ok(Some(reply(json!({"left":true, "kickReason":0}))));
+            }
         }
         let mut settled = None;
         let value = match action {
@@ -466,6 +483,10 @@ impl RoomJournal {
                     return Ok(Some(reply(team_result(4, None))));
                 };
                 let previous = members(&room);
+                if room.release_stale_lobby(data, now) {
+                    self.write(&room, &previous, now)?;
+                    return Ok(Some(reply(team_result(4, None))));
+                }
                 let code = room.join(
                     state,
                     package,
@@ -507,7 +528,7 @@ impl RoomJournal {
                 let mut next = if generation == self.room_generation.load(Ordering::Relaxed) {
                     optimistic?
                 } else {
-                    if let Some(room) = self.active(uid, now)? {
+                    if let Some(room) = self.active(uid, activity, data, now)? {
                         return Ok(Some(reply(json!({"result": i32::from(room.activity() != activity || room.mode() != mode)}))));
                     }
                     after = None;
@@ -515,7 +536,9 @@ impl RoomJournal {
                 };
                 while let Some(mut candidate) = next {
                     let previous = members(&candidate);
-                    if candidate.join(state, package, data, uid, now, identity(String::new()), Some(range))? == 0 {
+                    if candidate.release_stale_lobby(data, now) {
+                        self.write(&candidate, &previous, now)?;
+                    } else if candidate.join(state, package, data, uid, now, identity(String::new()), Some(range))? == 0 {
                         candidate.set_address(uid, string(args, "serverAddress"))?;
                         self.write(&candidate, &previous, now)?;
                         return Ok(Some(reply(json!({"result":0}))));
@@ -580,14 +603,13 @@ impl RoomJournal {
                                     RuleError::bad_request("卫戍协议领袖战回合不匹配").into()
                                 );
                             }
-                            if let Some((_, step)) = frames
+                            // 重连超时扣血可先于下一次发布推进规则帧，未发布的同帧仍可接收动作。
+                            let pending = frames
                                 .get(room.id())
                                 .filter(|(frame_round, _)| Some(*frame_round) == round)
-                            {
-                                let pending = i64::from(step.saturating_add(1));
-                                captured["step"] =
-                                    json!(captured["step"].as_i64().unwrap_or(0).max(pending));
-                            }
+                                .map_or(0, |(_, step)| step.saturating_add(1))
+                                .max(room.saved_boss_step().unwrap_or_default());
+                            captured["step"] = json!(captured["step"].as_i64().unwrap_or(0).max(i64::from(pending)));
                         }
                         let frame = round.filter(|_| command == "tick" && actual == round)
                             .zip(args["frameSequence"].as_u64().and_then(|step| i32::try_from(step).ok()));

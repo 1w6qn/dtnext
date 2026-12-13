@@ -1738,7 +1738,7 @@ pub fn socket_command(
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖动作序号无效"))?;
                 let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖动作无效"))?;
-                let applied = boss.apply(player_index, sequence, step, &actions)?;
+                let applied = boss.apply(player_index, sequence, step, &actions, |_| true)?;
                 apply_boss_bonds(&mut run, season, &actions[..applied])?;
             } else {
                 boss.timeout(step)?;

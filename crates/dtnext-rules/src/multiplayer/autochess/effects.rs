@@ -398,6 +398,7 @@ impl EffectState {
         }
         let mut bonds = economy.bonds.clone();
         garrison::after_refresh(season, economy, &mut bonds, refreshes)?;
+        economy.record_shop_refresh();
         economy.coin = coin;
         economy.bonds = bonds;
         self.round_refreshes = refreshes;

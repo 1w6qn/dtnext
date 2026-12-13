@@ -158,7 +158,6 @@ impl EffectState {
         self.selected_directive = Some(option.unit_id.clone());
         self.directive_choice = None;
         self.skill_uses = 0;
-        self.round_directive_uses.clear();
         self.skill_cost_discount = 0;
         self.skill_available_round = 0;
         Ok(())
