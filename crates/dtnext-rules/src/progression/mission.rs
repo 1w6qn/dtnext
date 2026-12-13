@@ -1225,6 +1225,9 @@ fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         }
         "HasChar" => has_char_value(state, pkg, meta),
         "HasRoom" => has_room_value(state, meta),
+        "SetAssistCharList" if param_at(meta, 0) == "1" => {
+            crate::social_ops::configured_assist_count(state, pkg).min(target_of(meta))
+        }
         "DiyComfort" => diy_comfort_value(state, meta),
         "CharIntimacy" => char_intimacy_value(state, pkg, meta),
         "HasEquipment" => has_equipment_value(state, pkg, meta),
@@ -1463,9 +1466,23 @@ pub fn on_edit_business_card(state: &mut PlayerState, pkg: &Package) -> Result<u
     add_progress_branch(state, pkg, "EditBusinessCard", "0", 1)
 }
 
-/// 事件：设置助战干员列表（`SetAssistCharList` 分支 1，每次 +1）。
+/// 分支 1 要求同时设置 Param[1] 名助战，按已达到的栏位数回算，不累计提交次数。
 pub fn on_set_assist_char_list(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
-    add_progress_branch(state, pkg, "SetAssistCharList", "1", 1)
+    let index = mission_refresh_index(pkg);
+    let mut touched = 0;
+    for bucket in state.object_keys(&["mission", "missions"]).unwrap_or_default() {
+        for (_, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_ACTIVE)) {
+            if meta.template != "SetAssistCharList" || meta.ty != bucket
+                || !conditions_met(state, pkg, &meta)
+            {
+                continue;
+            }
+            let before = state.version();
+            refresh_mission(state, pkg, &meta)?;
+            touched += usize::from(state.version() != before);
+        }
+    }
+    Ok(touched)
 }
 
 /// 事件：设置基建助战位（`SetBuildingAssist` 分支 0，每次 +1）。

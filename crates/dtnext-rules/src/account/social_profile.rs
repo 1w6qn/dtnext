@@ -429,8 +429,9 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
         return json!([]);
     };
     let mut out = Vec::with_capacity(entries.len());
-    for entry in entries {
-        if entry.is_null() {
+    let unlocked = crate::meeting_board::unlocked_assist_slots(state);
+    for (slot, entry) in entries.into_iter().enumerate() {
+        if entry.is_null() || slot >= unlocked {
             out.push(Value::Null);
             continue;
         }
@@ -443,6 +444,14 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
             out.push(Value::Null);
             continue;
         };
+        // 转职前发布的基础职业仍使用顶层助战选项，但技能、皮肤和模组进度已迁到 tmpl。
+        let base = char.get("charId").and_then(Value::as_str).unwrap_or_default();
+        let simple = entry["currentTmpl"].as_str().is_none_or(str::is_empty);
+        let base_profile = char.get("tmpl")
+            .and_then(|profiles| profiles.get(base))
+            .and_then(Value::as_object)
+            .filter(|_| simple)
+            .unwrap_or(&char);
         let skill_index = entry.get("skillIndex").cloned().unwrap_or_else(|| json!(0));
         // SharedCharData.favorPoint 要求整数，仅在投影时取整以保留基建累计的小数。
         let favor_point = package
@@ -453,8 +462,8 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
             .unwrap_or(0);
         let mut view = json!({
             "charId": char.get("charId").cloned().unwrap_or(Value::Null),
-            "skinId": char.get("skin").cloned().unwrap_or(Value::Null),
-            "skills": char.get("skills").cloned().unwrap_or_else(|| json!([])),
+            "skinId": base_profile.get("skin").or_else(|| base_profile.get("skinId")).cloned().unwrap_or(Value::Null),
+            "skills": base_profile.get("skills").cloned().unwrap_or_else(|| json!([])),
             "mainSkillLvl": char.get("mainSkillLvl").cloned().unwrap_or_else(|| json!(0)),
             "skillIndex": skill_index,
             "evolvePhase": char.get("evolvePhase").cloned().unwrap_or_else(|| json!(0)),
@@ -464,31 +473,26 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
             "crisisRecord": {},
             "crisisV2Record": {},
             "currentEquip": entry.get("currentEquip").cloned().unwrap_or(Value::Null),
-            "equip": char.get("equip").cloned().unwrap_or_else(|| json!({})),
+            "equip": base_profile.get("equip").cloned().unwrap_or_else(|| json!({})),
         });
         if let Some(current_tmpl) = entry.get("currentTmpl") {
-            if let Some(object) = view.as_object_mut() {
-                object.insert("currentTmpl".to_string(), current_tmpl.clone());
-                let mut templates = char.get("tmpl").cloned().unwrap_or(Value::Null);
-                if let Some(templates) = templates.as_object_mut() {
-                    for (id, profile) in templates {
-                        let Some(profile) = profile.as_object_mut() else {
-                            continue;
-                        };
-                        if let Some(skin) = profile.get("skin").cloned() {
-                            profile.insert("skinId".to_owned(), skin);
-                        }
-                        let selected = &entry["tmpl"][id];
-                        if let Some(skill) = selected.get("skillIndex").cloned() {
-                            profile.insert("skillIndex".to_owned(), skill);
-                        }
-                        if let Some(equip) = selected.get("currentEquip").cloned() {
-                            profile.insert("currentEquip".to_owned(), equip);
-                        }
-                    }
+            view["currentTmpl"] = current_tmpl.clone();
+        }
+        if let Some(mut templates) = char.get("tmpl").and_then(Value::as_object).cloned() {
+            for (id, profile) in &mut templates {
+                let Some(profile) = profile.as_object_mut() else {
+                    continue;
+                };
+                if let Some(skin) = profile.get("skin").cloned() {
+                    profile.insert("skinId".to_owned(), skin);
                 }
-                object.insert("tmpl".to_owned(), templates);
+                let selected = if simple && id == base { &view } else { &entry["tmpl"][id] };
+                if selected.is_object() {
+                    profile.insert("skillIndex".to_owned(), selected.get("skillIndex").cloned().unwrap_or_else(|| json!(0)));
+                    profile.insert("currentEquip".to_owned(), selected["currentEquip"].clone());
+                }
             }
+            view["tmpl"] = Value::Object(templates);
         }
         out.push(view);
     }
@@ -518,7 +522,12 @@ pub fn project_amiya_assist_templates(
                 continue;
             }
             if let Some(mut template) = initial_template_profile(package, &shared, AMIYA, id) {
-                let skill = template.get("defaultSkillIndex").cloned().unwrap_or_else(|| json!(-1));
+                let skill = if id == AMIYA && slot["currentTmpl"].as_str().is_none_or(str::is_empty) {
+                    template.insert("currentEquip".to_owned(), slot["currentEquip"].clone());
+                    slot["skillIndex"].clone()
+                } else {
+                    template.get("defaultSkillIndex").cloned().unwrap_or_else(|| json!(-1))
+                };
                 template.insert("skillIndex".to_owned(), skill);
                 templates.insert(id.to_owned(), Value::Object(template));
             }
