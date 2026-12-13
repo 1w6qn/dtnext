@@ -60,7 +60,7 @@ pub(crate) struct FavorChange {
 #[derive(Default)]
 struct FavorFamilies(std::collections::HashMap<String, std::sync::Arc<[String]>>);
 
-fn family(package: &Package, id: &str) -> Option<std::sync::Arc<[String]>> {
+pub(crate) fn family(package: &Package, id: &str) -> Option<std::sync::Arc<[String]>> {
     let families = package.cached_projection(|| {
         let mut out = FavorFamilies::default();
         // SpCharGroups values are vectors of strings, not vectors of records.
