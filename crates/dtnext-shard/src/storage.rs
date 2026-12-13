@@ -108,7 +108,8 @@ impl ShardStore {
         let snapshot_seq = dtnext_store::decode_seq(db.meta_get("snapshot_seq")?.as_deref())
             .context("read shard snapshot sequence")?
             .unwrap_or(0);
-        let recovery = wal::recover(&dir, shard_id as u32, snapshot_seq)?;
+        let max_player_seq = db.max_player_seq().context("read player baseline sequences")?;
+        let recovery = wal::recover(&dir, shard_id as u32, snapshot_seq, max_player_seq)?;
         Ok(Some(Self {
             seed_template: None,
             dir,

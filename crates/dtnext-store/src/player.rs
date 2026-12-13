@@ -30,6 +30,7 @@ macro_rules! operations {
 
 operations! {
     fn player_ids() -> Result<Vec<String>>;
+    fn max_player_seq() -> Result<u64>;
     fn has_player(uid: &str) -> Result<bool>;
 
     fn meta_get(key: &str) -> Result<Option<Vec<u8>>>;

@@ -208,6 +208,17 @@ impl RedbPlayer {
         Ok(ids)
     }
 
+    pub fn max_player_seq(&self) -> Result<u64> {
+        let txn = self.aux.db.begin_read()?;
+        let table = txn.open_table(PLAYER_META)?;
+        let mut max = 0;
+        for item in table.iter()? {
+            let (_, row) = item?;
+            max = max.max(crate::decode_seq_bytes(row.value())?);
+        }
+        Ok(max)
+    }
+
     /// 只查玩家序号行，不读取所有存档分区。
     pub fn has_player(&self, uid: &str) -> Result<bool> {
         let txn = self.aux.db.begin_read()?;
