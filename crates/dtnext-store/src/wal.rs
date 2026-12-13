@@ -240,12 +240,6 @@ fn scan_wal(path: &Path, start: u64, mode: Scan<'_>) -> Result<WalScan> {
     })
 }
 
-/// 解析文件名 wal-<start_seq>.log 的起始序号。
-fn wal_start_seq(name: &str) -> Option<u64> {
-    let raw = name.strip_prefix("wal-")?.strip_suffix(".log")?;
-    raw.parse().ok()
-}
-
 /// 列出目录下所有 WAL 文件，按起始序号升序。
 fn list_wal_files(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     let entries = match fs::read_dir(dir) {
@@ -257,10 +251,19 @@ fn list_wal_files(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if let Some(start) = wal_start_seq(name) {
-            files.push((start, entry.path()));
-        }
+        let name = name.to_string_lossy();
+        let lower = name.to_ascii_lowercase();
+        let Some(raw) = lower.strip_prefix("wal-").and_then(|s| s.strip_suffix(".log")) else {
+            continue;
+        };
+        // 不能把损坏的段名当成没有日志，也不能把同一序号的别名当成新写段。
+        let start = raw.parse::<u64>().with_context(|| format!("invalid WAL segment name {name}"))?;
+        ensure!(
+            name == format!("wal-{start}.log") && entry.file_type()?.is_file(),
+            "invalid WAL segment {}",
+            entry.path().display()
+        );
+        files.push((start, entry.path()));
     }
     files.sort_by_key(|(start, _)| *start);
     Ok(files)
@@ -598,10 +601,17 @@ impl RecoveryPlan {
 }
 
 /// 先只读验证检查点之后的连续记录，再开放写入与已覆盖段的回收。
-pub fn recover(dir: &Path, shard_id: u32, checkpoint: u64) -> Result<Recovery> {
+pub fn recover(dir: &Path, shard_id: u32, checkpoint: u64, max_player_seq: u64) -> Result<Recovery> {
     fs::create_dir_all(dir).with_context(|| format!("create shard dir {}", dir.display()))?;
     validate_directory_format(dir)?;
     let plan = RecoveryPlan::scan(dir, checkpoint)?;
+    // 淘汰或增量快照可使单个玩家领先于检查点，但不应超过完整日志末尾。
+    // 若复用较小的序号，新写入会在下次按玩家基线恢复时被过滤掉。
+    ensure!(
+        plan.next_seq >= max_player_seq,
+        "shard {shard_id}: WAL next sequence {} behind player baseline {max_player_seq} (checkpoint {checkpoint}); restore a consistent backup",
+        plan.next_seq
+    );
     let recovery = plan.open(dir, checkpoint)?;
     tracing::info!(
         shard = shard_id,

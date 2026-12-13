@@ -156,6 +156,17 @@ impl Sqlite {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub(super) fn max_player_seq(&self) -> Result<u64> {
+        // seq 是小端 BLOB，不能用 SQL MAX 按字典序比较。
+        let mut stmt = self.conn.prepare("SELECT seq FROM player_meta")?;
+        let mut rows = stmt.query([])?;
+        let mut max = 0;
+        while let Some(row) = rows.next()? {
+            max = max.max(crate::decode_seq_bytes(row.get_ref(0)?.as_blob()?)?);
+        }
+        Ok(max)
+    }
+
     pub(super) fn has_player(&self, uid: &str) -> Result<bool> {
         let mut stmt = self
             .conn
