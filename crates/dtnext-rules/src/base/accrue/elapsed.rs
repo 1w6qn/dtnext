@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 const CLOCK: &[&str] = &["building", "elapsedThrough"];
 const LABOR_PROGRESS: &[&str] = &["building", "laborProgress"];
+const LABOR_SPEED_SCALE: f64 = 10_000.0;
 // 正常情况下限于房间库存与有限的暖机／心情档；挡住异常导入档造成的无界分段。
 const MAX_SEGMENTS: usize = 512;
 
@@ -488,7 +489,7 @@ pub(crate) fn project_labor_speed(state: &mut PlayerState) -> Result<(), RuleErr
     }
     state.set_f64(
         &["building", "status", "labor", "buffSpeed"],
-        (speed * 10_000.0).round() / 10_000.0,
+        (speed * LABOR_SPEED_SCALE).round() / LABOR_SPEED_SCALE,
     )?;
     Ok(())
 }
@@ -521,8 +522,16 @@ fn advance_labor(
         private_number.unwrap_or(0.0)
     };
     let speed = 1.0 + labor["buffSpeed"].as_f64().unwrap_or(0.0).max(0.0);
-    let progress = previous + elapsed * speed / period;
-    let whole = progress.floor();
+    // 用工作秒结算，避免按秒累加 1/周期的误差把整架延迟到满仓消费之后。
+    // 仅消除万分位速率网格附近的浮点误差，不截断导入档的额外小数。
+    let work = previous * period + elapsed * speed;
+    let rounded = (work * LABOR_SPEED_SCALE).round() / LABOR_SPEED_SCALE;
+    let work = if (work - rounded).abs() <= 4.0 * f64::EPSILON * period.max(work.abs()) {
+        rounded
+    } else {
+        work
+    };
+    let whole = (work / period).floor();
     let value = labor["value"].as_i64().unwrap_or(0);
     let limit = labor["maxValue"].as_i64().unwrap_or(value);
     state.set_i64(
@@ -530,7 +539,8 @@ fn advance_labor(
         value.saturating_add(whole as i64).min(limit),
     )?;
     state.set_i64(&[base[0], base[1], base[2], "lastUpdateTime"], now)?;
-    let remainder = progress - whole;
+    let point = work - whole * period;
+    let remainder = point / period;
     ext_set(state, LABOR_PROGRESS, Value::from(remainder))?;
     // This is a public projection at the same anchor, even at full stock.
     // Leave unrecognized imported wire values intact rather than guessing their unit.
@@ -539,7 +549,7 @@ fn advance_labor(
         && (public.is_none() || public_point.is_some())
         && (0.0..1.0).contains(&remainder)
     {
-        state.set_f64(&[base[0], base[1], base[2], "processPoint"], remainder * period)?;
+        state.set_f64(&[base[0], base[1], base[2], "processPoint"], point)?;
     }
     Ok(())
 }
