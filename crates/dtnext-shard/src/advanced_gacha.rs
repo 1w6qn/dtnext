@@ -153,8 +153,10 @@ impl ShardWorker {
     ) -> ShardResult {
         self.require_purchase_allowed(uid, pool_id, true)?;
         let tables = self.resources.gacha.clone();
-        self.commit_staged_request(
+        self.commit_event_request(
             uid,
+            now,
+            tickets.op(),
             |staged, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
@@ -198,11 +200,7 @@ impl ShardWorker {
                         response::ten_advanced_gacha_body(0, &encode(items)?, delta.as_bytes())
                     }
                 };
-                Ok((ShardReply::plain(body), tickets.op()))
-            },
-            |worker, staged, (reply, operation)| {
-                worker.append_player_result(uid, now, operation, staged)?;
-                Ok(reply)
+                Ok(ShardReply::plain(body))
             },
         )
     }

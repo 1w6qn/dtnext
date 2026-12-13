@@ -64,12 +64,12 @@ impl ShardWorker {
         apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> ShardResult<serde_json::Value>,
     ) -> ShardResult {
         let mut staged = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let notices = dtnext_rules::system_push::RequestNotices::capture(&mut staged);
         let mut body = apply(&mut staged, self.resources.package.as_deref())?;
+        let mut messages = notices.take(&mut staged)?;
+        messages.extend(self.reward_notices(uid, &mut staged, now)?);
+        crate::activities::push::merge(&mut body, messages)?;
         let current = self.players.get_mut(uid).expect("player was prepared");
-        let notices = dtnext_rules::system_push::reward_notices(
-            &current.player, &mut staged, self.resources.package.as_deref(), self.resources.shop.as_deref(), now,
-        )?;
-        crate::activities::push::merge(&mut body, notices)?;
         let partitions = persist::changed_partitions(&mut current.player, &mut staged)?;
         let fields = staged.take_delta_fields(forced);
         let delta = dtnext_json::from_str(&format!("{{{fields}}}"))?;
@@ -156,8 +156,8 @@ impl ShardWorker {
         })
     }
     pub(super) fn commit_activity_vote_request(&mut self, uid: &str, now: i64, activity_id: &str, taste_choice: i64, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
-        let (counter, field) = match taste_choice { 1 => ("sweet", "sweetVote"), 2 => ("salty", "saltyVote"), _ => return self.commit_reward_request(uid, now, OP_ACTIVITY_CHECKIN, action) };
-        self.commit_staged_request(uid, action, |worker, staged, mut reply| {
+        let (counter, field) = match taste_choice { 1 => ("sweet", "sweetVote"), 2 => ("salty", "saltyVote"), _ => return self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, action) };
+        self.commit_staged_request(uid, Self::with_request_notices(action), |worker, staged, mut reply| {
             worker.attach_reward_notices(uid, staged, now, &mut reply)?;
             let current = &mut worker.players.get_mut(uid).expect("prepared vote player").player;
             let read = |state: &mut PlayerState| state.get(&["activity", "CHECKIN_VS", activity_id]).and_then(|v| v.get(field).and_then(serde_json::Value::as_i64)).unwrap_or(0);
@@ -172,7 +172,13 @@ impl ShardWorker {
         &mut self, uid: &str, now: i64, operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_reward_request(uid, now, operation, |player, package| {
+        self.commit_reward_request(uid, now, operation, Self::with_request_notices(action))
+    }
+
+    fn with_request_notices(
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult {
+        move |player, package| {
             let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
             let mut reply = action(player, package)?;
             let messages = notices.take(&mut player.player)?;
@@ -180,7 +186,7 @@ impl ShardWorker {
                 reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();
             }
             Ok(reply)
-        })
+        }
     }
 
     pub(super) fn commit_current_mission_request(
