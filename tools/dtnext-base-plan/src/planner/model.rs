@@ -48,8 +48,7 @@ impl<'a> Model<'a> {
         let gold_formula = unlocked
             .values()
             .find(|f| f.item_id == GOLD_BAR)
-            .map(|f| f.formula_id.clone())
-            .ok_or_else(|| anyhow::anyhow!("no unlocked free gold bar formula"))?;
+            .map(|f| f.formula_id.clone());
         let exp_formula = unlocked
             .values()
             .filter(|f| exp_items.contains_key(&f.item_id))
@@ -96,22 +95,26 @@ impl<'a> Model<'a> {
                     production.enabled = policy.is_some();
                     match policy {
                         None => {
-                            production.options.push(gold_formula.clone());
-                            if let Some(original) = current_formula(state, &id).filter(|f| {
-                                f != &gold_formula && formulas.get(f).is_some_and(free_formula)
-                            }) {
-                                production.options.push(original);
+                            if let Some(gold) = &gold_formula {
+                                production.options.push(gold.clone());
+                                if let Some(original) = current_formula(state, &id).filter(|f| {
+                                    f != gold && unlocked.contains_key(f.as_str())
+                                }) {
+                                    production.options.push(original);
+                                }
                             }
                         }
                         Some(Production::Mode(ProductionMode::Keep)) => (),
                         Some(Production::Mode(ProductionMode::Gold)) => {
-                            production.mandatory = Some(gold_formula.clone())
+                            production.mandatory = Some(gold_formula.clone().ok_or_else(|| {
+                                anyhow::anyhow!("no unlocked free gold bar formula for {id}")
+                            })?)
                         }
                         Some(Production::Mode(ProductionMode::Experience)) => {
                             production.mandatory = Some(get_exp()?)
                         }
                         Some(Production::Mode(ProductionMode::Auto)) => {
-                            production.options.push(gold_formula.clone());
+                            production.options.extend(gold_formula.clone());
                             if let Some(exp) = exp_formula.clone() {
                                 if options.objective == Objective::Experience {
                                     production.options.insert(0, exp);
@@ -162,8 +165,7 @@ impl<'a> Model<'a> {
         }
         rooms.sort_by(|a, b| a.id.cmp(&b.id));
         ensure!(
-            rooms.iter().any(|r| r.kind == "TRADING")
-                && rooms.iter().any(|r| r.kind == "MANUFACTURE"),
+            rooms.iter().any(|r| matches!(r.kind.as_str(), "TRADING" | "MANUFACTURE")),
             "no eligible finished trade/manufacturing rooms"
         );
         let mut shortlist = BTreeMap::<String, Vec<(i64, usize)>>::new();

@@ -81,6 +81,33 @@ pub(super) fn validate(
     Ok(())
 }
 
+// 库存中的实际订单已覆盖目标时，可按缺口排产，避免为整条队列预付无用材料。
+fn queued_shards(state: &mut PlayerState, slot: &str, mut goal: i64) -> Option<i64> {
+    if goal == 0 {
+        return Some(0);
+    }
+    let stock = state.get(&["building", "rooms", "TRADING", slot, "stock"])?;
+    let mut needed = 0_i64;
+    for order in stock.as_array()? {
+        let gain = &order["gain"];
+        if gain["id"].as_str() != Some(ORUNDUM) || gain["type"].as_str() != Some("DIAMOND_SHD") {
+            continue;
+        }
+        let value = gain["count"].as_i64().filter(|n| *n > 0)?;
+        for cost in order["delivery"].as_array()? {
+            if cost["id"].as_str() != Some(SHARD) {
+                return None;
+            }
+            needed = needed.checked_add(cost["count"].as_i64().filter(|n| *n > 0)?)?;
+        }
+        goal = goal.saturating_sub(value);
+        if goal <= 0 {
+            return Some(needed);
+        }
+    }
+    None
+}
+
 // 同时保留收益高的班表和尚未结成订单但有玉/碎片进度的班表。
 pub(super) fn retain_frontier(nodes: &mut Vec<Node>, beam: usize, goal: i64, model: &Model<'_>) {
     let mut all: Vec<Option<Node>> = std::mem::take(nodes).into_iter().map(Some).collect();
@@ -127,6 +154,7 @@ impl Model<'_> {
         state: &mut PlayerState,
         active: bool,
         spent: &BTreeMap<String, i64>,
+        delivered: i64,
         actions: &mut Vec<Action>,
     ) {
         let Some(plan) = &self.options.orundum else {
@@ -147,7 +175,12 @@ impl Model<'_> {
             ])
             .unwrap_or_default()
             .max(0);
-        let unsettled = if same_paid_recipe {
+        let prepaid = same_paid_recipe
+            && rules::ext::ext_get_i64(
+                state,
+                &["building", "manufactureReservations", factory, "remaining"],
+            ) == Some(remaining);
+        let unsettled = if same_paid_recipe && !prepaid {
             state
                 .get_i64(&[
                     "building",
@@ -162,26 +195,41 @@ impl Model<'_> {
             0
         };
         let recipe = &self.formulas[&plan.formula];
+        // 服务端换方时对整队列预扣。仅看预算上限会在仓库或钱包不足时丢掉整条可行路线。
+        let mut units = BTreeMap::<Option<&str>, i64>::new();
+        for c in recipe.costs.iter().filter(|c| c.count > 0) {
+            let id = (c.ty != "GOLD").then_some(c.id.as_str());
+            let cost = units.entry(id).or_default();
+            *cost = cost.saturating_add(c.count);
+        }
         let mut budget_runs = i64::MAX;
-        if !plan.material_budget.is_empty() {
-            // 同一材料若在配方里分多项，按合计用量限制投产次数。
-            let mut units = BTreeMap::<&str, i64>::new();
-            for c in &recipe.costs {
-                if c.count > 0 && c.ty != "GOLD" && plan.material_budget.contains_key(&c.id) {
-                    let cost = units.entry(&c.id).or_default();
-                    *cost = cost.saturating_add(c.count);
-                }
-            }
-            for (id, cost) in units {
-                let left =
-                    plan.material_budget[id].saturating_sub(spent.get(id).copied().unwrap_or(0));
-                budget_runs = budget_runs.min(left.max(0) / cost);
+        for (id, cost) in units {
+            let available = if let Some(id) = id {
+                let stock = state.inventory_count(id);
+                plan.material_budget.get(id).map_or(stock, |limit| {
+                    stock.min(limit.saturating_sub(spent.get(id).copied().unwrap_or(0)))
+                })
+            } else {
+                state.get_i64(&["status", "gold"]).unwrap_or_default()
+            };
+            budget_runs = budget_runs.min(available.max(0) / cost);
+        }
+        let funded = if prepaid { remaining } else { 0 };
+        let mut queue = self.input_capacity.min(
+            budget_runs
+                .saturating_sub(unsettled)
+                .max(0)
+                .saturating_add(funded),
+        );
+        if active {
+            let goal = plan.min.saturating_sub(delivered).max(0);
+            if let Some(shards) = queued_shards(state, &plan.trade_slot, goal) {
+                let missing = shards.saturating_sub(state.inventory_count(SHARD)).max(0);
+                let runs = missing.saturating_add(recipe.count - 1) / recipe.count;
+                queue = queue.min(runs.saturating_sub(unsettled).max(0));
             }
         }
-        let queue = self
-            .input_capacity
-            .min(budget_runs.saturating_sub(unsettled).max(0));
-        if active && (queue > 0 || unsettled > 0 && budget_runs >= unsettled) {
+        if active && queue > 0 {
             let refill = remaining <= self.input_capacity / 3 && queue > remaining;
             let trim = remaining > queue;
             if !running || !same_paid_recipe || refill || trim {
@@ -191,13 +239,13 @@ impl Model<'_> {
                     Some(queue),
                 ));
             }
-        } else if !running || current.as_ref() != Some(&self.gold_formula) {
+        } else if let Some(gold) = self
+            .gold_formula
+            .as_ref()
+            .filter(|gold| !running || current.as_ref() != Some(*gold))
+        {
             // 没有新的预算时仍可开玉贸易，用期初库存/已支付的碎片交单。
-            actions.push(Action::Formula(
-                factory.clone(),
-                self.gold_formula.clone(),
-                None,
-            ));
+            actions.push(Action::Formula(factory.clone(), gold.clone(), None));
         }
         let trade = &plan.trade_slot;
         let strategy = if active { "O_DIAMOND" } else { "O_GOLD" };
