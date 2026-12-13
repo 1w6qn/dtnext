@@ -6,6 +6,8 @@ use super::economy::Economy;
 use super::effects::EffectState;
 use crate::RuleError;
 
+const SLUG_TRAINING: &str = "enemyeffect_5_1";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpecialPreparation {
@@ -74,18 +76,13 @@ impl SpecialPreparation {
         }
 
         // 内容表标记回合并定义事件。以下模式到事件族的映射是服务端近似规则。
+        let bounties = |prefix| bounty_candidates(season, prefix, regulation.map(|_| round));
         let (id, mut candidates) = match round {
-            3 => (
-                "enemy_initial_1",
-                bounty_candidates(season, "enemyeffect_3_"),
-            ),
+            3 => ("enemy_initial_1", bounties("enemyeffect_3_")),
             6 => ("equip_free_2", equipment_candidates(season)),
             9 if ordinary => ("buff_select_1", tactic_candidates(season)),
-            9 => ("bossInitial_1", bounty_candidates(season, "enemyeffect_b_")),
-            11 => (
-                "bounty_hunter_1",
-                bounty_candidates(season, "enemyeffect_16_"),
-            ),
+            9 => ("bossInitial_1", bounties("enemyeffect_b_")),
+            11 => ("bounty_hunter_1", bounties("enemyeffect_16_")),
             _ => return Err(RuleError::internal("缺少卫戍协议机变回合处理")),
         };
         if let Some(economy) = regulation {
@@ -104,6 +101,7 @@ impl SpecialPreparation {
                 });
             }
         }
+        let high_bounty = regulation.is_some() && id == "bossInitial_1";
         let repeatable = regulation.is_some() && matches!(id, "buff_select_1" | "equip_free_2");
         let id = if multi {
             id.to_string()
@@ -120,9 +118,19 @@ impl SpecialPreparation {
             return Err(RuleError::internal("缺少卫戍协议机变事件或候选"));
         }
         candidates.sort_unstable();
-        candidates.shuffle(&mut StdRng::seed_from_u64(seed));
+        let mut rng = StdRng::seed_from_u64(seed);
+        candidates.shuffle(&mut rng);
         let slots = if multi { 6 } else { 3 };
-        if repeatable && candidates.len() < slots {
+        if high_bounty {
+            if !bounty_effect(season, SLUG_TRAINING).is_some_and(|effect| {
+                !effect.reward_on_victory && effect.coin == 0 && effect.count == 1 && effect.rounds == 1
+            }) {
+                return Err(RuleError::internal("缺少卫戍协议源石虫特训"));
+            }
+            candidates.truncate(slots - 1);
+            candidates.push(SLUG_TRAINING);
+            candidates.shuffle(&mut rng);
+        } else if repeatable && candidates.len() < slots {
             // 装备与战术允许重复，仍按独立槽号轮选。
             candidates = candidates.into_iter().cycle().take(slots).collect();
         }
@@ -230,13 +238,36 @@ fn equipment_candidates(season: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn bounty_candidates<'a>(season: &'a Value, prefix: &str) -> Vec<&'a str> {
+fn bounty_candidates<'a>(
+    season: &'a Value,
+    legacy_prefix: &str,
+    regulation_round: Option<u8>,
+) -> Vec<&'a str> {
     season["effectBuffInfoDataDict"]
         .as_object()
         .into_iter()
         .flatten()
         .map(|(id, _)| id.as_str())
-        .filter(|id| id.starts_with(prefix) && bounty_effect(season, id).is_some())
+        .filter(|id| {
+            let Some(round) = regulation_round else {
+                return id.starts_with(legacy_prefix) && bounty_effect(season, id).is_some();
+            };
+            let Some((family, _)) = id.strip_prefix("enemyeffect_").and_then(|s| s.split_once('_')) else {
+                return false;
+            };
+            let Some(effect) = bounty_effect(season, id) else {
+                return false;
+            };
+            if effect.reward_on_victory || effect.coin == 0 {
+                return false;
+            }
+            match round {
+                9 => matches!(family, "3" | "b") && effect.rounds == 1,
+                3 | 11 => matches!(family.parse::<u8>(), Ok(10..=20))
+                    && (effect.rounds == 2 || (round == 11 && effect.rounds == 1)),
+                _ => false,
+            }
+        })
         .collect()
 }
 
@@ -251,7 +282,12 @@ fn bounty_effect(season: &Value, effect_id: &str) -> Option<BountyEffect> {
     };
     let enemy_id = blackboard(effect, "enemy_id")?["valueStr"].as_str()?;
     let count = u8::try_from(board_integer(effect, "count")?).ok()?;
-    let coin = u8::try_from(board_integer(effect, "coin")?).ok()?;
+    // FlatBuffers 可省略源石虫特训黑板中值为零的数值字段。
+    let coin = if effect_id == SLUG_TRAINING && blackboard(effect, "coin")?["value"].is_null() {
+        0
+    } else {
+        u8::try_from(board_integer(effect, "coin")?).ok()?
+    };
     let rounds = u8::try_from(board_integer(effect, "round")?).ok()?;
     if enemy_id.is_empty() || count == 0 || rounds == 0 {
         return None;
