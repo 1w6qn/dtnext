@@ -466,7 +466,7 @@ pub fn choose_initial_relic(
     pkg: &Package,
     now: i64,
     select: &str,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let theme = common::require_theme(state)?;
     if theme == "rogue_6" {
         return super::blackstream_opening::choose_band(state, pkg, now, select);
@@ -478,16 +478,16 @@ pub fn choose_initial_relic(
         .iter()
         .position(|e| e.get("type").and_then(Value::as_str) == Some("GAME_INIT_RELIC"))
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if theme == "rogue_1" && event_index != 0 {
         return Err(RuleError::bad_request("请先完成当前古堡开局步骤"));
     }
     if matches!(theme.as_str(), "rogue_2" | "rogue_3") && event_index != 0 {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let Some((key, relic)) = super::opening::resolve_initial_relic(&pending[event_index], select) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let relic_id = relic
         .get("id")
@@ -495,7 +495,7 @@ pub fn choose_initial_relic(
         .unwrap_or_default()
         .to_string();
     if relic_id.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let count = relic.get("count").and_then(Value::as_i64).unwrap_or(1);
     // 岁影回音（rogue_5_band_23）实际授予 ^bandId_\d+$ 组合变体之一；内容包里有变体才替换。
@@ -640,18 +640,19 @@ pub fn choose_initial_relic(
         current["inventory"] = inventory;
         current["module"] = module;
         current["troop"] = troop;
-        super::sarkaz_relics::on_gain(
+        let pushes = super::sarkaz_relics::on_gain(
             state, pkg, &detail, &mut current, &mut player, &granted_id, now,
         )?;
         current["player"] = player;
-        return super::sarkaz_mechanics::write_current(state, current);
+        super::sarkaz_mechanics::write_current(state, current)?;
+        return Ok(pushes);
     }
     super::recruit_effects::freeze_caerula_tactical_upgrades(state, pkg, &granted_id)?;
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
     state.set_value(&["rlv2", "current", "troop"], troop)?;
-    Ok(())
+    Ok(Vec::new())
 }
 
 /// 选择深入调查开局探索工具（GAME_INIT_EXPLORE_TOOL）。

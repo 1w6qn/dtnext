@@ -120,10 +120,15 @@ impl ShardWorker {
             OP_RLV2_CHOOSE_INITIAL_RELIC,
             |player, package| {
                 let before = player.player.version();
-                dtnext_rules::rlv2::choose_initial_relic(&mut player.player, package, now, select)?;
+                let pushes = dtnext_rules::rlv2::choose_initial_relic(
+                    &mut player.player, package, now, select,
+                )?;
+                let pushes = rlv2_optional_push_bytes(&pushes);
                 let changed = player.player.version() != before;
                 let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_choose_initial_relic_body(None, part.as_bytes()))))
+                Ok((changed, ShardReply::plain(response::rlv2_choose_initial_relic_body(
+                    pushes.as_deref(), part.as_bytes(),
+                ))))
             },
         )
     }
@@ -1022,16 +1027,14 @@ impl ShardWorker {
         now: i64,
         route: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_rlv2_progression_request(
             uid,
             now,
             OP_RLV2_GRID_ZONE_MOVE_TO,
             |player, package| {
-                let package = package
-                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理网格区域移动"))?;
                 let pushes = dtnext_rules::rlv2::grid_move_to(&mut player.player, package, now, route)?;
                 let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_grid_zone_move_to_body(&rlv2_push_bytes(&pushes), part.as_bytes())))
+                Ok((true, ShardReply::plain(response::rlv2_grid_zone_move_to_body(&rlv2_push_bytes(&pushes), part.as_bytes()))))
             },
         )
     }
@@ -1045,14 +1048,11 @@ impl ShardWorker {
         squad: &serde_json::Value,
     ) -> ShardResult {
         let battle_id = training_battle_id(now, uid);
-        self.commit_user_request_checked(
+        self.commit_rlv2_progression_request(
             uid,
             now,
             OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START,
             move |player, package| {
-                let package = package.ok_or_else(|| {
-                    ShardError::internal("内容包未加载，无法处理网格区域战斗")
-                })?;
                 let pushes = dtnext_rules::rlv2::grid_move_and_battle_start(
                     &mut player.player,
                     package,
@@ -1064,7 +1064,7 @@ impl ShardWorker {
                 )?;
                 let part = player.take_delta_part();
                 let battle_id_bytes = serde_json::to_vec(&battle_id)?;
-                Ok(ShardReply::plain(response::rlv2_grid_zone_move_and_battle_start_body(
+                Ok((true, ShardReply::plain(response::rlv2_grid_zone_move_and_battle_start_body(
                     &rlv2_push_bytes(&pushes),
                     0,
                     &battle_id_bytes,
@@ -1073,22 +1073,21 @@ impl ShardWorker {
                     false,
                     false,
                     part.as_bytes(),
-                )))
+                ))))
             },
         )
     }
 
     pub(super) fn rlv2_grid_zone_empty_step(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_rlv2_progression_request(
             uid,
             now,
             OP_RLV2_GRID_ZONE_EMPTY_STEP,
             |player, package| {
-                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理网格行动"))?;
                 let pushes = dtnext_rules::rlv2::grid_empty_step(&mut player.player, package, now)?;
                 let pushes = rlv2_optional_push_bytes(&pushes);
                 let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_grid_zone_empty_step_body(part.as_bytes(), pushes.as_deref())))
+                Ok((true, ShardReply::plain(response::rlv2_grid_zone_empty_step_body(part.as_bytes(), pushes.as_deref()))))
             },
         )
     }
@@ -1098,18 +1097,18 @@ impl ShardWorker {
         uid: &str,
         now: i64,
     ) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_rlv2_progression_request(
             uid,
             now,
             OP_RLV2_GRID_ZONE_READ_STEP_ZERO,
             |player, package| {
-                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法确认网格行动"))?;
+                let before = player.player.version();
                 let pushes = dtnext_rules::rlv2::grid_read_step_zero(&mut player.player, package, now)?;
                 let pushes = rlv2_optional_push_bytes(&pushes);
                 let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_grid_zone_read_step_zero_body(
+                Ok((player.player.version() != before, ShardReply::plain(response::rlv2_grid_zone_read_step_zero_body(
                     part.as_bytes(), pushes.as_deref(),
-                )))
+                ))))
             },
         )
     }
@@ -1122,7 +1121,9 @@ pub(super) fn captures_transition(op: u16) -> bool {
         OP_RLV2_CHOOSE_BATTLE_REWARD | OP_RLV2_FINISH_BATTLE_REWARD | OP_RLV2_SELECT_CHOICE |
         OP_RLV2_RECRUIT_CHAR | OP_RLV2_RECRUIT_ASSIST_CHAR | OP_RLV2_DICE_CHOICE |
         OP_RLV2_SHOP_ACTION | OP_RLV2_REFRESH_SHOP | OP_RLV2_SCRAP_DISCARD |
-        OP_RLV2_CONFIRM_ZONE_REWARD
+        OP_RLV2_CONFIRM_ZONE_REWARD | OP_RLV2_GRID_ZONE_MOVE_TO |
+        OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START | OP_RLV2_GRID_ZONE_EMPTY_STEP |
+        OP_RLV2_GRID_ZONE_READ_STEP_ZERO
     )
 }
 

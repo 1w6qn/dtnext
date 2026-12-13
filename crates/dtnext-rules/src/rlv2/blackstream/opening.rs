@@ -523,7 +523,7 @@ pub(in crate::rlv2) fn choose_band(
     pkg: &Package,
     now: i64,
     select: &str,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let mut current = state.get(&["rlv2", "current"]).ok_or_else(out_of_order)?;
     let mut player = current["player"].clone();
     let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
@@ -531,7 +531,7 @@ pub(in crate::rlv2) fn choose_band(
         .iter()
         .position(|event| event["type"] == "GAME_INIT_RELIC")
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if index != 0 {
         return Err(out_of_order());
@@ -540,7 +540,7 @@ pub(in crate::rlv2) fn choose_band(
         .and_then(|(_, relic)| relic["id"].as_str())
         .filter(|id| !id.is_empty())
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let id = id.to_owned();
     pending.remove(index);
@@ -548,7 +548,7 @@ pub(in crate::rlv2) fn choose_band(
     let mut candidate = state.fork();
     add_inventory_relic(&mut current, &id, now);
     training_effects::apply_band(&mut candidate, pkg, THEME, &id, &mut current["troop"])?;
-    scrap::apply_band(&mut candidate, pkg, &mut current, &id, now)?;
+    let mut pushes = scrap::apply_band(&mut candidate, pkg, &mut current, &id, now)?;
     let detail = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)
         .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
@@ -569,7 +569,7 @@ pub(in crate::rlv2) fn choose_band(
                     && !reward.starts_with("pool_scrap_")
                     && scrap::kind(pkg, &reward).is_none()
                 {
-                    blackstream_relics::grant_effect(
+                    pushes.extend(blackstream_relics::grant_effect(
                         &mut candidate,
                         pkg,
                         &detail,
@@ -579,7 +579,7 @@ pub(in crate::rlv2) fn choose_band(
                         amount as i64,
                         now,
                         &format!("band|{id}|{reward}"),
-                    )?;
+                    )?);
                 }
             }
             _ => {}
@@ -587,7 +587,7 @@ pub(in crate::rlv2) fn choose_band(
     }
     save(&mut candidate, &mut current, player, false)?;
     *state = candidate;
-    Ok(())
+    Ok(pushes)
 }
 
 pub(in crate::rlv2) fn finish_event(
