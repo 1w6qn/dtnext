@@ -3,6 +3,8 @@
 param(
     [Parameter(ParameterSetName = 'Release')][switch]$Release,
     [Parameter(ParameterSetName = 'Production')][switch]$Production,
+    [Parameter(ParameterSetName = 'Debug')]
+    [Parameter(ParameterSetName = 'Release')][switch]$ServerOnly,
     [switch]$Offline
 )
 . (Join-Path $PSScriptRoot 'env.ps1')
@@ -13,7 +15,11 @@ try {
     $cargoArgs = @('build')
     if ($Offline) { $cargoArgs += '--offline' }
     if (-not $Production) {
-        $cargoArgs += '--workspace'
+        if ($ServerOnly) {
+            $cargoArgs += @('-p', 'dtnext-bin', '--bin', 'dtnext')
+        } else {
+            $cargoArgs += '--workspace'
+        }
         if ($Release) { $cargoArgs += '--release' }
         exit (Invoke-VersionedCargo -Repo $repo -CargoArguments $cargoArgs)
     }

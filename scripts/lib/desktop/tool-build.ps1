@@ -27,6 +27,9 @@ function Invoke-VersionedCargo {
     }
     $artifacts = @{}; $reported = @{}
     & $Cargo @CargoArguments '--message-format=json-render-diagnostics' | ForEach-Object {
+        # 跳过普通依赖的产物消息，桥 DLL 没有 executable 字段值，仍需从 filenames 提取。
+        if ($_.Contains('"reason":"compiler-artifact"') -and
+            $_.Contains('"executable":null') -and -not $_.Contains('il2cpp_bridge.dll')) { return }
         try { $event = $_ | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
         catch { [Console]::Error.WriteLine($_); return }
         if ($event.reason -eq 'compiler-message' -and $event.message.rendered) {
