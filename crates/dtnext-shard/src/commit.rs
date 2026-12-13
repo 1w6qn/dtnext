@@ -103,13 +103,19 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn reward_notices(
+        &self, uid: &str, staged: &mut PlayerState, now: i64,
+    ) -> Result<Vec<serde_json::Value>, ShardError> {
+        let previous = &self.players.get(uid).expect("prepared player").player;
+        Ok(dtnext_rules::system_push::reward_notices(
+            previous, staged, self.resources.package.as_deref(), self.resources.shop.as_deref(), now,
+        )?)
+    }
+
     pub(super) fn attach_reward_notices(
         &self, uid: &str, staged: &mut PlayerState, now: i64, reply: &mut ShardReply,
     ) -> Result<(), ShardError> {
-        let previous = &self.players.get(uid).expect("prepared player").player;
-        let messages = dtnext_rules::system_push::reward_notices(
-            previous, staged, self.resources.package.as_deref(), self.resources.shop.as_deref(), now,
-        )?;
+        let messages = self.reward_notices(uid, staged, now)?;
         if !messages.is_empty() {
             reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();
         }

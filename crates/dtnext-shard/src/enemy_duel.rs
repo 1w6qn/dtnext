@@ -34,7 +34,7 @@ impl ShardWorker {
             return ShardReply::json(&json!({ "mode": mode, "playerBrief": brief }));
         }
 
-        self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, |player, package| {
+        let apply = |player: &mut PlayerWorker, package: Option<&dtnext_data::Package>| {
             let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
             let result = if matches!(action, "singleBattleStart" | "multiBattleStart") {
                 let sequence = player.player.get_i64(SEQUENCE).unwrap_or_default();
@@ -64,7 +64,12 @@ impl ShardWorker {
             }
             let push = notices.take(&mut player.player)?;
             Ok(ShardReply::plain(reply_with_delta(player, result, push)?))
-        })
+        };
+        if matches!(action, "claimMilestone" | "claimAllMilestones") {
+            self.commit_reward_request(uid, now, persist::OP_ENEMY_DUEL, apply)
+        } else {
+            self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, apply)
+        }
     }
 }
 

@@ -30,7 +30,7 @@ impl ShardWorker {
         } else {
             AppendDurability::Flush
         };
-        self.commit_user_partitions(uid, now, persist::OP_MULTIPLAY_V3, durability, |player, package| {
+        self.commit_staged_request(uid, |player, package| {
             let package = package.ok_or_else(|| RuleError::internal("缺少促融共竞内容包"))?;
             let mut response =
                 multiplay_v3::execute(&mut player.player, package, uid, now, action, args)?;
@@ -47,6 +47,19 @@ impl ShardWorker {
             }
             let bytes = serde_json::to_vec(&response)?;
             Ok(ShardReply::plain(bytes))
+        }, |worker, staged, mut reply| {
+            if action == Action::RecordOutcome {
+                let messages = worker.reward_notices(uid, staged, now)?;
+                if !messages.is_empty() {
+                    let activity = args["activityId"].as_str().ok_or_else(|| RuleError::internal("缺少促融共竞活动 ID"))?;
+                    let scene = args["sceneId"].as_str().ok_or_else(|| RuleError::internal("缺少促融共竞对局 ID"))?;
+                    dtnext_rules::system_push::enqueue_scene_rewards(staged, activity, scene, messages)?;
+                }
+            } else if matches!(action, Action::BattleFinish | Action::GuideBattleFinish | Action::CommitAlbum) {
+                worker.attach_reward_notices(uid, staged, now, &mut reply)?;
+            }
+            worker.append_player_result_durable(uid, now, persist::OP_MULTIPLAY_V3, staged, durability)?;
+            Ok(reply)
         })
     }
 }
