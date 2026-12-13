@@ -91,6 +91,18 @@ impl BossSimulation {
         self.damage_by_seat = track_titles.then(BTreeMap::new);
     }
 
+    pub(super) fn group_of(&self, seat: usize) -> Option<i32> {
+        self.groups.get(&u8::try_from(seat).ok()?).copied()
+    }
+
+    pub(super) fn deployment_groups(&self) -> Vec<Vec<u8>> {
+        let mut groups = BTreeMap::<i32, Vec<u8>>::new();
+        for (&seat, &group) in &self.groups {
+            groups.entry(group).or_default().push(seat);
+        }
+        groups.into_values().collect()
+    }
+
     pub fn history_for(&self, seat: u8) -> BTreeMap<i32, Vec<StepAction>> {
         self.history
             .keys()

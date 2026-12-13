@@ -562,6 +562,10 @@ impl Room {
         if advanced {
             self.changed();
         }
+        let observer = observation(args);
+        if self.resolve_observer(seat, observer) != observer {
+            return Ok(self.view_observing(seat, false, data, observer));
+        }
         Ok(json!({
             "bossFrame":true, "actions":actions, "lastSavedStep":last_saved_step,
         }))
@@ -1876,7 +1880,7 @@ impl Room {
                 let seat = &mut self.seats[index];
                 let round = int(args, "round");
                 if round < i64::from(seat.run.round) || seat.report.is_some() {
-                    return Ok(self.view(index, team, data));
+                    return Ok(self.view_observing(index, team, data, observation(args)));
                 }
                 if round != i64::from(seat.run.round) {
                     return Err(RuleError::bad_request("卫戍协议战报回合不匹配"));
@@ -2295,6 +2299,23 @@ impl Room {
         self.view_observing(index, team, data, None)
     }
 
+    fn resolve_observer(&self, index: usize, requested: Option<usize>) -> Option<usize> {
+        let target = requested?;
+        let boss = self.boss.as_ref().filter(|_| self.phase == RoomPhase::Battle);
+        let group = boss.and_then(|battle| battle.group_of(index));
+        let available = |seat: usize| {
+            seat != index && self.seats.get(seat).is_some_and(Seat::alive)
+                && (group.is_none() || boss.and_then(|battle| battle.group_of(seat)) == group)
+        };
+        if available(target) {
+            Some(target)
+        } else if self.seats[index].alive() {
+            None
+        } else {
+            (0..self.seats.len()).find(|&seat| available(seat))
+        }
+    }
+
     fn view_observing(
         &self,
         index: usize,
@@ -2302,7 +2323,7 @@ impl Room {
         data: &AutoChessData,
         observer: Option<usize>,
     ) -> Value {
-        let observer = observer.filter(|&target| target < self.seats.len() && target != index);
+        let observer = self.resolve_observer(index, observer);
         let seat = &self.seats[index];
         let selected = observer.unwrap_or(index);
         let own = &seat.run;
@@ -2390,7 +2411,11 @@ impl Room {
         view["boss"] = self.boss.as_ref().map(|boss| json!({
             "history":boss.history_for(index as u8), "lastSavedStep":boss.last_saved_step(), "teamHp":boss.team_hp,
         })).unwrap_or(Value::Null);
-        view["groups"] = json!(self.groups());
+        // 领袖开战后，退出席仍属于原始部署，不能重排其他席位的组号和敌波归属。
+        view["groups"] = match self.boss.as_ref().filter(|_| self.phase == RoomPhase::Battle) {
+            Some(boss) => json!(boss.deployment_groups()),
+            None => json!(self.groups()),
+        };
         if let Some(help) = self.help.as_ref() {
             let players = help
                 .defenders
