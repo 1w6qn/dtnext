@@ -636,6 +636,9 @@ impl Desktop {
         {
             return;
         }
+        // 读取失败时不能继续把旧报告作为当前存档显示。
+        self.saves.library.overview = None;
+        self.saves.library.list_cache.get_mut().clear();
         self.saves.library.source = Some(source);
         self.saves.library.stronghold.reset_editor();
         let prepared = (|| {
