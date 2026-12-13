@@ -18,7 +18,13 @@ for ($attempt = 0; $attempt -lt 4; $attempt++) {
     }
 }
 try {
-    try { $status = (Invoke-DesktopManageRequest $session 'players/1/partitions/status').json }
+    try {
+        $row = Invoke-DesktopManageRequest $session 'players/1/partitions/status'
+        if ($row.uid -cne '1' -or $row.key -cne 'status' -or $null -eq $row.json) {
+            throw '玩家状态未返回或与当前存档不符，请刷新核对。'
+        }
+        $status = $row.json
+    }
     catch {
         if ($_.Exception.Message -cne '管理查询失败：HTTP 404') { throw }
         @{found=$false;source='live'} | ConvertTo-Json -Compress
@@ -90,5 +96,5 @@ try {
         operatorCount=if ($null -ne $chars) {@($chars.PSObject.Properties).Count} else {$null};
         exp=$status.exp; maxAp=$status.maxAp; socialPoint=$status.socialPoint; recruitLicense=$status.recruitLicense;
         operators=$operators; items=$items; squads=$squads; drawHistory=$drawHistory; replays=$savedReplays; shopStatus=$shopStatus; rogue=$rogue; building=$building; stronghold=$stronghold
-    } | ConvertTo-Json -Compress -Depth 8
+    } | ConvertTo-Json -Compress -Depth 40
 } finally { $session.Client.Dispose() }

@@ -25,7 +25,7 @@ use crate::{
     window::{button, card, page_tabs},
 };
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Target {
     owner: u32,
     uid: String,
@@ -105,14 +105,47 @@ pub(crate) struct SavesPage {
     backups: Option<BackupList>,
     plan: Option<Plan>,
     receipt: Option<String>,
-    pending_origin: Option<PendingOrigin>,
+    pending_write: Option<PendingWrite>,
 }
 
-struct PendingOrigin {
-    owner: u32,
-    uid: String,
-    source: Option<String>,
-    restoring: bool,
+struct PendingWrite {
+    target: Target,
+    plan: Plan,
+}
+
+impl PendingWrite {
+    fn receipt(&self, result: &Value) -> Result<&'static str> {
+        ensure!(result["uid"] == self.target.uid, "存档回执目标不匹配");
+        let rescue = || result["rescueId"].as_str().is_some_and(|id| hex_token(id, 32));
+        let action = result["saveAction"].as_str();
+        match &self.plan.operation {
+            Operation::Create(id) if action == Some("backup-create")
+                && result["backup"]["id"] == *id => match result["alreadyCreated"].as_bool() {
+                    Some(false) => Ok("已创建备份"),
+                    Some(true) => Ok("该备份已存在"),
+                    None => anyhow::bail!("缺少创建备份确认"),
+                },
+            Operation::Delete(id) if action == Some("backup-delete") && result["id"] == *id => {
+                Ok("已删除备份")
+            }
+            Operation::Restore(id) if action == Some("backup-restore") && result["id"] == *id => {
+                match result["applied"].as_bool() {
+                    Some(false) => Ok("当前存档与备份一致"),
+                    Some(true) if rescue() => Ok("已恢复存档"),
+                    _ => anyhow::bail!("缺少恢复确认或救援备份编号"),
+                }
+            }
+            Operation::Import(_) if result["applied"] == true
+                && result["existed"] == self.plan.replace
+                && result["sourceUid"].as_str() == self.plan.source_uid.as_deref()
+                && if self.plan.replace {
+                    action == Some("import-replace") && rescue()
+                } else {
+                    action == Some("import-create")
+                } => Ok("已导入存档"),
+            _ => anyhow::bail!("操作回执与预览不符"),
+        }
+    }
 }
 
 enum Action {
@@ -154,6 +187,7 @@ struct Plan {
     replace: bool,
     review: Option<Review>,
     official_source: Option<String>,
+    source_uid: Option<String>,
 }
 
 impl Plan {
@@ -236,6 +270,7 @@ impl Plan {
                     .filter(|id| hex_token(id, 32))
                     .context("未生成备份 ID")?
                     .to_owned();
+                ensure!(list.find(id).is_none(), "备份编号已使用，请重新预览");
                 review.allowed = list.entries.len() < list.limit;
                 review.lines.push(if review.allowed {
                     format!("保存当前玩家的完整分区快照，占用一个备份位。备份 ID {id}")
@@ -293,6 +328,7 @@ impl Plan {
                 );
                 self.guard = Some(token(result, "sourceHash")?);
                 self.replace = result["existed"].as_bool().context("缺少目标状态")?;
+                self.source_uid = result["sourceUid"].as_str().map(str::to_owned);
                 review.lines.push(format!("源文件　{}", path_text(file)));
                 let source = [
                     result["sourceUid"]
@@ -340,7 +376,7 @@ impl SavesPage {
             backups: None,
             plan: None,
             receipt: None,
-            pending_origin: None,
+            pending_write: None,
         }
     }
 
@@ -349,10 +385,10 @@ impl SavesPage {
         self.target = None;
         self.backups = None;
         self.plan = None;
-        self.receipt = None;
     }
 
     pub(crate) fn invalidate_preview(&mut self) {
+        self.receipt = None;
         self.library.invalidate();
         self.invalidate_backup_preview();
     }
@@ -376,7 +412,6 @@ impl SavesPage {
         uid: String,
         cx: &App,
     ) -> Result<TaskCommand> {
-        self.pending_origin = None;
         if matches!(action, Action::Players) {
             self.players_owner = Some(service.id());
             let cmd = service.manage_command(repo, ManageScript::Query, "players")?;
@@ -394,9 +429,8 @@ impl SavesPage {
         if self.target.as_ref() != Some(&target) {
             self.clear_target();
         }
-        self.target = Some(target);
+        self.target = Some(target.clone());
         let previous = self.plan.take();
-        self.receipt = None;
         let operation = match action {
             Action::List => {
                 self.backups = None;
@@ -422,13 +456,14 @@ impl SavesPage {
                 }
                 let job = plan.command(repo, service, &uid, true)?;
                 if matches!(&plan.operation, Operation::Import(_) | Operation::Restore(_)) {
-                    self.pending_origin = Some(PendingOrigin {
-                        owner: service.id(),
-                        uid,
-                        source: plan.official_source,
-                        restoring: matches!(&plan.operation, Operation::Restore(_)),
-                    });
+                    // 写入可能已提交，即使随后丢失回执也不能继续显示写前的数据。
+                    if uid == "1" {
+                        self.library.invalidate();
+                    }
+                    self.players = None;
                 }
+                self.pending_write = Some(PendingWrite { target, plan });
+                self.receipt = None;
                 self.backups = None;
                 return Ok(job);
             }
@@ -448,6 +483,7 @@ impl SavesPage {
             if matches!(&operation, Operation::Restore(_)) {
                 ensure!(entry.package_hash == list.current_package_hash, "请先切回备份使用的内容包");
             }
+            self.selected_backup = Some(id.clone());
         }
         let official_source = match &operation {
             Operation::Import(file) => super::official::imported_snapshot_uid(repo, file),
@@ -456,6 +492,7 @@ impl SavesPage {
         let plan = Plan {
             operation,
             official_source,
+            source_uid: None,
             guard: None,
             replace: false,
             review: None,
@@ -515,7 +552,10 @@ impl Desktop {
             .as_ref()
             .filter(|s| !s.stopping)
             .context("请先启动本窗口的本机服务")
-            .and_then(|s| self.saves.prepare(action, &self.repo, s, uid, cx));
+            .and_then(|s| {
+                ensure!(s.work == self.profiles.active().work_dir(&self.repo), "服务档位已变化，请重新打开存档");
+                self.saves.prepare(action, &self.repo, s, uid, cx)
+            });
         self.start_task(command, cx);
     }
 
@@ -571,60 +611,58 @@ impl Desktop {
     }
 
     fn apply_save_receipt(&mut self, result: &Value) -> Result<Vec<String>> {
-        let origin_message = self.apply_restore_or_import(result);
-        let Some(target) = self.save_target() else {
-            return Ok(Vec::new());
-        };
-        ensure!(result["uid"] == target.uid, "存档回执目标不匹配");
-        let action = match result["saveAction"].as_str() {
-            Some("backup-create") => "已创建备份",
-            Some("backup-delete") => "已删除备份",
-            Some("backup-restore") if result["applied"] == false => "当前存档与备份一致",
-            Some("backup-restore") => "已恢复存档",
-            Some("import-replace" | "import-create") => "已导入存档",
-            _ => anyhow::bail!("无法识别存档操作回执"),
-        };
-        let mut message = format!("UID {}  ·  {action}", target.uid);
+        let pending = self.saves.pending_write.as_ref().context("没有待确认的存档操作")?;
+        let slot = self.profiles.active();
+        ensure!(self.service.as_ref().is_some_and(|s| !s.stopping
+            && s.id() == pending.target.owner && s.work == slot.work_dir(&self.repo)),
+            "服务或档位已变化");
+        let action = pending.receipt(result)?;
+        let pending = self.saves.pending_write.take().expect("checked pending write");
+        let mut message = format!("{}  ·  UID {}  ·  {action}", slot.name, pending.target.uid);
         if let Some(id) = result["rescueId"].as_str() {
             message.push_str(&format!("。救援备份 ID {id}"));
         }
-        self.saves.backups = BackupList::parse(&result["backupList"]).ok();
-        if self.saves.backups.is_none() {
-            message.push_str("。请刷新备份列表");
+        if self.save_target() == Some(&pending.target) {
+            self.saves.backups = BackupList::parse(&result["backupList"]).ok();
+            if self.saves.backups.is_none() {
+                message.push_str("。请刷新备份列表");
+            }
         }
-        if let Some(note) = origin_message {
+        if let Some(note) = self.apply_restore_or_import(pending, result) {
             message.push_str(&note);
         }
         self.saves.receipt = Some(message.clone());
         Ok(vec![message])
     }
 
-    fn apply_restore_or_import(&mut self, result: &Value) -> Option<String> {
-        let pending = self.saves.pending_origin.take()?;
-        let service = self.service.as_ref().filter(|s| s.id() == pending.owner)?;
-        let slot = self.profiles.active();
-        if result["uid"].as_str() != Some(pending.uid.as_str())
-            || result["applied"] != true
-            || service.work != slot.work_dir(&self.repo)
-        {
+    pub(crate) fn finish_save_write(&mut self) {
+        // 成功的回执已由 apply_save_receipt 消费；进程故障或回执无效时保留原目标。
+        if let Some(pending) = self.saves.pending_write.take() {
+            self.saves.receipt = Some(format!(
+                "{}  ·  UID {}  ·  {}未确认，请刷新核对后再操作。{}",
+                self.profiles.active().name, pending.target.uid, pending.plan.operation.label(),
+                self.tasks.status
+            ));
+        }
+    }
+
+    fn apply_restore_or_import(&mut self, pending: PendingWrite, result: &Value) -> Option<String> {
+        if result["applied"] != true {
             return None;
         }
-        let action = result["saveAction"].as_str()?;
-        let source = match (pending.restoring, action) {
-            (true, "backup-restore") => None,
-            (false, "import-create" | "import-replace") => pending.source.filter(|uid|
+        let source = match pending.plan.operation {
+            Operation::Restore(_) => None,
+            Operation::Import(_) => pending.plan.official_source.filter(|uid|
                 result["sourceUid"].as_str() == Some(uid.as_str())),
             _ => return None,
         };
-        if pending.uid == "1" {
-            self.saves.library.invalidate();
-        }
-        if slot.official_origin(&pending.uid) == source.as_deref() {
+        let slot = self.profiles.active();
+        if slot.official_origin(&pending.target.uid) == source.as_deref() {
             return None;
         }
         let profile = slot.id.clone();
         match self.profiles.update(&self.repo, |profiles|
-            profiles.set_official_origin(&profile, &pending.uid, source.as_deref()))
+            profiles.set_official_origin(&profile, &pending.target.uid, source.as_deref()))
         {
             Ok(()) if source.is_some() => Some("。已标记为官服导入的独立副本".into()),
             Ok(()) => Some("。已清除旧的官服来源标记".into()),
@@ -932,9 +970,8 @@ impl Desktop {
                             .gap_3()
                             .child(controls)
                             .children(
-                                selected
-                                    .and(self.saves.receipt.as_ref())
-                                    .map(|m| div().text_sm().child(m.clone())),
+                                self.saves.receipt.as_ref()
+                                    .map(|m| div().text_sm().child(format!("上次操作：{m}"))),
                             )
                             .child(if tab == SaveTab::Backups {
                                 list
@@ -961,7 +998,8 @@ impl Desktop {
                 .p_3()
                 .rounded_md()
                 .bg(self.appearance.palette().surface)
-                .child(div().child(format!("{}预览　·　目标 UID {uid}", plan.operation.label())))
+                .child(div().child(format!("{}预览　·　{}　·　目标 UID {uid}",
+                    plan.operation.label(), self.profiles.active().name)))
                 .children(
                     review
                         .lines

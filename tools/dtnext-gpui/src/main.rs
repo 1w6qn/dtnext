@@ -615,6 +615,7 @@ impl Desktop {
                     let running = ui.tasks.busy();
                     ui.update_launch_task(cx);
                     if !running {
+                        ui.finish_save_write();
                         ui.tasks.remember_tool_result();
                         ui.match_startup_resource(cx);
                         ui.ensure_history_catalog(cx);

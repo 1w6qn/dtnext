@@ -157,6 +157,7 @@ impl Desktop {
     }
 
     fn receive_saved_replay(&mut self, receipt: &Value) -> anyhow::Result<Vec<String>> {
+        anyhow::ensure!(self.current_save_source(), "存档来源已变化，请重新选择录像");
         let value = receipt["path"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("录像未返回文件路径"))?;

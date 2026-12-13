@@ -3,6 +3,7 @@ use super::*;
 impl Desktop {
     fn squad_editable(&self) -> bool {
         !self.tasks.busy()
+            && self.current_save_source()
             && self
                 .service
                 .as_ref()
@@ -111,16 +112,14 @@ impl Desktop {
                 .arg(&draft.id)
                 .arg("-RequestJson")
                 .arg(serde_json::to_string(&body)?);
-            Ok(TaskCommand::json(
-                cmd,
-                backend::report_dir(&self.repo, "squad-edit")?,
-                Report::OnSuccess(Self::apply_squad_edit),
-            ))
+            Ok(TaskCommand::mutation(cmd, backend::report_dir(&self.repo, "squad-edit")?)
+                .with_report(Report::OnSuccess(Self::apply_squad_edit)))
         })();
         self.start_task(prepared, cx);
     }
 
     fn apply_squad_edit(&mut self, result: &Value) -> anyhow::Result<Vec<String>> {
+        anyhow::ensure!(self.current_save_source() && self.service.is_some(), "本机服务已切换，请刷新核对");
         let lib = &mut self.saves.library;
         let draft = lib
             .squad_draft
@@ -132,6 +131,8 @@ impl Desktop {
             .iter()
             .map(|slot| slot["charInstId"].as_u64().filter(|id| *id > 0))
             .collect();
+        anyhow::ensure!(result["squadId"].as_u64().is_some_and(|id| id.to_string() == draft.id)
+            && ids == draft.slots, "编队回执与提交内容不符，请刷新核对");
         let overview = lib
             .overview
             .as_mut()

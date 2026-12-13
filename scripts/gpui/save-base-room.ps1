@@ -24,6 +24,9 @@ try {
             default { '没有收到写入确认，请先刷新核对再重试。' }
         }
     }
-    try { $view = (Invoke-DesktopManageRequest $session 'players/1/partitions/buildingOverview').json } catch {}
+    try {
+        $row = Invoke-DesktopManageRequest $session 'players/1/partitions/buildingOverview'
+        if ($row.uid -ceq '1' -and $row.key -ceq 'buildingOverview') { $view = $row.json }
+    } catch {}
     [ordered]@{serviceId=$ServiceId;saved=$saved;building=$view;notice=$notice} | ConvertTo-Json -Depth 12 -Compress
 } finally { $session.Client.Dispose() }
