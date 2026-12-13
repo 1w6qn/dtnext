@@ -210,6 +210,24 @@ pub fn seed_history_roster<'a>(
     Ok((inst - 1) as usize)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GrantSource {
+    Ordinary,
+    VerifiedVoucher,
+    FestivalContract,
+    PublicRecruit,
+}
+
+/// 公开招募按标准获取次数发凭证，重复时发信物，由玩家自行提升潜能。
+pub(crate) fn grant_public_recruit(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_id: &str,
+) -> Result<CharGetOutcome, RuleError> {
+    grant_char_inner(state, package, now, char_id, false, GrantSource::PublicRecruit)
+}
+
 /// 获取干员（from = "NORMAL" / "CLASSIC"）。
 pub fn grant_char(
     state: &mut PlayerState,
@@ -218,7 +236,7 @@ pub fn grant_char(
     char_id: &str,
     from: &str,
 ) -> Result<CharGetOutcome, RuleError> {
-    grant_char_inner(state, package, now, char_id, from == "CLASSIC", false, true)
+    grant_char_inner(state, package, now, char_id, from == "CLASSIC", GrantSource::Ordinary)
 }
 
 /// 已确认的自选券保留标准渠道统计与信物，但不在重复获得时直接升潜能。
@@ -228,7 +246,7 @@ pub(crate) fn grant_verified_voucher_char(
     now: i64,
     char_id: &str,
 ) -> Result<CharGetOutcome, RuleError> {
-    grant_char_inner(state, package, now, char_id, false, false, false)
+    grant_char_inner(state, package, now, char_id, false, GrantSource::VerifiedVoucher)
 }
 
 /// 中坚甄选商店的招聘合同按兑换渠道归属；重复发信物，不消耗信物或直接加潜能。
@@ -239,7 +257,7 @@ pub(crate) fn grant_festival_shop_char(
     char_id: &str,
     classic: bool,
 ) -> Result<CharGetOutcome, RuleError> {
-    grant_char_inner(state, package, now, char_id, classic, true, false)
+    grant_char_inner(state, package, now, char_id, classic, GrantSource::FestivalContract)
 }
 
 fn grant_char_inner(
@@ -248,9 +266,9 @@ fn grant_char_inner(
     now: i64,
     char_id: &str,
     classic: bool,
-    festival_contract: bool,
-    auto_increase_potential: bool,
+    source: GrantSource,
 ) -> Result<CharGetOutcome, RuleError> {
+    let festival_contract = source == GrantSource::FestivalContract;
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
     };
@@ -323,7 +341,7 @@ fn grant_char_inner(
             .unwrap_or(0)
             + 1;
         state.set_i64(&["dexNav", "character", char_id, "count"], count)?;
-        let mut classic_count = if classic || festival_contract {
+        let mut classic_count = if classic || festival_contract || source == GrantSource::PublicRecruit {
             state
                 .get_i64(&["dexNav", "character", char_id, "classicCount"])
                 .unwrap_or(0)
@@ -355,7 +373,7 @@ fn grant_char_inner(
         } else if festival_contract {
             return Err(RuleError::internal("中坚甄选干员缺少对应的信物定义"));
         }
-        if auto_increase_potential {
+        if source == GrantSource::Ordinary {
             let current_rank = char_object(state, inst_id)
                 .as_ref()
                 .and_then(|char| char_i64(char, "potentialRank"))
@@ -401,8 +419,14 @@ fn grant_char_inner(
                 CLASSIC_TICKET_TYPE,
             )?;
         } else {
-            let mul = if count > 6 { 1.5_f64 } else { 1.0_f64 };
+            // 标准与中坚获取次数不互通。仅中坚入职过的干员首次经公招获得时，
+            // 仍发上面的普通信物，但凭证按标准首获计算。
+            let copies = count.saturating_sub(classic_count);
+            let mul = if copies > 6 { 1.5_f64 } else { 1.0_f64 };
             match rarity {
+                _ if copies == 1 && source == GrantSource::PublicRecruit => push_grant(
+                    state, package, now, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE,
+                )?,
                 5 => push_grant(
                     state,
                     package,

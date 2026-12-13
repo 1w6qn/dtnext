@@ -1942,10 +1942,10 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/boostNormalGacha（WAL op=114）。
     fn recruit_boost(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_RECRUIT_BOOST, |staged, _| {
+        self.commit_user_request_checked(uid, now, OP_RECRUIT_BOOST, |staged, package| {
             {
                 let player = &mut *staged;
-                dtnext_rules::boost_normal_gacha(&mut player.player, now, slot_id)
+                dtnext_rules::boost_normal_gacha(&mut player.player, package, now, slot_id)
                     .map_err(ShardError::from)?;
             }
             tracing::info!(slot_id, "boostNormalGacha");

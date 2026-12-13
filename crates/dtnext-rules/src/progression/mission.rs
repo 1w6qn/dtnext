@@ -1526,11 +1526,27 @@ fn advance_collection_branch(
     })
 }
 
-/// 事件：开始一次公开招募（`NormalGacha` / `BoostNormalGacha` 各 +1）。
+/// 新手任务要求「使用公开招募」；日周常要求「完成」，停止招募不会推进。
 pub fn on_recruit_start(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
-    let mut touched = add_progress_branch(state, pkg, "NormalGacha", "0", 1)?;
-    touched += add_progress_branch(state, pkg, "BoostNormalGacha", "0", 1)?;
-    Ok(touched)
+    progress_recruit(state, pkg, false)
+}
+
+pub(crate) fn on_periodic_recruit_finished(
+    state: &mut PlayerState,
+    pkg: &Package,
+) -> Result<usize, RuleError> {
+    progress_recruit(state, pkg, true)
+}
+
+fn progress_recruit(
+    state: &mut PlayerState,
+    pkg: &Package,
+    periodic: bool,
+) -> Result<usize, RuleError> {
+    add_progress_where(state, pkg, "NormalGacha", 1, &|meta| {
+        param_at(meta, 0) == "0"
+            && matches!(meta.ty.as_str(), "DAILY" | WEEKLY_MISSION_TYPE) == periodic
+    })
 }
 
 /// 事件：商店购买成功。
