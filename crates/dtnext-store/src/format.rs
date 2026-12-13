@@ -90,6 +90,11 @@ pub(crate) fn publish(path: &Path, backend: Backend) -> Result<()> {
 /// Validate one shard without opening any database for writing.
 /// Empty directories are allowed. Old baseline files and orphaned logs are not.
 pub fn validate_player_store_directory(dir: &Path) -> Result<()> {
+    validate_player_store_owners(dir, None)
+}
+
+/// 在只读预检中同时核对可见玩家的分片归属；修复后的完整目录另由分片层校验。
+pub fn validate_player_store_owners(dir: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
     let redb = dir.join(crate::PLAYER_DB_FILE);
     let sqlite = dir.join(crate::SQLITE_SHARD_FILE);
     let has_redb = preflight(&redb, Backend::Redb)?;
@@ -130,10 +135,10 @@ pub fn validate_player_store_directory(dir: &Path) -> Result<()> {
     }
     crate::wal::validate_directory_format(dir)?;
     if has_redb {
-        crate::redb_backend::validate_schema(&redb)?;
+        crate::redb_backend::validate_schema(&redb, check)?;
     }
     if has_sqlite {
-        crate::sqlite::validate_schema(&sqlite)?;
+        crate::sqlite::validate_schema(&sqlite, check)?;
     }
     Ok(())
 }

@@ -501,15 +501,8 @@ async fn run_server() -> anyhow::Result<()> {
             dtnext_shard::PlayerSeed::Minimal
         }
     };
-    let shards = if cfg.shards == 0 {
-        std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1)
-            .max(1)
-    } else {
-        cfg.shards.max(1)
-    };
     let log_dir = cfg.log_dir.clone().map(std::path::PathBuf::from);
+    let shards = dtnext_shard::ShardRouter::resolve_shards(log_dir.as_deref(), cfg.shards)?;
     // 外置 JSON 只用于首次导入，之后以配置库为准。
     let config_path = cfg
         .config_path
