@@ -67,6 +67,7 @@ fn enter(ctx: &mut Context<'_>) -> Result<()> {
     let day = num(&ctx.save["main"]["game"]["day"]);
     let loads = num(&ctx.save["archive"]["loadTimes"]);
     ctx.save["status"]["isChallenge"] = json!(true);
+    super::world::set_mode_runes(ctx);
     ctx.save["challenge"]["status"] = json!(1);
     ctx.save["challenge"]["hasEnteredOnce"] = json!(true);
     ctx.save["challenge"]["cur"] =

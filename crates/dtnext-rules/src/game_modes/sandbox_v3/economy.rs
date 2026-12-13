@@ -896,6 +896,34 @@ fn build_slots(ctx: &Context<'_>, shop: &Value, roll: i64) -> Result<Vec<Value>>
     Ok(slots)
 }
 
+// 内容表以浮点数存储倍数；仅接受正整数倍率，避免将 2.0 误读为零。
+fn price_multiplier(value: &Value) -> Result<i64> {
+    let factor = decimal(value);
+    ensure!(
+        factor > 0.0 && factor.fract() == 0.0 && factor <= f64::from(i32::MAX),
+        "售货部价格倍率无效"
+    );
+    Ok(factor as i64)
+}
+
+fn refresh_price(constants: &Value, effect: &Value, roll: i64) -> Result<i64> {
+    let free = number(&effect["shopRefreshFree"]).max(0);
+    if roll < free {
+        return Ok(0);
+    }
+    let rate = (100 - number(&effect["shopRefreshDiscount"])).clamp(0, 100);
+    let cap = number(&constants["maxRefreshPrice"]);
+    let mut price = multiply(number(&constants["refreshPrice"]), rate)? / 100;
+    let factor = price_multiplier(&constants["multiplyFactor"])?;
+    for _ in free..roll {
+        if price == 0 || price >= cap || factor == 1 {
+            break;
+        }
+        price = price.saturating_mul(factor).min(cap);
+    }
+    Ok(price)
+}
+
 pub(super) fn init_shop(ctx: &mut Context<'_>) -> Result<()> {
     let shop = rest_shop(ctx).cloned();
     let show_battle = battle_shop_exists(ctx);
@@ -907,14 +935,10 @@ pub(super) fn init_shop(ctx: &mut Context<'_>) -> Result<()> {
         let constants = &ctx.data["gameConst"];
         let effect = &ctx.save["current"]["effect"];
         let recruit = &ctx.save["current"]["troop"];
-        let free = number(&effect["shopRefreshFree"]).max(0);
-        ctx.private["shopFreeRefresh"] = json!(free);
-        let rate = (100 - number(&effect["shopRefreshDiscount"])).clamp(0, 100);
-        let refresh_cost = number(&constants["refreshPrice"]) * rate / 100;
-        ctx.private["shopRefreshCost"] = json!(refresh_cost);
+
         state["shopId"] = shop["shopId"].clone();
         state["slots"] = json!(build_slots(ctx, &shop, 0)?);
-        state["refreshPrice"] = json!(if free > 0 { 0 } else { refresh_cost });
+        state["refreshPrice"] = json!(refresh_price(constants, effect, 0)?);
         let show = number(&ctx.save["current"]["game"]["day"]) > 1
             && rows(&recruit["slots"]).count() + (number(&recruit["canRecruit"]).max(0) as usize)
                 < number(&recruit["maxRecruit"]).max(0) as usize;
@@ -943,22 +967,17 @@ fn shop_refresh(ctx: &mut Context<'_>) -> Result<Value> {
     let slots = build_slots(ctx, shop, roll)?;
     let constants = &ctx.data["gameConst"];
     let coin = coin_id(ctx.data, &constants["refreshCoinType"])?;
-    let free = number(&ctx.private["shopFreeRefresh"]);
-    let price = number(&ctx.save["current"]["shop"]["refreshPrice"]);
-    let mut next_price = ctx.private["shopRefreshCost"]
+    let price = ctx.save["current"]["shop"]["refreshPrice"]
         .as_i64()
-        .unwrap_or_else(|| price.max(number(&constants["refreshPrice"])));
-    if free <= 0 {
-        change(&mut ctx.save["current"]["bag"]["coin"], coin, -next_price)?;
-        next_price = multiply(next_price, number(&constants["multiplyFactor"]))?
-            .min(number(&constants["maxRefreshPrice"]));
-        ctx.private["shopRefreshCost"] = json!(next_price);
-    } else {
-        ctx.private["shopFreeRefresh"] = json!(free - 1);
+        .filter(|&amount| amount >= 0)
+        .context("售货部刷新价格无效")?;
+    let next_price = refresh_price(constants, &ctx.save["current"]["effect"], roll)?;
+    if price > 0 {
+        change(&mut ctx.save["current"]["bag"]["coin"], coin, -price)?;
     }
     ctx.private["shopRefresh"] = json!(roll);
     ctx.save["current"]["shop"]["slots"] = json!(slots);
-    ctx.save["current"]["shop"]["refreshPrice"] = json!(if free > 1 { 0 } else { next_price });
+    ctx.save["current"]["shop"]["refreshPrice"] = json!(next_price);
     Ok(json!({}))
 }
 
@@ -1058,7 +1077,7 @@ fn buy_recruit(ctx: &mut Context<'_>) -> Result<Value> {
     change(&mut current["bag"]["coin"], coin, -price)?;
     current["troop"]["canRecruit"] = json!(can + 1);
     current["shop"]["recruit"]["price"] =
-        json!(multiply(price, number(&constants["recruitPriceMultiply"]))?);
+        json!(multiply(price, price_multiplier(&constants["recruitPriceMultiply"])?)?);
     current["shop"]["recruit"]["show"] =
         json!((limit <= 0 || bought < limit) && roster + can + 1 - used < max);
     ctx.private["shopRecruitBought"] = json!(bought);
