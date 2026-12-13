@@ -125,7 +125,7 @@ impl EffectState {
         self.retain_character_targets(after);
         self.on_new_characters(context, before, after)?;
         self.retry_reward_equipment(context.season, after)?;
-        after.refresh_item_bonds(context.season, context.mode_id)
+        after.refresh_item_bonds(context)
     }
 
     pub(crate) fn settle_shop_bonds(
@@ -883,7 +883,7 @@ impl EffectState {
                     offer.price = 0;
                     offers.insert(slot, offer);
                 }
-                economy.sacrifice_character(context.season, context.mode_id, target_inst)?;
+                economy.sacrifice_character(context, target_inst)?;
                 economy.enqueue_special_choices(offers, choices);
             }
             "use_equip_upgrade_char" => {

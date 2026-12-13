@@ -239,7 +239,7 @@ impl EffectState {
         effects.retry_reward_characters(&context, &mut prepared)?;
         effects.retry_reward_equipment(season, &mut prepared)?;
         effects.on_new_characters(&context, economy, &mut prepared)?;
-        prepared.refresh_item_bonds(season, mode_id)?;
+        prepared.refresh_item_bonds(&context)?;
         let mut bonds = prepared.bonds.clone();
         garrison::preparation_bonds(season, &prepared, &mut bonds, "SERVER_PREP_START", &effects)?;
         prepared.bonds = bonds;
@@ -573,6 +573,14 @@ fn bond_effect<'a>(season: &'a Value, band_id: &str, bond_id: &str) -> &'a str {
         .filter(|row| row.key == "auto_chess_effect_replace")
         .find_map(|row| row.parameter(original)?.get("valueStr")?.as_str())
         .unwrap_or(original)
+}
+
+pub(super) fn harmony_bonus(season: &Value) -> Result<i32, RuleError> {
+    let effect = season["bondInfoDict"]["maniShip"]["effectId"].as_str().unwrap_or("");
+    buffs(season, effect)
+        .find(|buff| buff.key == "other_bond_add_trigger_cnt")
+        .ok_or_else(|| RuleError::internal("缺少卫戍协议调和人数加成"))?
+        .number("count")
 }
 
 #[derive(Default)]

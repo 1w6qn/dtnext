@@ -1179,10 +1179,10 @@ fn complete_special(
         Some(slot) => special.pick(&context, &mut run.economy, effects, slot)?,
         None => special.timeout(&context, &mut run.economy, effects)?,
     };
+    run.economy.refresh_item_bonds(&context)?;
     if let Some(effect) = reward {
         add_bounty(run, effect, None);
     }
-    run.economy.refresh_item_bonds(season, &run.mode_id)?;
     run.phase = Phase::Preparation;
     run.deadline = preparation_deadline(run, now, run.rounds[&run.round].preparation_seconds);
     Ok(())
