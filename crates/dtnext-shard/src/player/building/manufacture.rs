@@ -45,6 +45,14 @@ impl PlayerWorker {
         now: i64,
     ) -> Result<(), RuleError> {
         dtnext_rules::recompute_char_scales_at(&mut self.player, self.package.as_deref(), now)?;
+        if let Some(package) = self.package.as_deref()
+            .filter(|_| dtnext_rules::trading::production_idle_enabled(&mut self.player))
+        {
+            let trading = dtnext_rules::load_trading_constants(package);
+            return dtnext_rules::building_timeline::refresh_events(
+                &mut self.player, formulas, &trading, now, Some(package),
+            ).map_err(|error| RuleError::internal(error.to_string()));
+        }
         for slot in slots {
             if let Some((next, _)) = crate::building::tick_manufacture(&mut self.player, formulas, slot, now)
                 .map_err(|error| RuleError::internal(error.to_string()))?
@@ -74,7 +82,10 @@ impl PlayerWorker {
             ),
             |outcome| outcome.accepted,
         )?;
-        if outcome.accepted && dtnext_rules::accrue::building_clock(&mut self.player).is_some() {
+        // v47 起 apply_timed_change 已在换方后统一刷新技能、生产倒计时和事件。
+        if outcome.accepted && dtnext_rules::accrue::building_clock(&mut self.player).is_some()
+            && !dtnext_rules::trading::production_idle_enabled(&mut self.player)
+        {
             self.refresh_manufacture_action(formulas, &[room_slot_id.to_owned()], ts)?;
         }
         tracing::info!(
@@ -101,6 +112,9 @@ impl PlayerWorker {
         formulas: &HashMap<String, ManufactFormula>,
         reduce_time_unit: i64,
     ) -> ShardResult {
+        if !dtnext_rules::labor::assist_unlocked(&mut self.player, self.package.as_deref()) {
+            return Ok(self.delta_reply(response::accelerate_solution_body));
+        }
         let timed = self.accrue_before_building_action(now)?;
         let outcome = dtnext_rules::accelerate_solution(&mut self.player, formulas, slot_id, cost, reduce_time_unit, now)?;
         if timed && outcome.applied {

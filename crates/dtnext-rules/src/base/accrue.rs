@@ -456,7 +456,14 @@ pub(crate) fn refresh_staffing(
         }
     }
     crate::mood::recompute_char_scales_at(state, package, now)?;
-    if let Some(package) = package.filter(|_| !manufacture_transitions.is_empty()) {
+    // 中枢和联动技能会改变其它设施的速度，即使该设施始终在运行。
+    // 按换班后的速率重算全部倒计时和最早事件，不等待客户端下次同步。
+    if let Some(package) = package.filter(|_| crate::trading::production_idle_enabled(state)) {
+        let formulas = crate::manufacture::load_manufact_formulas(package);
+        let trading = crate::trading::load_trading_constants(package);
+        crate::building_timeline::refresh_events(state, &formulas, &trading, now, Some(package))
+            .map_err(|error| crate::RuleError::internal(error.to_string()))?;
+    } else if let Some(package) = package.filter(|_| !manufacture_transitions.is_empty()) {
         let formulas = crate::manufacture::load_manufact_formulas(package);
         for slot in manufacture_transitions {
             if let Some((next, _)) = crate::building_timeline::tick_manufacture(state, &formulas, &slot, now)

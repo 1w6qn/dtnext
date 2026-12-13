@@ -79,7 +79,8 @@ pub fn fast_forward(
     refresh_events(state, resources.formulas, resources.trading, now, Some(package))
 }
 
-fn refresh_events(
+/// 动作入口在按旧速度结算、投影新技能后刷新房间倒计时和下一次同步事件。
+pub fn refresh_events(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     trading: &TradingConstants,
@@ -259,8 +260,9 @@ pub fn tick_manufacture(
             .and_then(|buff| buff.get("speed").and_then(serde_json::Value::as_f64))
             .unwrap_or(0.0);
         let speed = (1.0 + speed_bonus).max(f64::EPSILON);
-        let left = (formula.cost_point as f64 - process_point).max(0.0);
-        let seconds = (left / speed).ceil().max(1.0) as i64;
+        let points = formula.cost_point as f64;
+        let left = crate::room_speed::stable_points(points - process_point, points).max(0.0);
+        let seconds = crate::room_speed::work_ratio(left, speed).ceil().max(1.0) as i64;
         ts.saturating_add(seconds.clamp(1, MAX_REFRESH_SECONDS))
     } else {
         // 计划耗尽：-1 = 待收取，客户端不会因过期事件无限 sync。
@@ -321,7 +323,7 @@ fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) 
                         .unwrap_or(1.0);
                     // 贸易站 processPoint 与制造站不同：原生客户端以它作为剩余工作量。
                     let left = process_point.max(0.0);
-                    let seconds = (left / speed).ceil().max(1.0) as i64;
+                    let seconds = crate::room_speed::work_ratio(left, speed).ceil().max(1.0) as i64;
                     return ts.saturating_add(seconds.clamp(1, MAX_REFRESH_SECONDS));
                 }
             }

@@ -1450,6 +1450,17 @@ fn recompute_char_scales_inner(
         allows_long_order_cost(state, slot, &info.room_type, scoped_trade_mood)
     }).collect();
     let hire_idle_mood = crate::accrue::hire_idle_mood_enabled(state);
+    // PRTS《罗德岛基建》：停止工作的设施不再消耗基础心情。
+    let mut production_idle = vec![false; slots.len()];
+    if crate::trading::production_idle_enabled(state) {
+        for (index, (slot, info)) in slots.iter().enumerate() {
+            production_idle[index] = match info.room_type.as_str() {
+                "MANUFACTURE" => crate::manufacture::idle(state, package, slot, now)?,
+                "TRADING" => crate::trading::idle(state, slot),
+                _ => false,
+            };
+        }
+    }
     let mut changed = 0_usize;
     let mut considered = 0_usize;
     let mut pending = Vec::new();
@@ -1703,6 +1714,7 @@ fn recompute_char_scales_inner(
                         }
                     }
                     "WORKSHOP" if highest_per_slot => 0,
+                    "MANUFACTURE" | "TRADING" if production_idle[*index] => 0,
                     "HIRE" if hire_idle_mood && crate::accrue::hire_stock_full(state, package, slot_id) => 0,
                     room_type if work_consumes(room_type) => {
                         if room_eliminate[*index] {

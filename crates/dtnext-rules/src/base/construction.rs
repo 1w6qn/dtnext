@@ -1444,10 +1444,7 @@ pub struct DegradeOutcome {
     pub level: i64,
 }
 
-/// 降级房间等级（对齐参考实现 degradeRoom）。
-///
-/// 简化实现：不返还建造材料（参考实现同样不返还，客户端响应的 payback 恒缺省）；
-/// 降级后 state=2（已完成）。
+/// 按已付费等级降一级，返还该级建材，不返还无人机。
 pub fn degrade_room_with_refund(
     state: &mut PlayerState, package: Option<&Package>, now: i64,
     room_slot_id: &str, expected_level: Option<i64>,
@@ -1463,6 +1460,15 @@ pub fn degrade_room_with_refund(
     }
     let Some(room_id) = slot["roomId"].as_str() else { return Ok((false, Vec::new())); };
     let Some(phase) = room_phase(package, room_id, level) else { return Ok((false, Vec::new())); };
+    // 降级不能留下越界的在岗干员，也不能代替用户擅自撤班。允许尾部空位。
+    if let Some(capacity) = crate::room::room_capacity(package, room_id, level - 1) {
+        if slot["charInstIds"].as_array().into_iter().flatten()
+            .skip(capacity.max(0) as usize)
+            .any(|id| id.as_i64().is_none_or(|id| id > 0))
+        {
+            return Ok((false, Vec::new()));
+        }
+    }
     let outcome = degrade_room(state, Some(package), room_slot_id)?;
     if !outcome.degraded {
         return Ok((false, Vec::new()));
