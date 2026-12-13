@@ -315,9 +315,11 @@ impl PlayerState {
     }
 
     pub(super) fn replace_partition(&mut self, key: &str, bytes: Vec<u8>) -> Result<bool> {
+        let previous_len = self.parts.len();
         let idx = self.ensure_partition(key)?;
         let part = &mut self.parts[idx];
-        let unchanged = match &part.raw {
+        // 新槽的空对象只是占位，不能把从缺席到 {} 的写入或 WAL 重放判为同值。
+        let unchanged = idx < previous_len && match &part.raw {
             Some(Raw::Shared(buffer, range)) => buffer[range.clone()] == bytes,
             Some(Raw::Owned(old)) => old.as_slice() == bytes,
             Some(Raw::Packed { json_len, .. }) if *json_len != bytes.len() => false,
