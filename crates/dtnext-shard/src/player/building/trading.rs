@@ -130,6 +130,10 @@ impl PlayerWorker {
         cost: Option<i64>,
         trading: &TradingConstants,
     ) -> ShardResult {
+        if !dtnext_rules::labor::assist_unlocked(&mut self.player, self.package.as_deref()) {
+            let part = self.take_delta_part();
+            return Ok(ShardReply::plain(response::accelerate_order_body(0, part.as_bytes())));
+        }
         if let Some(order_id) = order_id {
             self.accrue_before_trade(trading, ts)?;
             let package = self.package.clone();

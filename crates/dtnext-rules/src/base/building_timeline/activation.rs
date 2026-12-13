@@ -103,7 +103,10 @@ const BUILDING_ELAPSED_HIRE_TIRED_WORK: u8 = 45;
 /// 版本 46 将无人进驻的制造站置为暂停，不重算 v45 的历史区间。
 const BUILDING_ELAPSED_MANUFACTURE_STAFFING: u8 = 46;
 
-pub const CURRENT_VERSION: u8 = BUILDING_ELAPSED_MANUFACTURE_STAFFING;
+/// 版本 47：贸易站随进驻启停，制造与贸易在生产停止时暂停心情消耗。
+const BUILDING_ELAPSED_PRODUCTION_IDLE: u8 = 47;
+
+pub const CURRENT_VERSION: u8 = BUILDING_ELAPSED_PRODUCTION_IDLE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -148,7 +151,7 @@ macro_rules! step {
 
 // 顺序是重放语义的一部分，不按版本号排序。线索作用域的最低版本晚于线索倾向，
 // 因而走到作用域启用时，倾向已经启用或会在本轮更早启用。
-const MILESTONES: &[Milestone; 47] = &[
+const MILESTONES: &[Milestone; 48] = &[
     step!(0, BeforeAdvance, RefreshAtSameTime, crate::recycle::enabled => crate::recycle::enable),
     step!(BUILDING_ELAPSED_CLUE_GUARANTEE, BeforeAdvance, KeepScales, crate::clue::guarantee_enabled => crate::clue::enable_guarantee),
     step!(BUILDING_ELAPSED_FAVOR_BUBBLES, BeforeAdvance, KeepScales, crate::intimacy::favor_bubbles_enabled => crate::intimacy::enable_favor_bubbles),
@@ -247,6 +250,7 @@ const MILESTONES: &[Milestone; 47] = &[
     },
     step!(BUILDING_ELAPSED_HIRE_TIRED_WORK, AfterAdvance, RefreshScales, crate::accrue::hire_tired_work_enabled => crate::accrue::enable_hire_tired_work),
     step!(BUILDING_ELAPSED_MANUFACTURE_STAFFING, AfterAdvance, RefreshScales, crate::manufacture::staffing_timeline_enabled => crate::manufacture::enable_staffing_timeline),
+    step!(BUILDING_ELAPSED_PRODUCTION_IDLE, BeforeAdvance, RefreshScales, crate::trading::production_idle_enabled => crate::trading::enable_production_idle),
 ];
 
 const _: () = assert!(MILESTONES.len() <= u64::BITS as usize);

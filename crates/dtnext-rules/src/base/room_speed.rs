@@ -1746,6 +1746,28 @@ fn round4(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
 }
 
+// 效率按万分位投影，整秒推进后理论上仍落在这个网格。只校正网格附近的
+// 浮点误差，保留导入档的额外小数。做差时误差由原始工作量决定。
+pub(crate) fn stable_points(value: f64, scale: f64) -> f64 {
+    let rounded = round4(value);
+    if (value - rounded).abs() <= 8.0 * f64::EPSILON * scale.abs().max(value.abs()) {
+        rounded
+    } else {
+        value
+    }
+}
+
+// 整秒/整份的商也可能因除法偏大一个尾数，如 1700 / 1.36。
+pub(crate) fn work_ratio(points: f64, unit: f64) -> f64 {
+    let ratio = points / unit;
+    let nearest = ratio.round();
+    if (ratio - nearest).abs() <= f64::EPSILON * ratio.abs().max(1.0) * 8.0 {
+        nearest
+    } else {
+        ratio
+    }
+}
+
 /// 内容包 `cc.bd.costdrop`：心情上限与当前心情的差值。
 fn mood_drop(context: &RoomMemberContext<'_>, inst: i64) -> f64 {
     let current = context
@@ -2264,7 +2286,9 @@ pub(crate) fn write_from_active(
                 .map(|(_, _, _, members)| members.as_slice())
                 .unwrap_or(&[]);
             let elapsed_training = elapsed && room == "TRAINING";
-            if members.is_empty() && !elapsed_training {
+            let reset_production = matches!(room, "MANUFACTURE" | "TRADING" | "POWER")
+                && crate::trading::production_idle_enabled(state);
+            if members.is_empty() && !elapsed_training && !reset_production {
                 continue;
             }
             let assistant = if elapsed_training {
@@ -2447,6 +2471,8 @@ pub(crate) fn write_from_active(
                 && ((elapsed && room == "POWER") || (hire_tired_work && room == "HIRE"));
             let base = if speed_members.is_empty() || no_active_basic_worker {
                 0.0
+            } else if per_member && reset_production {
+                basic * working_room_chars.len() as f64
             } else if per_member {
                 basic * speed_members.len() as f64
             } else {

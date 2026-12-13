@@ -77,7 +77,7 @@ fn load_constants(package: Option<&Package>) -> LaborConstants {
 }
 
 /// 控制中枢当前等级（多个 CONTROL 档位取最高；没有则 0）。
-fn control_level(state: &mut PlayerState) -> i64 {
+fn control_level(state: &mut PlayerState, completed_only: bool) -> i64 {
     let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
         return 0;
     };
@@ -87,14 +87,25 @@ fn control_level(state: &mut PlayerState) -> i64 {
             .get_str(&["building", "roomSlots", slot.as_str(), "roomId"])
             .unwrap_or_default();
         if room == "CONTROL" {
-            level = level.max(
-                state
-                    .get_i64(&["building", "roomSlots", slot.as_str(), "level"])
-                    .unwrap_or(0),
-            );
+            let target = state.get_i64(&["building", "roomSlots", &slot, "level"]).unwrap_or(0);
+            let current = if completed_only {
+                let status = state.get_i64(&["building", "roomSlots", &slot, "state"]).unwrap_or_default();
+                crate::construction::completed_slot_level(status, target)
+            } else {
+                target
+            };
+            level = level.max(current);
         }
     }
     level
+}
+
+/// 制造和贸易共用无人机协助门槛；正在升级的中枢只计已完工等级。
+pub fn assist_unlocked(state: &mut PlayerState, package: Option<&Package>) -> bool {
+    package
+        .and_then(|pkg| pkg.root_record("building_data", "clz_Torappu_BuildingData"))
+        .and_then(|root| root.i64("LaborAssistUnlockLevel"))
+        .is_some_and(|required| required >= 0 && control_level(state, true) >= required)
 }
 
 /// /building/buyLabor：理智（或源石）兑换无人机。
@@ -175,7 +186,19 @@ fn buy_labor_inner(
         });
     };
 
-    let with_ap = control_level(state) >= constants.unlock_level && constants.ratio > 0;
+    let replay = strict_capacity && ap_clock.is_none();
+    let with_ap = control_level(state, !replay) >= constants.unlock_level && constants.ratio > 0;
+    // 原生请求以 costAp 报价，不能在未解锁时把同一请求当成旧版源石购买，
+    // 也不能按与报价不符的 buyCount 另扣更多理智。
+    if !replay && cost_ap.is_some_and(|ap| {
+        !with_ap || ap <= 0 || ap.checked_mul(constants.ratio) != Some(count)
+    }) {
+        return Ok(BuyLaborOutcome {
+            reject: Some(BuyLaborReject::InvalidCount),
+            labor_value: current,
+            ..BuyLaborOutcome::default()
+        });
+    }
     let units = if with_ap { count } else { count.saturating_mul(DIAMOND_TO_LABOR) };
     if strict_capacity && units > max_value.saturating_sub(current) {
         return Ok(BuyLaborOutcome {

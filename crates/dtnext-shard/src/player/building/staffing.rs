@@ -104,7 +104,7 @@ impl PlayerWorker {
         char_inst_ids: Option<&[i64]>,
     ) -> std::result::Result<ShardReply, RuleError> {
         let outcome =
-            dtnext_rules::add_preset_queue(&mut self.player, room_slot_id, char_inst_ids)?;
+            dtnext_rules::add_preset_queue(&mut self.player, self.package.as_deref(), room_slot_id, char_inst_ids)?;
         tracing::info!(
             slot = room_slot_id,
             applied = outcome.applied,
@@ -140,7 +140,7 @@ impl PlayerWorker {
         queue: Option<&[i64]>,
     ) -> std::result::Result<ShardReply, RuleError> {
         let outcome =
-            dtnext_rules::edit_preset_queue(&mut self.player, room_slot_id, index, queue)?;
+            dtnext_rules::edit_preset_queue(&mut self.player, self.package.as_deref(), room_slot_id, index, queue)?;
         tracing::info!(
             slot = room_slot_id,
             applied = outcome.applied,

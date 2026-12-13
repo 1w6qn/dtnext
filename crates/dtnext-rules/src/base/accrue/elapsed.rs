@@ -69,8 +69,13 @@ fn advance_interval(
     let mut recovered = 0;
     for segment in 0..MAX_SEGMENTS {
         let next = if let Some(package) = package.filter(|_| cursor < now) {
+            let stop = if crate::trading::production_idle_enabled(state) {
+                crate::manufacture::next_stop(state, formulas, cursor)?.unwrap_or(now)
+            } else {
+                now
+            };
             next_skill_boundary(state, cursor, Some(package))
-                .unwrap_or(now)
+                .map_or(stop, |boundary| boundary.min(stop))
                 .min(now)
                 .min(next_order_completion(state, trading, cursor).unwrap_or(now))
                 .min(
@@ -457,7 +462,7 @@ fn next_order_completion(
         );
         let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
         let at = last
-            .saturating_add((point / speed).ceil() as i64)
+            .saturating_add(crate::room_speed::work_ratio(point, speed).ceil() as i64)
             .max(cursor.saturating_add(1));
         next = Some(next.map_or(at, |prev: i64| prev.min(at)));
     }

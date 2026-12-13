@@ -28,6 +28,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::room_speed::{stable_points, work_ratio};
 use crate::RuleError;
 
 /// building_data 表名与根记录类名。
@@ -400,7 +401,7 @@ pub fn refresh_trading_timeline(
                 .and_then(Value::as_f64)
                 .filter(|speed| speed.is_finite() && *speed > 0.0)
                 .unwrap_or(1.0);
-            let seconds = (point.max(0.0) / speed).ceil().max(1.0) as i64;
+            let seconds = work_ratio(point.max(0.0), speed).ceil().max(1.0) as i64;
             now.saturating_add(seconds)
         } else {
             -1
@@ -814,7 +815,57 @@ pub(crate) fn long_order_mood_applies(state: &mut PlayerState, slot: &str) -> bo
     })
 }
 
-/// 建成的空白贸易站从当前时刻开始首单；已有订单在生效阵容确定后锁定。
+const PRODUCTION_IDLE: &[&str] = &["building", "productionIdleSince"];
+
+pub fn production_idle_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, PRODUCTION_IDLE).is_some()
+}
+
+pub(crate) fn enable_production_idle(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, PRODUCTION_IDLE, now)?;
+    Ok(())
+}
+
+// PRTS《贸易站》：进驻后才开始获取订单。换班前按旧速率推进，换班后
+// 只改变计时状态与时间锚，保留已确定的订单、剩余工作量和已有库存。
+fn refresh_staffing(state: &mut PlayerState, slot: &str, now: i64) -> Result<bool, RuleError> {
+    let Some(current @ (0 | 1)) = state.get_i64(&tr_path(slot, "state")) else {
+        return Ok(false);
+    };
+    let Some(row) = state.get(&["building", "roomSlots", slot]) else { return Ok(false) };
+    if row["roomId"].as_str() != Some("TRADING") {
+        return Ok(false);
+    }
+    let level = crate::construction::completed_slot_level(
+        row["state"].as_i64().unwrap_or_default(), row["level"].as_i64().unwrap_or_default(),
+    );
+    let running = level > 0 && row["charInstIds"].as_array().into_iter().flatten()
+        .any(|id| id.as_i64().is_some_and(|id| id > 0));
+    if !running {
+        state.set_i64(&tr_path(slot, "completeWorkTime"), -1)?;
+        if state.contains(&tr_next_path(slot, "speed")) {
+            state.set_f64(&tr_next_path(slot, "speed"), 0.0)?;
+        }
+    }
+    if current == i64::from(running) {
+        return Ok(false);
+    }
+    let anchor = state.get_i64(&tr_path(slot, "lastUpdateTime")).unwrap_or(now).max(now);
+    state.set_i64(&tr_path(slot, "lastUpdateTime"), anchor)?;
+    state.set_i64(&tr_path(slot, "state"), i64::from(running))?;
+    Ok(true)
+}
+
+pub(crate) fn idle(state: &mut PlayerState, slot: &str) -> bool {
+    if state.get_i64(&tr_path(slot, "state")) != Some(1) {
+        return true;
+    }
+    state.get_i64(&tr_path(slot, "stockLimit"))
+        .zip(state.array_len(&tr_path(slot, "stock")))
+        .is_some_and(|(limit, len)| len as i64 >= limit.max(1))
+}
+
+/// 建成并进驻的空白贸易站从当前时刻开始首单；已有订单在生效阵容确定后锁定。
 pub fn prepare_fixed_orders(
     state: &mut PlayerState,
     package: &Package,
@@ -831,7 +882,12 @@ pub fn prepare_fixed_orders(
     slots.sort_unstable();
     let initialize = now > 0 && trade_init_enabled(state);
     let mut started = Vec::new();
+    let staffing = production_idle_enabled(state);
     for slot in slots {
+        let switched = staffing && refresh_staffing(state, &slot, now)?;
+        if switched {
+            started.push(slot.clone());
+        }
         if state.get_i64(&tr_path(&slot, "state")) != Some(1) {
             continue;
         }
@@ -857,7 +913,9 @@ pub fn prepare_fixed_orders(
             state.set_i64(&tr_path(&slot, "lastUpdateTime"), now)?;
             state.set_i64(&tr_next_path(&slot, "maxPoint"), DEFAULT_ORDER_SECONDS)?;
             state.set_i64(&tr_next_path(&slot, "processPoint"), DEFAULT_ORDER_SECONDS)?;
-            started.push(slot.clone());
+            if !switched {
+                started.push(slot.clone());
+            }
         }
         let Some(room) = state.get(&["building", "rooms", "TRADING", &slot]) else {
             continue;
@@ -1055,8 +1113,12 @@ pub fn accrue_trading_with_package(
         slots.sort_unstable();
     }
     let uid = state.get_i64(&status_path("uid")).unwrap_or(0);
+    let staffing = production_idle_enabled(state);
     for slot_id in slots {
         let slot = slot_id.as_str();
+        if staffing && refresh_staffing(state, slot, now)? {
+            out.rooms_advanced += 1;
+        }
         if state.get_str(&["building", "roomSlots", slot, "roomId"]).as_deref() != Some("TRADING") {
             continue;
         }
@@ -1131,7 +1193,7 @@ pub fn accrue_trading_with_package(
             continue;
         }
         if elapsed > 0 || process_point <= 0.0 {
-            let progressed = process_point - elapsed.max(0) as f64 * eff_speed;
+            let progressed = stable_points(process_point - elapsed.max(0) as f64 * eff_speed, max_point as f64);
             if progressed <= 0.0
                 || (fixed
                     && process_point == max_point as f64
@@ -1288,11 +1350,12 @@ fn accrue_trading_slot_objects(
             let mut seconds_left = elapsed.max(0) as f64;
             process_point -= additional_point;
             while (stock.len() as i64) < limit {
-                if process_point > seconds_left * eff_speed {
-                    process_point -= seconds_left * eff_speed;
+                let left = stable_points(process_point - seconds_left * eff_speed, max_point as f64);
+                if left > 0.0 {
+                    process_point = left;
                     break;
                 }
-                seconds_left -= (process_point / eff_speed).max(0.0).ceil();
+                seconds_left -= work_ratio(process_point, eff_speed).max(0.0).ceil();
                 stock.push(plan.take().unwrap_or_else(|| {
                     // 导入时已在计时的旧单没有锁定内容，仍沿用旧生成规则。
                     generate_order(
@@ -1513,7 +1576,7 @@ pub fn accelerate_order(
     // 原生无人机页按基础工作量除以 TradingReduceTimeUnit 计算需求；
     // 干员效率只影响自然流逝，不能再次乘到无人机贡献上。
     let per_drone = constants.drone_unit() as f64;
-    let needed = (remaining / per_drone).ceil().max(1.0) as i64;
+    let needed = work_ratio(remaining, per_drone).ceil().max(1.0) as i64;
     let drone_cost = requested.min(needed);
     let labor = state
         .get_i64(&["building", "status", "labor", "value"])
@@ -1573,9 +1636,11 @@ fn strategy_locked(
     slot_id: &str,
     strategy: &str,
 ) -> bool {
-    strategy == "O_DIAMOND"
-        && state.get_i64(&["building", "roomSlots", slot_id, "level"]).unwrap_or(0)
-            < constants.strategy_unlock_level.max(1)
+    let level = state.get_i64(&["building", "roomSlots", slot_id, "level"]).unwrap_or(0);
+    let completed = state.get_i64(&["building", "roomSlots", slot_id, "state"])
+        .map_or(level, |status| crate::construction::completed_slot_level(status, level));
+    !matches!(strategy, "O_GOLD" | "O_DIAMOND")
+        || (strategy == "O_DIAMOND" && completed < constants.strategy_unlock_level.max(1))
 }
 
 /// Offline callers without a content package use the default unlock level.
