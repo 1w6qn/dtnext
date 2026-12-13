@@ -54,7 +54,7 @@ impl ShardWorker {
         let was_multiple = pending
             .as_ref()
             .is_some_and(|row| row.get("multipleTimes").is_some());
-        let notices = dtnext_rules::system_push::BattleNotices::capture(&mut prepared);
+        let notices = dtnext_rules::system_push::RequestNotices::capture(&mut prepared);
         let mut outcome = dtnext_rules::battle::battle_finish_with_patterns(
             &mut prepared,
             package,

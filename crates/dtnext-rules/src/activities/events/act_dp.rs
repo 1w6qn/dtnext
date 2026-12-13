@@ -12,9 +12,7 @@ use crate::battle::{
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
-use crate::medal_progress::{
-    BattleMedalStats, record_battle_stats, settle_ungrouped_activity_medals,
-};
+use crate::medal_progress::{BattleMedalStats, record_battle_stats};
 use crate::battle::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
@@ -592,7 +590,7 @@ pub fn claim(
     let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
     if !milestones.is_empty() {
         state.set_value(&path, Value::Array(got))?;
-        settle_ungrouped_activity_medals(state, package, now, id)?;
+        crate::system_push::settle_activity_medals(state, package, now, id)?;
     }
     Ok(Claim { milestones, items })
 }

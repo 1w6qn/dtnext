@@ -44,15 +44,9 @@ pub(super) fn sync(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> Result<(), RuleError> {
     crate::mission::refresh_halfidle_missions(state, pkg, now)?;
-    let medals = crate::medal_progress::settle_ungrouped_activity_medals(state, pkg, now, ID)?;
-    if medals.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(vec![
-        json!({ "path": "medalFinish", "payload": { "idList": medals } }),
-    ])
+    crate::system_push::settle_activity_medals(state, pkg, now, ID)
 }
 
 pub(crate) fn active(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {

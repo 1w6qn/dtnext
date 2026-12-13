@@ -1793,7 +1793,7 @@ impl ShardWorker {
 
     /// 模块 #10：/storyreview/readStory（先写 WAL，再累加 rc / 事件驱动补建条目；WAL op=103）。
     fn story_review_read(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             OP_STORY_REVIEW_READ,
@@ -1803,7 +1803,7 @@ impl ShardWorker {
 
     /// 模块 #10：/storyreview/unlockStoryByCoin（先写 WAL，再扣碎片解锁；WAL op=104）。
     fn story_review_unlock(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             OP_STORY_REVIEW_UNLOCK_BY_COIN,

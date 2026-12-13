@@ -35,7 +35,7 @@ impl ShardWorker {
         }
 
         self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, |player, package| {
-            let notices = dtnext_rules::system_push::BattleNotices::capture(&mut player.player);
+            let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
             let result = if matches!(action, "singleBattleStart" | "multiBattleStart") {
                 let sequence = player.player.get_i64(SEQUENCE).unwrap_or_default();
                 let next = sequence

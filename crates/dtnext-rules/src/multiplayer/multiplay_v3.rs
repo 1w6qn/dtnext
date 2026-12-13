@@ -167,7 +167,7 @@ pub fn execute(
     // 后台回调没有客户端收件人。其他操作只带走自己触发的提示，保留待结算消息。
     let direct = !matches!(action, Action::RecordOutcome | Action::InviteReceive | Action::BattleFinish)
         && result["result"].as_i64().is_none_or(|code| code == 0);
-    let notices = direct.then(|| crate::system_push::BattleNotices::capture(state));
+    let notices = direct.then(|| crate::system_push::RequestNotices::capture(state));
     notify_unlocks(state, &season, now, Some(before), coin)?;
     if let Some(notices) = notices {
         let messages = notices.take(state)?;

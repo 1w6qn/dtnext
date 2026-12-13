@@ -484,28 +484,13 @@ fn claim(
     if !ids.is_empty() {
         got.extend(ids.iter().cloned());
         state.set_value(&path, json!(got))?;
-        settle_medals(state, package, now, activity.id)?;
+        crate::system_push::settle_activity_medals(state, package, now, activity.id)?;
     }
     Ok(if id.is_some() {
         json!({"items":items})
     } else {
         json!({"items":items,"milestoneList":ids})
     })
-}
-
-fn settle_medals(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    activity_id: &str,
-) -> Result<(), RuleError> {
-    let medals = crate::medal_progress::settle_ungrouped_activity_medals(
-        state, package, now, activity_id,
-    )?;
-    if !medals.is_empty() {
-        crate::system_push::enqueue(state, "medalFinish", json!({"idList":medals}))?;
-    }
-    Ok(())
 }
 
 fn text<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {

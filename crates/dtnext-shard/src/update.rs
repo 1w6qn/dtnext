@@ -95,7 +95,7 @@ impl ShardWorker {
         project: Project<O>,
         rule: impl FnOnce(PlayerEdit<'_>, Option<&Package>) -> Result<O, ShardError>,
     ) -> ShardResult {
-        self.commit_reward_request(uid, now, operation, |candidate, package| {
+        self.commit_event_request(uid, now, operation, |candidate, package| {
             let outcome = rule(PlayerEdit::new(&mut candidate.player), package)?;
             let delta = candidate.take_delta_part();
             project_reply(project, outcome, delta.as_bytes())

@@ -160,6 +160,22 @@ impl ShardWorker {
             Ok(reply)
         })
     }
+    /// 规则只追加消息，当前响应取走新增部分，后台积压仍由账号同步投递。
+    pub(super) fn commit_event_request(
+        &mut self, uid: &str, now: i64, operation: u16,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_reward_request(uid, now, operation, |player, package| {
+            let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
+            let mut reply = action(player, package)?;
+            let messages = notices.take(&mut player.player)?;
+            if !messages.is_empty() {
+                reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();
+            }
+            Ok(reply)
+        })
+    }
+
     pub(super) fn commit_current_mission_request(
         &mut self,
         uid: &str,
@@ -167,7 +183,7 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_reward_request(uid, now, operation, |player, package| {
+        self.commit_event_request(uid, now, operation, |player, package| {
             if let Some(package) = package { dtnext_rules::mission::refresh_mission_period(&mut player.player, package, now)?; }
             action(player, package)
         })
