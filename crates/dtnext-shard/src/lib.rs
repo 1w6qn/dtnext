@@ -1565,7 +1565,7 @@ impl ShardWorker {
         group_id: &str,
         reward_ids: &[String],
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_CONFIRM_SIX_STAR_REWARD, |player, package| {
+        self.commit_event_request(uid, now, OP_CONFIRM_SIX_STAR_REWARD, |player, package| {
             player.confirm_six_star_reward_response(now, group_id, reward_ids, package)
         })
     }
@@ -1700,7 +1700,7 @@ impl ShardWorker {
         clue_id: &str,
         read: bool,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_MAINLINE_CLUE, move |player, package| {
+        self.commit_event_request(uid, now, OP_MAINLINE_CLUE, move |player, package| {
             let package =
                 package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验主线线索"))?;
             if read {
@@ -1715,13 +1715,12 @@ impl ShardWorker {
             } else {
                 response::mainline_clue_unlock_body(part.as_bytes())
             };
-            let body = activities::push::attach(&mut player.player, body, |path| path.starts_with("mainlineClue"))?;
             Ok(ShardReply::plain(body))
         })
     }
 
     fn mainline_clue_rewards(&mut self, uid: &str, now: i64, ids: &[String]) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_MAINLINE_CLUE, |player, package| {
+        self.commit_event_request(uid, now, OP_MAINLINE_CLUE, |player, package| {
             let package = package
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法结算主线线索奖励"))?;
             let items =
@@ -1776,7 +1775,7 @@ impl ShardWorker {
     }
 
     fn team_collection_reward(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TEAM_COLLECTION_REWARD, |player, package| {
+        self.commit_event_request(uid, now, OP_TEAM_COLLECTION_REWARD, |player, package| {
             player.team_collection_reward_response(now, reward_id, package)
         })
     }
@@ -1791,7 +1790,6 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #10：/storyreview/readStory（先写 WAL，再累加 rc / 事件驱动补建条目；WAL op=103）。
     fn story_review_read(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
         self.commit_event_request(
             uid,
@@ -1801,7 +1799,6 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #10：/storyreview/unlockStoryByCoin（先写 WAL，再扣碎片解锁；WAL op=104）。
     fn story_review_unlock(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
         self.commit_event_request(
             uid,
@@ -1811,9 +1808,8 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #10：/storyreview/rewardGroup（先写 WAL，再发组奖励；WAL op=105）。
     fn story_review_reward_group(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             OP_STORY_REVIEW_REWARD_GROUP,
@@ -1821,7 +1817,6 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #10：/storyreview/trailReward（先写 WAL，再发试玩奖励；WAL op=106）。
     fn story_review_trail_reward(
         &mut self,
         uid: &str,
@@ -1829,7 +1824,7 @@ impl ShardWorker {
         group_id: &str,
         reward_ids: &[String],
     ) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             OP_STORY_REVIEW_TRAIL_REWARD,
@@ -1839,10 +1834,9 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #10：/story/finishStory（先写 WAL，再写 status.flags；WAL op=107）。
     fn finish_story(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
         if story_id == dtnext_rules::arkodc::GUIDE_STORY_ID {
-            return self.commit_user_request_checked(
+            return self.commit_event_request(
                 uid,
                 now,
                 persist::OP_ARKODC,
@@ -1854,7 +1848,7 @@ impl ShardWorker {
                 },
             );
         }
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             OP_FINISH_STORY,
@@ -2843,7 +2837,7 @@ impl ShardWorker {
         retro_id: &str,
         activity_id: &str,
     ) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             persist::OP_RETRO_PASS_REWARD,
@@ -2896,7 +2890,7 @@ impl ShardWorker {
         retro_id: &str,
         reward_id: &str,
     ) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             OP_RETRO_TRAIL_REWARD,
@@ -3012,7 +3006,7 @@ impl ShardWorker {
         char_id: &str,
         mission_id: &str,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_SP_CHAR_MISSION_REWARD, |p, package| p.sp_char_mission_reward_response(now, char_id, mission_id, package))
+        self.commit_event_request(uid, now, OP_SP_CHAR_MISSION_REWARD, |p, package| p.sp_char_mission_reward_response(now, char_id, mission_id, package))
     }
 
     /// 模块 #11：/charBuild/addonStory/unlock（先写 WAL，再解锁密录；WAL op=109）。
@@ -3027,13 +3021,13 @@ impl ShardWorker {
     }
 
     fn get_mainline_cache(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_GET_MAINLINE_CACHE, |player, package| {
+        self.commit_event_request(uid, now, OP_GET_MAINLINE_CACHE, |player, package| {
             player.get_mainline_cache_response(now, package)
         })
     }
 
     fn get_cow_level_reward(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_GET_COW_LEVEL_REWARD, |player, package| {
+        self.commit_event_request(uid, now, OP_GET_COW_LEVEL_REWARD, |player, package| {
             player.get_cow_level_reward_response(now, stage_id, package)
         })
     }
@@ -3044,7 +3038,7 @@ impl ShardWorker {
         now: i64,
         stage_ids: &[String],
     ) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             OP_GET_MAINLINE_RECORD_REWARDS,

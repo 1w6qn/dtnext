@@ -91,7 +91,7 @@ impl ShardWorker {
             return self.campaign_v2_battle_finish_shell(uid, 1);
         };
         let store_available = self.store.is_some();
-        self.commit_user_request_checked(uid, now, OP_CAMPAIGN_V2_BATTLE_FINISH, |player, package| {
+        self.commit_event_request(uid, now, OP_CAMPAIGN_V2_BATTLE_FINISH, |player, package| {
             let state = &mut player.player;
             let pending = dtnext_rules::ext::ext_get(state, &["battle", "pendingBattle"]);
             let outcome = dtnext_rules::battle::campaign_battle_finish(state, package, now, data)?;
@@ -214,7 +214,7 @@ impl ShardWorker {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.char_build_addon_battle_finish_shell(uid, 1);
         };
-        self.commit_user_request_checked(uid, now, OP_CHAR_BUILD_ADDON_FINISH, |player, package| {
+        self.commit_event_request(uid, now, OP_CHAR_BUILD_ADDON_FINISH, |player, package| {
             let outcome = dtnext_rules::battle::paradox_battle_finish(
                 &mut player.player, package, now, data,
             )?;
