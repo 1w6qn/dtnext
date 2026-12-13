@@ -32,10 +32,13 @@ try {
         if ($Kind -eq 'import-replace') {
             $backupId = [guid]::NewGuid().ToString('N')
             try {
-                $null = Invoke-DesktopManageRequest $session "players/$Key/backups" -Payload @{
+                $backup = Invoke-DesktopManageRequest $session "players/$Key/backups" -Payload @{
                     action='create'; id=$backupId; label='桌面覆盖前备份'
                 }
-            } catch { throw "覆盖前备份失败，没有覆盖：$($_.Exception.Message)" }
+                if ($backup.backup.id -cne $backupId -or $backup.alreadyCreated -isnot [bool] -or $backup.alreadyCreated) {
+                    throw '未确认生成新的备份。'
+                }
+            } catch { throw "未覆盖。请刷新核对覆盖前备份 $backupId：$($_.Exception.Message)" }
             if (-not (Test-DesktopListener $ManagePort $ServiceId) -or (Get-Process Arknights -ErrorAction SilentlyContinue)) {
                 throw "已创建备份 $backupId，但客户端或服务状态已变化，未覆盖。"
             }
@@ -46,6 +49,11 @@ try {
         } catch {
             if ($Kind -eq 'import-replace') { throw "已创建覆盖前备份 $backupId，未收到导入成功回执。$($_.Exception.Message)" }
             throw
+        }
+        if ($data.uid -cne $Key -or $data.applied -isnot [bool] -or $data.applied -ne ($Kind -ne 'import-preview') -or
+            $data.existed -isnot [bool] -or ($Kind -ne 'import-preview' -and $data.existed -ne ($Kind -eq 'import-replace'))) {
+            if ($Kind -eq 'import-replace') { throw "已创建覆盖前备份 $backupId，导入回执不符，请刷新核对。" }
+            throw '导入回执与目标不符，请刷新核对。'
         }
         if ($Kind -eq 'import-preview') { $data | Add-Member -NotePropertyName sourceHash -NotePropertyValue $saveSha }
         if ($Kind -eq 'import-replace') { $data | Add-Member -NotePropertyName rescueId -NotePropertyValue $backupId }
@@ -61,9 +69,15 @@ try {
             $payload.guard=$Guard
         }
         $data = Invoke-DesktopManageRequest $session "players/$Key/backups" -Payload $payload
+        if ($Kind -ne 'backup-preview') {
+            if ($data.PSObject.Properties['uid']) {
+                if ($data.uid -cne $Key) { throw '备份回执与目标不符，请刷新核对。' }
+            } else {
+                $data | Add-Member -NotePropertyName uid -NotePropertyValue $Key
+            }
+        }
     }
     if ($Kind -notlike '*-preview') {
-        $data | Add-Member -NotePropertyName uid -NotePropertyValue $Key -Force
         $data | Add-Member -NotePropertyName saveAction -NotePropertyValue $Kind
         try {
             $list = Invoke-DesktopManageRequest $session "players/$Key/backups"

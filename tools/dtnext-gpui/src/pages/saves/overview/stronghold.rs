@@ -12,13 +12,6 @@ pub(super) struct StrongholdView {
     notice: Option<(bool, String)>,
 }
 
-impl StrongholdView {
-    pub(super) fn reset_editor(&mut self) {
-        self.draft = None;
-        self.notice = None;
-    }
-}
-
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Section {
     #[default]
@@ -477,7 +470,7 @@ impl Desktop {
                 .ok_or_else(|| anyhow::anyhow!("请先选择要修改的字段"))?;
             let value = draft.value.ok_or_else(|| anyhow::anyhow!("请先预览修改"))?;
             anyhow::ensure!(
-                self.saves
+                self.current_save_source() && self.saves
                     .library
                     .overview
                     .as_ref()
@@ -502,11 +495,8 @@ impl Desktop {
                     "field": draft.field, "expected": draft.old, "value": value})
                     .to_string(),
                 );
-            Ok(TaskCommand::json(
-                cmd,
-                backend::report_dir(&self.repo, "save-stronghold")?,
-                Report::OnSuccess(Self::receive_stronghold),
-            ))
+            Ok(TaskCommand::mutation(cmd, backend::report_dir(&self.repo, "save-stronghold")?)
+                .with_report(Report::OnSuccess(Self::receive_stronghold)))
         })();
         self.saves.library.stronghold.draft = None;
         self.start_task(result, cx);
@@ -514,7 +504,7 @@ impl Desktop {
 
     fn receive_stronghold(&mut self, value: &Value) -> anyhow::Result<Vec<String>> {
         anyhow::ensure!(
-            self.service.as_ref().is_some_and(
+            self.current_save_source() && self.service.as_ref().is_some_and(
                 |s| !s.stopping && value["serviceId"].as_u64() == Some(u64::from(s.id()))
             ),
             "本机服务已切换，请刷新存档核对"
@@ -531,9 +521,7 @@ impl Desktop {
             .as_mut()
             .filter(|v| v.source == "live")
         {
-            if let Some(view) = value.get("stronghold").filter(|v| !v.is_null()) {
-                current.stronghold = Some(view.clone());
-            }
+            current.stronghold = value.get("stronghold").filter(|v| v["uid"] == "1").cloned();
         }
         self.saves.library.stronghold.notice = Some((saved, notice.clone()));
         if saved {

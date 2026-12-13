@@ -216,6 +216,7 @@ impl Library {
     pub(super) fn invalidate(&mut self) {
         self.source = None;
         self.overview = None;
+        self.notice = None;
         self.list_cache.get_mut().clear();
         self.set_detail_page(Tab::Items, 0);
         self.operator_page = 0;
@@ -620,6 +621,13 @@ impl Desktop {
         self.read_save_overview(false, cx);
     }
 
+    fn current_save_source(&self) -> bool {
+        self.saves.library.source.as_ref() == Some(&self.save_overview_source())
+            && self.service.as_ref().is_none_or(|s| {
+                !s.stopping && s.work == self.profiles.active().work_dir(&self.repo)
+            })
+    }
+
     fn read_save_overview(&mut self, refresh: bool, cx: &mut Context<Self>) {
         if self.page != Page::SaveLibrary || self.profile_error.is_some() {
             return;
@@ -636,13 +644,12 @@ impl Desktop {
         {
             return;
         }
-        // 读取失败时不能继续把旧报告作为当前存档显示。
-        self.saves.library.overview = None;
-        self.saves.library.list_cache.get_mut().clear();
+        // 手动重读也会换掉草稿、房间确认和录像所依据的快照。
+        self.saves.library.invalidate();
         self.saves.library.source = Some(source);
-        self.saves.library.stronghold.reset_editor();
         let prepared = (|| {
             if let Some(service) = &self.service {
+                anyhow::ensure!(self.current_save_source(), "本机服务与所选档位不符");
                 let mut cmd = backend::desktop_script(&self.repo, "gpui/save-overview.ps1")?;
                 cmd.arg("-ServiceId")
                     .arg(service.id().to_string())
@@ -687,7 +694,7 @@ impl Desktop {
                     Ok(cmd)
                 },
                 directory,
-                Report::OnSuccess(Self::apply_save_overview),
+                Report::OnSuccess(if template { Self::apply_save_template } else { Self::apply_save_overview }),
             )))
         })();
         match prepared {
@@ -704,12 +711,20 @@ impl Desktop {
     }
 
     fn apply_save_overview(&mut self, result: &Value) -> anyhow::Result<Vec<String>> {
-        if self.saves.library.source.as_ref() != Some(&self.save_overview_source())
-            || self.service.as_ref().is_some_and(|s| s.stopping)
-        {
-            return Ok(Vec::new());
-        }
+        self.accept_save_overview(result, if self.service.is_some() { "live" } else { "snapshot" })
+    }
+
+    fn apply_save_template(&mut self, result: &Value) -> anyhow::Result<Vec<String>> {
+        anyhow::ensure!(self.service.is_none() && self.profiles.active().template.maxed(),
+            "开局模板已变化，请刷新");
+        self.accept_save_overview(result, "template")
+    }
+
+    fn accept_save_overview(&mut self, result: &Value, source: &str) -> anyhow::Result<Vec<String>> {
+        anyhow::ensure!(self.current_save_source(), "存档来源已变化，请刷新");
         let overview = Overview::from_report(result)?;
+        anyhow::ensure!(overview.source == source && (!overview.found || result["uid"] == "1"),
+            "存档报告来源或玩家不匹配，请刷新");
         let info = overview.receipt();
         let lib = &mut self.saves.library;
         lib.overview = Some(overview);
@@ -1004,7 +1019,7 @@ impl Desktop {
                 } else if relevant && !self.tasks.status.is_empty() {
                     self.tasks.status.clone()
                 } else {
-                    "点「刷新存档」读取当前存档。".into()
+                    "点「刷新」读取当前存档。".into()
                 },
             );
         };
@@ -1125,7 +1140,7 @@ impl Desktop {
             }
             Tab::Operators => {
                 if v.operator_count.is_none() && v.operators.is_empty() {
-                    return card(cx, "干员暂不可读", "点「刷新存档」重试；停服后可以查看最近保存的快照。");
+                    return card(cx, "干员暂不可读", "点「刷新」重试；停服后可以查看最近保存的快照。");
                 }
                 if v.operators.is_empty() {
                     return card(cx, "尚无干员", "获得干员后会在这里显示。");

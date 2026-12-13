@@ -259,22 +259,22 @@ impl Desktop {
             let service = self.service.as_ref()
                 .filter(|s| s.writable && !s.stopping)
                 .ok_or_else(|| anyhow::anyhow!("当前没有可写的本机服务"))?;
-            anyhow::ensure!(self.saves.library.overview.as_ref()
+            anyhow::ensure!(self.current_save_source() && self.saves.library.overview.as_ref()
                 .is_some_and(|v| v.source == "live"), "请先读取本机服务的存档");
             let mut cmd = backend::desktop_script(&self.repo, "gpui/save-base-room.ps1")?;
             cmd.arg("-ServiceId").arg(service.id().to_string())
                 .arg("-ManagePort").arg(service.manage_port.to_string())
                 .arg("-ServiceWork").arg(path_text(&service.work))
                 .arg("-RequestJson").arg(serde_json::to_string(&plan.request)?);
-            Ok(TaskCommand::json(cmd, backend::report_dir(&self.repo, "base-room")?,
-                Report::OnSuccess(Self::receive_base_plan)))
+            Ok(TaskCommand::mutation(cmd, backend::report_dir(&self.repo, "base-room")?)
+                .with_report(Report::OnSuccess(Self::receive_base_plan)))
         })();
         self.saves.library.base.confirm = None;
         self.start_task(result, cx);
     }
 
     fn receive_base_plan(&mut self, value: &Value) -> anyhow::Result<Vec<String>> {
-        anyhow::ensure!(self.service.as_ref().is_some_and(|s| !s.stopping
+        anyhow::ensure!(self.current_save_source() && self.service.as_ref().is_some_and(|s| !s.stopping
             && value["serviceId"].as_u64() == Some(u64::from(s.id()))), "本机服务已切换，请刷新核对");
         let library = &mut self.saves.library;
         if let Some(current) = library.overview.as_mut().filter(|v| v.source == "live") {
@@ -287,6 +287,7 @@ impl Desktop {
             (false, _) => value["notice"].as_str().unwrap_or("未收到确认，请刷新核对。"),
         };
         library.base.notice = Some((saved, notice.into()));
+        anyhow::ensure!(saved, "{notice}");
         Ok(vec![notice.into()])
     }
 }
