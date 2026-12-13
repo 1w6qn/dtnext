@@ -116,17 +116,21 @@ impl Gateway {
 
     /// Configure only during server construction, before admitting connections.
     /// This opens an isolated versioned settlement journal, not a player save.
-    pub fn with_outbox(mut self, path: Option<&Path>) -> anyhow::Result<Self> {
-        let lobby = self
-            .lobby
-            .get_mut()
-            .unwrap_or_else(|error| error.into_inner());
+    pub fn with_outbox(self, path: Option<&Path>) -> anyhow::Result<Self> {
+        let mut lobby = self.lobby();
         anyhow::ensure!(
             lobby.rooms.is_empty() && lobby.runtime.battles.is_empty(),
             "cannot replace an active Multiplay outbox"
         );
         lobby.runtime.battles = Service::open(path)?.battles;
-        checkpoint::restore(lobby)?;
+        checkpoint::restore(&mut lobby)?;
+        if self.address.is_some() {
+            lobby.runtime.lobby.rebind_addresses(|old| {
+                let (host, _) = old.rsplit_once(':')?;
+                self.address(host)
+            })?;
+        }
+        drop(lobby);
         Ok(self)
     }
 
@@ -188,6 +192,17 @@ impl Gateway {
 
     pub(crate) fn dispatch(&self, request: RoomCommand) -> io::Result<Value> {
         use RoomCommand::*;
+        if self.address.is_none()
+            && matches!(
+                request,
+                Create { .. } | Join { .. } | Queue { .. } | Query { leave: false, .. }
+            )
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Multiplay listener unavailable",
+            ));
+        }
         match request {
             Friends { activity, friends } => {
                 let lobby = self.lobby();

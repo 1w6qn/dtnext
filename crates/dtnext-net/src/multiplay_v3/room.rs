@@ -643,14 +643,25 @@ impl Room {
             self.set_turn(now);
             return self.status();
         }
-        self.must_pick = false;
-        let Some(card) = self.members[uid]
-            .prefer
-            .iter()
-            .find(|card| card.id == id && self.disputed.contains(&card.char_id))
-        else {
-            return Ok(());
+        if self.take_pick(Some(id), now) {
+            self.status()?;
+        }
+        Ok(())
+    }
+
+    fn take_pick(&mut self, requested: Option<i32>, now: i64) -> bool {
+        let Some(uid) = self.turn.as_ref() else {
+            return false;
         };
+        let Some(card) = self.members.get(uid).and_then(|member| {
+            member.prefer.iter().find(|card| {
+                requested.is_none_or(|id| card.id == id) && self.disputed.contains(&card.char_id)
+            })
+        }) else {
+            return false;
+        };
+        self.must_pick = false;
+        let id = card.id;
         let char_id = card.char_id.clone();
         self.disputed.remove(&char_id);
         for (other, member) in &mut self.members {
@@ -668,7 +679,7 @@ impl Room {
         if self.picks >= self.pick_max || self.disputed.is_empty() {
             self.set_turn(now);
         }
-        self.status()
+        true
     }
 
     fn begin_squad(&mut self, now: i64) {
@@ -728,7 +739,8 @@ impl Room {
     }
 
     fn start_scene(&mut self, now: i64) -> io::Result<()> {
-        if self.active_scene().is_some()
+        if self.phase != SQUAD
+            || self.active_scene().is_some()
             || !self.both_online()
             || self
                 .members
@@ -1037,14 +1049,8 @@ impl Room {
                 .pick_deadline
                 .is_some_and(|deadline| deadline <= Instant::now())
         {
-            if let Some(uid) = self.turn.clone() {
-                if let Some(card) = self.members[&uid]
-                    .prefer
-                    .iter()
-                    .find(|card| self.disputed.contains(&card.char_id))
-                {
-                    let _ = self.choose_card(&uid, card.id, false, now);
-                }
+            if self.take_pick(None, now) {
+                let _ = self.status();
             }
         }
         if self.matching
@@ -1053,8 +1059,15 @@ impl Room {
                 .preparation
                 .is_some_and(|deadline| deadline <= Instant::now())
         {
-            if self.phase != SQUAD {
-                self.begin_squad(now);
+            // 总倒计时可能在展示或协调中结束。沿用已选结果和当前先后手，
+            // 只补齐剩余轮次，不重置已确认的上阵阵容。
+            if self.phase == SHOW {
+                self.start_picks(now);
+            }
+            while self.phase == PICK && !self.disputed.is_empty() {
+                if !self.take_pick(None, now) {
+                    break;
+                }
             }
             let _ = self.start_scene(now);
             if self.phase != IN_BATTLE {
