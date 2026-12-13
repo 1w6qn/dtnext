@@ -654,12 +654,11 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/confirmTraderReturn：发放商人返回礼物并清 status。
     pub(super) fn rlv2_confirm_trader_return(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_rlv2_progression_request(
             uid, now, OP_RLV2_CONFIRM_TRADER_RETURN,
-            |player, package| {
-                let changed = dtnext_rules::rlv2::confirm_trader_return(&mut player.player, package, now)?;
+            |player, _| {
+                let changed = dtnext_rules::rlv2::confirm_trader_return(&mut player.player)?;
                 tracing::info!(changed, "rlv2 confirmTraderReturn");
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_confirm_trader_return_body(part.as_bytes()))))

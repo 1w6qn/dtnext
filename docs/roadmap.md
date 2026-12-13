@@ -69,7 +69,7 @@
 | --- | --- |
 | 卫戍规程策略与道具 | [逐项清单与本轮改动](research/stronghold-v3-1-strategies-items.md#后续接入)：装备和合成已有服务端路径；信标支持单人及同配置棋库的组队赠送；多候选、单盟约时以次轮对应盟约人数排序，并列可重现；外勤医疗的改图和精锐判断走原生指令，骰子与随机指令已可选到该被动；两版单人普通回合都按资源表限制扣血。援军实际显示待实机。神秘顾客和 Boss／联防专属增层仍缺可核对的链路。 |
 | 集成战略契约 | [/rlv2 契约](../contracts/endpoints/roguelike.json)现有 63 条 implemented；旧端点研究中的 `gameSettle`、`moveTo`、`diceChoice`、`shopAction`、`buyGoods`、`leaveShop`、`refreshShop` 不是当前空路由。结算已用[隔离档验证放弃、结算与重启读回](https://github.com/1w6qn/dtnext/issues/14#issuecomment-7524527997)；其它主题分支与 UI 不从契约数推定。 |
-| 集成战略 Push | [推送覆盖与触发依据](audit/rlv2.md#pc-2791-集成战略-pushmessage-补充)。商人返回是否需要独立通知及剩余命名奖励池仍缺依据。 |
+| 集成战略 Push | [推送覆盖与触发依据](audit/rlv2.md#pc-2791-集成战略-pushmessage-补充)。驮兽离队展示流程待实机验证，剩余命名奖励池仍缺依据。 |
 | 集成战略的旧规则标记 | 萨卡兹的刷新次数、费用（`add_node_refresh_count`、`set_node_refresh_cost`）及强制商店已有[规则](../crates/dtnext-rules/src/rlv2/sarkaz/refresh.rs)；不能把所有权重和强制类型一并判通过。界园通宝已有 [TAKE_OUT 状态和战斗改券入口](../crates/dtnext-rules/src/rlv2/jiyuan/copper.rs)，具体铜钱、触发窗口和掉券分布待核。旧报告中“Rogue 1–4 一概没有基础金币奖励”已过时，至少傀影已有[基础金币生成](../crates/dtnext-rules/src/rlv2/phantom/battle.rs)；不外推所有主题和关卡。 |
 | 危机与活动勋章 | `CrisisUseAssist` 与 `CrisisV2UseAssist` 已有结算写入；`ActivityFinishCharCardTask`、`ActivityHoldTaichi`、`ActivityReachPrestigeLevel` 查到[专用规则](../crates/dtnext-rules/src/progression/medal_progress.rs)。旧参考实现占位不是本仓现状；未确认模板不整批称已实现。 |
 | App Store 与官服支付 SDK | 三个旧 App Store 入口从固定成功改为明确 HTTP 503，不验单、不建／确认订单、不发货，并排除直接和导入抓包。Apple 支付仍未接；独立微信／支付宝和本地测试订单不受此变更影响。 |

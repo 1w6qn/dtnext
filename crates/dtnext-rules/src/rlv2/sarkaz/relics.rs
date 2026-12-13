@@ -323,13 +323,42 @@ pub(in crate::rlv2) fn floor_rewards(
 ) -> Result<(), RuleError> {
     let zone = format!("zone_{floor}");
     let mut rng = SeededRng::new(seed(now, THEME, &format!("floor|{floor}")));
-    let buffs = effects(pkg, current, "zone_into_reward")
+    let (returns, ordinary): (Vec<_>, Vec<_>) = effects(pkg, current, "zone_into_reward")
         .into_iter()
-        .map(|(_, buff)| buff)
-        .filter(|buff| {
-            buff.text("zone").as_deref() == Some(zone.as_str()) && count(buff, "trader_return") == 0
-        });
-    grant_effects(state, pkg, detail, current, player, buffs, now, &mut rng)
+        .filter(|(_, buff)| buff.text("zone").as_deref() == Some(zone.as_str()))
+        .partition(|(_, buff)| count(buff, "trader_return") > 0);
+    grant_effects(
+        state, pkg, detail, current, player,
+        ordinary.into_iter().map(|(_, buff)| buff), now, &mut rng,
+    )?;
+    if returns.is_empty() {
+        return Ok(());
+    }
+
+    // 离队保留摇铃，消耗它的效果。展示项引用实际入包的思绪实例。
+    let costs = effects(pkg, current, "zone_into_cost");
+    let mut fragments = Vec::new();
+    for (slot, buff) in returns {
+        if !costs.iter().any(|(source, cost)| {
+            source == &slot && count(cost, "trader_return") > 0
+                && cost.text("zone").as_deref() == Some(zone.as_str())
+                && cost.text("id").as_deref() == current["inventory"]["relic"][&slot]["id"].as_str()
+                && count(cost, "count") == 1
+        }) {
+            return Err(RuleError::internal("驮兽离队缺少对应的藏品消耗"));
+        }
+        let (id, amount) = configured(&buff)
+            .filter(|(_, amount)| *amount > 0)
+            .ok_or_else(|| RuleError::internal("驮兽离队奖励配置缺失"))?;
+        for _ in 0..amount {
+            let inst = super::mechanics::add_fragment(state, pkg, current, &id, now)?;
+            fragments.push(json!({"id":id,"count":1,"instId":inst}));
+        }
+        current["inventory"]["relic"][slot]["used"] = json!(true);
+    }
+    player["traderReturn"] = json!({"FRAGMENT":fragments});
+    state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+    Ok(())
 }
 
 pub(in crate::rlv2) fn hidden_rewards(
@@ -388,6 +417,7 @@ pub struct BattleFacts {
     pub maze_exits: i64,
     boxes: [i64; 3],
     thorns: i64,
+    trader_died: bool,
     machines_escaped: i64,
 }
 
@@ -412,6 +442,7 @@ pub(in crate::rlv2) fn battle_facts(report: &Value) -> BattleFacts {
             count_key(&format!("KILL_COUNT,{id}")).max(count_key(&format!("SIMPLE,{id},{id}")))
         }),
         thorns: count_key("SIMPLE,trap_760_skztzs,killed"),
+        trader_died: count_key("SIMPLE,trap_764_skzshp,killed") > 0,
         ..Default::default()
     };
     for row in stats["enemyStats"].as_array().into_iter().flatten() {
@@ -566,6 +597,12 @@ pub(in crate::rlv2) fn battle_finished(
 ) -> Result<(), RuleError> {
     if outcome.give_up || outcome.interrupt {
         return Ok(());
+    }
+    if outcome.sarkaz.trader_died {
+        if let Some(slot) = newest_slot(current, super::wish::BELL) {
+            current["inventory"]["relic"].as_object_mut().expect("relic slot").remove(&slot);
+            state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
+        }
     }
     let mut rng = SeededRng::new(seed(now, THEME, stage));
     let perfect = victory && outcome.perfect();

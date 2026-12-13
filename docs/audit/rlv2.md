@@ -44,7 +44,7 @@ TOP 遗留（按优先级）：
 3. **开局随机（分队变体、随机招募组）用 `now+theme+select` 派生种子**：官方用每局 run seed。因为本仓尚无 run seed（setSeed/createGame 未生成），随机只能按请求时刻派生；选择结果本身合法（都是包内合法项），只在「同一请求重放是否同结果」这类审计口径上有差异（WAL 重放用记录里的 `now`，因此重放一致）。随 setSeed 切片替换。
 4. **confirmPredict 的 delta 少 `record`/`map` 两节（WEAK）**：官方响应把内容未变的 `record`/`map` 也放回 `modified`；本实现只写 `player`。客户端已持有这两节，行为等价；若要逐字节对拍需照官方重发上下文节，成本极低但收益也低，暂记 WEAK。
 5. **battleFinish 的战斗奖励只有空骨架（WEAK，下一片最高优先）**：胜利后官方压入的 `BATTLE_REWARD.rewards` 是「按关卡生成的若干奖励组」，本实现固定 `rewards:[]`、`earn.damage/hp/shield=0`、`show:"1"`，且胜利后不写 `map` 展开。奖励生成只有参考实现单源（`battle.ts:664-1230`），内容包与抓包都无法证实；需在 `chooseBattleReward`/`finishBattleReward` 切片里用抓包反推分组与金币公式，第一百七十八切片已补「消费 + 发奖」（`chooseBattleReward`），但奖励组生成规则仍未回填，空骨架 WEAK 保留。
-6. **商店消费闭环已接通（WEAK）**：`moveTo`/`selectChoice`/迷雾/招募/`diceChoice` 已就位，`gameSettle` 已接网；`BATTLE_SHOP` 的 `shopAction`/`buyGoods`/`leaveShop`/`refreshShop` 已由 2026-11-16 切片接通，购买扣费/售罄、回收、离店层末推进、r2 DICE 延迟换货与 direct 刷新均已实现；`shopBattleStart`、银行与 traderReturn 也已接网，商店战会把 pending 切为 `[BATTLE, BATTLE_SHOP]` 并冻结为战后零价拾取态。剩余 WEAK 为 ACTIVE_TOOL/EXPLORE_TOOL/FRAGMENT 精确背包形状、r5/r6 刷新成本、商品类型分布、商店战完整战后连续样本、r3/r5/r6 商店战关卡分层与 traderReturn 自然生产者。
+6. **商店消费闭环已接通（WEAK）**：`moveTo`/`selectChoice`/迷雾/招募/`diceChoice` 已就位，`gameSettle` 已接网；`BATTLE_SHOP` 的 `shopAction`/`buyGoods`/`leaveShop`/`refreshShop` 已由 2026-11-16 切片接通，购买扣费/售罄、回收、离店层末推进、r2 DICE 延迟换货与 direct 刷新均已实现；`shopBattleStart`、银行与 traderReturn 也已接网，商店战会把 pending 切为 `[BATTLE, BATTLE_SHOP]` 并冻结为战后零价拾取态。剩余 WEAK 为 ACTIVE_TOOL/EXPLORE_TOOL/FRAGMENT 精确背包形状、r5/r6 刷新成本、商品类型分布、商店战完整战后连续样本、r3/r5/r6 商店战关卡分层与驮兽离队的实际回包。
 
 7. **finishBattleReward 的层终点分支（WEAK）**：官方 51 份 finish 有 2 份清 BATTLE_REWARD 后立刻转 PENDING（DICE/PREDICT，位于层终点），本实现一律 WAIT_MOVE；需层推进切片按节点 `zone_end` 生成后续事件。
 
@@ -411,7 +411,7 @@ TOP 遗留（按优先级）：
 - 黑流树海和萨卡兹的 `chooseInitialRelic` 随响应返回所选分队即时奖励产生的消息，包括入箱零件的 `rlv2GotRandScrap`。无效选择或已消费的选择不重复发奖和提示。此处依据仓内发奖规则，未实机验证。
 - 片段、上限、干员增益移除的字段采用实况或客户端 DTO；其他新增触发点来自现有结算规则和对应 DTO，尚未在 PC 客户端逐项实机验证。
 - 推送和触发它的状态 delta 同响应返回，失败、无变化、WAL 重放不补发，也不写入存档。挑战已解锁到已完成不等于再次解锁。
-- PC 2.7.91 的 `UIPushMsgPath` 含 39 个集成战略常量，服务端有 38 个发送路径。界园雕伥结算伤害、残识藏品任务完成、资源实际倍增分别触发 `rlv2BattleEventSimpleEvilTemple`、`rlv2FinishRelicMission`、`rlv2ItemRandMultiply`。`rlv2TraderReturn` 有常量，客户端 `RL04TraderReturnDialogPlugin` 有检查返回标志和展示奖励的方法。仓内仅有 `status.traderReturn` 消费逻辑，未确认产生条件及是否需要独立通知。常量不代表客户端处理器已注册。
+- PC 2.7.91 的 `UIPushMsgPath` 含 39 个集成战略常量，服务端有 38 个发送路径。界园雕伥结算伤害、残识藏品任务完成、资源实际倍增分别触发 `rlv2BattleEventSimpleEvilTemple`、`rlv2FinishRelicMission`、`rlv2ItemRandMultiply`。`rlv2TraderReturn` 在本机元数据中仅见常量，驮兽离队按 [RL04 的玩家状态与确认流程](rlv2-bank-trader-2026-11-16.md#交易者返回)处理。
 - 同局新入队干员以空增益集为比较基准。黑流树海招募、晋升或即时分配时，按当次藏品专属消息中的干员实例及对应标记排除重复的通用增益提示，保留同批其他增益。该时机按仓内新增增益口径处理，未核实官服展示。
 
 2026 年 11 月的集成战略招募记录见[第 184 切片](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md#rlv2-recruit)和[当期审计](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/route-audit-2026-11.md#rlv2-recruit)。

@@ -2,7 +2,7 @@
 
 ## 结论
 
-本轮接通 BATTLE_SHOP 内三条可选交互：
+银行操作属于商店事件，驮兽离队确认属于萨卡兹进层后的展示交互。
 
 | 路由 | 请求 | 响应 | 状态 |
 | --- | --- | --- | --- |
@@ -47,26 +47,21 @@
 
 ## 交易者返回
 
-- `player.status.traderReturn` 是 `dict<string, List<ZoneRewardItem>>`；实现会展开
-  每个 key 下的列表，并兼容旧的单对象形状。
-- 每项按 `{id,count}` 走统一奖励分发表。
-- 确认后把 `status.traderReturn` 置 null（当前 state delta 层没有 deleted 投影，
-  空对象无法清除客户端已有 key），玩家状态回 `WAIT_MOVE`。
-- 当前没有官方抓包；`leaveShop` 也尚未生成 traderReturn，因此该路由目前是
-  可消费但暂无生产者的兼容闭环。
+2026-12-13 复核。本机 PC 元数据（SHA-256 前缀 `b441c2bcee7b8fd3`）的 138 个 `UIPushMsgPath` 值中，只有 `rlv2TraderReturn` 未出现在 `stringLiteral` 表。`RL04TraderReturnDialogPlugin` 提供 `_CheckTraderReturnFlag`、`_GetTraderRewardList` 和 `_ShowTraderReturnDialog`。`PlayerStatus.traderReturn` 和 `zoneReward` 同属 `current.player`，两者字段类型索引均为 10137，`status` 是另一个字段。据此走玩家状态展示，不另发同名推送。静态证据无法排除 Lua 或热更新另有处理。
 
-## WAL
+- [牧驮人的摇铃（PRTS r434553）](https://prts.wiki/index.php?title=牧驮人的摇铃&oldid=434553) 记载了第五层离队和途中死亡两种结果。本地内容包 `690cf020` 和 `7b477ef3` 的 `rogue_4_relic_explore_5` 配置了带 `trader_return` 的 `zone_into_reward` 和 `zone_into_cost`。持有未使用的摇铃进入 `zone_5` 时保留藏品并标为已使用，按表发放构想、集会、熔炉各一份。
+- [进层规则](../../crates/dtnext-rules/src/rlv2/sarkaz/relics.rs) 将入包实例写入 `player.traderReturn.FRAGMENT`，仅这些实例跳过通用思绪提示。[/rlv2/confirmTraderReturn](../../crates/dtnext-rules/src/rlv2/trader.rs) 只删除展示字段，保留其他待处理事件与行动状态。重复确认不发奖。
+- 驮兽途中死亡按角色表的 `trap_764_skzshp` 和同主题 SIMPLE 事件格式判断。有效结算中 `SIMPLE,trap_764_skzshp,killed` 计数为正时移除仍在生效的摇铃。死亡事件键、入包与展示的先后、`FRAGMENT` 分组和清除方式均缺同分支官服样本，尚未实机验证。
 
-- `OP_RLV2_BANK_PUT=253`，payload 空。
-- `OP_RLV2_BANK_WITHDRAW=254`，payload `{count}`。
-- `OP_RLV2_CONFIRM_TRADER_RETURN=255`，payload 空。
-- 重放复用规则函数；余额不足、达到上限、重复确认均为幂等 no-op。
+## 持久化
 
-## 验证
+进层奖励、藏品状态和确认操作由分片提交实际状态差异。恢复时不重复发奖或生成提示。
+
+## 原银行实现验证（2026-11-16）
 
 - `cargo test -p dtnext-rules --test rlv2_shop`：17 项通过，新增覆盖
   bankPut 门槛解锁、r4 fee_add 费率序列、r2 exchange 一换一与钥匙消耗、
-  withdrawLimit 边界、traderReturn 列表发奖清理。
+  withdrawLimit 边界。原交易者返回分支已替换，旧验证不覆盖当前逻辑。
 - `cargo test -p dtnext-contract --test rlv2_shop_contract`：7 条商店族路由
   implemented 且绑定正确 Handler。
 - `scripts/contract.ps1 -Check`、`scripts/type-map.ps1 -Check` 通过。
@@ -76,8 +71,5 @@
 - `bankPut` 的 `ADD_SHOP_POS` 只写解锁状态，未在同一响应内追加商品位。
 - `UNLOCK_ITEM` 依赖 desc 中文名匹配，缺更稳定 rewardId→itemId 映射。
 - r1 取款的指数费率来自参考实现与机制文档，未有本仓官方抓包。
-- traderReturn 的礼物池、pending 交互和推送字段未取证。
-- state delta 层尚无通用 deleted 投影；traderReturn 用 null 清提示，逐字节 deleted
-  形状仍需后续扩展。
 - type-map 已补 manual override：三条路径均映射到客户端 Bank/Trader 请求响应类，
   response envelope 为 delta。

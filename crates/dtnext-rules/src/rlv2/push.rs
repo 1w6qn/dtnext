@@ -37,10 +37,21 @@ impl PushSnapshot {
                     push.push(message("rlv2LevelUpMaxWeight", json!({"count":new-old})));
                 }
             }
+            // 驮兽专属弹窗已经展示这些实例，同批其它思绪仍走通用提示。
+            let trader = after
+                .pointer("/player/traderReturn/FRAGMENT")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["instId"].as_str())
+                .collect::<BTreeSet<_>>();
             let fragments: Vec<_> = entries(&b["fragments"])
                 .into_iter()
                 .filter_map(|(slot, item)| {
-                    if a["fragments"].get(slot).is_some() || item["used"].as_bool() == Some(true) {
+                    if trader.contains(slot)
+                        || a["fragments"].get(slot).is_some()
+                        || item["used"].as_bool() == Some(true)
+                    {
                         return None;
                     }
                     Some(json!({
