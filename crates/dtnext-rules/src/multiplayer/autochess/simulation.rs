@@ -161,6 +161,17 @@ impl EnemyPlan {
     fn is_treasure(&self) -> bool {
         self.fixed_position.is_some()
     }
+
+    fn bounty<'a>(&self, bounties: &'a [ActiveBounty]) -> Option<&'a BountyEffect> {
+        if self.effect_instance_id == 0 || self.is_treasure() {
+            return None;
+        }
+        bounties.iter().find(|row| {
+            row.effect_instance_id == self.effect_instance_id
+                && row.active(self.round)
+                && row.effect.enemy_id == self.enemy_key
+        }).map(|row| &row.effect)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1149,7 +1160,7 @@ fn preparation_deadline(run: &Run, now: i64, seconds: i64) -> i64 {
     }
 }
 
-fn credit_bounties(run: &mut Run, args: &Value) -> Result<(), RuleError> {
+fn credit_bounties(run: &mut Run, args: &Value, no_leaks: bool) -> Result<(), RuleError> {
     let reported = |key: &str| {
         args[key]
             .as_array()
@@ -1161,22 +1172,22 @@ fn credit_bounties(run: &mut Run, args: &Value) -> Result<(), RuleError> {
     };
     let mut killed = reported("killed");
     let escaped = reported("escaped");
-    // 盟约下半的漏怪随后还能进入联防，同一个本体不能同时记两次击杀赏金。
-    if run.activity_id == "act2autochess" {
-        killed.retain(|id| !escaped.contains(id));
-    }
+    // 漏怪仍可能进入联防，不能在各自行动阶段重复领取击杀赏金。
+    killed.retain(|id| !escaped.contains(id));
     settle_treasures(run, |id| killed.contains(&id) || escaped.contains(&id))?;
+    let perfect = no_leaks && args["fromRejoin"] != true
+        && args["escapedTokens"].as_array().is_none_or(Vec::is_empty);
+    let mut rewarded = BTreeSet::new();
     for (instances, spawn) in round_enemy_ranges(&run.enemy_plan, run.round) {
-        if spawn.is_treasure() {
+        let Some(effect) = spawn.bounty(&run.bounties) else {
             continue;
-        }
-        if let Some(row) = run.bounties.iter().find(|row| {
-            row.effect_instance_id == spawn.effect_instance_id && !row.effect.reward_on_victory
-        }) {
-            let count = instances.filter(|id| killed.contains(id)).count() as i32;
-            run.effects
-                .credit_next_round(i32::from(row.effect.coin) * count)?;
-        }
+        };
+        let count = if effect.reward_on_victory {
+            i32::from(perfect && rewarded.insert(spawn.effect_instance_id))
+        } else {
+            instances.filter(|id| killed.contains(id)).count() as i32
+        };
+        run.effects.credit_next_round(i32::from(effect.coin) * count)?;
     }
     Ok(())
 }
@@ -1308,7 +1319,7 @@ fn end_round(
         life_loss
     };
     run.hp = remaining_life(run.hp, charged);
-    credit_bounties(run, args)?;
+    credit_bounties(run, args, life_loss == 0)?;
     run.effects
         .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
     run.effects.finish_battle(season, &mut run.economy)?;
