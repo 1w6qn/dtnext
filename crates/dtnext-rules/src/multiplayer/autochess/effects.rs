@@ -572,6 +572,40 @@ fn bond_effect<'a>(season: &'a Value, band_id: &str, bond_id: &str) -> &'a str {
         .unwrap_or(original)
 }
 
+#[derive(Default)]
+pub(super) struct MiracleRefresh {
+    pub same_tier: bool,
+    pub free_basis_points: usize,
+}
+
+pub(super) fn miracle_refresh(season: &Value, economy: &Economy) -> Result<MiracleRefresh, RuleError> {
+    let mut refresh = MiracleRefresh::default();
+    let id = "miraShip";
+    let Some(bond) = economy.bonds.get(id).filter(|bond| bond.is_active) else {
+        return Ok(refresh);
+    };
+    let layers = bond.stack_persist_cnt.saturating_add(bond.stack_tmp_cnt).clamp(0, MAX_BOND_LAYERS);
+    let peak = economy.bond_peaks.get(id).copied().unwrap_or(0).max(i64::from(layers));
+    let Some(effect) = season["bondInfoDict"][id]["effectId"].as_str() else {
+        return Ok(refresh);
+    };
+    for buff in buffs(season, effect) {
+        match buff.key {
+            "bond_refresh_shop_next_free" => {
+                let probability = |key| buff.parameter(key)
+                    .and_then(|row| row["value"].as_f64())
+                    .filter(|value| (0.0..=1.0).contains(value))
+                    .ok_or_else(|| buff.invalid_parameter(key));
+                let chance = probability("baseprob")? + f64::from(layers) * probability("prob")?;
+                refresh.free_basis_points = (chance.min(1.0) * 10_000.0).round() as usize;
+            }
+            "bond_layer_shop_same_tier" => refresh.same_tier = peak >= i64::from(buff.number("layer")?),
+            _ => {}
+        }
+    }
+    Ok(refresh)
+}
+
 pub(super) fn is_round_projection(season: &Value, chess_id: &str) -> bool {
     let Some(effect) = season["trapChessDataDict"][chess_id]["effectId"].as_str() else {
         return false;
