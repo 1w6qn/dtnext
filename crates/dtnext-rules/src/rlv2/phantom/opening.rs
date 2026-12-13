@@ -72,9 +72,6 @@ pub(in crate::rlv2) fn check_entry(
     let topic = pkg
         .record(RLV2_TABLE, "Topics", THEME)
         .ok_or_else(|| RuleError::internal("古堡主题内容缺失"))?;
-    if now < topic.i64("StartTime").unwrap_or(0) {
-        return Err(RuleError::bad_request("古堡尚未开放"));
-    }
     let cooldown_field = if mode == "MONTH_TEAM" {
         "MonthModeReOpenCoolDown"
     } else {

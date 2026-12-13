@@ -30,6 +30,9 @@ fn create_game_inner(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
+    if !common::topic_open(state, pkg, theme, now) {
+        return Err(RuleError::bad_request("集成战略尚未解锁或该主题尚未开放"));
+    }
     let map_snapshot = map_config
         .map(|config| {
             config.validate(theme)?;

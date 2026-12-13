@@ -274,9 +274,8 @@ pub(super) fn resolve_initial_relic<'a>(
 
 /// GAME_INIT_RELIC 的候选 items（键 "0".."n"，值 {id,count:1}）。
 ///
-/// 官方行为（抓包 + 参考实现）：collect.band 未初始化时全给；已初始化时只给已解锁
-/// （state==1）的，而且进阶分队只保留每组最高阶（抓包里 22 个候选只剩 13 个：
-/// 基础 10 + band_14/18/22）。这里两个条件都实现，fresh 账号因此只看到基础 10 个。
+/// 每个升级组只展示本次开局候选中已解锁的最高阶。未解锁或当前模式
+/// 未列入的进阶分队不能挤掉玩家实际可选的基础分队。
 pub(super) fn init_relic_items(
     state: &mut PlayerState,
     pkg: &Package,
@@ -301,13 +300,10 @@ pub(super) fn init_relic_items(
     let max_level: std::collections::HashMap<String, i64> = {
         let mut map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
         for (id, row) in &band_refs {
-            if row.normal_band_id.is_empty()
-                || theme == "rogue_2" && (!available(id) || !ids.contains(id))
-            {
+            if row.normal_band_id.is_empty() || !available(id) || !ids.contains(id) {
                 continue;
             }
             let level = row.band_level;
-            let _ = id;
             map.entry(row.normal_band_id.clone())
                 .and_modify(|cur| *cur = (*cur).max(level))
                 .or_insert(level);
@@ -346,8 +342,6 @@ pub(super) fn init_relic_items(
             if !available(&id) {
                 continue;
             }
-            // 进阶分队只出该组的最高阶（抓包里 22 个候选只剩 13 个：band_14/18/22 +
-            // 不属于任何升级组的基础 band_1..10；band_11/15/19 这种组内 0 阶也被挡掉）。
             if let Some((_, row)) = band_refs.iter().find(|(key, _)| key == &id) {
                 let top = max_level
                     .get(&row.normal_band_id)

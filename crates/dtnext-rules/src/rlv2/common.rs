@@ -10,6 +10,18 @@ pub(super) fn current_theme(state: &mut PlayerState) -> Option<String> {
         .filter(|theme| !theme.is_empty())
 }
 
+pub(super) fn topic_open(state: &mut PlayerState, pkg: &Package, theme: &str, now: i64) -> bool {
+    let stage = pkg
+        .root_record(super::RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        .and_then(|root| root.table("Constant")?.str("RogueSystemUnlockStage"));
+    stage.is_some_and(|stage| {
+        state.get_i64(&["dungeon", "stages", stage, "state"]).is_some_and(|rank| rank >= 2)
+    }) && pkg
+        .record(super::RLV2_TABLE, "Topics", theme)
+        .and_then(|row| row.i64("StartTime"))
+        .is_some_and(|start| now >= start)
+}
+
 fn no_run() -> RuleError {
     RuleError::bad_request("当前没有进行中的集成战略对局")
 }
