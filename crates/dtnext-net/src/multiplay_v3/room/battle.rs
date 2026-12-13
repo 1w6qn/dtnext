@@ -74,7 +74,7 @@ pub(in crate::multiplay_v3) struct Scene {
     checksums: BTreeMap<i32, (String, u32, i32)>,
     settle_after: Option<Instant>,
     pause: Option<String>,
-    paused: bool,
+    paused_by: Option<String>,
 }
 
 impl Scene {
@@ -132,7 +132,7 @@ impl Scene {
             checksums: BTreeMap::new(),
             settle_after: None,
             pause: None,
-            paused: false,
+            paused_by: None,
         }
     }
 
@@ -194,6 +194,10 @@ impl Scene {
             return None;
         }
         seat.send(wire::scene_join(self, uid, now).ok()?).ok()?;
+        // 102 不携带暂停信息，重连席需要补发双方已确认的暂停。
+        if let Some(by) = &self.paused_by {
+            seat.send(wire::uid_number(212, by, 100).ok()?).ok()?;
+        }
         let replacing = self.players.get_mut(uid)?.seat.replace(seat).is_some();
         if replacing {
             self.cancel_pause_request();
@@ -212,7 +216,10 @@ impl Scene {
                     ))
                     .ok()?;
             }
-        } else if !self.verify2 && self.started.is_some() && self.next_step.is_none() && !self.paused
+        } else if !self.verify2
+            && self.started.is_some()
+            && self.next_step.is_none()
+            && self.paused_by.is_none()
         {
             // First battle seat back after a total disconnect: don't catch up offline time.
             self.next_step = Some(Instant::now() + Duration::from_millis(u64::from(STEP_MS)));
@@ -313,6 +320,7 @@ impl Scene {
     fn close(&mut self, reason: u8, now: i64) {
         self.closed = Some((Instant::now(), now, reason));
         self.pause = None;
+        self.paused_by = None;
         self.history.clear();
         self.checksums.clear();
         for player in self.players.values_mut() {
@@ -386,7 +394,10 @@ impl Scene {
             }
             Message::History(seq) if started => self.history(player, seq as usize)?,
             Message::Action(movements)
-                if started && player.ready && !self.paused && self.settle_after.is_none() =>
+                if started
+                    && player.ready
+                    && self.paused_by.is_none()
+                    && self.settle_after.is_none() =>
             {
                 let position = player.position as u8;
                 let player = self.players.get_mut(uid).unwrap();
@@ -486,17 +497,17 @@ impl Scene {
             return Ok(());
         }
         match action {
-            1 if !self.paused && self.pause.is_some() && self.pause.as_deref() != Some(uid) => {
-                self.paused = true;
+            1 if matches!(self.pause.as_deref(), Some(requester) if requester != uid) => {
+                self.paused_by = Some(uid.to_owned());
                 self.pause = None;
                 self.broadcast(wire::uid_number(212, uid, 100)?);
             }
-            1 if !self.paused => {
+            1 if self.paused_by.is_none() => {
                 self.pause = Some(uid.to_owned());
                 self.broadcast(wire::uid_number(212, uid, 1)?);
             }
-            2 if self.paused => {
-                self.paused = false;
+            2 if self.paused_by.is_some() => {
+                self.paused_by = None;
                 self.next_step = Some(Instant::now() + Duration::from_millis(u64::from(STEP_MS)));
                 self.broadcast(wire::uid_number(212, uid, 101)?);
             }
@@ -523,7 +534,7 @@ impl Scene {
             .is_some_and(|deadline| instant >= deadline)
         {
             self.close(2, now);
-        } else if !self.paused {
+        } else if self.paused_by.is_none() {
             if let Some(next) = self.next_step.filter(|next| instant >= *next) {
                 self.next_step = Some(next + Duration::from_millis(u64::from(STEP_MS)));
                 if self.step().is_err() {

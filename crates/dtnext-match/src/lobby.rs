@@ -513,26 +513,41 @@ impl Lobby {
         &mut self,
         last_online: Option<Instant>,
     ) -> anyhow::Result<()> {
+        self.expire_queue();
         let now = Instant::now();
-        for room in self
-            .rooms
-            .values_mut()
-            .filter(|r| r.matched && !r.in_scene && !r.closed)
-        {
+        for room in self.rooms.values_mut().filter(|r| !r.in_scene && !r.closed) {
             for member in room.members.values_mut() {
-                if member.last_seen.is_none() {
+                // 恢复相当于大厅连接断开：保留编队，但双方都要重新准备。
+                member.ready = false;
+                if room.matched && member.last_seen.is_none() {
                     let anchor = last_online
                         .ok_or_else(|| anyhow::anyhow!("missing Multiplay lobby heartbeat"))?;
                     member.last_seen = Some(anchor.min(now));
-                    member.ready = false;
                 }
             }
-            // 首次 tick 之前也不能接回已超时的匹配队伍。
+            // 首次 tick 之前也不能接回已超时的队伍。
             if now >= room.deadline {
                 room.close();
             } else {
                 room.expire_members(now);
             }
+        }
+        Ok(())
+    }
+
+    /// 恢复时 TCP 监听端点可能已变，排队中的首席同样会提供成房地址。
+    pub fn rebind_addresses(
+        &mut self,
+        resolve: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<()> {
+        for address in self
+            .rooms
+            .values_mut()
+            .map(|room| &mut room.address)
+            .chain(self.queue.values_mut().map(|entry| &mut entry.address))
+        {
+            *address = resolve(address)
+                .ok_or_else(|| anyhow::anyhow!("invalid restored Multiplay endpoint"))?;
         }
         Ok(())
     }
@@ -603,7 +618,11 @@ impl Lobby {
         {
             return team_reply(1, Value::Null);
         }
-        let Some(room) = self.rooms.get_mut(team).filter(|room| !room.matched) else {
+        let Some(room) = self
+            .rooms
+            .get_mut(team)
+            .filter(|room| !room.matched && !room.closed)
+        else {
             return team_reply(3, Value::Null);
         };
         if room.contains(uid) {
@@ -735,6 +754,7 @@ impl Lobby {
             .rooms
             .values()
             .filter(|room| activity == ID
+                && !room.closed
                 && room.public
                 && !room.in_scene
                 && room.members.len() == 1
