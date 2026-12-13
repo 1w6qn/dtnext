@@ -50,8 +50,10 @@ pub(super) struct StorageStatus {
 }
 
 impl ShardStore {
-    pub(super) fn validate_database(dir: &Path, backend: ShardDatabase) -> Result<()> {
-        dtnext_store::validate_player_store_directory(dir)?;
+    pub(super) fn validate_database(
+        dir: &Path, backend: ShardDatabase, check_owner: impl Fn(&str) -> Result<()>,
+    ) -> Result<()> {
+        dtnext_store::validate_player_store_owners(dir, Some(&check_owner))?;
         fn present(path: &Path) -> Result<bool> {
             match std::fs::symlink_metadata(path) {
                 Ok(_) => Ok(true),
@@ -86,7 +88,10 @@ impl ShardStore {
                 Err(err) => return Err(err).with_context(|| format!("inspect {}", dir.display())),
             }
         }
-        Ok(())
+        wal::validate_directory_records(dir, |record| {
+            check_owner(&record.uid)?;
+            replay::validate_record(record)
+        })
     }
 
     pub(super) fn open(
@@ -97,9 +102,6 @@ impl ShardStore {
         _required: bool,
     ) -> Result<Option<Self>> {
         let dir = log_dir.join(format!("shard-{shard_id}"));
-        Self::validate_database(&dir, backend)?;
-        wal::validate_directory_records(&dir, replay::validate_record)?;
-
         let opened = match backend {
             ShardDatabase::Redb => PlayerDb::redb(&dir.join(dtnext_store::PLAYER_DB_FILE), cache_bytes),
             ShardDatabase::Sqlite => PlayerDb::sqlite(&dir.join(dtnext_store::SQLITE_SHARD_FILE), cache_bytes),

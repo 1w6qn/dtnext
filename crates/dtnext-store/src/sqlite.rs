@@ -14,7 +14,7 @@ const FORMAT_VALUE: &[u8] = b"DTNEXT-PLAYER-STORE:2:PARTITIONS:1";
 
 /// Immutable read-only URI deliberately ignores SQLite WAL and never creates shm files.
 /// The schema is checkpointed before the v2 sidecar is published and never migrates.
-pub(crate) fn validate_schema(path: &Path) -> Result<()> {
+pub(crate) fn validate_schema(path: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
     ensure!(
         crate::format::preflight(path, crate::format::Backend::Sqlite)?,
         "player store is missing"
@@ -58,6 +58,13 @@ pub(crate) fn validate_schema(path: &Path) -> Result<()> {
         |row| row.get(0),
     )?;
     ensure!(marker == FORMAT_VALUE, "unknown SQLite partition schema");
+    if let Some(check) = check {
+        let mut stmt = db.prepare("SELECT uid FROM player_meta")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            check(row.get_ref(0)?.as_str()?)?;
+        }
+    }
     Ok(())
 }
 const UPSERT_AUX: &str = "INSERT INTO aux VALUES (?1, ?2)
@@ -72,7 +79,7 @@ impl Sqlite {
     pub(super) fn open(path: &Path, cache: usize) -> Result<Self> {
         let existing = crate::format::preflight(path, crate::format::Backend::Sqlite)?;
         if existing {
-            validate_schema(path)?;
+            validate_schema(path, None)?;
         }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;

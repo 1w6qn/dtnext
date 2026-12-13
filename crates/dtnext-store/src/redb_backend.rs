@@ -25,13 +25,13 @@ const SEP: u8 = 0x1f;
 const FORMAT_KEY: &str = "player_store_format";
 const FORMAT_VALUE: &[u8] = b"DTNEXT-PLAYER-STORE:2:PARTITIONS:1";
 
-pub(crate) fn validate_schema(path: &Path) -> Result<()> {
+pub(crate) fn validate_schema(path: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
     anyhow::ensure!(
         crate::format::preflight(path, crate::format::Backend::Redb)?,
         "player store missing"
     );
     match redb::ReadOnlyDatabase::open(path) {
-        Ok(db) => validate_open_schema(&db),
+        Ok(db) => validate_open_schema(&db, check),
         // A forcibly stopped writer leaves redb's repair bit set. The verified
         // application sidecar gates this case; the service writer checks the
         // embedded schema again after redb repairs itself and before app writes.
@@ -40,10 +40,15 @@ pub(crate) fn validate_schema(path: &Path) -> Result<()> {
     }
 }
 
-fn validate_open_schema(db: &impl ReadableDatabase) -> Result<()> {
+fn validate_open_schema(db: &impl ReadableDatabase, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
     let tx = db.begin_read()?;
     tx.open_table(PARTS)?;
-    tx.open_table(PLAYER_META)?;
+    let players = tx.open_table(PLAYER_META)?;
+    if let Some(check) = check {
+        for row in players.iter()? {
+            check(row?.0.value())?;
+        }
+    }
     tx.open_table(AUX)?;
     let meta = tx.open_table(SHARD_META)?;
     anyhow::ensure!(
@@ -172,13 +177,13 @@ impl RedbPlayer {
     pub(super) fn open(path: &Path, cache: usize) -> Result<Self> {
         let existing = crate::format::preflight(path, crate::format::Backend::Redb)?;
         if existing {
-            validate_schema(path)?;
+            validate_schema(path, None)?;
         }
         let db = if existing {
             let mut builder = redb::Builder::new();
             builder.set_cache_size(cache.max(1024 * 1024));
             let db = builder.open(path)?;
-            validate_open_schema(&db)?;
+            validate_open_schema(&db, None)?;
             db
         } else {
             open_database(path, cache, &[PARTS, PLAYER_META, SHARD_META, AUX])?

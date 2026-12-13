@@ -47,7 +47,7 @@
 | 协议与诊断 | `major_version` 默认 `446`，仅为登录响应字段。`client_lua_console` 默认 false；仅 IPv4 回环实例可提供客户端诊断。 `[log].filter` 默认 `info`。 |
 | 版本测试账号 | `version_test_account_dir` 默认不启用。指定测试专用绝对目录，仅允许回环 `single`；详见[资源发布](resource-updates.md#版本测试账号)。 |
 | 玩家与仓库 | `log_dir` 未设则不持久化玩家分片；`seed_save` 仅用于新玩家。 `config_path` 默认 `data/config.redb`；`social_path` 默认 `data/social.redb`。 `mail_path` 和 `pay_orders_path` 是一次性旧数据迁移源，默认 `data/mails.json` 和 `data/pay/orders.json`；`mail_seed_file` 可选邮件种子。 |
-| 分片与时钟 | `shards` 默认 0，自动取可用并行度；`max_players_per_shard` 默认 512，运行时最少 1；`max_hot_players_per_shard` 默认 0，不限热缓存；`snapshot_interval_ms` 默认 60000，0 仅关闭周期快照。 `frozen_time` 以 Unix 秒冻结业务时钟，正常服省略。 |
+| 分片与时钟 | `shards` 默认 0，新建时使用可用并行度，重开时优先沿用 `log_dir` 的分片数标记；`max_players_per_shard` 默认 512，运行时最少 1；`max_hot_players_per_shard` 默认 0，不限热缓存；`snapshot_interval_ms` 默认 60000，0 仅关闭周期快照。 `frozen_time` 以 Unix 秒冻结业务时钟，正常服省略。 |
 | 内容与玩法 | `package` 指向独立内容包；启用 `[resource_update]` 后优先用发布里的包。 `custom_content_path` 按需加载[自定义内容](data/01-tables.md#自定义内容)，要求有基础内容包，并与版本测试账号互斥。 `stage_drop_patterns_path`、`rlv2_map_path`、`rlv2_pool_path`、`autochess_season_path` 为按需加载的 JSON。 集成战略的[地图与随机池配置](operations/rlv2.md)列出这两种覆盖文件的结构与取值。 `specialization_time_zero` 默认 false，只建议联调使用。 |
 | 默认静态源 | `shop_path` → `data/shop`；`voucher_path` → `data/depot/voucher.json`；`gacha_detail_path` → `data/gacha/gacha_detail_table.json`； `crisis_v1_path`／`crisis_v2_path` → `data/crisis`／`data/crisisV2`。商店等配置首次导入后以库内值为准，新的资源发布只覆盖发布列出的键。 |
 | 危机合约 | `crisis_v1_season`、`crisis_v2_season` 默认 `cc1`；`crisis_v2_start_ts` 可给归档赛期另设起始 Unix 秒；`rune_archive_day` 选初代归档日（1–14 作战，15–21 只开放商店）。 |
@@ -72,7 +72,9 @@
 | `[user_accounts]` | `managed` 时必需，同时设置 `log_dir`；配置项、环境变量和短信/实名网关约束见 [账号模式](data/user-accounts.md)。 |
 | `[external_pay]` | 默认关闭；只配置获准使用的渠道，见[外部支付](operations/external-pay.md)。 |
 
-SQLite 示例在顶层设置 `log_dir = "run/sqlite-shards"`，在 `[storage]` 设置 `shard_database = "sqlite"`。新库位于 `shard-<id>/state.sqlite3`，仅覆盖玩家分片及同库邮件等辅助行，账号、社交和配置仍用 redb。切换后端须换目录，恢复日志不完整时拒绝启动。停服后完整备份分片目录，包含应用 WAL 和 SQLite 附属文件。
+SQLite 示例在顶层设置 `log_dir = "run/sqlite-shards"`，在 `[storage]` 设置 `shard_database = "sqlite"`。新库位于 `shard-<id>/state.sqlite3`，仅覆盖玩家分片及同库邮件等辅助行，账号、社交和配置仍用 redb。切换后端须换目录，恢复日志不完整时拒绝启动。停服后完整备份 `log_dir`，包括分片布局标记（如有）、应用 WAL 和 SQLite 附属文件。
+
+`shards` 不是运行时并发旋钮。首次在新目录建库会写入 `dtnext-shards.format`。已有目录没有此标记时，系统不按目录数推断，也不补写标记；若机器可用并行度改变，请先核实部署记录，将 `shards` 显式设为建库时的值。若分片缺失或已发生串档，须从一致备份恢复，不能靠修改分片数、移除标记或删库重试。
 
 旧配置的顶层 `admin_listen` 暂时保留且仍优先于 `[manage].listen`。关闭管理端口要移除两个位置；新配置只使用 `[manage].listen`。已移除的 `audit_path` 和 `control_db` 会导致配置校验失败，请从 `[manage]` 删除这两项。
 

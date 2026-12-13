@@ -10,7 +10,7 @@ mod sqlite;
 pub mod wal;
 
 pub use aux_store::AuxStore;
-pub use format::{validate_player_store_directory, validate_player_store_root};
+pub use format::{validate_player_store_directory, validate_player_store_owners, validate_player_store_root};
 pub use config_store::{ConfigStore, ConfigWrite};
 pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
 pub use redb_backend::{PLAYER_DB_FILE, PlayerSnapshotReader, SnapshotPartition, read_player_snapshot};

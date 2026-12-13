@@ -321,10 +321,13 @@ impl SocialDirectory {
         let mut entries = DirectoryEntries::default();
         for (shard, store) in stores.iter().enumerate() {
             if let Some(store) = store {
-                entries.members.extend(store.player_ids()
+                // SQLite 的内部 WAL 与 redb 修复结果可能只在正式打开后可见。
+                for uid in store.player_ids()
                     .with_context(|| format!("load player directory for shard {shard}"))?
-                    .into_iter()
-                    .map(|uid| (uid, shard)));
+                {
+                    crate::router::check_owner(&uid, shard, stores.len())?;
+                    entries.members.insert((uid, shard));
+                }
             }
         }
         entries.unresolved = entries.members.iter().map(|(uid, _)| uid.clone()).collect();

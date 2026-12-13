@@ -6,6 +6,15 @@ use super::runtime::run_shard;
 use super::*;
 use tokio::sync::mpsc;
 
+mod layout;
+
+pub(super) fn check_owner(uid: &str, id: usize, shards: usize) -> Result<()> {
+    let expected = shard_id_for(uid, shards);
+    anyhow::ensure!(id == expected,
+        "player in shard-{id} routes to shard-{expected} with {shards} shards; verify the original layout and restore a consistent backup");
+    Ok(())
+}
+
 pub struct ShardHandle {
     pub id: usize,
     tx: mpsc::Sender<ShardMessage>,
@@ -285,21 +294,23 @@ pub struct ShardRouter {
 }
 
 impl ShardRouter {
+    /// 在启动配置库等可写服务之前核对分片数量。0 表示优先使用初次建库时固定的布局。
+    pub fn resolve_shards(root: Option<&std::path::Path>, configured: usize) -> Result<usize> {
+        Ok(layout::Layout::inspect(root, configured)?.count)
+    }
+
     /// 启动 N 个分片；每个分片维护自己的玩家 map 与持久化目录。
     pub fn spawn(shards: usize, seed: PlayerSeed, options: ShardOptions) -> Result<Self> {
-        let shards = shards.max(1);
+        let requested = if options.log_dir.is_none() { shards.max(1) } else { shards };
+        let layout = layout::Layout::inspect(options.log_dir.as_deref(), requested)?;
+        let shards = layout.count;
         // 启动前验证种子可加载，避免运行期才暴露坏存档。
         seed.load().context("validate player seed")?;
-        let resources = Arc::new(ShardResources::load(&options, shards)?);
-        let require_storage = options.require_storage_on_start
-            || options.shard_database == dtnext_config::ShardDatabase::Sqlite;
-        let settings = ShardSettings::from(options);
-        anyhow::ensure!((1..=1024).contains(&settings.cache_mib), "invalid shard cache size");
         // 先检查所有分片，避免旧档被当成空档或因降级而进入无持久化模式。
-        if let Some(root) = settings.log_dir.as_deref() {
+        if let Some(root) = options.log_dir.as_deref() {
             for id in 0..shards {
                 let shard_dir = root.join(format!("shard-{id}"));
-                ShardStore::validate_database(&shard_dir, settings.database)?;
+                ShardStore::validate_database(&shard_dir, options.shard_database, |uid| check_owner(uid, id, shards))?;
                 for name in ["snapshot.bin", "cold.log"] {
                     let path = shard_dir.join(name);
                     match std::fs::symlink_metadata(&path) {
@@ -313,6 +324,11 @@ impl ShardRouter {
                 }
             }
         }
+        let resources = Arc::new(ShardResources::load(&options, shards)?);
+        let require_storage = options.require_storage_on_start
+            || options.shard_database == dtnext_config::ShardDatabase::Sqlite;
+        let settings = ShardSettings::from(options);
+        anyhow::ensure!((1..=1024).contains(&settings.cache_mib), "invalid shard cache size");
         anyhow::ensure!(!require_storage || settings.log_dir.is_some(), "durable shards need log_dir");
         // 已有分片恢复失败时在收取请求之前退出，防止把存档当成易失的新账号。
         let stores = (0..shards)
@@ -324,6 +340,7 @@ impl ShardRouter {
             })
             .collect::<Result<Vec<_>>>()?;
         let social_directory = Arc::new(SocialDirectory::from_stores(&stores)?);
+        layout.publish()?;
         let mut handles = Vec::with_capacity(shards);
         let mut controls = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
