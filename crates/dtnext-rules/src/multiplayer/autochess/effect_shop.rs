@@ -2,7 +2,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::{json, Value};
 
 use super::super::economy::{
-    character_candidates, Economy, ShopGood, CHARACTER_RESERVE_FULL, EQUIPMENT_RESERVE_FULL,
+    Economy, ShopGood, CHARACTER_RESERVE_FULL, EQUIPMENT_RESERVE_FULL,
 };
 use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
@@ -383,21 +383,23 @@ impl EffectState {
         bond: &str,
         count: i32,
     ) -> Result<(), RuleError> {
-        let pool: Vec<_> = character_candidates(
-            context.data,
-            context.season,
-            context.mode_id,
-            context.squad,
-            economy.shop_level,
-        )?
-        .into_iter()
-        .filter(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond))
-        .collect();
+        let mut pool = economy.reward_candidates(context, economy.shop_level)?;
+        pool.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
+        self.grant_random_recruits(context, economy, &pool, count)
+    }
+
+    pub(super) fn grant_random_recruits(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        pool: &[ShopGood],
+        count: i32,
+    ) -> Result<(), RuleError> {
         for _ in 0..count {
-            let Some(index) = economy.sample(pool.len()) else {
+            let Some(id) = economy.draw_reward_character(context, pool)? else {
                 break;
             };
-            self.grant_or_defer_character(context, economy, &pool[index].chess_id)?;
+            self.grant_or_defer_character(context, economy, &id)?;
         }
         Ok(())
     }
@@ -466,28 +468,13 @@ impl EffectState {
         count: u8,
     ) -> Result<(), RuleError> {
         let members = garrison_pools::character_members(pool_id)?;
-        let pool = character_candidates(
-            context.data,
-            context.season,
-            context.mode_id,
-            context.squad,
-            6,
-        )?;
-        let candidates: Vec<_> = pool
-            .iter()
-            .filter(|good| {
-                context.season["charShopChessDatas"][&good.chess_id]["charId"]
-                    .as_str()
-                    .is_some_and(|id| members.contains(&id))
-            })
-            .collect();
-        for _ in 0..count {
-            let Some(index) = economy.sample(candidates.len()) else {
-                break;
-            };
-            self.grant_or_defer_character(context, economy, &candidates[index].chess_id)?;
-        }
-        Ok(())
+        let mut pool = economy.reward_candidates(context, 6)?;
+        pool.retain(|good| {
+            context.season["charShopChessDatas"][&good.chess_id]["charId"]
+                .as_str()
+                .is_some_and(|id| members.contains(&id))
+        });
+        self.grant_random_recruits(context, economy, &pool, i32::from(count))
     }
 
     pub(super) fn grant_highest_population(
@@ -513,13 +500,7 @@ impl EffectState {
             .collect();
         // The season describes the maximum only. Use identifier order for ties.
         factions.sort_by_key(|(_, bond)| bond.bond_identifier);
-        let pool = character_candidates(
-            context.data,
-            context.season,
-            context.mode_id,
-            context.squad,
-            economy.shop_level,
-        )?;
+        let pool = economy.reward_candidates(context, economy.shop_level)?;
         let omitted = excluded.map(|id| {
             context.season["chessNormalIdLookupDict"][id]
                 .as_str()
@@ -551,9 +532,7 @@ impl EffectState {
         tier: i32,
         source: i32,
     ) -> Result<(), RuleError> {
-        let mut pool = character_candidates(
-            context.data, context.season, context.mode_id, context.squad, tier,
-        )?;
+        let mut pool = economy.reward_candidates(context, tier)?;
         pool.retain(|option| {
             character_tier(context.season, &option.chess_id).ok() == Some(tier)
         });
@@ -606,7 +585,7 @@ impl EffectState {
             chess_id,
         ) {
             Err(RuleError::BadRequest(message)) if message == CHARACTER_RESERVE_FULL => {
-                self.overflow_character_rewards.push(chess_id.to_owned());
+                economy.overflow_character_rewards.push_back(chess_id.to_owned());
                 Ok(())
             }
             result => result,
@@ -626,7 +605,9 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
-        for id in std::mem::take(&mut self.overflow_character_rewards) {
+        // 每次只释放当前这一份，其他待领干员仍占库存，满仓重排的项留到下次。
+        for _ in 0..economy.overflow_character_rewards.len() {
+            let Some(id) = economy.overflow_character_rewards.pop_front() else { break };
             self.grant_or_defer_character(context, economy, &id)?;
         }
         Ok(())
@@ -784,9 +765,7 @@ impl EffectState {
                 } else {
                     let first_bond = target_bonds.next();
                     let tier = if same_tier { character_tier(context.season, normal)? } else { 6 };
-                    let mut candidates = character_candidates(
-                        context.data, context.season, context.mode_id, context.squad, tier,
-                    )?;
+                    let mut candidates = economy.reward_candidates(context, tier)?;
                     if same_tier {
                         candidates.retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
                     } else {
@@ -821,9 +800,7 @@ impl EffectState {
                     .ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
                 let normalize = |id: &str| context.season["chessNormalIdLookupDict"][id].as_str();
                 let target_normal = normalize(target_chess.as_str()).unwrap_or(&target_chess);
-                let mut pool = character_candidates(
-                    context.data, context.season, context.mode_id, context.squad, economy.shop_level,
-                )?;
+                let mut pool = economy.reward_candidates(context, economy.shop_level)?;
                 pool.retain(|good| {
                     normalize(good.chess_id.as_str()).unwrap_or(&good.chess_id) != target_normal
                         && economy.intrinsic.has_bond(context.season, &good.chess_id, bond)
@@ -880,9 +857,7 @@ impl EffectState {
                 let tier = character_tier(context.season, normal)?;
                 let count = special_count(&effect, "refresh_cnt")?;
                 let choices = special_count(&effect, "choice_cnt")?;
-                let mut pool = character_candidates(
-                    context.data, context.season, context.mode_id, context.squad, tier,
-                )?;
+                let mut pool = economy.reward_candidates(context, tier)?;
                 pool.retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
                 if pool.len() < usize::from(count) || choices > count {
                     return Err(RuleError::bad_request("卫戍协议信标的同阶干员不足"));

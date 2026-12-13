@@ -2,7 +2,7 @@ use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::economy::{character_candidates, Economy};
+use super::economy::Economy;
 use super::effects::{EffectContext, EffectState};
 use crate::RuleError;
 
@@ -138,7 +138,7 @@ impl SpecialPreparation {
                 // 轮选共享槽位，驰援必须在每个参与席的当前等级都有目标。
                 let shared = multi && Self::round_robin(season, id);
                 for (player, squad) in participants {
-                    let pool = character_candidates(context.data, season, mode_id, squad, player.shop_level)?;
+                    let pool = player.reward_candidates(&EffectContext { squad, ..*context }, player.shop_level)?;
                     candidates.retain(|id| {
                         let tactic = &season["effectBuffInfoDataDict"][*id][0];
                         tactic["key"] != "single_special_choice_gain_bond_chess"

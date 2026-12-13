@@ -463,7 +463,7 @@ impl EffectState {
             }
             "skill_gain_bond_char" => {
                 let bond = effect.text("bond")?;
-                let pool = pool(context, economy.shop_level)?;
+                let pool = economy.reward_candidates(context, economy.shop_level)?;
                 let available: Vec<_> = pool
                     .iter()
                     .filter(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond))
@@ -625,7 +625,7 @@ impl EffectState {
             }
             "skill_transform_char_up_tier" => {
                 let tier = (character_tier(context.season, &character.chess_id)? + 1).min(6);
-                let mut candidates = pool(context, tier)?;
+                let mut candidates = economy.reward_candidates(context, tier)?;
                 candidates.retain(|good| {
                     character_tier(context.season, &good.chess_id).ok() == Some(tier)
                         && good.chess_id != normal_character(context.season, &character.chess_id)
@@ -643,7 +643,7 @@ impl EffectState {
             "skill_remove_gain_bond_char" if effect.number("in_shop")? == 0 => {
                 let tier = character_tier(context.season, &character.chess_id)?;
                 let bond = effect.text("bond")?;
-                let mut candidates = pool(context, tier)?;
+                let mut candidates = economy.reward_candidates(context, tier)?;
                 candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
                 let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
                 economy.remove_and_grant_for_skill(

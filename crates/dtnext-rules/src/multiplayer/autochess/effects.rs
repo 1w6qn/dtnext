@@ -86,7 +86,6 @@ pub struct EffectState {
     peak_bond_layers: BTreeMap<String, i32>,
     earned_traits: BTreeMap<String, i32>,
     overflow_rewards: Vec<String>,
-    overflow_character_rewards: Vec<String>,
     round_coin_cost: i32,
     round_gained_characters: i32,
     bond_receipts: BTreeMap<i16, BondReceipt>,
@@ -228,10 +227,9 @@ impl EffectState {
             if kind != "char" || count <= 0 {
                 return Err(RuleError::internal("卫戍协议回合奖励无效"));
             }
-            for _ in 0..count {
-                let chess = prepared.draw_reward_character(data, season, mode_id, squad, tier)?;
-                effects.grant_or_defer_character(&context, &mut prepared, &chess)?;
-            }
+            let mut candidates = prepared.reward_candidates(&context, tier)?;
+            candidates.retain(|good| effect_shop::character_tier(season, &good.chess_id).ok() == Some(tier));
+            effects.grant_random_recruits(&context, &mut prepared, &candidates, count)?;
         }
         effects.open_directive_choice(&context, &prepared)?;
         effects.grant_round_recruits(&context, &mut prepared)?;
@@ -336,7 +334,7 @@ impl EffectState {
         self.carry_coin = carry;
         if super::data::is_regulation_version(version_id) {
             economy.discard_overflow_equipment();
-            self.overflow_character_rewards.clear();
+            economy.overflow_character_rewards.clear();
             for id in self.overflow_rewards.drain(..) {
                 economy.release_equipment_reward(&id);
             }

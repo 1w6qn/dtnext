@@ -206,6 +206,8 @@ impl IntrinsicBonds {
 pub struct Economy {
     #[serde(skip)]
     other_character_copies: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    pub(super) overflow_character_rewards: VecDeque<String>,
     #[serde(skip)]
     equipment_stock_base: Option<EquipmentStock>,
     #[serde(skip)]
@@ -271,6 +273,7 @@ impl Economy {
     pub fn new(seed: u64, track_titles: bool) -> Self {
         Self {
             other_character_copies: BTreeMap::new(),
+            overflow_character_rewards: VecDeque::new(),
             equipment_stock_base: None,
             intrinsic: IntrinsicBonds::default(),
             coin: 0,
@@ -319,8 +322,8 @@ impl Economy {
     }
 
     pub(super) fn count_characters(&self, season: &Value, counts: &mut BTreeMap<String, usize>) {
-        for unit in self.characters.values() {
-            let id = &unit.chess_id;
+        let held = self.characters.values().map(|unit| &unit.chess_id);
+        for id in held.chain(&self.overflow_character_rewards) {
             let normal = season["chessNormalIdLookupDict"][id].as_str().unwrap_or(id);
             let copies = if season["charChessDataDict"][id]["isGolden"] == true { 3 } else { 1 };
             *counts.entry(normal.to_owned()).or_default() += copies;
@@ -972,20 +975,26 @@ impl Economy {
         Ok(())
     }
 
+    pub(super) fn reward_candidates(
+        &self,
+        context: &EffectContext<'_>,
+        tier: i32,
+    ) -> Result<Vec<ShopGood>, RuleError> {
+        let shop = Shop::new(context.data, context.season, context.mode_id, context.squad)?;
+        let stock = self.character_stock(&shop);
+        let mut pool = shop.characters(tier, false)?;
+        pool.retain(|good| stock.remaining(&good.chess_id) > 0);
+        Ok(pool)
+    }
+
     pub(super) fn draw_reward_character(
         &mut self,
-        data: &AutoChessData,
-        season: &Value,
-        mode_id: &str,
-        squad: &Value,
-        tier: i32,
-    ) -> Result<String, RuleError> {
-        let shop = Shop::new(data, season, mode_id, squad)?;
-        let candidates = shop.characters(tier, true)?;
-        let index = self
-            .sample(candidates.len())
-            .ok_or_else(|| RuleError::bad_request("卫戍协议奖励干员池为空"))?;
-        Ok(candidates[index].chess_id.clone())
+        context: &EffectContext<'_>,
+        pool: &[ShopGood],
+    ) -> Result<Option<String>, RuleError> {
+        let shop = Shop::new(context.data, context.season, context.mode_id, context.squad)?;
+        let stock = self.character_stock(&shop);
+        Ok(stock.draw(self, pool).map(|good| good.chess_id.clone()))
     }
 
     pub(super) fn draw_reward_equipment(
@@ -1476,16 +1485,15 @@ impl Economy {
             .collect();
         duplicates.sort_by_key(|id| (!self.is_deployed(*id), *id));
         let mut placement = None;
-        if let Some(upgrade) =
-            text_opt(row, "upgradeChessId").filter(|_| copies > 0 && duplicates.len() >= copies)
-        {
+        let promotion = text_opt(row, "upgradeChessId")
+            .filter(|_| copies > 0 && duplicates.len() >= copies);
+        if let Some(upgrade) = promotion {
             chess_id = upgrade;
             placement = self.positions.get(&duplicates[0]).copied();
             for id in duplicates.into_iter().take(copies) {
                 self.characters.remove(&id);
                 self.positions.remove(&id);
             }
-            self.reward_promotion(shop)?;
         } else if self.reserve_count(shop.season) >= limit(shop.season, "maxDeckChessCnt")? {
             return Err(RuleError::bad_request(CHARACTER_RESERVE_FULL));
         }
@@ -1503,6 +1511,10 @@ impl Economy {
             self.positions.insert(inst_id, position);
         }
         self.characters.insert(inst_id, unit);
+        // 临时调度抽取时，精锐已经占用三份库存。
+        if promotion.is_some() {
+            self.reward_promotion(shop)?;
+        }
         Ok(inst_id)
     }
 
@@ -1527,12 +1539,13 @@ impl Economy {
     fn open_promotion_shop(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
         let tier = (self.shop_level + 1).min(shop.max_level);
         let mut choices = shop.characters(tier, true)?;
+        let stock = self.character_stock(shop);
         let mut offers = BTreeMap::new();
         for slot in 0..3 {
-            let Some(index) = self.sample(choices.len()) else {
+            let Some(mut choice) = stock.draw(self, &choices).cloned() else {
                 break;
             };
-            let mut choice = choices.remove(index);
+            choices.retain(|good| good.chess_id != choice.chess_id);
             choice.slot_id = slot;
             choice.price = 0;
             offers.insert(slot, choice);
