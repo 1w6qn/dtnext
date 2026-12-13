@@ -33,7 +33,6 @@ const UNIEQUIP_TABLE: &str = "uniequip_table";
 const EQUIP_DICT: &str = "EquipDict";
 const CHARACTER_TABLE: &str = "character_table";
 const CHARS_CONTAINER: &str = "Characters";
-const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
 
 /// 开战写入、结算消费的凭证位于 `dnExt.tower.pending`。
@@ -279,27 +278,9 @@ fn level_sort(package: Option<&Package>, level_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-fn tactical_profession(buff: Record<'_>) -> Option<&'static str> {
-    // Tactical buffs use the client's bit flags, not the merged content enum's ordinals.
-    match buff.i64("Profession")? {
-        0x001 => Some("WARRIOR"),
-        0x002 => Some("SNIPER"),
-        0x004 => Some("TANK"),
-        0x008 => Some("MEDIC"),
-        0x010 => Some("SUPPORT"),
-        0x020 => Some("CASTER"),
-        0x040 => Some("SPECIAL"),
-        0x200 => Some("PIONEER"),
-        _ => None,
-    }
-}
-
-fn char_profession(package: Option<&Package>, char_id: &str) -> Option<String> {
-    let record = package?.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
-    let value = record.i64("Profession")?;
-    package?
-        .enum_name(PROFESSION_ENUM, value)
-        .map(str::to_string)
+fn tactical_profession<'a>(package: &'a Package, buff: Record<'_>) -> Option<&'a str> {
+    crate::quest::profession_from_mask(package, buff.i64("Profession")?)
+        .filter(|key| TACTICAL_KEYS.contains(key))
 }
 
 /// 干员势力 id（`MainPower` 的 nationId / groupId / teamId，与参考实现同口径）。
@@ -1096,7 +1077,7 @@ pub fn init_game(
     let mut normalized = empty_tactical();
     for id in pkg.keys(TOWER_TABLE, TACTICAL_BUFFS).into_iter().flatten() {
         if let Some(buff) = pkg.record(TOWER_TABLE, TACTICAL_BUFFS, &id) {
-            if let Some(key) = tactical_profession(buff) {
+            if let Some(key) = tactical_profession(pkg, buff) {
                 if buff.bool("IsDefaultActive") == Some(true) {
                     normalized[key] = json!(id);
                 }
@@ -1113,7 +1094,7 @@ pub fn init_game(
             .and_then(|id| pkg.record(TOWER_TABLE, TACTICAL_BUFFS, id));
         if !TACTICAL_KEYS.contains(&key.as_str())
             || !buff.is_some_and(|buff| {
-                tactical_profession(buff) == Some(key.as_str())
+                tactical_profession(pkg, buff) == Some(key.as_str())
                     && (can_use_b || buff.bool("IsDefaultActive") == Some(true))
             })
         {

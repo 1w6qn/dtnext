@@ -5,9 +5,9 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use super::{
-    advance_recruit_mission, at_i64, at_str, char_profession, detail_const, ensure_period,
+    advance_recruit_mission, at_i64, at_str, detail_const, ensure_period,
     read_tower, require_state, store_tower, tower_seed, Rng, TowerSlot, ASSIST_USED,
-    CHARACTER_TABLE, CHARS_CONTAINER, EQUIP_DICT, PROFESSION_ENUM, TACTICAL_KEYS, UNIEQUIP_TABLE,
+    CHARACTER_TABLE, CHARS_CONTAINER, EQUIP_DICT, TACTICAL_KEYS, UNIEQUIP_TABLE,
 };
 use crate::{ext::ext_set, RuleError};
 
@@ -366,14 +366,16 @@ pub fn recruit(
 }
 
 pub(super) fn card_profession(package: Option<&Package>, card: &Value) -> Option<String> {
-    let template = at_str(card, "currentTmpl");
-    let patch = package
-        .and_then(|pkg| pkg.record("char_patch_table", "PatchChars", template))
-        .and_then(|row| row.i64("Profession"))
-        .and_then(|profession| package?.enum_name(PROFESSION_ENUM, profession));
-    patch
-        .map(str::to_owned)
-        .or_else(|| char_profession(package, at_str(card, "charId")))
+    let package = package?;
+    let patch = card["currentTmpl"]
+        .as_str()
+        .and_then(|template| package.record("char_patch_table", "PatchChars", template));
+    let role = if let Some(record) = patch {
+        crate::quest::profession_from_mask(package, record.i64("Profession")?)?.to_owned()
+    } else {
+        crate::quest::char_profession(package, at_str(card, "charId"))?
+    };
+    TACTICAL_KEYS.contains(&role.as_str()).then_some(role)
 }
 
 #[derive(Clone)]
@@ -472,9 +474,6 @@ fn shuffle<T>(pool: &mut [T], rng: &mut Rng) {
 
 fn candidate(package: Option<&Package>, card: Value) -> Option<Candidate> {
     let profession = card_profession(package, &card)?;
-    if !TACTICAL_KEYS.contains(&profession.as_str()) {
-        return None;
-    }
     let char_id = at_str(&card, "charId");
     let group = package.and_then(|pkg| pkg.record_list("char_meta_table", "SpCharGroups", char_id));
     let family = dtnext_data::record::strings(group)
