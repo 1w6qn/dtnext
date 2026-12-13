@@ -122,6 +122,7 @@ impl EffectState {
         after: &mut Economy,
     ) -> Result<(), RuleError> {
         self.retry_reward_characters(context, after)?;
+        self.retain_character_targets(after);
         self.on_new_characters(context, before, after)?;
         self.reveal_special_recruit(context, after)?;
         self.retry_reward_equipment(context.season, after)?;
