@@ -221,11 +221,18 @@ pub(super) fn start_round(
         for effect in garrison_effects(season, &unit, "SERVER_PREP_START") {
             match effect.key {
                 "SERVER_GAIN_RANDOM_EQUIP" if !pool.is_empty() => {
+                    let stock = economy.equipment_stock();
+                    let available: Vec<_> = pool.iter().copied()
+                        .filter(|id| stock.as_ref().is_none_or(|used| used.weight(season, id) > 0))
+                        .collect();
+                    if available.is_empty() {
+                        continue;
+                    }
                     let seed = (u64::from(effects.seed as u32) << 32)
                         | (u64::from(context.round) << 24)
                         | u64::from(unit.inst_id as u32);
-                    let index = StdRng::seed_from_u64(seed).gen_range(0..pool.len());
-                    effects.grant_or_defer_equipment(season, economy, pool[index])?;
+                    let index = StdRng::seed_from_u64(seed).gen_range(0..available.len());
+                    effects.grant_or_defer_equipment(season, economy, available[index])?;
                 }
                 "SERVER_UPGRADE_SELF_EQUIP" => promote_equipped(season, economy, &unit)?,
                 "SERVER_MOST_BOND" if start_condition(economy, &unit, &effect)? => {
@@ -302,7 +309,7 @@ fn promote_equipped(
     unit: &Character,
 ) -> Result<(), RuleError> {
     for id in &unit.equip_inst_ids {
-        let Some(item) = economy.equipment.get_mut(id) else {
+        let Some(item) = economy.equipment.get(id) else {
             continue;
         };
         let table = &season["trapChessDataDict"];
@@ -312,10 +319,15 @@ fn promote_equipped(
         else {
             continue;
         };
+        // 已佩戴的基础件已占一份，直接进阶只需再占一份。
+        if !economy.equipment_available(season, &item.chess_id) {
+            continue;
+        }
         let identifier = table[upgrade]["identifier"]
             .as_i64()
             .and_then(|value| i32::try_from(value).ok())
             .ok_or_else(|| RuleError::internal("缺少卫戍协议进阶装备"))?;
+        let item = economy.equipment.get_mut(id).expect("checked equipped item");
         item.chess_id = upgrade.to_owned();
         item.chess_identifier = identifier;
     }

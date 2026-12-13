@@ -16,11 +16,6 @@ const SPECIAL_HAMMERS: &[&str] = &[
 const ULTIMATE_HAMMER: &[&str] = &["trap_1155_acarm155"];
 const COIN_AND_TEA: &[&str] = &["trap_1066_acarm066", "trap_1050_acarm050"];
 const MIMIC_MATERIAL: &[&str] = &["trap_1069_acarm069"];
-const GREYY_EQUIPMENT: &[&str] = &[
-    "trap_1132_acarm132",
-    "trap_1124_acarm124",
-    "trap_1063_acarm063",
-];
 
 pub(super) fn equipment_cards<'a>(
     season: &'a Value,
@@ -30,7 +25,7 @@ pub(super) fn equipment_cards<'a>(
         "pool_equip_kathe_0" => (STANDARD_HAMMER, SPECIAL_HAMMERS),
         "pool_equip_rockr" => (SPECIAL_HAMMERS, ULTIMATE_HAMMER),
         "pool_equip_pasngr" => (COIN_AND_TEA, MIMIC_MATERIAL),
-        "pool_equip_greyy" => (GREYY_EQUIPMENT, &[]),
+        "pool_equip_greyy" => (crate::multiplayer::autochess::equipment_stock::GREYY_EQUIPMENT, &[]),
         _ => {
             return Err(RuleError::internal(format!(
                 "卫戍协议专用装备池未配置 {pool_id}"

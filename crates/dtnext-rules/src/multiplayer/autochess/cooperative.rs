@@ -383,7 +383,7 @@ impl Room {
     }
 
     fn refresh_equipment_stock(seats: &mut [Seat], index: usize) {
-        if seats[index].run.version_id != REGULATION_EXPANSION_ID {
+        if !super::super::data::is_regulation_version(&seats[index].run.version_id) {
             return;
         }
         let mut used = EquipmentStock::default();

@@ -375,18 +375,19 @@ impl Economy {
         }
     }
 
-    fn equipment_stock(&self) -> Option<EquipmentStock> {
-        let mut used = self.equipment_stock_base?;
+    pub(super) fn equipment_stock(&self) -> Option<EquipmentStock> {
+        let mut used = self.equipment_stock_base.clone()?;
         self.count_equipment(&mut used);
         Some(used)
     }
 
-    pub(super) fn equipment_available(&self, chess_id: &str) -> bool {
-        self.equipment_stock().is_none_or(|used| used.weight(chess_id) > 0)
+    pub(super) fn equipment_available(&self, season: &Value, chess_id: &str) -> bool {
+        self.equipment_stock().is_none_or(|used| used.weight(season, chess_id) > 0)
     }
 
     pub(super) fn sample_equipment<'a>(
         &mut self,
+        season: &Value,
         cards: impl ExactSizeIterator<Item = &'a str>,
         account_for_offers: bool,
     ) -> Option<usize> {
@@ -398,7 +399,21 @@ impl Economy {
                 used.include(&good.chess_id);
             }
         }
-        let weights: Vec<_> = cards.map(|id| used.weight(id)).collect();
+        let cards: Vec<_> = cards.collect();
+        let mut weights: Vec<_> = cards.iter().map(|id| used.weight(season, id)).collect();
+        if account_for_offers {
+            // 与干员补货一致，先抽可用商品的阶次，再在同阶内按份数抽取。
+            let available = weights.iter().filter(|&&weight| weight > 0).count();
+            let draw = self.sample(available)?;
+            let index = weights.iter().enumerate().filter(|(_, weight)| **weight > 0).nth(draw)?.0;
+            let rows = &season["trapShopChessDatas"];
+            let tier = &rows[cards[index]]["itemLevel"];
+            for (weight, id) in weights.iter_mut().zip(cards) {
+                if rows[id]["itemLevel"] != *tier {
+                    *weight = 0;
+                }
+            }
+        }
         let mut offset = self.sample(weights.iter().sum())?;
         weights.into_iter().position(|weight| {
             let picked = offset < weight;
@@ -646,6 +661,9 @@ impl Economy {
         chess_id: &str,
         price: u8,
     ) -> Result<(), RuleError> {
+        if !self.equipment_available(season, chess_id) {
+            return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
+        }
         let mut next = self.clone();
         next.spend(i32::from(price))?;
         next.buy_equipment(season, chess_id)?;
@@ -709,7 +727,7 @@ impl Economy {
         let mut pool = equipment_candidates(season, self.shop_level)?;
         let mut offers = BTreeMap::new();
         for slot in 0..i32::from(count) {
-            let Some(index) = self.sample_equipment(pool.iter().map(|good| good.chess_id.as_str()), false) else {
+            let Some(index) = self.sample_equipment(season, pool.iter().map(|good| good.chess_id.as_str()), false) else {
                 break;
             };
             let mut good = pool.swap_remove(index);
@@ -752,7 +770,7 @@ impl Economy {
         let mut choices = shop.equipment(next.shop_level)?;
         choices.retain(|good| good.chess_id != slot.chess_id);
         let index = next
-            .sample_equipment(choices.iter().map(|good| good.chess_id.as_str()), true)
+            .sample_equipment(season, choices.iter().map(|good| good.chess_id.as_str()), true)
             .ok_or_else(|| RuleError::bad_request("卫戍协议无可替换的装备商品"))?;
         let mut good = choices.swap_remove(index);
         good.slot_id = slot.slot_id;
@@ -922,7 +940,7 @@ impl Economy {
                 .get(id)
                 .cloned()
                 .ok_or_else(|| RuleError::internal("缺少卫戍协议复制目标的装备"))?;
-            if !next.equipment_available(&equipment.chess_id) {
+            if !next.equipment_available(season, &equipment.chess_id) {
                 return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
             }
             equipment.inst_id = next.allocate_id()?;
@@ -1004,17 +1022,16 @@ impl Economy {
         mode_id: &str,
         squad: &Value,
         tier: i32,
-    ) -> Result<String, RuleError> {
+    ) -> Result<Option<String>, RuleError> {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let mut candidates = shop.equipment(tier)?;
         candidates.retain(|good| {
             season["trapShopChessDatas"][&good.chess_id]["itemLevel"].as_i64()
                 == Some(i64::from(tier))
         });
-        let index = self
-            .sample_equipment(candidates.iter().map(|good| good.chess_id.as_str()), false)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议奖励装备池为空"))?;
-        Ok(candidates[index].chess_id.clone())
+        Ok(self
+            .sample_equipment(season, candidates.iter().map(|good| good.chess_id.as_str()), false)
+            .map(|index| candidates[index].chess_id.clone()))
     }
 
     pub(super) fn draw_equipment_up_to(
@@ -1024,7 +1041,7 @@ impl Economy {
     ) -> Result<Option<String>, RuleError> {
         let choices = equipment_candidates(season, tier)?;
         Ok(self
-            .sample_equipment(choices.iter().map(|good| good.chess_id.as_str()), false)
+            .sample_equipment(season, choices.iter().map(|good| good.chess_id.as_str()), false)
             .map(|index| choices[index].chess_id.clone()))
     }
 
@@ -1411,7 +1428,7 @@ impl Economy {
                 }
                 good
             } else {
-                self.sample_equipment(equipment.iter().map(|good| good.chess_id.as_str()), true)
+                self.sample_equipment(shop.season, equipment.iter().map(|good| good.chess_id.as_str()), true)
                     .map(|i| &equipment[i])
             };
             if let Some(mut offer) = offer.cloned() {
@@ -1577,9 +1594,7 @@ impl Economy {
     }
 
     fn buy_equipment(&mut self, season: &Value, chess_id: &str) -> Result<(), RuleError> {
-        if !self.equipment_available(chess_id) {
-            return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
-        }
+        // 已上架的商品可在其他席位用尽共享库存后买入。
         let rows = &season["trapChessDataDict"];
         let row = &rows[chess_id];
         let copies = merge_material_count(row)?;
@@ -1609,15 +1624,15 @@ impl Economy {
             return Err(RuleError::bad_request(EQUIPMENT_RESERVE_FULL));
         }
         let inst_id = self.allocate_id()?;
-        if id != chess_id {
-            self.reward_equipment_promotion(season)?;
-        }
         self.receive_equipment(Equipment {
             inst_id,
             chess_id: id.to_string(),
             chess_identifier: number(&rows[id], "identifier")?,
             coin_jar_rounds: 0,
         });
+        if id != chess_id {
+            self.reward_equipment_promotion(season)?;
+        }
         Ok(())
     }
 
@@ -1643,7 +1658,7 @@ impl Economy {
         let mut pool = equipment_candidates(season, self.shop_level.saturating_add(1))?;
         let mut offers = BTreeMap::new();
         for slot in 0..i32::from(count) {
-            let Some(index) = self.sample_equipment(pool.iter().map(|good| good.chess_id.as_str()), false) else {
+            let Some(index) = self.sample_equipment(season, pool.iter().map(|good| good.chess_id.as_str()), false) else {
                 break;
             };
             let mut good = pool.swap_remove(index);
