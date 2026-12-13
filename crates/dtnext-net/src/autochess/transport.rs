@@ -468,7 +468,7 @@ async fn connection(
                         finish_boss_frames(&mut writer, &snapshot, next_step).await?;
                         next_step = 0;
                         send_update(&mut writer, &ticket, &old, &snapshot).await?;
-                        if matches!(kind, Reply::Phase | Reply::BossActions | Reply::Chat | Reply::Silent) {
+                        if matches!(kind, Reply::Phase | Reply::BossActions | Reply::Silent) {
                             send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
                             continue;
                         }
@@ -532,7 +532,7 @@ async fn connection(
                         }
                         Reply::Phase if changed => Some(ticket.project(&snapshot, false)?),
                         Reply::Phase => None,
-                        Reply::BossActions | Reply::Silent | Reply::Chat => None,
+                        Reply::BossActions | Reply::Silent => None,
                         Reply::Preparation if command == "selfChoicePick" => Some(
                             projection::battle_status(&snapshot, BattleProjection::OwnPreparation, ticket.legacy_season)?,
                         ),
@@ -877,7 +877,6 @@ enum Reply {
     Phase,
     BossActions,
     Silent,
-    Chat,
     Preparation,
     Position(Vec<ChessPosition>),
     Purchase(i32),
@@ -958,7 +957,7 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
         } => (
             "chat",
             json!({"emojiGroup":emoji_group,"emojiId":emoji_id}),
-            Reply::Chat,
+            Reply::Phase,
         ),
         BattleRequest::AddBondLayers {
             source_instance_id,

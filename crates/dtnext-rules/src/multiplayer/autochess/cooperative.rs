@@ -1702,12 +1702,18 @@ impl Room {
         if self.disbanded {
             return Ok(json!({"left":true}));
         }
+        // 请求来自观战画面时，即便目标刚离场也不能把其槽号和实例号套用到本人。
+        if !team && !data.is_legacy() && observation(args).is_some()
+            && (ECONOMY_ACTIONS.contains(&action)
+                || matches!(action, "preparationReady" | "specialPreparationPick" | "selfChoicePick" | "useSkill"))
+        {
+            return Err(RuleError::bad_request("请先退出观战再操作自己的休整区"));
+        }
         Self::refresh_equipment_stock(&mut self.seats, index);
         let season = self.template().season(data)?;
-        if !team && self.phase == RoomPhase::Preparation && matches!(action,
-            "shopBuy" | "shopRefresh" | "shopUpgrade" | "useSkill" | "useEquip"
-            | "destroyChess" | "changePosition"
-        ) {
+        if !team && self.phase == RoomPhase::Preparation
+            && (action == "useSkill" || (action != "shopFrozen" && ECONOMY_ACTIONS.contains(&action)))
+        {
             Self::refresh_character_stock(&mut self.seats, index, season);
         }
         let owner = self.owner_uid == uid;
@@ -1975,12 +1981,9 @@ impl Room {
                 }
             }
             (false, "quit", phase) if !phase.is_lobby() => self.quit(uid, data, now)?,
-            (
-                false,
-                "shopBuy" | "shopRefresh" | "shopFrozen" | "shopUpgrade" | "useEquip"
-                | "destroyChess" | "changePosition",
-                RoomPhase::Preparation,
-            ) if self.seats[index].alive() && !self.seats[index].ready => {
+            (false, action, RoomPhase::Preparation)
+                if ECONOMY_ACTIONS.contains(&action) && self.seats[index].alive() && !self.seats[index].ready =>
+            {
                 let beacon = (action == "useEquip" && !data.is_legacy())
                     .then(|| args["equipChessInstId"].as_i64().and_then(|id| i32::try_from(id).ok()))
                     .flatten()
