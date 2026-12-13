@@ -586,22 +586,30 @@ async fn send_update(
     if current["chat"] != previous["chat"] && !current["chat"].is_null() {
         send_chat(writer, ticket, current).await?;
     }
-    if !ticket.team && ticket.cooperative && previous["phase"] == "specialPreparation" {
-        let before = &previous["specialPreparation"]["playersQueue"];
+    if !ticket.team
+        && ticket.cooperative
+        && previous["phase"] == "specialPreparation"
+        && previous["round"] == current["round"]
+    {
+        let before = &previous["specialPreparation"];
         let special = &current["specialPreparation"];
+        let shared = special["isCoopSelection"] == true;
+        let mut sent_pick = false;
         for (index, choice) in special["playersQueue"]
             .as_array()
             .into_iter()
             .flatten()
             .enumerate()
         {
-            if number(choice, "choice") < 0 || choice == &before[index] {
+            if number(choice, "choice") < 0 || choice == &before["playersQueue"][index] {
                 continue;
             }
-            let player_index = if special["isCoopSelection"] == true {
+            let player_index = if shared {
                 number(choice, "uidIndex") as u8
             } else {
-                number(current, "seat") as u8
+                current["observationSeat"]
+                    .as_i64()
+                    .unwrap_or_else(|| number(current, "seat")) as u8
             };
             send(
                 writer,
@@ -614,11 +622,21 @@ async fn send_update(
                         },
                         number(special, "finTs"),
                         number(special, "currQueueIndex") as i8,
-                                    ticket.legacy_season,
+                        ticket.legacy_season,
                     ),
                 },
             )
             .await?;
+            sent_pick = true;
+        }
+        // 跳过退出席或无可领项的席位时没有选择回执，玩家状态包也不携带机变游标。
+        if shared
+            && !sent_pick
+            && current["phase"] == "specialPreparation"
+            && (special["currQueueIndex"] != before["currQueueIndex"]
+                || special["finTs"] != before["finTs"])
+        {
+            return send(writer, ticket.project(current, false)?).await;
         }
     }
     if ticket.team || current["phase"] != previous["phase"] || current["round"] != previous["round"]
