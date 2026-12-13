@@ -454,7 +454,7 @@ pub(super) fn apply_tactic(
                 };
                 effects.grant_selected_equipment(season, economy, pool[index])?;
             }
-            economy.refresh_item_bonds(season, mode_id)
+            economy.refresh_item_bonds(context)
         }
         Some("global_special_choice_gain_coin") => {
             economy.grant_coin(count.min((i32::from(u8::MAX) - economy.coin).max(0)))

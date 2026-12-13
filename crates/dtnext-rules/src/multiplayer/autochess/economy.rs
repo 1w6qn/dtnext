@@ -496,7 +496,7 @@ impl Economy {
             next.resolve_round_projections(&shop)?;
         }
         next.fill_bench();
-        next.refresh_bonds(shop.season, shop.mode)?;
+        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -653,7 +653,7 @@ impl Economy {
             _ => return Err(RuleError::bad_request("卫戍协议经营操作不可用")),
         }
         next.fill_bench();
-        next.refresh_bonds(shop.season, shop.mode)?;
+        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -750,13 +750,13 @@ impl Economy {
     }
 
     pub(super) fn sacrifice_character(
-        &mut self, season: &Value, mode_id: &str, inst_id: i32,
+        &mut self, context: &EffectContext<'_>, inst_id: i32,
     ) -> Result<(), RuleError> {
         self.characters.remove(&inst_id)
             .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
         self.positions.remove(&inst_id);
         self.fill_bench();
-        self.refresh_bonds(season, &season["modeDataDict"][mode_id])
+        self.refresh_bonds(context.data, context.season, &context.season["modeDataDict"][context.mode_id])
     }
 
     pub(super) fn refresh_equipment_for_skill(
@@ -812,7 +812,7 @@ impl Economy {
         let mut next = self.clone();
         next.promote_unit(&shop, inst_id, upgrade)?;
         next.fill_bench();
-        next.refresh_bonds(shop.season, shop.mode)?;
+        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -876,7 +876,7 @@ impl Economy {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let mut next = self.clone();
         next.change_character_identity(&shop, inst_id, chess_id)?;
-        next.refresh_bonds(shop.season, shop.mode)?;
+        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -963,7 +963,7 @@ impl Economy {
             .ok_or_else(|| RuleError::internal("缺少卫戍协议获得的棋子"))?
             .equip_inst_ids = copied_equipment;
         next.fill_bench();
-        next.refresh_bonds(shop.season, shop.mode)?;
+        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -999,7 +999,7 @@ impl Economy {
         let mut next = self.clone();
         next.acquire_character(&shop, chess_id)?;
         next.fill_bench();
-        next.refresh_bonds(shop.season, shop.mode)?;
+        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -1128,7 +1128,7 @@ impl Economy {
         replacement.is_frozen = current.is_frozen;
         next.goods.insert(replacement.slot_id, replacement);
         next.fill_bench();
-        next.refresh_bonds(season, shop.mode)?;
+        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
         Ok(Some(current.chess_id))
     }
@@ -1201,14 +1201,14 @@ impl Economy {
         bonds
     }
 
-    pub(super) fn refresh_item_bonds(&mut self, season: &Value, mode_id: &str) -> Result<(), RuleError> {
+    pub(super) fn refresh_item_bonds(&mut self, context: &EffectContext<'_>) -> Result<(), RuleError> {
         if self.equipment_bonds_dirty {
-            self.refresh_bonds(season, &season["modeDataDict"][mode_id])?;
+            self.refresh_bonds(context.data, context.season, &context.season["modeDataDict"][context.mode_id])?;
         }
         Ok(())
     }
 
-    fn refresh_bonds(&mut self, season: &Value, mode: &Value) -> Result<(), RuleError> {
+    fn refresh_bonds(&mut self, data: &AutoChessData, season: &Value, mode: &Value) -> Result<(), RuleError> {
         let catalogue = object(&season["bondInfoDict"])?;
         let memberships: BTreeMap<_, _> = self.characters.values()
             .map(|unit| (unit.inst_id, self.character_bond_ids(season, unit)))
@@ -1292,6 +1292,16 @@ impl Economy {
                     is_active,
                 },
             );
+        }
+        // 调和是盟约激活加成，独立于佩戴者通过转职装备贡献的实际人数。
+        if !data.is_legacy() && bonds.get("maniShip").is_some_and(|bond| bond.is_active) {
+            let bonus = super::effects::harmony_bonus(season)?;
+            for (id, bond) in &mut bonds {
+                if bond.char_cnt > 0 && data.shared["bondInfoDict"][id]["isPower"] == true {
+                    bond.char_cnt += bonus;
+                    bond.is_active = bond.char_cnt >= number(&catalogue[id], "activeCount")?;
+                }
+            }
         }
         self.bonds = bonds;
         self.equipment_bonds_dirty = false;
