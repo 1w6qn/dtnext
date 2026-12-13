@@ -570,28 +570,28 @@ fn encounter(run: &mut Run<'_>, kind: &str) -> Result<Value, RuleError> {
         // 全开期可直接进入铁皮箱支线，童话三事件仍限定整装出勤与苦难之路。
         let can_route =
             (run.meta.full_unlock || normal_clear) && run.current["status"]["mode"] != "easy";
-        let chosen = if owns(run, "relic_170") && !owns(run, "relic_168") {
+        let unseen = |id| number(&run.meta.counters["scene_count"][format!("scene_{id}_enter")]) == 0;
+        let chosen = if owns(run, "relic_170") && !owns(run, "relic_168") && unseen(26) {
             26
         } else if (run.meta.full_unlock || number(&run.stable["ending"]["ro_ending_2"]["cnt"]) > 0)
             && floor <= 2
             && !owns(run, "relic_169")
+            && unseen(25)
         {
             25
-        } else if can_route && floor <= 3 && owns(run, "relic_160") && !owns(run, "relic_161") {
+        } else if can_route && floor <= 3 && owns(run, "relic_160") && !owns(run, "relic_161") && unseen(24) {
             24
         } else if can_route
             && floor <= 3
             && !owns(run, "relic_160")
             && number(&counts["choice_22_1"]) > 0
-            && number(&run.meta.counters["scene_count"]["scene_23_enter"]) == 0
+            && unseen(23)
         {
             23
         } else {
             let options: Vec<_> = (1..=28)
                 .filter(|id| !matches!(id, 22..=26) || (*id == 22 && can_route && floor <= 2))
-                .filter(|id| {
-                    number(&run.meta.counters["scene_count"][format!("scene_{id}_enter")]) == 0
-                })
+                .filter(|id| unseen(*id))
                 .collect();
             run.choose(options, 1).pop().unwrap_or(1)
         };

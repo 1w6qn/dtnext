@@ -1661,6 +1661,18 @@ fn recruit_assist_char_inner(
         .cloned()
         .unwrap_or_default();
     let troop_index = next_troop_inst(state, &troop_chars)?;
+    if result["upgradeLimited"] == true {
+        let orig = &cached["orig"];
+        let source = orig["assistSlotIndex"].as_u64()
+            .and_then(|slot| orig["assistCharList"].get(slot as usize))
+            .filter(|source| source["charId"] == assist_char_id && source["evolvePhase"] == 2)
+            .ok_or_else(|| RuleError::internal("助战进阶快照缺失"))?;
+        let mut upgrade = source.clone();
+        upgrade["skin"] = result["skin"].clone();
+        upgrade["favorPoint"] = result["favorPoint"].clone();
+        upgrade["exp"] = json!(0);
+        crate::ext::ext_set(state, &["rlv2", "run", "assistUpgrade", &troop_index.to_string()], upgrade)?;
+    }
     let mut pushes = Vec::new();
     if current["game"]["theme"].as_str() == Some("rogue_6") {
         current["inventory"] = inventory;
@@ -2612,11 +2624,27 @@ fn activate_recruit_ticket_in_current(
     } else {
         None
     };
-    if let Some(mut chars) = (!temporary)
-        .then(|| state.get(&["troop", "chars"]))
-        .flatten()
-        .and_then(|value| value.as_object().cloned())
-    {
+    if !temporary {
+        let mut chars = state.get(&["troop", "chars"])
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        // 助战和临时招募使用本次探索的养成数据，即使本人持有同名干员。
+        for (inst, member) in current["troop"]["chars"].as_object().into_iter().flatten() {
+            let Some(char_id) = member["charId"].as_str() else { continue };
+            let source = match member["type"].as_str() {
+                Some("ASSIST") => crate::ext::ext_get(state, &["rlv2", "run", "assistUpgrade", inst]),
+                Some("FREE") if member["upgradeLimited"] == true => {
+                    pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+                        .and_then(|row| row.i64("Rarity"))
+                        .and_then(|rarity| temporary_recruit_candidate(pkg, char_id, 0, rarity, true, &max_levels))
+                }
+                _ => continue,
+            };
+            chars.retain(|_, character| character["charId"] != char_id);
+            if let Some(source) = source {
+                chars.insert(format!("guest:{inst}"), source);
+            }
+        }
         if theme == "rogue_2" && current["game"]["mode"].as_str() == Some("MONTH_TEAM") {
             if let Some(mapped) = current["troop"]["chars"].as_object().and_then(|troop| {
                 troop.values().find(|member| member["type"].as_str() == Some("MONTHLY"))

@@ -483,13 +483,13 @@ pub(crate) fn training_value(
     if p(0) != "1" {
         return 0;
     }
-    let any_mode = matches!(
+    let normal_only = matches!(
         template,
         "Rlv2RecruitSpecificChar" | "Rlv2UpgradeSpecificChar" | "Rlv2GainItem" | "Rlv2ShopRecycle"
     );
     let by_band = matches!(template, "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt");
-    let (mode, minimum) = if any_mode {
-        ("", 0)
+    let (mode, minimum) = if normal_only {
+        ("NORMAL", 0)
     } else if by_band {
         ("NORMAL", n(2))
     } else {
@@ -499,7 +499,7 @@ pub(crate) fn training_value(
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(key, _)| any_mode || key.as_str() == mode)
+        .filter(|(key, _)| key.as_str() == mode)
         .flat_map(|(_, rows)| rows.as_object().into_iter().flatten())
         .filter(|(key, _)| key.parse::<i64>().is_ok_and(|grade| grade >= minimum))
         .map(|(_, row)| row);

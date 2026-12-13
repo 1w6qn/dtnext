@@ -156,6 +156,15 @@ pub(in crate::rlv2) fn borrow_candle(state: &mut PlayerState) -> Result<(), Rule
 }
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice: &str) -> Option<bool> {
+    if let Some((kind, cost)) = expedition_spec(choice) {
+        return Some(
+            (kind != "GUIDED" || (has(current, BOX) && !has(current, PAINT)))
+                && (cost == 0 || player["property"]["hp"]["current"].as_i64().unwrap_or(0) > cost)
+                && current["troop"]["chars"].as_object().is_some_and(|chars| {
+                    chars.keys().any(|inst| can_dispatch(current, inst, kind))
+                }),
+        );
+    }
     Some(match choice {
         "choice_ro5_market_32" => true,
         "choice_ro5_end4_5" => has(current, STELE),
@@ -182,18 +191,6 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
             .pointer("/troop/chars")
             .and_then(Value::as_object)
             .is_some_and(|chars| chars.values().any(candled)),
-        "choice_ro5_scout_3" => {
-            player
-                .pointer("/property/hp/current")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                > 1
-                && current
-                    .pointer("/troop/chars")
-                    .and_then(Value::as_object)
-                    .is_some_and(|chars| chars.values().any(|ch| !candled(ch)))
-        }
-        "choice_ro5_scout_4" | "choice_ro5_scout_5" => has(current, BOX) && !has(current, PAINT),
         "choice_ro5_scout_6" => {
             !has(current, SCROLL)
                 && current
@@ -808,6 +805,20 @@ pub(in crate::rlv2) fn save_sky_shop(
     .map(drop)
 }
 
+pub(in crate::rlv2) fn expedition_spec(choice: &str) -> Option<(&'static str, i64)> {
+    match choice {
+        "choice_ro5_scout_1" | "choice_ro5_spband_26" | "choice_ro5_spband1_23" => Some(("NORMAL", 0)),
+        "choice_ro5_scout_3" | "choice_ro5_spband_5" | "choice_ro5_spband1_4" => Some(("CANDLE", 1)),
+        "choice_ro5_scout_4" | "choice_ro5_scout_5" | "choice_ro5_lokksp_3" => Some(("GUIDED", 0)),
+        _ => None,
+    }
+}
+
+fn can_dispatch(current: &Value, inst: &str, kind: &str) -> bool {
+    current["troop"]["expeditionDetails"].get(inst).is_none()
+        && current["troop"]["chars"].get(inst).is_some_and(|ch| kind != "CANDLE" || !candled(ch))
+}
+
 pub(in crate::rlv2) fn expedition_choice(
     state: &mut PlayerState,
     pkg: &Package,
@@ -829,59 +840,41 @@ pub(in crate::rlv2) fn expedition_choice(
         .and_then(Value::as_str)
         .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?
         .to_owned();
-    let guided = matches!(id.as_str(), "choice_ro5_scout_4" | "choice_ro5_scout_5" | "choice_ro5_lokksp_3");
-    if !matches!(
-        id.as_str(),
-        "choice_ro5_scout_1" | "choice_ro5_scout_3" | "choice_ro5_scout_4" | "choice_ro5_scout_5"
-    ) {
-        return Err(RuleError::bad_request("无效的先行一步选项"));
-    }
+    let (kind, cost) = expedition_spec(&id)
+        .ok_or_else(|| RuleError::bad_request("无效的先行一步选项"))?;
     pending.remove(0);
     if !leave {
         let inst = choice
-            .filter(|inst| current["troop"]["chars"].get(inst).is_some())
-            .ok_or_else(|| RuleError::bad_request("请选择本局已招募干员"))?;
-        if current["troop"]["expeditionDetails"].get(inst).is_some() {
-            return Err(RuleError::bad_request("所选干员已经离队"));
+            .filter(|inst| can_dispatch(&current, inst, kind))
+            .ok_or_else(|| RuleError::bad_request("无法派遣该干员"))?;
+        if pending.first().and_then(|event| event["type"].as_str()) != Some("SCENE") {
+            return Err(RuleError::internal("先行一步续幕缺失"));
         }
-        let ty = if guided {
-            GUIDED
-        } else if id == "choice_ro5_scout_3" {
-            2
-        } else {
-            0
+        let ty = match kind {
+            "GUIDED" => GUIDED,
+            "CANDLE" => 2,
+            _ => 0,
         };
+        if cost > 0 {
+            let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+            if hp <= cost {
+                return Err(RuleError::bad_request("目标生命不足"));
+            }
+            player["property"]["hp"]["current"] = json!(hp - cost);
+        }
         current["troop"]["expedition"]
             .as_array_mut()
             .ok_or_else(|| RuleError::internal("先行一步队列无效"))?
             .push(json!(inst));
         current["troop"]["expeditionDetails"][inst] = json!(ty);
-        if pending.first().and_then(|event| event["type"].as_str()) != Some("SCENE") {
-            return Err(RuleError::internal("先行一步续幕缺失"));
-        }
-        pending.remove(0);
+        let row = scrap::row(&detail, "Choices", &id)
+            .ok_or_else(|| RuleError::internal("先行一步选项缺失"))?;
+        let scene = row.str("NextSceneId").filter(|id| !id.is_empty())
+            .ok_or_else(|| RuleError::internal("先行一步续幕未配置"))?;
         let seq = next_event_index(state)?;
-        let scene = match id.as_str() {
-            "choice_ro5_scout_1" => "scene_ro5_scout_2",
-            "choice_ro5_scout_3" => "scene_ro5_scout_3",
-            _ if has(&current, SCROLL) => "scene_ro5_scout_5",
-            _ => "scene_ro5_scout_4",
-        };
-        pending.insert(
-            0,
-            super::super::choice::chain_scene_event(&detail, &current, &Value::Null, "", scene, seq),
-        );
+        player["pending"][0] =
+            super::super::choice::chain_scene_event(&detail, &current, &player, scene, seq);
         set_event_seq(state, seq + 1)?;
-        if ty == 2 {
-            let hp = player
-                .pointer("/property/hp/current")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            if hp <= 1 {
-                return Err(RuleError::bad_request("目标生命不足"));
-            }
-            player["property"]["hp"]["current"] = json!(hp - 1);
-        }
         state.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
     }
     player["state"] = json!(

@@ -30,7 +30,6 @@ pub(in crate::rlv2) fn enter(
         &detail,
         &current,
         &player,
-        "",
         "scene_ro6_surprise_enter",
         seq,
     );

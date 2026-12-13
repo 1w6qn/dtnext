@@ -571,6 +571,13 @@ pub(in crate::rlv2) fn choice_condition(
     player: &Value,
     choice: &ChoiceRow,
 ) -> Option<bool> {
+    if choice.id == "choice_ro5_heaven1_2" {
+        let required = choice.description.split_once("<@ro5.get>")?.1
+            .split_once("</>")?.0.parse::<usize>().ok()?;
+        return Some(current["troop"]["chars"].as_object().is_some_and(|chars| {
+            chars.values().filter(|ch| jiyuan_mechanics::candled(ch)).count() >= required
+        }));
+    }
     if !choice.id.starts_with("choice_ro5_lokk") || !choice.description.starts_with("当前") {
         return None;
     }
@@ -579,7 +586,7 @@ pub(in crate::rlv2) fn choice_condition(
     let resource = if condition.contains("源石锭") {
         player["property"]["gold"].as_i64().unwrap_or_default()
     } else if condition.contains("希望") {
-        player["property"]["population"]["cost"].as_i64().unwrap_or_default()
+        scene::available_hope(player)
     } else if condition.contains("票券") {
         current["inventory"]["consumable"]["rogue_5_divinationkit"].as_i64().unwrap_or_default()
     } else if condition.contains("烛火") {

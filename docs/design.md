@@ -18,6 +18,8 @@
 
 #### 集成战略的场景与推送
 
+地图游标决定节点类型，待处理事件的 `e_N` 只标识事件实例。续幕使用本次结算确定的场景 ID，主题过滤后若没有可选项则提供离开选项。开局与清空探索共用 `clear_run_context`，同时清理 `dnExt.rlv2.portal` 中的隐藏层返回点、固定场景和 `dnExt.rlv2.run` 中的单局数据。助战入队时按队内实例保存进阶所需的助战快照，后续招募券不依赖玩家持有同名干员。
+
 [场景选择](../crates/dtnext-rules/src/rlv2/choice.rs)接收选项 ID，由服务端校验并决定分支和随机结果。主题专属开局支援优先处理。其余情况定位首个 `SCENE` 或 `GAME_INIT_SUPPORT`，缺失即报错。只检查它之前的事件，按招募券、先行一步、黑流树海收藏品交换、界园事件的优先级报告适用的阻塞项。发奖可能插入事件，移除原场景须按事件索引定位。
 
 `readEndingChange` 只确认已读，结算由 `gameSettle` 执行。地区委托的 `nodeMission/closeTip` 关闭提示，`nodeMission/confirm` 开启领奖场景。见[地区委托与界园](research/rlv2-meta-flow.md)和[结局提示](research/rlv2-recruit-dice-shop.md)。

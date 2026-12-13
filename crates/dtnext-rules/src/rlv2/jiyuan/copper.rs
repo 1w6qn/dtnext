@@ -1275,6 +1275,16 @@ fn coin_lost(
     apply_reward_buffs(state, pkg, current, buffs, item["layer"].as_i64().unwrap_or_default(), now)
 }
 
+fn immediate_cost(player: &Value, id: &str, count: i64) -> i64 {
+    let property = &player["property"];
+    let available = match id {
+        GOLD => property["gold"].as_i64().unwrap_or_default(),
+        "rogue_5_hp" => property["hp"]["current"].as_i64().unwrap_or(1).saturating_sub(1),
+        _ => count,
+    };
+    count.min(available).max(0)
+}
+
 fn coin_gained(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1302,7 +1312,11 @@ fn coin_gained(
                 if buff.text("trig_type").as_deref() == Some("GAIN")
                     && (buff.text("zone_type").as_deref() != Some("SPZONE") || sky) =>
             {
-                let count = if buff.key == "immediate_cost" { -count } else { count };
+                let count = if buff.key == "immediate_cost" {
+                    -immediate_cost(&player, &id, count)
+                } else {
+                    count
+                };
                 grant_reward_item(
                     state,
                     pkg,
@@ -1349,6 +1363,8 @@ fn drawn_buffs(
     current: &Value,
     draw: &Value,
 ) -> Vec<RelicBuff> {
+    let sky = current["player"]["cursor"]["zone"].as_i64()
+        .is_some_and(|zone| super::super::portal::is_sky_zone(current, zone));
     draw["copper"]
         .as_array()
         .into_iter()
@@ -1358,7 +1374,20 @@ fn drawn_buffs(
         .filter_map(|index| current["module"]["copper"]["bag"][index]["id"].as_str())
         .filter_map(|id| coins.get(id))
         .flat_map(|coin| coin_buffs(pkg, coin))
-        .filter(|buff| buff.text("trig_type").as_deref() == Some("TAKE_OUT"))
+        .filter(|buff| {
+            let zone = buff.text("zone_type");
+            // 690cf020 中鸿蒙开荒的界园票券效果省略了 trig_type。
+            let on_draw = match buff.text("trig_type").as_deref() {
+                Some("TAKE_OUT") => true,
+                None => buff.key == "immediate_reward" && zone.as_deref() == Some("NORMAL"),
+                _ => false,
+            };
+            on_draw && match zone.as_deref() {
+                Some("NORMAL") => !sky,
+                Some("SPZONE") => sky,
+                _ => true,
+            }
+        })
         .collect()
 }
 
@@ -1407,9 +1436,9 @@ fn apply_reward_buffs(
         let (id, count) = match buff.key.as_str() {
             "immediate_reward" | "copper_change_reward" => (buff.text("id"), count),
             "immediate_cost" => {
-                let id = buff.text("id");
-                let cost = if id.as_deref() == Some(GOLD) { count.min(gold) } else { count };
-                (id, -cost)
+                let Some(id) = buff.text("id") else { continue };
+                let cost = immediate_cost(&player, &id, count);
+                (Some(id), -cost)
             }
             "secret_into_reward_once" if buff.text("id").as_deref() == Some("rogue_5_copper_buff_U_6_sp") => {
                 let path = &["rlv2", "run", "sky", "copperReveal"];

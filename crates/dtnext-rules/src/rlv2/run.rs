@@ -135,7 +135,6 @@ fn create_game_inner(
     }
 
     clear_run_context(state)?;
-    crate::ext::ext_remove(state, &["rlv2", "run"])?;
     if theme == "rogue_6" && args.blackstream_pool_revision == BlackstreamPoolRevision::RarityV1 {
         crate::ext::ext_set(state, blackstream::reward_pools::REVISION, json!(args.blackstream_pool_revision))?;
     }
@@ -742,7 +741,6 @@ pub fn give_up_game(
         if theme == "rogue_6" {
             super::blackstream_opening::abort(state)?;
         } else {
-            crate::ext::ext_remove(state, &["rlv2", "run"])?;
             crate::rlv2::settle::clear_current(state)?;
         }
         return Ok(GiveUpOutcome::Cleared);

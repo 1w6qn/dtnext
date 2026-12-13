@@ -81,6 +81,10 @@ pub(super) fn scene_choice_available(
     if let Some(enabled) = jiyuan_copper::relic_exchange::choice_available(detail, current, &choice.id) {
         return enabled;
     }
+    if choice.id == "choice_ro5_double4b_4" {
+        // 厉钱数量是投钱后的成功条件，不是参加检定的费用。
+        return current["module"]["copper"]["bag"].as_object().is_some_and(|bag| !bag.is_empty());
+    }
     if let Some(enabled) = jiyuan_copper::divine_choice_available(current, player, &choice.id, &choice.description) {
         return enabled;
     }
@@ -197,6 +201,13 @@ pub(super) fn scene_choice_available(
     choice_costs_affordable(current, player, &choice.description)
 }
 
+pub(super) fn available_hope(player: &Value) -> i64 {
+    let hope = &player["property"]["population"];
+    hope["max"].as_i64().unwrap_or(0)
+        .saturating_sub(hope["cost"].as_i64().unwrap_or(0))
+        .max(0)
+}
+
 pub(super) fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -> bool {
     let mut offset = 0;
     while let Some(relative) = description[offset..].find("lose>") {
@@ -210,7 +221,8 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
             .find("<@")
             .map(|relative| end + 3 + relative)
             .unwrap_or(description.len());
-        let context = &description[end + 3..context_end];
+        let tail = &description[end + 3..context_end];
+        let context = tail.split(['，', '。', '；']).next().unwrap_or_default();
         let amount = token.parse::<i64>().ok();
         if token.ends_with('%') || context.contains("概率") {
             offset = context_end;
@@ -231,7 +243,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
                 .pointer("/property/gold")
                 .and_then(Value::as_i64)
                 .unwrap_or(0)
-        } else if context.contains("目标生命上限") {
+        } else if context.contains("目标生命上限") || context.contains("目标生命值上限") {
             player
                 .pointer("/property/hp/max")
                 .and_then(Value::as_i64)
@@ -242,16 +254,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
                 .and_then(Value::as_i64)
                 .unwrap_or(0)
         } else if context.contains("希望") {
-            let spent = player
-                .pointer("/property/population/cost")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            if current["game"]["theme"].as_str() == Some("rogue_1") {
-                player.pointer("/property/population/max").and_then(Value::as_i64)
-                    .unwrap_or(0).saturating_sub(spent)
-            } else {
-                spent
-            }
+            available_hope(player)
         } else if context.contains("掷骰次数") {
             current
                 .pointer("/module/dice/count")
@@ -293,7 +296,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
             return false;
         };
         let cost = match token {
-            "全部" => balance,
+            "全部" | "所有" => balance,
             "一半" => (balance + 1) / 2,
             _ => amount
                 .or_else(|| token.strip_suffix('件')?.parse().ok())
@@ -302,7 +305,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
         if cost < 0 || balance < cost {
             return false;
         }
-        if context.contains("至少保留") && balance - cost < 1 {
+        if tail.contains("至少保留") && balance - cost < 1 {
             return false;
         }
         if current["game"]["theme"].as_str() == Some("rogue_1")
@@ -310,7 +313,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
         {
             return false;
         }
-        if context.contains("目标生命上限") && balance <= cost {
+        if (context.contains("目标生命上限") || context.contains("目标生命值上限")) && balance <= cost {
             return false;
         }
         offset = context_end;
@@ -366,7 +369,7 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
                     && !(theme == "rogue_1" && phantom_endings::route_item(key))
                     && !(theme == "rogue_2" && caerula_story::quest_relic(key))
                     && !(theme == "rogue_3" && key.starts_with("rogue_3_relic_curse_"))
-                    && !(matches!(theme, "rogue_5" | "rogue_6")
+                    && !(matches!(theme, "rogue_4" | "rogue_5" | "rogue_6")
                         && key
                             .strip_prefix(&prefix)
                             .is_some_and(|id| id.starts_with("relic_final_")))
@@ -630,24 +633,27 @@ pub(super) fn build_scene_content(
         .to_string();
     let family_prefix = format!("choice_{stem}_");
     let all_choices = detail_choices(detail);
-    let family: Vec<ChoiceRow> = all_choices
-        .iter()
-        .filter(|choice| choice.id.starts_with(&family_prefix) && choice.ty != 1)
-        .filter(|choice| {
-            pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &choice.id))
-                != Some(0)
-        })
-        .cloned()
-        .collect();
     let exact = encounter::scene_choices(detail, &scene_id);
-    let selected: Vec<ChoiceRow> = if exact.is_empty() {
+    let selected: Vec<&ChoiceRow> = if exact.is_empty() {
+        let family: Vec<_> = all_choices
+            .iter()
+            .filter(|choice| choice.id.starts_with(&family_prefix) && choice.ty != 1)
+            // 梦中之会的 11–20 是第二轮交换，均通往醒来场景。
+            .filter(|choice| scene_id != "scene_ro2_exchange_enter"
+                || choice.next_scene != "scene_ro2_exchange_10")
+            .filter(|choice| {
+                pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &choice.id))
+                    != Some(0)
+            })
+            .filter(|choice| scene_choice_available(current, player, detail, choice))
+            .collect();
         let count = if family.is_empty() {
             0
         } else {
             1 + rng_below(&mut rng, family.len().min(4))
         };
         let choice_ids: Vec<String> = family.iter().map(|choice| choice.id.clone()).collect();
-        pool_pick_indices(
+        let mut selected: Vec<_> = pool_pick_indices(
             &mut rng,
             &choice_ids,
             count,
@@ -655,12 +661,16 @@ pub(super) fn build_scene_content(
             PoolKind::SceneChoice,
         )
         .into_iter()
-        .filter_map(|index| family.get(index).cloned())
-        .collect()
+        .filter_map(|index| family.get(index).copied())
+        .collect();
+        if scene_id == "scene_ro2_exchange_enter" {
+            selected.extend(all_choices.iter().find(|choice| choice.id == "choice_ro2_exchange_10"));
+        }
+        selected
     } else {
         exact
             .iter()
-            .filter_map(|id| all_choices.iter().find(|choice| choice.id == *id).cloned())
+            .filter_map(|id| all_choices.iter().find(|choice| choice.id == *id))
             .collect()
     };
     let mut choices = Map::new();
@@ -677,7 +687,7 @@ pub(super) fn build_scene_content(
     } else {
         false
     };
-    for choice in &selected {
+    for choice in selected {
         if theme == "rogue_5"
             && (!training_effects::choice_available(state, &choice.id)
                 || !jiyuan_mechanics::show_choice(state, current, &choice.id))
@@ -692,7 +702,7 @@ pub(super) fn build_scene_content(
         if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
             continue;
         }
-        let value = i64::from(scene_choice_available(current, player, detail, choice));
+        let value = i64::from(exact.is_empty() || scene_choice_available(current, player, detail, choice));
         choices.insert(choice.id.clone(), json!(value));
         let rewards = if value == 0 {
             Vec::new()
@@ -725,6 +735,28 @@ pub(super) fn build_scene_content(
         "choiceAdditional": additional,
         "independent": false,
     }))
+}
+
+/// 专属条件还会修改可选状态，必须在主题投影完成后检查。
+pub(super) fn ensure_exit(scene: &mut Value) {
+    let Some(choices) = scene["choices"].as_object_mut() else {
+        return;
+    };
+    if !choices.values().any(|enabled| enabled == 1) {
+        choices.insert("choice_leave".into(), json!(1));
+        scene["choiceAdditional"]["choice_leave"] = json!({"rewards":[]});
+    }
+}
+
+pub(super) fn relic_reward_count(description: &str) -> usize {
+    description.split("get>").skip(1).find_map(|effect| {
+        let (value, tail) = effect.split_once("</>")?;
+        let context = tail.split(['<', '，', '。', '；']).next()?;
+        if !context.contains("收藏品") {
+            return None;
+        }
+        value.trim().trim_end_matches('件').parse::<usize>().ok()
+    }).unwrap_or(1).clamp(1, 10)
 }
 
 /// choice 的预 roll 奖励：随机奖励类（藏品/图腾）在生成 SCENE 时定格。
@@ -786,8 +818,8 @@ fn roll_choice_rewards(
         theme,
         &format!("reward|{event_index}|{}", choice.id),
     ));
-    let count = if theme == "rogue_6" && kind == "relic" {
-        choice::description_get_count(&choice.description).clamp(1, 10) as usize
+    let count = if kind == "relic" {
+        relic_reward_count(&choice.description)
     } else {
         1
     };
