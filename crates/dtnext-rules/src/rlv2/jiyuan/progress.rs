@@ -317,7 +317,7 @@ pub(crate) fn settle_normal(
             *slot = json!(slot.as_i64().unwrap_or(0).saturating_add(count.as_i64().unwrap_or(0)));
         }
     }
-    let band = brief["bandId"].as_str().unwrap_or_default();
+    let band = brief["band"].as_str().unwrap_or_default();
     let ending = brief["ending"].as_str().unwrap_or_default();
     let grade = brief["modeGrade"].as_i64().unwrap_or(0);
     if success && !ending.is_empty() && !band.is_empty() {
@@ -329,13 +329,19 @@ pub(crate) fn settle_normal(
         let slot = &mut outer["record"]["bandGrade"][&root][ending];
         *slot = json!(slot.as_i64().unwrap_or(grade).max(grade));
     }
-    if !outer["record"]["history"].is_array() {
-        outer["record"]["history"] = json!([]);
-    }
-    if let Some(history) = outer["record"]["history"].as_array_mut() {
+    let constants = detail.table("DetailConst");
+    let limit = constants.as_ref().and_then(|row| row.i64("HistoricalRecordsCount"))
+        .and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0);
+    let start = constants.and_then(|row| row.i64("HistoricalRecordsStartTime"));
+    if let Some(limit) = limit.filter(|_| start.is_some_and(|start| now >= start)) {
+        let history = &mut outer["record"]["history"];
+        if !history.is_array() {
+            *history = json!([]);
+        }
+        let history = history.as_array_mut().expect("history array");
         history.push(json!({"seed":brief["seed"], "bandId":band, "mode":"NORMAL", "modeGrade":grade,
             "ending":ending, "failEnding":brief["failEnding"], "result":i64::from(success), "endTs":brief["endTs"]}));
-        let excess = history.len().saturating_sub(100);
+        let excess = history.len().saturating_sub(limit);
         history.drain(..excess);
     }
     for kind in ["copper", "relic"] {
@@ -343,7 +349,7 @@ pub(crate) fn settle_normal(
             crate::ext::ext_get(state, &["rlv2", "run", "archive", kind])
         {
             for (id, attained) in entries {
-                if attained.as_i64() == Some(1) {
+                if attained.as_i64().is_some_and(|count| count > 0) {
                     outer["collect"][kind][id] = json!({"state":2,"progress":null});
                 }
             }

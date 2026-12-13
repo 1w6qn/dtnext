@@ -600,17 +600,21 @@ fn build_score(
         let relics = crate::ext::ext_get_i64(state, &["rlv2", "run", "items"])
             .unwrap_or_else(|| progress_items(state, current));
         (steps, relics.saturating_add(collected), progress_recruits(state, current))
+    } else if matches!(theme, "rogue_4" | "rogue_5") && mode == "NORMAL" {
+        // 分队与收藏品共用槽位；战术道具则会覆盖 trap，按实际发放次数计分。
+        let obtained = crate::ext::ext_get_i64(state, &["rlv2", "record", "items"])
+            .unwrap_or_else(|| {
+                let held = record["relicList"].as_array().map_or_else(
+                    || relic_and_band(&current["inventory"]).1.len(),
+                    Vec::len,
+                ) as i64;
+                let tools = run_counter(state, &["rlv2", "run", "activeTools"]);
+                let lost = lost_traded_relic_count(state, pkg, current);
+                held.saturating_add(tools).saturating_add(lost)
+            });
+        (steps, obtained, progress_recruits(state, current))
     } else {
-        let adjust = theme == super::sarkaz_mechanics::THEME
-            && mode == "NORMAL"
-            && crate::ext::ext_get_i64(state, &["rlv2", "record", "items"]).is_none();
-        let held = progress_items(state, current);
-        let missing = if adjust {
-            super::sarkaz_mechanics::lost_secret_relic_score_count(state, pkg, current)
-        } else {
-            0
-        };
-        (steps, held.saturating_add(missing), progress_recruits(state, current))
+        (steps, progress_items(state, current), progress_recruits(state, current))
     };
     let detail = json!([
         [if rl06 { zone_tier.min(6) } else { zone_tier } as i64, zone_score],
@@ -741,6 +745,61 @@ fn factor_json(factor: f64) -> Value {
     } else {
         json!(factor)
     }
+}
+
+// 仅记录本局已完成的失与得交换。保留萨卡兹已有的收据路径和包版本校验；
+// 不从图鉴、历史背包或旧局的展示字段倒推失去的收藏品。
+fn exchange_score_path(current: &Value) -> Option<&'static [&'static str]> {
+    if current["game"]["mode"] != "NORMAL" {
+        return None;
+    }
+    match current["game"]["theme"].as_str()? {
+        "rogue_4" => Some(&["rlv2", "run", "sarkaz", "exchangeScore"]),
+        "rogue_5" => Some(&["rlv2", "run", "jiyuan", "exchangeScore"]),
+        _ => None,
+    }
+}
+
+pub(super) fn start_exchange_score(
+    state: &mut PlayerState, pkg: &Package, current: &Value,
+) -> Result<(), RuleError> {
+    if let Some(path) = exchange_score_path(current) {
+        crate::ext::ext_set(state, path, json!({
+            "package": pkg.content_hash, "lost": {},
+        }))?;
+    }
+    Ok(())
+}
+
+fn exchange_score(state: &mut PlayerState, pkg: &Package, path: &[&str]) -> Option<Value> {
+    crate::ext::ext_get(state, path).filter(|score| {
+        score["package"].as_str() == Some(pkg.content_hash.as_str())
+            && score["lost"].is_object()
+    })
+}
+
+// 两个调用方都在通过内容包可交换性、档位、替代奖励检查并移除原实例后调用。
+pub(super) fn mark_traded_relic(
+    state: &mut PlayerState, pkg: &Package, current: &Value, id: &str,
+) -> Result<(), RuleError> {
+    let Some(path) = exchange_score_path(current) else { return Ok(()); };
+    let Some(mut score) = exchange_score(state, pkg, path) else { return Ok(()); };
+    if score["lost"].get(id).is_none() {
+        score["lost"][id] = Value::Bool(true);
+        crate::ext::ext_set(state, path, score)?;
+    }
+    Ok(())
+}
+
+fn lost_traded_relic_count(state: &mut PlayerState, pkg: &Package, current: &Value) -> i64 {
+    let Some(path) = exchange_score_path(current) else { return 0; };
+    let Some(score) = exchange_score(state, pkg, path) else { return 0; };
+    let held = current["inventory"]["relic"].as_object();
+    score["lost"].as_object().into_iter().flatten()
+        .filter(|(id, flag)| flag.as_bool() == Some(true) && !held.is_some_and(|entries| {
+            entries.values().any(|item| item["id"].as_str() == Some(id.as_str()))
+        }))
+        .count() as i64
 }
 
 /// 物品计数（行 5）优先取局内累计的 dnExt.rlv2.record.items，
@@ -1454,7 +1513,8 @@ pub fn build_settle_outer(
     let mut unlocked = Vec::new();
     for field in ["relic", "activeTool"] {
         for (id, row) in outer_after["collect"][field].as_object().into_iter().flatten() {
-            if (id.starts_with("rogue_2_") || field == "relic" && id.starts_with("rogue_4_"))
+            if (id.starts_with("rogue_2_")
+                || field == "relic" && (id.starts_with("rogue_4_") || id.starts_with("rogue_5_")))
                 && row["state"].as_i64() == Some(2)
                 && outer_before["collect"][field][id]["state"].as_i64() != Some(2)
             {

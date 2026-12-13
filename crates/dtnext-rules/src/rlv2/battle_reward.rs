@@ -711,9 +711,24 @@ pub(super) fn grant_reward_item(
             super::phantom_battle::record_collection(state, "activeTool", "activeToolsList", id)?;
             run_counter_add(state, &["activeTools"], 1);
         }
-        "ACTIVE_TOOL" if matches!(theme, "rogue_3" | "rogue_4") && count > 0 => {
+        "ACTIVE_TOOL" if matches!(theme, "rogue_3" | "rogue_4" | "rogue_5") && count > 0 => {
             add_active_tool(current, id, now);
-            super::collection::gain_item(state, pkg, now, "ACTIVE_TOOL")?;
+            if theme == "rogue_5" {
+                run_counter_add(state, &["activeTools"], 1);
+            } else {
+                super::collection::gain_item(state, pkg, now, "ACTIVE_TOOL")?;
+            }
+            // 这两个主题将战术道具收录在收藏品图鉴，旧道具被替换后仍须结算。
+            if matches!(theme, "rogue_4" | "rogue_5") && current["game"]["mode"] == "NORMAL"
+                && detail.table("ArchiveComp").and_then(|arc| arc.table("Relic"))
+                    .is_some_and(|arc| super::scrap::row(&arc, "Relic", id).is_some())
+            {
+                if theme == "rogue_4" {
+                    run_counter_add(state, &["sarkaz", "relics", id], 1);
+                } else {
+                    run_counter_add(state, &["archive", "relic", id], 1);
+                }
+            }
         }
         "MAX_WEIGHT" if theme == super::sarkaz_mechanics::THEME => {
             super::sarkaz_mechanics::limit_bonus(current, count);
@@ -729,10 +744,6 @@ pub(super) fn grant_reward_item(
             add_active_tool(current, id, now);
             super::blackstream_relic_archive::mark_attained(state, pkg, current, id, now)?;
             count_exploration_item(state, theme, 1);
-            run_counter_add(state, &["activeTools"], 1);
-        }
-        "ACTIVE_TOOL" if theme == "rogue_5" && count > 0 => {
-            add_active_tool(current, id, now);
             run_counter_add(state, &["activeTools"], 1);
         }
         "EXPLORE_TOOL" if theme == "rogue_3" && count > 0 => {

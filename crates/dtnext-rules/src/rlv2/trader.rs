@@ -95,6 +95,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     if mode == "MONTH_TEAM"
         || (matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3") && mode == "CHALLENGE")
         || (theme == super::sarkaz_mechanics::THEME && mode != "NORMAL")
+        || super::shop::investment_suspended(&theme, &current)
     {
         return Ok(false);
     }
@@ -312,6 +313,7 @@ pub fn bank_withdraw(
     if mode == "MONTH_TEAM"
         || (matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3") && mode == "CHALLENGE")
         || (sarkaz && mode != "NORMAL")
+        || super::shop::investment_suspended(&theme, &current)
     {
         return Ok(false);
     }
