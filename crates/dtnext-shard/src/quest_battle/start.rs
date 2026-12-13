@@ -25,8 +25,9 @@ impl ShardWorker {
         let battle_id = training_battle_id(now, uid);
         let stage = stage_id.unwrap_or("").trim();
         let start_ts = start_ts.filter(|ts| *ts > 0);
-        let start_key = (auto_deploy.is_none() && act24_id.is_none()).then(|| {
-            serde_json::json!([
+        let start_key = act24_id.is_none().then(|| {
+            use dtnext_rules::battle::continuous::AutoDeploy;
+            let key = serde_json::json!([
                 start_ts,
                 stage,
                 use_practice_ticket,
@@ -36,7 +37,13 @@ impl ShardWorker {
                 is_replay,
                 is_retro,
                 six_star_tags,
-            ])
+            ]);
+            // 代理首战丢包可重取原战斗号，模式或场数变化不能命中。续战另建凭证，不沿用首战回执。
+            match auto_deploy {
+                None => key,
+                Some(AutoDeploy::Continuous(times)) => serde_json::json!([key, "continuous", times]),
+                Some(AutoDeploy::Multiple(times)) => serde_json::json!([key, "multiple", times]),
+            }
         });
         let stale_assist = native_assist.is_some_and(|assist| assist.stale);
         if act24_id.is_none() {
