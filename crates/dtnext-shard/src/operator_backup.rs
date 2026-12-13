@@ -155,8 +155,11 @@ impl ShardWorker {
                     return Err(BackupError::Storage);
                 }
                 let live = make_live(self)?;
-                let before: Value = dtnext_json::from_slice(&live).map_err(storage)?;
-                let after: Value = dtnext_json::from_slice(&raw).map_err(storage)?;
+                let mut before: Value = dtnext_json::from_slice(&live).map_err(storage)?;
+                let mut after: Value = dtnext_json::from_slice(&raw).map_err(storage)?;
+                // 逐出再读会重排分区和钱包字段，预览凭据应与差异比较一样忽略对象键序。
+                before.sort_all_objects();
+                after.sort_all_objects();
                 let old = before.as_object().ok_or(BackupError::Storage)?;
                 let new = after.as_object().ok_or(BackupError::Storage)?;
                 let added: Vec<_> = new.keys().filter(|key| !old.contains_key(*key)).collect();
