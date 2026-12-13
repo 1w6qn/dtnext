@@ -85,6 +85,8 @@ pub(super) fn update_mission(
     let saved = known.unwrap_or_else(|| saved_value(state, meta).max(0));
     let matching_battle =
         battle.filter(|ctx| param_at(meta, 1).split('^').any(|id| id == ctx.stage_id));
+    // 代理指挥+只上报一场。使用结算实际增加的通关数，接管或二星仍按一场计。
+    let clears = matching_battle.map_or(0, |ctx| ctx.complete_times.max(1));
     let number = |index| param_at(meta, index).parse::<i64>().ok();
     let (target, value) = match (meta.template.as_str(), param_at(meta, 0)) {
         ("CompleteAnyStage", "0") => {
@@ -102,7 +104,7 @@ pub(super) fn update_mission(
         }
         ("CompleteStageAct", "0") => (
             number(2),
-            saved.saturating_add(i64::from(matching_battle.is_some())),
+            saved.saturating_add(clears),
         ),
         ("CompleteStageAct", "1") => {
             // 复刻继承关卡存档，但这些任务要求本期重新通关。
@@ -112,7 +114,9 @@ pub(super) fn update_mission(
         }
         ("EnemyKill", "0") => (
             number(2),
-            saved.saturating_add(matching_battle.map_or(0, |ctx| ctx.kills.max(0))),
+            saved.saturating_add(matching_battle.map_or(0, |ctx| {
+                ctx.kills.max(0).saturating_mul(clears)
+            })),
         ),
         _ => return Ok(false),
     };
