@@ -992,6 +992,27 @@ pub(super) fn advance_after_sky_return(
     Ok(advance)
 }
 
+pub(super) fn advance_after_sky_entry(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    detail: &Record<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    event: &str,
+) -> Result<LeaveAdvance, RuleError> {
+    if let Some(advance) = sky_return_if_exhausted(state, pkg, now, detail, current, player, event)? {
+        return Ok(advance);
+    }
+    current["player"] = player.clone();
+    Ok(LeaveAdvance {
+        map_changed: true,
+        next_state: "PENDING",
+        events: vec![super::jiyuan_copper::draw_for_transition(state, pkg, current, now, "sky-enter")?],
+        pushes: Vec::new(),
+    })
+}
+
 pub(super) fn sky_return_if_exhausted(
     state: &mut PlayerState,
     pkg: &Package,
@@ -2581,16 +2602,7 @@ fn select_choice_inner(
                 && (choice == "choice_ro5_bosslokk_5" || data.description.contains("不消耗烛火")))
         {
             let advance = if sky_entry {
-                let advance = sky_return_if_exhausted(
-                    state, pkg, now, &detail, &mut current, &mut player, &event_index,
-                )?;
-                if advance.is_none() {
-                    pending.push(super::jiyuan_copper::draw_for_transition(
-                        state, pkg, &mut current, now, "sky-enter",
-                    )?);
-                    next_state = "PENDING";
-                }
-                advance
+                Some(advance_after_sky_entry(state, pkg, now, &detail, &mut current, &mut player, &event_index)?)
             } else if trial_failed {
                 sky_return_if_exhausted(state, pkg, now, &detail, &mut current, &mut player, &event_index)?
             } else {

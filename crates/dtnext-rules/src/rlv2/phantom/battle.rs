@@ -698,59 +698,42 @@ pub(in crate::rlv2) fn enter_shop(
     event: i64,
 ) -> Result<(), RuleError> {
     let event_id = format!("e_{event}");
-    let gold = super::super::shop::shop_gold_id(detail, THEME);
-    let discount = relic_modifiers(pkg, current, "shop_discount", &gold);
-    if let Some(goods) = shop["goods"].as_array_mut() {
-        for good in goods {
-            if !discount.is_empty() && good["priceId"].as_str() == Some(gold.as_str()) {
-                let base = good["priceCount"].as_i64().unwrap_or(0);
-                let cost = discount
-                    .iter()
-                    .fold(base as f64, |base, value| {
-                        base * (1.0 + *value as f64 / 100.0)
-                    })
-                    .ceil()
-                    .max(0.0) as i64;
-                good["priceCount"] = json!(cost);
-                good["displayPriceChg"] = json!(good["origCost"].as_i64() != Some(cost));
-            }
-        }
-    }
     let capsule = drama_id(current);
     if matches!(capsule, 4 | 11 | 17 | 24) {
         current["buff"]["capsule"]["active"] = json!(true);
-        let prices: Vec<_> = shop["goods"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|good| good["priceCount"].as_i64().unwrap_or(0))
-            .collect();
-        crate::ext::ext_set(
-            state,
-            SHOP_DRAMA,
-            json!({"event": event_id, "bought": 0, "prices": prices}),
-        )?;
-        reprice(shop, capsule, now, &event_id, 0, &prices);
+        crate::ext::ext_set(state, SHOP_DRAMA, json!({"event": event_id, "bought": 0}))?;
     }
+    reprice(pkg, detail, current, shop, capsule, now, &event_id, 0);
     Ok(())
 }
 
-fn reprice(shop: &mut Value, capsule: i64, now: i64, event: &str, bought: i64, prices: &[i64]) {
-    if !matches!(capsule, 11 | 24) {
+fn reprice(
+    pkg: &Package, detail: &Record<'_>, current: &Value, shop: &mut Value,
+    capsule: i64, now: i64, event: &str, bought: i64,
+) {
+    let gold = super::super::shop::shop_gold_id(detail, THEME);
+    let discount = relic_modifiers(pkg, current, "shop_discount", &gold);
+    if discount.is_empty() && !matches!(capsule, 11 | 24) {
         return;
     }
     let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-prices|{event}|{bought}")));
-    if let Some(goods) = shop["goods"].as_array_mut() {
-        for (good, base) in goods.iter_mut().zip(prices) {
-            let percent = if capsule == 11 {
-                50
-            } else {
-                10 + rng_below(&mut rng, 141) as i64
-            };
-            let price = (base.saturating_mul(percent) + 99) / 100;
-            good["priceCount"] = json!(price);
-            good["displayPriceChg"] = json!(good["origCost"].as_i64() != Some(price));
+    for good in shop["goods"].as_array_mut().into_iter().flatten() {
+        let percent = match capsule {
+            11 => 50,
+            24 => 10 + rng_below(&mut rng, 141) as i64,
+            _ => 100,
+        };
+        if good["priceId"].as_str() != Some(gold.as_str()) || good["count"].as_i64().unwrap_or(0) <= 0 {
+            continue;
         }
+        let Some(base) = good["origCost"].as_i64() else { continue };
+        // 当店取得铁锤后从货位原价重算，避免重复叠加上次结账的剧目折扣。
+        let shelf = (base as f64 * good["_retainDiscount"].as_f64().unwrap_or(1.0)).ceil();
+        let cost = discount.iter().fold(shelf, |cost, value| cost * (1.0 + *value as f64 / 100.0))
+            .ceil().max(0.0) as i64;
+        let price = (cost.saturating_mul(percent) + 99) / 100;
+        good["priceCount"] = json!(price);
+        good["displayPriceChg"] = json!(price != base);
     }
 }
 
@@ -764,23 +747,16 @@ pub(in crate::rlv2) fn shop_purchase(
     event: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    let Some(mut status) = crate::ext::ext_get(state, SHOP_DRAMA) else {
+    let Some(mut status) = crate::ext::ext_get(state, SHOP_DRAMA)
+        .filter(|status| status["event"].as_str() == Some(event))
+    else {
+        reprice(pkg, detail, current, shop, 0, now, event, 0);
         return Ok(());
     };
-    if status["event"].as_str() != Some(event) {
-        return Ok(());
-    }
     let bought = status["bought"].as_i64().unwrap_or(0) + 1;
     status["bought"] = json!(bought);
-    let prices: Vec<_> = status["prices"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|price| price.as_i64().unwrap_or(0))
-        .collect();
     crate::ext::ext_set(state, SHOP_DRAMA, status)?;
     let capsule = drama_id(current);
-    reprice(shop, capsule, now, event, bought, &prices);
     if capsule == 4 && bought == 1 || capsule == 17 && bought == 2 {
         let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-shop-gift|{event}")));
         if let Some(id) = random_relic(state, detail, current, &mut rng, capsule == 17) {
@@ -797,6 +773,7 @@ pub(in crate::rlv2) fn shop_purchase(
         }
         leave_shop(state, current, event)?;
     }
+    reprice(pkg, detail, current, shop, capsule, now, event, bought);
     Ok(())
 }
 

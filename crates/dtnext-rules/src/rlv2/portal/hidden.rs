@@ -249,7 +249,9 @@ pub(in crate::rlv2) fn leave(
     };
     player["cursor"] =
         json!({"zone":origin.get("returnZone"),"position":origin.get("returnPosition")});
-    if theme == Some(super::super::sarkaz_mechanics::THEME) {
+    if caerula_hideout {
+        run_counter_add(state, &["passedZones"], 1);
+    } else if theme == Some(super::super::sarkaz_mechanics::THEME) {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::super::sarkaz_mechanics::THEME)
             .ok_or_else(|| RuleError::internal("萨卡兹内容包缺失"))?;
         super::super::sarkaz_relics::project_layers(pkg, &detail, current, player);

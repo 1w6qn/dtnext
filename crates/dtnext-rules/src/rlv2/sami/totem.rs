@@ -591,30 +591,3 @@ pub(in crate::rlv2) fn has_effect(node: &Value, id: &str) -> bool {
         .flatten()
         .any(|mark| mark.as_str() == Some(id))
 }
-
-pub(in crate::rlv2) fn discount_shop(shop: &mut Value, node: &Value) {
-    let discounts = node["attach"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|mark| mark.as_str() == Some("node_effect_G_E2_a"))
-        .count();
-    if discounts == 0 {
-        return;
-    }
-    let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for good in goods {
-        if good["priceId"].as_str() != Some("rogue_3_gold") {
-            continue;
-        }
-        if let Some(mut price) = good["priceCount"].as_i64().filter(|price| *price > 0) {
-            for _ in 0..discounts {
-                price = (price / 2).max(1);
-            }
-            good["priceCount"] = json!(price);
-            good["displayPriceChg"] = json!(true);
-        }
-    }
-}

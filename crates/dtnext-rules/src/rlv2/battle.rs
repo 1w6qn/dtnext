@@ -581,10 +581,12 @@ fn start_queued_battle_inner(
                     || (theme == "rogue_5"
                         && super::jiyuan_mechanics::queued_stage(node["stage"].as_str().unwrap_or_default()))
                     || node["type"].as_i64() == Some(32)
-                    || (theme == super::sarkaz_mechanics::THEME && (
-                        matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
-                        || node["stage"] == super::sarkaz_rescue::TERMINAL_STAGE
-                    ))
+                    || (matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
+                        && super::map::shop_stages(&theme).is_some_and(|stages| {
+                            node["stage"].as_str().is_some_and(|stage| stages.contains(&stage))
+                        }))
+                    || (theme == super::sarkaz_mechanics::THEME
+                        && node["stage"] == super::sarkaz_rescue::TERMINAL_STAGE)
                     || (matches!(theme.as_str(), "rogue_4" | "rogue_6")
                         && node["type"].as_i64() == Some(262_144)))
         })
@@ -597,7 +599,7 @@ fn start_queued_battle_inner(
                     .map(str::to_string),
             )
         })
-        .ok_or_else(|| RuleError::bad_request("当前游标不在不期而遇节点"))?;
+        .ok_or_else(|| RuleError::bad_request("当前游标不在待战节点"))?;
     let stage_missing = node_stage.is_none();
     let stage = match (node_stage, stage_id.is_empty()) {
         (Some(stage), false) if stage != stage_id => {
@@ -913,7 +915,6 @@ pub fn battle_finish(
     let mut candidate = state.fork();
     let result = battle_finish_inner(&mut candidate, pkg, now, outcome)?;
     super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
-    super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     *state = candidate;
     Ok(result)
 }
@@ -1466,15 +1467,15 @@ fn battle_finish_inner(
             }
         }
     }
-    let event = if (victory && !final_battle)
+    let has_reward = (victory && !final_battle)
         || duel
         || sky_battle
         || candle_trial
         || jiyuan_duel
         || sarkaz_duel
         || recovered > 0
-        || caerula_battle.protected
-    {
+        || caerula_battle.protected;
+    let event = if has_reward {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
@@ -1916,11 +1917,11 @@ fn battle_finish_inner(
             player["property"].clone(),
         )?;
         if victory {
-            if let Some(ending) = ending {
+            if let Some(ending) = ending.as_deref() {
                 player["toEnding"] = json!(ending);
                 state.set_value(&["rlv2", "current", "player", "toEnding"], json!(ending))?;
                 if theme == "rogue_2" {
-                    super::caerula_story::record_endbook_battle(state, stage, &ending, outcome.caerula_endbook_facts)?;
+                    super::caerula_story::record_endbook_battle(state, stage, ending, outcome.caerula_endbook_facts)?;
                 }
             }
             if theme == "rogue_2" {
@@ -1938,9 +1939,20 @@ fn battle_finish_inner(
         }
         if theme == "rogue_1" {
             super::phantom_opening::refresh_mission(state, pkg, &mut player);
-            if !player["innerMission"].is_null() {
-                state.set_value(&["rlv2", "current", "player", "innerMission"], player["innerMission"].clone())?;
+        } else if theme == super::sarkaz_mechanics::THEME
+            && state.get(&["rlv2", "current", "game", "mode"]).as_ref().and_then(Value::as_str) == Some("CHALLENGE")
+        {
+            // 摘要尚未生成，结局任务取本场确认的结局，不能读上一份 brief。
+            let current = super::sarkaz_mechanics::current(state)?;
+            let cleared = ending.as_deref().filter(|_| victory);
+            player["innerMission"] = super::sarkaz_challenge::tasks(state, pkg, &current, cleared)?;
+        } else if theme == "rogue_5" {
+            if let Some(missions) = super::jiyuan_progress::challenge_missions(state, pkg) {
+                player["innerMission"] = missions;
             }
+        }
+        if matches!(theme.as_str(), "rogue_1" | "rogue_4" | "rogue_5") && !player["innerMission"].is_null() {
+            state.set_value(&["rlv2", "current", "player", "innerMission"], player["innerMission"].clone())?;
         }
         let summary = crate::rlv2::settle::build_summary(state, pkg, now, i64::from(victory))?;
         let event = summary.event(state, event_index);
@@ -1972,7 +1984,10 @@ fn battle_finish_inner(
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     super::collection::battle_finished(state, pkg, now, &snapshot, outcome, victory, perfect)?;
-    super::sarkaz_challenge::update(state, pkg)?;
+    if has_reward {
+        super::sarkaz_challenge::update(state, pkg)?;
+        super::jiyuan_progress::update_challenge(state, pkg)?;
+    }
     crate::ext::ext_remove(state, &["rlv2", "battle"])?;
     Ok(BattleFinishOutcome {
         victory,

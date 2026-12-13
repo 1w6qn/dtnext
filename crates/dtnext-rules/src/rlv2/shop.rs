@@ -86,12 +86,12 @@ pub(super) fn build_shop_content(
         format!("zone_{zone}_shop")
     };
     // 半价店按主题抓包（docs/research/rlv2-shop-data.md §3.3/§3.4）：
-    // r3 = default_shop/zone_6_shop，r4 = zone_6_shop；r2 不按店半价，由每件的 rd 决定；
+    // r3 = 惊讶协同/第六层/商店异变，r4 = zone_6_shop；r2 不按店半价，由每件的 rd 决定；
     // r1 没有抓包，沿用旧口径（default_shop 半价）并标 WEAK。
     let theme_no = theme_number(theme);
     let half = match theme_no {
         2 | 6 => false,
-        3 => id == "default_shop" || id == "zone_6_shop"
+        3 => zone == 6 || super::sami_totem::has_effect(node, "node_effect_G_E2_a")
             || super::sami_story::portal_variation(current, &zone.to_string()) == Some("variation_shop"),
         4 => id == "zone_6_shop",
         _ => id == "default_shop",
@@ -120,9 +120,22 @@ pub(super) fn build_shop_content(
     } else {
         Default::default()
     };
+    // 低点只局部换货，先排除旧货架（含售罄商品），避免抽到原物或货位互换。
+    let previous = if theme_no == 2 && matches!(round, ShopRound::Dice(roll) if roll < 5) {
+        let event = format!("e_{event_index}");
+        current["player"]["pending"].as_array().into_iter().flatten()
+            .find(|entry| entry["index"].as_str() == Some(event.as_str()))
+            .and_then(shop_content)
+    } else {
+        None
+    };
+    let available = |id: &str| !previous.as_ref().is_some_and(|shop| {
+        shop["goods"].as_array().into_iter().flatten().any(|good| good["itemId"] == id)
+    });
     let fixed_candle = theme_no == 5 && zone == 1;
     let relic_pool = match theme_no {
-        2 => super::caerula_archive::pool(state, detail, current, "relic"),
+        2 => super::caerula_archive::pool(state, detail, current, "relic")
+            .into_iter().filter(|id| available(id)).collect(),
         4 | 6 => Vec::new(),
         _ => item_pool(detail, theme, "relic").into_iter()
             .filter(|id| !locked.contains(id.as_str())
@@ -134,12 +147,13 @@ pub(super) fn build_shop_content(
         if kind == "relic" {
             return relic_pool.clone();
         }
-        item_pool(detail, theme, kind)
+        item_pool(detail, theme, kind).into_iter().filter(|id| available(id)).collect()
     };
     let mut specs: Vec<(String, i64)> = Vec::new();
     let sarkaz = theme == super::sarkaz_mechanics::THEME;
     if zone == 1 && (theme_no == 1 || (theme_no == 2 && !high_roll)) {
-        let tickets = ["pioneer", "caster", "medic"].map(|job| format!("{theme}_recruit_ticket_{job}"));
+        let tickets: Vec<_> = ["pioneer", "caster", "medic"].into_iter()
+            .map(|job| format!("{theme}_recruit_ticket_{job}")).filter(|id| available(id)).collect();
         if let Some(index) = pool_index(&mut rng, &tickets, pool_config, PoolKind::ItemTicket) {
             specs.push((tickets[index].clone(), 4));
         }
@@ -355,7 +369,6 @@ pub(super) fn build_shop_content(
     });
     if theme_no == 3 {
         configure_sami_shop(state, detail, current, &mut shop, now, event_index, refresh_generation);
-        super::sami_totem::discount_shop(&mut shop, node);
         if let Some(goods) = shop["goods"].as_array_mut() {
             apply_sami_hammer(pkg, detail, current, goods);
         }
@@ -415,18 +428,19 @@ pub(super) fn apply_caerula_roll(
     if roll < 5 {
         let Some(old) = previous["goods"].as_array() else { return };
         let mut merged = old.clone();
-        changed.retain(|&i| i < old.len());
+        // 招募券变体转换后仍可能与旧货架重复。候选与货位分别抽取，避免短货架漏换。
+        let mut slots: Vec<_> = (0..old.len()).collect();
         let mut picked = Vec::new();
-        while picked.len() < 2 && !changed.is_empty() {
+        while picked.len() < 2 && !changed.is_empty() && !slots.is_empty() {
             let i = changed.swap_remove(rng_below(&mut rng, changed.len()));
-            if merged.iter().enumerate().any(|(j, good)| j != i && good["itemId"] == goods[i]["itemId"]) {
+            if old.iter().chain(&merged).any(|good| good["itemId"] == goods[i]["itemId"]) {
                 continue;
             }
-            // 局部换货沿用该货位的投资加价，避免整架重新抽取的加价又叠到其他货位。
-            goods[i]["_retainDiscount"] = old[i]["_retainDiscount"].clone();
-            goods[i]["index"] = old[i]["index"].clone();
-            merged[i] = goods[i].take();
-            picked.push(i);
+            let slot = slots.swap_remove(rng_below(&mut rng, slots.len()));
+            goods[i]["_retainDiscount"] = old[slot]["_retainDiscount"].clone();
+            goods[i]["index"] = old[slot]["index"].clone();
+            merged[slot] = goods[i].take();
+            picked.push(slot);
         }
         *goods = merged;
         changed = picked;
@@ -1657,7 +1671,13 @@ fn apply_shop_action(
                 state, pkg, &detail, &mut current, &mut player, super::jiyuan_mechanics::WHISTLE, now,
             )?;
             crate::ext::ext_remove(state, &["rlv2", "run", "whistleShop"])?;
-            map_changed = true;
+            let advance = super::choice::advance_after_sky_entry(
+                state, pkg, now, &detail, &mut current, &mut player, &event_index,
+            )?;
+            player["pending"] = Value::Array(advance.events);
+            player["state"] = json!(advance.next_state);
+            pushes.extend(advance.pushes);
+            map_changed = advance.map_changed;
         } else if !still_pending {
             let advance = advance_after_node_leave(
                 state,
