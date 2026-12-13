@@ -289,12 +289,9 @@ impl EffectState {
                 StdRng::seed_from_u64((u64::from(self.seed as u32) << 8) | u64::from(round));
             for candidates in characters.values() {
                 let unit = candidates[rng.gen_range(0..candidates.len())];
-                if let Some(ids) = season["charChessDataDict"][&unit.chess_id]["bondIds"].as_array()
-                {
-                    for id in ids.iter().filter_map(Value::as_str) {
-                        if let Some(status) = bonds.get_mut(id) {
-                            add_activated_bond_layer(season, id, status, layer);
-                        }
+                for id in economy.intrinsic.ids(season, &unit.chess_id) {
+                    if let Some(status) = bonds.get_mut(id) {
+                        add_activated_bond_layer(season, id, status, layer);
                     }
                 }
             }
@@ -400,10 +397,9 @@ impl EffectState {
         let season = context.season;
         let band_id = context.band_id;
         let mut purchased_coin = self.purchase_bonus_coin;
-        let bonds = season["charChessDataDict"][&purchased.chess_id]["bondIds"].as_array();
         for buff in band_buffs(season, band_id).filter(|row| row.key == "buy_bond_char_gain_coin") {
             let bond = buff.text("bond")?;
-            if bonds.is_some_and(|items| items.iter().any(|id| id.as_str() == Some(bond))) {
+            if economy.intrinsic.has_bond(season, &purchased.chess_id, bond) {
                 purchased_coin =
                     add_coin(purchased_coin, buff.number("count")?)?.min(buff.number("max_count")?);
             }

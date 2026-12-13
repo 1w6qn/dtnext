@@ -118,13 +118,44 @@ pub(super) struct TitleCounters {
     pub equipment_obtained: u64,
 }
 
+/// 商品和指令按干员自身盟约匹配，装备赋予的盟约只属于佩戴实例。
+#[derive(Debug, Clone, Default)]
+pub(super) struct IntrinsicBonds {
+    solo_diy: BTreeMap<String, String>,
+}
+
+impl IntrinsicBonds {
+    pub(super) fn ids<'a>(
+        &self,
+        season: &'a Value,
+        chess_id: &str,
+    ) -> impl Iterator<Item = &'a str> + use<'a> {
+        let direct = season["charChessDataDict"][chess_id]["bondIds"]
+            .as_array().into_iter().flatten().filter_map(Value::as_str);
+        let diy = if self.solo_diy.is_empty() {
+            None
+        } else {
+            let normal = season["chessNormalIdLookupDict"][chess_id].as_str().unwrap_or(chess_id);
+            self.solo_diy.get(normal).and_then(|id| {
+                season["bondInfoDict"].as_object()?.get_key_value(id).map(|(key, _)| key.as_str())
+            })
+        };
+        let diy = diy.filter(|id| !direct.clone().any(|bond| bond == *id));
+        direct.chain(diy)
+    }
+
+    pub(super) fn has_bond(&self, season: &Value, chess_id: &str, bond: &str) -> bool {
+        self.ids(season, chess_id).any(|id| id == bond)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Economy {
     #[serde(skip)]
     equipment_stock_base: Option<EquipmentStock>,
     #[serde(skip)]
-    solo_diy_bonds: BTreeMap<String, String>,
+    pub(super) intrinsic: IntrinsicBonds,
     #[serde(default)]
     opening_bans: BTreeSet<String>,
     pub coin: i32,
@@ -182,7 +213,7 @@ impl Economy {
     pub fn new(seed: u64, track_titles: bool) -> Self {
         Self {
             equipment_stock_base: None,
-            solo_diy_bonds: BTreeMap::new(),
+            intrinsic: IntrinsicBonds::default(),
             coin: 0,
             shop_level: 1,
             upgrade_price: 0,
@@ -219,7 +250,7 @@ impl Economy {
     }
 
     pub(super) fn set_solo_diy_bonds(&mut self, bonds: BTreeMap<String, String>) {
-        self.solo_diy_bonds = bonds;
+        self.intrinsic.solo_diy = bonds;
     }
 
     pub(super) fn set_equipment_stock(&mut self, used: EquipmentStock) {
@@ -557,7 +588,7 @@ impl Economy {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let candidates: Vec<_> = shop.characters(self.shop_level, false)?
             .into_iter()
-            .filter(|good| shop.character_has_bond(&good.chess_id, bond))
+            .filter(|good| self.intrinsic.has_bond(season, &good.chess_id, bond))
             .collect();
         let mut next = self.clone();
         let count = number(shop.level(self.shop_level)?, "charChessCount")?;
@@ -1012,16 +1043,7 @@ impl Economy {
     }
 
     pub(super) fn character_bond_ids<'a>(&self, season: &'a Value, unit: &Character) -> BTreeSet<&'a str> {
-        let mut bonds: BTreeSet<_> = season["charChessDataDict"][&unit.chess_id]["bondIds"]
-            .as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let normal_id = season["chessNormalIdLookupDict"][&unit.chess_id]
-            .as_str()
-            .unwrap_or(&unit.chess_id);
-        if let Some(id) = self.solo_diy_bonds.get(normal_id).and_then(|id| {
-            season["bondInfoDict"].as_object()?.get_key_value(id).map(|(key, _)| key.as_str())
-        }) {
-            bonds.insert(id);
-        }
+        let mut bonds: BTreeSet<_> = self.intrinsic.ids(season, &unit.chess_id).collect();
         let equipped: Vec<_> = unit.equip_inst_ids.iter()
             .filter_map(|id| self.equipment.get(id))
             .map(|item| &season["trapChessDataDict"][&item.chess_id])
@@ -1223,7 +1245,7 @@ impl Economy {
             guaranteed.extend(
                 characters
                     .iter()
-                    .filter(|good| shop.character_has_bond(&good.chess_id, bond))
+                    .filter(|good| self.intrinsic.has_bond(shop.season, &good.chess_id, bond))
                     .cloned(),
             );
             if guaranteed.is_empty() {
@@ -1233,7 +1255,8 @@ impl Economy {
             }
         } else if let Some(refresh) = self.bond_refreshes.front().filter(|_| manual) {
             let matching = |good: &ShopGood| {
-                good.chess_type == CHAR && shop.character_has_bond(&good.chess_id, &refresh.bond_id)
+                good.chess_type == CHAR
+                    && self.intrinsic.has_bond(shop.season, &good.chess_id, &refresh.bond_id)
             };
             let frozen_matches = self.goods.values().filter(|good| matching(good)).count();
             let needed = usize::from(refresh.minimum).saturating_sub(frozen_matches);
@@ -1900,12 +1923,6 @@ impl<'a> Shop<'a> {
             return core.all(|id| disabled.contains(id));
         }
         !bonds.is_empty() && bonds.iter().all(|id| disabled.contains(id))
-    }
-
-    fn character_has_bond(&self, chess_id: &str, bond_id: &str) -> bool {
-        self.season["charChessDataDict"][chess_id]["bondIds"]
-            .as_array()
-            .is_some_and(|bonds| bonds.iter().any(|id| id.as_str() == Some(bond_id)))
     }
 
     fn equipment(&self, level: i32) -> Result<Vec<ShopGood>, RuleError> {

@@ -98,7 +98,7 @@ impl EffectState {
         if let Some(purchased) = &purchased {
             effects.after_shop_purchase(context, &next, purchased)?;
             if args["isSpecial"] != true {
-                effects.count_discount_purchase(context.season, context.band_id, purchased)?;
+                effects.count_discount_purchase(context.season, context.band_id, &next, purchased)?;
                 effects.after_strategy_purchase(context, &mut next, purchased)?;
             }
         }
@@ -148,7 +148,7 @@ impl EffectState {
                     band_buffs(season, band_id).filter(|row| row.key == "round_buy_bond_char_price")
                 {
                     if self.strategy_bond_purchases < buff.number("n")?
-                        && has_bond(season, &good.chess_id, buff.text("bond")?)
+                        && economy.intrinsic.has_bond(season, &good.chess_id, buff.text("bond")?)
                     {
                         price = price.min(buff.number("price")?);
                     }
@@ -158,7 +158,7 @@ impl EffectState {
                     for buff in
                         buffs(season, effect).filter(|row| row.key == "bond_goods_disc_tier2")
                     {
-                        if !has_bond(season, &good.chess_id, buff.text("bond")?) {
+                        if !economy.intrinsic.has_bond(season, &good.chess_id, buff.text("bond")?) {
                             continue;
                         }
                         let mut thresholds = 0_i32;
@@ -250,7 +250,7 @@ impl EffectState {
         {
             let threshold = positive(&buff, "count")?;
             if self.strategy_upgrade_progress < threshold
-                && has_bond(context.season, chess, buff.text("bond")?)
+                && economy.intrinsic.has_bond(context.season, chess, buff.text("bond")?)
             {
                 self.strategy_upgrade_progress += 1;
                 if self.strategy_upgrade_progress == threshold {
@@ -297,7 +297,7 @@ impl EffectState {
         for buff in band_buffs(context.season, context.band_id)
             .filter(|row| row.key == "buy_bond_char_cnt_gain_equip")
         {
-            if good.chess_type != 0 || !has_bond(context.season, &good.chess_id, buff.text("bond")?)
+            if good.chess_type != 0 || !economy.intrinsic.has_bond(context.season, &good.chess_id, buff.text("bond")?)
             {
                 continue;
             }
@@ -374,7 +374,7 @@ impl EffectState {
             economy.shop_level,
         )?
         .into_iter()
-        .filter(|good| has_bond(context.season, &good.chess_id, bond))
+        .filter(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond))
         .collect();
         for _ in 0..count {
             let Some(index) = economy.sample(pool.len()) else {
@@ -504,7 +504,7 @@ impl EffectState {
                 .iter()
                 .filter(|good| {
                     Some(good.chess_id.as_str()) != omitted
-                        && has_bond(context.season, &good.chess_id, id)
+                        && economy.intrinsic.has_bond(context.season, &good.chess_id, id)
                 })
                 .collect();
             if available.is_empty() {
@@ -627,11 +627,12 @@ impl EffectState {
         &mut self,
         season: &Value,
         band_id: &str,
+        economy: &Economy,
         purchased: &ShopGood,
     ) -> Result<(), RuleError> {
         for buff in band_buffs(season, band_id).filter(|row| row.key == "round_buy_bond_char_price")
         {
-            if has_bond(season, &purchased.chess_id, buff.text("bond")?) {
+            if economy.intrinsic.has_bond(season, &purchased.chess_id, buff.text("bond")?) {
                 self.strategy_bond_purchases = self.strategy_bond_purchases.saturating_add(1);
             }
         }
@@ -686,7 +687,7 @@ impl EffectState {
         let target_inst = unit.inst_id;
         let held_rounds = item.coin_jar_rounds;
         let target_chess = unit.chess_id.clone();
-        let target_bonds = &context.season["charChessDataDict"][&target_chess]["bondIds"];
+        let mut target_bonds = economy.intrinsic.ids(context.season, &target_chess);
 
         // Consumables are destroyed instead of occupying or replacing an equipment slot.
         economy.apply(
@@ -755,7 +756,7 @@ impl EffectState {
                 let choices = if same_tier && owned >= 2 {
                     vec![normal.to_owned()]
                 } else {
-                    let first_bond = target_bonds[0].as_str();
+                    let first_bond = target_bonds.next();
                     let tier = if same_tier { character_tier(context.season, normal)? } else { 6 };
                     let mut candidates = character_candidates(
                         context.data, context.season, context.mode_id, context.squad, tier,
@@ -764,7 +765,7 @@ impl EffectState {
                         candidates.retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
                     } else {
                         let bond = first_bond.ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
-                        candidates.retain(|good| has_bond(context.season, &good.chess_id, bond));
+                        candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
                     }
                     let count = if same_tier { 1 } else { consumable_count(&effect)? };
                     if candidates.len() < count {
@@ -790,8 +791,7 @@ impl EffectState {
                 if effect.number("select_count")? != 1 {
                     return Err(effect.invalid_parameter("select_count"));
                 }
-                let bond = target_bonds[0]
-                    .as_str()
+                let bond = target_bonds.next()
                     .ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
                 let normalize = |id: &str| context.season["chessNormalIdLookupDict"][id].as_str();
                 let target_normal = normalize(target_chess.as_str()).unwrap_or(&target_chess);
@@ -800,7 +800,7 @@ impl EffectState {
                 )?;
                 pool.retain(|good| {
                     normalize(good.chess_id.as_str()).unwrap_or(&good.chess_id) != target_normal
-                        && has_bond(context.season, &good.chess_id, bond)
+                        && economy.intrinsic.has_bond(context.season, &good.chess_id, bond)
                 });
                 if pool.is_empty() {
                     return Err(RuleError::bad_request("卫戍协议没有符合条件的寻呼干员"));
@@ -826,7 +826,7 @@ impl EffectState {
                 economy.enqueue_special_choices(offers, choices);
             }
             "equip_use_main_bond" => {
-                let bond = target_bonds[0].as_str().filter(|id| !id.is_empty())
+                let bond = target_bonds.next().filter(|id| !id.is_empty())
                     .ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
                 economy.refresh_for_equipment_bond(
                     context.data, context.season, context.mode_id, context.squad, bond,
@@ -876,15 +876,7 @@ impl EffectState {
                 economy.promote_character(context.data, context.season, context.mode_id, context.squad, target_inst)?;
             }
             "use_equip_bond_layer" => {
-                let ids = enabled_bonds(
-                    context.season,
-                    context.mode_id,
-                    target_bonds
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str),
-                );
+                let ids = enabled_bonds(context.season, context.mode_id, target_bonds);
                 economy.grant_bond_layers(context.season, &ids, effect.number("layer")?)?;
             }
             _ => unreachable!("matched consumable effect"),
@@ -934,12 +926,6 @@ pub(super) fn reward_tier(pool: &str) -> Option<i32> {
         .and_then(|name| name.strip_suffix("_reward"))
         .and_then(|number| number.parse::<i32>().ok())
         .filter(|tier| (1..=6).contains(tier))
-}
-
-pub(super) fn has_bond(season: &Value, chess_id: &str, bond_id: &str) -> bool {
-    season["charChessDataDict"][chess_id]["bondIds"]
-        .as_array()
-        .is_some_and(|rows| rows.iter().any(|row| row.as_str() == Some(bond_id)))
 }
 
 pub(super) fn enabled_bonds<'a>(
