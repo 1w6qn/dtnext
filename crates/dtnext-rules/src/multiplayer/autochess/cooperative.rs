@@ -1207,7 +1207,7 @@ impl Room {
             let tactics: Vec<_> = self.seats.iter().enumerate()
                 .filter(|(_, seat)| seat.alive())
                 .filter_map(|(index, seat)| {
-                    let id = seat.run.special_preparation.as_ref()?.chosen_tactic()?;
+                    let id = seat.run.special_preparation.as_ref()?.chosen_team_tactic(season)?;
                     Some((index, id.to_owned()))
                 })
                 .collect();

@@ -164,6 +164,10 @@ pub struct Economy {
     pub refresh_price: i32,
     #[serde(default)]
     pub free_refresh_cnt: i32,
+    #[serde(default)]
+    pub(super) pending_character_upgrades: i32,
+    #[serde(default)]
+    pub(super) pending_equipment_upgrades: i32,
     pub refresh_seq: i32,
     #[serde(default)]
     bond_refreshes: VecDeque<BondRefresh>,
@@ -219,6 +223,8 @@ impl Economy {
             upgrade_price: 0,
             refresh_price: 0,
             free_refresh_cnt: 0,
+            pending_character_upgrades: 0,
+            pending_equipment_upgrades: 0,
             refresh_seq: 0,
             bond_refreshes: VecDeque::new(),
             goods: BTreeMap::new(),
@@ -546,11 +552,9 @@ impl Economy {
         chess_id: &str,
         price: u8,
     ) -> Result<(), RuleError> {
-        let row = &season["trapChessDataDict"][chess_id];
-        let good = offer(chess_id, row, EQUIP, i32::from(price))?;
         let mut next = self.clone();
-        next.spend(good.price)?;
-        next.buy_equipment(season, &good)?;
+        next.spend(i32::from(price))?;
+        next.buy_equipment(season, chess_id)?;
         next.fill_bench();
         *self = next;
         Ok(())
@@ -1333,9 +1337,30 @@ impl Economy {
                 self.special_choices_remaining = self.pending_special_choices.pop_front().unwrap_or(0);
             }
         }
+        // 战术直接交付成品，不能先领初始棋子，否则会吞掉已有同名材料。
         match good.chess_type {
-            CHAR => self.acquire_character(shop, &good.chess_id).map(|_| ()),
-            EQUIP => self.buy_equipment(shop.season, &good),
+            CHAR => {
+                let row = &shop.season["charChessDataDict"][&good.chess_id];
+                let upgrade = text_opt(row, "upgradeChessId")
+                    .filter(|_| !special && self.pending_character_upgrades > 0);
+                self.acquire_character(shop, upgrade.unwrap_or(&good.chess_id))?;
+                if upgrade.is_some() {
+                    self.reward_promotion(shop)?;
+                    self.pending_character_upgrades -= 1;
+                }
+                Ok(())
+            }
+            EQUIP => {
+                let row = &shop.season["trapChessDataDict"][&good.chess_id];
+                let upgrade = text_opt(row, "upgradeChessId")
+                    .filter(|_| !special && self.pending_equipment_upgrades > 0);
+                self.buy_equipment(shop.season, upgrade.unwrap_or(&good.chess_id))?;
+                if upgrade.is_some() {
+                    self.reward_equipment_promotion(shop.season)?;
+                    self.pending_equipment_upgrades -= 1;
+                }
+                Ok(())
+            }
             _ => Err(RuleError::internal("未支持的卫戍协议商店商品类型")),
         }
     }
@@ -1343,7 +1368,7 @@ impl Economy {
     fn acquire_character(&mut self, shop: &Shop<'_>, chess_id: &str) -> Result<i32, RuleError> {
         let mut chess_id = chess_id;
         let row = &shop.season["charChessDataDict"][chess_id];
-        let copies = (number(row, "upgradeNum")? - 1).max(0) as usize;
+        let copies = merge_material_count(row)?;
         let mut duplicates: Vec<_> = self
             .characters
             .values()
@@ -1439,21 +1464,21 @@ impl Economy {
         }
     }
 
-    fn buy_equipment(&mut self, season: &Value, good: &ShopGood) -> Result<(), RuleError> {
-        if !self.equipment_available(&good.chess_id) {
+    fn buy_equipment(&mut self, season: &Value, chess_id: &str) -> Result<(), RuleError> {
+        if !self.equipment_available(chess_id) {
             return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
         }
         let rows = &season["trapChessDataDict"];
-        let row = &rows[&good.chess_id];
-        let copies = (number(row, "upgradeNum")? - 1).max(0) as usize;
+        let row = &rows[chess_id];
+        let copies = merge_material_count(row)?;
         let duplicates: Vec<_> = self
             .equipment
             .values()
-            .filter(|unit| unit.chess_id == good.chess_id)
+            .filter(|unit| unit.chess_id == chess_id)
             .map(|unit| unit.inst_id)
             .take(copies)
             .collect();
-        let mut id = good.chess_id.as_str();
+        let mut id = chess_id;
         if let Some(upgrade) =
             text_opt(row, "upgradeChessId").filter(|_| copies > 0 && duplicates.len() >= copies)
         {
@@ -1464,7 +1489,7 @@ impl Economy {
         }
         // 规程的进阶成品回到装备区，消耗已佩戴的材料并不会腾出格位。
         let full = if season.get("baseRewardDataList").is_some() {
-            id == good.chess_id && self.reserve_count(season) >= limit(season, "maxDeckChessCnt")?
+            id == chess_id && self.reserve_count(season) >= limit(season, "maxDeckChessCnt")?
         } else {
             self.equipment.len() - self.equipped_count() >= limit(season, "maxDeckEquipmentChessCnt")?
         };
@@ -1472,7 +1497,7 @@ impl Economy {
             return Err(RuleError::bad_request(EQUIPMENT_RESERVE_FULL));
         }
         let inst_id = self.allocate_id()?;
-        if id != good.chess_id {
+        if id != chess_id {
             self.reward_equipment_promotion(season)?;
         }
         self.receive_equipment(Equipment {
@@ -1972,6 +1997,13 @@ fn object(value: &Value) -> Result<&Map<String, Value>, RuleError> {
     value
         .as_object()
         .ok_or_else(|| RuleError::internal("缺少卫戍协议商店或棋池目录"))
+}
+
+fn merge_material_count(row: &Value) -> Result<usize, RuleError> {
+    if text_opt(row, "upgradeChessId").is_none() {
+        return Ok(0);
+    }
+    Ok((number(row, "upgradeNum")? - 1).max(0) as usize)
 }
 
 fn number(row: &Value, field: &str) -> Result<i32, RuleError> {
