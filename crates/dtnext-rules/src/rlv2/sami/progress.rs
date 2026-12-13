@@ -120,6 +120,7 @@ pub(in crate::rlv2) fn battle_exp(
     base_exp: i64,
 ) -> i64 {
     let percent = 100
+        + super::chaos::chaos_exp_bonus(pkg, current)
         + culture_value(pkg, culture(state).as_ref(), "display_exp")
         + 5 * i64::from(difficulty_active(pkg, state, &current["game"], 1));
     base_exp.saturating_mul(percent) / 100

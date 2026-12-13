@@ -1,6 +1,6 @@
 //! 场景和选项投影：筛选候选、检查条件及预抽选项奖励。
 
-use dtnext_data::Record;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -380,7 +380,7 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
                     && !(theme == "rogue_1" && phantom_endings::route_item(key))
                     && !(theme == "rogue_2" && caerula_story::quest_relic(key))
                     && !(theme == "rogue_3" && key.starts_with("rogue_3_relic_curse_"))
-                    && !(theme == "rogue_5" && matches!(key, jiyuan_mechanics::WHISTLE | jiyuan_mechanics::TOWER))
+                    && !(theme == "rogue_5" && matches!(key, jiyuan_mechanics::WHISTLE | jiyuan_mechanics::TOWER | "rogue_5_relic_farmer_2"))
                     && !(matches!(theme, "rogue_4" | "rogue_5" | "rogue_6")
                         && key
                             .strip_prefix(&prefix)
@@ -584,6 +584,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
 /// 子集权重与节点→场景映射，这里按抓包规律拟合（1~4 项、剔除 LEAVE、locked 项可现 0、
 /// 随机奖励类预抽）。种子取自 (now, theme, event_index)。
 pub(super) fn build_scene_content(
+    pkg: &Package,
     state: &mut PlayerState,
     detail: &Record<'_>,
     theme: &str,
@@ -670,6 +671,27 @@ pub(super) fn build_scene_content(
             if pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &id)) != Some(0) {
                 selected.extend(all_choices.iter().find(|choice| choice.id == id));
             }
+        }
+        selected
+    } else if theme == "rogue_5" && node_type == EV_REST && stem.starts_with("ro5_rest") {
+        let ids: Vec<_> = [1, 3, 4, 5, 6, 7, 8, 9, 11].into_iter()
+            .filter(|n| !matches!(n, 4 | 8) || recruit::stashed_ticket_count(current) > 0)
+            .map(|suffix| format!("{family_prefix}{suffix}"))
+            .filter(|id| training_effects::choice_available(state, id)
+                && all_choices.iter().any(|choice| choice.id == *id
+                    && scene_choice_available(current, player, detail, choice)))
+            .collect();
+        let mut selected: Vec<_> = pool_pick_indices(&mut rng, &ids, 3, pool_config, PoolKind::SceneChoice)
+            .into_iter().filter_map(|i| all_choices.iter().find(|choice| choice.id == ids[i])).collect();
+        let harvest = format!("{family_prefix}2");
+        if pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &harvest)) != Some(0)
+            && super::jiyuan_copper::active_buffs(pkg, current).iter().any(|buff| {
+                buff.key == "set_choice_dynamic_param"
+                    && buff.text("key").as_deref() == Some("ro5_rest_update_lv")
+                    && buff.num("value").is_some_and(|v| v > 0.0)
+            })
+        {
+            selected.extend(all_choices.iter().find(|choice| choice.id == harvest));
         }
         selected
     } else if exact.is_empty() {

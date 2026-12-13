@@ -21,6 +21,7 @@ pub struct BattleOutcome {
     pub radian_kill_event: i64,
     pub jiyuan: super::jiyuan_mechanics::JiyuanBattleFacts,
     pub blackstream_dog_exits: i64,
+    pub blackstream_trader_escaped: bool,
     pub blackstream_ending_facts: super::blackstream_story::ExplorerBattleFacts,
     pub blackstream_artifact_kills: i64,
     pub blackstream_hp_left: Option<i64>,
@@ -377,6 +378,8 @@ pub(super) fn start_battle_at_node(
         super::caerula_commission::runes(&player, &mut runes);
         super::caerula_combat::variation_runes(&current, zone, &mut runes);
         super::caerula_combat::start_values(pkg, &detail, &current, &mut player, &stage_id, zone, now, event_index)
+    } else if theme == "rogue_3" {
+        (json!([1]), super::sami_chaos::battle_boxes(&detail, &current, &stage_id, &battle_id))
     } else { (json!([1]), json!({})) };
     if matches!(theme.as_str(), "rogue_3")
         && current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP")
@@ -385,6 +388,7 @@ pub(super) fn start_battle_at_node(
     }
     let mut sami_temp_chars = Vec::new();
     if theme == "rogue_3" {
+        super::sami_chaos::node_rewards(state, pkg, &detail, &mut current, node_type, x, now, event_index)?;
         player["property"] = current["player"]["property"].clone();
         runes.extend(super::sami_chaos::battle_runes(pkg, &current, zone));
         runes.extend(super::sami_progress::battle_runes(state, pkg, &current));
@@ -407,6 +411,13 @@ pub(super) fn start_battle_at_node(
             "unKeepBuff": runes,
         } }
     }]);
+    if theme == "rogue_3" && super::sami_modes::investigation(&current).is_some() {
+        let battle = &mut player["pending"][0]["content"]["battle"];
+        battle["isFailProtect"] = json!(super::sami_modes::retreat_cost(pkg, &current, node_type).is_some());
+        if super::sami_modes::investigation(&current) == Some(3) {
+            battle["chestCnt"] = json!(boxes.as_object().map_or(0, Map::len));
+        }
+    }
     if theme == "rogue_5" {
         let battle = &mut player["pending"][0]["content"]["battle"];
         if sky_battle {
@@ -586,7 +597,6 @@ fn start_queued_battle_inner(
                     || (matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
                         && node["stage"].as_str().is_some_and(|stage| {
                             super::map::shop_stages(&theme).is_some_and(|stages| stages.contains(&stage))
-                                || (theme == "rogue_6" && matches!(stage, "ro6_t_6" | "ro6_t_7"))
                         }))
                     || (theme == super::sarkaz_mechanics::THEME
                         && node["stage"] == super::sarkaz_rescue::TERMINAL_STAGE)
@@ -715,6 +725,15 @@ fn start_queued_battle_inner(
         let current = state
             .get(&["rlv2", "current"])
             .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let boxes = super::sami_chaos::battle_boxes(&detail, &current, &stage, &battle_id);
+        if let Some(id) = super::sami_modes::investigation(&current) {
+            let kind = map["zones"][&zone_key]["nodes"][&node_index]["type"].as_i64().unwrap_or(0);
+            battle.insert("isFailProtect".into(), json!(super::sami_modes::retreat_cost(pkg, &current, kind).is_some()));
+            if id == 3 {
+                battle.insert("chestCnt".into(), json!(boxes.as_object().map_or(0, Map::len)));
+            }
+        }
+        battle.insert("boxInfo".into(), boxes);
         let mut runes = super::sami_chaos::battle_runes(pkg, &current, zone);
         runes.extend(super::sami_progress::battle_runes(state, pkg, &current));
         if let Some(node) = super::sami_chaos::battle_node(state, &map, &zone_key, &node_index) {
@@ -859,6 +878,7 @@ pub fn battle_finish_with_data(
         radian_kill_event: super::training::stage_event_count(&report),
         jiyuan: super::jiyuan_mechanics::battle_report(&report),
         blackstream_dog_exits: super::blackstream_difficulty::dog_exit_count(&report),
+        blackstream_trader_escaped: super::blackstream_battle::trader_escaped(&report),
         blackstream_ending_facts: super::blackstream_story::battle_facts(pkg, &report),
         blackstream_artifact_kills: super::blackstream_relics::triggers::artifact_kills(&report),
         blackstream_hp_left: report
@@ -871,7 +891,7 @@ pub fn battle_finish_with_data(
             Default::default()
         },
         sarkaz: if current_theme(state).as_deref() == Some(super::sarkaz_mechanics::THEME) {
-            super::sarkaz_relics::battle_facts(&report)
+            super::sarkaz_relics::battle_facts(pkg, &report)
         } else {
             Default::default()
         },
@@ -881,7 +901,10 @@ pub fn battle_finish_with_data(
         caerula_drifter_escapes: super::caerula_archive::drifter_escapes(&report),
         caerula_endbook_facts: super::caerula_story::endbook_battle_facts(&report),
         caerula_relic_kills: logged_counter(&report, super::caerula_combat::BATTLE_KILL_COUNTER),
-        sami_box_gold: super::sami_chaos::box_gold(pkg, &report),
+        sami_box_gold: if current_theme(state).as_deref() == Some("rogue_3") {
+            state.get(&["rlv2", "current"])
+                .map_or(0, |current| super::sami_chaos::box_gold(pkg, &current, &report))
+        } else { 0 },
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
@@ -1100,7 +1123,7 @@ fn battle_finish_inner(
         let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
         // leftHp 已按敌人的目标价值结算，漏敌人数另用于任务计数。
         let loss = outcome.blackstream_hp_left.map_or_else(
-            || outcome.sarkaz.exit_damage(outcome.leaked_enemies),
+            || outcome.sarkaz.exit_damage,
             |left| hp.saturating_add(shield).saturating_sub(left).max(0),
         );
         battle_damage = (loss.min(shield), (loss - shield).clamp(0, hp));
@@ -1157,7 +1180,10 @@ fn battle_finish_inner(
     run_counter_add(state, &["killEnemy"], outcome.kill_cnt);
     let event_index = next_event_index(state)?;
     let mut push_messages = Vec::new();
-    if theme == "rogue_3" && !outcome.give_up && !outcome.interrupt {
+    let mut sami_heal = 0;
+    if theme == "rogue_3" && !outcome.interrupt
+        && (!outcome.give_up || state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("CHALLENGE"))
+    {
         let mut current = state
             .get(&["rlv2", "current"])
             .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
@@ -1182,18 +1208,54 @@ fn battle_finish_inner(
         super::sami_chaos::battle_result(&mut current, pkg, sami_perfect);
         super::sami_chaos::growth_reward(state, pkg, &current, &mut player, before);
         super::sami_chaos::record_changes(state, pkg, &current, now)?;
-        state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
         super::sami_modes::record_battle(state, &snapshot, outcome, victory, sami_perfect);
         if !victory {
             discard_shop_loot(&mut player, node_type);
             player["property"]["conPerfectBattle"] = json!(0);
         }
-        if !victory && !zone_end && !final_battle
-            && super::sami_modes::retreat(state, pkg, &current, &mut player, node_type, battle_event.as_deref())?
-        {
-            return Ok(BattleFinishOutcome { victory: false, final_battle: false, push_messages });
+        // 撤退和终局都不进入常规胜利奖励，但调查熟练度仍按本场击杀结算。
+        if (!victory || final_battle) && super::sami_modes::investigation(&current).is_some() {
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
+                .ok_or_else(|| RuleError::internal("缺少萨米主题内容"))?;
+            let rows = super::sami_modes::level_table(&detail, &current)
+                .ok_or_else(|| RuleError::internal("缺少调查等级表"))?;
+            let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome)
+                .ok_or_else(|| RuleError::internal("缺少调查击杀熟练度配置"))?;
+            let exp = super::sami_progress::battle_exp(state, pkg, &current, exp);
+            let bonuses = super::phantom_battle::relic_modifiers(pkg, &current, "up_reward", "rogue_3_exp");
+            let before = player["property"]["level"].as_i64().unwrap_or(1);
+            let earn = apply_battle_exp(&mut player["property"], &rows, sami_perfect, &bonuses, Some(exp));
+            run_counter_add(state, &["samiExp"], earn["exp"].as_i64().unwrap_or(0));
+            if !victory && !final_battle && super::sami_modes::retreat(
+                state, pkg, &current, &mut player, node_type, battle_event.as_deref(), zone, &node_index,
+            )? {
+                let levels = player["property"]["level"].as_i64().unwrap_or(before) - before;
+                if levels > 0 {
+                    let mut groups = Vec::new();
+                    let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+                    super::sami_modes::level_rewards(&detail, &current, battle_id, now, levels, &mut groups);
+                    for group in groups {
+                        push_messages.extend(super::battle_reward::grant_reward_item(
+                            state, pkg, &theme, &detail, &mut player, &mut current, &group["items"][0], now,
+                        )?);
+                    }
+                    state.set_value(&["rlv2", "current", "player"], player)?;
+                    for key in ["inventory", "buff", "module", "troop"] {
+                        if let Some(value) = current.get(key) {
+                            if state.get(&["rlv2", "current", key]).as_ref() != Some(value) {
+                                state.set_value(&["rlv2", "current", key], value.clone())?;
+                            }
+                        }
+                    }
+                }
+                return Ok(BattleFinishOutcome { victory: false, final_battle: false, push_messages });
+            }
         }
         if victory {
+            sami_heal = super::sami_chaos::victory_effects(
+                state, pkg, &mut current, &mut player, snapshot["battleId"].as_str().unwrap_or_default(),
+            )?;
             run_counter_add(state, &["wonStages", stage], 1);
             if sami_perfect {
                 super::sami_progress::perfect_battle(state, pkg, &current["game"], &mut player);
@@ -1272,6 +1334,17 @@ fn battle_finish_inner(
         _ => outcome.perfect_after_damage(battle_damage),
     };
     if let Some(mut current) = blackstream_current {
+        if matches!(node_type, EV_BATTLE_SHOP | EV_SHOP)
+            && map::shop_stages(&theme).is_some_and(|stages| stages.contains(&stage))
+        {
+            if outcome.blackstream_trader_escaped && !outcome.give_up && !outcome.interrupt {
+                let gold = player["property"]["gold"].as_i64().unwrap_or(0).clamp(0, 99);
+                add_property_i64(&mut player, "gold", -gold);
+            }
+            super::blackstream_battle::close_shop(
+                state, &current, &zone.to_string(), &node_index, victory,
+            )?;
+        }
         push_messages.extend(scrap::on_battle(&mut current, perfect)?);
         scrap::save(state, &current)?;
         if let Some(leave) = super::mercenary::retire(state, &snapshot)? {
@@ -1630,6 +1703,9 @@ fn battle_finish_inner(
         if recovered > 0 {
             earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + recovered);
         }
+        if sami_heal > 0 {
+            earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + sami_heal);
+        }
         if phantom.hp_reward > 0 {
             earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + phantom.hp_reward);
         }
@@ -1892,8 +1968,9 @@ fn battle_finish_inner(
                                 rewards.push(json!({"index":rewards.len(),"done":0,"items":[item]}));
                             }
                         }
-                        ordinary_rewards = current["game"]["mode"].as_str() != Some("CHALLENGE");
-                        if ordinary_rewards && outcome.sami_box_gold > 0 {
+                        let investigation = super::sami_modes::investigation(&current);
+                        ordinary_rewards = matches!(investigation, None | Some(2));
+                        if matches!(investigation, None | Some(3)) && outcome.sami_box_gold > 0 {
                             let index = rewards.len().min(1);
                             rewards.insert(index, json!({"index":index,"done":0,"items":[{"id":"rogue_3_gold","count":outcome.sami_box_gold,"sub":0}],"exDrop":1}));
                             for (index, reward) in rewards.iter_mut().enumerate().skip(index + 1) {

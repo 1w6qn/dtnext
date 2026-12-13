@@ -4,7 +4,7 @@ use crate::ext::{ext_get, ext_remove, ext_set};
 const EXCHANGE: &[&str] = &["rlv2", "run", "jiyuanRelicExchange"];
 const CUP: &str = "rogue_5_relic_legacy_120";
 const LOCK: &str = "rogue_5_relic_farmer_1";
-const UPGRADED_LOCK: &str = "rogue_5_relic_farmer_2";
+pub(super) const UPGRADED_LOCK: &str = "rogue_5_relic_farmer_2";
 
 enum Trade {
     Normal,
@@ -145,30 +145,29 @@ pub(in crate::rlv2) fn resolve(
             _ => (tier - 2) as usize,
         };
         let (scene, accept) = trade.result(variant);
+        let archive = candidate.get(&["rlv2", "outer", THEME, "collect", "relic"]).unwrap_or_default();
+        let config = active_pool_config(&mut candidate, THEME)?;
+        let pool = divine::relic_pool(&detail, &current, false).into_iter()
+            .filter(|item| rarity(&detail, item).is_some()
+                && scrap::row(&detail, "Items", item).is_some_and(|row| {
+                    row.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
+                        || archive[item]["state"].as_i64().unwrap_or(0) >= 1
+                })
+                && relic_buffs(pkg, THEME, item).is_some())
+            .collect::<Vec<_>>();
         let mut ids = if id == LOCK {
             vec![UPGRADED_LOCK.to_owned()]
         } else {
-            let held: BTreeSet<_> = inventory_ids(&current).collect();
-            let pool = records(&detail, "Items")
-                .into_keys()
-                .filter(|item| {
-                    *item != UPGRADED_LOCK
-                        && !held.contains(item)
-                        && rarity(&detail, item) == Some(tier)
-                        && relic_buffs(pkg, THEME, item).is_some()
-                })
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
+            let same_tier = pool.iter()
+                .filter(|item| rarity(&detail, item) == Some(tier))
+                .cloned().collect::<Vec<_>>();
             let count = if id == CUP { 2 } else { 1 };
-            if pool.len() < count {
+            let random = seed(now, THEME, &format!("relic-exchange|{}|{instance}", event["index"]));
+            let picked = pick_pool_n(random, &same_tier, count, config.as_ref(), PoolKind::ItemRelic);
+            if picked.len() < count {
                 return Err(RuleError::bad_request("该收藏品的交换池没有足够可用奖励"));
             }
-            let seed = seed(
-                now,
-                THEME,
-                &format!("relic-exchange|{}|{instance}", event["index"]),
-            );
-            pick_n(seed, &pool, count)
+            picked
         };
         let extra: usize = active_buffs(pkg, &current).into_iter()
             .filter(|buff| buff.key == "gift_on_sacrifice"
@@ -178,16 +177,7 @@ pub(in crate::rlv2) fn resolve(
             .sum();
         if extra > 0 {
             // 备用梁的额外随机池与原交换档位独立，奖励随同一场景落盘。
-            let archive = candidate.get(&["rlv2", "outer", THEME, "collect", "relic"]).unwrap_or_default();
-            let pool: Vec<_> = divine::relic_pool(&detail, &current, false).into_iter()
-                .filter(|item| item != UPGRADED_LOCK && !ids.contains(item)
-                    && rarity(&detail, item).is_some()
-                    && scrap::row(&detail, "Items", item).is_some_and(|row| {
-                        row.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
-                            || archive[item]["state"].as_i64().unwrap_or(0) >= 1
-                    }))
-                .collect();
-            let config = active_pool_config(&mut candidate, THEME)?;
+            let pool = pool.into_iter().filter(|item| !ids.contains(item)).collect::<Vec<_>>();
             let random = seed(now, THEME, &format!("sacrifice-gift|{}|{instance}", event["index"]));
             ids.extend(pick_pool_n(random, &pool, extra, config.as_ref(), PoolKind::ItemRelic));
         }

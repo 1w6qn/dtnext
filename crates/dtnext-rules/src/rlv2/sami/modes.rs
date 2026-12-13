@@ -9,7 +9,7 @@ const INTERVIEW: &str = "MONTH_TEAM";
 const INVESTIGATION: &str = "CHALLENGE";
 const INTERVIEW_CHAR: &[&str] = &["rlv2", "run", "samiInterviewCharacter"];
 
-fn investigation(current: &Value) -> Option<u8> {
+pub(in crate::rlv2) fn investigation(current: &Value) -> Option<u8> {
     let game = &current["game"];
     if game["theme"].as_str() != Some(THEME) || game["mode"].as_str() != Some(INVESTIGATION) {
         return None;
@@ -376,7 +376,7 @@ pub(in crate::rlv2) fn battle_exp(
 ) -> Option<i64> {
     let challenge = investigation(current)?;
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
-    let config = detail.table("DetailConst")?.str("ExploreExpOnKill")?;
+    let config = detail.table("GameConst")?.str("ExploreExpOnKill")?;
     let scores: Vec<i64> = config
         .split(',')
         .filter_map(|text| text.parse().ok())
@@ -416,6 +416,18 @@ pub(in crate::rlv2) fn battle_exp(
     Some(exp.saturating_mul(node_factor).saturating_mul(mode_factor) / 10_000)
 }
 
+pub(in crate::rlv2) fn retreat_cost(pkg: &Package, current: &Value, node_type: i64) -> Option<i64> {
+    investigation(current)?;
+    let rule = relic_buffs(pkg, THEME, "rogue_3_feature_explore")?
+        .into_iter()
+        .find(|buff| buff.key == "resume_on_battle_fail")?;
+    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type)?;
+    if rule.text("node")?.split(',').any(|ty| node == ty.trim()) {
+        return None;
+    }
+    Some((rule.num("cost_max_hp")? as i64).max(0))
+}
+
 pub(in crate::rlv2) fn retreat(
     state: &mut PlayerState,
     pkg: &Package,
@@ -423,31 +435,16 @@ pub(in crate::rlv2) fn retreat(
     player: &mut Value,
     node_type: i64,
     battle_index: Option<&str>,
+    zone: i64,
+    node_index: &str,
 ) -> Result<bool, RuleError> {
-    if investigation(current).is_none() {
-        return Ok(false);
-    }
-    let Some(rule) = relic_buffs(pkg, THEME, "rogue_3_feature_explore")
-        .into_iter()
-        .flatten()
-        .find(|buff| buff.key == "resume_on_battle_fail")
-    else {
-        return Ok(false);
-    };
-    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type);
-    if rule
-        .text("node")
-        .is_some_and(|block| block.split(',').any(|ty| node == Some(ty.trim())))
-    {
-        return Ok(false);
-    }
-    let Some(cost) = rule.num("cost_max_hp") else {
+    let Some(cost) = retreat_cost(pkg, current, node_type) else {
         return Ok(false);
     };
     let hp = player["property"]["hp"]["max"]
         .as_i64()
         .unwrap_or(1)
-        .saturating_sub((cost as i64).max(0))
+        .saturating_sub(cost)
         .max(1);
     player["property"]["hp"] = json!({"max":hp,"current":hp});
     if let Some(pending) = player["pending"].as_array_mut() {
@@ -462,7 +459,10 @@ pub(in crate::rlv2) fn retreat(
     }
     let cursor = player["cursor"].clone();
     if let Some(trace) = player["trace"].as_array_mut() {
-        if trace.last() == Some(&cursor) {
+        if node_type & 3 != 0 && trace.last() == Some(&cursor) {
+            state.remove_value_with_delta(&[
+                "rlv2", "current", "map", "zones", &zone.to_string(), "nodes", node_index, "fts",
+            ])?;
             trace.pop();
             player["cursor"]["position"] = trace
                 .last()
@@ -485,7 +485,7 @@ pub(in crate::rlv2) fn level_table(
     let levels = scrap::row(
         &constants,
         "PredefinedLevelTable",
-        &format!("cHALLENGE_0_rogue_3_challenge_{investigation:02}"),
+        &format!("CHALLENGE_0_rogue_3_challenge_{investigation:02}"),
     )?
     .list("Levels")?;
     Some(
@@ -541,7 +541,7 @@ pub(in crate::rlv2) fn record_battle(
     won: bool,
     perfect: bool,
 ) {
-    if outcome.interrupt || outcome.give_up {
+    if outcome.interrupt {
         return;
     }
     let game = state

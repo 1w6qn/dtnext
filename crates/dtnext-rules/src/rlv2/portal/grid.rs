@@ -256,13 +256,16 @@ fn blind_spot_types(detail: &Record<'_>, zone_id: &str) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-fn stage_ids(detail: &Record<'_>) -> Vec<String> {
+fn stage_ids(detail: &Record<'_>, return_zone: i64) -> Vec<String> {
     let mut ids = Vec::new();
     let Some(stages) = detail.list("Stages") else {
         return ids;
     };
     for index in 0..stages.len() {
         if let Some(id) = stages.table(index).and_then(|entry| entry.str("Key")) {
+            if matches!((id, return_zone), ("ro6_t_6", 1003..) | ("ro6_t_7", ..=1002)) {
+                continue;
+            }
             ids.push(id.to_string());
         }
     }
@@ -309,7 +312,7 @@ fn pick_type(distance: usize, counts: &BTreeMap<i64, usize>, rng: &mut SeededRng
 }
 
 fn is_shop(kind: i64) -> bool {
-    matches!(kind, BATTLE_SHOP | SECRET_SHOP | EMERGENCY_AID)
+    matches!(kind, SHOP | BATTLE_SHOP | SECRET_SHOP | EMERGENCY_AID)
 }
 
 fn is_battle(kind: i64) -> bool {
@@ -448,7 +451,7 @@ fn portal_stage<'a>(stages: &'a [String], kind: i64, rng: &mut SeededRng) -> Opt
         BATTLE_BOSS => matches!(*id, "ro6_t_13" | "ro6_t_14" | "ro6_t_15"),
         RESIDENT => matches!(*id, "ro6_t_10" | "ro6_t_11"),
         DUEL => id.starts_with("ro6_duel_"),
-        BATTLE_SHOP => matches!(*id, "ro6_t_6" | "ro6_t_7"),
+        SHOP | BATTLE_SHOP => matches!(*id, "ro6_t_6" | "ro6_t_7"),
         _ => false,
     }).collect::<Vec<_>>();
     pool.get(random_index(rng, pool.len())).copied()
@@ -642,7 +645,7 @@ pub(in crate::rlv2) fn enter(
     let mut rng = SeededRng::new(random_seed);
     let variation = pick_variation(detail, family, &mut rng)?;
     let template = pick_template(family, &mut rng)?;
-    let stages = stage_ids(detail);
+    let stages = stage_ids(detail, return_zone);
     let blind_spot = blind_spot_types(detail, &zone_id);
     if family == 5 && blind_spot.is_empty() {
         return Err(RuleError::internal("全知者盲区缺少节点池"));
@@ -873,7 +876,9 @@ fn refresh_blind_spot(
     if node_types.is_empty() {
         return Ok(());
     }
-    let stages = stage_ids(detail);
+    let return_zone = crate::ext::ext_get_i64(state, &["rlv2", "run", "gridPortal", "returnZone"])
+        .ok_or_else(|| RuleError::internal("全知者盲区缺少返回层"))?;
+    let stages = stage_ids(detail, return_zone);
     let step_path = ["rlv2", "run", "gridPortal", "steps"];
     let step = crate::ext::ext_get_i64(state, &step_path).unwrap_or(0).saturating_add(1);
     let mut rng = SeededRng::new(seed(now, "rogue_6", &format!("blind-spot|{}|{step}", plan.zone)));
@@ -1723,11 +1728,14 @@ fn finish_grid_route(
                 .map(String::as_str),
         )?;
     }
-    pushes.extend(crate::rlv2::blackstream_relics::triggers::shop_visit(
-        state, pkg, &mut current, &mut player, map_key, last, plan.kind, now,
-    )?);
+    let closed = crate::rlv2::exploration::shop_closed(state, "rogue_6", plan.kind);
+    if !closed {
+        pushes.extend(crate::rlv2::blackstream_relics::triggers::shop_visit(
+            state, pkg, &mut current, &mut player, map_key, last, plan.kind, now,
+        )?);
+    }
     crate::rlv2::blackstream_relics::triggers::dynamic_layers(state, pkg, &mut current);
-    if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop") {
+    if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop").filter(|_| !closed) {
         // 商店先建立终点事件，回收报价则以移动后的库存和估价为准。
         let detail = pkg
             .record(
@@ -1933,6 +1941,9 @@ fn reopen_current_merchant(
         return Ok(None);
     };
     if target.as_str() != Some(&node) || dynamics::bandits(state, &zone).contains_key(&node) {
+        return Ok(None);
+    }
+    if crate::rlv2::exploration::shop_closed(state, "rogue_6", kind) {
         return Ok(None);
     }
     let Some(mut shelf) = crate::ext::ext_get(state, &["rlv2", "run", "scrapShops", &zone, &node])

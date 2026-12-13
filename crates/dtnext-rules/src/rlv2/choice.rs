@@ -1255,7 +1255,7 @@ fn advance_after_exit(
     }
     if theme == "rogue_5" {
         super::jiyuan_mechanics::prepare_floor(current, &mut generated, next_zone);
-        super::jiyuan_mechanics::on_new_floor(state, pkg, current, next_zone)?;
+        super::jiyuan_mechanics::on_new_floor(state, pkg, current, player, next_zone, now)?;
         run_counter_add(state, &["passedZones"], 1);
         run_counter_add(state, &["enteredZones", &format!("zone_{next_zone}")], 1);
         super::jiyuan_progress::record_month_floor(state, pkg, current, next_zone)?;
@@ -1854,6 +1854,10 @@ fn select_choice_inner(
             }
         }
         if theme == "rogue_5" {
+            if data.item_id == "rogue_5_feature_rest_levelcharlimit" {
+                deterministic_items.clear();
+                add_inventory_relic(&mut current, &data.item_id, now);
+            }
             if let Some((item, count)) = super::jiyuan_mechanics::entry_ap(&detail, &data.item_id) {
                 // 基础烛火同时出现在描述与一次性入口效果中，以内容包效果的数量为准。
                 deterministic_items.retain(|(id, _)| id != &data.item_id && id != &item);

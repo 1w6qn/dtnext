@@ -1174,6 +1174,7 @@ pub(super) fn shop_stages(theme: &str) -> Option<[&'static str; 2]> {
         "rogue_3" => ["ro3_ev_6", "ro3_ev_7"],
         "rogue_4" => ["ro4_ev_1", "ro4_ev_2"],
         "rogue_5" => ["ro5_ev_1", "ro5_ev_2"],
+        "rogue_6" => ["ro6_t_6", "ro6_t_7"],
         _ => return None,
     })
 }

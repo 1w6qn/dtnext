@@ -941,7 +941,10 @@ pub(in crate::rlv2) fn sky_shop_stock(
     if let Some((coin, _)) = super::super::jiyuan_copper::stock_coin(detail, now, &stock_seed, false) {
         goods.push(good("g_copper", &coin, 3));
     }
-    goods.push(good("g_coupon", "rogue_5_divinationkit", 2));
+    // PRTS《岁的界园志异》只注明易与概率出售票券，690cf020 未提供概率。
+    if rng_chance(&mut rng, 0.5) {
+        goods.push(good("g_coupon", "rogue_5_divinationkit", 2));
+    }
     discount_shop(pkg, detail, current, &mut goods, &mut rng);
     shop["goods"] = json!(goods);
     shop["canBattle"] = json!(false);
@@ -1153,7 +1156,9 @@ pub(in crate::rlv2) fn on_new_floor(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
+    player: &mut Value,
     zone: i64,
+    now: i64,
 ) -> Result<(), RuleError> {
     if has(current, UNCEASING) {
         let zone_id = format!("zone_{zone}");
@@ -1172,6 +1177,13 @@ pub(in crate::rlv2) fn on_new_floor(
         .as_object()
         .cloned()
         .unwrap_or_default();
+    if orders.is_empty() {
+        return Ok(());
+    }
+    let bonuses = jiyuan_copper::active_buffs(pkg, current).into_iter()
+        .filter(|buff| buff.key == "expedition_extra_pool_reward")
+        .collect::<Vec<_>>();
+    let mut rewards = Vec::new();
     let mut back = Vec::new();
     for (inst, ty) in orders {
         if !matches!(ty.as_i64(), Some(0 | 2)) && !(zone == 8 && ty.as_i64() == Some(NON_GUIDED)) {
@@ -1180,6 +1192,37 @@ pub(in crate::rlv2) fn on_new_floor(
         let Some(op) = current["troop"]["chars"].get_mut(&inst) else {
             continue;
         };
+        let mut upgraded = false;
+        if matches!(ty.as_i64(), Some(0 | 2)) {
+            if op["upgradeLimited"] == true {
+                if let Some(owned) = super::super::recruit::upgrade_source(state, pkg, op)
+                    .filter(|owned| owned["evolvePhase"] == 2)
+                {
+                    super::super::recruit::project_direct_upgrade(&owned, op);
+                    run_counter_add(state, &["upgradeChar"], 1);
+                    upgraded = true;
+                }
+            }
+            // PRTS《岁的界园志异》先行一步仅列奖励种类，690cf020 未给基础数量，暂估每人 5 锭、2 票。
+            let mut tickets = 2i64;
+            let kind = if ty == 2 { "CANDLE" } else { "NORMAL" };
+            let mut rng = SeededRng::new(seed(now, THEME, &format!("expedition|{zone}|{inst}")));
+            for buff in &bonuses {
+                if buff.text("exped_type").as_deref() != Some(kind) {
+                    continue;
+                }
+                let Some(pool) = buff.text("pool") else { continue };
+                let mut parts = pool.split(',');
+                if parts.next() != Some("rogue_5_divinationkit") { continue }
+                let Some(count) = parts.next().and_then(|v| v.parse::<i64>().ok()) else { continue };
+                let Some(chance) = parts.next().and_then(|v| v.parse::<f64>().ok()) else { continue };
+                if rng_chance(&mut rng, chance / 100.0) {
+                    tickets = tickets.saturating_add(count);
+                }
+            }
+            rewards.push(json!({"id":"rogue_5_gold","count":5,"instId":inst}));
+            rewards.push(json!({"id":"rogue_5_divinationkit","count":tickets,"instId":inst}));
+        }
         let new_candle = ty.as_i64() == Some(2) && set_candle(op);
         if new_candle && current["game"]["mode"].as_str() == Some("NORMAL") {
             run_counter_add(state, &["candledChars"], 1);
@@ -1197,11 +1240,19 @@ pub(in crate::rlv2) fn on_new_floor(
             .retain(|id| id.as_str() != Some(&inst));
         state.remove_value_with_delta(&["rlv2", "current", "troop", "expeditionDetails", &inst])?;
         back.push(
-            json!({"instId": inst, "isUpgrade": false, "isCure": false, "isCandle": new_candle}),
+            json!({"instId": inst, "isUpgrade": upgraded, "isCure": false, "isCandle": new_candle}),
         );
     }
+    if !rewards.is_empty() {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+            .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
+        for reward in &rewards {
+            grant_reward_item(state, pkg, THEME, &detail, player, current, reward, now)?;
+        }
+        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    }
     if !back.is_empty() {
-        current["troop"]["expeditionReturn"] = json!({"char": back, "rewards": []});
+        current["troop"]["expeditionReturn"] = json!({"char": back, "rewards": rewards});
         current["troop"]["hasExpeditionReturn"] = json!(true);
         state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
     }

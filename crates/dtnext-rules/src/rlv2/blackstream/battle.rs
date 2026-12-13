@@ -5,6 +5,53 @@ use std::collections::BTreeSet;
 const BATTLE: &[&str] = &["rlv2", "battle"];
 const THEME: &str = "rogue_6";
 
+pub(in crate::rlv2) fn trader_escaped(report: &Value) -> bool {
+    report["battleData"]["stats"]["enemyStats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| {
+            let key = &row["Key"];
+            key["enemyId"] == "enemy_2153_shcan"
+                && (key["counterType"] == "REACH_EXIT" || key["counterType"] == 2)
+                && row["Value"].as_i64().unwrap_or(0) > 0
+        })
+}
+
+pub(in crate::rlv2) fn close_shop(
+    state: &mut PlayerState,
+    current: &Value,
+    zone: &str,
+    node: &str,
+    victory: bool,
+) -> Result<(), RuleError> {
+    // 原店的战利品只保留在待办中。失败保护生效时也不能从上次离店的缓存恢复商品。
+    for (key, area) in current["map"]["zones"].as_object().into_iter().flatten() {
+        let Some(id) = area["id"].as_str() else { continue };
+        for (index, cell) in area["nodes"].as_object().into_iter().flatten() {
+            let here = key == zone && index == node;
+            if !here && !(victory && matches!(cell["type"].as_i64(), Some(EV_SHOP | EV_BATTLE_SHOP))) {
+                continue;
+            }
+            for branch in ["scrapShops", "scrapSoldAtShop", "storeroomShops"] {
+                crate::ext::ext_remove(state, &["rlv2", "run", branch, key, index])?;
+            }
+            let path = ["rlv2", "current", "module", "gridZone", "zones", id, "nodes", index, "content", "shop"];
+            state.remove_value_with_delta(&path)?;
+            if here {
+                state.set_value(
+                    &["rlv2", "current", "map", "zones", key, "nodes", index, "type"],
+                    json!(super::super::event_kind::EMPTY_GLADE),
+                )?;
+                state.remove_value_with_delta(&["rlv2", "current", "map", "zones", key, "nodes", index, "stage"])?;
+                state.remove_value_with_delta(&["rlv2", "current", "module", "gridZone", "zones", id, "nodes", index, "content", "kind"])?;
+                state.set_value(&["rlv2", "current", "module", "gridZone", "zones", id, "nodes", index, "state"], json!(2))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn attr_rune(key: &str, values: &[(&str, f64)]) -> Value {
     let blackboard: Vec<_> = values
         .iter()
