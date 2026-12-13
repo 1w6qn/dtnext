@@ -2196,7 +2196,8 @@ fn battle_finish_checked(
         .and_then(|value| value.get("autoReplayCancelled"))
         .map(|value| value.as_bool() == Some(true) || value.as_i64().unwrap_or(0) != 0)
         .unwrap_or(false)
-        || (multiple.is_some()
+        // 代理接管标志也可单独随请求统计送达；续战、录像和多倍结算必须使用同一个判定。
+        || ((multiple.is_some() || (is_replay && pending["entry"].as_str() == Some("quest")))
             && battle_data.and_then(|data| data.get("stats"))
                 .is_some_and(|stats| continuous::flag(stats, "autoReplayCancelled")));
     let runs = multiple
