@@ -328,6 +328,9 @@ impl Run {
             view["bannedBonds"] = json!(draft.selected_bans(mode));
         }
         view["contentHash"] = json!(self.content_hash);
+        if !self.effects.battle_tactics.is_empty() {
+            view["globalBattleEffects"] = json!(self.effects.global_battle_effects());
+        }
         if self.phase == Phase::Preparation {
             if let Some(choice) = self.effects.directive_choice() {
                 view["selfChoice"] = json!(choice);

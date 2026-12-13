@@ -2309,6 +2309,14 @@ impl Room {
         view["observer"] = json!(observer.map_or(-1, |index| index as i32));
         view["economy"] = json!(self.seats[selected].run.economy);
         view["observationSeat"] = json!(selected);
+        if self.phase == RoomPhase::SpecialPreparation {
+            view["globalBattleEffects"] = Value::Null;
+        } else if !seat.alive() {
+            // 已出局的观战者可能未参与后续机变，全场效果以存活席为准。
+            if let Some(active) = self.seats.iter().find(|seat| seat.alive()) {
+                view["globalBattleEffects"] = json!(active.run.effects.global_battle_effects());
+            }
+        }
         view["specialPreparation"] = json!(self
             .special_queue
             .as_ref()

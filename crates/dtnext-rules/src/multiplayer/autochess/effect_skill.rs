@@ -10,7 +10,7 @@ use super::{
     add_coin, band_buffs, band_effect, buffs, garrison, Buff, EffectContext, EffectState,
     PlayerSkillStatus,
 };
-use super::super::special_preparation::PreparationSlot;
+use super::super::special_preparation::{BattleTactic, PreparationSlot};
 use crate::RuleError;
 
 const NO_TARGET: u8 = 0;
@@ -31,6 +31,7 @@ pub(crate) struct BattleSkillEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum BattleSkillTarget {
+    Seat,
     Character,
     Tile,
     Equipment,
@@ -674,6 +675,39 @@ impl EffectState {
 
     pub(crate) fn battle_skill_effects(&self) -> &[BattleSkillEffect] {
         &self.battle_skill_effects
+    }
+
+    pub(super) fn activate_seat_tactics(&mut self, economy: &Economy) {
+        if self.battle_tactics.is_empty() {
+            return;
+        }
+        let mut bench = 0;
+        let mut rows = BTreeMap::<i32, usize>::new();
+        for id in economy.characters.keys() {
+            let Some(position) = economy.positions.get(id) else { continue };
+            let cell = position.position;
+            if economy.board_cells.character_bench.contains(&cell) {
+                bench += 1;
+            } else if economy.board_cells.battlefield.contains(&cell) {
+                *rows.entry(cell >> 16).or_default() += 1;
+            }
+        }
+        let largest_row = rows.values().copied().max().unwrap_or(0);
+        for (id, tactic) in &self.battle_tactics {
+            let active = match *tactic {
+                BattleTactic::Global => continue,
+                BattleTactic::BenchAtLeast(count) => bench >= count,
+                BattleTactic::BenchAtMost(count) => bench <= count,
+                BattleTactic::SameRowAtLeast(count) => largest_row >= count,
+            };
+            if active {
+                self.battle_skill_effects.push(BattleSkillEffect {
+                    effect_id: id.clone(),
+                    effect_param: 0,
+                    target_type: BattleSkillTarget::Seat,
+                });
+            }
+        }
     }
 
     fn mark_battle_effect(

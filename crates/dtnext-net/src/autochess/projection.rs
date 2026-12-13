@@ -836,6 +836,10 @@ pub(super) fn battle_status(
     {
         preparations.push(preparation);
     }
+    let global_effects: Vec<_> = list(&view["globalBattleEffects"])
+        .filter_map(Value::as_str)
+        .map(|id| SpecialEffect { id, parameter: 0 })
+        .collect();
     let scene = SceneStatus {
         observer_index: view["observer"].as_i64().unwrap_or(-1) as i8,
         phase,
@@ -846,6 +850,7 @@ pub(super) fn battle_status(
         special_preparation: (phase == ScenePhase::SpecialPreparation && !special.is_null())
             .then_some(&special_preparation),
         preparation: &preparations,
+        global_effects: &global_effects,
         legacy_preparation_index: observed as u8,
         boss_round: (!boss_id.is_empty()).then_some(&boss_round),
         self_battle: (phase == ScenePhase::Battle).then_some(&self_battle),

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::economy::{BondStatus, Character, Economy, ShopGood};
+use super::special_preparation::BattleTactic;
 use super::AutoChessData;
 use crate::RuleError;
 
@@ -73,6 +74,8 @@ pub struct EffectState {
     skill_bond_max_add: BTreeMap<i32, i16>,
     extra_preparation_end: Option<(i32, u8)>,
     battle_skill_effects: Vec<effect_skill::BattleSkillEffect>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) battle_tactics: BTreeMap<String, BattleTactic>,
     equipment_discount: i32,
     next_round_income_bonus: i32,
     strategy_bond_purchases: i32,
@@ -112,6 +115,12 @@ impl EffectState {
 
     pub(super) fn reset_battle_bond_receipts(&mut self) {
         self.bond_receipts.clear();
+    }
+
+    pub(super) fn global_battle_effects(&self) -> Vec<&str> {
+        self.battle_tactics.iter()
+            .filter_map(|(id, tactic)| matches!(tactic, BattleTactic::Global).then_some(id.as_str()))
+            .collect()
     }
 
     pub fn begin_round(
@@ -321,6 +330,7 @@ impl EffectState {
             garrison::preparation_bonds(season, economy, &mut bonds, "SERVER_PREP_FIN", self)?;
         let sale_prices = garrison::end_sale_prices(season, economy)?;
         self.finish_skill_preparation(season, band_id, round, economy)?;
+        self.activate_seat_tactics(economy);
         self.directive_choice = None;
         self.credit_next_round(next_round_coin)?;
         self.carry_coin = carry;
