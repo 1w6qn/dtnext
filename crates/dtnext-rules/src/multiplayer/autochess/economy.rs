@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use super::{
     AutoChessData,
-    effects::{is_coin_jar, is_round_projection, round_equipment_bonus, round_promotion_bonus},
+    effects::{EffectContext, is_coin_jar, is_round_projection, round_equipment_bonus, round_promotion_bonus},
     equipment_stock::EquipmentStock,
 };
 use crate::RuleError;
@@ -17,6 +17,58 @@ const EQUIP: u8 = 1;
 const TOKEN: u8 = 3;
 const SOLO_BOSS_FIRST_ROW: i32 = 17;
 const SOLO_BOSS_MOVE_OFFSET: i32 = 15 << 16;
+
+// 规程内容表只给阶次。各阶单人份数采用 2026-11-24 黑蓑影卫攻略组的刷新统计。
+const CHARACTER_COPIES: [usize; 6] = [12, 14, 18, 16, 8, 5];
+
+struct CharacterStock<'a> {
+    season: &'a Value,
+    used: BTreeMap<String, usize>,
+    multi: bool,
+    legacy: bool,
+}
+
+impl CharacterStock<'_> {
+    fn remaining(&self, id: &str) -> usize {
+        if self.legacy {
+            return 1;
+        }
+        let tier = self.season["charShopChessDatas"][id]["chessLevel"].as_u64();
+        let Some(&base) = tier.and_then(|n| n.checked_sub(1)).and_then(|i| CHARACTER_COPIES.get(i as usize)) else {
+            return 0;
+        };
+        let shared = self.multi && self.season["diyChessDict"][id].is_null();
+        let limit = if shared { base * 2 } else { base };
+        limit.saturating_sub(self.used.get(id).copied().unwrap_or(0))
+    }
+
+    fn display(&mut self, id: &str) {
+        *self.used.entry(id.to_owned()).or_default() += 1;
+    }
+
+    fn draw<'a>(&self, economy: &mut Economy, pool: &'a [ShopGood]) -> Option<&'a ShopGood> {
+        if self.legacy {
+            return pool.get(economy.sample(pool.len())?);
+        }
+        // 保留原有阶次分布，只在同阶内按剩余份数加权。
+        let available: Vec<_> = pool.iter().filter_map(|good| {
+            let weight = self.remaining(&good.chess_id);
+            (weight > 0).then_some((good, weight))
+        }).collect();
+        let (first, _) = available[economy.sample(available.len())?];
+        let rows = &self.season["charShopChessDatas"];
+        let tier = &rows[&first.chess_id]["chessLevel"];
+        let same_tier = available.iter().filter(|(good, _)| rows[&good.chess_id]["chessLevel"] == *tier);
+        let mut offset = economy.sample(same_tier.clone().map(|(_, weight)| weight).sum())?;
+        for &(good, weight) in same_tier {
+            if offset < weight {
+                return Some(good);
+            }
+            offset -= weight;
+        }
+        None
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,6 +205,8 @@ impl IntrinsicBonds {
 #[serde(rename_all = "camelCase")]
 pub struct Economy {
     #[serde(skip)]
+    other_character_copies: BTreeMap<String, usize>,
+    #[serde(skip)]
     equipment_stock_base: Option<EquipmentStock>,
     #[serde(skip)]
     pub(super) intrinsic: IntrinsicBonds,
@@ -216,6 +270,7 @@ struct RoundPromotionBonus {
 impl Economy {
     pub fn new(seed: u64, track_titles: bool) -> Self {
         Self {
+            other_character_copies: BTreeMap::new(),
             equipment_stock_base: None,
             intrinsic: IntrinsicBonds::default(),
             coin: 0,
@@ -257,6 +312,42 @@ impl Economy {
 
     pub(super) fn set_solo_diy_bonds(&mut self, bonds: BTreeMap<String, String>) {
         self.intrinsic.solo_diy = bonds;
+    }
+
+    pub(super) fn set_other_character_copies(&mut self, counts: BTreeMap<String, usize>) {
+        self.other_character_copies = counts;
+    }
+
+    pub(super) fn count_characters(&self, season: &Value, counts: &mut BTreeMap<String, usize>) {
+        for unit in self.characters.values() {
+            let id = &unit.chess_id;
+            let normal = season["chessNormalIdLookupDict"][id].as_str().unwrap_or(id);
+            let copies = if season["charChessDataDict"][id]["isGolden"] == true { 3 } else { 1 };
+            *counts.entry(normal.to_owned()).or_default() += copies;
+        }
+    }
+
+    fn character_stock<'a>(&self, shop: &Shop<'a>) -> CharacterStock<'a> {
+        let mut used = self.other_character_copies.clone();
+        if !shop.data.is_legacy() {
+            self.count_characters(shop.season, &mut used);
+        }
+        CharacterStock { season: shop.season, used, multi: shop.multi, legacy: shop.data.is_legacy() }
+    }
+
+    pub(super) fn retain_shop_candidates(
+        &self,
+        context: &EffectContext<'_>,
+        candidates: &mut Vec<ShopGood>,
+        frozen_only: bool,
+    ) -> Result<(), RuleError> {
+        let shop = Shop::new(context.data, context.season, context.mode_id, context.squad)?;
+        let mut stock = self.character_stock(&shop);
+        for good in self.goods.values().filter(|good| good.chess_type == CHAR && (!frozen_only || good.is_frozen)) {
+            stock.display(&good.chess_id);
+        }
+        candidates.retain(|good| stock.remaining(&good.chess_id) > 0);
+        Ok(())
     }
 
     pub(super) fn set_equipment_stock(&mut self, used: EquipmentStock) {
@@ -597,9 +688,11 @@ impl Economy {
         let mut next = self.clone();
         let count = number(shop.level(self.shop_level)?, "charChessCount")?;
         let mut preferred = Vec::new();
+        let mut stock = next.character_stock(&shop);
         for _ in 0..count {
-            let Some(index) = next.sample(candidates.len()) else { break };
-            preferred.push(candidates[index].clone());
+            let Some(good) = stock.draw(&mut next, &candidates) else { break };
+            stock.display(&good.chess_id);
+            preferred.push(good.clone());
         }
         next.goods.clear();
         next.restock(&shop, false, &preferred)?;
@@ -1240,6 +1333,10 @@ impl Economy {
         let equipment = shop.equipment(self.shop_level)?;
         self.goods
             .retain(|slot, good| good.is_frozen && *slot < total);
+        let mut stock = self.character_stock(shop);
+        for good in self.goods.values().filter(|good| good.chess_type == CHAR) {
+            stock.display(&good.chess_id);
+        }
         let vacancies: Vec<_> = (0..total)
             .filter(|slot| !self.goods.contains_key(slot))
             .collect();
@@ -1276,7 +1373,12 @@ impl Economy {
             guaranteed.extend(characters.iter().filter(|good| matching(good)).cloned());
             // If freezes or the legal pool leave no way to meet the requested
             // minimum, keep the charge for the next eligible manual refresh.
-            if needed == 0 || (needed <= char_vacancies && !guaranteed.is_empty()) {
+            let enough = if stock.legacy {
+                !guaranteed.is_empty()
+            } else {
+                guaranteed.iter().map(|good| stock.remaining(&good.chess_id)).sum::<usize>() >= needed
+            };
+            if needed == 0 || (needed <= char_vacancies && enough) {
                 self.bond_refreshes.pop_front();
                 needed
             } else {
@@ -1286,29 +1388,26 @@ impl Economy {
             0
         };
         for (index, slot) in vacancies.into_iter().enumerate() {
-            if index < char_vacancies {
-                if let Some(mut offer) = preferred.get(index).cloned() {
-                    offer.slot_id = slot;
-                    offer.is_frozen = false;
-                    self.goods.insert(slot, offer);
-                    continue;
+            let offer = if index < char_vacancies {
+                let preferred = preferred.get(index).filter(|good| stock.remaining(&good.chess_id) > 0);
+                let good = preferred.or_else(|| {
+                    if index < guaranteed_slots {
+                        stock.draw(self, &guaranteed)
+                    } else {
+                        None
+                    }
+                }).or_else(|| stock.draw(self, &characters));
+                if let Some(good) = good {
+                    stock.display(&good.chess_id);
                 }
-            }
-            let pool = if index < guaranteed_slots {
-                &guaranteed
-            } else if index < char_vacancies {
-                &characters
+                good
             } else {
-                &equipment
+                self.sample_equipment(equipment.iter().map(|good| good.chess_id.as_str()), true)
+                    .map(|i| &equipment[i])
             };
-            let pick = if index >= char_vacancies {
-                self.sample_equipment(pool.iter().map(|good| good.chess_id.as_str()), true)
-            } else {
-                self.sample(pool.len())
-            };
-            if let Some(index) = pick {
-                let mut offer = pool[index].clone();
+            if let Some(mut offer) = offer.cloned() {
                 offer.slot_id = slot;
+                offer.is_frozen = false;
                 self.goods.insert(slot, offer);
             }
         }
@@ -1855,6 +1954,7 @@ pub(super) fn character_candidates(
 }
 
 struct Shop<'a> {
+    multi: bool,
     data: &'a AutoChessData,
     season: &'a Value,
     mode: &'a Value,
@@ -1877,6 +1977,7 @@ impl<'a> Shop<'a> {
             .max()
             .ok_or_else(|| RuleError::internal("缺少卫戍协议商店等级"))?;
         Ok(Self {
+            multi: mode_id.starts_with("mode_multi_"),
             data,
             season,
             mode: &season["modeDataDict"][mode_id],
