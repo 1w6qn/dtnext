@@ -551,6 +551,7 @@ impl RoomJournal {
                 }
                 let previous = members(room);
                 let before = room.revision();
+                let mut published_frame = None;
                 let value = match action {
                     "socket" => {
                         let command = string(args, "command");
@@ -574,30 +575,14 @@ impl RoomJournal {
                                     json!(captured["step"].as_i64().unwrap_or(0).max(pending));
                             }
                         }
-                        if let Some(active) = round.filter(|_| command == "tick" && actual == round)
-                        {
-                            if let Some(sequence) = args["frameSequence"]
-                                .as_i64()
-                                .and_then(|step| i32::try_from(step).ok())
-                            {
-                                let result = room.boss_frame(data, uid, args, sequence)?;
-                                let mark = frames
-                                    .entry(room.id().to_owned())
-                                    .or_insert((active, sequence));
-                                if mark.0 == active {
-                                    mark.1 = mark.1.max(sequence);
-                                } else {
-                                    *mark = (active, sequence);
-                                }
-                                return Ok(Some(reply(result)));
-                            }
+                        let frame = round.filter(|_| command == "tick" && actual == round)
+                            .zip(args["frameSequence"].as_u64().and_then(|step| i32::try_from(step).ok()));
+                        if let Some((active, sequence)) = frame {
+                            published_frame = Some((active, sequence));
+                            room.boss_frame(data, uid, args, sequence, now)?
+                        } else {
+                            room.socket(state, package, data, uid, now, command, &captured)?
                         }
-                        let result =
-                            room.socket(state, package, data, uid, now, command, &captured)?;
-                        if room.active_boss_round().is_none() {
-                            frames.remove(room.id());
-                        }
-                        result
                     }
                     "getSceneInfo" => {
                         room.set_address(uid, string(args, "serverAddress"))?;
@@ -628,6 +613,17 @@ impl RoomJournal {
                 };
                 if room.revision() != before {
                     self.write(room, &previous, now)?;
+                }
+                // 扣血和终局可能需要落盘，提交失败时不能提前推进已发布帧号。
+                if room.active_boss_round().is_none() {
+                    frames.remove(room.id());
+                } else if let Some((active, sequence)) = published_frame {
+                    let mark = frames.entry(room.id().to_owned()).or_insert((active, sequence));
+                    if mark.0 == active {
+                        mark.1 = mark.1.max(sequence);
+                    } else {
+                        *mark = (active, sequence);
+                    }
                 }
                 value
             }

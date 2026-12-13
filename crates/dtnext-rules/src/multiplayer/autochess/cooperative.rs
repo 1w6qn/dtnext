@@ -524,11 +524,12 @@ impl Room {
     }
 
     pub fn boss_frame(
-        &self,
+        &mut self,
         data: &AutoChessData,
         uid: &str,
         args: &Value,
         sequence: i32,
+        now: i64,
     ) -> Result<Value, RuleError> {
         self.template().season(data)?;
         let seat = self.index(uid)?;
@@ -537,11 +538,22 @@ impl Room {
         }
         let boss = self
             .boss
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| RuleError::internal("卫戍协议领袖步进尚未开始"))?;
+        // 先结算当前帧，再向首个读取席位公开。较慢的席位只读取已记录的结果。
+        let advanced = sequence >= boss.last_saved_step() && boss.timeout(sequence)?;
+        if advanced && boss.finished() {
+            self.finish_boss(data, now)?;
+            self.changed();
+            return Ok(self.view_observing(seat, false, data, observation(args)));
+        }
+        let actions = boss.frame_for(sequence, seat as u8);
+        let last_saved_step = boss.last_saved_step();
+        if advanced {
+            self.changed();
+        }
         Ok(json!({
-            "bossFrame":true, "actions":boss.frame_for(sequence, seat as u8),
-            "lastSavedStep":boss.last_saved_step(),
+            "bossFrame":true, "actions":actions, "lastSavedStep":last_saved_step,
         }))
     }
 
@@ -1932,29 +1944,18 @@ impl Room {
                     self.end_help(data, now)?;
                 }
             }
-            (false, "bossAdvance", _) if self.active_boss_round()
-                .is_none_or(|round| int(args, "frameRound") != i64::from(round)) =>
-            {
-                return Ok(self.view_observing(index, team, data, observation(args)));
-            }
-            (false, "bossActions" | "bossAdvance", RoomPhase::Battle) if self.boss.is_some() => {
+            (false, "bossActions", RoomPhase::Battle) if self.boss.is_some() => {
                 let step = i32::try_from(int(args, "step"))
                     .map_err(|_| RuleError::bad_request("无效的卫戍协议步进帧"))?;
                 let boss = self.boss.as_mut().expect("checked boss phase");
-                if action == "bossActions" {
-                    if !self.seats[index].alive() || int(args, "playerIndex") != index as i64 {
-                        return Err(RuleError::bad_request("卫戍协议领袖战席位不匹配"));
-                    }
-                    let sequence = i32::try_from(int(args, "sequence"))
-                        .map_err(|_| RuleError::bad_request("无效的卫戍协议动作序号"))?;
-                    let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
-                        .map_err(|_| RuleError::bad_request("无效的卫戍协议领袖动作"))?;
-                    boss.apply(index as u8, sequence, step, &actions)?;
-                } else {
-                    if step >= boss.last_saved_step() {
-                        boss.timeout(step)?;
-                    }
+                if !self.seats[index].alive() || int(args, "playerIndex") != index as i64 {
+                    return Err(RuleError::bad_request("卫戍协议领袖战席位不匹配"));
                 }
+                let sequence = i32::try_from(int(args, "sequence"))
+                    .map_err(|_| RuleError::bad_request("无效的卫戍协议动作序号"))?;
+                let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
+                    .map_err(|_| RuleError::bad_request("无效的卫戍协议领袖动作"))?;
+                boss.apply(index as u8, sequence, step, &actions)?;
                 if boss.finished() {
                     self.finish_boss(data, now)?;
                 }

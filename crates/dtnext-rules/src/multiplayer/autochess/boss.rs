@@ -247,10 +247,10 @@ impl BossSimulation {
         Ok(())
     }
 
-    pub fn timeout(&mut self, step_sequence: i32) -> Result<(), RuleError> {
+    pub fn timeout(&mut self, step_sequence: i32) -> Result<bool, RuleError> {
         self.check_step(step_sequence)?;
-        if self.finished() {
-            return Ok(());
+        if self.finished() || self.reduce_time_seconds == 0 {
+            return Ok(false);
         }
         let elapsed_seconds = i64::from(step_sequence) * i64::from(STEP_DURATION_MS) / 1000;
         let overtime = (elapsed_seconds - self.reduce_time_seconds).max(0);
@@ -261,7 +261,7 @@ impl BossSimulation {
             self.team_hp -= loss.min(i64::from(self.team_hp)) as i16;
             self.append_actions(step_sequence, vec![self.battle_state_action()]);
         }
-        Ok(())
+        Ok(loss > 0)
     }
 
     fn check_step(&self, step_sequence: i32) -> Result<(), RuleError> {
