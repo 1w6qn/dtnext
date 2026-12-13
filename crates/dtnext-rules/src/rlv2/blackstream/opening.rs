@@ -193,7 +193,6 @@ pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> Result<(), RuleError> {
     if let Some(legacy) = crate::ext::ext_get(&mut candidate, OPENING_LEGACY) {
         candidate.set_value(&["rlv2", "outer", THEME, "record", "legacy"], legacy)?;
     }
-    crate::ext::ext_remove(&mut candidate, &["rlv2", "run"])?;
     crate::rlv2::settle::clear_current(&mut candidate)?;
     *state = candidate;
     Ok(())

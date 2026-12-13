@@ -8,28 +8,6 @@ fn scene_stem(scene_id: &str) -> &str {
         .unwrap_or(scene_id.strip_prefix("scene_").unwrap_or(scene_id))
 }
 
-pub(super) fn followup_choices(detail: &Record<'_>, choice_id: &str) -> Vec<String> {
-    let Some(choices) = detail.list("Choices") else {
-        return Vec::new();
-    };
-    for index in 0..choices.len() {
-        let Some(entry) = choices.table(index) else {
-            continue;
-        };
-        if entry.str("Key") != Some(choice_id) {
-            continue;
-        }
-        let Some(next_scene) = entry
-            .table("Value")
-            .and_then(|value| value.str("NextSceneId"))
-        else {
-            return Vec::new();
-        };
-        return scene_choices(detail, next_scene);
-    }
-    Vec::new()
-}
-
 pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> {
     if let Some(options) = super::jiyuan_copper::divine_scene_options(scene_id) {
         return options;

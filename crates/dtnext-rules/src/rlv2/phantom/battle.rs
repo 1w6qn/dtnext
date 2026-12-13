@@ -646,6 +646,7 @@ pub(in crate::rlv2) fn random_relic(
             || !(2..=4).contains(&item.i64("Rarity").unwrap_or(0))
             || (rare && item.i64("Rarity") != Some(4))
             || id.contains("_boss_")
+            || super::super::phantom_endings::route_item(id)
             || super::super::blackstream_mechanics::has_relic(current, id)
         {
             continue;

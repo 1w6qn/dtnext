@@ -820,6 +820,7 @@ pub(super) fn move_to_event(
         if theme == super::sami_story::THEME {
             super::sami_story::filter_scene(state, &current, &mut scene);
         }
+        super::scene::ensure_exit(&mut scene);
         json!({
             "index": format!("e_{event_index}"),
             "type": "SCENE",
@@ -1054,7 +1055,7 @@ pub(super) fn check_reachable(
 }
 
 pub(super) fn clear_run_context(state: &mut PlayerState) -> Result<(), RuleError> {
-    for key in ["truth", "battle", "shopRefresh"] {
+    for key in ["truth", "battle", "shopRefresh", "portal", "run"] {
         crate::ext::ext_remove(state, &["rlv2", key])?;
     }
     Ok(())

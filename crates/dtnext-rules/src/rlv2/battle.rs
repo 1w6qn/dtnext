@@ -1107,7 +1107,7 @@ fn battle_finish_inner(
             let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
             let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
             let loss = hp.saturating_add(shield).saturating_sub(left).max(0);
-            battle_damage = (loss.min(shield), loss.saturating_sub(shield).min(hp));
+            battle_damage = (loss.min(shield), loss.saturating_sub(shield).clamp(0, hp));
             add_property_i64(&mut player, "shield", -battle_damage.0);
             add_hp(&mut player, "current", -battle_damage.1);
             victory &= hp > battle_damage.1;
@@ -1158,7 +1158,7 @@ fn battle_finish_inner(
             };
             let loss = hp.saturating_add(shield).saturating_sub(left).max(0)
                 .saturating_add(portal_leak).min(hp.saturating_add(shield));
-            battle_damage = (loss.min(shield), loss.saturating_sub(shield));
+            battle_damage = (loss.min(shield), loss.saturating_sub(shield).max(0));
             add_property_i64(&mut player, "shield", -battle_damage.0);
             add_hp(&mut player, "current", -battle_damage.1);
             sami_perfect = battle_damage.1 == 0;
@@ -1213,7 +1213,7 @@ fn battle_finish_inner(
                 if !outcome.give_up && !outcome.interrupt {
                     if let Some(left) = outcome.blackstream_hp_left {
                         let loss = hp.saturating_add(shield).saturating_sub(left).max(0);
-                        let hp_loss = loss.saturating_sub(shield);
+                        let hp_loss = loss.saturating_sub(shield).clamp(0, hp);
                         battle_damage = (loss.min(shield), hp_loss);
                         add_property_i64(&mut player, "shield", -battle_damage.0);
                         add_hp(&mut player, "current", -hp_loss);
@@ -1273,7 +1273,9 @@ fn battle_finish_inner(
             for (id, count) in counts {
                 run_counter_add(state, &[branch, id], *count);
                 if branch == "charDeployments" {
-                    run_counter_add(state, &["deployments"], *count);
+                    if id.starts_with("char_") {
+                        run_counter_add(state, &["deployments"], *count);
+                    }
                     if theme == "rogue_5" && id.starts_with("token_10020_ling_soul") {
                         run_counter_add(state, &["summonDeployments", "char_2023_ling"], *count);
                     }

@@ -38,6 +38,13 @@ pub(in crate::rlv2) fn project_terminal(
 
 pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
     let choices: &[&str] = match scene {
+        "scene_ro2_trade1_enter" => &["choice_ro2_trade1_1", "choice_ro2_trade1_2", "choice_ro2_trade1_3"],
+        "scene_ro2_trade2_enter" => &["choice_ro2_trade2_1", "choice_ro2_trade2_2", "choice_ro2_trade2_3"],
+        "scene_ro2_trade3_enter" => &["choice_ro2_trade3_1", "choice_ro2_trade3_2"],
+        "scene_ro2_trade4_enter" => &[
+            "choice_ro2_trade4_1", "choice_ro2_trade4_2", "choice_ro2_trade4_3", "choice_ro2_trade4_4",
+        ],
+        "scene_ro2_exchange_10" => &["choice_leave"],
         "scene_ro2_ent1_enter" => &["choice_ro2_ent1_1", "choice_ro2_ent1_8"],
         "scene_ro2_ent1_1" => &["choice_ro2_ent1_9", "choice_ro2_ent1_8"],
         "scene_ro2_ent1_2" => &["choice_ro2_ent1_2"],
