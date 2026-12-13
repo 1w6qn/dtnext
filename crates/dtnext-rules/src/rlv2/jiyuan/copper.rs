@@ -948,20 +948,26 @@ pub(in crate::rlv2) fn gild_event(
     pkg: &Package,
     description: &str,
     all: bool,
-    continuation: Option<Value>,
+    origin: &Value,
+    next_scene: &str,
 ) -> Result<Value, RuleError> {
+    if next_scene.is_empty() {
+        return Err(RuleError::internal("筹谋续幕缺失"));
+    }
     let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
-    let (_, gild) = records(&module, "CopperGildTypeData")
-        .into_iter()
-        .find(|(_, row)| {
-            row.str("GildName").is_some_and(|name| {
-                !name.is_empty() && description.contains(&format!("品相：{name}"))
+    let id = if all && description.contains("随机品相") {
+        None
+    } else {
+        let (_, gild) = records(&module, "CopperGildTypeData")
+            .into_iter()
+            .find(|(_, row)| {
+                row.str("GildName").is_some_and(|name| {
+                    !name.is_empty() && description.contains(&format!("品相：{name}"))
+                })
             })
-        })
-        .ok_or_else(|| RuleError::internal("筹谋选项缺少品相"))?;
-    let id = gild
-        .str("GildTypeId")
-        .ok_or_else(|| RuleError::internal("品相编号缺失"))?;
+            .ok_or_else(|| RuleError::internal("筹谋选项缺少品相"))?;
+        Some(gild.str("GildTypeId").ok_or_else(|| RuleError::internal("品相编号缺失"))?)
+    };
     let cost = [3, 6, 10]
         .into_iter()
         .find(|cost| description.contains(&format!("{cost}</>源石锭")))
@@ -971,7 +977,7 @@ pub(in crate::rlv2) fn gild_event(
     crate::ext::ext_set(
         state,
         &["rlv2", "run", "copperGild", &format!("e_{seq}")],
-        json!({"all": all, "continuation": continuation}),
+        json!({"all": all, "origin": origin, "nextScene": next_scene}),
     )?;
     Ok(pending_event(
         "GILD_COPPER",
@@ -1155,15 +1161,30 @@ pub fn copper_command(
             let event = remove_event(&mut current, "GILD_COPPER")?;
             let index = event["index"].as_str().unwrap_or_default();
             let path = &["rlv2", "run", "copperGild", index];
-            let action = crate::ext::ext_get(&mut candidate, path).unwrap_or_default();
+            let mut action = crate::ext::ext_get(&mut candidate, path)
+                .ok_or_else(|| RuleError::internal("筹谋场景记录缺失"))?;
             crate::ext::ext_remove(&mut candidate, path)?;
-            if !leave {
+            if *leave {
+                // 取消选钱只返回原幕，真正离开节点时才处理层尾和最后一烛。
+                let origin = action["origin"].take();
+                if origin["type"] != "SCENE" {
+                    return Err(RuleError::internal("筹谋原场景缺失"));
+                }
+                current["player"]["pending"]
+                    .as_array_mut()
+                    .expect("validated pending")
+                    .insert(0, origin);
+                candidate.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+                *state = candidate;
+                return Ok(result);
+            } else {
                 let gild = &event["content"]["gildCopper"];
                 let cost = gild["cost"].as_i64().unwrap_or(0).max(0);
                 if current["player"]["property"]["gold"].as_i64().unwrap_or(0) < cost {
                     return Err(RuleError::bad_request("源石锭不足"));
                 }
-                let id = gild["type"].as_str().unwrap_or_default();
+                let id = gild["type"].as_str();
+                let mut rng = SeededRng::new(seed(now, THEME, &format!("gild|{index}")));
                 let bag = current["module"]["copper"]["bag"]
                     .as_object_mut()
                     .ok_or_else(|| RuleError::internal("通宝钱盒缺失"))?;
@@ -1185,9 +1206,13 @@ pub fn copper_command(
                         .and_then(|id| coins.get(id))
                         .and_then(|row| row.str("GroupId"));
                     let Some(group) = old else { continue };
-                    if let Some((&next, _)) = coins.iter().find(|(_, row)| {
-                        row.str("GroupId") == Some(group) && row.str("GildTypeId") == Some(id)
-                    }) {
+                    let variants: Vec<_> = coins.iter().filter_map(|(&next, row)| {
+                        let kind = row.str("GildTypeId")?;
+                        (row.str("GroupId") == Some(group) && !kind.is_empty()
+                            && id.is_none_or(|fixed| fixed == kind)).then_some(next)
+                    }).collect();
+                    if !variants.is_empty() {
+                        let next = variants[rng_below(&mut rng, variants.len())];
                         item["id"] = json!(next);
                         item["isDrawn"] = json!(false);
                         changed.push(next);
@@ -1203,12 +1228,18 @@ pub fn copper_command(
                 for id in changed {
                     coin_gained(&mut candidate, pkg, &coins, &mut current, id, now)?;
                 }
-                if action["continuation"].is_object() {
-                    current["player"]["pending"]
-                        .as_array_mut()
-                        .expect("validated pending")
-                        .insert(0, action["continuation"].clone());
-                }
+                // 后续价格逐次提高，应用本次花费及品相效果后再判断可选性。
+                let next_scene = action["nextScene"].as_str()
+                    .ok_or_else(|| RuleError::internal("筹谋续幕缺失"))?;
+                let detail = common::theme_detail(pkg, THEME)?;
+                let seq = next_event_index(&mut candidate)?;
+                let continuation = super::super::choice::chain_scene_event(
+                    &detail, &current, &current["player"], next_scene, seq,
+                );
+                current["player"]["pending"]
+                    .as_array_mut()
+                    .expect("validated pending")
+                    .insert(0, continuation);
             }
         }
     }

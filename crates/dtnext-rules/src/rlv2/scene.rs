@@ -135,17 +135,17 @@ pub(super) fn scene_choice_available(
     } else {
         choice.description.as_str()
     };
-    if condition.contains("抗干扰指数大于") {
-        let required = condition
+    if let Some((_, threshold)) = condition.split_once("抗干扰指数大于") {
+        let required = threshold
             .split_once("lose>")
             .and_then(|(_, rest)| rest.split_once("</>").map(|(value, _)| value))
             .and_then(|value| value.parse::<i64>().ok())
             .unwrap_or(i64::MAX);
-        return current
+        let vision = current
             .pointer("/module/vision/value")
             .and_then(Value::as_i64)
-            .unwrap_or(0)
-            > required;
+            .unwrap_or(0);
+        return vision > required && choice_costs_affordable(current, player, &choice.description);
     }
     if condition.contains("持有")
         && (condition.contains("get>笼控器</>") || condition.contains("lose>笼控器</>"))
@@ -189,6 +189,10 @@ pub(super) fn scene_choice_available(
                 })
             || scrap::has_instance(current, &item_id);
     }
+    if choice.locked.starts_with("（需要<@ro4.lose>") && choice.locked.ends_with("源石锭）") {
+        return choice_costs_affordable(current, player, &choice.locked)
+            && choice_costs_affordable(current, player, &choice.description);
+    }
     if !choice.locked.is_empty() {
         return false;
     }
@@ -224,6 +228,13 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
         let tail = &description[end + 3..context_end];
         let context = tail.split(['，', '。', '；']).next().unwrap_or_default();
         let amount = token.parse::<i64>().ok();
+        if description[..start].ends_with("抗干扰指数为<@ro3.lose>") {
+            if amount.is_none() || amount != current.pointer("/module/vision/value").and_then(Value::as_i64) {
+                return false;
+            }
+            offset = context_end;
+            continue;
+        }
         if token.ends_with('%') || context.contains("概率") {
             offset = context_end;
             continue;
@@ -432,7 +443,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         {
             continue;
         }
-        if theme == sarkaz_mechanics::THEME && key == "scene_ro4_normal8_enter" {
+        if theme == sarkaz_mechanics::THEME && sarkaz_story::reserved_scene(key) {
             continue;
         }
         if theme == "rogue_1" {

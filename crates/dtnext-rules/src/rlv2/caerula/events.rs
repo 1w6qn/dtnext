@@ -286,7 +286,7 @@ fn mutation(id: &str) -> bool {
         .is_some_and(|n| (1..=18).contains(&n))
 }
 
-pub(in crate::rlv2) fn prepare_return(state: &mut PlayerState, current: &mut Value, player: &Value) -> bool {
+pub(in crate::rlv2) fn prepare_return(state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value) -> bool {
     let Some(source) = ext_get_i64(state, DISPATCH) else {
         return false;
     };
@@ -306,7 +306,7 @@ pub(in crate::rlv2) fn prepare_return(state: &mut PlayerState, current: &mut Val
     };
     let operator = &current["troop"]["chars"][id];
     let is_upgrade = operator["upgradeLimited"] == true
-        && recruit::owned_operator(state, operator).is_some_and(|value| value["evolvePhase"] == 2);
+        && recruit::upgrade_source(state, pkg, operator).is_some_and(|value| value["evolvePhase"] == 2);
     let is_cure = operator["charBuff"]
         .as_array()
         .is_some_and(|buffs| buffs.iter().filter_map(Value::as_str).any(mutation));
@@ -342,10 +342,16 @@ pub(in crate::rlv2) fn confirm_return(
                 && current["troop"]["chars"].get(*id).is_some()
         })
         .ok_or_else(|| RuleError::internal("紧急运输归队记录缺少干员"))?;
+    let mut player = current["player"].clone();
     let operator = &mut current["troop"]["chars"][id];
     if row["isUpgrade"] == true {
-        if let Some(source) = recruit::owned_operator(&mut candidate, operator) {
+        if let Some(source) = recruit::upgrade_source(&mut candidate, pkg, operator)
+            .filter(|ch| ch["evolvePhase"] == 2)
+        {
             recruit::project_direct_upgrade(&source, operator);
+            run_counter_add(&mut candidate, &["upgradeChar"], 1);
+            run_counter_add(&mut candidate, &["caerulaUpgrades"], 1);
+            caerula_commission::recruited(&mut player, true);
         }
     }
     if row["isCure"] == true {
@@ -353,7 +359,6 @@ pub(in crate::rlv2) fn confirm_return(
             buffs.retain(|buff| buff.as_str().is_none_or(|id| !mutation(id)));
         }
     }
-    let mut player = current["player"].clone();
     for reward in returns["rewards"].as_array().into_iter().flatten() {
         grant_reward_item(
             &mut candidate,

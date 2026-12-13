@@ -46,6 +46,15 @@ fn holds_fragment(current: &Value, id: &str) -> bool {
     fragment_count(current, id) > 0
 }
 
+/// 这些场景由特定地图、结局条件或后续剧情指定，不能混入普通随机事件。
+pub(in crate::rlv2) fn reserved_scene(id: &str) -> bool {
+    let Some(family) = id.strip_prefix("scene_ro4_").and_then(|id| id.strip_suffix("_enter")) else {
+        return false;
+    };
+    matches!(family, "normal8" | "spring")
+        || ["fin", "end", "egg", "nportal", "eportal"].into_iter().any(|prefix| family.starts_with(prefix))
+}
+
 pub(in crate::rlv2) fn scene(
     state: &mut PlayerState,
     current: &Value,
@@ -138,6 +147,17 @@ pub(in crate::rlv2) fn scene(
     None
 }
 
+pub(in crate::rlv2) fn auction_result(choice: &str, now: i64, event: &str) -> Option<String> {
+    let branches = match choice {
+        "choice_ro4_ent3_2" => [2, 3],
+        "choice_ro4_ent3_3" => [6, 10],
+        _ => return None,
+    };
+    // 「价高者得」的两轮竞价各有加价和成交两种结果，未公开权重。
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("auction|{event}|{choice}")));
+    Some(format!("scene_ro4_ent3_{}", branches[rng_below(&mut rng, 2)]))
+}
+
 pub(in crate::rlv2) fn scene_options(scene_id: &str) -> Option<Vec<String>> {
     let stem = scene_id.strip_prefix("scene_ro4_")?;
     let (family, part) = stem.rsplit_once('_')?;
@@ -150,6 +170,18 @@ pub(in crate::rlv2) fn scene_options(scene_id: &str) -> Option<Vec<String>> {
         ("normal8", "enter") => &[1, 2, 4],
         ("normal8", "1") => &[3],
         ("normal8", "2" | "3") => &[],
+        ("normal6", "enter") => &[1, 2, 3],
+        ("normal6", _) => &[],
+        ("ent3", "enter") => &[1, 10],
+        ("ent3", "1") => &[2, 10],
+        ("ent3", "2") => &[3, 10],
+        ("ent3", "3") => &[4, 5],
+        ("ent3", "4") => &[6],
+        ("ent3", "5") => &[7],
+        ("ent3", "6") => &[8, 10],
+        ("ent3", "7") => &[9, 5],
+        ("ent3", "10") => &[11, 5],
+        ("ent3", _) => &[],
         ("fin2", "enter") => &[1, 2, 3, 4, 5],
         ("fin4" | "fin5" | "fin6", "enter") => &[1, 2, 3, 4],
         ("end1", "enter") => &[1, 2, 3, 4, 5, 6, 7, 8],
@@ -263,7 +295,8 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
 }
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
-    (uses_idea(choice) || handles_reward(choice)).then(|| show_choice(current, choice))
+    (uses_idea(choice) || handles_reward(choice) || choice.starts_with("choice_ro4_end1_"))
+        .then(|| show_choice(current, choice))
 }
 
 pub(in crate::rlv2) fn filter_options(state: &mut PlayerState, current: &Value, scene: &mut Value) {
@@ -291,6 +324,7 @@ pub(in crate::rlv2) fn filter_options(state: &mut PlayerState, current: &Value, 
 
 pub(in crate::rlv2) fn handles_reward(choice: &str) -> bool {
     key_trade(choice).is_some()
+        || matches!(choice, "choice_ro4_ent3_2" | "choice_ro4_ent3_3" | "choice_ro4_ent3_8")
         || matches!(
             choice,
             "choice_ro4_fin1_1" | "choice_ro4_sacrifice1_9" | "choice_ro4_sacrifice1_12" | "choice_ro4_spring_1"
