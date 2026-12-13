@@ -223,24 +223,49 @@ pub(in crate::rlv2) fn battle(
     advance(player, amount);
 }
 
-pub(in crate::rlv2) fn battle_dice(player: &mut Value, event: &Value, outcome: &BattleOutcome) {
-    let activations = ["sktok_dice", "sktok_dice2", "sktok_dice3"]
-        .iter()
-        .filter_map(|id| outcome.skill_triggers.get(*id))
-        .copied()
-        .sum::<i64>();
-    if activations <= 0 || outcome.interrupt || outcome.give_up {
+pub(in crate::rlv2) fn battle_dice(
+    pkg: &Package,
+    current: &mut Value,
+    player: &mut Value,
+    event: &Value,
+    outcome: &BattleOutcome,
+) {
+    if outcome.interrupt || outcome.give_up {
         return;
     }
-    let highest = event["content"]["battle"]["diceRoll"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(activations as usize)
-        .filter_map(Value::as_i64)
-        .max()
-        .unwrap_or(0);
-    rolled(player, highest);
+    let Some(rolls) = event["content"]["battle"]["diceRoll"].as_array() else {
+        return;
+    };
+    let Some(card) = caerula_difficulty::battle_dice_card(pkg, current) else {
+        return;
+    };
+    // 一次部署和对应的自动技能属于同一次掷骰。只认本场配发的卡和实际使用的预投前缀。
+    let deployed = outcome.deployments.get(&card).copied().unwrap_or_default();
+    let triggered = pkg
+        .record("character_table", "Characters", &card)
+        .and_then(|row| row.list("Skills"))
+        .and_then(|skills| skills.table(0))
+        .and_then(|skill| skill.str("SkillId"))
+        .and_then(|id| outcome.skill_triggers.get(id))
+        .copied()
+        .unwrap_or_default();
+    let available = current["module"]["dice"]["count"].as_i64().unwrap_or(0);
+    let spent = deployed
+        .max(triggered)
+        .min(available)
+        .min(rolls.len() as i64)
+        .min(caerula_difficulty::battle_dice_limit(pkg, current));
+    if spent <= 0 {
+        return;
+    }
+    let before = resource(player, current);
+    current["module"]["dice"]["count"] = json!(available - spent);
+    caerula_combat::on_spend_dice(pkg, current, spent);
+    caerula_modes::progress(pkg, current, player, "ITEM_COST", "DICE_POINT", spent);
+    resources(player, current, before);
+    if let Some(highest) = rolls[..spent as usize].iter().filter_map(Value::as_i64).max() {
+        rolled(player, highest);
+    }
 }
 
 fn reward_scene(scene: &str, now: i64, seq: i64, extra: bool) -> Option<Value> {

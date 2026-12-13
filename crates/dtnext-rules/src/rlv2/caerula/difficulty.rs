@@ -112,12 +112,7 @@ pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone
     let vals = |id| display(pkg, unlocked.as_ref(), id);
     let mut runes = Vec::new();
     if let Some(card) = battle_dice_card(pkg, &current) {
-        let count = band_buffs(pkg, &current)
-            .filter(|buff| buff.key == "battle_dice_up")
-            .filter_map(|buff| buff.num("count"))
-            .map(|count| count as i64)
-            .max()
-            .unwrap_or(1);
+        let count = battle_dice_limit(pkg, &current);
         runes.push(json!({"key":"misc_insert_token_card","blackboard":[
             {"key":"token_key","valueStr":card},number("level",1.0),number("skill",0.0),number("cnt",count as f64)
         ]}));
@@ -256,7 +251,17 @@ pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone
     runes
 }
 
-fn battle_dice_card(pkg: &Package, current: &Value) -> Option<String> {
+// 战斗卡、预投结果及实际结算共用分队配置的总次数，并非额外增加的次数。
+pub(in crate::rlv2) fn battle_dice_limit(pkg: &Package, current: &Value) -> i64 {
+    band_buffs(pkg, current)
+        .filter(|buff| buff.key == "battle_dice_up")
+        .filter_map(|buff| buff.num("count"))
+        .map(|count| count as i64)
+        .max()
+        .unwrap_or(1)
+}
+
+pub(in crate::rlv2) fn battle_dice_card(pkg: &Package, current: &Value) -> Option<String> {
     let id = current["module"]["dice"]["id"]
         .as_str()
         .unwrap_or("rogue_2_dice_1");
