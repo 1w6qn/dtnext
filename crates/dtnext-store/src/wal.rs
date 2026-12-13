@@ -355,6 +355,7 @@ pub struct WalWriter {
     path: PathBuf,
     file: Option<File>,
     seq: u64,
+    synced_seq: u64,
     #[cfg(windows)]
     reserve_after: u64,
     #[cfg(windows)]
@@ -374,6 +375,7 @@ impl WalWriter {
             path,
             file: Some(file),
             seq: start_seq,
+            synced_seq: start_seq,
             // 小段按需写入，避免每个空闲分片都占用一块磁盘空间。
             #[cfg(windows)]
             reserve_after: 1024 * 1024,
@@ -404,7 +406,7 @@ impl WalWriter {
         let path = self.path.with_file_name(format!("wal-{}.log", self.seq));
         if path != self.path {
             // 增量快照的 cutoff 可能早于段尾。轮换前必须确认尾部也已落盘。
-            self.sync()?;
+            self.sync_pending()?;
             let mut next = Self::open(path, self.seq, false)?;
             next.previous = std::mem::take(&mut self.previous);
             next.previous.push((self.seq, self.path.clone()));
@@ -482,7 +484,20 @@ impl WalWriter {
             );
         }
         self.seq = next_seq;
+        if durability == AppendDurability::Sync {
+            self.synced_seq = next_seq;
+        }
         Ok(&frame[offset..])
+    }
+
+    /// 先确保持久化游标不会超过可恢复的日志尾；同一批玩家共享一次同步。
+    pub fn sync_pending(&mut self) -> Result<()> {
+        ensure!(self.file.is_some(), "wal writer is closed");
+        if self.synced_seq != self.seq {
+            self.sync()?;
+            self.synced_seq = self.seq;
+        }
+        Ok(())
     }
 
     fn sync(&self) -> Result<()> {
@@ -577,11 +592,19 @@ impl RecoveryPlan {
     }
 
     fn open(self, dir: &Path, checkpoint: u64) -> Result<Recovery> {
-        if let Some((path, valid)) = self.incomplete_tail {
-            let file = OpenOptions::new().write(true).open(&path)?;
+        if let Some((ref path, valid)) = self.incomplete_tail {
+            let file = OpenOptions::new().write(true).open(path)?;
             file.set_len(valid)
                 .and_then(|_| file.sync_all())
                 .with_context(|| format!("trim incomplete WAL {}", path.display()))?;
+        }
+        // 上次进程可能在 Flush 后直接退出。新写段不能替旧段同步未被检查点覆盖的尾部。
+        for (end, path) in &self.segments {
+            if *end > checkpoint && !self.incomplete_tail.as_ref().is_some_and(|(p, _)| p == path) {
+                OpenOptions::new().write(true).open(path)
+                    .and_then(|file| file.sync_all())
+                    .with_context(|| format!("sync recovered WAL {}", path.display()))?;
+            }
         }
         let path = dir.join(format!("wal-{}.log", self.next_seq));
         let existing = self.segments.iter().any(|(_, seen)| seen == &path);

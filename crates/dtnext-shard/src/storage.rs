@@ -283,10 +283,8 @@ impl ShardStore {
         state: &mut PlayerState,
         rows: &[(String, Vec<u8>)],
     ) -> Result<()> {
-        let full = self.full_save.contains(uid);
-        let removed = if full { self.removed_partitions(uid, state)? } else { Vec::new() };
-        let parts = state.snapshot_partitions(full);
-        self.db.save_player_and_aux_durable(uid, self.next_seq, &parts, &removed, rows)?;
+        let snapshot = self.prepare_snapshot(uid, state, false)?;
+        self.db.save_player_and_aux_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed, rows)?;
         state.acknowledge_snapshot();
         self.dirty.remove(uid);
         self.full_save.remove(uid);
@@ -303,10 +301,9 @@ impl ShardStore {
         candidate: &mut PlayerState,
         aux: &[(String, Vec<u8>)],
     ) -> Result<()> {
-        let removed = self.removed_partitions(uid, candidate)?;
-        let parts = candidate.snapshot_partitions(true);
+        let snapshot = self.prepare_snapshot(uid, candidate, true)?;
         // 基线、被移除分区和救援快照一起提交。旧 WAL 不再覆盖本次恢复。
-        self.db.save_player_and_aux_durable(uid, self.next_seq, &parts, &removed, aux)?;
+        self.db.save_player_and_aux_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed, aux)?;
         candidate.acknowledge_snapshot();
         self.dirty.remove(uid);
         self.full_save.remove(uid);
@@ -320,7 +317,7 @@ impl ShardStore {
         {
             return Ok(());
         }
-        let snapshot = self.prepare_snapshot(uid, state)?;
+        let snapshot = self.prepare_snapshot(uid, state, false)?;
         if let Some(body) = pending {
             let mut row = self.delete_epoch.to_vec();
             row.extend(body);
@@ -344,10 +341,15 @@ impl ShardStore {
         Ok(deletes)
     }
 
-    fn prepare_snapshot(&self, uid: &str, state: &PlayerState) -> Result<PlayerSnapshot> {
-        let full = self.full_save.contains(uid);
+    fn prepare_snapshot(&mut self, uid: &str, state: &PlayerState, replace: bool) -> Result<PlayerSnapshot> {
+        let full = replace || self.full_save.contains(uid);
         let removed = if full { self.removed_partitions(uid, state)? } else { Vec::new() };
-        Ok(PlayerSnapshot { parts: state.snapshot_partitions(full), removed })
+        let parts = state.snapshot_partitions(full);
+        // 普通快照也可能被其他事务提前刷盘；写入 next_seq 前必须先同步应用日志。
+        if !parts.is_empty() || !removed.is_empty() {
+            self.wal.sync_pending()?;
+        }
+        Ok(PlayerSnapshot { parts, removed })
     }
 
     fn has_snapshot_work(&self) -> bool {
@@ -430,6 +432,7 @@ impl ShardStore {
         // 所有初始成员都已保存；新玩家/新写入仍保留 dirty/pending。先强制落盘
         // cutoff，再回收仅被该检查点覆盖的日志段，绝不按当前 writer.seq 回收。
         let seq = cycle.cutoff;
+        self.wal.sync_pending()?;
         self.db.flush_durable(seq)?;
         self.wal.checkpoint(seq)?;
         self.snapshot_seq = seq;
@@ -460,12 +463,12 @@ impl ShardStore {
         Ok(())
     }
     fn write_snapshot_player(
-        &self,
+        &mut self,
         uid: &str,
         state: &PlayerState,
         written: &mut SnapshotStats,
     ) -> Result<()> {
-        let snapshot = self.prepare_snapshot(uid, state)?;
+        let snapshot = self.prepare_snapshot(uid, state, false)?;
         if snapshot.parts.is_empty() && snapshot.removed.is_empty() {
             return Ok(());
         }
