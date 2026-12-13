@@ -5,7 +5,10 @@ use serde_json::{Map, Value};
 
 use super::{
     AutoChessData,
-    effects::{EffectContext, is_coin_jar, is_round_projection, round_equipment_bonus, round_promotion_bonus},
+    effects::{
+        EffectContext, is_coin_jar, is_round_projection, miracle_refresh, round_equipment_bonus,
+        round_promotion_bonus,
+    },
     equipment_stock::EquipmentStock,
 };
 use crate::RuleError;
@@ -1421,7 +1424,23 @@ impl Economy {
         } else {
             0
         };
+        let miracle = if stock.legacy || vacancies.is_empty() {
+            Default::default()
+        } else {
+            miracle_refresh(shop.season, self)?
+        };
+        // 奇迹占最右侧可补栏位，保留冻结商品和定向干员位。
+        let miracle_slot = vacancies.last().copied().filter(|_| miracle.same_tier);
+        let same_tier = if miracle_slot.is_some() {
+            shop.characters(self.shop_level, true)?
+        } else {
+            Vec::new()
+        };
+        let mut restocked = false;
         for (index, slot) in vacancies.into_iter().enumerate() {
+            let miracle_draw = |economy: &mut Self| {
+                (Some(slot) == miracle_slot).then(|| stock.draw(economy, &same_tier)).flatten()
+            };
             let offer = if index < char_vacancies {
                 let preferred = preferred.get(index).filter(|good| stock.remaining(&good.chess_id) > 0);
                 let good = preferred.or_else(|| {
@@ -1430,20 +1449,28 @@ impl Economy {
                     } else {
                         None
                     }
-                }).or_else(|| stock.draw(self, &characters));
+                }).or_else(|| miracle_draw(self)).or_else(|| stock.draw(self, &characters));
                 if let Some(good) = good {
                     stock.display(&good.chess_id);
                 }
                 good
             } else {
-                self.sample_equipment(shop.season, equipment.iter().map(|good| good.chess_id.as_str()), true)
-                    .map(|i| &equipment[i])
+                miracle_draw(self).or_else(|| {
+                    self.sample_equipment(shop.season, equipment.iter().map(|good| good.chess_id.as_str()), true)
+                        .map(|i| &equipment[i])
+                })
             };
             if let Some(mut offer) = offer.cloned() {
+                restocked = true;
                 offer.slot_id = slot;
                 offer.is_frozen = false;
                 self.goods.insert(slot, offer);
             }
+        }
+        if restocked && miracle.free_basis_points > 0 && self.free_refresh_cnt < i32::from(i8::MAX)
+            && self.sample(10_000).is_some_and(|roll| roll < miracle.free_basis_points)
+        {
+            self.grant_free_refreshes(1)?;
         }
         self.refresh_seq = self
             .refresh_seq
