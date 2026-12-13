@@ -626,7 +626,12 @@ async fn connection(
                                 body: vec![battle_protocol::SCENE_END_QUIT],
                             }).await;
                         }
-                        Reply::Phase if changed => Some(ticket.project(&snapshot, false)?),
+                        // 终局重传没有状态差异，仍需补发结算视图。
+                        Reply::Phase if changed || (snapshot["phase"] == "finished"
+                            && matches!(command, "selfBattleFinish" | "helpBattleFinish" | "quit")) =>
+                        {
+                            Some(ticket.project(&snapshot, false)?)
+                        }
                         Reply::Phase => None,
                         Reply::BossActions | Reply::Silent => None,
                         Reply::Preparation if command == "selfChoicePick" => Some(
