@@ -1727,6 +1727,16 @@ impl Room {
             return Ok(self.view_observing(index, team, data, observation(args)));
         }
         match (team, action, self.phase) {
+            (false, "connect", phase) if phase != RoomPhase::Finished && !data.is_legacy() => {
+                // 仅在新连接上为阵亡席选择视角，避免普通轮询撤销玩家主动取消观战的决定。
+                let seat = &self.seats[index];
+                let observer = if !seat.settled && !seat.alive() && seat.run.game_code == 2 {
+                    self.seats.iter().position(Seat::alive)
+                } else {
+                    None
+                };
+                return Ok(self.view_observing(index, false, data, observer));
+            }
             (_, "connect" | "tick", _) => {
                 return Ok(self.view_observing(index, team, data, observation(args)))
             }
