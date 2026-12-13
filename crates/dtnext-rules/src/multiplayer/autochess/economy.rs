@@ -939,9 +939,11 @@ impl Economy {
         Ok(())
     }
 
-    pub(super) fn grant_preferential_refresh(&mut self, bond: &str) -> Result<(), RuleError> {
+    pub(super) fn grant_preferential_refresh(&mut self, mode: &Value, bond: &str) -> Result<(), RuleError> {
         self.grant_free_refreshes(1)?;
-        self.preferential_refreshes.push_back(bond.to_owned());
+        if self.bond_enabled(mode, bond) {
+            self.preferential_refreshes.push_back(bond.to_owned());
+        }
         Ok(())
     }
 
@@ -1016,20 +1018,29 @@ impl Economy {
         Ok(())
     }
 
+    pub(super) fn bond_enabled(&self, mode: &Value, id: &str) -> bool {
+        !self.opening_bans.contains(id)
+            && !mode["inactiveBondIdList"].as_array()
+                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id)))
+    }
+
     pub(super) fn grant_bond_layers(
         &mut self,
         season: &Value,
-        ids: &[String],
+        mode_id: &str,
+        ids: impl IntoIterator<Item = impl AsRef<str>>,
         count: i32,
     ) -> Result<(), RuleError> {
+        let mode = &season["modeDataDict"][mode_id];
         let mut updated = self.bonds.clone();
         for id in ids {
+            let id = id.as_ref();
             let row = &season["bondInfoDict"][id];
-            if row["noStack"].as_bool() == Some(true) {
+            if !self.bond_enabled(mode, id) || row["noStack"] == true {
                 continue;
             }
             let identifier = number(row, "identifier")?;
-            let bond = updated.entry(id.clone()).or_insert(BondStatus {
+            let bond = updated.entry(id.to_owned()).or_insert(BondStatus {
                 bond_identifier: identifier,
                 stack_persist_cnt: 0,
                 stack_tmp_cnt: 0,
@@ -1065,14 +1076,12 @@ impl Economy {
 
     fn refresh_bonds(&mut self, season: &Value, mode: &Value) -> Result<(), RuleError> {
         let catalogue = object(&season["bondInfoDict"])?;
-        let disabled = mode["inactiveBondIdList"].as_array();
         let memberships: BTreeMap<_, _> = self.characters.values()
             .map(|unit| (unit.inst_id, self.character_bond_ids(season, unit)))
             .collect();
         let mut bonds = BTreeMap::new();
         for (id, record) in catalogue {
-            if self.opening_bans.contains(id)
-                || disabled.is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id))) {
+            if !self.bond_enabled(mode, id) {
                 continue;
             }
             let template = record["activeConditionTemplate"].as_str().unwrap_or("");

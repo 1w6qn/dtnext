@@ -315,9 +315,6 @@ impl Run {
             let mode = &season["modeDataDict"][&self.mode_id];
             view["currentOptionId"] = json!(draft.selected);
             view["bannedBonds"] = json!(draft.selected_bans(mode));
-            if self.phase.is_lobby() {
-                view["bannedOptions"] = draft.options(&data.shared, season, mode, &self.squad);
-            }
         }
         view["contentHash"] = json!(self.content_hash);
         if self.phase == Phase::Preparation {
@@ -1130,8 +1127,8 @@ fn complete_special(
         .as_mut()
         .ok_or_else(|| RuleError::internal("缺少卫戍协议特殊休整"))?;
     let reward = match slot {
-        Some(slot) => special.pick(season, &mut run.economy, slot)?,
-        None => special.timeout(season, &mut run.economy)?,
+        Some(slot) => special.pick(season, &run.mode_id, &mut run.economy, slot)?,
+        None => special.timeout(season, &run.mode_id, &mut run.economy)?,
     };
     if let Some(effect) = reward {
         add_bounty(run, effect, None);
@@ -1613,7 +1610,13 @@ pub fn socket_command(
     if changed || corrected_boss_board {
         run.save(state)?;
     }
-    Ok(run.view(team, data))
+    let mut view = run.view(team, data);
+    if let Some(draft) = run.opening_bonds.as_ref().filter(|_| run.phase.is_lobby()) {
+        view["bannedOptions"] = draft.options(
+            package, &data.shared, season, &season["modeDataDict"][&run.mode_id], &run.squad,
+        );
+    }
+    Ok(view)
 }
 
 pub(super) fn sync_legacy_run(

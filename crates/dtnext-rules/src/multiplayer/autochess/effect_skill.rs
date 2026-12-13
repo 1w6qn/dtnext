@@ -561,7 +561,7 @@ impl EffectState {
                     .filter(|(_, status)| status.is_active)
                     .map(|(id, _)| id.clone())
                     .collect();
-                economy.grant_bond_layers(context.season, &activated, tier)?;
+                economy.grant_bond_layers(context.season, context.mode_id, activated, tier)?;
             }
             "skill_act_bond_grow_garr_cnt" => {
                 let bonds: Vec<_> = economy
@@ -575,7 +575,7 @@ impl EffectState {
                 let layers = effect
                     .number("initial_count")?
                     .min(effect.number("max_count")?);
-                economy.grant_bond_layers(context.season, &bonds, layers)?;
+                economy.grant_bond_layers(context.season, context.mode_id, bonds, layers)?;
                 self.skill_available_round = context
                     .round
                     .saturating_add(byte(&skill["skillAvailCount"]));

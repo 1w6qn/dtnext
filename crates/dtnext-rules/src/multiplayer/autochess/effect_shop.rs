@@ -282,7 +282,7 @@ impl EffectState {
             }
             if matched {
                 let bond = buff.text("bond")?;
-                economy.grant_preferential_refresh(bond)?;
+                economy.grant_preferential_refresh(&context.season["modeDataDict"][context.mode_id], bond)?;
             }
         }
         Ok(())
@@ -876,8 +876,9 @@ impl EffectState {
                 economy.promote_character(context.data, context.season, context.mode_id, context.squad, target_inst)?;
             }
             "use_equip_bond_layer" => {
-                let ids = enabled_bonds(context.season, context.mode_id, target_bonds);
-                economy.grant_bond_layers(context.season, &ids, effect.number("layer")?)?;
+                economy.grant_bond_layers(
+                    context.season, context.mode_id, target_bonds, effect.number("layer")?,
+                )?;
             }
             _ => unreachable!("matched consumable effect"),
         }
@@ -926,17 +927,6 @@ pub(super) fn reward_tier(pool: &str) -> Option<i32> {
         .and_then(|name| name.strip_suffix("_reward"))
         .and_then(|number| number.parse::<i32>().ok())
         .filter(|tier| (1..=6).contains(tier))
-}
-
-pub(super) fn enabled_bonds<'a>(
-    season: &Value,
-    mode_id: &str,
-    ids: impl Iterator<Item = &'a str>,
-) -> Vec<String> {
-    let inactive = season["modeDataDict"][mode_id]["inactiveBondIdList"].as_array();
-    ids.filter(|id| !inactive.is_some_and(|rows| rows.iter().any(|row| row.as_str() == Some(*id))))
-        .map(str::to_owned)
-        .collect()
 }
 
 fn positive(buff: &super::Buff<'_>, key: &str) -> Result<i32, RuleError> {

@@ -128,6 +128,7 @@ impl SpecialPreparation {
     pub fn pick(
         &mut self,
         season: &Value,
+        mode_id: &str,
         economy: &mut Economy,
         slot_id: u8,
     ) -> Result<Option<BountyEffect>, RuleError> {
@@ -150,7 +151,7 @@ impl SpecialPreparation {
         } else if let Some(bounty) = bounty_effect(season, id) {
             Some(bounty)
         } else {
-            apply_tactic(season, economy, id)?;
+            apply_tactic(season, mode_id, economy, id)?;
             None
         };
         choice_player.choice = slot_id as i8;
@@ -161,11 +162,12 @@ impl SpecialPreparation {
     pub fn timeout(
         &mut self,
         season: &Value,
+        mode_id: &str,
         economy: &mut Economy,
     ) -> Result<Option<BountyEffect>, RuleError> {
         let slots: Vec<_> = self.options.iter().map(|option| option.slot_id).collect();
         for slot_id in slots {
-            match self.pick(season, economy, slot_id) {
+            match self.pick(season, mode_id, economy, slot_id) {
                 Ok(bounty) => return Ok(bounty),
                 Err(RuleError::BadRequest(_)) => continue,
                 Err(error) => return Err(error),
@@ -248,7 +250,12 @@ fn tactic_candidates(season: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn apply_tactic(season: &Value, economy: &mut Economy, id: &str) -> Result<(), RuleError> {
+fn apply_tactic(
+    season: &Value,
+    mode_id: &str,
+    economy: &mut Economy,
+    id: &str,
+) -> Result<(), RuleError> {
     let tactic = &season["effectBuffInfoDataDict"][id][0];
     let count = board_integer(tactic, "count")
         .ok_or_else(|| RuleError::internal("无效的卫戍协议战术决策数值"))?;
@@ -256,13 +263,11 @@ fn apply_tactic(season: &Value, economy: &mut Economy, id: &str) -> Result<(), R
         Some("global_special_choice_gain_coin") => economy.grant_coin(count),
         Some("global_special_choice_refresh_free") => economy.grant_free_refreshes(count),
         Some("global_special_choice_bond_addlayer") => {
-            let ids: Vec<_> = blackboard(tactic, "bond_list")
+            let ids = blackboard(tactic, "bond_list")
                 .and_then(|row| row["valueStr"].as_str())
                 .ok_or_else(|| RuleError::internal("缺少卫戍协议战术决策盟约"))?
-                .split(',')
-                .map(str::to_owned)
-                .collect();
-            economy.grant_bond_layers(season, &ids, count)
+                .split(',');
+            economy.grant_bond_layers(season, mode_id, ids, count)
         }
         _ => Err(RuleError::internal("缺少卫戍协议战术决策处理")),
     }
