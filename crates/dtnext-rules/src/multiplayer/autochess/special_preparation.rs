@@ -7,6 +7,8 @@ use super::effects::{EffectContext, EffectState};
 use crate::RuleError;
 
 const SLUG_TRAINING: &str = "enemyeffect_5_1";
+// 规程联合轮选首席按 PRTS 的 30 秒计，模式表只提供后续席位的时长。
+const REGULATION_FIRST_PICK_SECONDS: i64 = 30;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(super) enum BattleTactic {
@@ -76,6 +78,13 @@ pub struct BountyEffect {
 }
 
 impl SpecialPreparation {
+    pub(super) fn pick_seconds(season: &Value, mode_id: &str) -> Result<i64, RuleError> {
+        season["modeDataDict"][mode_id]["specialPhaseTime"]
+            .as_i64()
+            .filter(|duration| *duration > 0)
+            .ok_or_else(|| RuleError::internal("缺少卫戍协议机变时限"))
+    }
+
     pub(super) fn round_robin(season: &Value, id: &str) -> bool {
         let selection = &season["effectChoiceInfoDict"][id]["selectionType"];
         selection.as_str() == Some("ROBIN") || selection.as_i64() == Some(0)
@@ -160,10 +169,10 @@ impl SpecialPreparation {
         } else {
             format!("{id}_s")
         };
-        let duration = season["modeDataDict"][mode_id]["specialPhaseTime"]
-            .as_i64()
-            .filter(|duration| *duration > 0)
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议机变时限"))?;
+        let mut duration = Self::pick_seconds(season, mode_id)?;
+        if regulation.is_some() && multi && Self::round_robin(season, &id) {
+            duration = REGULATION_FIRST_PICK_SECONDS;
+        }
         if season["effectChoiceInfoDict"][&id]["choiceEventId"].as_str() != Some(id.as_str())
             || candidates.is_empty() || (!repeatable && candidates.len() < 3)
         {
