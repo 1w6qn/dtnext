@@ -655,15 +655,12 @@ impl Economy {
         Ok(())
     }
 
-    pub(super) fn grant_equipment(
+    pub(super) fn receive_selected_equipment(
         &mut self,
         season: &Value,
         chess_id: &str,
         price: u8,
     ) -> Result<(), RuleError> {
-        if !self.equipment_available(season, chess_id) {
-            return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
-        }
         let mut next = self.clone();
         next.spend(i32::from(price))?;
         next.buy_equipment(season, chess_id)?;
