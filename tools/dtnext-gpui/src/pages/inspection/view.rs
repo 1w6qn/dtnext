@@ -18,7 +18,14 @@ impl Desktop {
             ("capture", "抓包摘要"),
             ("players", "玩家列表"),
         ];
-        card(cx, "服务查询", "此处是只读查询；结果显示在当前标签。")
+        let hint = if self.external_server.is_some() {
+            "只读接入仅显示公开状态。请在启动该服务的窗口查询。"
+        } else if self.service.as_ref().is_none_or(|s| s.stopping) {
+            "请先在本窗口启动本机服务，再执行只读查询。"
+        } else {
+            "此处是只读查询；结果显示在当前标签。"
+        };
+        card(cx, "服务查询", hint)
             .child(
                 div()
                     .flex()

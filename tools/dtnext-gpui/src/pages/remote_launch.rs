@@ -193,6 +193,9 @@ impl Desktop {
             self.connections.message = None;
             self.connections.status = None;
             self.clear_launch_target_status();
+            if target == LaunchTarget::Local && self.page == Page::Launch {
+                self.find_existing_server(cx);
+            }
             cx.notify();
         }
     }

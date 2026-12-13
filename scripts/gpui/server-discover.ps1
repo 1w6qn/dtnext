@@ -6,8 +6,9 @@ $reports = Join-Path $repo 'run/native-gpui/reports'
 # An existing console-owned service must have both the pinned-launch config and its
 # own listeners. Do not discover arbitrary listeners or use management credentials.
 $net = @(& (Join-Path $env:SystemRoot 'System32/netstat.exe') -ano -p TCP)
+if ($LASTEXITCODE -ne 0) { throw '无法核对本机服务监听。' }
 $found = @(
-    foreach ($proc in @(Get-CimInstance Win32_Process -Filter "Name='dtnext.exe'" -ErrorAction SilentlyContinue)) {
+    foreach ($proc in @(Get-CimInstance Win32_Process -Filter "Name='dtnext.exe'" -ErrorAction Stop)) {
         if (!$proc.ExecutablePath -or !$proc.ExecutablePath.StartsWith($repo + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
         if ($proc.CommandLine -notmatch '(?i)(?:^|\s)--launcher-stdin(?:\s|$)' -or
             $proc.CommandLine -notmatch '(?i)(?:^|\s)--config\s+(?:"([^"]+)"|(\S+))') { continue }
