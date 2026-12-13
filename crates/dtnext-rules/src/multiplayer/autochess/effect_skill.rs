@@ -221,6 +221,7 @@ impl EffectState {
                 && active_skill(season, id).is_some()
                 && !yan_summons
                 && self.directive_choice.is_none()
+                && (economy.special_goods.is_empty() || skill["isUnusableAtSpecialRecruit"] != true)
                 && (skill_band != "band_protect"
                     || season["modeDataDict"][mode_id]["modeType"] == "MULTI"
                     || season["modeDataDict"][mode_id]["modeType"] == 2)
@@ -307,7 +308,7 @@ impl EffectState {
             economy,
         );
         let skill = &context.season["skillInfoDataDict"][status.id];
-        check_available(economy, &status, skill)?;
+        check_available(economy, &status)?;
         let effect = active_skill(context.season, status.id).ok_or_else(unavailable)?;
         let mut next = economy.clone();
         let mut effects = self.clone();
@@ -376,8 +377,7 @@ impl EffectState {
             context.round,
             economy,
         );
-        let skill = &context.season["skillInfoDataDict"][status.id];
-        check_available(economy, &status, skill)?;
+        check_available(economy, &status)?;
         let effect = active_skill(context.season, status.id)
             .filter(|effect| effect.key == "skill_drop_hp_to_low_gain_coin")
             .ok_or_else(unavailable)?;
@@ -410,7 +410,7 @@ impl EffectState {
             economy,
         );
         let skill = &context.season["skillInfoDataDict"][status.id];
-        check_available(economy, &status, skill)?;
+        check_available(economy, &status)?;
         let effect = active_skill(context.season, status.id)
             .filter(|effect| effect.key == "skill_add_pos_effect_enemy")
             .ok_or_else(unavailable)?;
@@ -914,14 +914,8 @@ fn active_skill<'a>(season: &'a Value, id: &str) -> Option<Buff<'a>> {
     })
 }
 
-fn check_available(
-    economy: &Economy,
-    status: &PlayerSkillStatus<'_>,
-    skill: &Value,
-) -> Result<(), RuleError> {
-    let blocked_by_recruitment =
-        !economy.special_goods.is_empty() && skill["isUnusableAtSpecialRecruit"] == true;
-    if !status.active || economy.coin < i32::from(status.cost) || blocked_by_recruitment {
+fn check_available(economy: &Economy, status: &PlayerSkillStatus<'_>) -> Result<(), RuleError> {
+    if !status.active || economy.coin < i32::from(status.cost) {
         return Err(unavailable());
     }
     Ok(())

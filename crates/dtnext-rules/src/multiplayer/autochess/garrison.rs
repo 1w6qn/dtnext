@@ -412,7 +412,7 @@ pub(super) fn on_sale(
                     effect.text("max_pool")?
                 };
                 let tier = reward_tier(pool).ok_or_else(|| effect.invalid_parameter(&field))?;
-                effects.queue_special_recruit(tier, unit.inst_id);
+                effects.queue_sale_recruit(context, economy, tier, unit.inst_id)?;
             }
             _ => {}
         }
