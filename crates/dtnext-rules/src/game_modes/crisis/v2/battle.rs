@@ -18,6 +18,7 @@ pub(in crate::game_modes::crisis) fn pending_current(tables: &CrisisTables, now:
         return false;
     };
     pending.season_id == tables.v2_season_id()
+        && pending.ts <= now
         && pending.ts.saturating_add(ONE_DAY_SECONDS) > now
         && tables.v2_schedule.battle_open(pending.ts)
 }
@@ -76,8 +77,10 @@ pub fn v2_battle_start_live(
     let season_id = json_str(info, "seasonId");
     let mut root = read_crisis_v2(&mut draft);
     let record = stage_record(ensure_v2_season(&mut root, season_id), map_id, permanent);
-    let rune_slots = graph::selection(&info["mapDetailDataMap"][map_id], record, rune_slots)?;
+    let detail = &info["mapDetailDataMap"][map_id];
+    let rune_slots = graph::selection(detail, record, rune_slots)?;
     let squad = squad::capture(&mut draft, squad, assist)?;
+    squad::check_restrictions(detail, &rune_slots, &squad, assist, &tables.v2_professions)?;
     let pending = Pending {
         battle_id: battle_id.to_owned(),
         season_id: season_id.to_owned(),
@@ -199,9 +202,7 @@ fn settle(
         ..Default::default()
     };
     if !matches!(json_i64(report, "completeState"), 2 | 3)
-        || ["giveUp", "interrupt"]
-            .iter()
-            .any(|flag| report[*flag].as_bool() == Some(true) || report[*flag].as_i64() == Some(1))
+        || abandoned(report)
     {
         return Ok(out);
     }

@@ -377,13 +377,21 @@ pub(super) fn pending_current(
     now: i64,
     value: Value,
 ) -> bool {
-    let Ok(pending) = serde_json::from_value::<Pending>(value) else {
-        return false;
-    };
+    serde_json::from_value::<Pending>(value)
+        .is_ok_and(|pending| valid_pending(state, tables, now, &pending))
+}
+
+fn valid_pending(
+    state: &mut PlayerState,
+    tables: &CrisisTables,
+    now: i64,
+    pending: &Pending,
+) -> bool {
     pending.version == 2
         && pending.kind == PENDING_V1
         && pending.season_id == tables.v1_season_id()
         && pending.login_time == crate::battle::report::login_time_of(state)
+        && pending.ts <= now
         && pending.ts.saturating_add(ONE_DAY_SECONDS) > now
         && (pending.stage_kind != StageKind::Temporary
             || active_rotation(tables, now)
@@ -533,7 +541,7 @@ pub fn v1_battle_finish_live(
     }
     let pending: Pending = ext_get(state, &["crisis", "v1Pending"])
         .and_then(|value| serde_json::from_value(value).ok())
-        .filter(|pending: &Pending| pending.version == 2 && pending.kind == PENDING_V1)
+        .filter(|pending| valid_pending(state, tables, now, pending))
         .ok_or_else(|| RuleError::bad_request("危机合约 V1 没有可结算的战斗凭证"))?;
     let report = crate::battle::report::decrypt_battle_data(battle_data, pending.login_time)
         .map_err(|_| RuleError::bad_request("危机合约 V1 战斗数据解密失败"))?;
@@ -545,8 +553,11 @@ pub fn v1_battle_finish_live(
         .filter(|rank| (1..=3).contains(rank))
         .ok_or_else(|| RuleError::bad_request("危机合约 V1 战斗完成状态非法"))?;
     let (data, season, season_id) = season_data(tables)?;
-    if pending.season_id != season_id {
-        return Err(RuleError::bad_request("危机合约 V1 战斗凭证的赛季已切换"));
+    if report
+        .get("stageId")
+        .is_some_and(|id| id.as_str() != Some(&pending.stage_id))
+    {
+        return Err(RuleError::bad_request("危机合约 V1 战报关卡不匹配"));
     }
     let selection = selection(
         tables,
@@ -559,7 +570,7 @@ pub fn v1_battle_finish_live(
     if selection.rotation != pending.rotation.as_deref() {
         return Err(RuleError::bad_request("危机合约 V1 战斗凭证的轮换已变更"));
     }
-    let cleared = rank == 3;
+    let cleared = rank == 3 && !super::abandoned(&report);
     let mut root = read_crisis(state);
     let mut out = CrisisV1Finish {
         ts: now,
