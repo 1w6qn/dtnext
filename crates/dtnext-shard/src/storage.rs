@@ -93,14 +93,24 @@ impl ShardStore {
             replay::validate_record(record)
         })
     }
+}
 
+/// 持有已打开的库及其 WAL 索引；核对其他分片时不裁尾、不轮换、不回收。
+pub(super) struct PreparedStore {
+    db: PlayerDb,
+    dir: PathBuf,
+    shard_id: u32,
+    snapshot_seq: u64,
+    plan: wal::RecoveryPlan,
+}
+
+impl PreparedStore {
     pub(super) fn open(
         log_dir: &Path,
         shard_id: usize,
         cache_bytes: usize,
         backend: ShardDatabase,
-        _required: bool,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Self> {
         let dir = log_dir.join(format!("shard-{shard_id}"));
         let opened = match backend {
             ShardDatabase::Redb => PlayerDb::redb(&dir.join(dtnext_store::PLAYER_DB_FILE), cache_bytes),
@@ -111,11 +121,29 @@ impl ShardStore {
             .context("read shard snapshot sequence")?
             .unwrap_or(0);
         let max_player_seq = db.max_player_seq().context("read player baseline sequences")?;
-        let recovery = wal::recover(&dir, shard_id as u32, snapshot_seq, max_player_seq)?;
-        Ok(Some(Self {
+        let plan = wal::RecoveryPlan::scan(&dir, snapshot_seq, max_player_seq)?;
+        Ok(Self { db, dir, shard_id: shard_id as u32, snapshot_seq, plan })
+    }
+
+    pub(super) fn player_ids(&self) -> Result<Vec<String>> {
+        let mut ids = self.db.player_ids()?;
+        ids.extend(self.plan.pending_uids().cloned());
+        Ok(ids)
+    }
+
+    pub(super) fn activate(self) -> Result<ShardStore> {
+        let Self { db, dir, shard_id, snapshot_seq, plan } = self;
+        let recovery = plan.activate().with_context(|| format!("activate WAL for shard {shard_id}"))?;
+        tracing::info!(
+            shard = shard_id,
+            snapshot_seq,
+            next_seq = recovery.next_seq,
+            "recovered shard state"
+        );
+        Ok(ShardStore {
             seed_template: None,
             dir,
-            shard_id: shard_id as u32,
+            shard_id,
             db,
             pending: recovery.pending,
             wal: recovery.wal,
@@ -128,9 +156,11 @@ impl ShardStore {
             dirty: HashSet::new(),
             full_save: HashSet::new(),
             delete_epoch: rand::random(),
-        }))
+        })
     }
+}
 
+impl ShardStore {
     pub(super) fn next_seq(&self) -> u64 {
         self.next_seq
     }
@@ -145,12 +175,6 @@ impl ShardStore {
             wal_bytes: store_log_bytes(&self.dir),
             log_dir: self.dir.to_string_lossy().into_owned(),
         }
-    }
-
-    pub(super) fn player_ids(&self) -> Result<Vec<String>> {
-        let mut ids = self.db.player_ids()?;
-        ids.extend(self.pending.keys().cloned());
-        Ok(ids)
     }
 
     /// 判定是否已有恢复来源，不物化玩家。
