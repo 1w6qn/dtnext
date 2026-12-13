@@ -2351,7 +2351,7 @@ impl Room {
             view["scene"] = json!({});
         }
         view["phase"] = phase;
-        let own_scene_lost = !team && match self.phase {
+        let own_scene_lost = !team && observer.is_none() && match self.phase {
             RoomPhase::Battle if self.boss.is_none() => seat.waiting_after_self_report
                 || seat.report.as_ref().is_some_and(|r| r.scene_lost),
             RoomPhase::HelpBattle => seat.report.as_ref().is_some_and(|r| r.scene_lost)
@@ -2413,9 +2413,9 @@ impl Room {
                 player["ready"] = json!(seat.ready);
                 player["finished"] = json!(!seat.alive());
                 player["reported"] = json!(seat.report.is_some());
-                player["helpReported"] = json!(self.help.as_ref().is_some_and(|help| self
-                    .index(&seat.run.uid)
-                    .is_ok_and(|index| help.reports.contains_key(&index) || help.scene_lost.contains(&index))));
+                player["helpReported"] = json!(self.help.as_ref().is_some_and(|help| {
+                    help.reports.contains_key(&seat_index) || help.scene_lost.contains(&seat_index)
+                }));
                 player["trophy"] = json!(seat.trophy);
                 player["passedStrategy"] = json!(seat.passed_strategy);
                 player
