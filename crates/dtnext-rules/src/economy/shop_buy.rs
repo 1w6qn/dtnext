@@ -382,59 +382,66 @@ fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> 
     Ok(true)
 }
 
-/// 阶梯商品编号以 2019 年 5 月为零点。2026-11-01 04:00+08 官服 HS_3091 对应 AAA90。
-fn month_progress_suffix(now: i64) -> i64 {
-    let month = month_index(now);
-    let year = month / 100;
-    let month_of_year = month % 100;
-    12 * (year - 2019) - 5 + month_of_year
-}
-
-/// key 末尾的数字后缀（`AAA90` → 90；`OLD1` → 1；无数字 → None）。
-fn key_month_suffix(key: &str) -> Option<i64> {
-    let digits: String = key
-        .chars()
-        .rev()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    if digits.is_empty() {
-        return None;
-    }
-    digits.chars().rev().collect::<String>().parse().ok()
-}
-
-/// 把 `shop.<section>.progressInfo` 里「当月商品」的阶梯进度归零（`count=0/order=1`），
-/// 旧月 key 原样保留；返回是否发生改动。
-fn reset_scoped_progress(
-    state: &mut PlayerState,
-    section: &str,
-    suffix: i64,
-) -> Result<bool, RuleError> {
-    let path = ["shop", section, "progressInfo"];
-    let Some(progress) = state.get(&path).filter(Value::is_object) else {
-        return Ok(false);
+// 同月 HS 与 CLASSIC 的阶梯编号并不同步。只认整月的显式售卖窗口，
+// 不从编号推算月份，也不把常驻或随卡池轮换的商品当作月度商品。
+fn covers_shop_month(good: &Value, month: i64) -> bool {
+    let (Some(start), Some(end)) = (field_i64(good, "goodStartTime"), field_i64(good, "goodEndTime")) else {
+        return false;
     };
-    let mut map = progress.as_object().expect("filtered to object").clone();
-    let mut changed = false;
-    for (key, entry) in map.iter_mut() {
-        if key_month_suffix(key) != Some(suffix) {
-            continue;
-        }
-        let Some(entry) = entry.as_object_mut() else {
-            continue;
-        };
-        let count = entry.get("count").and_then(Value::as_i64).unwrap_or(0);
-        let order = entry.get("order").and_then(Value::as_i64).unwrap_or(1);
-        if count != 0 || order != 1 {
-            entry.insert("count".to_string(), json!(0));
-            entry.insert("order".to_string(), json!(1));
-            changed = true;
+    start > 0 && end >= start && end < i64::MAX - RESET_OFFSET_SECS
+        && month_index(start) == month && month_index(start - 1) != month
+        && month_index(end) == month && month_index(end + 1) != month
+}
+
+fn reset_voucher_month(
+    state: &mut PlayerState,
+    tables: &ShopTables,
+    kind: ShopListKind,
+    month: i64,
+) -> Result<(), RuleError> {
+    let store = store_key(kind);
+    let table = tables.table(kind);
+    let Some(goods) = table.get("goodList").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let mut materials = Vec::new();
+    for good in goods.iter().filter(|row| covers_shop_month(row, month)) {
+        if let Some(key) = field_str(good, "progressGoodId").filter(|key| !key.is_empty()) {
+            let path = ["shop", store, "progressInfo", key];
+            let Some(Value::Object(mut entry)) = state.get(&path) else {
+                continue;
+            };
+            let count = entry.get("count").and_then(value_i64).unwrap_or(0);
+            let order = entry.get("order").and_then(value_i64).unwrap_or(1);
+            if count != 0 || order != 1 {
+                entry.insert("count".to_string(), json!(0));
+                entry.insert("order".to_string(), json!(1));
+                state.set_value(&path, Value::Object(entry))?;
+            }
+        } else if kind == ShopListKind::High && good["item"]["type"] == "MATERIAL" {
+            if let Some(id) = field_str(good, "goodId") {
+                materials.push(id);
+            }
         }
     }
-    if changed {
-        state.set_value(&path, Value::Object(map))?;
+    if !materials.is_empty() {
+        let path = ["shop", store, "info"];
+        if let Some(Value::Array(mut info)) = state.get(&path) {
+            let mut changed = false;
+            for row in &mut info {
+                if field_str(row, "id").is_some_and(|id| materials.contains(&id))
+                    && field_i64(row, "count").is_some_and(|count| count > 0)
+                {
+                    row["count"] = json!(0);
+                    changed = true;
+                }
+            }
+            if changed {
+                state.set_value(&path, Value::Array(info))?;
+            }
+        }
     }
-    Ok(changed)
+    Ok(())
 }
 
 pub fn refresh_monthly_shop(
@@ -461,11 +468,8 @@ pub fn refresh_monthly_shop(
     if !tables.low_shop_ended(now) && state.get(&["shop", "LS", "info"]).is_some() {
         state.set_value(&["shop", "LS", "info"], json!([]))?;
     }
-    // PRTS 凭证交易所和 2026-11-11 官服存档表明，HS/CLASSIC 仅重置当月阶梯。
-    // info 含常驻皮肤和历史购买，旧月 progressInfo 也要保留。
-    let suffix = month_progress_suffix(now);
-    reset_scoped_progress(state, "HS", suffix)?;
-    reset_scoped_progress(state, "CLASSIC", suffix)?;
+    reset_voucher_month(state, tables, ShopListKind::High, month)?;
+    reset_voucher_month(state, tables, ShopListKind::Classic, month)?;
     reset_es_month_purchases(state)?;
     crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
     Ok(true)
@@ -527,14 +531,7 @@ fn buy_store_good(
                 if count != 1 {
                     return Err(RuleError::bad_request("阶梯商品一次只能购买一档"));
                 }
-                let outcome =
-                    buy_progress_tier(state, package, now, table, kind, progress_good_id)?;
-                if outcome.accepted {
-                    if let Some(pkg) = package {
-                        crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), 0)?;
-                    }
-                }
-                return Ok(outcome);
+                return buy_progress_tier(state, package, now, table, kind, progress_good_id);
             }
         }
         let Some((item_id, item_ty, item_count)) = good_item(&good) else {
@@ -584,6 +581,7 @@ fn buy_store_good(
                     ty: "CHAR".into(),
                 }]);
                 outcome.selected_char = Some(got);
+                record_voucher_mission(candidate, Some(package), now, store, cost)?;
                 Ok(outcome)
             });
         }
@@ -723,14 +721,8 @@ fn buy_store_good(
             now,
         )?;
     }
-    // 任务事件：商店购买（BuyShopItem，LS/HS/ES 计次；SOCIAL 计次与社交点消耗）。
-    if let Some(pkg) = package {
-        let social_point = if kind == ShopListKind::Social {
-            price.saturating_mul(count)
-        } else {
-            0
-        };
-        crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), social_point)?;
+    if let (ShopListKind::Social, Some(pkg)) = (kind, package) {
+        crate::mission::on_shop_purchase(state, pkg, now, store, price.saturating_mul(count))?;
     }
     Ok(BuyOutcome::accepted(items))
 }
@@ -800,18 +792,31 @@ fn settle_flat_good(
         return Ok(None);
     }
     record_purchase(state, store, good_id, count)?;
-    let (item_id, item_ty, item_count) = item;
-    let _ = item_count;
-    if qty <= 0 {
-        return Ok(Some(Vec::new()));
-    }
+    let (item_id, item_ty, _) = item;
     let items = grant_rewards(
         state,
         package,
         now,
         &[RewardBundle::new(item_id, qty, item_ty)],
     )?;
+    record_voucher_mission(state, package, now, store, total)?;
     Ok(Some(items))
+}
+
+// 普通商品、阶梯和自选合同均在实际扣费且发货成功后计一次，不按购买份数计。
+fn record_voucher_mission(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    store: &str,
+    cost: i64,
+) -> Result<(), RuleError> {
+    if cost > 0 && matches!(store, "LS" | "HS" | "ES") {
+        if let Some(pkg) = package {
+            crate::mission::on_shop_purchase(state, pkg, now, store, 0)?;
+        }
+    }
+    Ok(())
 }
 
 /// 信用商店附加写档：累计信用消费（干员解锁进度数据源）+ 干员合同购买数 + curShopId。
@@ -928,6 +933,7 @@ fn buy_progress_tier(
     if erato {
         firework_exchange::refresh_firework_exchange(state)?;
     }
+    record_voucher_mission(state, package, now, store, price)?;
     Ok(BuyOutcome::accepted(items))
 }
 
