@@ -300,37 +300,41 @@ impl Library {
             overview.operators.iter()
                 .map(|op| SearchText::new(&op.id, label(&self.catalog.operators, &op.id))).collect()
         });
-        let details = |op: &Operator| {
-            op.current_tmpl.as_deref().and_then(|id| self.catalog.operator_details.get(id))
-                .or_else(|| self.catalog.operator_details.get(&op.id))
-        };
-        let professions = std::iter::once((None, "全部职业".into())).chain(
-            overview.operators.iter().filter_map(|op| details(op)?.profession.as_deref())
-                .collect::<std::collections::BTreeSet<_>>().into_iter()
-                .map(|kind| (Some(kind.to_owned()), profession_name(kind).to_owned()))
-        ).collect();
-        let branches = overview.operators.iter().filter_map(|op| {
-            let detail = details(op)?;
-            if !self.profession.as_deref().is_none_or(|kind| detail.profession.as_deref() == Some(kind)) {
-                return None;
-            }
-            let branch = detail.branch.as_deref()?;
-            Some((branch.to_owned(), detail.branch_name.as_deref().unwrap_or(branch).to_owned()))
-        }).collect();
         let words: Vec<_> = key.query.split_whitespace().collect();
-        let mut indices: Vec<_> = overview.operators.iter().enumerate().filter_map(|(index, op)| {
-            let d = details(op);
-            (key.phase.is_none_or(|phase| op.phase == Some(phase))
-                && key.profession.as_deref().is_none_or(|kind| d.and_then(|d| d.profession.as_deref()) == Some(kind))
-                && key.branch.as_deref().is_none_or(|kind| d.and_then(|d| d.branch.as_deref()) == Some(kind))
-                && operators[index].matches(&words)).then_some(index)
-        }).collect();
-        indices.sort_by(|a, b| {
+        let mut kinds = std::collections::BTreeSet::new();
+        let mut branch_names = std::collections::BTreeMap::new();
+        let mut matches = Vec::new();
+        for (index, op) in overview.operators.iter().enumerate() {
+            let detail = op.current_tmpl.as_deref().and_then(|id| self.catalog.operator_details.get(id))
+                .or_else(|| self.catalog.operator_details.get(&op.id));
+            let profession = detail.and_then(|d| d.profession.as_deref());
+            if let Some(kind) = profession {
+                kinds.insert(kind);
+            }
+            if key.profession.as_deref().is_some_and(|kind| profession != Some(kind)) {
+                continue;
+            }
+            let branch = detail.and_then(|d| d.branch.as_deref());
+            if let Some(id) = branch {
+                branch_names.insert(id, detail.and_then(|d| d.branch_name.as_deref()).unwrap_or(id));
+            }
+            if key.phase.is_none_or(|phase| op.phase == Some(phase))
+                && key.branch.as_deref().is_none_or(|kind| branch == Some(kind))
+                && operators[index].matches(&words)
+            {
+                matches.push((index, label(&self.catalog.operators, &op.id), detail.and_then(|d| d.stars)));
+            }
+        }
+        let professions = std::iter::once((None, "全部职业".into())).chain(
+            kinds.into_iter().map(|kind| (Some(kind.to_owned()), profession_name(kind).to_owned()))
+        ).collect();
+        let branches = branch_names.into_iter().map(|(id, name)| (id.to_owned(), name.to_owned())).collect();
+        matches.sort_by(|(a, a_name, a_stars), (b, b_name, b_stars)| {
             let (a, b) = (&overview.operators[*a], &overview.operators[*b]);
-            let name = || label(&self.catalog.operators, &a.id).cmp(label(&self.catalog.operators, &b.id));
+            let name = || a_name.cmp(b_name);
             let order = match key.sort {
                 OperatorSort::Name => if key.ascending { name() } else { name().reverse() },
-                OperatorSort::Rarity => optional_order(details(a).and_then(|d| d.stars), details(b).and_then(|d| d.stars), key.ascending),
+                OperatorSort::Rarity => optional_order(*a_stars, *b_stars, key.ascending),
                 OperatorSort::Level => optional_order(a.level.map(|lv| (lv, a.exp.unwrap_or(0))), b.level.map(|lv| (lv, b.exp.unwrap_or(0))), key.ascending),
                 OperatorSort::Phase => optional_order(a.phase.map(|phase| (phase, a.level.unwrap_or(0))), b.phase.map(|phase| (phase, b.level.unwrap_or(0))), key.ascending),
                 OperatorSort::Potential => optional_order(a.potential, b.potential, key.ascending),
@@ -340,6 +344,7 @@ impl Library {
             };
             order.then_with(name).then_with(|| a.id.cmp(&b.id)).then_with(|| a.instance_id.cmp(&b.instance_id))
         });
+        let indices = matches.into_iter().map(|(index, _, _)| index).collect();
         let selection = Rc::new(OperatorSelection { indices, professions, branches });
         cache.operator_selection = Some((key, selection.clone()));
         selection

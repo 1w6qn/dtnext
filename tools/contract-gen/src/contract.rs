@@ -53,9 +53,10 @@ impl Contracts {
             endpoints.extend(domain);
         }
         let rows = validate::build_rows(&endpoints)?;
+        drop(endpoints);
         let declarations = validate::declarations(&rows)?;
         let surface_file: SurfaceFile = read_json(surface_path)?;
-        let surface = validate::build_surface(&surface_file, &rows)?;
+        let surface = validate::build_surface(surface_file.codes, &rows)?;
         let type_map = read_json(type_map_path)?;
         validate::validate_types(&rows, &type_map)?;
         let errors_file: ErrorsFile = read_json(errors_path)?;

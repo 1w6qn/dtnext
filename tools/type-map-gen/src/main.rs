@@ -287,16 +287,13 @@ fn scan_tree(root: &Path) -> Result<Scan> {
     }
     paths.sort();
 
+    let protocol_dir = root.join("Assembly-CSharp").join("Torappu");
     let mut scan = Scan::default();
     for path in &paths {
         let source = std::fs::read_to_string(path).unwrap_or_default();
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let relative = path.strip_prefix(root).unwrap_or(path);
         scan.files += 1;
-        scan_file(&source, &relative, is_root_protocol(&relative), &mut scan);
+        scan_file(&source, relative, path.parent() == Some(protocol_dir.as_path()), &mut scan);
     }
     scan.binds
         .sort_by(|a, b| a.path.cmp(&b.path).then(a.response.cmp(&b.response)));
@@ -305,44 +302,24 @@ fn scan_tree(root: &Path) -> Result<Scan> {
     Ok(scan)
 }
 
-/// Protocol classes live directly under Assembly-CSharp/Torappu/*.cs (one class per file).
-fn is_root_protocol(relative: &str) -> bool {
-    let parts: Vec<&str> = relative.split('/').collect();
-    parts.len() == 3
-        && parts[0] == "Assembly-CSharp"
-        && parts[1] == "Torappu"
-        && parts[2].ends_with(".cs")
-}
-
-fn scan_file(source: &str, relative: &str, root_protocol: bool, scan: &mut Scan) {
-    let mut current: Option<String> = None;
-    let mut in_body = false;
+fn scan_file(source: &str, relative: &Path, root_protocol: bool, scan: &mut Scan) {
+    let mut current = None;
     for raw_line in source.lines() {
         let line = raw_line.trim();
         if let Some((name, base)) = parse_class_decl(line) {
-            scan.classes.entry(name.clone()).or_insert(ClassInfo {
+            scan.classes.entry(name.to_owned()).or_insert(ClassInfo {
                 base,
                 root_protocol,
                 fields: Vec::new(),
             });
-            current = Some(name);
-            in_body = true;
+            current = root_protocol.then_some(name);
             continue;
         }
-        if !in_body {
-            continue;
-        }
+        let Some(class_name) = current else { continue };
         if line == "}" {
-            in_body = false;
             current = None;
             continue;
         }
-        if !root_protocol {
-            continue;
-        }
-        let Some(class_name) = current.as_ref() else {
-            continue;
-        };
         let Some(field) = parse_field(line) else {
             continue;
         };
@@ -361,15 +338,13 @@ fn scan_file(source: &str, relative: &str, root_protocol: bool, scan: &mut Scan)
     }
 }
 
-fn parse_class_decl(line: &str) -> Option<(String, Option<String>)> {
-    if !line.starts_with("public ") || !line.contains(" class ") {
+fn parse_class_decl(line: &str) -> Option<(&str, Option<String>)> {
+    if !line.starts_with("public ") {
         return None;
     }
-    let after = &line[line.find(" class ")? + " class ".len()..];
-    let name: String = after
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-        .collect();
+    let (_, after) = line.split_once(" class ")?;
+    let len = after.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
+    let name = &after[..len];
     if name.is_empty() {
         return None;
     }
@@ -421,12 +396,12 @@ fn parse_field(line: &str) -> Option<FieldInfo> {
     })
 }
 
-fn parse_binds(source: &str, relative: &str) -> Vec<Bind> {
+fn parse_binds(source: &str, relative: &Path) -> Vec<Bind> {
     let mut out = Vec::new();
     let mut cursor = 0usize;
     while let Some(found) = source[cursor..].find("BindToResponse") {
         let after_name = cursor + found + "BindToResponse".len();
-        let line_no = source[..cursor + found].lines().count();
+        let start = cursor + found;
         cursor = after_name;
         let Some(rest) = source[after_name..].strip_prefix('<') else {
             continue;
@@ -442,6 +417,8 @@ fn parse_binds(source: &str, relative: &str) -> Vec<Bind> {
             continue;
         };
         let Some(end) = tail.find('"') else { continue };
+        let line_no = source[..start].lines().count();
+        let relative = relative.to_string_lossy().replace('\\', "/");
         out.push(Bind {
             path: normalize_path(&tail[..end]),
             response: class.to_string(),
@@ -600,32 +577,32 @@ fn best_match(words: &[String], candidates: &Candidates<'_>) -> Option<(String, 
 }
 
 fn response_envelope(class: &str, classes: &BTreeMap<String, ClassInfo>) -> &'static str {
-    let mut cursor = Some(class.to_string());
+    let mut cursor = Some(class);
     for _ in 0..6 {
         let Some(name) = cursor else { break };
-        match name.as_str() {
+        match name {
             "PlayerDeltaResponse" => return "delta",
             "PlayerInitResponse" => return "init",
             _ => {}
         }
-        cursor = classes.get(&name).and_then(|info| info.base.clone());
+        cursor = classes.get(name).and_then(|info| info.base.as_deref());
     }
     "plain"
 }
 
 fn resolved_fields(class: &str, classes: &BTreeMap<String, ClassInfo>) -> Vec<FieldInfo> {
-    let mut chain: Vec<Vec<FieldInfo>> = Vec::new();
-    let mut cursor = Some(class.to_string());
+    let mut chain: Vec<&[FieldInfo]> = Vec::with_capacity(6);
+    let mut cursor = Some(class);
     for _ in 0..6 {
         let Some(name) = cursor else { break };
-        let Some(info) = classes.get(&name) else {
+        let Some(info) = classes.get(name) else {
             break;
         };
-        chain.push(info.fields.clone());
-        cursor = info.base.clone();
+        chain.push(&info.fields);
+        cursor = info.base.as_deref();
     }
     let mut out: Vec<FieldInfo> = Vec::new();
-    for fields in chain.iter().rev() {
+    for fields in chain.into_iter().rev() {
         for field in fields {
             if !out.iter().any(|existing| existing.name == field.name) {
                 out.push(field.clone());

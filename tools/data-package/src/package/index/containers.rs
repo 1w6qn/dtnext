@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Field {
     pub name: String,
-    pub ty: String,
     pub slot: usize,
+    pub ty: String,
 }
 
 #[derive(Debug, Clone)]
@@ -122,35 +122,16 @@ pub fn write_schema_json(
         }
     }
 
-    let class_json: serde_json::Map<String, serde_json::Value> = classes
-        .iter()
-        .map(|(name, fields)| {
-            let list: Vec<serde_json::Value> = fields
-                .iter()
-                .map(|f| serde_json::json!({"name": f.name, "ty": f.ty, "slot": f.slot}))
-                .collect();
-            (name.to_string(), serde_json::Value::Array(list))
-        })
-        .collect();
-    let enum_json: serde_json::Map<String, serde_json::Value> = enums
-        .iter()
-        .map(|(name, members)| {
-            let obj: serde_json::Map<String, serde_json::Value> = members
-                .iter()
-                .map(|(k, v)| (k.clone(), serde_json::json!(v)))
-                .collect();
-            (name.to_string(), serde_json::Value::Object(obj))
-        })
-        .collect();
-
-    let doc = serde_json::json!({
-        "version": 1,
-        "classes": serde_json::Value::Object(class_json),
-        "enums": serde_json::Value::Object(enum_json),
-    });
+    #[derive(serde::Serialize)]
+    struct SchemaDoc<'a> {
+        classes: BTreeMap<&'a str, &'a Vec<Field>>,
+        enums: BTreeMap<&'a str, &'a BTreeMap<String, i64>>,
+        version: u32,
+    }
+    let doc = SchemaDoc { classes, enums, version: 1 };
     std::fs::write(out_path, serde_json::to_vec(&doc)?)
         .with_context(|| format!("write schema json {}", out_path.display()))?;
-    Ok((classes.len(), enums.len()))
+    Ok((doc.classes.len(), doc.enums.len()))
 }
 
 fn index_string(buf: &[u8], offset: usize) -> Option<String> {

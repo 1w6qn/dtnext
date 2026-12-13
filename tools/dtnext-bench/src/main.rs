@@ -383,36 +383,45 @@ impl PhaseRequests {
 
 const LATENCY_BATCH_SIZE: usize = 64;
 
-struct OperationHistograms {
+#[derive(Clone, Copy, Default)]
+struct RequestCounts {
+    ok: u64,
+    failed: u64,
+}
+
+struct OperationMetrics {
+    counts: RequestCounts,
     total: Histogram<u64>,
     paced: Option<(Histogram<u64>, Histogram<u64>)>,
 }
 
 // 每个连接仅暂存固定数量的原始样本，避免按连接复制整组直方图。
-struct LatencyBatch<'a> {
-    histograms: &'a Mutex<Vec<OperationHistograms>>,
+struct ConnectionMetrics<'a> {
+    shared: &'a Mutex<Vec<OperationMetrics>>,
+    counts: Vec<RequestCounts>,
     samples: Vec<(usize, u64, u64)>,
 }
 
-impl LatencyBatch<'_> {
+impl ConnectionMetrics<'_> {
     fn record(&mut self, op: usize, slot: Instant, started: Instant) {
         let end = Instant::now();
         let total = end.duration_since(slot).as_nanos() as u64;
         let delay = started.duration_since(slot).as_nanos() as u64;
         self.samples.push((op, total, delay));
         if self.samples.len() == LATENCY_BATCH_SIZE {
-            self.flush();
+            self.flush(&[]);
         }
     }
 
-    fn flush(&mut self) {
-        if self.samples.is_empty() {
-            return;
-        }
+    fn flush(&mut self, counts: &[RequestCounts]) {
         let samples = self.samples.drain(..);
-        if let Ok(mut histograms) = self.histograms.lock() {
+        if let Ok(mut shared) = self.shared.lock() {
+            for (op, local) in shared.iter_mut().zip(counts) {
+                op.counts.ok += local.ok;
+                op.counts.failed += local.failed;
+            }
             for (op, total, delay) in samples {
-                let hist = &mut histograms[op];
+                let hist = &mut shared[op];
                 let _ = hist.total.record((total / 1000).max(1));
                 if let Some((dispatch, request)) = &mut hist.paced {
                     let _ = dispatch.record(delay / 1000);
@@ -423,9 +432,10 @@ impl LatencyBatch<'_> {
     }
 }
 
-impl Drop for LatencyBatch<'_> {
+impl Drop for ConnectionMetrics<'_> {
     fn drop(&mut self) {
-        self.flush();
+        let counts = std::mem::take(&mut self.counts);
+        self.flush(&counts);
     }
 }
 
@@ -437,23 +447,18 @@ async fn run_phase(
     record: bool,
     duration: Duration,
 ) -> PhaseStats {
-    let hist = Arc::new(Mutex::new(
+    let metrics = Arc::new(Mutex::new(
         (0..ops.len())
             .map(|_| {
                 let histogram = || Histogram::<u64>::new(3).expect("histogram");
-                OperationHistograms {
+                OperationMetrics {
+                    counts: RequestCounts::default(),
                     total: histogram(),
                     paced: (args.rate > 0 && record).then(|| (histogram(), histogram())),
                 }
             })
             .collect::<Vec<_>>(),
     ));
-    let ok = Arc::new((0..ops.len()).map(|_| AtomicU64::new(0)).collect::<Vec<_>>());
-    let failed = Arc::new(
-        (0..ops.len())
-            .map(|_| AtomicU64::new(0))
-            .collect::<Vec<_>>(),
-    );
     let uid_seq = Arc::new(AtomicU64::new(0));
     let uid_count = (args.uid_count > 0).then_some(args.uid_count);
     let secret = HeaderValue::try_from(args.secret.as_str()).ok();
@@ -477,16 +482,15 @@ async fn run_phase(
         let client = client.clone();
         let ops = Arc::clone(&ops);
         let schedule = Arc::clone(&schedule);
-        let hist = Arc::clone(&hist);
-        let ok = Arc::clone(&ok);
-        let failed = Arc::clone(&failed);
+        let metrics = Arc::clone(&metrics);
         let requests = Arc::clone(&requests);
         let uid_seq = Arc::clone(&uid_seq);
         let uid_prefix = args.uid_prefix.clone();
         let secret = secret.clone();
         tasks.push(tokio::spawn(async move {
-            let mut latency = LatencyBatch {
-                histograms: &hist,
+            let mut local = ConnectionMetrics {
+                shared: &metrics,
+                counts: vec![RequestCounts::default(); ops.len()],
                 samples: Vec::with_capacity(if record { LATENCY_BATCH_SIZE } else { 0 }),
             };
             while let Some((seq, slot)) = requests.next().await {
@@ -496,7 +500,7 @@ async fn run_phase(
                     .filter(|_| op.auth)
                     .map(|count| uid_seq.fetch_add(1, Ordering::Relaxed) % count);
                 let Some(req) = op.request(&uid_prefix, uid_no, secret.as_ref()) else {
-                    failed[op_idx].fetch_add(1, Ordering::Relaxed);
+                    local.counts[op_idx].failed += 1;
                     break;
                 };
                 let Some(started) = requests.start_time() else {
@@ -507,17 +511,17 @@ async fn run_phase(
                         let status = resp.status();
                         let complete = drain_body(resp.into_body()).await.is_ok();
                         if status.is_success() && complete {
-                            ok[op_idx].fetch_add(1, Ordering::Relaxed);
+                            local.counts[op_idx].ok += 1;
                             if record {
                                 let begin = if requests.pacer.is_some() { slot } else { started };
-                                latency.record(op_idx, begin, started);
+                                local.record(op_idx, begin, started);
                             }
                         } else {
-                            failed[op_idx].fetch_add(1, Ordering::Relaxed);
+                            local.counts[op_idx].failed += 1;
                         }
                     }
                     Err(_) => {
-                        failed[op_idx].fetch_add(1, Ordering::Relaxed);
+                        local.counts[op_idx].failed += 1;
                     }
                 }
             }
@@ -537,11 +541,10 @@ async fn run_phase(
     }
     let operations: Vec<_> = ops
         .iter()
-        .zip(hist.lock().expect("histograms").iter())
+        .zip(metrics.lock().expect("operation metrics").iter())
         .enumerate()
         .map(|(index, (op, hist))| {
-            let ok = ok[index].load(Ordering::Relaxed);
-            let failed = failed[index].load(Ordering::Relaxed);
+            let RequestCounts { ok, failed } = hist.counts;
             OperationStats {
                 name: op.name.clone(),
                 ok,
