@@ -88,6 +88,7 @@ impl ShardWorker {
         Ok(reply)
     }
 
+    // 前台活动命令只追加事件，由提交层统一取回；后台刷新留给账号同步。
     pub(super) fn commit_package_request(
         &mut self,
         uid: &str,
@@ -96,7 +97,7 @@ impl ShardWorker {
         missing_package: &'static str,
         action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult<Vec<u8>>,
     ) -> ShardResult {
-        self.commit_reward_request(uid, now, operation, |player, package| {
+        self.commit_event_request(uid, now, operation, |player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable(missing_package))?;
             action(player, package).map(ShardReply::plain)
         })

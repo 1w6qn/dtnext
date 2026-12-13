@@ -3,25 +3,6 @@ use serde_json::Value;
 
 use crate::ShardError;
 
-pub(crate) fn attach(
-    state: &mut PlayerState,
-    bytes: Vec<u8>,
-    matches: impl Fn(&str) -> bool,
-) -> Result<Vec<u8>, ShardError> {
-    attach_matching(state, bytes, |path, _| matches(path))
-}
-
-pub(crate) fn attach_edition(
-    state: &mut PlayerState,
-    bytes: Vec<u8>,
-    activity_id: &str,
-    paths: &[&str],
-) -> Result<Vec<u8>, ShardError> {
-    attach_matching(state, bytes, |path, payload| {
-        paths.contains(&path) && payload["actId"] == activity_id
-    })
-}
-
 pub(crate) fn attach_matching(
     state: &mut PlayerState,
     bytes: Vec<u8>,

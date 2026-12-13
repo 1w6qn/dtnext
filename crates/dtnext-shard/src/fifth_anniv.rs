@@ -20,12 +20,8 @@ impl ShardWorker {
             let seed = rand::random::<u64>();
             let outcome = fifth_anniv::handle(&mut player.player, package, now, command, seed)?;
             let delta = player.take_delta_part();
-            let bytes = encode(outcome, delta.as_bytes())
-                .map_err(|err| ShardError::internal(err.to_string()))?;
-            let bytes = crate::activities::push::attach(&mut player.player, bytes, |path| {
-                matches!(path, "exploreUnlock" | "exploreUnlockNewStage")
-            })?;
-            Ok(bytes)
+            encode(outcome, delta.as_bytes())
+                .map_err(|err| ShardError::internal(err.to_string()))
         })
     }
 }

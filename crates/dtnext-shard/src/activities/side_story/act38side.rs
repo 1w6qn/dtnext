@@ -39,9 +39,7 @@ impl ShardWorker {
                     response::firework_save_plate_slots_body(delta.as_bytes())
                 }
             };
-            crate::activities::push::attach(&mut player.player, body, |path| {
-                matches!(path, "fireworkUnlock" | "fireworkPlateUnlock" | "fireworkAnimalUnlock")
-            })
+            Ok(body)
         })
     }
 }
