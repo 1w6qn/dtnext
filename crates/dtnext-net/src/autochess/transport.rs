@@ -80,6 +80,7 @@ struct Ticket<'a> {
     team: bool,
     cooperative: bool,
     legacy_season: bool,
+    chat_revision: u64,
 }
 
 impl Ticket<'_> {
@@ -93,6 +94,9 @@ impl Ticket<'_> {
         args["serverId"] = json!(self.join.server_id);
         args["serverToken"] = json!(self.join.server_token);
         args["command"] = json!(command);
+        if self.cooperative && command != "connect" {
+            args["chatSince"] = json!(self.chat_revision);
+        }
         let deadline = time::Instant::now() + JOIN_TIMEOUT;
         let admission = state
             .handle_for(self.join.uid)
@@ -115,6 +119,24 @@ impl Ticket<'_> {
                 io::Error::new(kind, String::from_utf8_lossy(&error.body).into_owned())
             })?;
         dtnext_json::from_slice(&response.bytes).map_err(io::Error::other)
+    }
+
+    async fn send_pending_chats(
+        &mut self,
+        writer: &mut (impl AsyncWrite + Unpin),
+        response: &mut Value,
+    ) -> io::Result<()> {
+        let Some(Value::Array(chats)) = response.as_object_mut().and_then(|row| row.remove("chats")) else {
+            return Ok(());
+        };
+        for chat in chats {
+            let Some(revision) = chat["revision"].as_u64().filter(|rev| *rev > self.chat_revision) else {
+                continue;
+            };
+            send_chat(writer, self, &chat).await?;
+            self.chat_revision = revision;
+        }
+        Ok(())
     }
 
     fn project(&self, snapshot: &Value, initial: bool) -> io::Result<Frame> {
@@ -192,6 +214,7 @@ async fn connection(
         team,
         cooperative: room_code || room_scene,
         legacy_season: false,
+        chat_revision: 0,
     };
     let valid_uid = state.autochess_uid_is_valid(ticket.join.uid);
     let joined = if valid_shape && valid_uid {
@@ -228,6 +251,7 @@ async fn connection(
         return Ok(());
     };
     ticket.legacy_season = snapshot["legacySeason"] == true;
+    ticket.chat_revision = snapshot["revision"].as_u64().unwrap_or_default();
     send(&mut writer, ticket.project(&snapshot, true)?).await?;
     // A fresh/rejoined scene already receives current holdings via the
     // full-state packet. Only events after that baseline need a toast.
@@ -250,9 +274,10 @@ async fn connection(
                     _ = boss_tick.tick(), if is_boss_battle(&snapshot) => {
                         let frame_round = number(&snapshot, "round");
                         if ticket.cooperative {
-                            let updated = ticket.command(state, clock, "tick", json!({
+                            let mut updated = ticket.command(state, clock, "tick", json!({
                                 "observer":observer, "frameSequence":next_step, "frameRound":frame_round,
                             })).await?;
+                            ticket.send_pending_chats(&mut writer, &mut updated).await?;
                             if updated["bossFrame"] == true {
                                 let actions = &updated["actions"];
                                 if actions.as_array().is_some_and(|actions| !actions.is_empty()) {
@@ -292,7 +317,7 @@ async fn connection(
                     _ = ticks.tick() => {
                         let end = number(&snapshot, "deadline");
                         if (ticket.cooperative && !is_boss_battle(&snapshot)) || (end > 0 && snapshot["phase"] != "battle" && clock.server_time_seconds() >= end) {
-                            let updated = match ticket.command(state, clock, "tick", json!({"observer":observer})).await {
+                            let mut updated = match ticket.command(state, clock, "tick", json!({"observer":observer})).await {
                                 Ok(updated) if updated["left"] != true => updated,
                                 Ok(_) => {
                                     if ticket.team { send(&mut writer, team_frame(TeamNotification::Leave)?).await?; }
@@ -304,6 +329,7 @@ async fn connection(
                                 }
                                 Err(error) => return Err(error),
                             };
+                            ticket.send_pending_chats(&mut writer, &mut updated).await?;
                             if !ticket.cooperative || updated["revision"] != snapshot["revision"] {
                                 send_update(&mut writer, &ticket, &snapshot, &updated).await?;
                                 send_beacon_gifts(&mut writer, &ticket, &updated, &mut seen_gifts).await?;
@@ -359,7 +385,8 @@ async fn connection(
                     send(&mut writer, team_frame(TeamNotification::Leave)?).await?;
                     return Ok(());
                 }
-                Ok(updated) => {
+                Ok(mut updated) => {
+                    ticket.send_pending_chats(&mut writer, &mut updated).await?;
                     send_update(&mut writer, &ticket, &snapshot, &updated).await?;
                     snapshot = updated;
                 }
@@ -425,7 +452,8 @@ async fn connection(
             let capture_report = (command == "selfBattleFinish" && !ticket.cooperative && !ticket.legacy_season)
                 .then(|| capture.map(|capture| (capture.clone(), args.clone()))).flatten();
             match ticket.command(state, clock, command, args).await {
-                Ok(updated) => {
+                Ok(mut updated) => {
+                    ticket.send_pending_chats(&mut writer, &mut updated).await?;
                     if let Some((capture, report)) = capture_report {
                         if let Err(error) = capture.record(&snapshot, &updated, &report) {
                             tracing::warn!(%error, "AutoChess local round capture failed");
@@ -500,11 +528,7 @@ async fn connection(
                         }
                         Reply::Phase if changed => Some(ticket.project(&snapshot, false)?),
                         Reply::Phase => None,
-                        Reply::BossActions | Reply::Silent => None,
-                        Reply::Chat => {
-                            send_chat(&mut writer, &ticket, &snapshot).await?;
-                            None
-                        }
+                        Reply::BossActions | Reply::Silent | Reply::Chat => None,
                         Reply::Preparation if command == "selfChoicePick" => Some(
                             projection::battle_status(&snapshot, BattleProjection::OwnPreparation, ticket.legacy_season)?,
                         ),
@@ -608,9 +632,6 @@ async fn send_update(
     previous: &Value,
     current: &Value,
 ) -> io::Result<()> {
-    if current["chat"] != previous["chat"] && !current["chat"].is_null() {
-        send_chat(writer, ticket, current).await?;
-    }
     if !ticket.team
         && ticket.cooperative
         && previous["phase"] == "specialPreparation"
@@ -747,9 +768,8 @@ async fn send_beacon_gifts(
 async fn send_chat(
     writer: &mut (impl AsyncWrite + Unpin),
     ticket: &Ticket<'_>,
-    current: &Value,
+    chat: &Value,
 ) -> io::Result<()> {
-    let chat = &current["chat"];
     let uid = string(chat, "uid");
     let emoji_group = string(chat, "group");
     let emoji_id = string(chat, "emoji");

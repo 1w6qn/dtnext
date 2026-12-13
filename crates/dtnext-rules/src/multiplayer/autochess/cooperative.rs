@@ -1,7 +1,9 @@
 use super::*;
 use super::super::titles;
+use std::collections::VecDeque;
 
 const MAX_SEATS: usize = 4;
+const CHAT_HISTORY_LIMIT: usize = 32;
 const MIN_SEATS: usize = 2;
 const BUILDING_TTL_SECONDS: i64 = 15 * 60;
 const FINISHED_TTL_SECONDS: i64 = 24 * 60 * 60;
@@ -56,7 +58,8 @@ pub struct Room {
     #[serde(default)]
     special_queue: Option<SpecialPreparation>,
     disbanded: bool,
-    last_chat: Option<Chat>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    chats: VecDeque<Chat>,
     first_leave: Option<String>,
 }
 
@@ -438,7 +441,7 @@ impl Room {
             delivered_beacon_gifts: Vec::new(),
             special_queue: None,
             disbanded: false,
-            last_chat: None,
+            chats: VecDeque::new(),
             first_leave: None,
         })
     }
@@ -521,6 +524,13 @@ impl Room {
                     .map(|seat| seat.run.round)
             })
             .flatten()
+    }
+
+    pub fn chats_after(&self, revision: u64) -> Option<Value> {
+        if self.chats.back()?.revision <= revision {
+            return None;
+        }
+        Some(json!(self.chats.iter().filter(|chat| chat.revision > revision).collect::<Vec<_>>()))
     }
 
     pub fn boss_frame(
@@ -1987,7 +1997,10 @@ impl Room {
                 if group.is_empty() || group.len() > 64 || emoji.is_empty() || emoji.len() > 64 {
                     return Err(RuleError::bad_request("无效的卫戍协议表情"));
                 }
-                self.last_chat = Some(Chat {
+                if self.chats.len() == CHAT_HISTORY_LIMIT {
+                    self.chats.pop_front();
+                }
+                self.chats.push_back(Chat {
                     revision: self.revision.saturating_add(1),
                     uid: uid.to_owned(),
                     group: group.to_owned(),
@@ -2323,7 +2336,6 @@ impl Room {
         view["modeRange"] = json!(self.match_range);
         view["revision"] = json!(self.revision);
         view["cooperative"] = json!(true);
-        view["chat"] = json!(self.last_chat);
         if !team && !self.delivered_beacon_gifts.is_empty() {
             let gifts: Vec<_> = self.delivered_beacon_gifts.iter()
                 .filter(|gift| gift.recipient == Some(index))
