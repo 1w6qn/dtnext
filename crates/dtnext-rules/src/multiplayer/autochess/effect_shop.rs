@@ -306,11 +306,10 @@ impl EffectState {
             if self.strategy_equipment_progress >= threshold {
                 self.strategy_equipment_progress -= threshold;
                 for _ in 0..positive(&buff, "count2")? {
-                    if let Some(id) =
-                        economy.draw_equipment_up_to(context.season, economy.shop_level)?
-                    {
-                        self.grant_or_defer_equipment(context.season, economy, &id)?;
-                    }
+                    let Some(id) = economy.draw_equipment_up_to(context.season, economy.shop_level)? else {
+                        break;
+                    };
+                    self.grant_selected_equipment(context.season, economy, &id)?;
                 }
             }
         }
@@ -404,7 +403,7 @@ impl EffectState {
         Ok(())
     }
 
-    pub(super) fn grant_or_defer_equipment(
+    pub(super) fn grant_fixed_equipment(
         &mut self,
         season: &Value,
         economy: &mut Economy,
@@ -447,15 +446,18 @@ impl EffectState {
     ) -> Result<(), RuleError> {
         let (common, rare) = garrison_pools::equipment_cards(season, pool_id)?;
         for _ in 0..count {
-            let pool = if !rare.is_empty() && economy.sample(garrison_pools::RARE_ODDS) == Some(0) {
-                &rare
+            let pools = if !rare.is_empty() && economy.sample(garrison_pools::RARE_ODDS) == Some(0) {
+                [&rare, &common]
             } else {
-                &common
+                [&common, &rare]
             };
-            let Some(index) = economy.sample_equipment(season, pool.iter().copied(), false) else {
+            let selected = pools.into_iter().filter(|pool| !pool.is_empty()).find_map(|pool| {
+                economy.sample_equipment(season, pool.iter().copied(), false).map(|index| pool[index])
+            });
+            let Some(chess_id) = selected else {
                 break;
             };
-            self.grant_or_defer_equipment(season, economy, pool[index])?;
+            self.grant_selected_equipment(season, economy, chess_id)?;
         }
         Ok(())
     }
