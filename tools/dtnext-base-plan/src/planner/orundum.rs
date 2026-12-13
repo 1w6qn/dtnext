@@ -340,15 +340,7 @@ impl Model<'_> {
                 break;
             }
             let mut trial = state.fork();
-            let outcome = rules::accelerate_order(
-                &mut trial,
-                self.tick.trading,
-                slot,
-                id,
-                Some(budget - spent),
-                now,
-                Some(self.package),
-            )?;
+            let outcome = self.accelerate_trade(&mut trial, slot, id, budget - spent, now)?;
             if !outcome.applied || outcome.drone_cost <= 0 || outcome.drone_cost > budget - spent {
                 break;
             }

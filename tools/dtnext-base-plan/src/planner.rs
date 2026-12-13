@@ -19,7 +19,9 @@ mod candidates;
 mod history;
 use history::History;
 mod model;
+mod operations;
 mod orundum;
+mod replay;
 pub use orundum::OrundumPlan;
 mod report;
 pub(crate) use report::SolvedPlan;
@@ -647,19 +649,22 @@ impl Model<'_> {
                     if !outcome.accepted {
                         return Ok(None);
                     }
-                    rules::recompute_char_scales_at(state, Some(self.package), start)?;
+                    self.refresh_factory(state, std::slice::from_ref(slot), start)?;
                     true
                 }
-                Action::TradeGold(slot) => rules::change_strategy(state, slot, "O_GOLD")?.changed,
-                Action::TradeOrundum(slot) => {
-                    let outcome = rules::change_sale_solution(
-                        state,
-                        self.tick.trading,
-                        slot,
-                        Some("O_DIAMOND"),
-                        None,
+                Action::TradeGold(slot) | Action::TradeOrundum(slot) => {
+                    let strategy = if matches!(action, Action::TradeGold(_)) {
+                        "O_GOLD"
+                    } else {
+                        "O_DIAMOND"
+                    };
+                    let outcome = rules::trading::change_strategy_with_constants(
+                        state, self.tick.trading, slot, strategy,
                     )?;
-                    if !outcome.room_found || outcome.strategy_locked {
+                    if !outcome.room_found
+                        || state.get_str(&["building", "rooms", "TRADING", slot, "strategy"])
+                            .as_deref() != Some(strategy)
+                    {
                         return Ok(None);
                     }
                     outcome.changed
@@ -776,15 +781,7 @@ impl Model<'_> {
                 .map(|r| r.id.clone())
                 .collect();
             if !collect.is_empty() {
-                rules::settle_manufacture(
-                    state,
-                    Some(self.package),
-                    self.tick.formulas,
-                    &collect,
-                    1,
-                    self.input_capacity,
-                    end,
-                )?;
+                self.collect(state, &collect, 1, end)?;
             }
             let mut end_ops = Vec::new();
             if !collect.is_empty() {
@@ -1130,6 +1127,7 @@ pub(crate) fn solve(
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
     let mut model =
         Model::from_building(package, &options, tick, &mut state, starting_bars, with_details)?;
+    let opening = state.fork();
     let baseline = Node {
         state,
         lmd: 0,
@@ -1145,8 +1143,15 @@ pub(crate) fn solve(
     };
     let search::SearchResult { baseline, best, evaluated } =
         search::run(&mut model, baseline, shifts, finish, budget)?;
+    let replay = model.verify(&opening, &best, true)
+        .map_err(|e| anyhow::anyhow!("planned actions failed offline replay: {e:#}"))?;
+    if with_details {
+        model.verify(&opening, &baseline, false)
+            .map_err(|e| anyhow::anyhow!("baseline failed offline replay: {e:#}"))?;
+    }
     let details = with_details.then(|| json!({
         "method": "bounded_beam_real_rules", "provenOptimal": false,
+        "replay": {"verified":true, "scope":"offline_building_rules", "best":replay},
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
         "contentHash": package.content_hash,
         "evaluatedCandidates": evaluated, "openingGoldBars": starting_bars, "openingGoldReserve": model.reserve,

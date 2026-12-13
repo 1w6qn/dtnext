@@ -1,0 +1,323 @@
+//! 从同一规划起点按输出动作重新执行，不复用候选、搜索、选单或无人机决策。
+use super::*;
+use anyhow::Context;
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "route",
+    content = "body",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Operation {
+    #[serde(rename = "/building/assignChar")]
+    Assign {
+        room_slot_id: String,
+        char_inst_id_list: Vec<i64>,
+    },
+    #[serde(rename = "/building/changeManufactureSolution")]
+    Manufacture {
+        room_slot_id: String,
+        target_formula_id: String,
+        solution_count: i64,
+    },
+    #[serde(rename = "/building/changeStrategy")]
+    Strategy { slot_id: String, strategy: String },
+    #[serde(rename = "/building/settleManufacture")]
+    Collect {
+        room_slot_id_list: Vec<String>,
+        supplement: i64,
+    },
+    #[serde(rename = "/building/deliveryOrder")]
+    Deliver { slot_id: String, order_id: i64 },
+    #[serde(rename = "/building/accelerateOrder")]
+    TradeBoost {
+        slot_id: String,
+        order_id: i64,
+        cost: i64,
+    },
+    #[serde(rename = "/building/accelerateSolution")]
+    FactoryBoost { slot_id: String, cost: Option<i64> },
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Verified {
+    shifts: usize,
+    actions: usize,
+    deliveries: usize,
+    drones_spent: i64,
+    natural_drones_recovered: i64,
+}
+
+impl Model<'_> {
+    fn replay_action(
+        &self,
+        state: &mut PlayerState,
+        raw: &Value,
+        now: i64,
+        start: bool,
+        rooms: &mut BTreeSet<String>,
+        stats: &mut Verified,
+    ) -> Result<()> {
+        let action = Operation::deserialize(raw)?;
+        let at_start = matches!(
+            &action,
+            Operation::Assign { .. } | Operation::Manufacture { .. } | Operation::Strategy { .. }
+        );
+        ensure!(at_start == start, "action at wrong end of shift");
+        match action {
+            Operation::Assign {
+                room_slot_id,
+                char_inst_id_list,
+            } => {
+                let before = Self::staff_rosters(state);
+                let result = rules::assign_char(
+                    state,
+                    self.tick.package,
+                    now,
+                    &room_slot_id,
+                    &char_inst_id_list,
+                )?;
+                ensure!(
+                    result.changed && result.reject.is_none(),
+                    "staff change rejected"
+                );
+                let after = Self::staff_rosters(state);
+                for (id, roster) in before {
+                    if after.get(&id) != Some(&roster) {
+                        ensure!(
+                            self.rooms.iter().any(|r| r.id == id && r.auto_assignment),
+                            "locked staff changed: {id}"
+                        );
+                        rooms.insert(id);
+                    }
+                }
+            }
+            Operation::Manufacture {
+                room_slot_id,
+                target_formula_id,
+                solution_count,
+            } => {
+                let result = rules::change_manufacture_solution(
+                    state,
+                    self.tick.package,
+                    self.tick.formulas,
+                    &room_slot_id,
+                    &target_formula_id,
+                    solution_count,
+                    self.input_capacity,
+                    now,
+                )?;
+                ensure!(result.accepted, "manufacturing change rejected");
+                self.refresh_factory(state, &[room_slot_id], now)?;
+            }
+            Operation::Strategy { slot_id, strategy } => {
+                let result = rules::trading::change_strategy_with_constants(
+                    state,
+                    self.tick.trading,
+                    &slot_id,
+                    &strategy,
+                )?;
+                ensure!(result.changed, "trading strategy rejected");
+            }
+            Operation::Collect {
+                room_slot_id_list,
+                supplement,
+            } => {
+                self.collect(state, &room_slot_id_list, supplement, now)?;
+            }
+            Operation::Deliver { slot_id, order_id } => {
+                let receipt = self.deliver_order(state, now, &slot_id, order_id)?;
+                ensure!(
+                    receipt.is_some_and(|o| o.inst_id == Some(order_id)),
+                    "order not delivered"
+                );
+                ensure!(
+                    state.inventory_count(GOLD_BAR) >= self.reserve,
+                    "gold reserve violated"
+                );
+                stats.deliveries += 1;
+            }
+            Operation::TradeBoost {
+                slot_id,
+                order_id,
+                cost,
+            } => {
+                let effect = self.accelerate_trade(state, &slot_id, order_id, cost, now)?;
+                ensure!(
+                    effect.applied && effect.drone_cost == cost && cost > 0,
+                    "invalid trade acceleration"
+                );
+                stats.drones_spent += cost;
+            }
+            Operation::FactoryBoost { slot_id, cost } => {
+                let effect = self.accelerate_factory(state, &slot_id, cost, now)?;
+                ensure!(
+                    effect.applied
+                        && effect.drone_cost > 0
+                        && cost.is_none_or(|v| v == effect.drone_cost),
+                    "invalid factory acceleration"
+                );
+                stats.drones_spent += effect.drone_cost;
+            }
+        }
+        stats.actions += 1;
+        Ok(())
+    }
+
+    pub(super) fn verify(
+        &self,
+        opening: &PlayerState,
+        plan: &Node,
+        enforce: bool,
+    ) -> Result<Verified> {
+        let mut state = opening.fork();
+        let mut stats = Verified::default();
+        let mut materials = BTreeMap::<String, i64>::new();
+        let balances = |s: &mut PlayerState| {
+            [
+                s.get_i64(&["status", "gold"]).unwrap_or_default(),
+                self.experience(s),
+                orundum::balance(s),
+            ]
+        };
+        let initial = balances(&mut state);
+        for step in plan.steps.iter() {
+            let shift = step.shift;
+            let index = stats.shifts + 1;
+            let actions = &step.actions;
+            ensure!(
+                shift.can_plan() || actions.actions_at_start.is_empty(),
+                "shift {index}: offline planning"
+            );
+            ensure!(
+                shift.visit_at_end || actions.operations_at_end.is_empty(),
+                "shift {index}: offline settlement"
+            );
+            let mut changed = BTreeSet::new();
+            let before = balances(&mut state);
+            let inputs = self
+                .options
+                .orundum
+                .as_ref()
+                .filter(|_| enforce && shift.visit_at_end)
+                .into_iter()
+                .flat_map(|o| self.formulas[&o.formula].costs.iter())
+                .filter(|c| c.count > 0 && c.ty != "GOLD")
+                .map(|c| (c.id.clone(), state.inventory_count(&c.id)))
+                .collect::<BTreeMap<_, _>>();
+            let drones = drone_balance(&mut state);
+            let spent = stats.drones_spent;
+            for (i, raw) in actions.actions_at_start.iter().enumerate() {
+                self.replay_action(&mut state, raw, shift.start, true, &mut changed, &mut stats)
+                    .with_context(|| format!("shift {index} start action {}", i + 1))?;
+            }
+            ensure!(
+                changed.len() == step.staff_rooms_changed
+                    && self
+                        .options
+                        .max_staff_rooms_per_shift
+                        .is_none_or(|limit| changed.len() <= limit),
+                "shift {index}: staff count mismatch"
+            );
+            if enforce && shift.can_plan() {
+                for room in &self.rooms {
+                    if let Some(recipe) = &room.production.mandatory {
+                        ensure!(
+                            current_formula(&mut state, &room.id).as_ref() == Some(recipe),
+                            "shift {index}: required recipe missing"
+                        );
+                    }
+                }
+            }
+            self.tick(&mut state, shift.end)?;
+            let recovered = drone_balance(&mut state).saturating_sub(drones).max(0);
+            stats.natural_drones_recovered =
+                stats.natural_drones_recovered.saturating_add(recovered);
+            for (i, raw) in actions.operations_at_end.iter().enumerate() {
+                self.replay_action(&mut state, raw, shift.end, false, &mut changed, &mut stats)
+                    .with_context(|| format!("shift {index} end action {}", i + 1))?;
+            }
+            let used = stats.drones_spent - spent;
+            let left = drone_balance(&mut state);
+            ensure!(
+                self.options
+                    .max_drones_per_shift
+                    .is_none_or(|limit| used <= limit)
+                    && drones.saturating_add(recovered).saturating_sub(used) == left,
+                "shift {index}: drone balance mismatch"
+            );
+            let mut costs = BTreeMap::new();
+            for (id, amount) in inputs {
+                let cost = amount.saturating_sub(state.inventory_count(&id));
+                if cost > 0 {
+                    let total = materials.entry(id.clone()).or_default();
+                    *total = total.saturating_add(cost);
+                    costs.insert(id, cost);
+                }
+            }
+            if let Some(detail) = &step.details {
+                let after = balances(&mut state);
+                ensure!(
+                    (0..3).all(|i| after[i].saturating_sub(before[i])
+                        == [detail.net_lmd, detail.net_exp, detail.net_orundum][i])
+                        && detail.gold_bars == state.inventory_count(GOLD_BAR)
+                        && detail.drones_spent == used
+                        && detail.natural_drones_recovered == recovered
+                        && detail.drones_left == left
+                        && detail.orundum_materials_spent == costs,
+                    "shift {index}: resource summary mismatch"
+                );
+            }
+            stats.shifts += 1;
+        }
+        let final_balances = balances(&mut state);
+        ensure!(
+            (0..3).all(|i| final_balances[i].saturating_sub(initial[i])
+                == [plan.lmd, plan.exp, plan.orundum][i])
+                && state.inventory_count(GOLD_BAR) == plan.bars
+                && stats.deliveries == plan.orders
+                && stats.drones_spent == plan.drones
+                && stats.natural_drones_recovered == plan.recovered
+                && materials == plan.orundum_materials_spent,
+            "plan totals mismatch"
+        );
+        if enforce {
+            ensure!(
+                self.targets(plan)
+                    .iter()
+                    .all(|(_, target, got)| got >= target),
+                "final targets missed"
+            );
+            let budget = if self.drain_natural_drones {
+                stats.natural_drones_recovered
+            } else {
+                self.options.max_drones
+            };
+            ensure!(stats.drones_spent <= budget, "drone budget exceeded");
+            if let Some(o) = &self.options.orundum {
+                ensure!(
+                    o.material_budget
+                        .iter()
+                        .all(|(id, limit)| materials.get(id).unwrap_or(&0) <= limit),
+                    "material budget exceeded"
+                );
+            }
+        }
+        let mut expected = plan.state.fork();
+        for key in [
+            &["status"][..],
+            &["building"],
+            &["inventory"],
+            &[rules::ext::EXT, "building"],
+        ] {
+            ensure!(
+                state.get(key) == expected.get(key),
+                "replayed state mismatch in {}",
+                key.join(".")
+            );
+        }
+        Ok(stats)
+    }
+}
