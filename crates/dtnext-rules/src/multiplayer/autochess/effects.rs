@@ -311,10 +311,17 @@ impl EffectState {
             let effect = bond_effect(season, band_id, id);
             for buff in buffs(season, effect).filter(|row| row.key == "bond_activated_add_layer") {
                 let checked_bond = buff.text("bond")?;
-                let board_count = economy
-                    .bonds
-                    .get(checked_bond)
-                    .map_or(0, |row| row.char_cnt);
+                let board_count = if super::data::is_regulation_version(version_id) {
+                    // 助力激活按干员去重，强化档则允许同名的初始与精锐各计一次。
+                    economy.characters.values()
+                        .filter(|unit| economy.is_deployed(unit.inst_id))
+                        .filter(|unit| economy.character_bond_ids(season, unit).contains(checked_bond))
+                        .map(|unit| unit.chess_id.as_str())
+                        .collect::<BTreeSet<_>>()
+                        .len() as i32
+                } else {
+                    economy.bonds.get(checked_bond).map_or(0, |row| row.char_cnt)
+                };
                 let layer = if board_count >= buff.number("count")? {
                     buff.number("more_layer")?
                 } else {
@@ -514,12 +521,8 @@ fn characters_by_tier<'a>(
     economy: &'a Economy,
 ) -> Result<BTreeMap<i64, Vec<&'a Character>>, RuleError> {
     let mut by_tier = BTreeMap::<i64, Vec<&Character>>::new();
-    for (id, unit) in &economy.characters {
-        if !economy
-            .positions
-            .get(id)
-            .is_some_and(|position| economy.board_cells.battlefield.contains(&position.position))
-        {
+    for unit in economy.characters.values() {
+        if !economy.is_deployed(unit.inst_id) {
             continue;
         }
         let normal_id = season["chessNormalIdLookupDict"][&unit.chess_id]
