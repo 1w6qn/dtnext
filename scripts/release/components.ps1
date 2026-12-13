@@ -1,11 +1,17 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateSet('windows-x64-core','windows-x64-service','windows-x64-gpui','linux-x64')][string]$Platform)
+param(
+    [Parameter(Mandatory)][ValidateSet('windows-x64-core','windows-x64-service','windows-x64-gpui','linux-x64')][string]$Platform,
+    [switch]$DesktopOnly
+)
 
 . (Join-Path $PSScriptRoot '../lib/tool-catalog.ps1')
 $catalog = Get-DtnextToolCatalog
+$service = @('server','data-package','base-plan')
+$desktop = $service + @('battle-solver','bridge-cli','bridge-dll','gui')
 foreach ($id in $catalog.Keys) {
-    if ($Platform -ceq 'windows-x64-service' -and $id -cnotin @('server','data-package','base-plan')) { continue }
+    if ($Platform -ceq 'windows-x64-service' -and $id -cnotin $service) { continue }
+    if ($DesktopOnly -and $id -cnotin $desktop) { continue }
     $spec = $catalog[$id]
     $gui = $spec['Gui'] -eq $true
     if ($gui -ne ($Platform -ceq 'windows-x64-gpui')) { continue }
