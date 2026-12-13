@@ -187,10 +187,7 @@ fn frame(message_id: u32, body: Vec<u8>) -> Frame {
     Frame { message_id, body }
 }
 
-fn scene_phase(view: &Value) -> io::Result<ScenePhase> {
-    if view["sceneLost"] == true {
-        return Ok(ScenePhase::BattleWaiting);
-    }
+fn room_phase(view: &Value) -> io::Result<ScenePhase> {
     match string(view, "phase") {
         "loading" => Ok(ScenePhase::Loading),
         "specialPreparation" => Ok(ScenePhase::SpecialPreparation),
@@ -218,7 +215,6 @@ fn runtime_player(view: &Value, index: u8, phase: ScenePhase) -> RuntimePlayer {
         }
         ScenePhase::HelpBattle if view["helpReported"] == true => PlayerState::BattleComplete,
         ScenePhase::HelpBattle => PlayerState::BattleNotComplete,
-        ScenePhase::BattleWaiting if view["helpReported"] == true => PlayerState::BattleComplete,
         _ if finished || view["reported"] == true => PlayerState::BattleComplete,
         _ => PlayerState::BattleNotComplete,
     };
@@ -528,7 +524,13 @@ pub(super) fn battle_status(
     kind: BattleProjection<'_>,
     legacy_season: bool,
 ) -> io::Result<Frame> {
-    let phase = scene_phase(view)?;
+    let active_phase = room_phase(view)?;
+    // 等待只改变重建席的画面。联防中仍须按联防战报判断各席进度。
+    let phase = if view["sceneLost"] == true {
+        ScenePhase::BattleWaiting
+    } else {
+        active_phase
+    };
     let seats = seat_views(view);
     let coop = view["cooperative"] == true;
     let own = number(view, "seat") as usize;
@@ -552,7 +554,7 @@ pub(super) fn battle_status(
     let runtime: Vec<_> = seats
         .iter()
         .enumerate()
-        .map(|(index, seat)| runtime_player(seat, index as u8, phase))
+        .map(|(index, seat)| runtime_player(seat, index as u8, active_phase))
         .collect();
     if matches!(kind, BattleProjection::PlayerStatus) {
         return Ok(frame(
