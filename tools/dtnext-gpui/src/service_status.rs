@@ -70,7 +70,60 @@ pub(crate) struct External {
     pub manage: u16,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Discovery {
+    #[default]
+    Idle,
+    Searching,
+    Multiple,
+    NotReady,
+    Unavailable,
+}
+
+impl Discovery {
+    pub(crate) fn notice(self) -> Option<&'static str> {
+        match self {
+            Self::Idle => None,
+            Self::Searching => Some("正在查找本机服务"),
+            Self::Multiple => Some("发现多个本机服务，未自动接入"),
+            Self::NotReady => Some("已有服务暂未就绪，未接入"),
+            Self::Unavailable => Some("无法确认已有服务，请重新查找"),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Watch {
+    pub generation: u64,
+    pub discovery: Discovery,
+}
+
+impl Watch {
+    pub(crate) fn restart(&mut self, discovery: Discovery) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.discovery = discovery;
+        self.generation
+    }
+}
+
 impl External {
+    pub(crate) fn discover(mut cmd: std::process::Command) -> Result<(Self, Probe, Sample), Discovery> {
+        let out = cmd.output().map_err(|_| Discovery::Unavailable)?;
+        if !out.status.success() || out.stdout.len() > 8192 {
+            return Err(Discovery::Unavailable);
+        }
+        let mut list = dtnext_json::from_slice::<Vec<Self>>(&out.stdout)
+            .map_err(|_| Discovery::Unavailable)?;
+        if list.len() > 1 { return Err(Discovery::Multiple); }
+        let server = list.pop().ok_or(Discovery::Idle)?;
+        let probe = server.probe().filter(Probe::alive).ok_or(Discovery::NotReady)?;
+        let sample = probe.duplicate().run();
+        if !probe.alive() || sample.state != State::Ready {
+            return Err(Discovery::NotReady);
+        }
+        Ok((server, probe, sample))
+    }
+
     pub(crate) fn probe(&self) -> Option<Probe> {
         #[cfg(windows)]
         let process = {
@@ -174,7 +227,7 @@ impl Probe {
 
 fn field(value: Option<&Value>, key: &str) -> Option<String> {
     value?.get(key)?.as_str()
-        .filter(|s| !s.is_empty() && s.len() <= 120 && !s.chars().any(char::is_control))
+        .filter(|s| !s.trim().is_empty() && s.len() <= 120 && !s.chars().any(char::is_control))
         .map(str::to_owned)
 }
 

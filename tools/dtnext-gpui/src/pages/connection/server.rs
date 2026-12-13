@@ -10,6 +10,8 @@ use gpui::{
 
 use crate::{
     Desktop, Page, path_text,
+    service::LocalService,
+    service_status::Discovery,
     window::{button, card, page_tabs},
 };
 
@@ -19,6 +21,7 @@ pub(crate) struct ServerPage {
     pub(super) old_saves_open: bool,
     following: bool,
     query_directory: Option<Option<PathBuf>>,
+    log_pid: Option<u32>,
     log: Option<LogTail>,
     log_open_error: Option<String>,
 }
@@ -86,6 +89,17 @@ fn tail(path: &Path) -> std::io::Result<Vec<String>> {
 }
 
 impl Desktop {
+    pub(crate) fn set_service_log(&mut self, service: &LocalService) {
+        self.service_log = Some(service.log.clone());
+        self.server_page.log_pid = Some(service.id());
+        self.server_page.log = None;
+        self.server_page.log_open_error = None;
+    }
+
+    fn visible_service_log(&self) -> Option<&PathBuf> {
+        self.service_log.as_ref().filter(|_| self.external_server.is_none())
+    }
+
     pub(crate) fn start_server_log_follow(&mut self, cx: &mut Context<Self>) {
         if !self.showing_server_logs() || self.server_page.following {
             return;
@@ -96,7 +110,7 @@ impl Desktop {
             loop {
                 let Ok(path) = this.update(cx, |ui, _| {
                     if ui.showing_server_logs() {
-                        Some(ui.service_log.clone())
+                        Some(ui.visible_service_log().cloned())
                     } else {
                         ui.server_page.following = false;
                         None
@@ -115,7 +129,7 @@ impl Desktop {
                         ui.server_page.following = false;
                         return false;
                     }
-                    if value.as_ref().map(|log| &log.path) == ui.service_log.as_ref()
+                    if value.as_ref().map(|log| &log.path) == ui.visible_service_log()
                         && ui.server_page.log != value
                     {
                         ui.server_page.log = value;
@@ -168,6 +182,24 @@ impl Desktop {
         }
     }
 
+    pub(crate) fn discard_inactive_server_query(&mut self) -> bool {
+        if self.service.as_ref().is_some_and(|s| !s.stopping) { return false; }
+        self.room_cursor = None;
+        if self.tasks.busy() || self.tasks.origin != Some(Page::Server)
+            || self.server_page.query_directory.as_ref() != Some(&self.tasks.directory)
+        {
+            return false;
+        }
+        self.server_page.query_directory = None;
+        self.tasks.origin = None;
+        self.tasks.directory = None;
+        self.tasks.lines.clear();
+        self.tasks.status.clear();
+        self.tasks.visual = None;
+        self.task_details = false;
+        true
+    }
+
     pub(crate) fn render_server(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let service = self.service.as_ref();
@@ -205,7 +237,9 @@ impl Desktop {
                             !busy
                                 && service.is_none_or(|s| !s.stopping)
                                 && (service.is_some()
-                                    || (self.external_server.is_none() && self.releases.get(self.selected).is_some())),
+                                    || (self.external_server.is_none()
+                                        && self.server_watch.discovery != Discovery::Searching
+                                        && self.releases.get(self.selected).is_some())),
                         )
                         .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))),
                     )
@@ -219,15 +253,21 @@ impl Desktop {
                         .on_click(
                             cx.listener(|ui, _, _, cx| ui.inspect_server("overview", None, cx)),
                         ),
-                    ),
+                    )
+                    .when(service.is_none(), |row| row.child(
+                        button("server-refresh", "重新查找", false, self.server_watch.discovery != Discovery::Searching)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.find_existing_server(cx))),
+                    )),
             )
             .child(
                 div()
                     .flex_none()
                     .text_sm()
                     .text_color(p.muted)
-                    .child(if self.external_server.is_some() && self.service.is_none() {
-                        "已有本机服务 · 只读接入".into()
+                    .child(if self.server_watch.discovery == Discovery::Searching {
+                        "正在查找本机服务…".into()
+                    } else if self.external_server.is_some() && self.service.is_none() {
+                        "已有本机服务 · 只读接入，停服请回到启动它的窗口。".into()
                     } else { self.service_status.clone() }),
             )
             .child(page_tabs(ServerTab::ALL, tab, true, cx, Self::select_server_tab))
@@ -266,6 +306,12 @@ impl Desktop {
                     s.manage_port.to_string(),
                     p.text,
                 ))
+        } else if self.server_watch.discovery == Discovery::Searching {
+            summary
+        } else if let Some((external, _)) = &self.external_server {
+            summary
+                .child(crate::visual::badge(p, "服务进程", external.pid.to_string(), p.text))
+                .child(crate::visual::badge(p, "本窗口权限", "只读接入", p.muted))
         } else {
             summary
                 .child(crate::visual::badge(p, "下次启动档位", profile, p.accent))
@@ -328,9 +374,17 @@ impl Desktop {
     }
 
     fn render_server_logs(&self, cx: &mut Context<Self>) -> Div {
+        if self.external_server.is_some() {
+            return card(cx, "服务日志", "当前为只读接入，请在启动该服务的窗口查看日志。");
+        }
+        let source = match (self.service.as_ref(), self.server_page.log_pid) {
+            (Some(_), _) => "服务日志".to_owned(),
+            (None, Some(pid)) => format!("本窗口上次运行的日志 · PID {pid}"),
+            _ => "服务日志".to_owned(),
+        };
         let mut log = card(
             cx,
-            "服务日志",
+            source,
             "每 2 秒读取末尾，最多 50 行，最新在前。离开日志标签后停止刷新。",
         )
         .when(self.service_log.is_some(), |panel| {
@@ -397,7 +451,8 @@ impl Desktop {
             .gap_2()
             .child(self.render_inspection(cx))
             .when(
-                self.tasks.origin == Some(Page::Server)
+                self.service.as_ref().is_some_and(|s| !s.stopping)
+                    && self.tasks.origin == Some(Page::Server)
                     && self.server_page.query_directory.as_ref() == Some(&self.tasks.directory),
                 |d| {
                     d.child(

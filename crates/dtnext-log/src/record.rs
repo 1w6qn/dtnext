@@ -188,19 +188,13 @@ impl Record {
 }
 
 pub fn level(line: &str) -> Option<Level> {
+    let line = line.trim_start_matches('\u{feff}');
     if let Ok(record) = dtnext_json::from_str::<Record>(line) {
         return Some(record.level);
     }
     let clean = strip_controls(line);
-    for token in clean.split_whitespace().take(4) {
-        match token.trim_matches(['[', ']', ':']) {
-            "ERROR" | "FATAL" => return Some(Level::Error),
-            "WARN" | "WARNING" => return Some(Level::Warn),
-            "INFO" => return Some(Level::Info),
-            "DEBUG" => return Some(Level::Debug),
-            "TRACE" => return Some(Level::Trace),
-            _ => {}
-        }
+    if let Some(level) = text_level(&clean) {
+        return Some(level);
     }
     let lower = clean.to_ascii_lowercase();
     let code = lower.split(" · ").skip(1).find_map(|part| {
@@ -220,27 +214,51 @@ pub fn level(line: &str) -> Option<Level> {
     }
 }
 
+fn text_level(clean: &str) -> Option<Level> {
+    clean.split_whitespace().take(4).find_map(|token| {
+        match token.trim_matches(['[', ']', ':']) {
+            "ERROR" | "FATAL" => Some(Level::Error),
+            "WARN" | "WARNING" => Some(Level::Warn),
+            "INFO" => Some(Level::Info),
+            "DEBUG" => Some(Level::Debug),
+            "TRACE" => Some(Level::Trace),
+            _ => None,
+        }
+    })
+}
+
 /// Bounded read, newest first. The partial first line is discarded.
 pub fn tail(path: &Path, byte_limit: usize, line_limit: usize, char_limit: usize) -> io::Result<Vec<String>> {
     let limit = byte_limit.clamp(1, 1024 * 1024) as u64;
     let mut file = File::open(path)?;
     let start = file.metadata()?.len().saturating_sub(limit);
-    file.seek(SeekFrom::Start(start))?;
+    // Include one look-behind byte: the window may already start on a full line.
+    let offset = start.saturating_sub(1);
+    file.seek(SeekFrom::Start(offset))?;
     let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes)?;
+    file.take(limit + (start - offset)).read_to_end(&mut bytes)?;
     if start > 0 {
         let complete = bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1);
         bytes.drain(..complete);
     }
     Ok(String::from_utf8_lossy(&bytes).lines().rev()
-        .filter(|line| !line.trim().is_empty()).take(line_limit.min(10000))
+        .map(|line| line.trim_start_matches('\u{feff}'))
+        .filter(|line| !line.trim().is_empty())
         .map(|line| {
             let clean = if let Ok(mut record) = dtnext_json::from_str::<Record>(line) {
                 record.sanitize();
                 record.text()
             } else {
-                sanitize(line)
+                let text = sanitize(line);
+                if text == REDACTED {
+                    // Keep only the declared severity, never a prefix from the original line.
+                    text_level(&strip_controls(line)).map_or(text, |level| format!("{level} {REDACTED}"))
+                } else {
+                    text
+                }
             };
-            clean.chars().take(char_limit.min(FIELD_LIMIT)).collect()
-        }).collect())
+            clean.chars().take(char_limit.min(FIELD_LIMIT)).collect::<String>()
+        })
+        .filter(|line| !line.trim().is_empty())
+        .take(line_limit.min(10000)).collect())
 }

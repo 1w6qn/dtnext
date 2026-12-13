@@ -120,7 +120,7 @@ struct Desktop {
     service_status: String,
     local_status: service_status::Status,
     external_server: Option<(service_status::External, service_status::Sample)>,
-    finding_external_server: bool,
+    server_watch: service_status::Watch,
     profiles: save_profiles::Profiles,
     profile_error: Option<String>,
     profile_cleanup: Option<String>,
@@ -240,7 +240,7 @@ impl Desktop {
             service_status: "未启动".into(),
             local_status: service_status::Status::new(service_status::State::Stopped),
             external_server: None,
-            finding_external_server: false,
+            server_watch: Default::default(),
             profiles,
             profile_error,
             profile_cleanup,
@@ -596,7 +596,11 @@ impl Desktop {
                 let busy = this.update(cx, |ui, cx| {
                     match ui.tasks.poll() {
                         Update::Pending => {}
-                        Update::Changed => cx.notify(),
+                        Update::Changed => {
+                            // Cancelled and failed jobs also finish on this branch.
+                            ui.discard_inactive_server_query();
+                            cx.notify();
+                        }
                         Update::Complete {
                             output,
                             status,
@@ -605,7 +609,9 @@ impl Desktop {
                             if status.success() && ui.tasks.origin == Some(Page::Maintenance) {
                                 ui.invalidate_versions();
                             }
-                            output.finish(ui, report, status);
+                            if !ui.discard_inactive_server_query() {
+                                output.finish(ui, report, status);
+                            }
                             ui.refresh_prepared_resource(cx);
                             ui.observe_running_client(cx);
                             ui.ensure_artwork(cx);
@@ -679,7 +685,8 @@ impl Desktop {
         if let Some(service) = &mut self.service {
             service.stop();
             self.saves.invalidate_preview();
-            self.local_status.state = service_status::State::Stopping;
+            self.local_status = service_status::Status::new(service_status::State::Stopping);
+            self.discard_inactive_server_query();
             self.service_status = "正在正常停服并保存快照…".into();
             cx.notify();
             return;
@@ -717,13 +724,14 @@ impl Desktop {
         match result {
             Ok(service) => {
                 self.saves.invalidate_preview();
-                self.service_log = Some(service.log.clone());
+                self.set_service_log(&service);
                 self.service_status = format!(
                     "进程已启动 · 游戏端口 {} · 管理端口 {}",
                     self.value(Field::GamePort, cx),
                     self.value(Field::ManagePort, cx)
                 );
                 let service_id = service.id();
+                self.server_watch.restart(service_status::Discovery::Idle);
                 self.local_status = service_status::Status::new(service_status::State::Starting);
                 self.service = Some(service);
                 self.follow_service_status(service_id, cx);
@@ -748,9 +756,10 @@ impl Desktop {
                                         if service.stopping && state.success() { service_status::State::Stopped } else { service_status::State::Failed }
                                     );
                                     ui.service = None;
-                                    ui.room_cursor = None;
+                                    ui.discard_inactive_server_query();
                                     ui.saves.invalidate_preview();
                                     ui.ensure_save_overview(cx);
+                                    if ui.showing_local_status() { ui.find_existing_server(cx); }
                                     cx.notify();
                                     false
                                 }
@@ -930,7 +939,8 @@ fn run() -> Result<()> {
                                 }
                                 if let Some(service) = &mut ui.service {
                                     service.stop();
-                                    ui.local_status.state = service_status::State::Stopping;
+                                    ui.local_status = service_status::Status::new(service_status::State::Stopping);
+                                    ui.discard_inactive_server_query();
                                     ui.service_status =
                                         "正在保存快照。服务退出后再关闭窗口。".into();
                                     cx.notify();
