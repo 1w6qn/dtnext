@@ -942,6 +942,11 @@ impl Room {
         self.special_queue = None;
         // 先结完各席的回合奖励，再按当前棋池生成共享选项。
         for index in 0..self.seats.len() {
+            if self.seats[index].alive() {
+                Self::refresh_character_stock(&mut self.seats, index, season);
+            }
+        }
+        for index in 0..self.seats.len() {
             if !self.seats[index].alive() {
                 continue;
             }
@@ -1103,6 +1108,7 @@ impl Room {
                 cursor += 1;
                 continue;
             };
+            Self::refresh_character_stock(&mut self.seats, index, season);
             Self::refresh_equipment_stock(&mut self.seats, index);
             let run = &mut self.seats[index].run;
             let context = EffectContext {
@@ -1243,7 +1249,8 @@ impl Room {
             if !self.seats[index].alive() || rewards.peek().is_none() {
                 continue;
             }
-            // 前一席的列装奖励（含满仓待领）已占用共享库存。
+            // 前一席的驰援与列装奖励（含满仓待领）已占用共享库存。
+            Self::refresh_character_stock(&mut self.seats, index, season);
             Self::refresh_equipment_stock(&mut self.seats, index);
             let run = &mut self.seats[index].run;
             let context = EffectContext {
@@ -1671,7 +1678,10 @@ impl Room {
         }
         Self::refresh_equipment_stock(&mut self.seats, index);
         let season = self.template().season(data)?;
-        if !team && matches!(action, "shopRefresh" | "useSkill" | "useEquip") {
+        if !team && self.phase == RoomPhase::Preparation && matches!(action,
+            "shopBuy" | "shopRefresh" | "shopUpgrade" | "useSkill" | "useEquip"
+            | "destroyChess" | "changePosition"
+        ) {
             Self::refresh_character_stock(&mut self.seats, index, season);
         }
         let owner = self.owner_uid == uid;
