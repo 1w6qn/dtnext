@@ -433,7 +433,7 @@ pub(super) fn confirm_mission(
     crate::boss_rush::unlock_mission_relics(state, pkg, activity_id, &meta.id)?;
     mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
     complete_rewardless_activity_group(state, activity_id, group)?;
-    crate::medal_progress::settle_ungrouped_activity_medals(state, pkg, now, activity_id)?;
+    crate::system_push::settle_activity_medals(state, pkg, now, activity_id)?;
     out.changed = true;
     Ok(())
 }

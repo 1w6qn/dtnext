@@ -57,10 +57,29 @@ pub(crate) fn enqueue_messages(state: &mut PlayerState, messages: Vec<Value>) ->
     Ok(())
 }
 
-/// 战斗结算期间只追加事件。按追加位置取回本轮消息，保留更早的异步通知。
-pub struct BattleNotices(usize);
+pub(crate) fn enqueue_medals(state: &mut PlayerState, medals: Vec<String>) -> Result<(), RuleError> {
+    if medals.is_empty() {
+        return Ok(());
+    }
+    enqueue(state, "medalFinish", json!({"idList":medals}))
+}
 
-impl BattleNotices {
+pub(crate) fn settle_activity_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity_id: &str,
+) -> Result<(), RuleError> {
+    let medals = crate::medal_progress::settle_ungrouped_activity_medals(
+        state, package, now, activity_id,
+    )?;
+    enqueue_medals(state, medals)
+}
+
+/// 适用于只追加事件的操作。按追加位置取回本次消息，保留更早的异步通知。
+pub struct RequestNotices(usize);
+
+impl RequestNotices {
     pub fn capture(state: &mut PlayerState) -> Self {
         Self(state.array_len(&[ext::EXT, PENDING[0], PENDING[1]]).unwrap_or(0))
     }

@@ -11,7 +11,7 @@ impl ShardWorker {
         activity_id: &str,
         command: StoryCollectionLegacyCommand,
     ) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             persist::OP_STORY_COLLECTION,

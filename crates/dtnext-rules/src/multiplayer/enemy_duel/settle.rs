@@ -480,7 +480,7 @@ pub(super) fn apply(
         let path = [EXT, activity.id, "rankCounts", &rank];
         let count = ext_get_i64(state, &path).unwrap_or(0).saturating_add(1);
         ext_set_i64(state, &path, count)?;
-        super::settle_medals(state, package, now, activity.id)?;
+        crate::system_push::settle_activity_medals(state, package, now, activity.id)?;
     }
 
     Ok(json!({

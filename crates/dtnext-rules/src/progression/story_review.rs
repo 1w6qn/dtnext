@@ -414,6 +414,16 @@ pub(crate) fn complete_test_stories(
     Ok(())
 }
 
+fn settle_story_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    group: &str,
+) -> Result<(), RuleError> {
+    let medals = crate::medal_progress::settle_story_group_medals(state, package, now, group)?;
+    crate::system_push::enqueue_medals(state, medals.finished_ids)
+}
+
 pub(crate) fn unlock_collection_story(
     state: &mut PlayerState,
     package: &Package,
@@ -436,7 +446,7 @@ pub(crate) fn unlock_collection_story(
     }
     let mut prepared = state.fork();
     write_review(&mut prepared, review)?;
-    crate::medal_progress::settle_story_group_medals(&mut prepared, package, now, group_id)?;
+    settle_story_medals(&mut prepared, package, now, group_id)?;
     *state = prepared;
     Ok(true)
 }
@@ -693,7 +703,7 @@ pub fn read_story(
     };
     write_review(state, review)?;
     if let (Some(package), Some(group_id)) = (package, unlocked_group) {
-        crate::medal_progress::settle_story_group_medals(state, package, now, &group_id)?;
+        settle_story_medals(state, package, now, &group_id)?;
     }
     Ok(Some(count))
 }
@@ -793,7 +803,7 @@ pub fn unlock_story_by_coin(
         stories.push(json!({ "id": story_id, "uts": now, "rc": 0 }));
     }
     write_review(state, review)?;
-    crate::medal_progress::settle_story_group_medals(state, package, now, &group_key)?;
+    settle_story_medals(state, package, now, &group_key)?;
     Ok(Some(now))
 }
 

@@ -177,15 +177,9 @@ pub enum Action {
     },
 }
 
-pub struct Outcome {
-    pub body: Value,
-    pub push: Vec<Value>,
-}
-
 pub struct Claim {
     pub milestones: Vec<String>,
     pub items: Vec<Value>,
-    pub push: Vec<Value>,
 }
 
 fn entered(state: &mut PlayerState) -> bool {
@@ -263,7 +257,7 @@ pub fn apply(
     action: &Action,
     seed: u64,
     battle_id: &str,
-) -> Result<Outcome, RuleError> {
+) -> Result<Value, RuleError> {
     let content = Content::load(package)
         .filter(|content| is_activity(activity_id) && content.rewarding(now) && entered(state))
         .ok_or_else(|| RuleError::bad_request("次生预案未开放"))?;
@@ -384,8 +378,8 @@ pub fn apply(
     notify_items(state, &previous_inventory, &gained)?;
     save(state, &progress)?;
     missions::gain_items(state, &gained)?;
-    let push = missions::sync(state, package, now)?;
-    Ok(Outcome { body, push })
+    missions::sync(state, package, now)?;
+    Ok(body)
 }
 
 fn credit(
@@ -508,10 +502,9 @@ pub fn claim(
     }
     save(state, &progress)?;
     let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    let push = missions::sync(state, package, now)?;
+    missions::sync(state, package, now)?;
     Ok(Claim {
         milestones,
         items,
-        push,
     })
 }

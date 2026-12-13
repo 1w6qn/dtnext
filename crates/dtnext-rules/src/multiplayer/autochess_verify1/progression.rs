@@ -449,7 +449,7 @@ pub(crate) fn confirm_missions(
         }) {
             state.set_i64(&["mission", "missionGroups", ID], 1)?;
         }
-        crate::medal_progress::settle_ungrouped_activity_medals(state, package, now, ID)?;
+        crate::system_push::settle_activity_medals(state, package, now, ID)?;
     }
     Ok(out)
 }

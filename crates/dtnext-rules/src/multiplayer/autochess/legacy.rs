@@ -757,7 +757,7 @@ pub(crate) fn confirm_missions(
     }
     if out.changed {
         complete_rewardless_activity_group(&mut next, activity, &group)?;
-        crate::medal_progress::settle_ungrouped_activity_medals(&mut next, package, now, activity)?;
+        crate::system_push::settle_activity_medals(&mut next, package, now, activity)?;
         *state = next;
     }
     Ok(out)

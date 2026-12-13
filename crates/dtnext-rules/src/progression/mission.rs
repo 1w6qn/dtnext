@@ -107,7 +107,7 @@ pub enum ActivityClaim<'a> {
     Group(&'a str),
 }
 
-pub fn uses_racing_activity_group(pkg: &Package, activity_id: &str) -> bool {
+fn uses_racing_activity_group(pkg: &Package, activity_id: &str) -> bool {
     pkg.record(ACTIVITY_TABLE, "BasicInfo", activity_id)
         .and_then(|activity| pkg.enum_name("enum__Torappu_ActivityType", activity.i64("Type")?))
         == Some("TYPE_ACT20SIDE")
@@ -4135,10 +4135,10 @@ fn confirm_loaded_activity_mission(
         crate::medal_progress::refresh_medals(state, pkg, now)?;
     }
     if is_act54side && rewards.iter().any(|reward| reward.item_type == "CHAR") {
-        crate::medal_progress::settle_ungrouped_activity_medals(state, pkg, now, crate::act54side::ID)?;
+        crate::system_push::settle_activity_medals(state, pkg, now, crate::act54side::ID)?;
     }
     if is_multiplay_verify2 {
-        crate::medal_progress::settle_ungrouped_activity_medals(
+        crate::system_push::settle_activity_medals(
             state, pkg, now, crate::multiplay_verify2::ID,
         )?;
     }

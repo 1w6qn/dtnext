@@ -868,11 +868,12 @@ impl TemplateShopTables {
         crate::medal_progress::record_activity_coin(state, shop_id, price);
         if price > 0 {
             if let Some(package) = package {
-                crate::medal_progress::settle_activity_coin_medals(state, package, now, shop_id)?;
+                let medals = crate::medal_progress::settle_activity_coin_medals(state, package, now, shop_id)?;
+                crate::system_push::enqueue_medals(state, medals)?;
             }
         }
         if let (Some(package), Some(activity_id)) = (package, story_shop) {
-            crate::medal_progress::settle_ungrouped_activity_medals(state, package, now, activity_id)?;
+            crate::system_push::settle_activity_medals(state, package, now, activity_id)?;
         }
         Ok(BuyOutcome { items })
     }

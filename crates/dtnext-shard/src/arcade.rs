@@ -96,7 +96,7 @@ impl ShardWorker {
             },
             super::vec_break::operation,
         );
-        self.commit_user_request_checked(uid, now, operation, |player, package| {
+        self.commit_event_request(uid, now, operation, |player, package| {
             let package =
                 package.ok_or_else(|| ShardError::unavailable("视相博物馆活动内容包不可用"))?;
             let bytes = match command {
