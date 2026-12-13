@@ -389,10 +389,11 @@ impl Desktop {
     }
 
     pub(crate) fn select_matching_resource(&mut self, cx: &mut Context<Self>) {
-        if !self.launch.resource_pinned && self.external_server.is_none() {
-            if let Some(index) = self.matching_installed_resource(self.selected, cx) {
-                self.select_release(index, cx);
-            }
+        if !self.launch.resource_pinned && self.external_server.is_none()
+            && self.installed_resource_versions(cx).is_some()
+        {
+            let index = self.matching_installed_resource(self.selected, cx);
+            self.select_release(index.unwrap_or(self.releases.len()), cx);
         }
     }
 
@@ -522,6 +523,10 @@ impl Desktop {
                     );
                 }
                 if self.launch.resource_pinned {
+                    if release.is_none() {
+                        return (Next::PickResources, "检查固定资源",
+                            "固定的发布不可用。请恢复原发布，或在「本机资源」另选版本。".into());
+                    }
                     return (
                         Next::PickResources,
                         "更改已固定的资源",

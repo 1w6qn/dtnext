@@ -6,7 +6,8 @@ pub(super) struct Installed {
     paths: ResourcePaths,
     pub(super) bytes: Vec<u8>,
     pub(super) version: Value,
-    pub(super) list: Value,
+    bundles: Vec<(PathBuf, u64)>,
+    pub(super) bundle_hashes: BTreeMap<String, String>,
 }
 
 pub(super) fn ensure_output_outside(install: &Path, output: &Path) -> Result<()> {
@@ -114,13 +115,17 @@ impl Installed {
             "本机资源版本与请求不一致"
         );
         let version = serde_json::json!({"clientVersion": client, "resVersion": res});
-        Ok(Self {
+        let mut installed = Self {
             manifest,
             paths,
             bytes,
             version,
-            list,
-        })
+            bundles: Vec::new(),
+            bundle_hashes: BTreeMap::new(),
+        };
+        installed.collect_bundles(&list)?;
+        installed.ensure_unchanged()?;
+        Ok(installed)
     }
 
     pub(super) fn ensure_unchanged(&self) -> Result<()> {
@@ -132,15 +137,29 @@ impl Installed {
         Ok(())
     }
 
-    pub(super) fn build(&self, game: &Path, hot_path: &Path, stage: &Path) -> Result<()> {
-        let game = game.canonicalize()?;
+    pub(super) fn verify_snapshot(&self) -> Result<()> {
+        // 即使复用已有包，安装器也可能在读取期间替换同名文件或改变回退来源。
+        let client = self.version["clientVersion"].as_str().context("缺少客户端版本")?;
+        let current = Self::open(&self.paths.root, client, self.version["resVersion"].as_str())?;
+        anyhow::ensure!(
+            self.manifest == current.manifest
+                && self.bytes == current.bytes
+                && self.bundles == current.bundles
+                && self.bundle_hashes == current.bundle_hashes,
+            "准备期间游戏资源已变化，请等更新结束后重试"
+        );
+        Ok(())
+    }
+
+    fn collect_bundles(&mut self, list: &Value) -> Result<()> {
+        let game = &self.paths.root;
         let factory_list: Value;
         let factory = if self.manifest.hot {
-            let path = inside(&game, &self.paths.factory.join("hot_update_list.json"))?;
+            let path = inside(game, &self.paths.factory.join("hot_update_list.json"))?;
             factory_list = dtnext_json::from_slice(&read_file(&path, MAX_JSON)?)?;
             &factory_list
         } else {
-            &self.list
+            list
         };
         let base: BTreeMap<_, _> = factory["abInfos"]
             .as_array()
@@ -148,7 +167,7 @@ impl Installed {
             .iter()
             .filter_map(|x| Some((x["name"].as_str()?, x)))
             .collect();
-        let rows = self.list["abInfos"]
+        let rows = list["abInfos"]
             .as_array()
             .context("本机资源清单缺少条目")?;
         let total = rows
@@ -156,10 +175,7 @@ impl Installed {
             .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("anon/")))
             .count();
         anyhow::ensure!(total > 0, "安装目录没有可读取的表包");
-        let mut seen = BTreeSet::new();
-        let mut bundles = Vec::with_capacity(total);
-        let mut lengths = BTreeMap::new();
-        eprintln!("DTNEXT-PHASE 正在读取本机表包 0 / {total}");
+        eprintln!("DTNEXT-PHASE 正在核对本机表包 0 / {total}");
         for row in rows {
             let Some(name) = row["name"].as_str().and_then(|n| n.strip_prefix("anon/")) else {
                 continue;
@@ -168,7 +184,7 @@ impl Installed {
             anyhow::ensure!(
                 stem.len() == 32
                     && stem.bytes().all(|c| c.is_ascii_hexdigit())
-                    && seen.insert(stem),
+                    && !self.bundle_hashes.contains_key(name),
                 "本机清单存在非法或重复的表包名"
             );
             let key = format!("anon/{name}");
@@ -180,7 +196,7 @@ impl Installed {
                 .as_u64()
                 .context("安装包尚未生成带表版本的热更新清单，请先让游戏完成资源更新")?;
             let verified_file = |p: &Path| -> Option<PathBuf> {
-                let p = inside(&game, p).ok()?;
+                let p = inside(game, p).ok()?;
                 let m = p.metadata().ok()?;
                 (m.is_file() && m.len() == len).then_some(p)
             };
@@ -201,17 +217,30 @@ impl Installed {
             .with_context(|| {
                 format!("安装目录缺少匹配的表包 {name}，请先在游戏里完成资源更新")
             })?;
-            lengths.insert(path.clone(), len);
-            bundles.push((path, cid));
+            // anon 的短令牌不等于文件摘要。复用前也要核对本次真正选中的内容。
+            let bytes = read_file(&path, len)?;
+            anyhow::ensure!(bytes.len() as u64 == len && bytes.starts_with(b"UnityFS\0"),
+                "安装表包不完整：{name}");
+            self.bundle_hashes.insert(name.to_owned(), resources::sha256(&bytes));
+            self.bundles.push((path, cid));
+            let done = self.bundles.len();
+            if done % 4 == 0 || done == total {
+                eprintln!("DTNEXT-PHASE 正在核对本机表包 {done} / {total}");
+            }
         }
-        // Keep equal-CID tie handling deterministic, as with the original .dat order.
-        bundles.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+        self.bundles.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+        Ok(())
+    }
+
+    pub(super) fn build(&self, hot_path: &Path, stage: &Path) -> Result<()> {
+        let total = self.bundles.len();
         let mut done = 0;
-        crate::package::build_from_bundles(&bundles, hot_path, stage, 0, |path| {
+        let scanned = crate::package::build_from_bundles(&self.bundles, hot_path, stage, 0, |path| {
+            let name = path.file_name().and_then(|s| s.to_str()).context("读取表包名称")?;
             let bytes = read_file(path, MAX_BUNDLE)?;
             anyhow::ensure!(
-                Some(&(bytes.len() as u64)) == lengths.get(path) && bytes.starts_with(b"UnityFS\0"),
-                "安装表包不完整"
+                self.bundle_hashes.get(name) == Some(&resources::sha256(&bytes)),
+                "读取时安装表包已改变：{name}"
             );
             done += 1;
             if done % 4 == 0 || done == total {
@@ -219,7 +248,7 @@ impl Installed {
             }
             Ok(bytes)
         })?;
-        anyhow::ensure!(done == total, "本机表包未能完整读取");
+        anyhow::ensure!(scanned == total, "本机表包未能完整读取或解析（{scanned}/{total}）");
         self.ensure_unchanged()
     }
 }

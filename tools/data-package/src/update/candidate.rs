@@ -3,7 +3,7 @@ use super::*;
 use crate::official::resources as official_resources;
 
 pub(super) fn build(
-    update: &Update, expected_res: Option<&str>, installed: Option<(&Path, &installed::Installed)>,
+    update: &Update, expected_res: Option<&str>, installed: Option<&installed::Installed>,
 ) -> Result<Candidate> {
     // 与发布库同盘，失败时清理本次未发布的半成品。
     let staging = tempfile::Builder::new()
@@ -22,13 +22,13 @@ pub(super) fn build(
     stage_package(update, stage, &mut manifest, expected_res, installed)?;
     eprintln!("DTNEXT-PHASE 正在核对配置与资源指纹…");
     stage_configs(update, stage, &mut manifest)?;
-    if let Some((_, game)) = installed {
-        game.ensure_unchanged()?;
-    }
     if manifest.package.is_none() && manifest.config_keys.is_empty() {
         bail!("no resources configured; enable Excel or configure JSON/official sources");
     }
     hash_tree(stage, stage, &mut manifest.files)?;
+    if let Some(game) = installed {
+        game.verify_snapshot()?;
+    }
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     let id = resources::sha256(&bytes);
     fs::write(stage.join("release.json"), bytes)?;
@@ -47,9 +47,10 @@ fn excel_inputs(
     });
     // 旧版安装目录构建可能误选残留热包；同一清单在出厂和热更模式下也不能互用。
     if let Some(game) = installed {
-        inputs["installed_v2"] = serde_json::json!({
+        inputs["installed_v3"] = serde_json::json!({
             "client_version": game.version["clientVersion"],
             "hot": game.manifest.hot,
+            "bundles_sha256": resources::sha256(&serde_json::to_vec(&game.bundle_hashes)?),
         });
     }
     Ok(serde_json::to_vec(&inputs)?)
@@ -94,7 +95,7 @@ fn stage_package(
     stage: &Path,
     manifest: &mut Manifest,
     expected_res: Option<&str>,
-    installed: Option<(&Path, &installed::Installed)>,
+    installed: Option<&installed::Installed>,
 ) -> Result<()> {
     let cfg = &update.config;
     let client = &update.client;
@@ -107,7 +108,7 @@ fn stage_package(
                 schemas.display()
             );
         }
-        let version: Value = if let Some((_, game)) = installed {
+        let version: Value = if let Some(game) = installed {
             game.version.clone()
         } else {
             eprintln!("DTNEXT-PHASE 正在检查官方资源版本。");
@@ -135,7 +136,7 @@ fn stage_package(
             }
         }
         let assets = cfg.assets_url.replace("{resVersion}", res);
-        let hot_bytes = if let Some((_, game)) = installed {
+        let hot_bytes = if let Some(game) = installed {
             game.bytes.clone()
         } else {
             eprintln!("DTNEXT-PHASE 正在读取资源清单。");
@@ -147,18 +148,18 @@ fn stage_package(
                 bail!("hot_update_list version does not match resVersion");
             }
         }
-        let inputs = excel_inputs(&schemas, &hot_bytes, installed.map(|(_, game)| game))?;
+        let inputs = excel_inputs(&schemas, &hot_bytes, installed)?;
         let hot_path = stage.join("hot_update_list.json");
         fs::write(&hot_path, &hot_bytes)?;
         let mut reused = reuse_excel(update.baseline.as_ref(), stage, &inputs, manifest)?;
         if !reused {
-            if let Some(previous) = installed.and_then(|(_, game)| matching_installed(update, game, &inputs)) {
+            if let Some(previous) = installed.and_then(|game| matching_installed(update, game, &inputs)) {
                 reused = reuse_excel(Some(&previous), stage, &inputs, manifest)?;
             }
         }
         if !reused {
-            if let Some((dir, game)) = installed {
-                game.build(dir, &hot_path, stage)?;
+            if let Some(game) = installed {
+                game.build(&hot_path, stage)?;
                 eprintln!("DTNEXT-PHASE 已读完安装表包，正在构建和校验。");
             } else {
                 let bundle_dir = update.cache.join("bundles");

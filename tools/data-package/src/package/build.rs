@@ -29,7 +29,7 @@ pub(crate) fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()
         Some((dat, cid))
     }).collect();
     let skipped = total - bundles.len();
-    build_from_bundles(&bundles, hot_update, output, skipped, read_dat_entry)
+    build_from_bundles(&bundles, hot_update, output, skipped, read_dat_entry).map(|_| ())
 }
 
 pub(crate) fn build_from_bundles(
@@ -38,7 +38,7 @@ pub(crate) fn build_from_bundles(
     output: &Path,
     skipped_old: usize,
     mut read_bundle: impl FnMut(&Path) -> Result<Vec<u8>>,
-) -> Result<()> {
+) -> Result<usize> {
     struct Best {
         cid: u64,
         dat: String,
@@ -179,7 +179,7 @@ pub(crate) fn build_from_bundles(
     if !missing.is_empty() {
         dtnext_log::diagnostic!("missing: {}", missing.join(", "));
     }
-    Ok(())
+    Ok(scanned)
 }
 
 /// AES-128-CBC 解密 AES 表载荷（payload 已去掉 128B 签名头）。
