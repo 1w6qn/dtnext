@@ -2,6 +2,13 @@
 use crate::rlv2::push;
 use super::super::{blackstream_mechanics::has_relic, *};
 
+#[derive(Debug, Clone, Default)]
+pub struct ExplorerBattleFacts {
+    first_death: Option<(String, String)>,
+    second_death: bool,
+    excavated: bool,
+}
+
 mod battle;
 pub(in crate::rlv2) use battle::{after_battle, battle_facts, battle_runes, extra_battle_reward};
 

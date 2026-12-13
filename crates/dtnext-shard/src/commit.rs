@@ -203,8 +203,9 @@ impl ShardWorker {
     }
     pub(super) fn commit_campaign_request(&mut self, uid: &str, now: i64, op: u16, missing_package: &'static str, action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, Vec<u8>), ShardError>) -> ShardResult {
         let package = self.resources.package.clone().ok_or_else(|| ShardError::internal(missing_package))?;
-        self.commit_user_request_checked(uid, now, op, |staged, _| action(staged, &package))
-            .map(|(_, body)| ShardReply::plain(body))
+        self.commit_event_request(uid, now, op, |staged, _| {
+            action(staged, &package).map(|(_, body)| ShardReply::plain(body))
+        })
     }
     pub(super) fn commit_rlv2_scrap_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult) -> ShardResult {
         self.commit_user_request_checked(uid, now, op, |staged, package| {

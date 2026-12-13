@@ -359,7 +359,7 @@ TOP 遗留（按优先级）：
 ## 附九：第一百八十六切片（diceChoice）落地状态
 
 - 代码：`crates/dtnext-rules/src/rlv2.rs` `dice_choice`（LEAVE/REROLL、`apply_dice_mutation`、`dice_face_count`、`dice_reroll_result`）；`crates/dtnext-shard/src/persist.rs` `OP_RLV2_DICE_CHOICE=229`、`crates/dtnext-shard/src/lib.rs` worker `:12381` / 重放 `:13172`；`crates/dtnext-net/src/server.rs` `Handler::Rlv2DiceChoice`。
-- 契约：`contracts/endpoints.json` 新增 `/rlv2/diceChoice`（`client_surface:true`、body `choice:string required`、response_layout 只有 `playerDataDelta`）；重生成后 `contract.ps1 -Check` = 326 endpoints / 348 codes / **322 covered** / 348 mappings。
+- 当前 `/rlv2/diceChoice` 响应包含 `playerDataDelta` 和可选 `pushMessage`。按本仓规则，RL02 的 `choice_ro2_bossa1_2` 掷出 `rogue_2_diceEve_23` 时，LEAVE 领取 `rogue_2_relic_grace_83`，若目标结局改变则随响应发送 `rlv2ChangeEnding`。REROLL 不发放奖励。该分支未核对官服抓包。
 - 探针：`tmp/s187/probe.mjs` **109 断言 / 0 FAIL**（真实档零差异、LEAVE 无效果/幂等、mutation、reward、REROLL 档位与二次 400、8/12 面、400 边界不改档、kill -9 重放、PERF diceChoice p95 1-2ms）；回归 s179 90/0、s181 37/0、s182 94/0、s183 66/0、s184 71/0、s185 106/0。
 - 后续：M 阶段骰子生成（`docs/research/rlv2-dice-generation.md`）、BATTLE_SHOP 消费端点、`gameSettle` 接线（已由第一百八十五切片阶段2 落地，见附十）。
 ## 附十：第一百八十五切片阶段2（gameSettle 接线）与第一百八十七切片（商店价格口径）落地状态
@@ -393,7 +393,7 @@ TOP 遗留（按优先级）：
 - `rlv2VehicleRandMove { }`：内容表 `IsRandomMove` 载具成功抵达后随网格移动响应发送；走路、普通载具、未完成移动不发送。实际落点依旧由 delta 表达。
 - `rlv2GotNodeBuoy { id }`：新布置的特殊气泡随进层或剧情揭示响应发送，`id` 是气泡资源 ID，不是地图索引。剧情原地揭示同时发送 `rlv2NodeChange { nodeList }`；已有相同附件不重发。
 - 零件损毁／切回步行、再生／随机获得、超载提示等随触发它们的跨层、招募、场景或缓存领取响应发送。容量本身走 delta，不发 RL04 的负荷提示。网格空步、零步确认和派遣仅在有推送时带可选 `pushMessage`。先行一步的零件奖励继续在归队面板展示，超载仍有独立提示。
-- 探险者死亡保留原剧情状态，不将探险者死亡冒充 `rlv2BattleEventSimple` 或 RL05 的 `rlv2BattleEventSimpleEvilTemple`；RL05 的雕伥伤害由界园结算单独判定。WAL 不新增事件或格式，重放不对客户端投递历史弹窗。
+- 本机 PC 元数据（SHA-256 前缀 `b441c2bcee7b8fd3`）中，`RoguelikeBattleEventSimpleTrigger` 有 `_TriggerShadvrFirstDieToast`，`RoguelikeBattleEventSimplePushMsg` 含 `eventId` 和 `unitId`。据此，黑流树海在原剧情判定首次记录探险者死亡时发送 `rlv2BattleEventSimple`，两字段来自计数为正、符合 `ShadvrFirstDieTrapIds` 和 `ShadvrDieEventId` 的 SIMPLE 战报。再次死亡、挖掘、放弃和中断均不触发。此为按客户端符号与内容表推定的时机，尚无官服回包或实机验证。
 
 
 ## PC 2.7.91 集成战略 PushMessage 补充
@@ -411,7 +411,7 @@ TOP 遗留（按优先级）：
 - 黑流树海和萨卡兹的 `chooseInitialRelic` 随响应返回所选分队即时奖励产生的消息，包括入箱零件的 `rlv2GotRandScrap`。无效选择或已消费的选择不重复发奖和提示。此处依据仓内发奖规则，未实机验证。
 - 片段、上限、干员增益移除的字段采用实况或客户端 DTO；其他新增触发点来自现有结算规则和对应 DTO，尚未在 PC 客户端逐项实机验证。
 - 推送和触发它的状态 delta 同响应返回，失败、无变化、WAL 重放不补发，也不写入存档。挑战已解锁到已完成不等于再次解锁。
-- PC 2.7.91 的 `UIPushMsgPath` 含 39 个集成战略常量，服务端有 37 个发送路径。界园雕伥结算伤害、残识藏品任务完成、资源实际倍增分别触发 `rlv2BattleEventSimpleEvilTemple`、`rlv2FinishRelicMission`、`rlv2ItemRandMultiply`。`rlv2BattleEventSimple` 缺少已核实的事件输入，`rlv2TraderReturn` 有常量但未确认需要独立通知。常量不代表客户端处理器已注册。
+- PC 2.7.91 的 `UIPushMsgPath` 含 39 个集成战略常量，服务端有 38 个发送路径。界园雕伥结算伤害、残识藏品任务完成、资源实际倍增分别触发 `rlv2BattleEventSimpleEvilTemple`、`rlv2FinishRelicMission`、`rlv2ItemRandMultiply`。`rlv2TraderReturn` 有常量，客户端 `RL04TraderReturnDialogPlugin` 有检查返回标志和展示奖励的方法。仓内仅有 `status.traderReturn` 消费逻辑，未确认产生条件及是否需要独立通知。常量不代表客户端处理器已注册。
 - 同局新入队干员以空增益集为比较基准。黑流树海招募、晋升或即时分配时，按当次藏品专属消息中的干员实例及对应标记排除重复的通用增益提示，保留同批其他增益。该时机按仓内新增增益口径处理，未核实官服展示。
 
 2026 年 11 月的集成战略招募记录见[第 184 切片](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md#rlv2-recruit)和[当期审计](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/route-audit-2026-11.md#rlv2-recruit)。

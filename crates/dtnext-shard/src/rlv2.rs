@@ -541,15 +541,15 @@ impl ShardWorker {
         )
     }
 
-    /// 切片 186：/rlv2/diceChoice（LEAVE/REROLL；响应只有 playerDataDelta）。
     pub(super) fn rlv2_dice_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
         self.commit_rlv2_progression_request(
             uid, now, OP_RLV2_DICE_CHOICE,
             |player, package| {
-                let changed = dtnext_rules::rlv2::dice_choice(&mut player.player, package, now, choice)?;
-                tracing::info!(choice, changed, "rlv2 diceChoice");
+                let pushes = dtnext_rules::rlv2::dice_choice(&mut player.player, package, now, choice)?;
+                let pushes = rlv2_optional_push_bytes(&pushes);
+                tracing::info!(choice, "rlv2 diceChoice");
                 let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_dice_choice_body(None, part.as_bytes()))))
+                Ok((true, ShardReply::plain(response::rlv2_dice_choice_body(pushes.as_deref(), part.as_bytes()))))
             },
         )
     }

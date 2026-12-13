@@ -520,7 +520,7 @@ impl ShardWorker {
         apply: impl FnOnce(&mut PlayerState, &Package) -> Result<dtnext_rules::backflow::GrantOutcome, dtnext_rules::RuleError>,
         response_body: fn(i64, &[u8], &[u8]) -> Vec<u8>,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_BACKFLOW, |worker, package| {
+        self.commit_event_request(uid, now, persist::OP_BACKFLOW, |worker, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
             let out = apply(&mut worker.player, package)?;
             let result = i64::from(out.reward_items.is_empty());
