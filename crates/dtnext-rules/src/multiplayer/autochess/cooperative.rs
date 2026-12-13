@@ -1162,7 +1162,6 @@ impl Room {
         }
         Self::refresh_equipment_stock(&mut self.seats, index);
         let seat = &mut self.seats[index];
-        let seconds = int(&season["modeDataDict"][&seat.run.mode_id], "specialPhaseTime").max(1);
         if seat.run.phase == Phase::SpecialPreparation {
             if slot.is_none() {
                 seat.run.special_preparation
@@ -1181,6 +1180,8 @@ impl Room {
             .find(|&next| self.seats.get(usize::from(queue.players_queue[next].uid_index))
                 .is_some_and(|seat| seat.run.phase == Phase::SpecialPreparation));
         if let Some(next) = next {
+            let next_seat = usize::from(queue.players_queue[next].uid_index);
+            let seconds = SpecialPreparation::pick_seconds(season, &self.seats[next_seat].run.mode_id)?;
             queue.curr_queue_index = next as i8;
             self.deadline = now.saturating_add(seconds);
             queue.fin_ts = self.deadline;
