@@ -4,7 +4,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::Value;
 
 use super::super::economy::{BondStatus, Character, Economy};
-use super::effect_shop::{character_tier, enabled_bonds, reward_tier};
+use super::effect_shop::{character_tier, reward_tier};
 use super::{
     add_activated_bond_layer, no_stack, Buff, EffectContext, EffectState, MAX_BOND_LAYERS,
 };
@@ -457,8 +457,8 @@ pub(super) fn on_gain(
             }
             "SERVER_ADD_BOND_CHESS_ALL" => {
                 // Acquisition stacks the unit's own bonds without activating them.
-                let ids = enabled_bonds(season, mode_id, economy.intrinsic.ids(season, &unit.chess_id));
-                economy.grant_bond_layers(season, &ids, effect.number("count")?)?;
+                let ids = economy.intrinsic.ids(season, &unit.chess_id);
+                economy.grant_bond_layers(season, mode_id, ids, effect.number("count")?)?;
             }
             "SERVER_ADD_BOND_METHOD" if effect.text("add_method")? == "shoplv" => {
                 let layers = economy.shop_level.saturating_mul(effect.number("multi")?);
@@ -495,7 +495,7 @@ pub(super) fn on_gain(
             )?,
             "SERVER_GAIN_SPECIAL_REFRESH_BOND_CHAR" => {
                 let bond = effect.text("bond")?;
-                if !enabled_bonds(season, mode_id, std::iter::once(bond)).is_empty() {
+                if economy.bond_enabled(&season["modeDataDict"][mode_id], bond) {
                     economy.grant_bond_refresh(bond, effect.number("count")?)?;
                 }
             }
@@ -555,8 +555,7 @@ fn grant_named_layers(
     effect: &Buff<'_>,
     layers: i32,
 ) -> Result<(), RuleError> {
-    let ids = enabled_bonds(season, mode_id, effect.text("bond")?.split(','));
-    economy.grant_bond_layers(season, &ids, layers)
+    economy.grant_bond_layers(season, mode_id, effect.text("bond")?.split(','), layers)
 }
 
 pub(super) fn after_refresh(

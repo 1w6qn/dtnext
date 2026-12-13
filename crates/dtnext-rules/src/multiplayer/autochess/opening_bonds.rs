@@ -28,6 +28,7 @@ impl Draft {
             match shared["bondInfoDict"][id]["isPower"].as_bool() {
                 Some(true) => core.push(id.to_owned()),
                 Some(false) if !season["bondInfoDict"][id].is_null()
+                    && season["constData"]["fallbackBondId"] != id
                     && season["bondInfoDict"][id]["noSelect"] != true
                     && season["bondInfoDict"][id]["noStack"] != true => addon.push(id.to_owned()),
                 _ => {}
@@ -57,20 +58,32 @@ impl Draft {
         self.bans_for(mode, self.selected)
     }
 
-    pub(super) fn options(&self, shared: &Value, season: &Value, mode: &Value, squad: &Value) -> Value {
+    pub(super) fn options(
+        &self,
+        package: &Package,
+        shared: &Value,
+        season: &Value,
+        mode: &Value,
+        squad: &Value,
+    ) -> Value {
+        let slots: Vec<_> = squad.as_object().into_iter().flatten().filter_map(|(id, slot)| {
+            if season["charShopChessDatas"][id]["isHidden"] == true
+                || slot["charId"].as_str().is_none_or(str::is_empty)
+            {
+                return None;
+            }
+            let identifier = season["charChessDataDict"][id]["identifier"].as_i64()?;
+            let members = slot_members(package, shared, season, id, slot);
+            Some((i16::try_from(identifier).ok()?, members))
+        }).collect();
         let options: Vec<_> = (0..2).map(|option| {
             let bans = self.bans_for(mode, option);
             let mut rows: BTreeMap<&str, Vec<i16>> = self.core[1-option].iter().chain(&self.addon)
                 .map(|id| (id.as_str(), Vec::new())).collect();
-            for (id, slot) in squad.as_object().into_iter().flatten() {
-                if season["charShopChessDatas"][id]["isHidden"] == true { continue; }
-                let row = &season["charChessDataDict"][id];
-                let members: Vec<_> = strings(&row["bondIds"]).collect();
+            for (identifier, members) in &slots {
                 if !unit_excluded(shared, members.iter().copied(), &bans) { continue; }
-                let Some(identifier) = row["identifier"].as_i64().and_then(|v| i16::try_from(v).ok()) else { continue };
-                if slot["charId"].as_str().is_none_or(str::is_empty) { continue; }
-                for bond in members {
-                    if let Some(ids) = rows.get_mut(bond) { ids.push(identifier); }
+                for &bond in members {
+                    if let Some(ids) = rows.get_mut(bond) { ids.push(*identifier); }
                 }
             }
             let units: Vec<_> = rows.into_iter().map(|(bond, mut ids)| {
@@ -141,20 +154,29 @@ pub(super) fn slot_excluded(
     slot: &Value,
     banned: &BTreeSet<String>,
 ) -> bool {
-    let direct = &season["charChessDataDict"][chess_id]["bondIds"];
-    if strings(direct).next().is_some() {
-        return unit_excluded(shared, strings(direct), banned);
-    }
-    if season["diyChessDict"][chess_id].is_null() { return false; }
-    if let Some(origin) = slot["diyBackupChessId"].as_str().filter(|id| !id.is_empty()) {
-        return unit_excluded(shared, strings(&season["charChessDataDict"][origin]["bondIds"]), banned);
-    }
-    let Some(char_id) = slot["charId"].as_str().filter(|id| !id.is_empty()) else { return false };
-    let template = slot["tmplId"].as_str().unwrap_or("");
-    let Some(char_row) = crate::autochess::chess_pool::definition(package, char_id, template) else { return false };
-    let groups = ["NationId", "GroupId", "TeamId"].map(|field| char_row.str(field));
-    let members: Vec<_> = shared["bondInfoDict"].as_object().into_iter().flatten()
-        .filter(|(_, row)| row["isPower"] == true && strings(&row["powerIdList"]).any(|id| groups.contains(&Some(id))))
-        .map(|(id, _)| id.as_str()).collect();
+    let members = slot_members(package, shared, season, chess_id, slot);
     unit_excluded(shared, members.into_iter(), banned)
+}
+
+fn slot_members<'a>(
+    package: &Package,
+    shared: &'a Value,
+    season: &'a Value,
+    chess_id: &str,
+    slot: &Value,
+) -> Vec<&'a str> {
+    let direct = &season["charChessDataDict"][chess_id]["bondIds"];
+    if strings(direct).next().is_some() || season["diyChessDict"][chess_id].is_null() {
+        return strings(direct).collect();
+    }
+    if let Some(origin) = slot["diyBackupChessId"].as_str().filter(|id| !id.is_empty()) {
+        return strings(&season["charChessDataDict"][origin]["bondIds"]).collect();
+    }
+    let Some(char_id) = slot["charId"].as_str().filter(|id| !id.is_empty()) else { return Vec::new() };
+    let template = slot["tmplId"].as_str().unwrap_or("");
+    let Some(char_row) = crate::autochess::chess_pool::definition(package, char_id, template) else { return Vec::new() };
+    let groups = ["NationId", "GroupId", "TeamId"].map(|field| char_row.str(field));
+    shared["bondInfoDict"].as_object().into_iter().flatten()
+        .filter(|(_, row)| row["isPower"] == true && strings(&row["powerIdList"]).any(|id| groups.contains(&Some(id))))
+        .map(|(id, _)| id.as_str()).collect()
 }
