@@ -402,7 +402,7 @@ TOP 遗留（按优先级）：
 | --- | --- |
 | 萨卡兹新增思绪片段；背包上限实际增加 | `rlv2GotRandFragment {fragmentList:[{id,instId,weight,value}]}`；`rlv2LevelUpMaxWeight {count}` |
 | 干员获得或失去增益；队伍获得增益；临时雇佣干员入队 | `rlv2GotCharBuff {charList,buffId}`、`rlv2LoseCharBuff {charList}`、`rlv2GotSquadBuff {idList}`、`rlv2MercenaryJoin {charIdList}` |
-| 干员因旅行、秉烛或导引等专用派遣离开队伍；当前商店实际换货 | `rlv2Travel {charList,type}`；`rlv2ShopRefresh {}`，水月骰子刷新须等骰子结算成功换货 |
+| 干员因旅行、秉烛或导引等专用派遣离开队伍；当前商店实际换货 | `rlv2Travel {charList,type}`；`rlv2ShopRefresh {}`，水月骰子刷新须等骰子结算成功换货。黑流树海通过商店回收或丢弃入口出售 `rogue_6_scrap_G_18`，仅在同一商店刷新次数减少且货品变化时提示 |
 | 界园离开岁兽残识；增加怒意或转为同组平息形态；代理人随机替换通宝 | `rlv2LeaveSkyZone {}`、`rlv2GotWrath {id}`、`rlv2PacifyWrath {cost,gain}`、`rlv2GotRandCopper {id}` |
 | 界园投钱结果产生额外弹出、兑换或同一吉凶等级 | `rlv2DrawCopperExtra`、`rlv2DrawCopperExchange`、`rlv2DrawCopperAllLuckyLevel`，均为 `{count}` |
 | 黑流树海收藏品实际为某干员新增标记（即刻或招募时）；结算后新增可进入的挑战 | `rlv2RelicAssignCharBuff {relicId,instIds}`；`rlv2UnlockChallenge {topicId,unlockChallengesList}` |

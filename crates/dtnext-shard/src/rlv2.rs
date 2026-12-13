@@ -874,7 +874,7 @@ impl ShardWorker {
     }
 
     pub(super) fn rlv2_scrap_discard(&mut self, uid: &str, now: i64, inst_id: &str) -> ShardResult {
-        self.commit_rlv2_scrap_request(
+        self.commit_rlv2_progression_request(
             uid,
             now,
             OP_RLV2_SCRAP_DISCARD,
@@ -883,10 +883,10 @@ impl ShardWorker {
                     dtnext_rules::rlv2::scrap_discard(&mut player.player, package, now, inst_id)?;
                 let push_bytes = serde_json::to_vec(&pushes)?;
                 let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_scrap_lose_scrap_body(
+                Ok((true, ShardReply::plain(response::rlv2_scrap_lose_scrap_body(
                     &push_bytes,
                     part.as_bytes(),
-                )))
+                ))))
             },
         )
     }
@@ -1121,7 +1121,8 @@ pub(super) fn captures_transition(op: u16) -> bool {
         OP_RLV2_FINISH_EVENT | OP_RLV2_MOVE_AND_BATTLE_START | OP_RLV2_MOVE_TO |
         OP_RLV2_CHOOSE_BATTLE_REWARD | OP_RLV2_FINISH_BATTLE_REWARD | OP_RLV2_SELECT_CHOICE |
         OP_RLV2_RECRUIT_CHAR | OP_RLV2_RECRUIT_ASSIST_CHAR | OP_RLV2_DICE_CHOICE |
-        OP_RLV2_SHOP_ACTION | OP_RLV2_REFRESH_SHOP | OP_RLV2_CONFIRM_ZONE_REWARD
+        OP_RLV2_SHOP_ACTION | OP_RLV2_REFRESH_SHOP | OP_RLV2_SCRAP_DISCARD |
+        OP_RLV2_CONFIRM_ZONE_REWARD
     )
 }
 
