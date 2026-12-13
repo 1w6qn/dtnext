@@ -26,11 +26,9 @@ pub(super) fn run_shard(
     worker.recover_arkhub_exchanges(id, shards);
     worker.recover_autochess_commits(shards);
     loop {
-        let req = match recv_timeout(&mut rx, &waker, poll_interval) {
+        let req = match wait_for_player(&mut rx, &mut ctx_rx, &mut worker, &waker, poll_interval) {
             Ok(req) => req,
             Err(RecvTimeoutError::Timeout) => {
-                // 空闲轮询档期：先把管理面控制命令处理掉，再落快照。
-                drain_control(&mut worker, &mut ctx_rx, 8);
                 worker.recover_arkhub_exchanges(id, shards);
                 worker.recover_autochess_commits(shards);
                 worker.maybe_snapshot();
@@ -51,10 +49,7 @@ pub(super) fn run_shard(
     Ok(())
 }
 
-/// 处理一批管理面控制命令（最多 max 条）。
-///
-/// 只在玩家请求的间隙/超时空档调用，绝不放在 recv_timeout 之前：
-/// 玩家请求永远优先，控制命令不能把热路径挤到队尾。
+/// 玩家队列繁忙时仍为控制面保留有限的处理机会。
 fn drain_control(worker: &mut ShardWorker, rx: &mut Receiver<ControlRequest>, max: usize) {
     for _ in 0..max {
         match rx.try_recv() {
@@ -77,8 +72,14 @@ impl Wake for ShardThread {
     }
 }
 
-/// 分片线程需同时等待 Tokio 队列或空闲维护期限。unpark 的令牌覆盖注册后、park 前的唤醒。
-fn recv_timeout<T>(rx: &mut Receiver<T>, waker: &Waker, interval: Duration) -> Result<T, RecvTimeoutError> {
+/// 两个队列都可唤醒空闲分片。每次控制操作后重新优先检查玩家队列，不推迟维护期限。
+fn wait_for_player(
+    rx: &mut Receiver<ShardMessage>,
+    control: &mut Receiver<ControlRequest>,
+    worker: &mut ShardWorker,
+    waker: &Waker,
+    interval: Duration,
+) -> Result<ShardMessage, RecvTimeoutError> {
     let mut context = task::Context::from_waker(waker);
     let deadline = Instant::now() + interval;
     loop {
@@ -88,6 +89,10 @@ fn recv_timeout<T>(rx: &mut Receiver<T>, waker: &Waker, interval: Duration) -> R
         let Some(wait) = deadline.checked_duration_since(Instant::now()) else {
             return Err(RecvTimeoutError::Timeout);
         };
+        if let Poll::Ready(Some(request)) = control.poll_recv(&mut context) {
+            worker.handle_control(request);
+            continue;
+        }
         thread::park_timeout(wait);
     }
 }
