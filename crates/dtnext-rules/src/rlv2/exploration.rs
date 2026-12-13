@@ -590,7 +590,7 @@ pub(super) fn move_to_event(
         .map(|(_, position)| position)
         .unwrap_or(&from);
     let sky_zone = super::portal::is_sky_zone(&current, zone);
-    let key_edge = !sky_zone && check_reachable(nodes, reach_from, x, y, entry_x)?;
+    let key_edge = !sky_zone && check_reachable(nodes, reach_from, x, y, entry_x, copper_vertical(pkg, &current))?;
     let module_before_move = current.get("module").cloned();
     if theme == super::sarkaz_mechanics::THEME {
         super::sarkaz_mechanics::check_move(&current)?;
@@ -616,6 +616,9 @@ pub(super) fn move_to_event(
     let event_index = next_event_index(state)?;
     if theme == "rogue_5" {
         super::jiyuan_mechanics::on_enter(state, &mut current, zone, node_type)?;
+        if target.get("fts").is_none() {
+            super::jiyuan_copper::grant_nonbattle_rewards(state, pkg, &detail, &mut current, now)?;
+        }
         super::jiyuan_copper::agent::grant_node_rewards(
             state, pkg, &detail, &mut current, zone, &node_index, event_index, now,
         )?;
@@ -1013,6 +1016,14 @@ pub(super) fn node_position_is(node: &Value, x: i64, y: i64) -> bool {
             == Some(y)
 }
 
+// 「商路难行」随钱盒变化，只对当前节点生效，不能把临时通路写成永久地图边。
+pub(super) fn copper_vertical(pkg: &Package, current: &Value) -> bool {
+    current["game"]["theme"] == "rogue_5"
+        && super::jiyuan_copper::active_buffs(pkg, current).iter().any(|buff| {
+            buff.key == "unlock_system" && buff.text("type").as_deref() == Some("MOVE_ADD_VERTICAL_PATH")
+        })
+}
+
 /// 校验 to 是否从 from 可达；返回该边是否 key 边（新层入口只允许入口列）。
 pub(super) fn check_reachable(
     nodes: &Map<String, Value>,
@@ -1020,6 +1031,7 @@ pub(super) fn check_reachable(
     x: i64,
     y: i64,
     entry_x: i64,
+    vertical: bool,
 ) -> Result<bool, RuleError> {
     match from {
         Value::Object(position) => {
@@ -1039,6 +1051,9 @@ pub(super) fn check_reachable(
                 .values()
                 .find(|node| node_position_is(node, cx, cy))
                 .ok_or_else(|| RuleError::bad_request("当前节点不存在"))?;
+            if vertical && cx == x && cy.abs_diff(y) == 1 {
+                return Ok(false);
+            }
             let next = current_node
                 .get("next")
                 .and_then(Value::as_array)

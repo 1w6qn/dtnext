@@ -455,7 +455,7 @@ fn build_floor(
             BATTLE_BOSS => boss.clone(),
             BATTLE_NORMAL | BATTLE_ELITE | RESIDENT => stages.pick(&mut stage_rng, kind),
             DUEL => pick_stage(&mut stage_rng, &duels),
-            BATTLE_SHOP | SHOP => Some(if floor <= 2 { "ro6_t_6" } else { "ro6_t_7" }.to_owned()),
+            BATTLE_SHOP | SHOP => Some(if floor < 4 { "ro6_t_6" } else { "ro6_t_7" }.to_owned()),
             _ => None,
         };
         project_node(

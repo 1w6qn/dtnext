@@ -292,6 +292,11 @@ pub(super) fn grant_reward_item(
     let mut pushes = Vec::new();
     let id = item.get("id").and_then(Value::as_str).unwrap_or("");
     let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
+    let count = if theme == "rogue_5" {
+        super::jiyuan_copper::gain_count(pkg, current, id, count)
+    } else {
+        count
+    };
     let actual = item.get("_actual_id").and_then(Value::as_str);
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
     if player["state"].as_str() != Some("INIT") {

@@ -392,7 +392,7 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
             }
             "ticket" => ty == 7 && key.starts_with(&prefix),
             "tool" => ty == 13 && key.starts_with(&prefix),
-            "vision" => ty == 28 && key.starts_with(&prefix),
+            "vision" => ty == 28 && key.starts_with(&prefix) && (theme != "rogue_3" || key == "rogue_3_vision_item"),
             "fragment" => ty == 33 && key.starts_with(&prefix),
             _ => false,
         };

@@ -132,14 +132,19 @@ pub(super) fn build_shop_content(
     let available = |id: &str| !previous.as_ref().is_some_and(|shop| {
         shop["goods"].as_array().into_iter().flatten().any(|good| good["itemId"] == id)
     });
-    let fixed_candle = theme_no == 5 && zone == 1;
+    let fixed_candle = theme_no == 5 && zone == 1 && node.is_object();
+    let discs: Vec<_> = if fixed_candle {
+        (1..=8).map(|n| format!("rogue_5_relic_legacy_{n}")).collect()
+    } else {
+        Vec::new()
+    };
     let relic_pool = match theme_no {
         2 => super::caerula_archive::pool(state, detail, current, "relic")
             .into_iter().filter(|id| available(id)).collect(),
         4 | 6 => Vec::new(),
         _ => item_pool(detail, theme, "relic").into_iter()
             .filter(|id| !locked.contains(id.as_str())
-                && !(fixed_candle && id == "rogue_5_relic_legacy_151")
+                && !(fixed_candle && (id == "rogue_5_relic_legacy_151" || discs.contains(id)))
                 && !super::blackstream_mechanics::has_relic(current, id))
             .collect(),
     };
@@ -151,7 +156,7 @@ pub(super) fn build_shop_content(
     };
     let mut specs: Vec<(String, i64)> = Vec::new();
     let sarkaz = theme == super::sarkaz_mechanics::THEME;
-    if zone == 1 && (theme_no == 1 || (theme_no == 2 && !high_roll)) {
+    if zone == 1 && (matches!(theme_no, 1 | 3) || (theme_no == 2 && !high_roll)) {
         let tickets: Vec<_> = ["pioneer", "caster", "medic"].into_iter()
             .map(|job| format!("{theme}_recruit_ticket_{job}")).filter(|id| available(id)).collect();
         if let Some(index) = pool_index(&mut rng, &tickets, pool_config, PoolKind::ItemTicket) {
@@ -196,16 +201,11 @@ pub(super) fn build_shop_content(
             pool_config,
         );
     }
-    // 萨米半价商店的样本包含设备和密文板，投资第四档仅解锁坎诺特印记。
+    // 深埋迷境有独立区域键，即使由初霜湖泽进入也出售维护装置。
+    if theme_no == 3 && zone != 1 {
+        take_shop_item(&draw, "vision", 12, &mut rng, &mut specs, pool_config);
+    }
     if theme_no == 3 && half {
-        take_shop_item(
-            &draw,
-            "vision",
-            12,
-            &mut rng,
-            &mut specs,
-            pool_config,
-        );
         take_shop_item(&draw, "totem", 8, &mut rng, &mut specs, pool_config);
     }
     if sarkaz {
@@ -259,7 +259,27 @@ pub(super) fn build_shop_content(
             break;
         }
     }
+    if theme_no == 5 {
+        super::jiyuan_mechanics::upgrade_shop_relics(
+            pkg, detail, current, &mut specs, &relic_pool, pool_config, &mut rng,
+        );
+    }
     if theme == "rogue_5" && (1..=8).contains(&zone) {
+        if fixed_candle {
+            let candidates: Vec<_> = discs.into_iter()
+                .filter(|id| !locked.contains(id.as_str())
+                    && !super::blackstream_mechanics::has_relic(current, id)
+                    && scrap::row(detail, "Items", id).is_some())
+                .collect();
+            if let Some(i) = pool_index(&mut rng, &candidates, pool_config, PoolKind::ItemRelic) {
+                let disc = (candidates[i].clone(), 8);
+                if let Some(slot) = specs.iter_mut().find(|(id, _)| id.starts_with("rogue_5_relic_")) {
+                    *slot = disc;
+                } else {
+                    specs.push(disc);
+                }
+            }
+        }
         if zone > 1 && node.is_object() && refresh_generation == 0
             && super::jiyuan_mechanics::offer_whistle(state, current)
         {
@@ -294,6 +314,7 @@ pub(super) fn build_shop_content(
                         .filter(|r| (2..=4).contains(r)).map_or(*cost, |r| 4 * r)
                 }
                 2 | 3 if item_id.contains("_recruit_ticket_double_") => 5,
+                4 if item_id == "rogue_4_recruit_ticket_temp_6" => 8,
                 _ => *cost,
             };
             let sale = sale_slot == Some(index);
@@ -317,6 +338,9 @@ pub(super) fn build_shop_content(
             })
         })
         .collect();
+    if theme_no == 5 && node.is_object() {
+        super::jiyuan_mechanics::discount_shop(pkg, detail, current, &mut goods, &mut rng);
+    }
     if theme_no == 2 {
         let mut slots: Vec<_> = (0..goods.len()).collect();
         for (reward, ratio) in [("bank_reward_3", 1.5), ("bank_reward_5", 2.0)] {
@@ -1177,6 +1201,8 @@ fn buy_shop_good(
         super::sarkaz_relics::trade_rewards(state, pkg, detail, current, player, true, now)?;
     } else if theme == "rogue_3" {
         super::sami_exchange::grant_trade_hope(pkg, current, player, "gift_on_buy");
+    } else if theme == "rogue_5" {
+        super::jiyuan_mechanics::trade_hope(pkg, current, player, "gift_on_buy");
     }
     if let Some(good) = goods.get_mut(position).and_then(Value::as_object_mut) {
         good.insert("count".into(), json!(count - 1));
@@ -1469,6 +1495,7 @@ pub fn shop_action_with_pushes(
     let mut candidate = state.fork();
     let outcome = apply_shop_action(&mut candidate, pkg, now, buy, recycle, leave)?;
     if outcome.0 {
+        super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
         super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
         *state = candidate;
     }
@@ -1714,6 +1741,11 @@ fn apply_shop_action(
         state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
     }
     current["player"] = player.clone();
+    if theme == "rogue_3" && module_before.as_ref().map(super::exploration::vision_value)
+        != current.get("module").map(super::exploration::vision_value)
+    {
+        super::exploration::refresh_cursor_fog(state, &mut current)?;
+    }
     if matches!(theme.as_str(), super::sarkaz_mechanics::THEME | "rogue_2") && current.get("troop") != troop_before.as_ref() {
         state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
     }

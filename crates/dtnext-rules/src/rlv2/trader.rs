@@ -174,9 +174,11 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
                 bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
             let reward_type = bank_reward_type(pkg, &row);
             let archive_unlock = matches!(theme.as_str(), "rogue_2" | "rogue_6");
-            // 界园的坎诺特印记要求累计投资，其他主题的投资藏品要求历史最高余额。
-            let use_record = phantom || theme == "rogue_2"
-                || (reward_type == "UNLOCK_ITEM" && theme != "rogue_5");
+            let use_record = match theme.as_str() {
+                "rogue_5" => false,
+                "rogue_6" => reward_type == "UNLOCK_ITEM",
+                _ => true,
+            };
             let progress = if use_record { record } else { total_put };
             if reward_id.is_empty() || progress < threshold || rewards.contains_key(&reward_id) {
                 continue;
@@ -280,7 +282,9 @@ fn bank_withdraw_fee(theme: &str, draw_number: i64, bank_draw_limit: i64) -> i64
             .unwrap_or(32)
             .min(32);
     }
-    if bank_draw_limit > 0 {
+    if theme == "rogue_3" {
+        n
+    } else if bank_draw_limit > 0 {
         n.min(7)
     } else {
         1
@@ -461,9 +465,16 @@ pub fn bank_withdraw(
     if theme == "rogue_2" {
         super::caerula_commission::resources(&mut player, &current, mission_before);
     }
-    if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
-        let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
-        property.insert("gold".into(), json!(gold.saturating_add(taken)));
+    let gain = if theme == "rogue_5" {
+        super::jiyuan_copper::gain_count(pkg, &current, "rogue_5_gold", taken)
+    } else {
+        taken
+    };
+    add_property_i64(&mut player, "gold", gain);
+    if theme == "rogue_3" {
+        run_counter_add(state, &["samiGold"], gain);
+    } else if theme == "rogue_5" {
+        run_counter_add(state, &["goldGained"], gain);
     }
     let withdraw_after = withdraw_before + taken;
     if let Some(bank_view) = shop.get_mut("bank").and_then(Value::as_object_mut) {
@@ -500,6 +511,11 @@ pub fn bank_withdraw(
         }
     }
     run_counter_add(state, &["bankWithdraw"], taken);
+    if theme == "rogue_3" {
+        super::sami_modes::refresh_investigation_tasks(state, pkg)?;
+    } else if theme == "rogue_5" {
+        super::jiyuan_progress::update_challenge(state, pkg)?;
+    }
     Ok(true)
 }
 

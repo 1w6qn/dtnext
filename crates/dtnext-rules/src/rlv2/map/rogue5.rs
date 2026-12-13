@@ -18,6 +18,7 @@ const NON_BATTLE: &[(i64, i64)] = &[(INCIDENT, 1), (SACRIFICE, 1), (WISH, 1)];
 #[derive(Default)]
 pub(crate) struct Rogue5FloorOptions {
     pub winding_paths: bool,
+    pub merchant_paths: bool,
     pub expanded: bool,
     pub long_box: bool,
     pub expedition: bool,
@@ -168,10 +169,13 @@ pub(super) fn generate(
         }
     }
     grid.build_edges(true, Vertical::None, rules);
-    if options.winding_paths {
-        for x in 1..last {
+    if options.winding_paths || options.merchant_paths {
+        for x in 0..last {
             for y in 1..grid.heights[x] {
-                if grid.types[x][y - 1..=y].iter().any(|&kind| matches!(kind, CAMP | PORTAL)) {
+                if grid.types[x][y - 1..=y].iter().any(|&kind| {
+                    (options.winding_paths && x > 0 && matches!(kind, CAMP | PORTAL))
+                        || (options.merchant_paths && kind == BATTLE_SHOP)
+                }) {
                     grid.add_edge(x, y - 1, x, y, true);
                     grid.add_edge(x, y, x, y - 1, true);
                 }

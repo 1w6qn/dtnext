@@ -419,6 +419,17 @@ pub struct BattleFacts {
     thorns: i64,
     trader_died: bool,
     machines_escaped: i64,
+    trader_escaped: i64,
+}
+
+impl BattleFacts {
+    // 仅在战报没有 leftHp 时使用。巧械与飞械目标价值为 0，古德因纳夫先生为 5。
+    pub(in crate::rlv2) fn exit_damage(&self, exits: i64) -> i64 {
+        exits.saturating_sub(self.machines_escaped)
+            .saturating_sub(self.trader_escaped)
+            .max(0)
+            .saturating_add(self.trader_escaped.saturating_mul(5))
+    }
 }
 
 pub(in crate::rlv2) fn battle_facts(report: &Value) -> BattleFacts {
@@ -455,6 +466,9 @@ pub(in crate::rlv2) fn battle_facts(report: &Value) -> BattleFacts {
             Some("enemy_2063_skzlch") => facts.maze_exits = facts.maze_exits.saturating_add(count),
             Some("enemy_2069_skzbox" | "enemy_2070_skzfbx") => {
                 facts.machines_escaped = facts.machines_escaped.saturating_add(count);
+            }
+            Some("enemy_2084_skzcan") => {
+                facts.trader_escaped = facts.trader_escaped.saturating_add(count);
             }
             _ => {}
         }
@@ -532,7 +546,9 @@ fn chest_gold(pkg: &Package, current: &Value, outcome: &super::super::battle::Ba
                 .unwrap_or(0)
                 .saturating_mul(5),
         )
-        .saturating_sub(facts.machines_escaped.saturating_mul(5));
+        .saturating_sub(facts.machines_escaped.saturating_mul(5))
+        // PRTS 国服「古德因纳夫先生」与「萨卡兹的无终奇语」宝箱规则：按无主的财富净额结算。
+        .saturating_sub(facts.trader_escaped.saturating_mul(99));
     for (_, buff) in effects(pkg, current, "extra_gold_from_chest") {
         if let Some((id, amount)) = configured(&buff) {
             if let Some(index) = BOX_IDS.iter().position(|candidate| *candidate == id) {
