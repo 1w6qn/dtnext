@@ -248,7 +248,10 @@ impl ShardWorker {
         })
     }
     pub(super) fn commit_recycle_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult) -> ShardResult {
-        self.commit_user_request_checked(uid, now, op, |staged, package| { let package = package.ok_or_else(|| ShardError::unavailable("content package unavailable"))?; action(staged, package) })
+        self.commit_event_request(uid, now, op, |staged, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable("content package unavailable"))?;
+            action(staged, package)
+        })
     }
     pub(super) fn commit_timed_building_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker) -> ShardResult) -> ShardResult {
         let resources = self.resources.clone();

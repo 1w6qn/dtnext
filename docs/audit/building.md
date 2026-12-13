@@ -245,6 +245,6 @@
 | `buildingAssistFullFavor` | 当前基建副手消费 assist 气泡并首次跨到信赖上限，单领和全领均随操作响应 | `{charInstId}` |
 | `buildingUnlockMusic` | 内容包默认音乐或已拥有背景附赠音乐从未解锁转为解锁；默认与背景分别分组 | `{musicIdList}` |
 | `buildingUnlockWorkshopFormula` | 加工配方首次满足已有的房间与星数条件 | `{alert:[{text,param}]}` |
-| `buildingRecyclePoolUpdate` | 账号同步或轮询按当前时间刷新已启用回收站的奖池，不推进生产。已观察的非空奖池切换到另一个非空奖池时发送 | `{newPoolId}` |
+| `buildingRecyclePoolUpdate` | 账号同步或轮询按当前时间刷新已启用回收站的奖池，不推进生产。同一已完工槽位连续两次观察到不同的非空奖池时发送，空池、停用或槽位消失均清除该槽位的基准 | `{newPoolId}` |
 
 后三类由账号全量或推送轮询交付，使用真实音乐状态、已解锁配方和回收房间的奖池投影；首次观察时，现存配方及回收奖池只建立基准。隐藏分区只保存已观察状态，不存通知，不在 WAL 重放期间发送。加工提示文案是本地中文文案，尚无同版本官服样本确认原文或原生客户端实机表现。

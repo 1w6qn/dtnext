@@ -154,23 +154,25 @@ pub(crate) fn refresh_pool_ids(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<BTreeMap<String, String>, RuleError> {
+    let mut active = BTreeMap::new();
     if ext_get_i64(state, ACTIVE).is_none_or(|enabled_at| now < enabled_at) {
-        return Ok(());
+        return Ok(active);
     }
     let rooms = slots(state);
     if rooms.is_empty() {
-        return Ok(());
+        return Ok(active);
     }
-    let Some(current) = pool(package, now) else {
-        return Ok(());
-    };
+    let current = pool(package, now).map(|pool| pool.id).unwrap_or_default();
     for slot in rooms {
         if phase(state, package, &slot).is_some() {
-            state.set_value(&room_path(&slot, "poolId"), json!(current.id))?;
+            state.set_value(&room_path(&slot, "poolId"), json!(current))?;
+            if !current.is_empty() {
+                active.insert(slot, current.clone());
+            }
         }
     }
-    Ok(())
+    Ok(active)
 }
 
 fn draw(

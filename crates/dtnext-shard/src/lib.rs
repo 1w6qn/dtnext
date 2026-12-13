@@ -3219,7 +3219,6 @@ impl ShardWorker {
         formula_id: &str,
         times: i64,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let Some(package) = self.resources.package.clone() else {
             // 没有内容包就没有配方表，按 no-op 返回（保持客户端交互不报错）。
@@ -3236,34 +3235,25 @@ impl ShardWorker {
                 self.synthesis_seq
             }
         };
-        let mut prepared = self
-            .players
-            .get(uid)
-            .expect("prepared player")
-            .player
-            .fork();
+        let resources = self.resources.clone();
         let seed = dtnext_rules::synthesis_seed(uid, seq, now, formula_id, times);
-        let mut rng = dtnext_rules::SeededRng::new(seed);
-        let outcome = building::apply_workshop(
-            &mut prepared,
-            &self.resources.workshop_formulas,
-            &self.resources.workshop_bonus,
-            &self.resources.item_catalog,
-            &self.resources.char_names,
-            &package,
-            now,
-            formula_id,
-            times,
-            &mut rng,
-            5,
-        )
-        .map_err(ShardError::from)?;
-        let mut staged = self.players.get(uid).expect("prepared synthesis player").fork_request();
-        staged.player = prepared;
-        let reply = staged.workshop_synthesis_reply(&outcome);
-        self.append_player_result(uid, now, OP_WORKSHOP_SYNTHESIS, &mut staged.player)?;
-        self.players.get_mut(uid).expect("prepared synthesis player").publish_request(staged);
-        Ok(reply)
+        self.commit_event_request(uid, now, OP_WORKSHOP_SYNTHESIS, |staged, _| {
+            let mut rng = dtnext_rules::SeededRng::new(seed);
+            let outcome = building::apply_workshop(
+                &mut staged.player,
+                &resources.workshop_formulas,
+                &resources.workshop_bonus,
+                &resources.item_catalog,
+                &resources.char_names,
+                &package,
+                now,
+                formula_id,
+                times,
+                &mut rng,
+                5,
+            )?;
+            Ok(staged.workshop_synthesis_reply(&outcome))
+        })
     }
 
     /// 在所属分片执行一条管理面控制命令。
