@@ -192,6 +192,28 @@ fn load_config(path: &Path) -> Result<Config> {
     if cfg.timeout_sec == 0 || cfg.retries > 5 {
         bail!("timeout_sec must be positive; retries must be <= 5");
     }
+    if cfg.root.as_os_str().is_empty() || cfg.cache.as_os_str().is_empty() || cfg.root == cfg.cache {
+        bail!("resource root and cache must be nonempty, distinct directories");
+    }
+    // 先拒绝静态配置错误，避免在下载和同步结束后才发现本批无法发布。
+    let mut keys = BTreeSet::new();
+    for source in &cfg.json {
+        resources::validate_key(&source.key)?;
+        if !keys.insert(&source.key) {
+            bail!("duplicate JSON source: {}", source.key);
+        }
+        if source.source.trim().is_empty() {
+            bail!("empty JSON source: {}", source.key);
+        }
+        if let Some(hash) = &source.sha256 {
+            if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                bail!("invalid JSON source sha256: {}", source.key);
+            }
+        }
+        if source.merge_missing && (source.key != GACHA_DETAIL_KEY || source.sha256.is_none()) {
+            bail!("merge_missing requires the gacha detail key and a pinned sha256");
+        }
+    }
     Ok(cfg)
 }
 
