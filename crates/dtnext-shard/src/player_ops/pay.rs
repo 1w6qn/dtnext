@@ -26,8 +26,13 @@ player_operation! {
 }
 
 player_operation! {
-    PayCreateOrder { store_id: i64, good_id: String }
-    [Ordinary] |worker, uid, now| worker.pay_create_order(uid, now, store_id, &good_id)
+    PayPollUnconfirmedOrders {}
+    [Ordinary] |worker, uid, now| worker.pay_poll_unconfirmed_orders(uid, now)
+}
+
+player_operation! {
+    PayCreateOrder { version: dtnext_contract::encode::PayCreateVersion, store_id: i64, good_id: String }
+    [Ordinary] |worker, uid, now| worker.pay_create_order(uid, now, version, store_id, &good_id)
 }
 
 player_operation! {

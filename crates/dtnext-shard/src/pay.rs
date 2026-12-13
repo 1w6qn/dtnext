@@ -130,24 +130,32 @@ impl ShardWorker {
         );
     }
 
+    fn unconfirmed_ids(&self, uid: &str, now: i64) -> Result<Vec<String>, ShardError> {
+        Ok(dtnext_rules::pay_unconfirmed_order_ids(
+            &self.pay_orders_load()?,
+            canonical_pay_uid(uid).unwrap_or(0),
+            now,
+            self.shop_free_cash,
+        ))
+    }
+
+    pub(super) fn pay_poll_unconfirmed_orders(&self, uid: &str, now: i64) -> ShardResult {
+        // 本服待确认订单对应 UNREDEEMED，未接入平台 SDK 的 PLATFORM 订单。
+        let orders: Vec<_> = self.unconfirmed_ids(uid, now)?.into_iter()
+            .map(|id| serde_json::json!({ "id": id, "type": 0 }))
+            .collect();
+        let list = serde_json::to_vec(&orders).map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply::plain(response::pay_poll_unconfirmed_orders_body(&list)))
+    }
+
     pub(super) fn pay_get_unconfirmed_order_id_list(&mut self, uid: &str, now: i64) -> ShardResult {
-        let uid_num = canonical_pay_uid(uid).unwrap_or(0);
-        let ids = match self.pay_orders_load() {
-            Ok(orders) => {
-                dtnext_rules::pay_unconfirmed_order_ids(&orders, uid_num, now, self.shop_free_cash)
-            }
-            Err(err) => {
-                tracing::warn!(error = ?err, "pay orders load failed");
-                Vec::new()
-            }
-        };
+        let ids = self.unconfirmed_ids(uid, now).unwrap_or_else(|err| {
+            tracing::warn!(error = ?err, "pay orders load failed");
+            Vec::new()
+        });
         let part = self.take_player_delta_part(uid);
         let list = serde_json::to_vec(&ids).unwrap_or_default();
-        tracing::info!(
-            uid = uid_num,
-            count = ids.len(),
-            "pay getUnconfirmedOrderIdList"
-        );
+        tracing::info!(uid, count = ids.len(), "pay getUnconfirmedOrderIdList");
         Ok(ShardReply::plain(response::pay_get_unconfirmed_order_id_list_body(
             &list,
             part.as_bytes(),
@@ -158,28 +166,30 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
+        version: dtnext_contract::encode::PayCreateVersion,
         store_id: i64,
         good_id: &str,
     ) -> ShardResult {
+        let reject = |msg| Self::pay_create_response(version, 1, "", "", msg);
         if !self.shop_free_cash {
-            return Self::pay_create_response(1, "", "", "请使用配置的支付网关下单");
+            return reject("请使用配置的支付网关下单");
         }
         if self.store.is_none() {
-            return Self::pay_create_response(1, "", "", "支付订单存储需要分片持久化");
+            return reject("支付订单存储需要分片持久化");
         }
         self.require_purchase_allowed(uid, good_id, false)?;
         let Some(uid_num) = canonical_pay_uid(uid) else {
-            return Self::pay_create_response(1, "", "", "支付仅支持规范数字 UID");
+            return reject("支付仅支持规范数字 UID");
         };
         let (Some(pay), Some(shop)) = (self.resources.pay.clone(), self.resources.shop.clone())
         else {
-            return Self::pay_create_response(1, "", "", "支付目录未加载");
+            return reject("支付目录未加载");
         };
         let mut orders = self.pay_orders_load()?;
         let Some((order, is_new)) =
             dtnext_rules::pay_create_order(&pay, uid_num, store_id, good_id, now, &orders)
         else {
-            return Self::pay_create_response(1, "", "", "商品不可售");
+            return reject("商品不可售");
         };
         let package = self.resources.package.clone();
         let mut candidate = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
@@ -196,17 +206,18 @@ impl ShardWorker {
             true,
         )?;
         if outcome.result != 0 {
-            return Self::pay_create_response(1, "", "", "商品当前不可购买");
+            return reject("商品当前不可购买");
         }
         let extension = serde_json::json!({"mode":"developer","expiresAt":order.created_at.saturating_add(900)}).to_string();
         if is_new {
             orders.push(order.clone());
             self.pay_orders_save(&orders)?;
         }
-        Self::pay_create_response(0, &order.order_id, &extension, "")
+        Self::pay_create_response(version, 0, &order.order_id, &extension, "")
     }
 
     fn pay_create_response(
+        version: dtnext_contract::encode::PayCreateVersion,
         result: i64,
         order_id: &str,
         extension: &str,
@@ -215,12 +226,10 @@ impl ShardWorker {
         let encode = |value: &str| {
             serde_json::to_vec(value).map_err(|err| ShardError::internal(err.to_string()))
         };
-        Ok(ShardReply::plain(response::pay_create_order_body(
+        Ok(ShardReply::plain(version.body(
             result,
             &encode(order_id)?,
             &encode(extension)?,
-            b"[]",
-            false,
             &encode(err_msg)?,
         )))
     }

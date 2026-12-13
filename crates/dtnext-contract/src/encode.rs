@@ -63,3 +63,18 @@ pub fn fill_template(template: &str, msg: &str) -> Vec<u8> {
     let inner = &quoted[1..quoted.len().saturating_sub(1)];
     template.replace("{msg}", inner).into_bytes()
 }
+
+#[derive(Clone, Copy)]
+pub enum PayCreateVersion {
+    V1,
+    V2,
+}
+
+impl PayCreateVersion {
+    pub fn body(self, result: i64, id: &[u8], params: &[u8], message: &[u8]) -> Vec<u8> {
+        match self {
+            Self::V1 => crate::response::pay_create_order_body(result, id, params, b"[]", false, message),
+            Self::V2 => crate::response::pay_create_order_v2_body(result, id, params, b"[]", 0, message),
+        }
+    }
+}

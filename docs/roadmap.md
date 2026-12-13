@@ -10,7 +10,7 @@
 | 国服 Windows 2.7.91 | 11 月 28 至 29 日的本地原生操作覆盖 31 个域、256 条契约路由，包含普通 1-7 三星、保存代理和冷启动复刷 | 复用已证实的操作和前值。升级后重验变化的入口或回调。同一客户端也有不同资源版本，复用官服样本前逐项核对。[PC 原生记录](audit/pc-client-routes-2026-11-28.md) · [官服商店样本](research/official-shop-payloads.md) |
 | 历史国服、其他平台与区服 | 首开、复刻和常驻可能有不同入口、奖励和数据表。Android、iOS 及其他区服现有程序、分发与实机证据各异 | 单列地区、渠道、平台、客户端、资源和期次。先查是否有同期入口、可加载的地图与界面资源。缺材料写出具体名称。匹配实机完成对应流程后再扩大支持范围。[历史活动接入](client-service-2026-11-16.md#漫游历史活动) · [APK 工作流](apk-workflow.md) |
 
-2026-12-08 基线 `78e7ab2d` 的 18 份[契约清单](../contracts/endpoints.json)共 828 条，均标为 `implemented`，含本服专用入口。2.8.01 新增的 `/pay/createOrderV2`、`/pay/pollUnconfirmedOrders` 当时未登记，原生触发条件待核。[协议维护](data/03-protocol.md) · [换版差异](resource-updates.md#excel-来源与校验)
+18 份[契约清单](../contracts/endpoints.json)共 830 条，含本服专用入口。2.8.01 新增的[支付接口](operations/external-pay.md#游戏支付与商店接口)已登记，原生触发条件待核。[协议维护](data/03-protocol.md) · [换版差异](resource-updates.md#excel-来源与校验)
 
 ## 如何排期和判定完成
 
