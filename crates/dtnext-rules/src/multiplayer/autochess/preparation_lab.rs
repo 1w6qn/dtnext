@@ -275,11 +275,7 @@ impl PreparationLab {
                 )?;
             }
             for item in economy.equipment.values() {
-                if economy
-                    .characters
-                    .values()
-                    .any(|unit| unit.equip_inst_ids.contains(&item.inst_id))
-                {
+                if !economy.equipment_on_bench(item.inst_id) {
                     continue;
                 }
                 for unit in economy.characters.values() {

@@ -659,6 +659,13 @@ impl Economy {
         inst_id: i32,
         upgrade: &str,
     ) -> Result<(), RuleError> {
+        if !shop.data.is_legacy() {
+            // 规程晋升会退回原干员的装备，普通变换仍沿用原装备。
+            self.characters
+                .get_mut(&inst_id)
+                .ok_or_else(|| RuleError::bad_request("卫戍协议晋升目标不存在"))?
+                .equip_inst_ids.clear();
+        }
         self.change_character_identity(shop, inst_id, upgrade)?;
         self.reward_promotion(shop)?;
         Ok(())
@@ -671,7 +678,7 @@ impl Economy {
             .filter(|item| is_round_projection(shop.season, &item.chess_id))
             .map(|item| item.inst_id)
             .collect();
-        // Find the current bearer for each item: promotion changes the character instance ID.
+        // 同一干员晋升后，其余投影已卸下，不再触发。
         for item in projections {
             let Some(unit) = self
                 .characters
@@ -785,7 +792,7 @@ impl Economy {
             }
             equipment.inst_id = next.allocate_id()?;
             copied_equipment.push(equipment.inst_id);
-            next.equipment.insert(equipment.inst_id, equipment);
+            next.receive_equipment(equipment);
         }
         next.characters
             .get_mut(&acquired_id)
@@ -1432,19 +1439,20 @@ impl Economy {
         if id != good.chess_id {
             self.reward_equipment_promotion(season)?;
         }
-        self.equipment.insert(
+        self.receive_equipment(Equipment {
             inst_id,
-            Equipment {
-                inst_id,
-                chess_id: id.to_string(),
-                chess_identifier: number(&rows[id], "identifier")?,
-                coin_jar_rounds: 0,
-            },
-        );
+            chess_id: id.to_string(),
+            chess_identifier: number(&rows[id], "identifier")?,
+            coin_jar_rounds: 0,
+        });
+        Ok(())
+    }
+
+    fn receive_equipment(&mut self, equipment: Equipment) {
+        self.equipment.insert(equipment.inst_id, equipment);
         if let Some(counters) = &mut self.title_counters {
             counters.equipment_obtained = counters.equipment_obtained.saturating_add(1);
         }
-        Ok(())
     }
 
     fn reward_equipment_promotion(&mut self, season: &Value) -> Result<(), RuleError> {
@@ -1554,6 +1562,15 @@ impl Economy {
         }
     }
 
+    pub(super) fn equipment_on_bench(&self, id: i32) -> bool {
+        self.equipment.contains_key(&id)
+            && self.positions.get(&id).is_some_and(|position| {
+                position.chess_type == EQUIP
+                    && self.board_cells.equipment_bench.contains(&position.position)
+            })
+            && !self.characters.values().any(|unit| unit.equip_inst_ids.contains(&id))
+    }
+
     fn destroy(&mut self, inst_id: i32, chess_type: i32) -> Result<(), RuleError> {
         match chess_type {
             0 => {
@@ -1568,12 +1585,8 @@ impl Economy {
                     .ok_or_else(|| RuleError::internal("卫戍协议资金溢出"))?;
             }
             1 if self.equipment.contains_key(&inst_id) => {
-                if self
-                    .characters
-                    .values()
-                    .any(|unit| unit.equip_inst_ids.contains(&inst_id))
-                {
-                    return Err(RuleError::bad_request("无法直接销毁已佩戴的卫戍协议装备"));
+                if !self.equipment_on_bench(inst_id) {
+                    return Err(RuleError::bad_request("只能销毁整备区内的卫戍协议装备"));
                 }
                 self.remove_equipment(inst_id);
             }
@@ -1590,12 +1603,7 @@ impl Economy {
     ) -> Result<(), RuleError> {
         let char_id = argument(args, "charChessInstId")?;
         let equip_id = argument(args, "equipChessInstId")?;
-        if !self.equipment.contains_key(&equip_id)
-            || self
-                .characters
-                .values()
-                .any(|unit| unit.equip_inst_ids.contains(&equip_id))
-        {
+        if !self.equipment_on_bench(equip_id) {
             return Err(RuleError::bad_request("卫戍协议装备实例不可用"));
         }
         let changing = flag(args, "isChangeEquip")?;
@@ -1723,12 +1731,7 @@ impl Economy {
                             || self.board_cells.character_bench.contains(cell))
                 }
                 EQUIP => {
-                    self.equipment.contains_key(&id)
-                        && self.board_cells.equipment_bench.contains(cell)
-                        && !self
-                            .characters
-                            .values()
-                            .any(|unit| unit.equip_inst_ids.contains(&id))
+                    self.equipment_on_bench(id) && self.board_cells.equipment_bench.contains(cell)
                 }
                 _ => false,
             };

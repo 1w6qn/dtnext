@@ -659,6 +659,15 @@ impl EffectState {
         Ok(())
     }
 
+    pub(super) fn retain_character_targets(&mut self, economy: &Economy) {
+        let present = |id: &i32| economy.characters.contains_key(id);
+        self.skill_bond_max_add.retain(|id, _| present(id));
+        self.extra_preparation_end = self.extra_preparation_end.filter(|(id, _)| present(id));
+        self.battle_skill_effects.retain(|effect| {
+            effect.target_type != BattleSkillTarget::Character || present(&effect.effect_param)
+        });
+    }
+
     pub(crate) fn skill_bond_max_add(&self) -> &BTreeMap<i32, i16> {
         &self.skill_bond_max_add
     }
