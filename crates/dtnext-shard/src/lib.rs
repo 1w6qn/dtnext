@@ -1644,13 +1644,13 @@ impl ShardWorker {
 
     /// 签到和团队领奖使用相同的准备、WAL、提交顺序。
     fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_reward_request(uid, now, OP_CHECK_IN, |player, package| {
+        self.commit_event_request(uid, now, OP_CHECK_IN, |player, package| {
             player.check_in_response(now, package)
         })
     }
 
     fn long_term_check_in_reward(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.commit_reward_request(uid, now, OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
+        self.commit_event_request(uid, now, OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
             player.long_term_check_in_reward_response(now, group_id, package)
         })
     }
@@ -1957,7 +1957,7 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/finishNormalGacha（WAL op=115）。
     fn recruit_finish(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_RECRUIT_FINISH, |staged, package| {
+        self.commit_event_request(uid, now, OP_RECRUIT_FINISH, |staged, package| {
             let package = package
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             let seed = rand::random::<u64>();
@@ -2076,21 +2076,21 @@ impl ShardWorker {
 
     /// 开服连签奖励以已验证分区写入当前 WAL 镜像。
     fn chain_login_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        self.commit_reward_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.chain_login_reward_response(now, index, package)
         })
     }
 
     /// 开服连签终奖以已验证分区写入当前 WAL 镜像。
     fn chain_login_final_rewards(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_reward_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.chain_login_final_rewards_response(now, package)
         })
     }
 
     /// 开服累计签到奖励以已验证分区写入当前 WAL 镜像。
     fn open_server_checkin_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        self.commit_reward_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.open_server_checkin_reward_response(now, index, package)
         })
     }
@@ -2418,7 +2418,7 @@ impl ShardWorker {
     fn gacha_free_char(&mut self, uid: &str, now: i64, pool_id: &str) -> ShardResult {
         self.require_purchase_allowed(uid, pool_id, true)?;
         let gacha = self.resources.gacha.clone();
-        self.commit_user_request_checked(uid, now, OP_GACHA_FREE_CHAR, |staged, package| {
+        self.commit_event_request(uid, now, OP_GACHA_FREE_CHAR, |staged, package| {
             let package = package
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
             let outcome = {
@@ -2544,7 +2544,7 @@ impl ShardWorker {
         reward_type: i64,
     ) -> ShardResult {
         let tables = self.resources.recal_rune.clone();
-        self.commit_user_request_checked(uid, now, OP_RECAL_RUNE_SEASON_REWARD, |player, package| {
+        self.commit_event_request(uid, now, OP_RECAL_RUNE_SEASON_REWARD, |player, package| {
             let outcome = dtnext_rules::recal_rune_gain_season_reward(
                 &mut player.player, &tables, package, now, season_id, reward_type,
             )?;
@@ -2622,8 +2622,14 @@ impl ShardWorker {
         let version = prepared.version();
         let package = self.resources.package.clone();
         let mut staged = PlayerWorker::new(prepared, package.clone());
-        let (body, _payload) = action(&mut staged.player, package.as_deref())?;
+        let notices = dtnext_rules::system_push::RequestNotices::capture(&mut staged.player);
+        let (mut body, _payload) = action(&mut staged.player, package.as_deref())?;
         let changed = staged.player.version() != version;
+        if changed {
+            let mut messages = notices.take(&mut staged.player)?;
+            messages.extend(self.reward_notices(uid, &mut staged.player, now)?);
+            activities::push::merge(&mut body, messages)?;
+        }
         let part = staged.take_delta_part();
         let bytes = Self::depot_merged_body(body, &part)?;
         if changed {
@@ -3187,7 +3193,7 @@ impl ShardWorker {
     }
 
     fn use_items(&mut self, uid: &str, now: i64, items: &serde_json::Value) -> ShardResult {
-        self.commit_reward_request(uid, now, OP_USE_ITEMS, |player, package| {
+        self.commit_event_request(uid, now, OP_USE_ITEMS, |player, package| {
             player.use_items_response(items, now, package)
         })
     }
@@ -3200,7 +3206,7 @@ impl ShardWorker {
         inst_id: Option<&str>,
         count: i64,
     ) -> ShardResult {
-        self.commit_reward_request(uid, now, OP_USE_ITEM, |player, _| {
+        self.commit_event_request(uid, now, OP_USE_ITEM, |player, _| {
             player.use_item_response(now, item_id, inst_id, count)
         })
     }
