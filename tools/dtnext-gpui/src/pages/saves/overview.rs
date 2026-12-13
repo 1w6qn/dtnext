@@ -194,6 +194,25 @@ impl Library {
         }
     }
 
+    fn clear_slot_filters(&mut self, window: &mut Window, cx: &mut Context<Desktop>) {
+        self.item_kind = None;
+        self.operator_phase = None;
+        self.profession = None;
+        self.branch = None;
+        self.shop_filter = None;
+        for query in [
+            &self.item_query,
+            &self.operator_query,
+            &self.draw_query,
+            &self.replay_query,
+            &self.squad_query,
+        ] {
+            if !query.read(cx).value().is_empty() {
+                query.update(cx, |field, cx| field.set_value(String::new(), window, cx));
+            }
+        }
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.source = None;
         self.overview = None;
@@ -517,6 +536,7 @@ impl Desktop {
 
     fn edit_profiles(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut Profiles, &std::path::Path) -> anyhow::Result<()>,
     ) {
@@ -535,6 +555,7 @@ impl Desktop {
                     if self.connections.target == crate::pages::remote_launch::LaunchTarget::Local {
                         self.clear_launch_target_status();
                     }
+                    self.saves.library.clear_slot_filters(window, cx);
                     self.saves.invalidate_preview();
                     self.ensure_save_overview(cx);
                 }
@@ -722,15 +743,15 @@ impl Desktop {
                         .gap_2()
                         .child(
                             button("save-new-normal", "普通开局", false, can_edit).on_click(
-                                cx.listener(|ui, _, _, cx| {
-                                    ui.edit_profiles(cx, |p, repo| p.create(repo, Template::Normal))
+                                cx.listener(|ui, _, window, cx| {
+                                    ui.edit_profiles(window, cx, |p, repo| p.create(repo, Template::Normal))
                                 }),
                             ),
                         )
                         .child(
                             button("save-new-maxed", "满配测试开局", false, can_edit).on_click(
-                                cx.listener(|ui, _, _, cx| {
-                                    ui.edit_profiles(cx, |p, repo| p.create(repo, Template::Maxed))
+                                cx.listener(|ui, _, window, cx| {
+                                    ui.edit_profiles(window, cx, |p, repo| p.create(repo, Template::Maxed))
                                 }),
                             ),
                         ),
@@ -743,9 +764,9 @@ impl Desktop {
                         .child(div().flex_1().min_w(px(145.)).child(Input::new(&lib.name)))
                         .child(
                             button("save-catalog-rename-apply", "保存名称", true, can_edit)
-                                .on_click(cx.listener(|ui, _, _, cx| {
+                                .on_click(cx.listener(|ui, _, window, cx| {
                                     let name = ui.saves.library.name.read(cx).value().to_string();
-                                    ui.edit_profiles(cx, |p, _| p.rename_active(&name));
+                                    ui.edit_profiles(window, cx, |p, _| p.rename_active(&name));
                                 })),
                         ),
                 ),
@@ -761,8 +782,8 @@ impl Desktop {
                             false,
                             can_edit,
                         )
-                        .on_click(cx.listener(|ui, _, _, cx| {
-                            ui.edit_profiles(cx, |p, repo| p.trash_active(repo))
+                        .on_click(cx.listener(|ui, _, window, cx| {
+                            ui.edit_profiles(window, cx, |p, repo| p.trash_active(repo))
                         })),
                     ),
                 Edit::Recycle => panel
@@ -790,8 +811,8 @@ impl Desktop {
                                             )))
                                             .label("恢复")
                                             .disabled(!can_edit)
-                                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                                ui.edit_profiles(cx, |p, _| p.restore(&id))
+                                            .on_click(cx.listener(move |ui, _, window, cx| {
+                                                ui.edit_profiles(window, cx, |p, _| p.restore(&id))
                                             })),
                                         )
                                 },
@@ -838,7 +859,7 @@ impl Desktop {
                 .map(|slot| (slot.id.clone(), slot.name.clone(), can_edit && slot.id != active.id))
                 .collect(),
             Some(active.id.clone()), cx,
-            |ui, id, _, cx| ui.edit_profiles(cx, |profiles, _| profiles.select(&id)),
+            |ui, id, window, cx| ui.edit_profiles(window, cx, |profiles, _| profiles.select(&id)),
         );
         let mut actions = vec![
             (Some(Edit::Add), "新建存档".into(), can_edit),
