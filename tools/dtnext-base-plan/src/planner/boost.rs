@@ -83,7 +83,7 @@ impl Model<'_> {
             return Ok(Vec::new());
         }
         let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
-        let available = state.inventory_count(GOLD_BAR).saturating_sub(self.reserve);
+        let available = state.inventory_count(GOLD_BAR).saturating_sub(self.delivery_floor);
         let mut orders = self.gold_orders(state);
         if allow_setup {
             for r in self.rooms.iter().filter(|r| r.kind == "TRADING") {

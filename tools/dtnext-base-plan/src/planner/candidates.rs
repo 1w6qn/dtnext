@@ -5,6 +5,26 @@ use std::cmp::Reverse;
 
 type Rank = (i128, i64, i64, i64, i128, i64, i128);
 type ClosestRank = (usize, i64, i64, i64, i64, Reverse<Rank>);
+impl Model<'_> {
+    pub(super) fn targets(&self, node: &Node) -> [(&'static str, i64, i64); 4] {
+        let options = self.options;
+        [
+            (
+                "orundum",
+                options.orundum.as_ref().map_or(0, |o| o.min),
+                node.orundum,
+            ),
+            ("net LMD", options.min_lmd, node.lmd),
+            ("EXP", options.min_exp, node.exp),
+            (
+                "ending gold bars",
+                options.end_gold_reserve.unwrap_or(0),
+                node.bars,
+            ),
+        ]
+    }
+}
+
 pub(super) struct Candidates {
     nodes: Vec<Node>,
     seen_feasible: bool,
@@ -27,20 +47,7 @@ impl Candidates {
         self.seen_feasible = true;
         let options = model.options;
         if terminal {
-            let gaps = [
-                (
-                    "orundum",
-                    options.orundum.as_ref().map_or(0, |o| o.min),
-                    node.orundum,
-                ),
-                ("net LMD", options.min_lmd, node.lmd),
-                ("EXP", options.min_exp, node.exp),
-                (
-                    "ending gold bars",
-                    options.end_gold_reserve.unwrap_or(0),
-                    node.bars,
-                ),
-            ];
+            let gaps = model.targets(&node);
             if !gaps.iter().all(|(_, target, got)| got >= target) {
                 let missing = gaps.iter().filter(|(_, target, got)| got < target).count();
                 let [jade, lmd, exp, bars] =

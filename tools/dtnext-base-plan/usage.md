@@ -44,7 +44,7 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 | 配置 | 用法 |
 | --- | --- |
 | 时间 | `start`（Unix 秒，不早于存档时钟）；`hours`（1–168 小时）；`shift_hours`（1–24 小时，默认 8）；`shift_pattern`（可替换固定间隔，循环使用，最后一段截到计划终点）。每班只在结束时收货、交单和加速。 |
-| 目标与底线 | `objective` 选 `lmd`、`experience` 或 `balanced`。混合得分为 `lmd_weight × 龙门币 + exp_weight × 经验`。交单后保留 `gold_reserve`（默认期初赤金，0 可动用全部库存）。`end_gold_reserve`、`min_lmd`、`min_exp` 仅在期末校验。 |
+| 目标与底线 | `objective` 选 `lmd`、`experience` 或 `balanced`。混合得分为 `lmd_weight × 龙门币 + exp_weight × 经验`。交单后保留 `gold_reserve`（默认期初赤金，0 可动用全部库存）。`end_gold_reserve`、`min_lmd`、`min_exp` 按期末校验。末次上线按两种赤金底线的较大值留货，含无人机加速交单；此前同时比较先交单再补产、提前留货两种选择，额外保留至多一条留货路线。原排班对照仍只保留 `gold_reserve`。 |
 | 制造 | `default_production` 和按槽位优先的 `room_production` 支持 `keep`、`gold`、`experience`、`auto`，也可用 `{"formula":"3"}` 固定指定配方。自动配方从内容包已解锁的无料配方中选；经验按产出的实际经验值统计，按单位基础生产点挑选作战记录配方。不能指定未解锁或消耗材料的配方。经验、混合或设有经验下限时，未指定的默认制造策略为 `auto`。 |
 | 人员 | `change_staff: false` 保留全部驻扎；`locked_rooms` 仅锁定指定槽位的人员，不锁配方。未完成施工的房间不参与。 |
 | 无人机 | 默认不用。`max_drones` 含期初库存，和仅用计划内自然恢复量的 `drain_natural_drones: true` 互斥。`max_drones_per_shift` 限制单次用量。`trade_first` 先交单后经验，`experience_first` 相反，`experience_only` 只加速经验。受限时可能剩余。 |
