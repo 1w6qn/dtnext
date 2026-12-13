@@ -130,6 +130,8 @@ struct Run {
 struct SoloBattleStart {
     hp: i64,
     bonds: BTreeMap<String, BondStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bond_peaks: Option<BTreeMap<String, i64>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1048,11 +1050,11 @@ fn regulation_solo_combat_seconds(
 fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> Result<(), RuleError> {
     end_preparation(run, season)?;
     if super::data::is_regulation_version(&run.version_id) {
-        // The rest of the board and economy don't change during solo combat.
-        // Keep the state after preparation effects, so resuming never grants them twice.
+        // 暂离后从休整效果结算完毕的状态重开作战。
         run.solo_battle_start = Some(SoloBattleStart {
             hp: run.hp,
             bonds: run.economy.bonds.clone(),
+            bond_peaks: None,
         });
     }
     start_combat(run, package, season, now)
@@ -1596,9 +1598,12 @@ pub fn socket_command(
             true
         }
         (false, "pause", Phase::Battle) if run.solo_battle_start.is_some() => {
-            let start = run.solo_battle_start.as_ref().expect("checked solo battle start");
+            let start = run.solo_battle_start.as_mut().expect("checked solo battle start");
             run.hp = start.hp;
             run.economy.bonds.clone_from(&start.bonds);
+            if let Some(peaks) = start.bond_peaks.take() {
+                run.economy.bond_peaks = peaks;
+            }
             run.effects.reset_battle_bond_receipts();
             run.boss = None;
             run.deadline = 0;
@@ -1750,8 +1755,15 @@ fn apply_bond_packet(run: &mut Run, season: &Value, args: &Value) -> Result<bool
         .map_err(|_| RuleError::bad_request("无效的盟约回报序号"))?;
     let changes: Vec<BondLayerChange> = serde_json::from_value(args["changes"].clone())
         .map_err(|_| RuleError::bad_request("无效的盟约回报"))?;
-    run.effects
-        .apply_bond_packet(season, &mut run.economy, source, sequence, &changes)
+    let changed = run.effects.apply_bond_packet(season, &mut run.economy, source, sequence, &changes)?;
+    if changed {
+        // 作战期只有叠层回报会更新峰值，首次更新前才需要备份。
+        if let Some(start) = &mut run.solo_battle_start {
+            start.bond_peaks.get_or_insert_with(|| run.economy.bond_peaks.clone());
+        }
+        run.economy.record_bond_peaks();
+    }
+    Ok(changed)
 }
 
 fn apply_player_skill(
