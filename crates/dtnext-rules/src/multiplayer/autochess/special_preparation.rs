@@ -2,8 +2,8 @@ use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::economy::Economy;
-use super::effects::EffectState;
+use super::economy::{character_candidates, Economy};
+use super::effects::{EffectContext, EffectState};
 use crate::RuleError;
 
 const SLUG_TRAINING: &str = "enemyeffect_5_1";
@@ -46,14 +46,19 @@ pub struct BountyEffect {
 }
 
 impl SpecialPreparation {
-    pub fn open(
-        season: &Value,
-        mode_id: &str,
+    pub(super) fn round_robin(season: &Value, id: &str) -> bool {
+        let selection = &season["effectChoiceInfoDict"][id]["selectionType"];
+        selection.as_str() == Some("ROBIN") || selection.as_i64() == Some(0)
+    }
+
+    pub fn open<'a>(
+        context: &EffectContext<'_>,
         regulation: Option<&Economy>,
-        round: u8,
+        participants: impl Iterator<Item = (&'a Economy, &'a Value)>,
         seed: u64,
         now: i64,
     ) -> Result<Option<Self>, RuleError> {
+        let (season, mode_id, round) = (context.season, context.mode_id, context.round);
         let multi = mode_id.starts_with("mode_multi_");
         let ordinary = if season.get("baseRewardDataList").is_some() {
             matches!(season["modeDataDict"][mode_id]["modeDifficulty"].as_str(), Some("FUNNY" | "NORMAL"))
@@ -91,6 +96,23 @@ impl SpecialPreparation {
             }
             if id == "buff_select_1" {
                 let mode = &season["modeDataDict"][mode_id];
+                // 轮选共享槽位，驰援必须在每个参与席的当前等级都有目标。
+                let shared = multi && Self::round_robin(season, id);
+                for (player, squad) in participants {
+                    let pool = character_candidates(context.data, season, mode_id, squad, player.shop_level)?;
+                    candidates.retain(|id| {
+                        let tactic = &season["effectBuffInfoDataDict"][*id][0];
+                        tactic["key"] != "single_special_choice_gain_bond_chess"
+                            || recruit_bond(tactic).is_some_and(|bond| {
+                                player.bond_enabled(mode, bond) && pool.iter().any(|good| {
+                                    player.intrinsic.has_bond(season, &good.chess_id, bond)
+                                })
+                            })
+                    });
+                    if !shared {
+                        break;
+                    }
+                }
                 candidates.retain(|id| {
                     let tactic = &season["effectBuffInfoDataDict"][*id][0];
                     tactic["key"] != "global_special_choice_bond_addlayer"
@@ -169,8 +191,7 @@ impl SpecialPreparation {
 
     pub fn pick(
         &mut self,
-        season: &Value,
-        mode_id: &str,
+        context: &EffectContext<'_>,
         economy: &mut Economy,
         effects: Option<&mut EffectState>,
         slot_id: u8,
@@ -187,6 +208,7 @@ impl SpecialPreparation {
             .iter()
             .find(|option| option.slot_id == slot_id)
             .ok_or_else(|| RuleError::bad_request("卫戍协议机变选项不存在"))?;
+        let season = context.season;
         let id = &option.unit_id;
         let bounty = if !season["trapChessDataDict"][id].is_null() {
             if let Some(effects) = effects.filter(|_| option.price == 0) {
@@ -198,7 +220,7 @@ impl SpecialPreparation {
         } else if let Some(bounty) = bounty_effect(season, id) {
             Some(bounty)
         } else {
-            apply_tactic(season, mode_id, economy, effects, id)?;
+            apply_tactic(context, economy, effects, id)?;
             None
         };
         choice_player.choice = slot_id as i8;
@@ -208,14 +230,13 @@ impl SpecialPreparation {
 
     pub fn timeout(
         &mut self,
-        season: &Value,
-        mode_id: &str,
+        context: &EffectContext<'_>,
         economy: &mut Economy,
         mut effects: Option<&mut EffectState>,
     ) -> Result<Option<BountyEffect>, RuleError> {
         let slots: Vec<_> = self.options.iter().map(|option| option.slot_id).collect();
         for slot_id in slots {
-            match self.pick(season, mode_id, economy, effects.as_deref_mut(), slot_id) {
+            match self.pick(context, economy, effects.as_deref_mut(), slot_id) {
                 Ok(bounty) => return Ok(bounty),
                 Err(RuleError::BadRequest(_)) => continue,
                 Err(error) => return Err(error),
@@ -331,9 +352,11 @@ fn tactic_candidates<'a>(season: &'a Value, regulation: Option<&Economy>) -> Vec
                             pool.iter().any(|id| economy.equipment_available(id))
                         })
                     }),
-                    Some("single_special_choice_gloden_char_chess" | "single_special_choice_gloden_equip_chess") => {
-                        regulation.is_some()
-                    }
+                    Some(
+                        "single_special_choice_gloden_char_chess"
+                        | "single_special_choice_gloden_equip_chess"
+                        | "single_special_choice_gain_bond_chess",
+                    ) => regulation.is_some(),
                     _ => false,
                 }
         })
@@ -341,21 +364,31 @@ fn tactic_candidates<'a>(season: &'a Value, regulation: Option<&Economy>) -> Vec
         .collect()
 }
 
+fn recruit_bond(tactic: &Value) -> Option<&str> {
+    blackboard(tactic, "bond")?["valueStr"].as_str()
+}
+
 fn tactic_bonds(tactic: &Value) -> Option<impl Iterator<Item = &str>> {
     Some(blackboard(tactic, "bond_list")?["valueStr"].as_str()?.split(','))
 }
 
 pub(super) fn apply_tactic(
-    season: &Value,
-    mode_id: &str,
+    context: &EffectContext<'_>,
     economy: &mut Economy,
     effects: Option<&mut EffectState>,
     id: &str,
 ) -> Result<(), RuleError> {
+    let (season, mode_id) = (context.season, context.mode_id);
     let tactic = &season["effectBuffInfoDataDict"][id][0];
     let count = board_integer(tactic, "count")
         .ok_or_else(|| RuleError::internal("无效的卫戍协议战术决策数值"))?;
     match tactic["key"].as_str() {
+        Some("single_special_choice_gain_bond_chess") if count > 0 => {
+            let bond = recruit_bond(tactic)
+                .ok_or_else(|| RuleError::internal("缺少卫戍协议驰援盟约"))?;
+            effects.ok_or_else(|| RuleError::internal("缺少卫戍协议驰援效果状态"))?
+                .grant_reinforcements(context, economy, bond, count)
+        }
         Some("single_special_choice_gloden_char_chess") => {
             economy.pending_character_upgrades = economy.pending_character_upgrades.saturating_add(count);
             Ok(())

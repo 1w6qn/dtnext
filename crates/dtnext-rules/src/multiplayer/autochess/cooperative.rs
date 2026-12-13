@@ -193,9 +193,9 @@ impl Seat {
         self.run.phase != Phase::Finished
     }
 
-    fn complete_special(&mut self, season: &Value, slot: Option<u8>, now: i64) -> Result<(), RuleError> {
+    fn complete_special(&mut self, data: &AutoChessData, season: &Value, slot: Option<u8>, now: i64) -> Result<(), RuleError> {
         let previous_count = self.run.bounties.len();
-        complete_special(&mut self.run, season, slot, now)?;
+        complete_special(&mut self.run, data, season, slot, now)?;
         if let (Some(_), Some(history), Some(bounty)) = (
             slot,
             &mut self.title_history,
@@ -915,44 +915,52 @@ impl Room {
             Self::refresh_equipment_stock(&mut self.seats, index);
             let seat = &mut self.seats[index];
             if seat.alive() {
-                begin_round(&mut seat.run, data, season, now)?;
-                deadline = Some(seat.run.deadline);
-                special |= seat.run.phase == Phase::SpecialPreparation;
+                prepare_round_economy(&mut seat.run, data, season)?;
             }
             seat.ready = false;
             seat.report = None;
             seat.reconnect_checkpoint = None;
             seat.waiting_after_self_report = false;
         }
-        self.deliver_beacon_gifts(data, season)?;
         self.help = None;
         self.special_queue = None;
-        if special {
-            if let Some(mut shared) = self
-                .seats
-                .iter()
-                .filter(|seat| seat.run.phase == Phase::SpecialPreparation)
-                .find_map(|seat| seat.run.special_preparation.clone())
-            {
-                let selection = &season["effectChoiceInfoDict"][&shared.sp_id]["selectionType"];
-                if data.is_legacy() || selection.as_str() == Some("ROBIN") || selection.as_i64() == Some(0) {
-                    shared.players_queue = self
-                        .seats
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, seat)| seat.run.phase == Phase::SpecialPreparation)
-                        .map(
-                            |(index, _)| super::super::special_preparation::PreparationPlayer {
-                                uid_index: index as u8,
-                                choice: -1,
-                            },
-                        )
-                        .collect();
-                    shared.is_coop_selection = true;
-                    self.special_queue = Some(shared);
-                }
+        // 先结完各席的回合奖励，再按当前棋池生成共享选项。
+        for index in 0..self.seats.len() {
+            if !self.seats[index].alive() {
+                continue;
             }
+            Self::refresh_equipment_stock(&mut self.seats, index);
+            let choices = if let Some(shared) = &self.special_queue {
+                Some(shared.clone())
+            } else {
+                let run = &self.seats[index].run;
+                let others = self.seats.iter().enumerate()
+                    .filter(|(i, seat)| *i != index && seat.alive())
+                    .map(|(_, seat)| &seat.run);
+                let choices = round_special(run, data, season, std::iter::once(run).chain(others), now)?;
+                if let Some(event) = &choices {
+                    if data.is_legacy() || SpecialPreparation::round_robin(season, &event.sp_id) {
+                        self.special_queue = Some(event.clone());
+                    }
+                }
+                choices
+            };
+            let run = &mut self.seats[index].run;
+            special |= choices.is_some();
+            enter_preparation(run, choices, now);
+            deadline = Some(run.deadline);
         }
+        if let Some(shared) = &mut self.special_queue {
+            shared.players_queue = self.seats.iter().enumerate()
+                .filter(|(_, seat)| seat.run.phase == Phase::SpecialPreparation)
+                .map(|(index, _)| super::super::special_preparation::PreparationPlayer {
+                    uid_index: index as u8,
+                    choice: -1,
+                })
+                .collect();
+            shared.is_coop_selection = true;
+        }
+        self.deliver_beacon_gifts(data, season)?;
         if let Some(deadline) = deadline {
             self.phase = if special {
                 RoomPhase::SpecialPreparation
@@ -1163,7 +1171,7 @@ impl Room {
                     .options
                     .retain(|option| !taken.contains(&option.slot_id));
             }
-            seat.complete_special(season, slot, now)?;
+            seat.complete_special(data, season, slot, now)?;
             queue.players_queue[cursor].choice = seat.run
                 .special_preparation
                 .as_ref()
@@ -1193,7 +1201,7 @@ impl Room {
             Self::refresh_equipment_stock(&mut self.seats, index);
             let seat = &mut self.seats[index];
             if seat.run.phase == Phase::SpecialPreparation {
-                complete_special(&mut seat.run, season, None, now)?;
+                seat.complete_special(data, season, None, now)?;
             }
             if seat.alive() {
                 seat.run.deadline =
@@ -1218,15 +1226,21 @@ impl Room {
                 // 前一席的列装奖励（含满仓待领）已占用共享库存。
                 Self::refresh_equipment_stock(&mut self.seats, index);
                 let run = &mut self.seats[index].run;
+                let context = EffectContext {
+                    data, season, mode_id: &run.mode_id, squad: &run.squad,
+                    band_id: &run.band_id, round: run.round,
+                };
                 for (source, id) in &tactics {
                     if index != *source {
                         super::super::special_preparation::apply_tactic(
-                            season, &run.mode_id, &mut run.economy, Some(&mut run.effects), id,
+                            &context, &mut run.economy, Some(&mut run.effects), id,
                         )?;
                     }
                 }
             }
         }
+        // 驰援触发晋升后，可能已有空位接收本轮待领的信标赠送。
+        self.retry_beacon_gifts(data, season, None)?;
         self.phase = RoomPhase::Preparation;
         Ok(())
     }
@@ -1771,7 +1785,7 @@ impl Room {
                 if self.special_queue.is_some() {
                     self.pick_special(data, Some(index), Some(slot), now)?;
                 } else {
-                    self.seats[index].complete_special(season, Some(slot), now)?;
+                    self.seats[index].complete_special(data, season, Some(slot), now)?;
                     self.seats[index].ready = true;
                     if self.all_ready() {
                         self.finish_special_preparation(data, now)?;

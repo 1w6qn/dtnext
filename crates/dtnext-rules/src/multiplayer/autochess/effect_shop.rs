@@ -359,6 +359,23 @@ impl EffectState {
         Ok(())
     }
 
+    pub(in super::super) fn grant_reinforcements(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        bond: &str,
+        count: i32,
+    ) -> Result<(), RuleError> {
+        let mut next = economy.clone();
+        let mut effects = self.clone();
+        effects.grant_faction_recruits(context, &mut next, bond, count)?;
+        effects.resolve_reserve_rewards(context, economy, &mut next)?;
+        effects.reprice_shop(context.season, context.band_id, &mut next)?;
+        *economy = next;
+        *self = effects;
+        Ok(())
+    }
+
     fn grant_faction_recruits(
         &mut self,
         context: &EffectContext<'_>,

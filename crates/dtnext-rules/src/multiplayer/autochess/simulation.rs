@@ -889,6 +889,17 @@ fn begin_round(
     season: &Value,
     now: i64,
 ) -> Result<(), RuleError> {
+    prepare_round_economy(run, data, season)?;
+    let special = round_special(run, data, season, std::iter::once(&*run), now)?;
+    enter_preparation(run, special, now);
+    Ok(())
+}
+
+fn prepare_round_economy(
+    run: &mut Run,
+    data: &AutoChessData,
+    season: &Value,
+) -> Result<(), RuleError> {
     let round = run
         .rounds
         .get(&run.round)
@@ -915,25 +926,42 @@ fn begin_round(
         &mut run.economy,
         run.round,
     )?;
+    Ok(())
+}
+
+fn round_special<'a>(
+    run: &Run,
+    data: &AutoChessData,
+    season: &Value,
+    participants: impl Iterator<Item = &'a Run>,
+    now: i64,
+) -> Result<Option<SpecialPreparation>, RuleError> {
+    let context = EffectContext {
+        data, season, mode_id: &run.mode_id, squad: &run.squad, band_id: &run.band_id, round: run.round,
+    };
     let seed = (u64::from(run.stage_seed as u32) << 8) | u64::from(run.round);
     let regulation = super::data::is_regulation_version(&run.version_id);
-    run.special_preparation = SpecialPreparation::open(
-        season, &run.mode_id, regulation.then_some(&run.economy), run.round, seed, now,
-    )?;
+    SpecialPreparation::open(
+        &context, regulation.then_some(&run.economy),
+        participants.map(|seat| (&seat.economy, &seat.squad)), seed, now,
+    )
+}
+
+fn enter_preparation(run: &mut Run, special: Option<SpecialPreparation>, now: i64) {
+    run.special_preparation = special;
     if let Some(special) = &mut run.special_preparation {
         // Like ordinary preparation, Regulation solo choices wait for the player.
         // The native timer hides both preparation phases in SINGLE mode.
-        if regulation && run.mode_id.starts_with("mode_single_") {
+        if super::data::is_regulation_version(&run.version_id) && run.mode_id.starts_with("mode_single_") {
             special.fin_ts = 0;
         }
         run.phase = Phase::SpecialPreparation;
         run.deadline = special.fin_ts;
     } else {
         run.phase = Phase::Preparation;
-        run.deadline = preparation_deadline(run, now, round.preparation_seconds);
+        run.deadline = preparation_deadline(run, now, run.rounds[&run.round].preparation_seconds);
     }
     run.purchases.clear();
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -1130,6 +1158,7 @@ fn add_bounty(run: &mut Run, effect: BountyEffect, fixed_position: Option<i32>) 
 
 fn complete_special(
     run: &mut Run,
+    data: &AutoChessData,
     season: &Value,
     slot: Option<u8>,
     now: i64,
@@ -1139,9 +1168,12 @@ fn complete_special(
         .as_mut()
         .ok_or_else(|| RuleError::internal("缺少卫戍协议特殊休整"))?;
     let effects = super::data::is_regulation_version(&run.version_id).then_some(&mut run.effects);
+    let context = EffectContext {
+        data, season, mode_id: &run.mode_id, squad: &run.squad, band_id: &run.band_id, round: run.round,
+    };
     let reward = match slot {
-        Some(slot) => special.pick(season, &run.mode_id, &mut run.economy, effects, slot)?,
-        None => special.timeout(season, &run.mode_id, &mut run.economy, effects)?,
+        Some(slot) => special.pick(&context, &mut run.economy, effects, slot)?,
+        None => special.timeout(&context, &mut run.economy, effects)?,
     };
     if let Some(effect) = reward {
         add_bounty(run, effect, None);
@@ -1399,7 +1431,7 @@ fn tick(
         }
         Phase::Strategy => choose_strategy(run, package, data, season, "", now)?,
         Phase::Diy => select_diy(run, season, &json!([]))?,
-        Phase::SpecialPreparation => complete_special(run, season, None, now)?,
+        Phase::SpecialPreparation => complete_special(run, data, season, None, now)?,
         Phase::Preparation => begin_battle(run, package, season, now)?,
         _ => {}
     }
@@ -1505,7 +1537,7 @@ pub fn socket_command(
         (false, "specialPreparationPick", Phase::SpecialPreparation) => {
             let slot = u8::try_from(int(args, "slotId"))
                 .map_err(|_| RuleError::bad_request("无效的卫戍协议机变槽位"))?;
-            complete_special(&mut run, season, Some(slot), now)?;
+            complete_special(&mut run, data, season, Some(slot), now)?;
             true
         }
         (false, "addBondLayers", Phase::Battle) if run.boss.is_none() => {
