@@ -11,6 +11,69 @@
 
 恢复问题才针对对应恢复机制取证；普通玩家写操作不自动触发重放、检查点和多次重启。已有可用产物及证据直接复用。
 
+## PC 隔离回归：先落检查点，再人工操作
+
+用 PowerShell 7.5+，在仓库根目录执行。入口 [client-qa.ps1](../../scripts/client-qa.ps1) 默认只生成离线计划。它**不**启动或安装客户端，不登录、点按钮、发业务请求、重放、改档或停服。实机模式只观察已获授权、已启动并同步到本机服务的独立 PC 测试进程，限定合成档。不要使用官服、生产环境、真实身份、账号或付费流程。
+
+```powershell
+$qa = './scripts/client-qa.ps1'
+$plan = & $qa Plan
+$plan.totals
+$plan.gapQueue | Where-Object { $_.domain -eq 'social' -and $_.rank -lt 9 } | Sort-Object rank |
+    Select-Object rank,route,next,indexRecord,uiDocs,observe
+$plan.cases | Sort-Object priority,group -Stable | Format-Table priority,group,id,title,dependsOn
+$plan.cases.Where({$_.id -eq 'mail-claim-single'}) | ConvertTo-Json -Depth 5
+```
+
+目录按“分支”而非处理函数计数。按优先级和场景共用准备，依赖按目录先后确认。先验证影响扣费、奖励、持久化和主流程的问题；失败后不要在可疑状态上继续同组。比较库存/上限的前一档、恰好一档、后一档，首访/重入、跨日、取消、返回、重登、独立回读分开取证，不为扩大覆盖直接调接口。核对变更范围时看 `inventory`：保留每个玩家契约及排除原因，管理项另列；历史 PC 索引只定位资料，未编排、未观察、观察过、已列分支均通过是不同概念。
+
+只有 `cases` 里的分支可 Begin。`gapQueue` 按域和优先级给出待核对线索，`rank=0/1/2` 从高到低；旧 `uiDocs` 与 `indexRecord` 不证明新版入口存在。当前 42 项身份、外部互动、支付等排除项仍占玩家总分母，标 `rank=9, next=hold`，默认不进入可执行目录，不能用它们的路由新建操作。
+
+### 一次可复制的离线演练
+
+下面是合成输入，不是游戏规则结论。所有输入、证据目录均用 D 盘绝对路径。不要给工具原始抓包、日志、昵称、UID、令牌或私密字段。仅传必要的合成布尔、计数和非敏感符号；字符串事实、来源定位符、未知路由只保存 SHA256。保留本地原始**用例说明和已脱敏读数**，用来源版本、表/行/字段、面板及证据编号复核摘要。不要公开上传整个目录。
+
+```powershell
+$base = 'D:\qa\' + [guid]::NewGuid().ToString('N')
+$null = New-Item -ItemType Directory -Path $base
+$run = @{Root="$base\run"}
+function Write-Fact($name,$value) {
+    ConvertTo-Json -InputObject $value -Depth 12 | Set-Content "$base\$name.json" -Encoding utf8
+}
+Write-Fact context @{build='a'*40; client='2.8.01'; resource='26-12-04-09-50-50-85827892'; package='b'*64}
+Write-Fact spec @{steps=@(@{
+    assertions=@(0,1); routes=@('POST /mail/receiveMail')
+    business=@{source='package'; ref='sample:attachment+inventory'; expected=@(5,$true)}
+    ui=@{source='client'; ref='sample:MailPanel.reopen'; expected=@($true)}
+})}
+Write-Fact before @{before=@(4,$false);fixture=@{pid=1;start=10;net=5;unity=7}}
+Write-Fact after @{business=@(5,$true);ui=@($false);outcome='completed';fixture=@{
+    pid=1;start=10;net=6;unity=7;errors=@();dropped=0;truncated=$false;stackCount=0
+    routes=@(@{seq=6;route='POST /mail/receiveMail';status=200;state='complete'})
+}}
+& $qa New @run -InputFile "$base\context.json"
+$a = & $qa Begin @run -CaseId mail-claim-single -InputFile "$base\spec.json"
+if ($a.result -ne 'ready') { throw '未满足前置条件' }
+$op = @{AttemptId=$a.attemptId; Step=0}
+$arm = & $qa Arm @run @op -InputFile "$base\before.json"
+if ($arm.result -ne 'armed') { throw '禁止执行' }
+& $qa Observe @run @op -InputFile "$base\after.json"
+& $qa Verify @run
+$report = & $qa Report @run
+(Get-Content -LiteralPath $report.file -Raw | ConvertFrom-Json).issues
+```
+
+这次 UI 应出现 `ui.mismatch.0`，而业务相符。`fixtureOnly` 永不并入 `nativeCoverage`。重复演练必须再次 Begin、采集新的前值和不早于上一个终点的基线；同进程的请求序号必须严格位于本步窗口内。可在合成窗口中用 `errors=@(@{seq=8;fingerprint='d'*64})` 和 `unity=8` 表示新增事件。
+
+### 转为实机：一轮一组身份，手动一步一核
+
+1. 在已有受信任的隔离进程中，确认服务、客户端、内容包、资源、测试时间、初始档及场景相符。关闭正文采集；确认仅本机测试服务、网络与 Unity 错误观察器可用。独立指定新目录；把 context 换成实际 40 位提交、客户端版本、资源版本、64 位内容包摘要。它们是**操作员声明**，不是从界面独立测出的版本。工具另固定计划/目录/契约/历史索引摘要、服务和客户端进程及启动时间、二进制和服务配置摘要。换进程或版本另开新轮，不拼接通过。
+2. 对上例的 **New、Arm、Observe** 追加 `-Authorized -LaunchPath D:\…\launch.state.json`（由本机 `start-client-service.ps1` 生成；只用可信工作目录）。前值、读数文件去掉 `fixture`。不授权时不执行桥；实机窗口只用现有 `plugin_list`、`game_state`、`Get-ClientAuditBatch`。开始前需已同步；不覆盖初次登录、进程外画面、官服或未启用的采集源。
+3. **Begin** 事前冻结每步的路由顺序、覆盖的目录断言下标（从 0 开始）、业务与页面的预期向量。每步的断言下标不重复，业务和页面可以各对应不同断言，事实总数不能少于断言数。每侧写明向量位置对应的断言、字段与单位，`ref` 指向版本明确的本地依据。业务来源限 `package/official/prts/reference`，页面限 `client/official/reference`；`reference` 必须是同版独立证据，不能用待测实现反推。工具校验来源类别、索引及读数一致性，不能代替人工核实来源。无可靠依据不得宣告通过。一个分支可以有多步，纯页面检查可用 `routes=@()`，整案仍须覆盖目录路由及全部断言。
+4. **Arm** 写入前值和双流基线。仅在命令成功且明确返回 `armed` 后，才由操作员执行该步一次。等正常响应、模型/页面稳定，按预期顺序独立读回库存、状态、UI 等，再 **Observe**。按实际填 `completed/denied/aborted/uncertain`，不要为了匹配填写。只有 `ready` 才取下一步新前值并 Arm；`complete` 只表示本次人工读数与观测窗口符合已声明条件。网络按实际契约状态、条数、先后及新发序号核验；额外、迟到、未完成、截断、仅堆栈、丢失、进程变化均不可算通过。时长是操作窗口，不是服务延时。业务与 UI 来自人工回读，不是自动读取玩家模型或截图识别。
+5. **中断时先 Verify**，查 `attemptId/next/state` 和事件。已 armed 且操作可能生效时绝不重做；仍有完整窗口可 Observe 一次。无法确认时 `& $qa Abort @run -AttemptId $a.attemptId`，保留未决状态；隔离不影响无依赖的其他组。先独立回读确认是否已生效，再 `& $qa Resolve @run -AttemptId $a.attemptId -InputFile "$base\readback.json"`，文件仅需 `business`、`ui` 两个完整实际向量。解除隔离不补判通过，不自动重试。误拒、漏读、超时同样保留。窗口外发现迟到问题，用 `& $qa Supplement @run @op -InputFile "$base\late.json"`，文件如 `{"incident":"unity","ref":"local-note-17"}`（另可用 business/ui/network）；既有通过降为待复核，历史事件不变。
+6. **Report / Verify** 可重跑。报告含逐次尝试、证据文件清单、优先级及待复核队列，缺陷按分支、步骤、类别及差异位置聚合，保留首次/末次、每次事件及后续复核。同一指纹跨轮可对照；`sameSpec` 仅指同一预期摘要，不能自动认定已修复。报告是本地派生快照，以上次报告替代当前轮会漏掉迟报。数字序号的 `.event` 和报告文件名带内容 SHA256；独占写锁、刷新后同目录原子发布、前向摘要和提交水位用于发现断裂与恢复最后一条已提交事件。未发布的 `.part` 只计数、不采信；发现缺失/校验失败，保留原目录核对，勿重写或重放。摘要链不是外部签名或物理断电保证。
+
 ## 设计路由验收用例
 
 用 `方法 + 实际路径 + 业务分支` 标识用例，记下服务构建、目标客户端及资源版本、内容包和决定结果的存档前值。执行前分别写下两项预期及其依据。
