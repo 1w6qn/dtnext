@@ -72,9 +72,13 @@ pub(crate) async fn join_team(
     request: request::AutoChessJoinTeamRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
+    // 未能为加入者解析出连接地址时，不能占用席位并把房主的地址发给对方。
+    let Some(address) = ctx.state.autochess_address(ctx.host) else {
+        return service_unavailable();
+    };
     let args = json!({
         "activityId":request.activity_id, "teamId":request.team_id,
-        "serverAddress":ctx.state.autochess_address(ctx.host),
+        "serverAddress":address,
     });
     execute(&ctx, now, "joinTeam", args).await
 }
