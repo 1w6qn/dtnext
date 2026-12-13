@@ -45,6 +45,7 @@ pub(super) struct ShardResources {
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) autochess_season: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) autochess_rooms: Option<Arc<super::autochess::rooms::RoomJournal>>,
+    pub(super) autochess_rooms_unavailable: bool,
     pub(super) sandbox_v2: Option<dtnext_rules::sandbox_v2::Content>,
     pub(super) sandbox_v3: Option<dtnext_rules::sandbox_v3::Content>,
     pub(super) rlv2_map: dtnext_rules::rlv2::map::MapConfig,
@@ -439,15 +440,19 @@ impl ShardResources {
                     .map(Arc::new)
             })
             .transpose()?;
-        let autochess_rooms = autochess.as_ref().or(autochess_season.as_ref()).and_then(|_| options.log_dir.as_deref()).and_then(|path| {
-            match super::autochess::rooms::RoomJournal::open(path) {
-                Ok(journal) => Some(Arc::new(journal)),
+        // 换包后即使没有卫戍协议目录，已有房间库仍可能留有待发布的玩家提交。
+        let (autochess_rooms, autochess_rooms_unavailable) = if let Some(path) = options.log_dir.as_deref() {
+            let create = autochess.is_some() || autochess_season.is_some();
+            match super::autochess::rooms::RoomJournal::open(path, create) {
+                Ok(journal) => (journal.map(Arc::new), false),
                 Err(error) => {
                     tracing::warn!(%error, "AutoChess room journal unavailable");
-                    None
+                    (None, true)
                 }
             }
-        });
+        } else {
+            (None, false)
+        };
         Ok(Self {
             act54side,
             checkin_totals: CheckinTotals::new(shards),
@@ -460,6 +465,7 @@ impl ShardResources {
             autochess,
             autochess_season,
             autochess_rooms,
+            autochess_rooms_unavailable,
             sandbox_v2,
             sandbox_v3,
             rlv2_map,

@@ -399,7 +399,8 @@ async fn route<B: Backend>(
                         .map_err(|_| ApiError::invalid_param("无效的卫戍协议存档操作"))?)
                 };
                 let result = timed(state.ctx.backend.stronghold_save(
-                    uid, state.ctx.clock.server_time_seconds(), edit, rid,
+                    uid, state.ctx.clock.server_time_seconds(),
+                    state.ctx.clock.for_realtime_phases().server_time_seconds(), edit, rid,
                 )).await?.map_err(|error| match error {
                     SaveError::Missing => ApiError::not_found("未找到玩家存档"),
                     SaveError::Invalid => ApiError::invalid_param("字段或数值不受支持"),
@@ -565,7 +566,8 @@ async fn stronghold<B: Backend>(
         }
         _ => return Err(ApiError::not_found("unknown Stronghold admin endpoint")),
     };
-    let value = timed(state.ctx.backend.stronghold_admin(state.ctx.clock.server_time_seconds(), command)).await?
+    let phase_now = state.ctx.clock.for_realtime_phases().server_time_seconds();
+    let value = timed(state.ctx.backend.stronghold_admin(phase_now, command)).await?
         .map_err(|error| match error {
             Error::Missing => ApiError::not_found("Stronghold room not found"),
             Error::StaleRevision => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_STALE_REVISION", "room changed; inspect it again"),

@@ -1692,9 +1692,9 @@ impl Economy {
                 self.remove_equipment(duplicate);
             }
         }
-        // 规程的进阶成品回到装备区，消耗已佩戴的材料并不会腾出格位。
+        // 进阶成品也要入仓，只有未佩戴的材料会腾出格位。
         let full = if season.get("baseRewardDataList").is_some() {
-            id == chess_id && self.reserve_count(season) >= limit(season, "maxDeckChessCnt")?
+            self.reserve_count(season) >= limit(season, "maxDeckChessCnt")?
         } else {
             self.equipment.len() - self.equipped_count() >= limit(season, "maxDeckEquipmentChessCnt")?
         };

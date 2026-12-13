@@ -199,6 +199,24 @@ fn validate_auth(cfg: &Config) -> anyhow::Result<dtnext_net::AuthMode> {
     Ok(mode)
 }
 
+fn server_clock(frozen: Option<i64>, store: &dtnext_store::ConfigStore) -> anyhow::Result<Clock> {
+    let Some(business) = frozen else { return Ok(Clock::new(None)) };
+    const KEY: &str = "clock/realtime_phases";
+    let wall = Clock::new(None).server_time_seconds();
+    // 配置库与漫游槽一起保存。服务运行中只依赖单调时钟，停机时长在启动时补入。
+    if let Some(bytes) = store.config_get(KEY)? {
+        let (base, saved_wall): (i64, i64) = dtnext_json::from_slice(&bytes)
+            .context("读取阶段时钟起点")?;
+        let phase = base.saturating_add(wall.saturating_sub(saved_wall).max(0));
+        if (base..=phase).contains(&business) {
+            return Ok(Clock::resume_frozen(business, phase));
+        }
+    }
+    let anchor = serde_json::to_vec(&(business, wall))?;
+    store.apply([(KEY, dtnext_store::ConfigWrite::Replace(anchor))])?;
+    Ok(Clock::new(frozen))
+}
+
 fn main() -> std::process::ExitCode {
     match run_server() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -652,7 +670,11 @@ async fn run_server() -> anyhow::Result<()> {
         tracing::info!(activity = ?args.history_activity, frozen_time = slot.time, work_dir = %dir.display(),
             address = %game_address, "history roam ready");
     }
-    let clock = Clock::new(frozen);
+    let clock = if cfg.log_dir.is_some() {
+        server_clock(frozen, &config_store)?
+    } else {
+        Clock::new(frozen)
+    };
     let mut listener_tasks = listeners.start(clock, &state);
     let friends = state.social().clone();
     listener_tasks.spawn(async move {

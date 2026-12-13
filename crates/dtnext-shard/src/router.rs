@@ -109,6 +109,7 @@ pub enum ControlRequest {
     StrongholdSave {
         uid: String,
         now: i64,
+        phase_now: i64,
         edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: String,
         reply: oneshot::Sender<dtnext_ops::stronghold::SaveResult>,

@@ -117,10 +117,10 @@ pub trait Backend: Send + Sync {
     ) -> dtnext_ops::stronghold::Result;
 
     async fn stronghold_save(
-        &self, uid: &str, now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
+        &self, uid: &str, now: i64, phase_now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: &str,
     ) -> dtnext_ops::stronghold::SaveResult {
-        let _ = (uid, now, edit, request_id);
+        let _ = (uid, now, phase_now, edit, request_id);
         Err(dtnext_ops::stronghold::SaveError::Unavailable)
     }
 

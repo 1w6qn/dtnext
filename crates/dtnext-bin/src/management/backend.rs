@@ -240,12 +240,12 @@ impl Backend for RouterBackend {
     }
 
     async fn stronghold_save(
-        &self, uid: &str, now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
+        &self, uid: &str, now: i64, phase_now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: &str,
     ) -> dtnext_ops::stronghold::SaveResult {
         use dtnext_ops::stronghold::SaveError;
         control(self.controls.handle_for(uid), |reply| ControlRequest::StrongholdSave {
-            uid: uid.to_owned(), now, edit, request_id: request_id.to_owned(), reply,
+            uid: uid.to_owned(), now, phase_now, edit, request_id: request_id.to_owned(), reply,
         }).await.map_err(|_| SaveError::Unavailable)?
     }
 

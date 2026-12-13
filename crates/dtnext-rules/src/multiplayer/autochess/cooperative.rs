@@ -726,7 +726,7 @@ impl Room {
         seat.ready = self.phase == RoomPhase::Matching;
         self.seats.push(seat);
         if self.phase == RoomPhase::Matching && self.seats.len() == MAX_SEATS {
-            self.start_briefing(package, data, phase_now)?;
+            self.start_briefing(package, data, RunTime { phase: phase_now, business: now })?;
         }
         self.changed();
         Ok(0)
@@ -736,9 +736,14 @@ impl Room {
         Ok(self.seats[self.index(uid)?].run.team_info())
     }
 
+    pub fn pending_match(&self, uid: &str) -> Result<bool, RuleError> {
+        // 自建同盟停止搜寻后，留下的补位者已是正式成员，后续搜寻不再等待领票。
+        let seat = &self.seats[self.index(uid)?];
+        Ok(self.phase == RoomPhase::Matching && seat.search_range.is_some())
+    }
+
     pub fn match_result(&self, uid: &str) -> Result<Value, RuleError> {
-        let pending = self.phase == RoomPhase::Matching;
-        Ok(json!({"result": 0, "team": if pending { Value::Null } else { self.team(uid)? }}))
+        Ok(json!({"result": 0, "team": if self.pending_match(uid)? { Value::Null } else { self.team(uid)? }}))
     }
 
     /// 好友邀请只消费是否在局内和本阶段截止，不读取队伍或场景票据。
@@ -817,7 +822,7 @@ impl Room {
         match self.phase {
             RoomPhase::Building => self.disbanded = true,
             RoomPhase::Matching if self.seats.len() >= self.minimum_seats() => {
-                self.start_briefing(package, data, now)?
+                self.start_briefing(package, data, time)?
             }
             RoomPhase::Matching if self.auto_match => self.disbanded = true,
             RoomPhase::Matching => self.to_building(now),
@@ -849,14 +854,14 @@ impl Room {
     }
 
     pub fn cancel_queue(&mut self, uid: &str, now: i64) -> Result<bool, RuleError> {
-        let index = self.index(uid)?;
-        if self.phase != RoomPhase::Matching || !(self.auto_match || self.seats[index].search_range.is_some()) {
+        if !self.pending_match(uid)? {
             return Ok(false);
         }
         if self.auto_match {
             self.remove_lobby_member(uid, now)?;
         } else {
             // 随机补位者取消搜寻时，自建同盟仍继续搜寻。
+            let index = self.index(uid)?;
             self.seats.remove(index);
         }
         self.changed();
@@ -894,7 +899,7 @@ impl Room {
         &mut self,
         package: &Package,
         data: &AutoChessData,
-        now: i64,
+        time: RunTime,
     ) -> Result<(), RuleError> {
         self.matched = self.auto_match || self.seats.iter().any(|seat| seat.joined_by_search || seat.search_range.is_some());
         let run = self.template();
@@ -906,11 +911,11 @@ impl Room {
             }).collect::<Result<_, _>>()?;
         }
         self.phase = RoomPhase::Briefing;
-        self.deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
+        self.deadline = time.phase.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
         for seat in &mut self.seats {
             seat.search_range = None;
             seat.ready = false;
-            seat.run.start_ts = now;
+            seat.run.start_ts = time.business;
             seat.run.phase = Phase::Briefing;
         }
         Ok(())
@@ -1915,7 +1920,7 @@ impl Room {
                     && self.all_ready()
                 {
                     // The native Start Game button sends ReadyInRoom(true), not StartMatch.
-                    self.start_briefing(package, data, now)?;
+                    self.start_briefing(package, data, time)?;
                 }
             }
             (true, "changeMatchOption", RoomPhase::Building) if owner => {
@@ -1935,7 +1940,7 @@ impl Room {
                     self.phase = RoomPhase::Matching;
                     self.deadline = now.saturating_add(match_time(data));
                 } else if self.seats.len() >= self.minimum_seats() {
-                    self.start_briefing(package, data, now)?;
+                    self.start_briefing(package, data, time)?;
                 } else {
                     return Err(RuleError::bad_request(format!(
                         "至少需要 {} 名同盟成员", self.minimum_seats()

@@ -3282,9 +3282,9 @@ impl ShardWorker {
                     let _ = reply.send(result);
                 }
             }
-            ControlRequest::StrongholdSave { uid, now, edit, request_id, reply } => {
+            ControlRequest::StrongholdSave { uid, now, phase_now, edit, request_id, reply } => {
                 if !reply.is_closed() {
-                    let _ = reply.send(self.control_stronghold_save(&uid, now, edit, &request_id));
+                    let _ = reply.send(self.control_stronghold_save(&uid, now, phase_now, edit, &request_id));
                 }
             }
             ControlRequest::OperatorGold { uid, edit, request_id, reply } => {
