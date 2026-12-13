@@ -37,8 +37,6 @@ proc-macro-error2 = { path = "vendor/proc-macro-error2" }
 
 [profile.dev]
 debug = 0
-incremental = false
-
 
 # Keep unpacking and decoding local thumbnails responsive in the desktop dev build.
 [profile.dev.package.bcdec_rs]

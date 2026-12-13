@@ -7,10 +7,12 @@ Rust 编写的明日方舟（Arknights）私服服务端，含游戏 API、Web �
 在仓库根目录使用 PowerShell 7+。脚本使用 `tmp/rust` 下的工具链，换机器时核对[环境脚本](scripts/env.ps1)和 [MinGW 路径](.cargo/config.toml)。
 
 ```powershell
-pwsh -NoProfile -File scripts/build.ps1  # 发布构建追加 -Release
+pwsh -NoProfile -File scripts/build.ps1 -ServerOnly
 . ./scripts/env.ps1
-cargo run -p dtnext-bin -- --config config/dtnext.toml
+./target/debug/dtnext.exe --config config/dtnext.toml
 ```
+
+去掉 `-ServerOnly` 可构建整个工作区，两种方式均可追加 `-Release`。开发构建仅保留工作区代码的调试行号。需要查看局部变量时，构建前设置 `$env:CARGO_PROFILE_DEV_DEBUG = '2'`。
 
 通过 `--config` 加载[开发配置](config/dtnext.toml)后，游戏 API 监听 `127.0.0.1:8443`，[管理控制台](http://127.0.0.1:8444/console)凭据在 `run/admin-token`，分片日志与状态库在 `run/logs`。
 

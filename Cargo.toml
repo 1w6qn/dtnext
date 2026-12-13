@@ -75,6 +75,13 @@ hex = "0.4"
 rand = "0.8"
 sha1 = "0.10"
 
+[profile.dev]
+# 保留本地代码回溯所需的文件和行号，减少 MinGW 链接时处理的调试信息。
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.dev.package.il2cpp-metadata]
 # 元数据/PE 解析是 CPU 密集的：debug 构建下 `find-fields`/`find-returns` 这种遍历
 # 几十万字段的命令会慢一个数量级。只给这个工具开优化，`cargo run -p il2cpp-metadata`
