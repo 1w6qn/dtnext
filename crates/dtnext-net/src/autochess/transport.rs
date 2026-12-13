@@ -262,16 +262,16 @@ async fn connection(
                             } else {
                                 snapshot = updated;
                             }
-                        }
-                        let reduce_time = number(&snapshot["current"], "bossReduceSeconds");
-                        let elapsed_ms = i64::from(next_step) * BOSS_STEP_MS as i64;
-                        if is_boss_battle(&snapshot) && number(&snapshot, "round") == frame_round
-                            && reduce_time > 0 && elapsed_ms >= reduce_time * 1000 && elapsed_ms % 1000 == 0
-                            && i64::from(next_step) >= number(&snapshot["boss"], "lastSavedStep")
-                        {
-                            snapshot = ticket.command(state, clock, "bossAdvance", json!({
-                                "step":next_step, "observer":observer, "frameRound":frame_round,
-                            })).await?;
+                        } else {
+                            let reduce_time = number(&snapshot["current"], "bossReduceSeconds");
+                            let elapsed_ms = i64::from(next_step) * BOSS_STEP_MS as i64;
+                            if reduce_time > 0 && elapsed_ms >= reduce_time * 1000 && elapsed_ms % 1000 == 0
+                                && i64::from(next_step) >= number(&snapshot["boss"], "lastSavedStep")
+                            {
+                                snapshot = ticket.command(state, clock, "bossAdvance", json!({
+                                    "step":next_step, "frameRound":frame_round,
+                                })).await?;
+                            }
                         }
                         if is_boss_battle(&snapshot) && number(&snapshot, "round") != frame_round {
                             // 连接可能错过两场领袖战之间的休整，必须先下发新场景再从零步进。
