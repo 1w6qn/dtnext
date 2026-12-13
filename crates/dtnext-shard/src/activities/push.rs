@@ -1,23 +1,6 @@
-use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::ShardError;
-
-pub(crate) fn attach_matching(
-    state: &mut PlayerState,
-    bytes: Vec<u8>,
-    matches: impl Fn(&str, &Value) -> bool,
-) -> Result<Vec<u8>, ShardError> {
-    let push = dtnext_rules::system_push::take_matching(state, |event| {
-        event["path"].as_str().is_some_and(|path| matches(path, &event["payload"]))
-    })?;
-    if push.is_empty() {
-        return Ok(bytes);
-    }
-    let mut body: Value = dtnext_json::from_slice(&bytes)?;
-    merge(&mut body, push)?;
-    serde_json::to_vec(&body).map_err(ShardError::from)
-}
 
 pub(crate) fn merge(body: &mut Value, push: Vec<Value>) -> Result<(), ShardError> {
     if push.is_empty() {

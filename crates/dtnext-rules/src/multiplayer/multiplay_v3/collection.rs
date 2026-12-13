@@ -341,7 +341,8 @@ pub(super) fn commit_album(
     )?;
     let items = progression::items(&rewards);
     ext_set(state, &[EXT, id, "albumReceipts", week], items.clone())?;
-    progression::medals(state, package, season, now)?;
+    let medals = progression::medals(state, package, season, now)?;
+    crate::system_push::enqueue_medals(state, medals)?;
     Ok(json!({"items":items}))
 }
 

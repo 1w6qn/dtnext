@@ -53,7 +53,7 @@ impl ShardWorker {
                 autochess_verify1::assist_candidate(&mut player.player, &package, uid, now, args)?;
             return ShardReply::json(&value);
         }
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             persist::OP_AUTOCHESS_VERIFY1,
@@ -100,7 +100,7 @@ impl ShardWorker {
         now: i64,
         milestone_id: Option<&str>,
     ) -> ShardResult {
-        self.commit_user_request_checked(
+        self.commit_event_request(
             uid,
             now,
             persist::OP_AUTOCHESS_VERIFY1,

@@ -3573,13 +3573,12 @@ pub(crate) fn settle_multiplay_v3_medals(
     now: i64,
     activity_id: &str,
     group: Option<&str>,
-) -> Result<(), RuleError> {
+) -> Result<Vec<String>, RuleError> {
     let group = group.or_else(|| {
         pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?
             .str("MedalGroupId")
     });
-    settle_activity_medal_group(state, pkg, now, group)?;
-    Ok(())
+    settle_activity_medal_group(state, pkg, now, group)
 }
 
 pub(crate) fn settle_recal_rune_stage_medals(

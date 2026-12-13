@@ -289,7 +289,7 @@ impl ShardWorker {
             AppendDurability::Flush
         };
         let result =
-            self.commit_user_partitions(uid, now, persist::OP_AUTOCHESS, durability, |player, package| {
+            self.commit_staged_request(uid, |player, package| {
                 if matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
                     let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
                     let room = match (rooms.as_ref(), args["fromUid"].as_str()) {
@@ -313,6 +313,7 @@ impl ShardWorker {
                 }
                 let package =
                     package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
+                let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
                 let shared = if let Some(rooms) = rooms.as_ref() {
                     rooms.command(&mut player.player, package, &data, uid, now, action, args, wal_usable)?
                 } else {
@@ -563,22 +564,21 @@ impl ShardWorker {
                     ),
                     _ => return Err(RuleError::bad_request("无效的卫戍协议命令").into()),
                 };
-                let activity = route_activity.or_else(|| {
-                    let version = if legacy && matches!(action, "syncInfo" | "report") {
-                        data.reward_version(now)
-                    } else {
-                        data.active_version(now)
-                    };
-                    version.map(|(id, _)| id)
-                });
-                let bytes = crate::activities::push::attach_matching(
-                    &mut player.player, bytes, |path, payload| match path {
-                        "autoChessSeasonUnlockMode" => activity.is_some_and(|id| payload["actId"] == id),
-                        "unlockAutoChessSkin" => true,
-                        _ => false,
-                    },
-                )?;
+                let messages = notices.take(&mut player.player)?;
+                let bytes = if messages.is_empty() {
+                    bytes
+                } else {
+                    crate::response_push::attach(&bytes, messages, true)?
+                };
                 Ok(ShardReply::plain(bytes))
+            }, |worker, staged, mut reply| {
+                if matches!(action, "buyGood" | "recvAccumulativePrize" | "settleGame"
+                    | "multiBattleFinish" | "finishGuideBattle")
+                {
+                    worker.attach_reward_notices(uid, staged, now, &mut reply)?;
+                }
+                worker.append_player_result_durable(uid, now, persist::OP_AUTOCHESS, staged, durability)?;
+                Ok(reply)
             });
         if action == "createTeam" {
             if let Some(rooms) = &rooms {
