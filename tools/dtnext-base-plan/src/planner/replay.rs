@@ -248,6 +248,12 @@ impl Model<'_> {
                     && drones.saturating_add(recovered).saturating_sub(used) == left,
                 "shift {index}: drone balance mismatch"
             );
+            if enforce && self.drain_natural_drones {
+                ensure!(
+                    stats.drones_spent <= stats.natural_drones_recovered,
+                    "shift {index}: spent opening stock or future drones"
+                );
+            }
             let mut costs = BTreeMap::new();
             for (id, amount) in inputs {
                 let cost = amount.saturating_sub(state.inventory_count(&id));

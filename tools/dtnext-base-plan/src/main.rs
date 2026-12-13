@@ -55,7 +55,7 @@ struct Args {
     /// 同一次收货时比较的加速分支数；传 1 回退到逐单贪心。
     #[arg(long)]
     boost_beam: Option<usize>,
-    /// 从无人机空槽起算，每次上线尽量用完实际自然恢复的无人机。
+    /// 保留期初无人机及恢复进度，每次上线尽量用完计划内实际入库的自然恢复量。
     #[arg(long)]
     drain_natural_drones: bool,
 }

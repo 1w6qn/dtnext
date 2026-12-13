@@ -272,6 +272,11 @@ impl Model<'_> {
 
     fn rank(&self, node: &Node, terminal: bool) -> (i128, i64, i64, i64, i128, i64, i128) {
         let legacy = self.options.objective == Objective::Lmd && self.options.min_exp == 0;
+        let drone_tie = if self.drain_natural_drones {
+            node.drones
+        } else {
+            -node.drones
+        };
         let (main, secondary, tertiary) = match self.options.objective {
             Objective::Lmd => (i128::from(node.lmd), if legacy { 0 } else { node.exp }, 0),
             Objective::Experience => (i128::from(node.exp), node.lmd, 0),
@@ -294,7 +299,7 @@ impl Model<'_> {
                 main,
                 secondary,
                 tertiary,
-                -node.drones,
+                drone_tie,
                 -(node.changes as i128),
                 node.bars,
                 0,
@@ -306,7 +311,7 @@ impl Model<'_> {
                 tertiary,
                 node.bars,
                 remaining,
-                -node.drones,
+                drone_tie,
                 -(node.changes as i128),
             )
         }
@@ -792,13 +797,29 @@ impl Model<'_> {
                 deliveries.extend(self.deliver_orundum(state, end, None)?);
             }
             end_ops.extend(deliveries.iter().map(delivery_action));
-            let available = drone_budget
+            // 满仓时溢出的无人机不能消费，也不能借用后续班次才会恢复的量。
+            let allowance = if self.drain_natural_drones {
+                drone_budget.min(next.recovered)
+            } else {
+                drone_budget
+            };
+            let available = allowance
                 .saturating_sub(next.drones)
                 .min(drone_balance(state))
                 .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
             let mut used = 0;
+            if available > 0
+                && self.options.drone_priority != DronePriority::ExperienceOnly
+                && self.delivery_floor > state.inventory_count(GOLD_BAR)
+            {
+                let gold = self.boost_products(state, end, available, boost::Product::Reserve)?;
+                *state = gold.state;
+                used += gold.cost;
+                end_ops.extend(gold.actions);
+            }
             if available > used && self.options.drone_priority != DronePriority::TradeFirst {
-                let exp = self.boost_experience(state, end, available - used)?;
+                let exp =
+                    self.boost_products(state, end, available - used, boost::Product::Experience)?;
                 *state = exp.state;
                 used += exp.cost;
                 end_ops.extend(exp.actions);
@@ -830,7 +851,8 @@ impl Model<'_> {
                 && self.options.drone_priority == DronePriority::TradeFirst
                 && self.rooms.iter().any(|r| r.production.enabled)
             {
-                let exp = self.boost_experience(state, end, available - used)?;
+                let exp =
+                    self.boost_products(state, end, available - used, boost::Product::Experience)?;
                 *state = exp.state;
                 used += exp.cost;
                 end_ops.extend(exp.actions);
@@ -1114,16 +1136,15 @@ pub(crate) fn solve(
             "drain-natural-drones cannot be combined with max-drones"
         );
         ensure!(
-            state.contains(&["building", "status", "labor", "value"]),
-            "snapshot needs a drone inventory"
+            state
+                .get_i64(&["building", "status", "labor", "value"])
+                .is_some_and(|value| value >= 0)
+                && state
+                    .get_i64(&["building", "status", "labor", "maxValue"])
+                    .is_none_or(|cap| cap >= opening_drones),
+            "snapshot needs a valid drone inventory"
         );
-        // 从空槽开始，只使用规划区间内实际恢复的无人机。
-        state.set_i64(&["building", "status", "labor", "value"], 0)?;
-        state.set_i64(&["building", "status", "labor", "processPoint"], 0)?;
-        state.set_i64(&["building", "status", "labor", "lastUpdateTime"], start)?;
-        rules::ext::ext_remove(&mut state, &["building", "laborProgress"])?;
     }
-    let plan_drones = drone_balance(&mut state);
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
     let mut model =
         Model::from_building(package, &options, tick, &mut state, starting_bars, with_details)?;
@@ -1158,7 +1179,7 @@ pub(crate) fn solve(
         "maxDrones": (!options.drain_natural_drones).then_some(options.max_drones), "refineRounds": options.refine_rounds,
         "boostBeam": options.boost_beam,
         "drainNaturalDrones": options.drain_natural_drones,
-        "snapshotOpeningDrones": opening_drones, "planOpeningDrones": plan_drones,
+        "snapshotOpeningDrones": opening_drones, "planOpeningDrones": opening_drones,
         "goldFormulaId": model.gold_formula,
         "baseline": baseline.json(options.hours), "best": best.json(options.hours),
         "assignedNames": best.assigned_names(snapshot, package),
