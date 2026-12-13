@@ -263,7 +263,6 @@ async fn connection(
     let mut boss_tick = time::interval(Duration::from_millis(BOSS_STEP_MS));
     boss_tick.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
     let mut next_step = 0;
-    let mut observer = None;
     loop {
         let frame = {
             let read = time::timeout(IDLE_TIMEOUT, codec::read_frame(&mut reader, MAX_PAYLOAD));
@@ -275,7 +274,7 @@ async fn connection(
                         let frame_round = number(&snapshot, "round");
                         if ticket.cooperative {
                             let mut updated = ticket.command(state, clock, "tick", json!({
-                                "observer":observer, "frameSequence":next_step, "frameRound":frame_round,
+                                "observer":snapshot["observer"], "frameSequence":next_step, "frameRound":frame_round,
                             })).await?;
                             ticket.send_pending_chats(&mut writer, &mut updated).await?;
                             if updated["bossFrame"] == true {
@@ -285,6 +284,11 @@ async fn connection(
                                 }
                                 snapshot["boss"]["lastSavedStep"] = updated["lastSavedStep"].clone();
                             } else {
+                                if is_boss_battle(&updated) && updated["round"] == snapshot["round"]
+                                    && updated["observer"] != snapshot["observer"]
+                                {
+                                    send(&mut writer, ticket.project(&updated, false)?).await?;
+                                }
                                 snapshot = updated;
                             }
                         } else {
@@ -317,7 +321,7 @@ async fn connection(
                     _ = ticks.tick() => {
                         let end = number(&snapshot, "deadline");
                         if (ticket.cooperative && !is_boss_battle(&snapshot)) || (end > 0 && snapshot["phase"] != "battle" && clock.server_time_seconds() >= end) {
-                            let mut updated = match ticket.command(state, clock, "tick", json!({"observer":observer})).await {
+                            let mut updated = match ticket.command(state, clock, "tick", json!({"observer":snapshot["observer"]})).await {
                                 Ok(updated) if updated["left"] != true => updated,
                                 Ok(_) => {
                                     if ticket.team { send(&mut writer, team_frame(TeamNotification::Leave)?).await?; }
@@ -429,13 +433,8 @@ async fn connection(
                 continue;
             }
             let (command, mut args, kind) = battle_command(request, ticket.legacy_season);
-            if command == "observe" {
-                observer = args["index"].as_u64().map(|index| index as u8);
-            } else if command == "cancelObserve" {
-                observer = None;
-            }
             if ticket.cooperative {
-                args["observer"] = json!(observer);
+                args["observer"] = snapshot["observer"].clone();
             }
             if matches!(kind, Reply::BossActions) {
                 args["step"] = json!(next_step);
@@ -482,6 +481,11 @@ async fn connection(
                             send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
                             continue;
                         }
+                    }
+                    if ticket.cooperative && old["observer"] != snapshot["observer"]
+                        && !matches!(kind, Reply::Phase)
+                    {
+                        send(&mut writer, ticket.project(&snapshot, false)?).await?;
                     }
                     if command == "specialPreparationPick" && !ticket.cooperative {
                         let special = &snapshot["specialPreparation"];
@@ -632,6 +636,10 @@ async fn send_update(
     previous: &Value,
     current: &Value,
 ) -> io::Result<()> {
+    // 切换观战席时，两份独立机变队列不能按槽位比较。
+    if !ticket.team && previous["observer"] != current["observer"] {
+        return send(writer, ticket.project(current, false)?).await;
+    }
     if !ticket.team
         && ticket.cooperative
         && previous["phase"] == "specialPreparation"

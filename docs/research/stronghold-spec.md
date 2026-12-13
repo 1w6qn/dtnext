@@ -147,6 +147,8 @@ PC 2.8.01、V080 内容包 `bd798852` 的 V3_1 和 V3_1_1 共用 20 项关键目
 
 联合房间按房间修订号保留最近 32 条表情。队伍和战斗连接各自从加入时的房间修订号开始接收，重连不重放旧表情。常规轮询、领袖步进、观战与操作响应均按顺序投递新增表情，成功发送后才更新本连接的记录。连续发送相同表情按不同消息处理。32 条为本服缓存上限，两次读取之间超过上限时仅保留最新的 32 条。
 
+按 [PRTS 联合模拟观战说明](https://prts.wiki/w/卫戍协议/帮助v2)，领袖战中参战席只可观战同组队友。分组沿用本场开战时的部署，途中退出不改变组号和敌波归属。观战目标退出或被淘汰时，本服让存活玩家返回本人视角，已出局观众按席号顺序切换到首个可观战的存活席，无可用席时返回本人。连接沿用服务器确认的观战席，切换时同步完整场景，不跨席比较机变选项。自动切换顺序尚未同版实测。
+
 安装版 `AutoChessModeChoiceState._OnConfirmSingleModeStartGame`（RVA `0x28c3a50`）调用 `CreateTeam`。队伍首条 802 可进入简介，状态 8 携带场景票据时由 `AutoChessTeamServer._UpdateTeamStatus`（RVA `0x294e320`）触发 Battle Socket。战斗端用 300 同步场景，客户端完成加载后以 303 上报敌波模板清单。教程沿用原生本地训练服务。
 
 上述方法体均位于旧树 `Torappu.SocketNetwork.ServerBase/ServerNetMsgSerializer.cs`、`Torappu.SocketNetwork.SvrCom/CommonServerProtocol.cs`、`Torappu.UI.AutoChess.Server/` 和 `Torappu.UI.AutoChess/`。声明提供字段集合，安装版方法体和实测序列补充顺序与语义。
