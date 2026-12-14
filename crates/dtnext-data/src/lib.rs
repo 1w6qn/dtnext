@@ -31,6 +31,8 @@ pub use custom_content::{
 pub struct Package {
     pub root: PathBuf,
     pub content_hash: String,
+    /// Only populated by the immutable release verifier; a standalone package has no release.
+    pub release: Option<resources::ReleaseIdentity>,
     pub tables: HashMap<String, Table>,
     /// 合并后的类字段表 + 枚举名表（运行期解码用）。
     pub schema: Schema,
@@ -170,6 +172,7 @@ impl Package {
         Ok(Package {
             root,
             content_hash: manifest.content_hash,
+            release: None,
             tables,
             schema,
             custom_content: None,

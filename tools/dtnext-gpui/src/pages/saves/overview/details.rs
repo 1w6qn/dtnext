@@ -102,11 +102,12 @@ impl Desktop {
             }))
     }
 
-    fn export_saved_replay(&mut self, stage: &str, cx: &mut Context<Self>) {
+    fn export_saved_replay(&mut self, stage: &str, record: &str, cx: &mut Context<Self>) {
         if self.tasks.busy() {
             return;
         }
         let prepared = (|| -> anyhow::Result<_> {
+            anyhow::ensure!(self.current_save_source(), "存档来源已变化，请刷新后重选录像");
             let dir = backend::report_dir(&self.repo, "save-replay")?;
             let output = dir.join("journal.json");
             let exe = backend::tool_binary(&self.repo, "server")?;
@@ -123,6 +124,8 @@ impl Desktop {
                     .arg(path_text(&exe))
                     .arg("-StageId")
                     .arg(stage)
+                    .arg("-RecordId")
+                    .arg(record)
                     .arg("-OutputPath")
                     .arg(path_text(&output));
                 cmd
@@ -140,6 +143,8 @@ impl Desktop {
                         "1",
                         "--replay-stage",
                         stage,
+                        "--replay-record",
+                        record,
                         "--replay-out",
                     ])
                     .arg(path_text(&output));
@@ -176,6 +181,9 @@ impl Desktop {
     ) -> Div {
         let lib = &self.saves.library;
         let query = lib.replay_query.read(cx).value().to_lowercase();
+        let release = self.release().ok()
+            .filter(|r| lib.catalog_path.as_ref() == Some(&r.package))
+            .map(|r| r.id.as_str());
         let mut panel = card(cx, "保存的录像", source);
         let Some(rows) = &view.replays else {
             return panel
@@ -185,7 +193,7 @@ impl Desktop {
             return panel.child("此档没有保存的录像。");
         }
         panel = panel
-            .child("点选关卡准备录像，再打开回放检查。不会启动游戏。")
+            .child("点选录像检查记录。不会切换资源；其他版本或来源未知时显示关卡 ID。")
             .child(
                 div()
                     .w_full()
@@ -212,7 +220,7 @@ impl Desktop {
                 matches_query(
                     &query,
                     &row.stage_id,
-                    label(&lib.catalog.stage_names, &row.stage_id),
+                    row.title(&lib.catalog, release),
                 )
             })
             .collect();
@@ -229,11 +237,26 @@ impl Desktop {
                     .enumerate()
                     .map(|(index, row)| {
                         let id = row.stage_id.clone();
+                        let record = row.record_id.clone();
+                        let kind = if row.current { "当前" } else { "历史" };
+                        let time = row.started_at
+                            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+                            .map(|ts| ts.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
+                            .unwrap_or_else(|| "时间未知".into());
+                        let package = row.origin["contentHash"].as_str()
+                            .and_then(|hash| hash.get(..8)).unwrap_or("资源未知");
+                        let detail = match row.status.as_str() {
+                            "unchecked" => format!("{time} · {package} · {}", record.get(..6).unwrap_or("?")),
+                            "missing" => "正文缺失".into(),
+                            "corrupt" => "录像损坏".into(),
+                            "tooLarge" => "录像过大".into(),
+                            _ => "请升级服务后刷新".into(),
+                        };
                         Button::new(("save-replay-stage", index))
-                            .label(label(&lib.catalog.stage_names, &id).to_owned())
-                            .disabled(self.tasks.busy())
+                            .label(format!("{} · {kind} · {detail}", row.title(&lib.catalog, release)))
+                            .disabled(self.tasks.busy() || row.status != "unchecked" || record.is_empty())
                             .on_click(
-                                cx.listener(move |ui, _, _, cx| ui.export_saved_replay(&id, cx)),
+                                cx.listener(move |ui, _, _, cx| ui.export_saved_replay(&id, &record, cx)),
                             )
                     }),
             )))

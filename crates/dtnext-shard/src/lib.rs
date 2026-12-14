@@ -3424,7 +3424,7 @@ impl ShardWorker {
             return Ok(ControlReply::Partition(Some(bytes)));
         }
         if key == "replayIndex" {
-            return operator_replay::replay_index(&mut player.player);
+            return operator_replay::replay_index(&mut player.player, uid);
         }
         let mut out = Vec::new();
         if !player.player.append_partition_json(key, &mut out) {

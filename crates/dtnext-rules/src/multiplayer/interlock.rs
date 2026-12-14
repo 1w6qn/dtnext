@@ -346,6 +346,7 @@ pub fn set_squad(
 
 fn invalidate_replays(state: &mut PlayerState, activity: &Activity<'_>) -> Result<(), RuleError> {
     for stage_id in activity.final_stages() {
+        battle::archive::retire(state, stage_id)?;
         ext_remove(state, &["battle", battle::BATTLE_REPLAYS, stage_id])?;
         ext_remove(state, &["interlock", "replay", stage_id])?;
         if state

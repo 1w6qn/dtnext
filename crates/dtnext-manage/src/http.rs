@@ -328,12 +328,15 @@ async fn route<B: Backend>(
             ("players", uid, "replays") => {
                 only_get(&method)?;
                 require_read(state, &headers)?;
-                if d.len() > 120 || d.is_empty() || !d.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'#')) {
+                let (stage, record) = d.split_once('~').map_or((d.as_str(), None), |(s, id)| (s, Some(id)));
+                if stage.len() > 120 || stage.is_empty()
+                    || !stage.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'#'))
+                    || record.is_some_and(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
                     return Err(ApiError::invalid_param("关卡编号无效"));
                 }
                 let replay = backend_call(state.ctx.backend.read_replay(uid, d)).await?
                     .ok_or_else(|| ApiError::not_found("此关卡没有保存作战录像"))?;
-                Ok(json_ok(rid, json!({ "stageId": d, "battleReplay": replay })))
+                Ok(json_ok(rid, json!({ "stageId": stage, "recordId": record, "battleReplay": replay })))
             }
             ("players", uid, "friends") if d == "edit" => {
                 only_post(&method)?;

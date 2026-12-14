@@ -1,49 +1,33 @@
 use crate::{ControlError, ControlReply, ControlResult, PlayerState, ShardWorker};
-use serde_json::json;
+use dtnext_rules::battle::archive;
 
-const REPLAYS: &[&str] = &[dtnext_state::EXT_PARTITION, "battle", "replays"];
-const LEGACY: &[&str] = &["dungeon", "battleReplays"];
-const MAX_REPLAY_BYTES: usize = 8 * 1024 * 1024;
-
-fn valid_stage(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 120
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'#'))
-}
-
-fn flagged(player: &mut PlayerState, stage: &str) -> bool {
-    player.get_i64(&["dungeon", "stages", stage, "hasBattleReplay"]) == Some(1)
-}
-
-pub(super) fn replay_index(player: &mut PlayerState) -> ControlResult {
-    let mut stages = std::collections::BTreeSet::new();
-    for path in [REPLAYS, LEGACY] {
-        for id in player.object_keys(path).unwrap_or_default() {
-            if valid_stage(&id) && flagged(player, &id) {
-                stages.insert(id);
-            }
-        }
-    }
-    // Limit index allocation independently of separately bounded per-replay downloads.
-    let rows = stages
+pub(super) fn replay_index(player: &mut PlayerState, uid: &str) -> ControlResult {
+    let dungeon = player.get(&["dungeon"]).unwrap_or_default();
+    let battle = player
+        .get(&[dtnext_state::EXT_PARTITION, "battle"])
+        .unwrap_or_default();
+    let rows = archive::recordings(&dungeon, &battle, "live", uid, None)
         .into_iter()
-        .map(|stage| json!({ "stageId": stage }))
+        .map(|item| item.row)
         .collect::<Vec<_>>();
     let data =
         serde_json::to_vec(&rows).map_err(|_| ControlError::new("cannot encode replay index"))?;
-    if data.len() > 256 * 1024 {
-        return Err(ControlError::new("replay index too large"));
+    if data.len() > 1024 * 1024 {
+        return Err(ControlError::new(
+            "replay index too large; inspect a stopped snapshot",
+        ));
     }
     Ok(ControlReply::Partition(Some(data)))
 }
 
 impl ShardWorker {
-    pub(super) fn control_read_replay(&mut self, uid: &str, stage: &str) -> ControlResult {
+    pub(super) fn control_read_replay(&mut self, uid: &str, selector: &str) -> ControlResult {
         crate::validate_control_token(uid, "uid")?;
-        if !valid_stage(stage) {
-            return Err(ControlError::new("invalid replay stage"));
+        let (stage, record) = selector
+            .split_once('~')
+            .map_or((selector, None), |(s, id)| (s, Some(id)));
+        if !archive::valid_stage(stage) || record.is_some_and(|id| !archive::valid_hash(id)) {
+            return Err(ControlError::new("invalid replay selector"));
         }
         if !self
             .known_player(uid)
@@ -55,22 +39,18 @@ impl ShardWorker {
             .player_mut(uid)
             .map_err(|_| ControlError::new("could not load replay player"))?
             .player;
-        if !flagged(player, stage) {
+        let dungeon = player.get(&["dungeon"]).unwrap_or_default();
+        let battle = player
+            .get(&[dtnext_state::EXT_PARTITION, "battle"])
+            .unwrap_or_default();
+        let records = archive::recordings(&dungeon, &battle, "live", uid, Some(stage));
+        if records.is_empty() {
             return Ok(ControlReply::Replay(None));
         }
-        for path in [REPLAYS, LEGACY] {
-            let full_path = path
-                .iter()
-                .copied()
-                .chain(std::iter::once(stage))
-                .collect::<Vec<_>>();
-            if let Some(replay) = player.get_str(&full_path).filter(|s| !s.trim().is_empty()) {
-                if replay.len() > MAX_REPLAY_BYTES {
-                    return Err(ControlError::new("saved replay too large"));
-                }
-                return Ok(ControlReply::Replay(Some(replay)));
-            }
-        }
-        Ok(ControlReply::Replay(None))
+        let selected =
+            archive::select(records, record).map_err(|e| ControlError::new(e.to_string()))?;
+        archive::decode(selected.encoded, Some(stage))
+            .map_err(|e| ControlError::new(e.to_string()))?;
+        Ok(ControlReply::Replay(Some(selected.encoded.to_owned())))
     }
 }

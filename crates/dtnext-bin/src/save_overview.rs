@@ -1,8 +1,8 @@
-use base64::Engine as _;
+use dtnext_rules::battle::archive;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
-    io::{self, Cursor, Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -208,14 +208,6 @@ fn partition(rows: &[(String, Vec<u8>)], name: &str) -> Result<Value> {
     }
 }
 
-fn valid_stage(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 120
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'#'))
-}
-
 fn saved_replay<'a>(dungeon: &'a Value, ext: &'a Value, stage: &str) -> Option<&'a str> {
     if dungeon["stages"][stage]["hasBattleReplay"].as_i64() != Some(1) {
         return None;
@@ -224,19 +216,6 @@ fn saved_replay<'a>(dungeon: &'a Value, ext: &'a Value, stage: &str) -> Option<&
         .into_iter()
         .flatten()
         .find(|raw| !raw.trim().is_empty())
-}
-
-fn replay_list(dungeon: &Value, ext: &Value) -> Vec<Value> {
-    [ext["battle"]["replays"].as_object(), dungeon["battleReplays"].as_object()]
-        .into_iter()
-        .flatten()
-        .flat_map(|replays| replays.keys())
-        .filter(|id| valid_stage(id) && saved_replay(dungeon, ext, id).is_some())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .take(4096)
-        .map(|id| json!({"stageId":id}))
-        .collect()
 }
 
 fn stage_progress(dungeon: &Value, ext: Option<&Value>, id: &str) -> Value {
@@ -305,8 +284,10 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
         progress["stages"] = json!(["main_00-01", "tr_01", "main_00-02", "main_01-07"]
             .map(|id| stage_progress(dungeon, history.as_ref(), id)));
     }
+    let scope = snapshot_scope(path)?;
     overview["replays"] = json!(dungeon.as_ref().zip(history.as_ref())
-        .map(|(dungeon, history)| replay_list(dungeon, history)));
+        .map(|(dungeon, history)| archive::recordings(dungeon, &history["battle"], &scope, uid, None)
+            .into_iter().map(|item| item.row).collect::<Vec<_>>()));
     let solo_runs = history.as_mut()
         .and_then(|ext| ext.pointer_mut("/autochess/runs"))
         .map(Value::take)
@@ -363,37 +344,6 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     Ok(())
 }
 
-const JOURNAL_LIMIT: u64 = 16 * 1024 * 1024;
-const ENCODED_LIMIT: u64 = 32 * 1024 * 1024;
-
-fn replay_journal(encoded: &str) -> Result<Vec<u8>> {
-    let encoded = encoded.trim();
-    ensure!(
-        !encoded.is_empty() && (encoded.len() as u64) <= ENCODED_LIMIT,
-        "录像为空或超过读取限制"
-    );
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .context("录像不是有效 base64")?;
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).context("录像不是可用的原生 ZIP")?;
-    let entry = archive
-        .by_name("default_entry")
-        .context("录像缺少 default_entry")?;
-    ensure!(
-        entry.is_file() && entry.size() <= JOURNAL_LIMIT,
-        "录像 Journal 超过读取限制或不是文件"
-    );
-    let mut json = Vec::new();
-    entry.take(JOURNAL_LIMIT + 1).read_to_end(&mut json)?;
-    ensure!(
-        (json.len() as u64) <= JOURNAL_LIMIT,
-        "录像 Journal 超过读取限制"
-    );
-    let value: Value = dtnext_json::from_slice(&json).context("录像 Journal 不是有效 JSON")?;
-    ensure!(value.is_object(), "录像 Journal 必须是 JSON 对象");
-    Ok(json)
-}
-
 fn checked_replay_output(path: &Path) -> Result<PathBuf> {
     ensure!(
         path.is_absolute()
@@ -434,46 +384,77 @@ fn checked_replay_output(path: &Path) -> Result<PathBuf> {
     Ok(parent.join(name))
 }
 
-fn write_replay(encoded: &str, out: &Path) -> Result<PathBuf> {
+fn write_replay(journal: &archive::Journal, out: &Path, mut receipt: Value) -> Result<()> {
     let output = checked_replay_output(out)?;
-    let contents = replay_journal(encoded)?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&output)
         .context("无法创建录像报告，已有文件不会覆盖")?;
-    if let Err(error) = file.write_all(&contents).and_then(|()| file.sync_all()) {
+    if let Err(error) = file.write_all(&journal.bytes).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = std::fs::remove_file(&output);
         return Err(error).context("写入录像报告失败");
     }
-    Ok(output)
+    receipt["stageId"] = json!(journal.stage);
+    receipt["savedAt"] = json!(journal.saved_at);
+    receipt["status"] = json!("exported");
+    receipt["journalSha256"] = json!(dtnext_data::resources::sha256(&journal.bytes));
+    receipt["path"] = json!(output);
+    println!("{receipt}");
+    Ok(())
 }
 
-pub fn export_replay(path: &Path, uid: &str, stage: &str, out: &Path) -> Result<()> {
+fn snapshot_scope(path: &Path) -> Result<String> {
+    path.canonicalize()?.into_os_string().into_string()
+        .map_err(|_| anyhow::anyhow!("存档路径无效"))
+}
+
+fn check_resources(root: &Path, origin: &Value, stage: &str) -> Result<()> {
+    let release = &origin["release"];
+    let id = release["releaseId"].as_str().context("此录像没有已验证的开战发布，不能匹配资源")?;
+    let verified = dtnext_data::resources::OpenedRelease::open(root, id)
+        .context("开战时的资源发布缺失或校验失败")?;
+    let pkg = verified.package.context("录像资源发布没有内容包")?;
+    ensure!(origin["contentHash"] == pkg.content_hash && origin["customContentHash"].is_null()
+        && json!(pkg.release) == *release, "录像资源身份不符或含额外自定义内容");
+    ensure!(pkg.record("stage_table", "Stages", stage).is_some()
+        || pkg.record("retro_table", "StageList", stage).is_some(), "资源包缺少录像关卡");
+    Ok(())
+}
+
+pub fn export_replay(path: &Path, uid: &str, stage: &str, record: Option<&str>, resources: Option<&Path>, out: &Path) -> Result<()> {
     validate_snapshot(path, uid)?;
-    ensure!(valid_stage(stage), "录像关卡 ID 无效");
-    let (_, rows) = dtnext_store::read_player_snapshot(path, uid, &["dungeon", "dnExt"])?
+    ensure!(archive::valid_stage(stage), "录像关卡 ID 无效");
+    let scope = snapshot_scope(path)?;
+    let (seq, rows) = dtnext_store::read_player_snapshot(path, uid, &["dungeon", "dnExt"])?
         .context("快照里没有指定玩家")?;
     let dungeon = partition(&rows, "dungeon")?;
     let history = partition(&rows, "dnExt")?;
-    let encoded = saved_replay(&dungeon, &history, stage).context("此关卡没有已保存的录像")?;
-    let output = write_replay(encoded, out)?;
-    println!("{}", json!({"stageId": stage, "path": output}));
-    Ok(())
+    let records = archive::recordings(&dungeon, &history["battle"], &scope, uid, Some(stage));
+    let selected = archive::select(records, record)?;
+    let mut receipt = selected.row;
+    let journal = archive::decode(selected.encoded, Some(stage))?;
+    if let Some(root) = resources {
+        check_resources(root, &receipt["origin"], stage)?;
+    }
+    receipt["resourceCheck"] = json!(if resources.is_some() {"verified"} else {"notChecked"});
+    receipt["uid"] = json!(uid);
+    receipt["seq"] = json!(seq);
+    write_replay(&journal, out, receipt)
 }
 
-pub fn decode_replay_stdin(out: &Path) -> Result<()> {
+pub fn decode_replay_stdin(out: &Path, stage: Option<&str>) -> Result<()> {
     let mut encoded = String::new();
     io::stdin()
         .lock()
-        .take(ENCODED_LIMIT + 1)
+        .take(archive::ENCODED_LIMIT + 1)
         .read_to_string(&mut encoded)?;
-    ensure!((encoded.len() as u64) <= ENCODED_LIMIT, "录像超过读取限制");
-    let output = write_replay(&encoded, out)?;
-    println!("{}", json!({"path": output}));
-    Ok(())
+    ensure!((encoded.len() as u64) <= archive::ENCODED_LIMIT, "录像超过读取限制");
+    let journal = archive::decode(&encoded, stage)?;
+    write_replay(&journal, out, json!({"origin":null,"resourceCheck":"notChecked"}))
 }
+
 
 fn project(
     status: &Value,

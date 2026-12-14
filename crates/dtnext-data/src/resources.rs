@@ -24,6 +24,14 @@ pub struct Manifest {
     pub files: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseIdentity {
+    pub release_id: String,
+    pub res_version: Option<String>,
+    pub client_version: Option<String>,
+}
+
 pub struct Release {
     pub id: String,
     pub root: PathBuf,
@@ -502,7 +510,13 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
             }
         }
         // 使用实际运行期加载器校验索引与 schema；不修改现有内容包。
-        Some(crate::Package::open(root.join(package))?)
+        let mut loaded = crate::Package::open(root.join(package))?;
+        loaded.release = Some(ReleaseIdentity {
+            release_id: id.to_owned(),
+            res_version: manifest.res_version.clone(),
+            client_version: manifest.client_version.clone(),
+        });
+        Some(loaded)
     } else {
         None
     };
