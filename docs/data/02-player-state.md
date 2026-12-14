@@ -47,6 +47,19 @@
 
 单个可选分区超过 8 MiB 或读取失败时，`unavailablePartitions` 按分区名分别标记 `tooLarge` 或 `readFailed`。其余分区仍可查看。例如 `dnExt` 超限时保留关卡开战与通关次数，单人续局状态未知。已置录像标记但无法核对正文时，`replayAvailable` 为 `null`。`dungeon` 超限时仍可读取建档阶段和单人续局。核心分区超限或损坏会使整次读取失败。
 
+### 本机作战录像
+
+游戏仍按关卡读取当前代理槽。新存录像将开战凭证中的内容哈希、自定义内容哈希及已验证发布的 ID、客户端版本和资源版本写入隐藏分区；仅加载独立包时没有发布身份。旧录像没有的字段保持未知，不能用保存时或当前资源反推。关卡原文被替换时转入历史，联锁失效的旧记录也只供检查，不能恢复为游戏代理。历史不自动淘汰：新增录像前按现有 `dnExt` 与新增原文合计 6 MiB 预留快照空间，超出时拒绝本次写入，保留旧数据。
+
+停服后从仓库根目录执行，快照和新建输出使用绝对路径：
+
+```powershell
+dtnext --inspect-save-snapshot <state.redb> --snapshot-uid <UID>
+dtnext --export-save-replay <state.redb> --snapshot-uid <UID> --replay-stage <stageId> --replay-record <recordId> --replay-out <仓库内 tmp 下新文件.json>
+```
+
+从概览 `replays` 选择记录。`recordId` 绑定规范化快照路径、UID、关卡、开战身份与录像原文；移动快照后重新查询。省略 `--replay-record` 只取当前槽。`unchecked` 表示尚未解压，不代表可播放；缺失、来源摘要不符和超限分别显示为 `missing`、`corrupt` 和 `tooLarge`。导出校验 ZIP 目录、唯一 `default_entry`、Journal 编队和操作列表、关卡归属，保留 JSON 原字节，回执含来源、时间及 SHA-256，不覆盖已有文件。可加 `--replay-resources data/resources` 核对开战时的完整发布和关卡，缺包、未知来源或附加自定义内容时拒绝匹配；省略只提取，不声明资源一致。桌面「保存的录像」也只提取和检查，不运行游戏。
+
 ## 官服存档导入
 
 ### 桌面「官服账号」页（手机号密码直连官服）

@@ -109,8 +109,19 @@ pub fn migrate(state: &mut PlayerState) -> usize {
     if move_value(state, &["dungeon", "lastBattle"], &["battle", "lastBattle"]) {
         moved += 1;
     }
-    if move_value(state, &["dungeon", "battleReplays"], &["battle", "replays"]) {
-        moved += 1;
+    if let Some(Value::Object(legacy)) = state.get(&["dungeon", "battleReplays"]) {
+        // 混合档逐关迁移。已带开战身份的代理槽不能被旧整表替换。
+        let mut complete = true;
+        for (stage, raw) in legacy {
+            let Some(encoded) = raw.as_str().filter(|s| !s.trim().is_empty()) else { continue };
+            if crate::battle::archive::migrate_legacy(state, &stage, encoded).is_err() {
+                complete = false;
+                break;
+            }
+        }
+        if complete && state.remove_value(&["dungeon", "battleReplays"]).unwrap_or(false) {
+            moved += 1;
+        }
     }
     // 危机合约 V1/V2 的战斗凭证。
     if move_value(

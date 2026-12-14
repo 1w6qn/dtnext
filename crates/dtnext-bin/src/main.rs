@@ -60,8 +60,14 @@ struct Args {
     /// 只从 stdin 接收原生录像 base64，并导出 Journal；不连接游戏服务。
     #[arg(long, requires = "replay_out", conflicts_with_all = ["inspect_save_snapshot", "save_display_catalog", "preview_maxed_save", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
     decode_save_replay: bool,
-    #[arg(long, requires = "export_save_replay")]
+    #[arg(long)]
     replay_stage: Option<String>,
+    /// 只导出本快照索引中选定的记录；省略时取当前代理槽。
+    #[arg(long, requires = "export_save_replay")]
+    replay_record: Option<String>,
+    /// 校验开战时资源发布及关卡；省略时仅提取 Journal。
+    #[arg(long, requires = "export_save_replay")]
+    replay_resources: Option<std::path::PathBuf>,
     #[arg(long)]
     replay_out: Option<std::path::PathBuf>,
     /// 从指定内容包读取存档浏览所需的显示名称，不启动服务。
@@ -247,16 +253,22 @@ async fn run_server() -> anyhow::Result<()> {
         args.replay_out.is_none() || args.export_save_replay.is_some() || args.decode_save_replay,
         "--replay-out 只可用于导出录像",
     );
+    anyhow::ensure!(
+        args.replay_stage.is_none() || args.export_save_replay.is_some() || args.decode_save_replay,
+        "--replay-stage 只可用于导出录像",
+    );
     if let Some(path) = &args.export_save_replay {
         return save_overview::export_replay(
             path, args.snapshot_uid.as_deref().unwrap_or("1"),
             args.replay_stage.as_deref().context("未指定录像关卡")?,
+            args.replay_record.as_deref(), args.replay_resources.as_deref(),
             args.replay_out.as_deref().context("未指定录像输出路径")?,
         );
     }
     if args.decode_save_replay {
         return save_overview::decode_replay_stdin(
             args.replay_out.as_deref().context("未指定录像输出路径")?,
+            args.replay_stage.as_deref(),
         );
     }
     if let Some(path) = &args.save_display_catalog {

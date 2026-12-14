@@ -85,6 +85,29 @@ pub(super) struct OwnedSkill {
 #[serde(rename_all = "camelCase")]
 pub(super) struct SavedReplay {
     pub(super) stage_id: String,
+    #[serde(default)]
+    pub(super) record_id: String,
+    #[serde(default)]
+    pub(super) current: bool,
+    #[serde(default)]
+    pub(super) status: String,
+    pub(super) started_at: Option<i64>,
+    #[serde(default)]
+    pub(super) origin: Value,
+}
+
+impl SavedReplay {
+    pub(super) fn title<'a>(&'a self, catalog: &'a DisplayCatalog, release: Option<&str>) -> &'a str {
+        // 仅用录制时的发布解释关卡名称，避免拿另一包的同名关卡标注旧录像。
+        if release.is_some_and(|id| self.origin["release"]["releaseId"].as_str() == Some(id))
+            && self.origin["customContentHash"].is_null()
+        {
+            if let Some(title) = catalog.stage_names.get(&self.stage_id) {
+                return title;
+            }
+        }
+        &self.stage_id
+    }
 }
 
 #[derive(Deserialize)]

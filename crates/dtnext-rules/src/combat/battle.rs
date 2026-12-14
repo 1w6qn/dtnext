@@ -31,6 +31,7 @@ pub mod continuous;
 mod policy;
 pub mod drop_patterns;
 pub mod report;
+pub mod archive;
 
 use report::{battle_stats_payload, merge_activity_battle_stats, report_fields};
 
@@ -1243,6 +1244,7 @@ pub(crate) fn grant_player_exp(
 
 fn apply_start(
     state: &mut PlayerState,
+    package: Option<&Package>,
     writes: &StartWrites<'_>,
     ap_debit: i64,
     settlement_policy: Option<policy::Settlement>,
@@ -1265,6 +1267,7 @@ fn apply_start(
                 "stageId": writes.stage_id,
                 "battleId": writes.battle_id,
                 "ts": writes.ts,
+                "replayOrigin": archive::origin(package),
             }),
         )?;
     }
@@ -1284,6 +1287,7 @@ fn apply_start(
             "isReplay": if writes.is_replay { 1 } else { 0 },
             "ts": writes.ts,
             "historicalRules": settlement_policy,
+            "replayOrigin": archive::origin(package),
             "settled": 0,
         }),
     )?;
@@ -1757,6 +1761,7 @@ fn battle_start_checked(
     let login_time = crate::battle::report::login_time_of(state);
     apply_start(
         state,
+        Some(package),
         &StartWrites {
             stage_id: &stage.stage_id,
             battle_id,
@@ -1843,6 +1848,7 @@ pub fn battle_start_replay(
 ) -> Result<(), RuleError> {
     apply_start(
         state,
+        package,
         &StartWrites {
             stage_id,
             battle_id,
@@ -3261,6 +3267,7 @@ pub fn save_battle_replay(
     {
         return Ok(None);
     }
+    archive::validate_save(state, &stage_id, replay)?;
     if crate::interlock::stage_belongs(&stage_id)
         && !crate::interlock::save_replay_setup(state, &stage_id, battle_id)?
     {
@@ -3274,6 +3281,7 @@ pub fn save_battle_replay(
             ext_set(state, &["act20side", "replayParts", &stage_id], parts)?;
         }
     }
+    archive::record(state, &stage_id, battle_id, replay)?;
     write_replay(state, &stage_id, replay)?;
     if let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE])
         .filter(|pending| pending.get("battleId").and_then(Value::as_str) == Some(battle_id))
