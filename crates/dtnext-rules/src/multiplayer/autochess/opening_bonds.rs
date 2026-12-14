@@ -5,12 +5,17 @@ use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+type UnitIds = BTreeMap<String, Vec<i16>>;
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Draft {
     core: [Vec<String>; 2],
     addon: Vec<String>,
     pub(super) selected: usize,
+    // 策略选定后会从棋池移除被禁棋子。先保存两组选项的标识，供自选、进战和重连使用。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    locked_ids: Option<[UnitIds; 2]>,
 }
 
 fn strings(v: &Value) -> impl Iterator<Item = &str> + Clone {
@@ -41,7 +46,7 @@ impl Draft {
         let other = core.split_off(core.len() / 2);
         // Stronghold-Protocol V3_1 records two greyed add-ons for FAST (BV1MyWn6TEBq).
         addon.truncate(2);
-        Some(Self { core: [core, other], addon, selected: 0 })
+        Some(Self { core: [core, other], addon, selected: 0, locked_ids: None })
     }
 
     pub(super) fn global_bans(&self, mode: &Value) -> BTreeSet<String> {
@@ -58,14 +63,14 @@ impl Draft {
         self.bans_for(mode, self.selected)
     }
 
-    pub(super) fn options(
+    fn collect_ids(
         &self,
         package: &Package,
         shared: &Value,
         season: &Value,
         mode: &Value,
         squad: &Value,
-    ) -> Value {
+    ) -> [UnitIds; 2] {
         let slots: Vec<_> = squad.as_object().into_iter().flatten().filter_map(|(id, slot)| {
             if season["charShopChessDatas"][id]["isHidden"] == true
                 || slot["charId"].as_str().is_none_or(str::is_empty)
@@ -76,24 +81,60 @@ impl Draft {
             let members = slot_members(package, shared, season, id, slot);
             Some((i16::try_from(identifier).ok()?, members))
         }).collect();
-        let options: Vec<_> = (0..2).map(|option| {
+        std::array::from_fn(|option| {
             let bans = self.bans_for(mode, option);
-            let mut rows: BTreeMap<&str, Vec<i16>> = self.core[1-option].iter().chain(&self.addon)
-                .map(|id| (id.as_str(), Vec::new())).collect();
+            let mut rows = self.unit_rows(option);
             for (identifier, members) in &slots {
                 if !unit_excluded(shared, members.iter().copied(), &bans) { continue; }
                 for &bond in members {
                     if let Some(ids) = rows.get_mut(bond) { ids.push(*identifier); }
                 }
             }
-            let units: Vec<_> = rows.into_iter().map(|(bond, mut ids)| {
+            for ids in rows.values_mut() {
                 ids.sort_unstable();
                 ids.dedup();
-                json!({"bondId":bond,"chessIdentifiers":ids})
-            }).collect();
-            json!({"optionId":option,"bannedUnits":units})
-        }).collect();
-        json!(options)
+            }
+            rows
+        })
+    }
+
+    fn unit_rows(&self, option: usize) -> UnitIds {
+        self.core[1 - option].iter().chain(&self.addon)
+            .map(|id| (id.clone(), Vec::new())).collect()
+    }
+
+    fn units(rows: &UnitIds) -> Vec<Value> {
+        rows.iter().map(|(bond, ids)| json!({"bondId":bond,"chessIdentifiers":ids})).collect()
+    }
+
+    pub(super) fn lock_options(
+        &mut self, package: &Package, shared: &Value, season: &Value, mode: &Value, squad: &Value,
+    ) {
+        self.locked_ids = Some(self.collect_ids(package, shared, season, mode, squad));
+    }
+
+    pub(super) fn options(
+        &self, package: &Package, shared: &Value, season: &Value, mode: &Value, squad: &Value,
+    ) -> Value {
+        let current;
+        let ids = match &self.locked_ids {
+            Some(ids) => ids,
+            None => {
+                current = self.collect_ids(package, shared, season, mode, squad);
+                &current
+            }
+        };
+        Value::Array(ids.iter().enumerate().map(|(option, rows)| {
+            json!({"optionId":option,"bannedUnits":Self::units(rows)})
+        }).collect())
+    }
+
+    pub(super) fn selected_units(&self) -> Value {
+        // 在途旧局已丢失过滤前的棋池；只还原当局确知的盟约，不猜棋子编号。
+        Value::Array(match &self.locked_ids {
+            Some(ids) => Self::units(&ids[self.selected]),
+            None => Self::units(&self.unit_rows(self.selected)),
+        })
     }
 }
 

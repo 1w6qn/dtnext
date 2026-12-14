@@ -60,6 +60,15 @@ fn seat_views(view: &Value) -> Vec<&Value> {
     }
 }
 
+fn banned_units(view: &Value) -> Vec<team::BannedUnit<'_>> {
+    list(&view["bannedUnits"])
+        .filter_map(|row| Some(team::BannedUnit {
+            bond_id: row["bondId"].as_str()?,
+            chess_identifiers: list(&row["chessIdentifiers"])
+                .filter_map(|id| i16::try_from(id.as_i64()?).ok()).collect(),
+        })).collect()
+}
+
 fn team_player<'a>(view: &'a Value, phase: &str) -> team::PlayerStatus<'a> {
     let card = player_card(view);
     let ready = view["ready"] == true;
@@ -103,12 +112,7 @@ fn team_player<'a>(view: &'a Value, phase: &str) -> team::PlayerStatus<'a> {
         banned_options: list(&view["bannedOptions"])
             .filter_map(|option| Some(team::BannedOption {
                 option_id: i8::try_from(option["optionId"].as_i64()?).ok()?,
-                banned_units: list(&option["bannedUnits"])
-                    .filter_map(|row| Some(team::BannedUnit {
-                        bond_id: row["bondId"].as_str()?,
-                        chess_identifiers: list(&row["chessIdentifiers"])
-                            .filter_map(|id| i16::try_from(id.as_i64()?).ok()).collect(),
-                    })).collect(),
+                banned_units: banned_units(option),
             })).collect(),
         diy_chess_identifiers: list(&view["diy"])
             .filter_map(Value::as_i64)
@@ -878,7 +882,7 @@ pub(super) fn battle_status(
             band_id: string(seat, "bandId"),
             card: player_card(seat),
             skin_id: string(seat, "skinId"),
-            banned_units: &[],
+            banned_units: banned_units(seat),
         })
         .collect();
     let snapshot = BattleSnapshot {
