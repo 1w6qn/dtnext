@@ -3,6 +3,7 @@ use read_model::*;
 mod details;
 mod catalog_jobs;
 mod replay_browser;
+mod squad_edit;
 mod squads;
 mod rogue;
 mod base;
@@ -88,7 +89,9 @@ pub(super) struct Library {
     ascending: bool,
     squad_query: Entity<InputState>,
     squad_picker_page: usize,
-    squad_draft: Option<SquadDraft>,
+    squad_draft: Option<squad_edit::Draft>,
+    squad_serial: u64,
+    squad_notice: Option<&'static str>,
     replay_query: Entity<InputState>,
     replay_page: usize,
     replay_browser: replay_browser::Browser,
@@ -149,6 +152,8 @@ impl Library {
             squad_query: input(window, cx, "搜索已拥有的干员", String::new()),
             squad_picker_page: 0,
             squad_draft: None,
+            squad_serial: 0,
+            squad_notice: None,
             replay_query: input(window, cx, "查关卡、版本或录像编号", String::new()),
             replay_page: 0,
             replay_browser: replay_browser::Browser::default(),
@@ -245,7 +250,13 @@ impl Library {
         self.set_detail_page(Tab::Items, 0);
         self.operator_page = 0;
         self.draw_page = 0;
-        self.squad_draft = None;
+        const RETIRED: &str = "原存档或服务已切换，旧编队草稿不再可提交；如曾提交，请回原存档查看。";
+        if self.squad_draft.take().is_some_and(|draft| draft.dirty()) {
+            self.squad_notice = Some(RETIRED);
+        } else if self.squad_notice != Some(RETIRED) {
+            // Do not show a saved/conflict receipt belonging to the discarded overview.
+            self.squad_notice = None;
+        }
         self.replay_page = 0;
         self.replay_browser = replay_browser::Browser::default();
         self.operator_detail = None;
@@ -428,12 +439,6 @@ fn label<'a>(catalog: &'a std::collections::BTreeMap<String, String>, id: &'a st
     catalog.get(id).map_or(id, String::as_str)
 }
 
-struct SquadDraft {
-    id: String,
-    original: Vec<Option<u64>>,
-    slots: Vec<Option<u64>>,
-    active: Option<usize>,
-}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum OperatorSort {
@@ -580,6 +585,20 @@ fn number(value: Option<i64>) -> String {
 }
 
 impl Desktop {
+    pub(crate) fn block_squad_exit(&mut self, action: &str, cx: &mut Context<Self>) -> bool {
+        if !self.saves.library.squad_draft.as_ref().is_some_and(squad_edit::Draft::blocks_exit) {
+            return false;
+        }
+        self.saves.library.tab = Tab::Squads;
+        self.saves.library.edit = Edit::None;
+        self.open_save_overview(cx);
+        self.saves.library.notice = Some(format!(
+            "编队草稿尚未处理。请先保存、核对或取消，再{action}。"
+        ));
+        cx.notify();
+        true
+    }
+
     pub(crate) fn open_save_overview(&mut self, cx: &mut Context<Self>) {
         if self.page != Page::SaveLibrary {
             self.saves.library.edit = Edit::None;
@@ -723,7 +742,12 @@ impl Desktop {
         {
             return;
         }
-        // 手动重读也会换掉草稿、房间确认和录像所依据的快照。
+        if refresh && self.saves.library.squad_draft.as_ref().is_some_and(|draft| draft.dirty()) {
+            self.saves.library.notice = Some("编队草稿仍在。请到「队伍与物资 → 编队」保存、核对或取消，再刷新存档。".into());
+            cx.notify();
+            return;
+        }
+        // 手动重读会换掉房间确认和录像所依据的快照。
         self.saves.library.invalidate();
         self.saves.library.source = Some(source);
         let prepared = (|| {

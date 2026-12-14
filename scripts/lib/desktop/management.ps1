@@ -28,7 +28,7 @@ function Open-DesktopManageSession([string]$ServiceWork, [int]$ManagePort, [int]
     }
 }
 
-function Invoke-DesktopManageRequest($Session, [string]$Route, [hashtable]$Payload, [byte[]]$SaveBytes) {
+function Invoke-DesktopManageRequest($Session, [string]$Route, [hashtable]$Payload, [byte[]]$SaveBytes, [switch]$StrictEnvelope) {
     if (-not (Test-DesktopListener $Session.Port $Session.ProcessId)) { throw '本窗口的服务已停止。' }
     $verb = if ($null -ne $Payload -or $null -ne $SaveBytes) { 'POST' } else { 'GET' }
     $request = [Net.Http.HttpRequestMessage]::new($verb, $Route)
@@ -44,8 +44,15 @@ function Invoke-DesktopManageRequest($Session, [string]$Route, [hashtable]$Paylo
         try {
             if (-not $response.IsSuccessStatusCode) { throw "管理查询失败：HTTP $([int]$response.StatusCode)" }
             if (-not (Test-DesktopListener $Session.Port $Session.ProcessId)) { throw '请求期间服务已停止。' }
-            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
-            if ($body.ok -ne $true) { throw '管理查询没有返回有效结果。' }
+            $raw = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if ($StrictEnvelope) {
+                $body = ConvertFrom-Json -InputObject $raw -NoEnumerate
+                if ($body -isnot [pscustomobject] -or $body.ok -isnot [bool] -or -not $body.ok -or
+                    $null -eq $body.PSObject.Properties['data']) { throw '管理查询没有返回有效结果。' }
+            } else {
+                $body = $raw | ConvertFrom-Json
+                if ($body.ok -ne $true) { throw '管理查询没有返回有效结果。' }
+            }
             return ,$body.data
         } finally { $response.Dispose() }
     } finally { $request.Dispose() }
