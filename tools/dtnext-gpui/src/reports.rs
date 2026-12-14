@@ -10,6 +10,7 @@ pub(crate) enum Report {
     Preview,
     Planner,
     OnSuccess(fn(&mut Desktop, &Value) -> Result<Vec<String>>),
+    OnResult(fn(&mut Desktop, &Value, bool) -> Result<Vec<String>>),
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +54,7 @@ impl Output {
                 Ok(lines)
             }
             Report::OnSuccess(apply) if exit.success() => apply(desktop, &json),
+            Report::OnResult(apply) => apply(desktop, &json, exit.success()),
             _ => Ok(preview(&json, 120)),
         });
         match lines {

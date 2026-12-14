@@ -1,6 +1,7 @@
 mod read_model;
 use read_model::*;
 mod details;
+mod replay_browser;
 mod squads;
 mod rogue;
 mod base;
@@ -86,7 +87,7 @@ pub(super) struct Library {
     squad_draft: Option<SquadDraft>,
     replay_query: Entity<InputState>,
     replay_page: usize,
-    replay_journal: Option<String>,
+    replay_browser: replay_browser::Browser,
     operator_detail: Option<u64>,
     shop_filter: Option<String>,
     shop_page: usize,
@@ -141,9 +142,9 @@ impl Library {
             squad_query: input(window, cx, "搜索已拥有的干员", String::new()),
             squad_picker_page: 0,
             squad_draft: None,
-            replay_query: input(window, cx, "搜索关卡", String::new()),
+            replay_query: input(window, cx, "查关卡、版本或录像编号", String::new()),
             replay_page: 0,
-            replay_journal: None,
+            replay_browser: replay_browser::Browser::default(),
             operator_detail: None,
             shop_filter: None,
             shop_page: 0,
@@ -223,7 +224,7 @@ impl Library {
         self.draw_page = 0;
         self.squad_draft = None;
         self.replay_page = 0;
-        self.replay_journal = None;
+        self.replay_browser = replay_browser::Browser::default();
         self.operator_detail = None;
         self.shop_page = 0;
         self.rogue = rogue::RogueView::default();

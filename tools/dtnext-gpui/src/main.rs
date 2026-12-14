@@ -335,6 +335,7 @@ impl Desktop {
                 (Page::Backups, parent @ (Page::SaveLibrary | Page::Official | Page::Settings))
                 | (Page::Client | Page::Server, parent @ (Page::Launch | Page::Settings))
                 | (Page::Planner | Page::Replay, parent @ Page::Launch)
+                | (Page::Releases | Page::Replay, parent @ Page::SaveLibrary)
                 | (Page::Releases, parent @ (Page::Launch | Page::History | Page::Settings))
                 | (Page::Maintenance, parent @ (Page::Launch | Page::Settings))
                 | (Page::Versions, parent @ Page::Settings) => Some(parent),
@@ -648,23 +649,23 @@ impl Desktop {
         if self.tasks.busy() {
             return;
         }
-        let path = backend::local(&self.value(Field::Replay, cx));
+        let input = backend::local(&self.value(Field::Replay, cx)).and_then(|p| {
+            let value = backend::read_json(&p, 16 * 1024 * 1024)?;
+            Ok((p, value))
+        });
+        self.show_replay(input, cx);
+    }
+
+    fn show_replay(&mut self, input: Result<(PathBuf, serde_json::Value)>, cx: &mut Context<Self>) {
         self.tasks.origin = Some(Page::Replay);
-        self.tasks.directory = path
-            .as_ref()
-            .ok()
-            .and_then(|p| p.parent())
-            .map(Path::to_owned);
-        let result = path
-            .and_then(|p| backend::read_json(&p, 16 * 1024 * 1024))
-            .and_then(|v| {
-                ensure!(v.is_object(), "请选择 Journal 或原生报告 JSON");
-                Ok((visual::Visual::solver(&v), pages::solver::result(&v)
-                    .ok()
-                    .filter(|_| v["actions"].is_array())
-                    .unwrap_or_else(|| preview(&v, 180))))
-            });
-        match result {
+        self.tasks.directory = input.as_ref().ok().and_then(|(p, _)| p.parent()).map(Path::to_owned);
+        self.tasks.visual = None;
+        match input.and_then(|(_, v)| {
+            ensure!(v.is_object(), "请选择 Journal 或原生报告 JSON");
+            let lines = pages::solver::result(&v).ok().filter(|_| v["actions"].is_array())
+                .unwrap_or_else(|| preview(&v, 180));
+            Ok((visual::Visual::solver(&v), lines))
+        }) {
             Ok((visual, lines)) => {
                 self.tasks.visual = visual;
                 self.tasks.lines = lines;

@@ -23,6 +23,7 @@ pub(super) struct DisplayCatalog {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Overview {
+    pub(super) uid: Option<String>,
     pub(super) found: bool,
     pub(super) source: String,
     #[serde(default)]
@@ -81,7 +82,7 @@ pub(super) struct OwnedSkill {
     pub(super) specialize_level: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SavedReplay {
     pub(super) stage_id: String,

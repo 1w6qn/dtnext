@@ -18,6 +18,14 @@ try {
     if ($receipt.recordId -cne $RecordId -or $receipt.stageId -cne $StageId -or $receipt.battleReplay -isnot [string] -or -not $receipt.battleReplay) {
         throw '服务端没有返回可用的录像'
     }
-    $receipt.battleReplay | & $ServerExe --decode-save-replay --replay-stage $StageId --replay-out $OutputPath
-    exit $LASTEXITCODE
+    $reply = $receipt.battleReplay | & $ServerExe --decode-save-replay --replay-stage $StageId --replay-out $OutputPath
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $result = $reply | ConvertFrom-Json -AsHashtable
+    if ($result.stageId -cne $StageId -or $result.status -cne 'exported') {
+        throw '提取工具的关卡或回执状态不匹配'
+    }
+    $result.recordId = $RecordId
+    $result.uid = '1'
+    $result.source = 'live'
+    $result | ConvertTo-Json -Depth 10 -Compress
 } finally { $session.Client.Dispose() }
