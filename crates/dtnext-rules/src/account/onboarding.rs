@@ -3,7 +3,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{RuleError, battle, char_grant};
+use crate::{RuleError, battle, char_grant, char_ops, home, user_profile};
 
 const PHASE: &[&str] = &["dnExt", "onboarding", "phase"];
 const PENDING: i64 = 1;
@@ -25,6 +25,44 @@ pub fn started(state: &mut PlayerState) -> bool {
     state.get_i64(PHASE) == Some(STARTED)
 }
 
+/// Older first syncs could consume onboarding without usable display data.
+/// Restore only missing defaults, without changing an existing public profile.
+pub(crate) fn recover_appearance(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+    if !started(state) {
+        return Ok(());
+    }
+    let Some(ts) = state.get_i64(&["status", "registerTs"]).filter(|ts| *ts > 0) else {
+        return Ok(());
+    };
+    if state.get_str(&["background", "selected"]).as_deref() == Some("bg_black")
+        || state.get_str(&["homeTheme", "selected"]).as_deref() == Some("default")
+        || !state.contains(&["nameCardStyle"])
+    {
+        home::initialize_starter_appearance(state, package, ts)?;
+    }
+    user_profile::initialize_default_avatars(state, package, ts)
+}
+
+// Save repair may already have materialized the one starter. The history seeder
+// numbers from one, so invoking it on a partially populated roster is destructive.
+fn starter_roster(state: &mut PlayerState) -> bool {
+    let chars = state.object_len(&["troop", "chars"]);
+    let dex = state.object_len(&["dexNav", "character"]);
+    let existing = state.get_i64(&["dexNav", "character", AMIYA, "charInstId"]);
+    match (chars, dex, existing) {
+        (Some(0), Some(0), None) => true,
+        (Some(0), None, None) => !state.contains(&["dexNav", "character"]),
+        (Some(1), Some(1), Some(id)) if id > 0 => {
+            let key = id.to_string();
+            state.get_str(&["troop", "chars", &key, "charId"]).as_deref() == Some(AMIYA)
+                && state.get_i64(&["troop", "chars", &key, "instId"]) == Some(id)
+                && state.get_i64(&["troop", "chars", &key, "gainTime"])
+                    == state.get_i64(&["status", "registerTs"])
+        }
+        _ => false,
+    }
+}
+
 pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     if !pending(state) {
         return Ok(());
@@ -38,8 +76,10 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
     });
     if progressed
         || state.get_i64(&["status", "level"]) != Some(1)
+        || state.get_i64(&["status", "exp"]).is_some_and(|exp| exp > 0)
         || state.get_i64(&["status", "registerTs"]) != Some(1_700_000_000)
         || state.get_str(&["status", "nickName"]).as_deref() != Some("Doctor")
+        || !starter_roster(state)
     {
         state.remove_value(PHASE)?;
         return Ok(());
@@ -65,6 +105,8 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
     if package
         .record("stage_table", "Stages", "main_00-01")
         .is_none()
+        || package.record(char_ops::CHARACTER_TABLE, char_ops::CHARS_CONTAINER, AMIYA).is_none()
+        || home::starter_appearance(package).is_none()
     {
         return Ok(());
     }
@@ -106,8 +148,8 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
             state.inventory_remove(id)?;
         }
     }
-    crate::business_card::initialize_default(state, package, now)?;
-    crate::home::initialize_backgrounds(state, package, now)?;
+    home::initialize_starter_appearance(state, package, now)?;
+    user_profile::initialize_default_avatars(state, package, now)?;
     state.set_i64(PHASE, STARTED)?;
     Ok(())
 }

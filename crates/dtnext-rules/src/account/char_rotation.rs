@@ -420,6 +420,7 @@ fn find_compatible_preset(
 /// assistant editors. Recover a missing/dangling selection without replacing
 /// existing presets or changing the player's current appearance.
 pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+    crate::onboarding::recover_appearance(state, package)?;
     if state.get_str(&["charRotation", "current"]).is_some_and(|id| {
         !id.is_empty() && state.object_len(&["charRotation", "preset", &id]).is_some()
     }) {
@@ -487,7 +488,7 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
         id
     };
     rotation["current"] = json!(id);
-    if rotation.get("presetRandomized").is_none() {
+    if rotation.get("presetRandomized").is_none() && rotation.get("presetRandom").is_none() {
         rotation["presetRandomized"] = Value::Bool(false);
     }
     state.set_value(&["charRotation"], rotation)?;

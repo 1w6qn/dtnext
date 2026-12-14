@@ -69,6 +69,44 @@ pub fn change_secretary(
     Ok(true)
 }
 
+/// Only the authored DEFAULT group is granted at creation. Non-limited event
+/// icons can also have no start time; timing alone is not an ownership rule.
+pub(crate) fn initialize_default_avatars(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(data) = package
+        .root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
+        .and_then(|root| root.table("PlayerAvatarData"))
+    else {
+        return Ok(());
+    };
+    let (Some(default), Some(list)) = (data.str("DefaultAvatarId"), data.list("AvatarList")) else {
+        return Ok(());
+    };
+    struct DefaultIcons(Vec<(String, i64)>);
+    let icons = package.cached_projection(|| {
+        let rows = (0..list.len()).filter_map(|i| list.table(i));
+        DefaultIcons(rows.filter_map(|row| {
+            let group = package.enum_name("enum__Torappu_PlayerAvatarGroupType", row.i64("AvatarType")?)?;
+            let id = row.str("AvatarId")?;
+            (group == "DEFAULT" && !id.is_empty()
+                && !row.bool("IsSecret").unwrap_or_default()
+                && !row.bool("AvatarLimit").unwrap_or_default())
+                .then(|| (id.to_owned(), row.i64("AvatarStartTs").unwrap_or_default()))
+        }).collect())
+    });
+    if icons.0.iter().any(|(id, since)| id == default && *since <= now) {
+        for (id, since) in &icons.0 {
+            if *since <= now && !state.contains(&["avatar", "avatar_icon", id]) {
+                crate::item::grant(state, now, id, "PLAYER_AVATAR", 1)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 更换头像：id 必须命中内容包头像表；通过后整体写 status.avatar。
 pub fn change_avatar(
     state: &mut PlayerState,
