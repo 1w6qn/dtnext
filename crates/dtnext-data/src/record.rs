@@ -111,6 +111,14 @@ impl<'a> Record<'a> {
         value.f32()
     }
 
+    pub fn f64(&self, name: &str) -> Option<f64> {
+        let (value, field) = self.field_value(name)?;
+        if field.kind != Kind::F64 {
+            return None;
+        }
+        value.f64()
+    }
+
     pub fn bool(&self, name: &str) -> Option<bool> {
         let (value, field) = self.field_value(name)?;
         if field.kind != Kind::Bool {

@@ -4,7 +4,7 @@ mod verify;
 
 pub(crate) use build::{build, build_from_bundles};
 pub(crate) use index::index_package;
-pub(crate) use verify::verify;
+pub(crate) use verify::{VerifyOptions, verify, verify_with};
 
 use anyhow::{Context, Result};
 

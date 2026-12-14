@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 
 const HEADER_LEN: usize = 32;
 const MAGIC: &[u8; 4] = b"DPI1";
@@ -135,16 +135,40 @@ pub fn encode_index(
     Ok(bytes)
 }
 
-/// 离线核对每条记录的 FBO 偏移，返回记录数与键类型。
-pub fn validate_index(bytes: &[u8]) -> Result<(usize, u8)> {
+/// 离线校验索引与实际表大小是否一致，并核对记录和键的边界。运行时读取路径不变。
+pub fn validate_index_for_table(bytes: &[u8], fbo_size: Option<usize>) -> Result<(usize, u8)> {
     let layout = Layout::parse(bytes)?;
+    ensure!(
+        matches!(layout.key_kind, 0 | 1),
+        "unknown index key kind {}",
+        layout.key_kind
+    );
+    if let Some(size) = fbo_size {
+        ensure!(
+            layout.fbo_bytes == size as u64,
+            "index FBO size {} differs from actual {size}",
+            layout.fbo_bytes
+        );
+    }
+    let pool_len = bytes.len() - layout.key_pool_start;
+    let mut previous_offset = 0;
     for i in 0..layout.count {
         let off = layout.record_offset(bytes, i);
         ensure!(
             u64::from(off) < layout.fbo_bytes,
-            "record offset {off} out of fbo range {}",
-            layout.fbo_bytes
+            "index record offset exceeds FBO"
         );
+        let field = Layout::offset_field(layout.key_offsets_start, i);
+        let offset = u32::from_le_bytes(bytes[field].try_into().unwrap()) as usize;
+        ensure!(
+            offset <= pool_len && offset >= previous_offset && (i != 0 || offset == 0),
+            "invalid index key boundaries"
+        );
+        previous_offset = offset;
     }
+    ensure!(
+        (1..layout.count).all(|i| layout.key(bytes, i - 1) <= layout.key(bytes, i)),
+        "index keys must be sorted"
+    );
     Ok((layout.count, layout.key_kind))
 }
