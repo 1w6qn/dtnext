@@ -32,6 +32,39 @@ fn home_background_data(package: &Package) -> Option<Record<'_>> {
         .table(HOME_BACKGROUND_FIELD)
 }
 
+pub(crate) fn starter_appearance(package: &Package) -> Option<(&str, &str)> {
+    let data = package.root_record(crate::battle::GAME_DATA_TABLE, crate::battle::GAME_DATA_CLASS)?;
+    let bg = data.str("DefaultCrpresetBgid")?;
+    let theme = data.str("DefaultCrpresetThemeId")?;
+    (background_known(package, bg) && theme_known(package, theme)).then_some((bg, theme))
+}
+
+/// A role materialized before its package was available still has the minimal
+/// seed's sentinels. Never replace a real selection or an existing unlock.
+pub(crate) fn initialize_starter_appearance(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some((bg, theme)) = starter_appearance(package) else {
+        return Ok(());
+    };
+    for (partition, list, placeholder, id) in [
+        ("background", "bgs", "bg_black", bg),
+        ("homeTheme", "themes", "default", theme),
+    ] {
+        let path = [partition, "selected"];
+        if state.get_str(&path).as_deref() == Some(placeholder) {
+            state.set_value(&path, Value::from(id))?;
+        }
+        if !state.contains(&[partition, list, id]) {
+            state.set_i64(&[partition, list, id, "unlock"], now)?;
+        }
+    }
+    crate::business_card::initialize_default(state, package, now)?;
+    initialize_backgrounds(state, package, now)
+}
+
 /// 初始化常驻且无条件的基础场景，不改变所选背景或生效时间已有的记录。
 pub(crate) fn initialize_backgrounds(
     state: &mut PlayerState,
