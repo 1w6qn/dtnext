@@ -43,7 +43,7 @@
 | --- | --- | --- | --- | --- |
 | `name` | string | 必有 | bundle 名：`<目录>/<文件名>`，可含 `#`；`anon/<32hex>.bin` 为内容寻址匿名包 | 决定落盘名与加载名；**必须与 `.idx` 引用名一致**才被加载 |
 | `hash` | string | 必有 | bundle **身份**。普通 = 32hex（≠md5，稳定身份键）；anon = 4 字符内容令牌（`hash==md5`）；主清单条目 = `versionId` | 本地缓存/身份比较 |
-| `md5` | string | 必有 | 内容校验。普通 = 32hex md5；anon = 4 字符短令牌（`meta&1` 时客户端**跳过** md5 校验） | 下载校验 |
+| `md5` | string | 必有 | 内容校验。普通 = 32hex md5；anon = 4 字符短令牌（`meta&1` 时客户端**跳过** md5 校验）；Windows 的部分图包条目核对的是原生文件字节，见下文 | 校验，不把下载尺寸当原生尺寸 |
 | `totalSize` | int | 必有 | **可下载产物（`.dat` zip）**字节数 | 下载完成判据；服务端 Content-Length 必须等于它 |
 | `abSize` | int | 必有 | **解压后 bundle** 字节数 | `fileInfo.Length == abSize` 一致性校验；不相等会被判脏/重下 |
 | `cid` | int | 当前 100% | 全局序号：`abInfos` 1..N，`packInfos` N+1..N+M（全清单唯一）；决定下载任务 code | 任务管理/进度；mod 追加必须避开 |
@@ -67,6 +67,8 @@
 
 - 统计：`pid` 14,096 条；`anon/*` 152 条（`meta=1` 全命中，`hash/md5` 全为 4 字符）；`cat` 分布 `{1:19,2:8}`；`type` 2,141 条（`voice_cn/jp/en/kr` 各 468–495、`dyn_illust` 102、`video` 14）。【统计】
 - 名称前缀 Top：`scenes` 4,975 / `audio` 2,810 / `avg` 2,645 / `arts` 1,420 / `battle` 702 / `building` 597 / `anon` 152 / `shaders` 19 / `raw` 15。【统计】
+
+Windows 原生图片样本：对 2.8.01 发布 `1fbafbc1…`（26-12-04）和 `8ab8b593…`（26-11-27）的已登记清单，仓库与干员图包分别有 28/28、27/28 个现有文件同时命中完整名称、`abSize` 与原生文件 MD5；例如前者的 `spritepack/ui_char_avatar_7.c69e3e.ab` 原生 2,962,701 字节而 `totalSize` 为 2,750,272。缺失的旧 `arts/ui_item_icons_8.a55e89.ab` 不用现版同类包补作发行图。这不更改下载校验，也不能外推为所有条目都是原生摘要；没有实际命中完整原生摘要的文件不列为发行图。
 
 ### 2.3 `packInfos` 条目字段
 

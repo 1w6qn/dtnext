@@ -50,6 +50,7 @@ impl Desktop {
         }
         let path = self.value(Field::GameDir, cx);
         self.launch.inspecting(path.clone());
+        self.invalidate_inspected_artwork();
         let result = (|| {
             Ok(TaskCommand::json(
                 client_inspection_command(&self.repo, &path)?,

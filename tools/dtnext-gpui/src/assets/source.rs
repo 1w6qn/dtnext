@@ -17,7 +17,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    fn accepts(self, bundle: &str) -> bool {
+    pub(super) fn accepts(self, bundle: &str) -> bool {
         match self {
             Self::Events => {
                 bundle.starts_with("story_review_chapter_bg_h1_")
@@ -75,7 +75,7 @@ impl Kind {
     }
 }
 
-const LIMIT: u64 = 32 * 1024 * 1024;
+pub(super) const LIMIT: u64 = 32 * 1024 * 1024;
 
 /// Prefer hot-update files over the matching logical bundle in the factory directory.
 /// An ambiguous or unreadable hot-update file must not suppress the factory fallback.
@@ -138,50 +138,54 @@ pub(crate) fn read(root: &Path, kind: Kind) -> HashMap<String, RgbaImage> {
             {
                 continue;
             }
-            let Ok(bundle) = dtnext_unityfs::open(&bytes) else {
-                continue;
-            };
-            let Some((name, meta)) = bundle
-                .files()
-                .find(|(n, _)| n.starts_with("CAB-") && !n.contains('.'))
-            else {
-                continue;
-            };
-            // The texture layout below applies to the installed Unity 2021.3 PC player.
-            if meta.get(8..12) != Some(&22u32.to_be_bytes())
-                || meta
-                    .get(48..)
-                    .is_none_or(|bytes| !bytes.starts_with(b"2021.3."))
-            {
-                continue;
-            }
-            let Ok(objects) = dtnext_unityfs::objects(meta, 28) else {
-                continue;
-            };
-            let mut used = false;
-            for obj in objects {
-                let Some((name, texture)) = texture(&bundle, name, obj) else {
-                    continue;
-                };
-                let Some(key) = kind.key(name) else { continue };
-                if images.contains_key(key) {
-                    continue;
-                }
-                let Some(image) = kind.thumbnail(texture) else {
-                    continue;
-                };
-                let size = image.as_raw().len();
-                if size > remaining {
-                    return images;
-                }
-                remaining -= size;
-                images.insert(key.to_owned(), image);
-                used = true;
-            }
-            if used {
-                break;
+            match decode(kind, &bytes, &mut images, &mut remaining) {
+                Decoded::Full => return images,
+                Decoded::Used => break,
+                Decoded::Invalid | Decoded::Unused => {}
             }
         }
     }
     images
+}
+
+pub(super) enum Decoded {
+    Invalid,
+    Used,
+    Unused,
+    Full,
+}
+
+pub(super) fn decode(
+    kind: Kind,
+    bytes: &[u8],
+    images: &mut HashMap<String, RgbaImage>,
+    remaining: &mut usize,
+) -> Decoded {
+    let Ok(bundle) = dtnext_unityfs::open(bytes) else { return Decoded::Invalid };
+    let Some((name, meta)) = bundle.files().find(|(n, _)| n.starts_with("CAB-") && !n.contains('.'))
+    else { return Decoded::Unused };
+    // The texture layout below applies to the installed Unity 2021.3 PC player.
+    if meta.get(8..12) != Some(&22u32.to_be_bytes())
+        || meta.get(48..).is_none_or(|bytes| !bytes.starts_with(b"2021.3."))
+    {
+        return Decoded::Unused;
+    }
+    let Ok(objects) = dtnext_unityfs::objects(meta, 28) else { return Decoded::Unused };
+    let mut used = false;
+    for obj in objects {
+        let Some((name, texture)) = texture(&bundle, name, obj) else { continue };
+        let Some(key) = kind.key(name) else { continue };
+        if images.contains_key(key) {
+            continue;
+        }
+        let Some(image) = kind.thumbnail(texture) else { continue };
+        let size = image.as_raw().len();
+        if size > *remaining {
+            return Decoded::Full;
+        }
+        *remaining -= size;
+        images.insert(key.to_owned(), image);
+        used = true;
+    }
+    if used { Decoded::Used } else { Decoded::Unused }
 }
