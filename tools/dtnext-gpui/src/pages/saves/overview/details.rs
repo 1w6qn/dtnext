@@ -30,6 +30,10 @@ impl Desktop {
         let lib = &self.saves.library;
         let p = self.appearance.palette();
         let (name, meta) = op.presentation(&lib.catalog);
+        let portrait = self.save_operator_art(op, cx);
+        let art_source = portrait.image.as_ref().map(|_| {
+            if portrait.reference { "本机参考，未证实属于所选发行。" } else { "所选发行的头像已核验。" }
+        });
         let time = op
             .gain_time
             .filter(|ts| *ts > 0)
@@ -42,8 +46,8 @@ impl Desktop {
             .unwrap_or_else(|| "—".into());
         card(cx, name.to_owned(), source)
             .child(div().text_sm().text_color(p.muted).child(op.active_id().to_owned()))
-            .when(self.game_directory(cx).is_some(), |panel| {
-                panel.child(div().text_xs().text_color(p.muted).child("头像来自本机游戏，仅供参考。"))
+            .when_some(art_source, |panel, art_source| {
+                panel.child(div().text_xs().text_color(p.muted).child(art_source))
             })
             .child(
                 button("operator-detail-back", "返回干员列表", false, true).on_click(cx.listener(
@@ -59,7 +63,7 @@ impl Desktop {
                     .gap_2()
                     .items_center()
                     .child(crate::game_ui::operator_thumb(
-                        self.save_operator_art(op),
+                        portrait.image,
                         p,
                         72.,
                     ))

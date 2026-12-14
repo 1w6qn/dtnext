@@ -1459,6 +1459,7 @@ dependencies = [
  "gpui",
  "gpui-component",
  "image",
+ "md-5",
  "raw-window-handle",
  "redb",
  "serde",

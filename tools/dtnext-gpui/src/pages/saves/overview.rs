@@ -631,10 +631,8 @@ impl Desktop {
         self.display_source().is_some_and(|source| self.saves.library.catalog_jobs.loaded_for(&source))
     }
 
-    fn save_operator_art(&self, operator: &Operator) -> Option<gpui::ImageSource> {
-        // The only available portrait provider reads the detected installation,
-        // not the selected content release. Never substitute a base-form icon.
-        self.operator_art(operator.portrait_id(&self.saves.library.catalog)?, operator.phase)
+    fn save_operator_art(&self, operator: &Operator, cx: &App) -> crate::presentation::artwork::SaveImage {
+        self.save_portrait(operator.portrait_id(&self.saves.library.catalog), operator.phase, self.display_catalog_ready(), cx)
     }
 
     pub(crate) fn load_save_display_catalog(&mut self, cx: &mut Context<Self>) {
@@ -717,6 +715,7 @@ impl Desktop {
         if lib.source.as_ref().is_some_and(|previous| previous != &source) {
             lib.invalidate();
         }
+        self.ensure_save_artwork(refresh && !self.tasks.busy(), cx);
         self.read_display_catalog(refresh && !self.tasks.busy(), cx);
         if self.tasks.busy()
             || self.service.as_ref().is_some_and(|s| s.stopping)
@@ -1189,17 +1188,19 @@ impl Desktop {
                     grid = grid.children(matches.iter().skip(page * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE).map(|index| {
                         let i = &items[*index];
                         let icon = label(&lib.catalog.item_icons, &i.id);
-                        let preview = self.item_art(icon).or_else(|| (icon != i.id).then(|| self.item_art(&i.id)).flatten());
+                        let preview = self.save_item_art(icon, &i.id, self.display_catalog_ready(), cx);
                         div().w(px(184.)).max_w_full().min_h(px(48.)).px_2().py_1()
                             .flex().items_center().gap_2().border_b_1().border_color(p.border)
                             .child(div().size(px(32.)).flex_none().flex().items_center().justify_center()
-                                .child(match preview {
+                                .child(match preview.image {
                                     Some(image) => div().size_full().child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Contain)),
                                     None => div().child(glyph("game-ui/base.svg", p.muted, 17.)),
                                 }))
                             .child(div().flex_1().min_w_0().flex().flex_col()
                                 .child(div().text_sm().child(label(&lib.catalog.items, &i.id).to_owned()))
-                                .child(div().text_xs().text_color(p.muted).child(format!("×{}", i.count))))
+                                .child(div().text_xs().text_color(p.muted).child(
+                                    if preview.reference { format!("×{} · 本机参考", i.count) } else { format!("×{}", i.count) },
+                                )))
                     }));
                 }
                 let summary = if matches.len() == items.len() {
@@ -1220,9 +1221,7 @@ impl Desktop {
                             line.child(div().text_xs().text_color(p.muted)
                                 .child(format!("读取于 {}", time.format("%H:%M"))))
                         }))
-                    .when(self.game_directory(cx).is_some(), |panel| {
-                        panel.child(div().text_xs().text_color(p.muted).child("图像来自本机游戏，仅供参考。"))
-                    })
+                    .child(div().text_xs().text_color(p.muted).child(self.save_art_status(crate::assets::Kind::Items, cx)))
                     .child(div().flex().flex_none().flex_wrap().items_center().gap_2()
                         .child(div().flex_1().min_w(px(160.)).child(Input::new(&lib.item_query).w_full().cleanable(true)))
                         .child(filter).child(item_sort))
@@ -1257,9 +1256,7 @@ impl Desktop {
                 let (page, pages) = page_bounds(lib.operator_page, matches.len());
                 card(cx, "干员", source)
                     .when(!self.display_catalog_ready(), |panel| panel.child(div().text_sm().text_color(p.muted).child("内容目录未就绪，暂按干员形态 ID 显示。")))
-                    .when(self.game_directory(cx).is_some(), |panel| {
-                        panel.child(div().text_xs().text_color(p.muted).child("头像来自本机游戏，仅供参考。"))
-                    })
+                    .child(div().text_xs().text_color(p.muted).child(self.save_art_status(crate::assets::Kind::Operators, cx)))
                     .child(
                         div()
                             .w_full()
@@ -1377,6 +1374,7 @@ impl Desktop {
                                     let (name, meta) = op.presentation(&lib.catalog);
                                     let form = (op.active_id() != op.id).then(|| meta.and_then(|meta| meta.branch_name.as_deref())
                                         .unwrap_or_else(|| op.active_id()).to_owned());
+                                    let portrait = self.save_operator_art(op, cx);
                                     Button::new(("save-operator-card", index))
                                         .min_h(px(58.))
                                         .h_auto()
@@ -1398,7 +1396,7 @@ impl Desktop {
                                                 .rounded_md()
                                                 .bg(p.surface)
                                                 .child(crate::game_ui::operator_thumb(
-                                                    self.save_operator_art(op),
+                                                    portrait.image,
                                                     p,
                                                     38.,
                                                 ))
@@ -1408,9 +1406,10 @@ impl Desktop {
                                                         .flex_1()
                                                         .flex()
                                                         .flex_col()
-                                                        .child(
-                                                            div().child(name.to_owned()),
-                                                        )
+                                                        .child(div().child(name.to_owned()))
+                                                        .when(portrait.reference, |card| {
+                                                            card.child(div().text_xs().text_color(p.muted).child("本机参考"))
+                                                        })
                                                         .when_some(form, |card, form| card.child(
                                                             div().text_xs().text_color(p.muted).child(form),
                                                         ))
