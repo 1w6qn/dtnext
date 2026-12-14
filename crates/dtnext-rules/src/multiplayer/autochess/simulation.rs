@@ -823,12 +823,6 @@ fn empty_battle(activity: &str) -> Value {
     json!({"modeId": "", "gameId": "", "status": 0, "curRound": 0})
 }
 
-pub fn battle_info(state: &mut PlayerState, activity: &str) -> Result<Value, RuleError> {
-    Ok(Run::read(state, activity)?
-        .filter(|run| !run.phase.is_lobby())
-        .map_or_else(|| empty_battle(activity), |run| run.battle_info()))
-}
-
 fn clear_team(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
     season::set_team(state, activity, empty_team())
 }
@@ -1933,23 +1927,33 @@ fn expire_reconnect(run: &mut Run, time: RunTime) -> bool {
     false
 }
 
-pub(super) fn sync_legacy_run(
+pub(super) fn sync_run(
     state: &mut PlayerState,
+    data: &AutoChessData,
     activity: &str,
+    version: &str,
     now: i64,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let Some(mut run) = Run::read(state, activity)?.filter(|run| !run.phase.is_lobby()) else {
-        return Ok(Value::Null);
+    let Some(mut run) = Run::read(state, activity)? else {
+        return Ok(empty_battle(activity));
     };
-    let address = text(args, "serverAddress");
     if expire_reconnect(&mut run, RunTime::http(args, now)) {
         run.save(state)?;
-    } else if run.phase != Phase::Finished && !address.is_empty() && run.address != address {
-        run.address = address.to_owned();
-        run.save(state)?;
+    } else if run.phase != Phase::Finished && args.get("serverAddress").is_some() {
+        // 地址随本次监听变化。无监听或原资源不可用时只隐藏入口，不能改写在途局。
+        let address = text(args, "serverAddress");
+        if address.is_empty() || run.stale_lobby(data, version) || run.season(data).is_err() {
+            clear_team(state, activity)?;
+        } else {
+            if run.address != address {
+                run.address = address.to_owned();
+                run.save(state)?;
+            }
+            season::set_team(state, activity, run.team_info())?;
+        }
     }
-    Ok(run.battle_info())
+    Ok(if run.phase.is_lobby() { empty_battle(activity) } else { run.battle_info() })
 }
 
 fn operate_economy(

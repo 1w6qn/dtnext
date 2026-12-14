@@ -59,11 +59,7 @@ pub fn execute(
     )?;
     match action {
         "syncInfo" => {
-            let battle_info = if data.is_legacy() {
-                simulation::sync_legacy_run(state, activity_id, now, args)?
-            } else {
-                simulation::battle_info(state, activity_id)?
-            };
+            let battle_info = simulation::sync_run(state, data, activity_id, version_id, now, args)?;
             Ok(json!({"changed": changed, "diyChanged": diy_changed, "battleInfo": battle_info}))
         }
         "setChessPoolDeploy" | "setChessPoolDiyChar" | "removeChessPoolChar" => {

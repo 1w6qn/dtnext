@@ -199,7 +199,7 @@ impl ShardWorker {
                 }
                 player.account_squads.refresh(&mut player.player, package, &data, activity, version, now)?;
                 if let Some(rooms) = rooms.as_ref() {
-                    rooms.sync_team(&mut player.player, uid, activity, &data, now, phase_now)?;
+                    rooms.sync_team(&mut player.player, uid, activity, &data, now, phase_now, None)?;
                 }
                 Ok(())
             })?;
@@ -321,6 +321,7 @@ impl ShardWorker {
         let checkpoint = !legacy && (action == "quitGame"
             || action == "socket" && matches!(args["command"].as_str(), Some("pause" | "resume" | "quit" | "leave")));
         let durability = if matches!(action, "createTeam" | "startMatch" | "joinTeam" | "queryMatch" | "getSceneInfo")
+            || action == "syncInfo" && args.get("serverAddress").is_some()
             || args["command"] == "changeMode" || checkpoint
             || action == "settleGame" && (!legacy || rooms.is_some())
         {
@@ -464,9 +465,10 @@ impl ShardWorker {
                 if action == "syncInfo" {
                     if let (Some(rooms), Some(activity)) = (rooms.as_ref(), args["actId"].as_str())
                     {
-                        if let Some(summary) =
-                            rooms.sync_team(&mut player.player, uid, activity, &data, now, phase_now)?
-                        {
+                        if let Some(summary) = rooms.sync_team(
+                            &mut player.player, uid, activity, &data, now, phase_now,
+                            args.get("serverAddress").map(|endpoint| (endpoint, &mut held)),
+                        )? {
                             value["battleInfo"] = summary;
                         }
                     }
