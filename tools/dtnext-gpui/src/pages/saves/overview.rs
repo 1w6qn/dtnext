@@ -1,6 +1,7 @@
 mod read_model;
 use read_model::*;
 mod details;
+mod catalog_jobs;
 mod replay_browser;
 mod squads;
 mod rogue;
@@ -67,7 +68,9 @@ pub(super) struct Library {
     edit: Edit,
     name: Entity<InputState>,
     notice: Option<String>,
-    catalog_path: Option<PathBuf>,
+    catalog_jobs: catalog_jobs::CatalogJobs,
+    overview_revision: u64,
+    catalog_revision: u64,
     catalog: DisplayCatalog,
     item_query: Entity<InputState>,
     operator_query: Entity<InputState>,
@@ -77,6 +80,7 @@ pub(super) struct Library {
     draw_query: Entity<InputState>,
     draw_page: usize,
     item_kind: Option<&'static str>,
+    item_sort: ItemSort,
     item_scroll: ScrollHandle,
     profession: Option<String>,
     branch: Option<String>,
@@ -124,7 +128,9 @@ impl Library {
             edit: Edit::default(),
             name: input(window, cx, "输入新名称", String::new()),
             notice: None,
-            catalog_path: None,
+            catalog_jobs: catalog_jobs::CatalogJobs::default(),
+            overview_revision: 0,
+            catalog_revision: 0,
             catalog: DisplayCatalog::default(),
             item_query: input(window, cx, "搜索物品名称或 ID", String::new()),
             operator_query: input(window, cx, "搜索干员名称或 ID", String::new()),
@@ -134,6 +140,7 @@ impl Library {
             draw_query: input(window, cx, "搜索卡池或干员", String::new()),
             draw_page: 0,
             item_kind: None,
+            item_sort: ItemSort::default(),
             item_scroll: ScrollHandle::new(),
             profession: None,
             branch: None,
@@ -195,6 +202,21 @@ impl Library {
         }
     }
 
+    fn display_revision(&self) -> (u64, u64) {
+        (self.overview_revision, self.catalog_revision)
+    }
+
+    fn clear_catalog(&mut self) {
+        self.catalog_revision = self.catalog_revision.wrapping_add(1);
+        self.catalog = DisplayCatalog::default();
+        self.list_cache.get_mut().clear();
+        self.item_kind = None;
+        self.profession = None;
+        self.branch = None;
+        self.set_detail_page(Tab::Items, 0);
+        self.set_detail_page(Tab::Operators, 0);
+    }
+
     fn clear_slot_filters(&mut self, window: &mut Window, cx: &mut Context<Desktop>) {
         self.item_kind = None;
         self.operator_phase = None;
@@ -217,6 +239,7 @@ impl Library {
     pub(super) fn invalidate(&mut self) {
         self.source = None;
         self.overview = None;
+        self.overview_revision = self.overview_revision.wrapping_add(1);
         self.notice = None;
         self.list_cache.get_mut().clear();
         self.set_detail_page(Tab::Items, 0);
@@ -237,7 +260,7 @@ impl Library {
 struct ListCache {
     items: Option<ItemIndex>,
     operators: Option<Vec<SearchText>>,
-    item_selection: Option<((String, Option<&'static str>), Rc<ItemSelection>)>,
+    item_selection: Option<((String, Option<&'static str>, ItemSort), Rc<ItemSelection>)>,
     operator_selection: Option<(OperatorFilter, Rc<OperatorSelection>)>,
 }
 
@@ -245,15 +268,32 @@ impl ListCache {
     fn clear(&mut self) { *self = Self::default(); }
 }
 
-struct SearchText { id: String, name: String }
+struct SearchText { id: String, name: String, alias: String }
 impl SearchText {
     fn new(id: &str, name: &str) -> Self {
-        Self { id: id.to_lowercase(), name: name.to_lowercase() }
+        Self { id: id.to_lowercase(), name: name.to_lowercase(), alias: String::new() }
+    }
+
+    fn operator(op: &Operator, name: &str) -> Self {
+        let mut text = Self::new(&op.id, name);
+        text.alias = op.active_id().to_lowercase();
+        text
     }
 
     fn matches(&self, words: &[&str]) -> bool {
-        words.iter().all(|word| self.id.contains(word) || self.name.contains(word))
+        words.iter().all(|word| self.id.contains(word) || self.name.contains(word) || self.alias.contains(word))
     }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ItemSort { #[default] Name, CountHigh, CountLow }
+
+impl ItemSort {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Name, "名称"), (Self::CountHigh, "数量从多到少"), (Self::CountLow, "数量从少到多"),
+    ];
+
+    fn title(self) -> &'static str { Self::ALL.into_iter().find(|(key, _)| *key == self).unwrap().1 }
 }
 
 struct ItemIndex {
@@ -285,24 +325,37 @@ struct OperatorSelection {
 impl Library {
     fn selected_items(&self, overview: &Overview, query: String) -> Rc<ItemSelection> {
         let mut cache = self.list_cache.borrow_mut();
-        let key = (query, self.item_kind);
+        let key = (query, self.item_kind, self.item_sort);
+        let rows = overview.items.as_deref().unwrap_or_default();
         if let Some((previous, selection)) = &cache.item_selection {
             if previous == &key { return selection.clone(); }
         }
         let words: Vec<_> = key.0.split_whitespace().collect();
         let items = cache.items.get_or_insert_with(|| {
             let mut kinds = std::collections::BTreeSet::new();
-            let entries = overview.items.as_deref().unwrap_or_default().iter().map(|item| {
-                let kind = item_kind(label(&self.catalog.item_types, &item.id));
+            let entries = rows.iter().map(|item| {
+                let kind = self.catalog.item_types.get(&item.id)
+                    .map_or("类型未知", |kind| item_kind(kind));
                 kinds.insert(kind);
                 (SearchText::new(&item.id, label(&self.catalog.items, &item.id)), kind)
             }).collect();
             ItemIndex { entries, kinds: kinds.into_iter().collect() }
         });
-        let indices = items.entries.iter().enumerate().filter_map(|(index, (text, kind))| {
+        let mut indices: Vec<_> = items.entries.iter().enumerate().filter_map(|(index, (text, kind))| {
             (self.item_kind.is_none_or(|selected| selected == *kind)
                 && text.matches(&words)).then_some(index)
         }).collect();
+        indices.sort_unstable_by(|&a, &b| {
+            let a_id = &rows[a].id;
+            let b_id = &rows[b].id;
+            let order = match self.item_sort {
+                ItemSort::Name => std::cmp::Ordering::Equal,
+                ItemSort::CountHigh => rows[b].count.cmp(&rows[a].count),
+                ItemSort::CountLow => rows[a].count.cmp(&rows[b].count),
+            };
+            order.then_with(|| items.entries[a].0.name.cmp(&items.entries[b].0.name))
+                .then_with(|| a_id.cmp(b_id)).then_with(|| a.cmp(&b))
+        });
         let selection = Rc::new(ItemSelection { indices, kinds: items.kinds.clone() });
         cache.item_selection = Some((key, selection.clone()));
         selection
@@ -319,15 +372,14 @@ impl Library {
         }
         let operators = cache.operators.get_or_insert_with(|| {
             overview.operators.iter()
-                .map(|op| SearchText::new(&op.id, label(&self.catalog.operators, &op.id))).collect()
+                .map(|op| SearchText::operator(op, op.presentation(&self.catalog).0)).collect()
         });
         let words: Vec<_> = key.query.split_whitespace().collect();
         let mut kinds = std::collections::BTreeSet::new();
         let mut branch_names = std::collections::BTreeMap::new();
         let mut matches = Vec::new();
         for (index, op) in overview.operators.iter().enumerate() {
-            let detail = op.current_tmpl.as_deref().and_then(|id| self.catalog.operator_details.get(id))
-                .or_else(|| self.catalog.operator_details.get(&op.id));
+            let (name, detail) = op.presentation(&self.catalog);
             let profession = detail.and_then(|d| d.profession.as_deref());
             if let Some(kind) = profession {
                 kinds.insert(kind);
@@ -343,7 +395,7 @@ impl Library {
                 && key.branch.as_deref().is_none_or(|kind| branch == Some(kind))
                 && operators[index].matches(&words)
             {
-                matches.push((index, label(&self.catalog.operators, &op.id), detail.and_then(|d| d.stars)));
+                matches.push((index, name, detail.and_then(|d| d.stars)));
             }
         }
         let professions = std::iter::once((None, "全部职业".into())).chain(
@@ -483,6 +535,7 @@ fn picker<T: Clone + PartialEq + 'static>(
     label: String,
     choices: Vec<(T, String)>,
     selected: T,
+    revision: Option<(u64, u64)>,
     cx: &Context<Desktop>,
     set: impl Fn(&mut Library, T) + Clone + 'static,
 ) -> impl gpui::IntoElement {
@@ -497,7 +550,9 @@ fn picker<T: Clone + PartialEq + 'static>(
                         .checked(value == selected)
                         .on_click(move |_, _, cx| {
                             let _ = owner.update(cx, |ui, cx| {
-                                set(&mut ui.saves.library, value.clone());
+                                if revision.is_none_or(|rev| ui.current_save_source() && ui.saves.library.display_revision() == rev) {
+                                    set(&mut ui.saves.library, value.clone());
+                                }
                                 cx.notify();
                             });
                         }),
@@ -567,22 +622,42 @@ impl Desktop {
         cx.notify();
     }
 
+    fn display_source(&self) -> Option<catalog_jobs::Source> {
+        let release = self.release().ok()?;
+        Some(catalog_jobs::Source { release: release.id.clone(), package: release.package.clone() })
+    }
+
+    fn display_catalog_ready(&self) -> bool {
+        self.display_source().is_some_and(|source| self.saves.library.catalog_jobs.loaded_for(&source))
+    }
+
+    fn save_operator_art(&self, operator: &Operator) -> Option<gpui::ImageSource> {
+        // The only available portrait provider reads the detected installation,
+        // not the selected content release. Never substitute a base-form icon.
+        self.operator_art(operator.portrait_id(&self.saves.library.catalog)?, operator.phase)
+    }
+
     pub(crate) fn load_save_display_catalog(&mut self, cx: &mut Context<Self>) {
-        let Ok(package) = self.release().map(|r| r.package.clone()) else {
-            if self.saves.library.catalog_path.take().is_some() {
-                self.saves.library.catalog = DisplayCatalog::default();
-                self.saves.library.list_cache.get_mut().clear();
-            }
+        self.read_display_catalog(false, cx);
+    }
+
+    pub(crate) fn drop_save_display_catalog(&mut self) {
+        let lib = &mut self.saves.library;
+        if lib.catalog_jobs.clear() {
+            lib.clear_catalog();
+        }
+    }
+
+    fn read_display_catalog(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        let Some(source) = self.display_source() else {
+            self.drop_save_display_catalog();
             return;
         };
-        if self.saves.library.catalog_path.as_ref() == Some(&package) {
-            return;
-        }
-        self.saves.library.catalog_path = Some(package.clone());
-        self.saves.library.catalog = DisplayCatalog::default();
-        self.saves.library.list_cache.get_mut().clear();
+        let lib = &mut self.saves.library;
+        let Some(ticket) = lib.catalog_jobs.begin(source, refresh) else { return; };
+        lib.clear_catalog();
         let repo = self.repo.clone();
-        let catalog_package = package.clone();
+        let catalog_package = ticket.source.package.clone();
         let task = cx.background_executor().spawn(async move {
             let mut cmd = backend::tool_command(&repo, "server", &["tmp", "gpui-build"]).ok()?;
             cmd.arg("--save-display-catalog").arg(path_text(&catalog_package));
@@ -590,20 +665,24 @@ impl Desktop {
             if !output.status.success() || output.stdout.len() > 4 * 1024 * 1024 {
                 return None;
             }
-            dtnext_json::from_slice::<DisplayCatalog>(&output.stdout).ok()
+            let catalog = dtnext_json::from_slice::<DisplayCatalog>(&output.stdout).ok()?;
+            let expected = catalog_package.file_name()?.to_str()?;
+            (backend::hex64(expected) && catalog.content_hash.as_deref() == Some(expected)).then_some(catalog)
         });
         cx.spawn(async move |weak, cx| {
             let catalog = task.await;
             let _ = weak.update(cx, |ui, cx| {
+                let desired = ui.display_source();
                 let lib = &mut ui.saves.library;
-                if lib.catalog_path.as_ref() == Some(&package) {
+                if lib.catalog_jobs.finish(&ticket, desired.as_ref(), catalog.is_some()) {
                     if let Some(catalog) = catalog {
                         lib.catalog = catalog;
-                        lib.list_cache.get_mut().clear();
-                        cx.notify();
-                    } else {
-                        lib.catalog_path = None;
+                        lib.catalog_revision = lib.catalog_revision.wrapping_add(1);
+                        lib.set_detail_page(Tab::Items, 0);
+                        lib.set_detail_page(Tab::Operators, 0);
                     }
+                    lib.list_cache.get_mut().clear();
+                    cx.notify();
                 }
             });
         })
@@ -638,7 +717,7 @@ impl Desktop {
         if lib.source.as_ref().is_some_and(|previous| previous != &source) {
             lib.invalidate();
         }
-        self.load_save_display_catalog(cx);
+        self.read_display_catalog(refresh && !self.tasks.busy(), cx);
         if self.tasks.busy()
             || self.service.as_ref().is_some_and(|s| s.stopping)
             || (!refresh && self.saves.library.source.is_some())
@@ -729,6 +808,7 @@ impl Desktop {
         let info = overview.receipt();
         let lib = &mut self.saves.library;
         lib.overview = Some(overview);
+        lib.overview_revision = lib.overview_revision.wrapping_add(1);
         lib.list_cache.get_mut().clear();
         lib.item_scroll.set_offset(point(px(0.), px(0.)));
         Ok(vec![info.into()])
@@ -1081,13 +1161,22 @@ impl Desktop {
                 let matches = &selection.indices;
                 let (page, pages) = page_bounds(lib.item_page, matches.len());
                 let category = lib.item_kind.unwrap_or("全部");
+                let revision = lib.display_revision();
+                let item_sort = picker(
+                    "warehouse-sort", format!("排序：{} ▾", lib.item_sort.title()),
+                    ItemSort::ALL.map(|(sort,title)| (sort,title.to_owned())).into(),
+                    lib.item_sort, Some(revision), cx,
+                    |lib, value| { lib.item_sort = value; lib.set_detail_page(Tab::Items, 0); },
+                );
                 let filter = secondary_menu("warehouse-kind-menu", format!("类型：{category} ▾"),
                     std::iter::once(None).chain(selection.kinds.iter().copied().map(Some))
                         .map(|kind| (kind, kind.unwrap_or("全部物品").to_owned(), true)).collect(),
                     Some(lib.item_kind), cx,
-                    |ui, key, _, _| {
-                        ui.saves.library.item_kind = key;
-                        ui.saves.library.set_detail_page(Tab::Items, 0);
+                    move |ui, key, _, _| {
+                        if ui.current_save_source() && ui.saves.library.display_revision() == revision {
+                            ui.saves.library.item_kind = key;
+                            ui.saves.library.set_detail_page(Tab::Items, 0);
+                        }
                     });
                 let mut grid = div().w_full().flex_none().flex().flex_wrap().gap_2();
                 if matches.is_empty() {
@@ -1125,14 +1214,18 @@ impl Desktop {
                     .rounded_lg().bg(p.panel).p_3()
                     .child(div().flex().flex_none().flex_wrap().items_center().gap_2()
                         .child(div().text_lg().child("仓库"))
+                        .when(!self.display_catalog_ready(), |line| line.child(div().text_xs().text_color(p.muted).child("内容目录未就绪，暂按物品 ID 显示")))
                         .child(div().text_xs().text_color(p.muted).child(source))
                         .when_some(v.read_at.as_ref().filter(|_| v.source != "template"), |line, time| {
                             line.child(div().text_xs().text_color(p.muted)
                                 .child(format!("读取于 {}", time.format("%H:%M"))))
                         }))
+                    .when(self.game_directory(cx).is_some(), |panel| {
+                        panel.child(div().text_xs().text_color(p.muted).child("图像来自本机游戏，仅供参考。"))
+                    })
                     .child(div().flex().flex_none().flex_wrap().items_center().gap_2()
                         .child(div().flex_1().min_w(px(160.)).child(Input::new(&lib.item_query).w_full().cleanable(true)))
-                        .child(filter))
+                        .child(filter).child(item_sort))
                     .child(div().relative().flex_1().min_h(px(82.)).min_w_0()
                         .child(div().id("warehouse-items").size_full().flex().flex_col().pr_2()
                             .overflow_y_scroll().track_scroll(&lib.item_scroll).child(grid))
@@ -1153,6 +1246,7 @@ impl Desktop {
                     return self.render_operator_info(op, source, cx);
                 }
                 let query = lib.operator_query.read(cx).value().to_lowercase();
+                let revision = lib.display_revision();
                 let selection = lib.selected_operators(v, query);
                 let matches = &selection.indices;
                 let profession_options = selection.professions.clone();
@@ -1162,6 +1256,10 @@ impl Desktop {
                     .collect();
                 let (page, pages) = page_bounds(lib.operator_page, matches.len());
                 card(cx, "干员", source)
+                    .when(!self.display_catalog_ready(), |panel| panel.child(div().text_sm().text_color(p.muted).child("内容目录未就绪，暂按干员形态 ID 显示。")))
+                    .when(self.game_directory(cx).is_some(), |panel| {
+                        panel.child(div().text_xs().text_color(p.muted).child("头像来自本机游戏，仅供参考。"))
+                    })
                     .child(
                         div()
                             .w_full()
@@ -1179,7 +1277,7 @@ impl Desktop {
                                 }),
                                 [(None, "全部"), (Some(0), "未精英"), (Some(1), "精英一"), (Some(2), "精英二")]
                                     .map(|(phase, title)| (phase, title.to_owned())).into(),
-                                lib.operator_phase, cx,
+                                lib.operator_phase, Some(revision), cx,
                                 |lib, value| { lib.operator_phase = value; lib.operator_page = 0; },
                             ))
                             .child(picker(
@@ -1193,7 +1291,7 @@ impl Desktop {
                                 ),
                                 profession_options,
                                 lib.profession.clone(),
-                                cx,
+                                Some(revision), cx,
                                 |lib, key| {
                                     lib.profession = key;
                                     lib.branch = None;
@@ -1211,7 +1309,7 @@ impl Desktop {
                                 ),
                                 branch_options,
                                 lib.branch.clone(),
-                                cx,
+                                Some(revision), cx,
                                 |lib, key| {
                                     lib.branch = key;
                                     lib.operator_page = 0;
@@ -1231,7 +1329,7 @@ impl Desktop {
                                     .map(|(value, name)| (value, name.to_owned()))
                                     .into(),
                                 lib.sort,
-                                cx,
+                                Some(revision), cx,
                                 |lib, sort| {
                                     lib.sort = sort;
                                     lib.ascending = sort == OperatorSort::Name;
@@ -1276,14 +1374,19 @@ impl Desktop {
                                 .map(|(index, op)| {
                                     let op = &v.operators[op];
                                     let instance = op.instance_id;
+                                    let (name, meta) = op.presentation(&lib.catalog);
+                                    let form = (op.active_id() != op.id).then(|| meta.and_then(|meta| meta.branch_name.as_deref())
+                                        .unwrap_or_else(|| op.active_id()).to_owned());
                                     Button::new(("save-operator-card", index))
                                         .min_h(px(58.))
                                         .h_auto()
-                                        .tooltip(label(&lib.catalog.operators, &op.id).to_owned())
+                                        .tooltip(format!("{name} · {}", op.active_id()))
                                         .disabled(instance.is_none())
                                         .on_click(cx.listener(move |ui, _, _, cx| {
-                                            ui.saves.library.operator_detail = instance;
-                                            cx.notify();
+                                            if ui.current_save_source() && ui.saves.library.display_revision() == revision {
+                                                ui.saves.library.operator_detail = instance;
+                                                cx.notify();
+                                            }
                                         }))
                                         .child(
                                             div()
@@ -1295,7 +1398,7 @@ impl Desktop {
                                                 .rounded_md()
                                                 .bg(p.surface)
                                                 .child(crate::game_ui::operator_thumb(
-                                                    self.operator_art(&op.id, op.phase),
+                                                    self.save_operator_art(op),
                                                     p,
                                                     38.,
                                                 ))
@@ -1306,14 +1409,11 @@ impl Desktop {
                                                         .flex()
                                                         .flex_col()
                                                         .child(
-                                                            div().child(
-                                                                label(
-                                                                    &lib.catalog.operators,
-                                                                    &op.id,
-                                                                )
-                                                                .to_owned(),
-                                                            ),
+                                                            div().child(name.to_owned()),
                                                         )
+                                                        .when_some(form, |card, form| card.child(
+                                                            div().text_xs().text_color(p.muted).child(form),
+                                                        ))
                                                         .child(
                                                             div()
                                                                 .text_xs()

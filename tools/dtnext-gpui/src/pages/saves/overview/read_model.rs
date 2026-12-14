@@ -4,6 +4,8 @@ use serde::Deserialize;
 use serde_json::Value;
 #[derive(Default, Deserialize)]
 pub(super) struct DisplayCatalog {
+    #[serde(default, rename = "contentHash")]
+    pub(super) content_hash: Option<String>,
     pub(super) items: std::collections::BTreeMap<String, String>,
     #[serde(default, rename = "itemIcons")]
     pub(super) item_icons: std::collections::BTreeMap<String, String>,
@@ -72,6 +74,28 @@ pub(super) struct Operator {
     pub(super) current_equip: Option<String>,
     #[serde(default)]
     pub(super) skills: Vec<OwnedSkill>,
+}
+
+impl Operator {
+    pub(super) fn active_id(&self) -> &str {
+        self.current_tmpl.as_deref().filter(|id| !id.is_empty()).unwrap_or(&self.id)
+    }
+
+    pub(super) fn presentation<'a>(&'a self, catalog: &'a DisplayCatalog) -> (&'a str, Option<&'a OperatorDetails>) {
+        let id = self.active_id();
+        let details = catalog.operator_details.get(id);
+        if id != self.id
+            && details.and_then(|detail| detail.base_id.as_deref()) != Some(self.id.as_str())
+        {
+            return (id, None);
+        }
+        (catalog.operators.get(id).map_or(id, String::as_str), details)
+    }
+
+    pub(super) fn portrait_id(&self, catalog: &DisplayCatalog) -> Option<&str> {
+        let id = self.active_id();
+        (id == self.id || self.presentation(catalog).1.is_some()).then_some(id)
+    }
 }
 
 #[derive(Deserialize)]
@@ -146,6 +170,7 @@ pub(super) struct DrawOperator {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct OperatorDetails {
+    pub(super) base_id: Option<String>,
     pub(super) profession: Option<String>,
     pub(super) branch: Option<String>,
     pub(super) branch_name: Option<String>,

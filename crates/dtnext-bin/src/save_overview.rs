@@ -18,7 +18,7 @@ fn operator_details(package: &dtnext_data::Package) -> BTreeMap<String, Value> {
             .filter(|n| (0..=5).contains(n))
             .map(|n| n + 1)
     };
-    let mut base_stars = BTreeMap::new();
+    let mut template_sources = BTreeMap::<String, Option<(String, Option<i64>)>>::new();
     let mut result = BTreeMap::new();
 
     for (table, container) in [CHARACTERS, FORMS] {
@@ -51,26 +51,33 @@ fn operator_details(package: &dtnext_data::Package) -> BTreeMap<String, Value> {
                     .str("SubProfessionName")
                     .filter(|name| !name.is_empty())
             });
-            let rarity = base_stars.get(&id).copied().or_else(|| stars(&row));
+            let mut details = json!({
+                "profession": profession, "branch": branch, "branchName": branch_name,
+                "stars": stars(&row),
+            });
             if (table, container) == CHARACTERS {
-                if let (Some(value), Some(templates)) = (
-                    rarity,
-                    package
-                        .record("char_patch_table", "Infos", &id)
-                        .and_then(|row| row.list("TmplIds")),
-                ) {
+                if let Some(templates) = package
+                    .record("char_patch_table", "Infos", &id)
+                    .and_then(|row| row.list("TmplIds"))
+                {
                     for template in (0..templates.len()).filter_map(|idx| templates.str(idx)) {
-                        base_stars.insert(template.to_owned(), value);
+                        template_sources
+                            .entry(template.to_owned())
+                            .and_modify(|base| {
+                                if base.as_ref().is_some_and(|(owner, _)| owner != &id) {
+                                    *base = None;
+                                }
+                            })
+                            .or_insert_with(|| Some((id.clone(), stars(&row))));
                     }
                 }
+            } else if let Some(Some((base, rarity))) = template_sources.get(&id) {
+                details["baseId"] = json!(base);
+                if let Some(rarity) = rarity {
+                    details["stars"] = json!(rarity);
+                }
             }
-            result.insert(
-                id,
-                json!({
-                    "profession": profession, "branch": branch, "branchName": branch_name,
-                    "stars": rarity,
-                }),
-            );
+            result.insert(id, details);
         }
     }
     result
@@ -147,6 +154,10 @@ pub fn print_display_catalog(path: &Path) -> Result<()> {
             (!name.is_empty()).then(|| (id, name.to_owned()))
         })
         .collect();
+    let mut operators = labels("character_table", "Characters");
+    for (id, name) in labels("char_patch_table", "PatchChars") {
+        operators.entry(id).or_insert(name);
+    }
     let item_icons: std::collections::BTreeMap<_, _> = package
         .keys("item_table", "Items")
         .into_iter()
@@ -170,10 +181,11 @@ pub fn print_display_catalog(path: &Path) -> Result<()> {
     println!(
         "{}",
         json!({
+            "contentHash": package.content_hash,
             "items": labels("item_table", "Items"),
             "itemIcons": item_icons,
             "itemTypes": item_types,
-            "operators": labels("character_table", "Characters"),
+            "operators": operators,
             "operatorDetails": operator_details(&package),
             "stageNames": stage_names(&package),
             "skillNames": skill_names,

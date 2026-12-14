@@ -374,6 +374,8 @@ impl Desktop {
             self.search_select.close();
             self.history.invalidate_catalog();
             self.selected = index;
+            self.drop_save_display_catalog();
+            self.ensure_save_overview(cx);
             self.tasks.results.remove(&Page::Releases);
             self.ensure_history_catalog(cx);
             cx.notify();
@@ -416,6 +418,7 @@ impl Desktop {
         }
         self.search_select.close();
         self.history.invalidate_catalog();
+        self.drop_save_display_catalog();
         self.tasks.results.remove(&Page::Releases);
         self.tasks.origin = None;
         self.tasks.directory = None;
@@ -477,6 +480,7 @@ impl Desktop {
             return;
         };
         self.history.invalidate_catalog();
+        self.drop_save_display_catalog();
         let result = self.scan_releases(cx).and_then(|_| {
             self.releases
                 .iter()

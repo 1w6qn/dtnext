@@ -29,12 +29,7 @@ impl Desktop {
     ) -> Div {
         let lib = &self.saves.library;
         let p = self.appearance.palette();
-        let meta = lib
-            .catalog
-            .operator_details
-            .get(op.current_tmpl.as_deref().unwrap_or(&op.id))
-            .or_else(|| lib.catalog.operator_details.get(&op.id));
-        let name = label(&lib.catalog.operators, &op.id).to_owned();
+        let (name, meta) = op.presentation(&lib.catalog);
         let time = op
             .gain_time
             .filter(|ts| *ts > 0)
@@ -45,7 +40,11 @@ impl Desktop {
                     .to_string()
             })
             .unwrap_or_else(|| "—".into());
-        card(cx, name, source)
+        card(cx, name.to_owned(), source)
+            .child(div().text_sm().text_color(p.muted).child(op.active_id().to_owned()))
+            .when(self.game_directory(cx).is_some(), |panel| {
+                panel.child(div().text_xs().text_color(p.muted).child("头像来自本机游戏，仅供参考。"))
+            })
             .child(
                 button("operator-detail-back", "返回干员列表", false, true).on_click(cx.listener(
                     |ui, _, _, cx| {
@@ -60,7 +59,7 @@ impl Desktop {
                     .gap_2()
                     .items_center()
                     .child(crate::game_ui::operator_thumb(
-                        self.operator_art(&op.id, op.phase),
+                        self.save_operator_art(op),
                         p,
                         72.,
                     ))
@@ -304,7 +303,7 @@ impl Desktop {
             return panel.child("此档没有保存的录像。");
         }
         let exact_catalog = self.release().ok()
-            .filter(|r| lib.catalog_path.as_ref() == Some(&r.package))
+            .filter(|_| self.display_catalog_ready())
             .filter(|r| self.selected_replay().is_some_and(|row| row.origin["release"]["releaseId"] == r.id))
             .filter(|_| browser.check.as_ref().is_some_and(|(root, verified)| *verified && self.resources.scanned_root.as_ref() == Some(root)))
             .map(|r| r.id.as_str());
@@ -397,7 +396,7 @@ impl Desktop {
                 ),
                 options,
                 lib.shop_filter.clone(),
-                cx,
+                None, cx,
                 |lib, key| {
                     lib.shop_filter = key;
                     lib.shop_page = 0;
