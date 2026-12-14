@@ -50,7 +50,7 @@ impl Desktop {
 
     fn activity_button(&self, key: (&'static str, usize), row: &Activity, dates: String, cx: &Context<Self>) -> Button {
         let p = self.appearance.palette();
-        let id = row.id.clone();
+        let token = self.history.catalog_token(&row.id);
         Button::new(key)
             .w_full().min_w_0().h(px(88.)).px_2().justify_start()
             .bg(p.panel).border_1().border_color(p.border.opacity(0.55)).rounded_sm()
@@ -67,7 +67,8 @@ impl Desktop {
                     ),
             )
             .on_click(cx.listener(move |ui, _, _, cx| {
-                match ui.history.select(&id) {
+                if ui.tasks.busy() { return; }
+                match ui.history.select_candidate(&token, None) {
                     Ok(()) if ui.page != Page::History => ui.navigate(Page::History, cx),
                     Ok(()) => cx.notify(),
                     Err(error) => {
@@ -104,7 +105,9 @@ impl Desktop {
                 if saved {
                     ui.load_history_slots(cx);
                 } else {
+                    ui.history.slot_generation += 1;
                     ui.history.saved = None;
+                    ui.history.flow.clear();
                     cx.notify();
                 }
             },
@@ -289,17 +292,17 @@ impl Desktop {
         let p = self.appearance.palette();
         let busy = self.tasks.busy();
         let has_rewards = row.reward_end > row.end;
+        use crate::flows::history_launch::CacheStatus;
         let verified = self.verified_history(cx).ok().map(|(_, result)| result);
+        let availability = self.history_availability(cx);
         let restored = self.history.restored_slot();
-        let (slot, root) = restored.map_or_else(
-            || (self.value(Field::HistorySlot, cx), self.history_root(self.history.standalone).ok()),
-            |slot| (slot.name.clone(), Some(slot.root.clone())),
-        );
-        let checked_slot = root.as_ref().and_then(|path| self.history.flow.verified_slot(&slot, path));
+        let slot = restored.map_or_else(|| self.value(Field::HistorySlot, cx), |slot| slot.name.clone());
+        let checked_slot = verified;
         let back_label = if restored.is_some() { "返回已有存档" } else { "返回活动目录" };
         let back = button("history-back", back_label, false, !busy)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.history.selected = None;
+                this.history.slot_generation += 1;
                 if let Some(saved) = &mut this.history.saved {
                     saved.opened = None;
                 }
@@ -308,7 +311,7 @@ impl Desktop {
             }));
         let cover = self.activity_thumbnail(row, 80., 96.);
         let heading = div().flex_1().min_w_0().flex().flex_col().gap_1()
-            .child(div().text_sm().text_color(p.muted).child(row.kind_label()))
+            .child(div().text_sm().text_color(p.muted).child(format!("{} · {}", row.kind_label(), row.id)))
             .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child(row.name().to_owned()))
             .child(div().text_sm().text_color(p.muted).child(format!(
                 "作战期　{}", row.battle_dates()
@@ -344,6 +347,7 @@ impl Desktop {
                             .day
                             .update(cx, |input, cx| input.set_value("1".to_owned(), win, cx));
                     }
+                    if this.history.phase != phase { this.history.flow.clear(); }
                     this.history.phase = phase;
                     cx.notify();
                 })),
@@ -424,13 +428,27 @@ impl Desktop {
         };
         launch = launch.child(div().text_sm().text_color(p.muted).child(save_summary));
         let game_ready = self.game_directory(cx).is_some();
-        let action = if let Some(result) = verified {
+        if let Some(result) = availability {
+            let text = match result.status {
+                CacheStatus::Missing => "未找到该期次的已验证清单。补回对应 Windows 历史归档，再重新检查。".to_owned(),
+                CacheStatus::Invalid => "该期次的清单或索引未通过校验。恢复原版本清单后重试。".to_owned(),
+                CacheStatus::Partial => format!("历史清单已校验；本地 {} / {} 个对象尺寸相符，缺少 {} 个。启动后可能需要从原版本获取。", result.present, result.objects, result.missing),
+                CacheStatus::InvalidObjects => format!("历史清单已校验；本地 {} / {} 个对象尺寸相符，缺少 {} 个、异常 {} 个。补回原版本文件后重试。", result.present, result.objects, result.missing, result.invalid),
+                CacheStatus::Complete => format!("历史清单已校验；本地 {} / {} 个对象尺寸相符。未核对对象内容或可玩性。", result.present, result.objects),
+            };
+            launch = launch.child(div().text_sm().child(text));
+            if !result.detail.is_empty() {
+                let detail: String = dtnext_log::sanitize(&result.detail).chars().take(180).collect();
+                launch = launch.child(div().text_sm().text_color(p.muted).child(detail));
+            }
+        }
+        let action = if let Some(result) = verified.filter(|v| v.availability.status != CacheStatus::InvalidObjects) {
             let roster_ready = result.saved_time.is_some()
                 || self.history.starting_roster
                 || !crate::launch_value("MAINWORKDIR").is_empty()
                 || self.history_roster_service().is_some();
             launch = launch.child(div().text_color(p.text).child(format!(
-                "将进入 {}（北京时间） · 历史资源 {}", date(result.time, "%Y-%m-%d %H:%M"), result.version
+                "所选 {}（北京时间） · 历史资源 {}", date(result.time, "%Y-%m-%d %H:%M"), result.version
             )));
             if !game_ready {
                 launch = launch.child(self.render_game_source(cx));
@@ -440,16 +458,14 @@ impl Desktop {
                     "请从本窗口启动所选存档的本机服务，或在存档与启动设置中选择初始干员。",
                 ));
             }
-            let label = if self.history.phase == Phase::Resume && result.saved_time.is_some() {
-                "继续活动"
-            } else {
-                "进入活动"
-            };
-            button("history-enter", label, true, !busy && game_ready && roster_ready)
-                .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx)))
+            div().flex().flex_wrap().gap_2()
+                .child(button("history-enter", "尝试进入活动", true, !busy && game_ready && roster_ready)
+                    .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx))))
+                .child(button("history-recheck", "重新检查", false, !busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx))))
         } else {
-            button("history-check", "检查资源与存档", true, !busy)
-                .on_click(cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx)))
+            div().child(button("history-check", if availability.is_some() { "重新检查" } else { "检查资源与存档" }, true, !busy)
+                .on_click(cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx))))
         };
         let settings = button(
             "history-options",
@@ -478,6 +494,7 @@ impl Desktop {
                 ] {
                     locations = locations.child(choice(id, name, self.history.standalone == standalone, !busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.history.standalone != standalone { this.history.flow.clear(); }
                             this.history.standalone = standalone;
                             cx.notify();
                         })));

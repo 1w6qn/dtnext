@@ -371,6 +371,7 @@ impl Desktop {
             && index <= self.releases.len()
             && self.selected != index
         {
+            self.search_select.close();
             self.history.invalidate_catalog();
             self.selected = index;
             self.tasks.results.remove(&Page::Releases);
@@ -413,6 +414,7 @@ impl Desktop {
         if self.tasks.busy() || self.service.is_some() {
             return;
         }
+        self.search_select.close();
         self.history.invalidate_catalog();
         self.tasks.results.remove(&Page::Releases);
         self.tasks.origin = None;

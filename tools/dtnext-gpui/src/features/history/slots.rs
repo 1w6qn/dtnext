@@ -157,7 +157,8 @@ impl Desktop {
         let registry = self.resources.registry.clone();
         let library = self.value(Field::ReleaseRoot, cx);
         let selected = self.release().ok().map(|r| r.id.clone());
-        let generation = self.history.catalog_generation;
+        self.history.slot_generation += 1;
+        let generation = self.history.slot_generation;
         self.history.saved = Some(SavedSlots { loading: true, ..Default::default() });
         self.history.flow.clear();
         self.search_select.close();
@@ -186,7 +187,7 @@ impl Desktop {
         cx.spawn(async move |weak, cx| {
             let saved = task.await;
             let _ = weak.update(cx, |ui, cx| {
-                if ui.history.catalog_generation == generation && ui.history.saved.is_some() {
+                if ui.history.slot_generation == generation && ui.history.saved.as_ref().is_some_and(|s| s.loading) {
                     ui.history.saved = Some(saved);
                     cx.notify();
                 }
@@ -202,7 +203,8 @@ impl Desktop {
         }
         saved.loading = true;
         saved.error = None;
-        let generation = self.history.catalog_generation;
+        self.history.slot_generation += 1;
+        let generation = self.history.slot_generation;
         let repo = self.repo.clone();
         let task = cx.background_executor().spawn(async move {
             let result = slot.open(&repo);
@@ -211,7 +213,7 @@ impl Desktop {
         cx.spawn(async move |weak, cx| {
             let (slot, result) = task.await;
             let _ = weak.update(cx, |ui, cx| {
-                if ui.history.catalog_generation != generation { return; }
+                if ui.history.slot_generation != generation { return; }
                 let Some(saved) = &mut ui.history.saved else { return };
                 saved.loading = false;
                 match result {

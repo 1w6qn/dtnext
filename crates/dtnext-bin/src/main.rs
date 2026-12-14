@@ -161,6 +161,9 @@ struct Args {
     /// 只检查本地已缓存的历史清单，不下载或写入。
     #[arg(long, requires = "history_check")]
     history_cache_only: bool,
+    /// 输出历史清单与同版本地对象可用性；无论缓存是否齐全都只读本地。
+    #[arg(long, requires = "history_cache_only")]
+    history_local_availability: bool,
     /// 给新漫游槽提供只包含拥有干员 ID 的 JSON 数组。
     #[arg(long, requires = "history_activity", conflicts_with = "seed_save")]
     history_roster: Option<std::path::PathBuf>,
@@ -359,7 +362,11 @@ async fn run_server() -> anyhow::Result<()> {
         let package = history_package.as_deref().context("history package required")?;
         let (time, saved) = history.inspect(package, history_root, history_slot)?;
         let selection = history_selection(&args, history, time).context("history asset platform required")?;
-        let assets = dtnext_net::assets::history::check(selection, args.history_cache_only).await?;
+        let assets = if args.history_local_availability {
+            dtnext_net::assets::history::cached_report(selection).await?
+        } else {
+            dtnext_net::assets::history::check(selection, args.history_cache_only).await?
+        };
         println!("{}", serde_json::json!({
             "activity": args.history_activity, "slot": history_slot, "time": time,
             "savedTime": saved, "contentHash": package.content_hash, "assets": assets,
