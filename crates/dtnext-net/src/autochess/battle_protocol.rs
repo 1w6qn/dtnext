@@ -113,7 +113,7 @@ pub struct StaticPlayer<'a> {
     pub band_id: &'a str,
     pub card: PlayerCard<'a>,
     pub skin_id: &'a str,
-    pub banned_units: &'a [BannedUnit<'a>],
+    pub banned_units: Vec<BannedUnit<'a>>,
 }
 
 impl StaticPlayer<'_> {
@@ -126,14 +126,7 @@ impl StaticPlayer<'_> {
             return Ok(());
         }
         writer.write_string2(self.skin_id)?;
-        writer.write_list2(self.banned_units, |writer, unit| {
-            writer.write_string2(unit.bond_id)?;
-            writer.write_list2(unit.chess_identifiers, |writer, value| {
-                writer.write_i16(*value);
-                Ok(())
-            })?;
-            Ok(())
-        })?;
+        writer.write_list2(&self.banned_units, |writer, unit| unit.write(writer))?;
         Ok(())
     }
 }
@@ -207,11 +200,8 @@ impl SquadSlot<'_> {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct BannedUnit<'a> {
-    pub bond_id: &'a str,
-    pub chess_identifiers: &'a [i16],
-}
+// 组队选项与战斗静态玩家使用同一 BannedUnit 线格式。
+pub use super::team_protocol::BannedUnit;
 
 #[derive(Debug, Clone, Default)]
 pub struct RuntimePlayer {

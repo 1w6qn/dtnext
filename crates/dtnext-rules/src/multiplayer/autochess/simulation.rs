@@ -897,8 +897,10 @@ fn choose_strategy(
     }
     .ok_or_else(|| RuleError::bad_request("卫戍协议策略不可用"))?;
     run.band_id = selected.0.clone();
-    if let Some(draft) = &run.opening_bonds {
-        let bans = draft.selected_bans(&season["modeDataDict"][&run.mode_id]);
+    if let Some(draft) = &mut run.opening_bonds {
+        let mode = &season["modeDataDict"][&run.mode_id];
+        draft.lock_options(package, &data.shared, season, mode, &run.squad);
+        let bans = draft.selected_bans(mode);
         if let Some(squad) = run.squad.as_object_mut() {
             squad.retain(|id, slot| !opening_bonds::slot_excluded(package, &data.shared, season, id, slot, &bans));
         }
@@ -1911,10 +1913,14 @@ pub fn socket_command(
 
 fn solo_view(run: &Run, team: bool, package: &Package, data: &AutoChessData, season: &Value) -> Value {
     let mut view = run.view(team, data);
-    if let Some(draft) = run.opening_bonds.as_ref().filter(|_| run.phase.is_lobby()) {
-        view["bannedOptions"] = draft.options(
-            package, &data.shared, season, &season["modeDataDict"][&run.mode_id], &run.squad,
-        );
+    if let Some(draft) = &run.opening_bonds {
+        if run.phase.is_lobby() {
+            view["bannedOptions"] = draft.options(
+                package, &data.shared, season, &season["modeDataDict"][&run.mode_id], &run.squad,
+            );
+        } else if !team {
+            view["bannedUnits"] = draft.selected_units();
+        }
     }
     view
 }
