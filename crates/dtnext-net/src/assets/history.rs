@@ -1,6 +1,6 @@
 //! Historical roams consume the archived CDN index, not Git file paths.
-use super::{index, Distribution};
-use anyhow::{bail, ensure, Context, Result};
+use super::{Distribution, index};
+use anyhow::{Context, Result, ensure};
 use dtnext_config::{AssetPlatform, AssetRegion};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
@@ -216,25 +216,134 @@ pub async fn load(selection: Selection<'_>) -> Result<Distribution> {
 
 /// 验证并缓存缺失清单，但不打开对象缓存或创建服务实例。
 pub async fn check(selection: Selection<'_>, cache_only: bool) -> Result<serde_json::Value> {
-    select(selection, false, cache_only).await?.preparation_report()
+    select(selection, false, cache_only)
+        .await?
+        .preparation_report()
+}
+
+#[derive(Debug)]
+struct ArchiveIssue {
+    status: &'static str,
+    error: anyhow::Error,
+}
+
+impl std::fmt::Display for ArchiveIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.error)
+    }
+}
+impl std::error::Error for ArchiveIssue {}
+
+fn not_found(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// 桌面诊断：一份报告同时保留期次和可用性。只读完整清单及同版可寻址对象的存在/大小。
+pub async fn cached_report(selection: Selection<'_>) -> Result<serde_json::Value> {
+    use serde_json::json;
+    let root = selection.root;
+    let platform = selection.platform.as_str();
+    let exact = selection.exact;
+    let distribution = match select(selection, false, true).await {
+        Ok(distribution) => distribution,
+        Err(error) => {
+            let status = error
+                .downcast_ref::<ArchiveIssue>()
+                .map_or("invalid", |e| e.status);
+            return Ok(json!({
+                "availability": {"status":status,"manifestVerified":false,"detail":format!("{error:#}"), "requestedVersion":exact}
+            }));
+        }
+    };
+    let release = distribution
+        .releases
+        .get(&distribution.active)
+        .context("active historical release missing")?;
+    let total = release.files.len();
+    let mut missing = 0;
+    let mut invalid = 0;
+    let mut examples = Vec::new();
+    let objects = root
+        .join(platform)
+        .join("CN")
+        .join(&distribution.active)
+        .join("objects");
+    let safe = root.canonicalize().and_then(|base| {
+        let expected = base
+            .join(platform)
+            .join("CN")
+            .join(&distribution.active)
+            .join("objects");
+        objects.canonicalize().map(|actual| actual == expected)
+    });
+    match safe {
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound => missing = total,
+        Ok(true) => {
+            for (name, object) in &release.files {
+                let issue = match objects.join(name).symlink_metadata() {
+                    Ok(m) if m.file_type().is_file() && m.len() == object.bytes => continue,
+                    Err(ref e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        missing += 1;
+                        "missing"
+                    }
+                    _ => {
+                        invalid += 1;
+                        "invalid"
+                    }
+                };
+                if examples.len() < 8 {
+                    examples.push(json!({"object":name,"status":issue}));
+                }
+            }
+        }
+        _ => invalid = total,
+    }
+    let mut report = distribution.preparation_report()?;
+    report["availability"] = json!({
+        "status":if invalid > 0 {"invalidObjects"} else if missing > 0 {"partial"} else {"complete"},
+        "manifestVerified":true,"objects":total,"sizeMatched":total - missing - invalid,
+        "missingObjects":missing,"invalidObjects":invalid,"examples":examples,"check":"sizeOnly",
+    });
+    Ok(report)
 }
 
 async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Result<Distribution> {
     let platform_root = selection.root.join(selection.platform.as_str());
-    let versions = entries(&selection, &platform_root)?;
+    let versions = entries(&selection, &platform_root).map_err(|error| {
+        let status = if not_found(&error) {
+            "missing"
+        } else {
+            "invalid"
+        };
+        ArchiveIssue { status, error }
+    })?;
     let cdn = index::cdn_host(AssetRegion::Cn);
     let client = index::cdn_client()?;
     let mut mismatches = Vec::new();
+    let mut malformed = false;
     for entry in versions {
         let dir = platform_root.join("CN").join(&entry.version);
         let path = dir.join("hot_update_list.json");
-        let cached = index::read_small(&path).ok().filter(|raw| entry.verify(raw).is_ok());
-        let local = cached.is_some();
-        let raw = if let Some(raw) = cached {
+        let cached = index::read_small(&path).and_then(|raw| {
+            entry.verify(&raw)?;
+            Ok(raw)
+        });
+        let local = cached.is_ok();
+        let raw = if cache_only {
+            match cached {
+                Ok(raw) => raw,
+                Err(error) => {
+                    if !not_found(&error) {
+                        malformed = true;
+                    }
+                    mismatches.push(format!("{}: {error:#}", entry.version));
+                    continue;
+                }
+            }
+        } else if let Ok(raw) = cached {
             raw
-        } else if cache_only {
-            mismatches.push(format!("{}: 本地清单缺失或校验失败（离线检查）", entry.version));
-            continue;
         } else {
             let root = index::asset_url(
                 cdn,
@@ -270,14 +379,17 @@ async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Resu
                 }
             }
         };
-        let manifest = index::Manifest::parse(&entry.version, raw)?;
+        let manifest = index::Manifest::parse(&entry.version, raw)
+            .with_context(|| format!("解析历史清单 {}", entry.version))?;
         ensure!(
             manifest.manifest_version() == Some(entry.manifest_version.as_str()),
             "{}: manifestVersion differs from the archive",
             entry.version
         );
         if !manifest.bundles().iter().any(|asset| {
-            asset["name"].as_str().is_some_and(|name| activity_present(name, selection.activity))
+            asset["name"]
+                .as_str()
+                .is_some_and(|name| activity_present(name, selection.activity))
         }) {
             mismatches.push(format!("{}: 清单中没有活动资源标识", entry.version));
             continue;
@@ -297,7 +409,19 @@ async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Resu
         }
         return Ok(distribution);
     }
-    bail!("{} / CN 没有可验证的 {} 历史资源清单（{}）。未回退其他版本；请补充本平台归档或明确指定已索引版本。",
-        selection.platform.as_str(), selection.activity,
-        if mismatches.is_empty() { "活动日期附近无匹配索引".into() } else { mismatches.join("; ") })
+    let error = anyhow::anyhow!(
+        "{} / CN 没有可验证的 {} 历史资源清单（{}）。未回退其他版本；请补充本平台归档或明确指定已索引版本。",
+        selection.platform.as_str(),
+        selection.activity,
+        if mismatches.is_empty() {
+            "活动日期附近无匹配索引".into()
+        } else {
+            mismatches.join("; ")
+        }
+    );
+    Err(ArchiveIssue {
+        status: if malformed { "invalid" } else { "missing" },
+        error,
+    }
+    .into())
 }

@@ -9,6 +9,7 @@ use super::slots::SavedSlots;
 pub(crate) struct HistoryPage {
     pub(super) catalog: Catalog,
     pub(super) catalog_generation: u64,
+    pub(super) slot_generation: u64,
     pub(super) page: usize,
     pub(super) category: Option<Category>,
     pub(super) edition: Option<bool>,
@@ -134,7 +135,12 @@ impl Activity {
     }
 
     pub(super) fn search_label(&self) -> String {
-        format!("{} · {} · {}", self.name(), self.category().label(), self.id)
+        format!("{} · {} · {} · {} · {}", self.name(), self.category().label(),
+            self.edition_label(), self.start_year().map_or_else(|| "?".to_owned(), |y| y.to_string()), self.id)
+    }
+
+    pub(super) fn edition_label(&self) -> &'static str {
+        match self.is_replicate { Some(true) => "复刻", Some(false) => "原版", None => "期次未知" }
     }
 
     pub(super) fn start_year(&self) -> Option<i32> {
@@ -166,6 +172,7 @@ impl HistoryPage {
         let page = Self {
             catalog: Catalog::Idle,
             catalog_generation: 0,
+            slot_generation: 0,
             page: 0,
             category: None,
             edition: None,
@@ -189,8 +196,9 @@ impl HistoryPage {
         })
         .detach();
         for field in [&page.slot, &page.day] {
-            cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+            cx.subscribe(field, |ui, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    ui.history.flow.clear();
                     cx.notify();
                 }
             })
@@ -202,10 +210,7 @@ impl HistoryPage {
     pub(crate) fn invalidate_catalog(&mut self) {
         self.catalog = Catalog::Idle;
         self.catalog_generation += 1;
-        self.page = 0;
-        self.category = None;
-        self.edition = None;
-        self.year = None;
+        self.slot_generation += 1;
         self.selected = None;
         // 从资源库回来时保留用户所在的页签，原包、时钟和目录都必须重新核对。
         if let Some(saved) = &mut self.saved {
@@ -227,8 +232,21 @@ impl HistoryPage {
         use crate::search_select::Candidate;
         self.matching_activities(query)
             .take(128)
-            .map(|row| Candidate::new(row.id.clone(), row.search_label()))
+            .map(|row| Candidate::new(self.catalog_token(&row.id), row.search_label()))
             .collect()
+    }
+
+    pub(super) fn catalog_token(&self, id: &str) -> String {
+        format!("{}:{id}", self.catalog_generation)
+    }
+
+    pub(crate) fn select_candidate(&mut self, token: &str, query: Option<&str>) -> Result<()> {
+        let (epoch,id) = token.split_once(':').context("活动选择无效")?;
+        anyhow::ensure!(epoch.parse::<u64>().ok() == Some(self.catalog_generation), "活动目录已刷新，请重选期次");
+        if let Some(query) = query {
+            anyhow::ensure!(self.matching_activities(query).any(|row| row.id == id), "该期次已不符合当前筛选");
+        }
+        self.select(id)
     }
 
     pub(crate) fn select(&mut self, id: &str) -> Result<()> {
@@ -241,6 +259,7 @@ impl HistoryPage {
             .and_then(|rows| rows.iter().position(|row| row.id == id))
             .with_context(|| format!("当前目录没有活动 {id}"))?;
         self.selected = Some(index);
+        self.slot_generation += 1;
         self.saved = None;
         self.phase = Phase::Resume;
         self.advanced = false;

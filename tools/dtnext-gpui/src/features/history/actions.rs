@@ -156,16 +156,16 @@ impl Desktop {
                 };
                 (package.clone(), hash.clone(), None, self.value(Field::HistorySlot, cx), self.history_root(self.history.standalone)?)
             };
+        let row = self.history.activity().context("请从目录选择活动期次")?;
+        let asset_root = launch_path("ASSETROOT")?
+            .unwrap_or_else(|| self.repo.join("data/resource-cache/resource-history"));
         Ok(HistorySelection {
             package,
+            asset_root,
+            window:[row.start,row.end,row.reward_end],
             content_hash,
             expected_clock,
-            activity: self
-                .history
-                .activity()
-                .context("请从目录选择活动期次")?
-                .id
-                .clone(),
+            activity: row.id.clone(),
             slot,
             day: if self.history.phase == Phase::Day {
                 let day: u32 = self
@@ -185,6 +185,10 @@ impl Desktop {
     pub(super) fn verified_history(&self, cx: &App) -> Result<(&HistorySelection, &Verification)> {
         self.history.flow.verified(&self.history_selection(cx)?)
     }
+    pub(super) fn history_availability(&self, cx: &App) -> Option<&crate::flows::history_launch::Availability> {
+        self.history.flow.availability(&self.history_selection(cx).ok()?)
+    }
+
     pub(crate) fn history_check_command(&mut self, cx: &App) -> Result<TaskCommand> {
         let mut cmd = history_command(&self.repo)?;
         let selection = self.history_selection(cx)?;
@@ -192,8 +196,6 @@ impl Desktop {
             history_key(&selection.activity) && history_key(&selection.slot),
             "活动 ID 和槽名只能包含字母、数字、下划线和连字符（1–96 字符）"
         );
-        let archive = launch_path("ASSETROOT")?
-            .unwrap_or_else(|| self.repo.join("data/resource-cache/resource-history"));
         cmd.arg("--package")
             .arg(path_text(&selection.package))
             .args([
@@ -207,18 +209,19 @@ impl Desktop {
                 "windows",
                 "--history-check",
                 "--history-cache-only",
+                "--history-local-availability",
             ])
             .arg("--history-root")
             .arg(path_text(&selection.root))
             .arg("--history-asset-root")
-            .arg(path_text(&archive));
+            .arg(path_text(&selection.asset_root));
         if selection.rewards {
             cmd.arg("--history-rewards");
         } else if !selection.day.is_empty() {
             cmd.arg("--history-day").arg(&selection.day);
         }
         let dir = backend::report_dir(&self.repo, "history")?;
-        self.history.flow.begin(selection);
+        self.history.flow.begin(selection, dir.clone());
         Ok(TaskCommand::json(
             cmd,
             dir,
@@ -227,7 +230,8 @@ impl Desktop {
     }
 
     fn apply_history_check(&mut self, r: &Value) -> Result<Vec<String>> {
-        self.history.flow.verify(r)?;
+        let directory = self.tasks.directory.as_deref().context("预检报告缺少任务目录")?;
+        self.history.flow.verify(r, directory)?;
         Ok(preview(r, 120))
     }
     fn summarize_history_list(&mut self, r: &Value) -> Result<Vec<String>> {
@@ -248,6 +252,8 @@ impl Desktop {
         }
         let result = (|| -> Result<_> {
             let (p, verified) = self.verified_history(cx)?;
+            ensure!(verified.availability.status != crate::flows::history_launch::CacheStatus::InvalidObjects,
+                "本地历史对象存在异常，请补回原版本后重新核对");
             let game = self.require_game_directory(cx)?;
             let mut cmd = backend::desktop_script(&self.repo, "start-history.ps1")?;
             cmd.args([
@@ -271,13 +277,9 @@ impl Desktop {
             .arg(path_text(&history_server(&self.repo)?))
             .arg("-HistoryRoot")
             .arg(path_text(&p.root));
-            for (key, flag) in [
-                ("INSTALLSTATEPATH", "-InstallStatePath"),
-                ("ASSETROOT", "-AssetRoot"),
-            ] {
-                if let Some(path) = launch_path(key)? {
-                    cmd.arg(flag).arg(path_text(&path));
-                }
+            cmd.arg("-AssetRoot").arg(path_text(&p.asset_root));
+            if let Some(path) = launch_path("INSTALLSTATEPATH")? {
+                cmd.arg("-InstallStatePath").arg(path_text(&path));
             }
             if verified.saved_time.is_none() && !self.history.starting_roster {
                 if let Some(path) = launch_path("MAINWORKDIR")? {

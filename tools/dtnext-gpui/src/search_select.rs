@@ -162,7 +162,13 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.search_select.close();
-        if field == Field::HistorySearch && self.history.select(&candidate.value).is_ok() {
+        if field == Field::HistorySearch {
+            if !self.tasks.busy() {
+                let query = self.value(Field::HistorySearch, cx);
+                if let Err(error) = self.history.select_candidate(&candidate.value, Some(&query)) {
+                    self.tasks.reject(self.page, format!("{error:#}"));
+                }
+            }
             cx.notify();
             return;
         }
