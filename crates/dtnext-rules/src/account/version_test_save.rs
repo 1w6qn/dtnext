@@ -125,8 +125,9 @@ fn profile(
     json!({"skinId":skin,"defaultSkillIndex":default,"skills":skills,"equip":equip,"currentEquip":current_equip})
 }
 
-/// 构造满配档的基础资产，再补齐当前内容包的解锁进度。
-pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
+const MANAGED_ROSTER: &[&str] = &["dnExt", "versionTest", "rosterPackage"];
+
+fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, RuleError> {
     let mut keys = package
         .keys(CHARACTER_TABLE, CHARS_CONTAINER)
         .ok_or_else(|| RuleError::internal("测试账号缺少干员表索引"))?;
@@ -150,8 +151,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
         modules.entry(template.to_owned()).or_default().push(id);
     }
 
-    let mut chars = Map::new();
-    let mut dex = Map::new();
+    let mut roster = Vec::new();
     let favor = load_max_favor(package);
     for id in keys.into_iter().filter(|id| id.starts_with("char_")) {
         let Some(def) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else {
@@ -175,7 +175,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
                 skill_level += 1;
             }
         }
-        let instance = chars.len() + 1;
+
         let skin = format!("{id}#1");
         let mut base = profile(
             package,
@@ -215,7 +215,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
         }
 
         let mut operator = json!({
-            "instId":instance,"charId":id,"favorPoint":favor,
+            "charId":id,"favorPoint":favor,
             "potentialRank":def.i64("MaxPotentialLevel").unwrap_or(5).clamp(0,5),
             "mainSkillLvl":skill_level,"level":grade.1,"exp":0,"evolvePhase":grade.0,
             "gainTime":now,"skin":skin,"voiceLan":"CN_MANDARIN",
@@ -226,6 +226,21 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
             operator["currentTmpl"] = json!(id);
             operator["tmpl"] = Value::Object(templates);
         }
+        roster.push((id, operator));
+    }
+    if roster.is_empty() {
+        return Err(RuleError::internal("测试账号没有可获取干员"));
+    }
+    Ok(roster)
+}
+
+/// 构造满配档的基础资产，再补齐当前内容包的解锁进度。
+pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
+    let mut chars = Map::new();
+    let mut dex = Map::new();
+    for (id, mut operator) in maxed_roster(package, now)? {
+        let instance = chars.len() + 1;
+        operator["instId"] = json!(instance);
         dex.insert(id, json!({"charInstId":instance,"count":1}));
         chars.insert(instance.to_string(), operator);
     }
@@ -274,7 +289,89 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
         &serde_json::to_vec(&save).map_err(|err| RuleError::internal(err.to_string()))?,
     )?;
     complete_version_test_save(&mut state, package, now)?;
+    state.set_value(MANAGED_ROSTER, json!(package.content_hash))?;
     Ok(state)
+}
+
+fn add_modules(existing: &mut Value, full: &Value) {
+    let Some(modules) = full["equip"].as_object().filter(|map| !map.is_empty()) else {
+        return;
+    };
+    if existing["equip"].is_null() {
+        existing["equip"] = json!({});
+    }
+    if let Some(equip) = existing["equip"].as_object_mut() {
+        for (id, module) in modules {
+            equip.entry(id).or_insert_with(|| module.clone());
+        }
+    }
+}
+
+fn add_profiles(existing: &mut Value, id: &str, full: &Value) -> Result<(), RuleError> {
+    add_modules(existing, full);
+    let Some(templates) = full["tmpl"].as_object() else {
+        return Ok(());
+    };
+    // 旧版只有本体时，首次升变应继承玩家选定的外观、技能、专精和模组。
+    if existing["tmpl"].is_null() {
+        existing["tmpl"] = json!({});
+    }
+    let base = existing["tmpl"].get(id).is_none().then(|| json!({
+        "skinId":existing["skin"],"skills":existing["skills"],
+        "defaultSkillIndex":existing["defaultSkillIndex"],
+        "equip":existing["equip"],"currentEquip":existing["currentEquip"]
+    }));
+    if existing["currentTmpl"].is_null() {
+        existing["currentTmpl"] = json!(id);
+    }
+    let profiles = existing["tmpl"].as_object_mut()
+        .ok_or_else(|| RuleError::internal("满配档职业模板记录损坏"))?;
+    if let Some(base) = base {
+        profiles.insert(id.to_owned(), base);
+    }
+    for (key, profile) in templates {
+        if let Some(old) = profiles.get_mut(key) {
+            if !old.is_object() {
+                return Err(RuleError::internal("满配档职业模板节点损坏"));
+            }
+            add_modules(old, profile);
+        } else {
+            profiles.insert(key.clone(), profile.clone());
+        }
+    }
+    Ok(())
+}
+
+fn update_roster(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+    let Some(Value::Object(mut chars)) = state.get(&["troop", "chars"]) else {
+        return Err(RuleError::internal("满配档干员列表损坏"));
+    };
+    let mut owned = std::collections::BTreeMap::new();
+    let mut next = state.get_i64(&["troop", "curCharInstId"]).unwrap_or(1).max(1);
+    let overflow = || RuleError::internal("满配档干员实例编号超限");
+    for (key, character) in &chars {
+        let inst = key.parse::<i64>().ok().filter(|inst| *inst > 0)
+            .ok_or_else(|| RuleError::internal("满配档干员实例编号无效"))?;
+        next = next.max(inst.checked_add(1).ok_or_else(overflow)?);
+        if let Some(id) = character["charId"].as_str() {
+            owned.insert(id.to_owned(), key.clone());
+        }
+    }
+    for (id, mut full) in maxed_roster(package, now)? {
+        if let Some(key) = owned.get(&id) {
+            add_profiles(&mut chars[key], &id, &full)?;
+            continue;
+        }
+        let inst = next;
+        next = next.checked_add(1).ok_or_else(overflow)?;
+        full["instId"] = json!(inst);
+        chars.insert(inst.to_string(), full);
+        state.set_i64(&["dexNav", "character", &id, "charInstId"], inst)?;
+        state.set_if_missing(&["dexNav", "character", &id, "count"], || json!(1))?;
+    }
+    state.set_i64(&["troop", "curCharInstId"], next)?;
+    state.set_value(&["troop", "chars"], Value::Object(chars))?;
+    Ok(())
 }
 
 /// 只在满配测试档启动时调用。调用方准备候选态并提交变更。
@@ -283,6 +380,13 @@ pub fn complete_version_test_save(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
+    // 普通导入会剥离 dnExt；未标记的存档只沿用原有解锁规则，不托管干员。
+    if state.get_str(MANAGED_ROSTER)
+        .is_some_and(|hash| !hash.is_empty() && hash != package.content_hash)
+    {
+        update_roster(state, package, now)?;
+        state.set_value(MANAGED_ROSTER, json!(package.content_hash))?;
+    }
     progress::complete_stages(state, package, now)?;
     modes::complete_modes(state, package, now)?;
     rogue::complete_roguelike(state, package, now)?;
