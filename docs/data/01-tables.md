@@ -116,6 +116,33 @@ cargo run -q -p il2cpp-bridge -- events --plugin lua --kind lua --limit 20
 
 ## 按需操作
 
-`list` 用于单包 TextAsset 定位，`scan` 用于目录清点，`verify --package` 核对已登记文件、哈希、载荷与索引。缺表报告与已登记文件通过是两件事，按当前问题解释结果。完整参数用 `cargo run -p data-package -- --help` 查看。
+`list` 用于单包 TextAsset 定位，`scan` 用于目录清点。用 `verify` 离线核对已登记的表、载荷哈希、索引和 schema，不写回文件：
+
+```powershell
+data-package verify --package "<内容包目录>" --json
+data-package verify --resource-root data/resources --release "<发布 ID>" --json
+data-package verify --package "<内容包目录>" --require-table stage_table --optional-table building_data --json
+data-package verify --package "<内容包目录>" --contract "<工作流依赖.json>" --json
+```
+
+- 不要求未登记的表默认存在，旧版或裁剪包仍可通过已登记文件校验。`--complete` 明确要求当前构建器的完整表清单。按工作流核对时，必选表未登记与任意已登记文件丢失是不同错误；可选表未登记只做提示，不能掩盖已登记文件损坏。
+- `contentHash` 只标识表载荷，不包含 schema 与索引。`packageFingerprint` 则由实际读取的清单、表、schema、索引文件的路径及 SHA-256 计算；同载荷换 schema 也会改变指纹。可把已核对的值交给 `--expect-content-hash` 或 `--expect-fingerprint`。比较 `artifacts` 中的逐文件哈希可定位差异；没有发布校验时不推断客户端版本。
+- `--resource-root` 先校验所选完整发布，未指定 `--release` 时只读当前指针，不回退到其他版本。报告分别给出发布 ID、客户端版本与资源版本，不用其中一项代替另一项。
+- `--json` 输出包括 `packageIntegrity`、`workflow`、探针结果和含修复提示的 `issues`；有错误时仍为非零退出码。通过已登记文件校验不等于业务兼容，通过探针也只证明列出的依赖和代表记录。
+
+工作流契约由各调用方维护。示例：
+
+```json
+{
+  "version": 1,
+  "requiredTables": ["stage_table"],
+  "optionalTables": ["building_data"],
+  "probes": [
+    {"table": "stage_table", "container": "Stages", "key": "main_01-07", "field": "StageId", "type": "string"}
+  ]
+}
+```
+
+探针也可用 `class` 替换 `container` 和 `key` 读取 FBO 根字段，或用 `pointer`（JSON Pointer）替换其他选择字段读取 JSON 值。`type` 为 `string`、`integer`、`number`、`boolean`、`object`、`array`、`null` 之一（`null` 只用于 JSON）。FBO 探针选实际写入字段的代表记录，可用 `slot` 与 `schemaType` 进一步锁定布局。探针默认要求表存在；`optional: true` 只允许整表未登记，表已存在但探针不符仍报错。完整参数见 `data-package verify --help`。
 
 资源发布链的 `current.json → releases/<id>/release.json` 与内容包目录不同，发布和启动导入见[资源更新](../resource-updates.md)。

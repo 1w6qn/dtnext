@@ -100,10 +100,31 @@ enum Cmd {
         #[arg(long)]
         output: PathBuf,
     },
-    /// 校验已生成内容包：manifest 完整、每个 FBO 可读、sha256 一致
+    /// 离线校验已登记文件；可另外指定发布身份和工作流依赖
     Verify {
+        #[arg(long, required_unless_present = "resource_root", conflicts_with = "resource_root")]
+        package: Option<PathBuf>,
         #[arg(long)]
-        package: PathBuf,
+        resource_root: Option<PathBuf>,
+        #[arg(long, requires = "resource_root")]
+        release: Option<String>,
+        /// 核对当前构建工具的完整官方表清单，不适用于有意裁剪的历史包。
+        #[arg(long)]
+        complete: bool,
+        /// 校验调用方指定的表和字段探针（JSON v1）。
+        #[arg(long)]
+        contract: Option<PathBuf>,
+        #[arg(long)]
+        require_table: Vec<String>,
+        #[arg(long)]
+        optional_table: Vec<String>,
+        #[arg(long)]
+        expect_content_hash: Option<String>,
+        #[arg(long)]
+        expect_fingerprint: Option<String>,
+        /// 输出确定顺序的 JSON 报告；失败仍返回非零。
+        #[arg(long)]
+        json: bool,
     },
     /// 生成主键索引 sidecar（schema 驱动，写入 pkg/index/ 并更新 manifest）
     Index {
@@ -157,7 +178,12 @@ fn main_inner() -> Result<()> {
             hot_update,
             output,
         } => package::build(&input, &hot_update, &output),
-        Cmd::Verify { package } => package::verify(&package),
+        Cmd::Verify { package, resource_root, release, complete, contract, require_table, optional_table,
+            expect_content_hash, expect_fingerprint, json } => package::verify_with(package::VerifyOptions {
+                package: package.as_deref(), resource_root: resource_root.as_deref(), release: release.as_deref(),
+                complete, contract:contract.as_deref(), require_table:&require_table, optional_table:&optional_table,
+                expect_content_hash:expect_content_hash.as_deref(), expect_fingerprint:expect_fingerprint.as_deref(), json,
+            }),
         Cmd::Index { package, schemas } => package::index_package(&package, &schemas).map(|_| ()),
         Cmd::Extract {
             input,

@@ -2,7 +2,7 @@
 
 mod format;
 use format::Layout;
-pub use format::{encode_index, validate_index};
+pub use format::{encode_index, validate_index_for_table};
 
 use std::path::Path;
 
