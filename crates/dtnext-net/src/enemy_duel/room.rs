@@ -619,6 +619,13 @@ impl Room {
     }
 
     fn quit_battle(&mut self, uid: &str) {
+        if self
+            .game
+            .as_ref()
+            .is_some_and(|game| game.phase == Phase::Finish)
+        {
+            return;
+        }
         let Some(seat) = self.game.as_mut().and_then(|game| game.seats.get_mut(uid)) else {
             return;
         };
@@ -652,7 +659,7 @@ impl Room {
             created: wire_now(),
             phase: Phase::Loading,
             deadline: now + seconds(self.mode.loading_seconds),
-            expires: now + Duration::from_secs(3600),
+            expires: now + Duration::from_secs(self.mode.stage_seconds as u64),
             round: 0,
             round_seed: 0,
             seeds: Vec::new(),
@@ -678,6 +685,21 @@ impl Room {
         for member in self.members.values() {
             send(&member.battle, message.clone());
         }
+    }
+
+    pub fn refresh_stage(&mut self, now: i64) {
+        if self.game.is_some() || self.close_reason.is_some() {
+            return;
+        }
+        let Some(stage) = self.mode.stage_at(now) else {
+            self.close(2);
+            return;
+        };
+        if stage != self.mode.stage_id {
+            self.mode.stage_id = stage.to_owned();
+            self.broadcast_team();
+        }
+        self.mode.stage_selected_at = now;
     }
 
     pub fn tick(&mut self, now: Instant) {
@@ -885,11 +907,19 @@ impl Room {
             return;
         };
         let rank_list = game.rank_list(&self.mode, &self.members, uid);
+        // 无多数的轮次仍保留在回放中，贡献积分只按已结算轮次的原表下标计算。
+        let round_indices: Vec<_> = game
+            .sides
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &side)| (side != 0).then_some(index))
+            .take(usize::from(seat.standing.rounds))
+            .collect();
         let data = json!({
             "activityId":self.mode.activity_id,"sceneId":game.id,"modeId":self.mode.mode_id,
             "rankList":rank_list,"choiceCnt":seat.standing.choices,"choices":seat.choices,
             "bestStreak":seat.standing.best_streak,"correct":seat.standing.correct,
-            "round":seat.standing.rounds,"earlyQuit":early_quit,
+            "round":seat.standing.rounds,"roundIndices":round_indices,"earlyQuit":early_quit,
             "forcedAllInWin":seat.forced_all_in_win,"allInEliminated":seat.all_in_eliminated
         });
         let now = Instant::now();
@@ -953,6 +983,7 @@ impl Game {
         self.seeds.push(self.round_seed);
         self.deadline = now + seconds(mode.entry_seconds);
         for seat in self.seats.values_mut() {
+            seat.standing.enter_round(mode, self.round);
             seat.result = None;
             seat.wager = Wager::default();
             seat.wager_at = None;
@@ -1043,9 +1074,8 @@ impl Game {
     fn settle(&mut self, mode: &Mode, result: u8) {
         self.sides.push(result);
         for seat in self.seats.values_mut().filter(|seat| !seat.quit) {
-            if seat.standing.funds == 0 {
-                seat.standing
-                    .settle(mode, self.round, result, Wager::default());
+            if seat.standing.funds == 0 || result == 0 {
+                seat.standing.settle(mode, self.round, result, seat.wager);
                 continue;
             }
             let cost = mode

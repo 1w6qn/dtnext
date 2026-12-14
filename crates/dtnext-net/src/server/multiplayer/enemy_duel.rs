@@ -166,7 +166,8 @@ pub(crate) async fn multi_battle_start(
         return bad_request();
     };
     let args = json!({
-        "activityId":r.activity_id, "sceneId":r.scene_id,"modeId":mode.mode_id,"stageId":mode.stage_id
+        "activityId":r.activity_id, "sceneId":r.scene_id,"modeId":mode.mode_id,
+        "stageId":mode.stage_id, "sceneStageAt":mode.stage_selected_at
     });
     player
         .execute(EnemyDuelCommand {

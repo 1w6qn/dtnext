@@ -18,7 +18,9 @@ pub struct Mode {
     pub activity_id: String,
     pub mode_id: String,
     pub stage_id: String,
-    pub stage_ids: Vec<String>,
+    pub stage_windows: Vec<StageWindow>,
+    pub stage_selected_at: i64,
+    pub stage_seconds: i64,
     pub kind: ModeKind,
     pub is_multi_player: bool,
     pub is_room: bool,
@@ -54,6 +56,19 @@ pub struct Mode {
     pub emoticon_themes: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageWindow {
+    pub stage_id: String,
+    start: i64,
+    end: i64,
+}
+
+impl Mode {
+    pub fn stage_at(&self, now: i64) -> Option<&str> {
+        active_stage(&self.stage_windows, now)
+    }
+}
+
 pub(super) struct Milestone {
     pub id: String,
     pub order: i64,
@@ -64,6 +79,7 @@ pub(super) struct Milestone {
 
 #[derive(Clone, Copy)]
 pub(super) struct Activity<'a> {
+    pub package: &'a Package,
     pub id: &'a str,
     pub start: i64,
     pub end: i64,
@@ -95,6 +111,7 @@ pub(super) fn load<'a>(package: &'a Package, id: &str) -> Option<Activity<'a>> {
     }
     let (id, row) = details(package).find(|(key, _)| *key == id)?;
     Some(Activity {
+        package,
         id,
         start,
         end,
@@ -113,8 +130,10 @@ fn seconds(row: Record<'_>, field: &str) -> Option<i64> {
     milliseconds(row, field).map(|value| value.saturating_add(999) / 1000)
 }
 
-pub(super) fn default_stage(row: Record<'_>) -> Option<&str> {
-    strings(row.list("StageIds")).last()
+pub(super) fn active_stage(windows: &[StageWindow], now: i64) -> Option<&str> {
+    let mut active = windows.iter().filter(|w| (w.start..=w.end).contains(&now));
+    let stage = active.next()?;
+    active.next().is_none().then_some(stage.stage_id.as_str())
 }
 
 impl<'a> Activity<'a> {
@@ -127,14 +146,26 @@ impl<'a> Activity<'a> {
             .find_map(|(key, row)| (key == id).then_some(row))
     }
 
-    pub fn mode_data(self, id: &str, saved_stage: Option<&str>) -> Option<Mode> {
+    pub fn stage_windows(self, row: Record<'a>) -> Option<Vec<StageWindow>> {
+        let start = row.i64("StartTs").unwrap_or(self.start).max(self.start);
+        let end = row.i64("EndTs").unwrap_or(self.end).min(self.end);
+        strings(row.list("StageIds"))
+            .map(|id| {
+                let time = self.package.record("stage_table", "StageValidInfo", id)?;
+                Some(StageWindow {
+                    stage_id: id.to_owned(),
+                    start: time.i64("StartTs")?.max(start),
+                    end: time.i64("EndTs")?.min(end),
+                })
+            })
+            .collect()
+    }
+
+    pub fn mode_data(self, id: &str, now: i64) -> Option<Mode> {
         let row = self.mode(id)?;
         let constants = self.constants;
-        let stage_ids: Vec<_> = strings(row.list("StageIds")).map(str::to_owned).collect();
-        let stage_id = match saved_stage {
-            Some(stage) if stage_ids.iter().any(|id| id == stage) => stage.to_string(),
-            _ => default_stage(row)?.to_owned(),
-        };
+        let stage_windows = self.stage_windows(row)?;
+        let stage_id = active_stage(&stage_windows, now.min(self.end))?.to_owned();
         let is_multi_player = row.bool("IsMultiPlayer").unwrap_or(false);
         let kind = match row.i64("ModeType").unwrap_or(0) {
             0 => ModeKind::Operation,
@@ -192,7 +223,9 @@ impl<'a> Activity<'a> {
             activity_id: self.id.to_owned(),
             mode_id: id.to_owned(),
             stage_id,
-            stage_ids,
+            stage_windows,
+            stage_selected_at: now.min(self.end),
+            stage_seconds: seconds(constants, "StageTimeMax").filter(|&n| n > 0)?,
             kind,
             is_multi_player,
             is_room: row.bool("IsRoom").unwrap_or(false),

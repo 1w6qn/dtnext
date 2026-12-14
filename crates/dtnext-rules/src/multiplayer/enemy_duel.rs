@@ -13,7 +13,7 @@ use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
-use content::{default_stage, Activity, TYPE};
+use content::{active_stage, Activity, TYPE};
 use settle::ResultData;
 
 pub use content::{Mode, ModeKind};
@@ -67,7 +67,7 @@ pub fn refresh(
     for id in ids {
         if let Some(activity) = content::load(package, id) {
             if (activity.start..=activity.reward_end).contains(&now) {
-                initialize(state, activity)?;
+                initialize(state, activity, now)?;
                 daily_refresh(state, activity.id, now)?;
             }
         }
@@ -105,7 +105,7 @@ pub fn execute(
     if !entry_unlocked(state) || !(activity.start..=end).contains(&now) {
         return Err(RuleError::bad_request("争锋频道当前未开放"));
     }
-    initialize(state, activity)?;
+    initialize(state, activity, now)?;
     daily_refresh(state, activity.id, now)?;
     match action {
         "singleBattleStart" => single_start(state, activity, now, args),
@@ -175,21 +175,16 @@ fn available_mode(
             return Err(RuleError::bad_request("争锋频道多人模式未解锁"));
         }
     }
-    configured_mode(state, activity, id)
+    configured_mode(activity, id, now)
 }
 
-fn configured_mode(
-    state: &mut PlayerState,
-    activity: Activity<'_>,
-    id: &str,
-) -> Result<Mode, RuleError> {
-    let stage = state.get(&["activity", TYPE, activity.id, "modeInfo", id, "curStage"]);
+fn configured_mode(activity: Activity<'_>, id: &str, now: i64) -> Result<Mode, RuleError> {
     activity
-        .mode_data(id, stage.as_ref().and_then(Value::as_str))
+        .mode_data(id, now)
         .ok_or_else(|| RuleError::bad_request("争锋频道模式配置不完整"))
 }
 
-fn initialize(state: &mut PlayerState, activity: Activity<'_>) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> Result<(), RuleError> {
     let id = activity.id;
     if state
         .get(&["activity", TYPE, id])
@@ -205,11 +200,20 @@ fn initialize(state: &mut PlayerState, activity: Activity<'_>) -> Result<(), Rul
     }
     for (mode_id, row) in activity.modes() {
         let path = ["activity", TYPE, id, "modeInfo", mode_id];
-        if state.get(&path).is_some_and(|value| !value.is_null()) {
+        let windows = activity
+            .stage_windows(row)
+            .ok_or_else(|| RuleError::internal("争锋频道模式缺少关卡时间"))?;
+        let stage = active_stage(&windows, now.min(activity.end))
+            .ok_or_else(|| RuleError::internal("争锋频道当前关卡不唯一或未配置"))?;
+        if let Some(info) = state.get(&path).filter(|value| !value.is_null()) {
+            if info.get("curStage").and_then(Value::as_str) != Some(stage) {
+                state.set_value(
+                    &["activity", TYPE, id, "modeInfo", mode_id, "curStage"],
+                    json!(stage),
+                )?;
+            }
             continue;
         }
-        let stage =
-            default_stage(row).ok_or_else(|| RuleError::internal("争锋频道模式缺少关卡"))?;
         let unlock = row.str("PreposedMode").is_none_or(str::is_empty);
         state.set_value(
             &path,
@@ -268,9 +272,9 @@ fn single_finish(
             .map(|receipt| receipt.response)
             .ok_or_else(|| RuleError::bad_request("争锋频道战报与待结算对局不匹配"));
     };
+    let mode = configured_mode(activity, &battle.mode_id, battle.started_at)?;
     if now < battle.started_at
-        || now.saturating_sub(battle.started_at)
-            > activity.constants.f32("StageTimeMax").unwrap_or(3600.0) as i64
+        || now.saturating_sub(battle.started_at) > mode.stage_seconds
         || args
             .pointer("/battleData/isCheat")
             .and_then(Value::as_str)
@@ -278,7 +282,6 @@ fn single_finish(
     {
         return Err(RuleError::bad_request("争锋频道战报校验失败或对局超时"));
     }
-    let mode = configured_mode(state, activity, &battle.mode_id)?;
     let uid = player_id(state)?;
     let progress = settle::single_result(&mode, &uid, args)?;
     let response = settle::apply(state, package, now, activity, &mode, &progress, &uid)?;
@@ -300,12 +303,20 @@ fn multi_start(
     let scene_id = text(args, "sceneId")?;
     let mode = available_mode(state, activity, now, text(args, "modeId")?)?;
     let stage = text(args, "stageId")?;
-    if !mode.is_multi_player || !mode.stage_ids.iter().any(|id| id == stage) {
-        return Err(RuleError::bad_request("争锋频道会话关卡与模式不匹配"));
-    }
     let mut scene = load_scene(state, activity.id, scene_id, &mode.mode_id)?;
     if let Some(battle) = scene.battle.as_ref() {
+        if battle.stage_id != stage {
+            return Err(RuleError::bad_request("争锋频道会话关卡已确定"));
+        }
         return Ok(start_response(&battle.id));
+    }
+    // 场景在换期前已经锁定关卡时，首个加载完成的玩家也可能在换期后才登记。
+    let selected_at = args
+        .get("sceneStageAt")
+        .and_then(Value::as_i64)
+        .unwrap_or(now);
+    if !mode.is_multi_player || selected_at > now || mode.stage_at(selected_at) != Some(stage) {
+        return Err(RuleError::bad_request("争锋频道会话关卡与模式不匹配"));
     }
     let battle = new_battle(state, now, &mode, stage, args)?;
     let response = start_response(&battle.id);
@@ -321,7 +332,7 @@ fn record_multi(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let scene_id = text(args, "sceneId")?;
-    let mode = configured_mode(state, activity, text(args, "modeId")?)?;
+    let mode = configured_mode(activity, text(args, "modeId")?, now)?;
     if !mode.is_multi_player {
         return Err(RuleError::bad_request("该模式不接受多人结算"));
     }
@@ -348,14 +359,15 @@ fn multi_finish(
     if let Some(response) = scene.response {
         return Ok(response);
     }
-    if scene.battle.is_none() {
-        return Err(RuleError::bad_request("争锋频道会话尚未开战"));
-    }
+    let battle = scene
+        .battle
+        .as_ref()
+        .ok_or_else(|| RuleError::bad_request("争锋频道会话尚未开战"))?;
     let progress = scene
         .result
         .take()
         .ok_or_else(|| RuleError::bad_request("争锋频道会话尚未结算"))?;
-    let mode = configured_mode(state, activity, &scene.mode_id)?;
+    let mode = configured_mode(activity, &scene.mode_id, battle.started_at)?;
     let uid = player_id(state)?;
     let response = settle::apply(state, package, now, activity, &mode, &progress, &uid)?;
     scene.response = Some(response.clone());
