@@ -152,7 +152,7 @@ impl Gateway {
         {
             return join_reply(3, Value::Null);
         }
-        if !mode.stage_ids.contains(&room.mode.stage_id) {
+        if room.mode.stage_id != mode.stage_id && !room.members.contains_key(uid) {
             return join_reply(5, Value::Null);
         }
         if room.members.contains_key(uid) {
@@ -198,12 +198,13 @@ impl Gateway {
             .find_map(|room| (lock(room).scene_id() == Some(scene)).then(|| Arc::clone(room)))
     }
 
-    fn tick(&self) -> Vec<Outcome> {
+    fn tick(&self, now: i64) -> Vec<Outcome> {
         let rooms: Vec<_> = lock(&self.rooms).values().cloned().collect();
         let mut outcomes = Vec::new();
         let mut expired = Vec::new();
         for room in rooms {
             let mut room = lock(&room);
+            room.refresh_stage(now);
             room.tick(Instant::now());
             outcomes.extend(room.pending_outcomes());
             if room.expired() {
@@ -294,7 +295,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 });
             }
             _ = tick.tick() => {
-                for outcome in state.enemy_duel().tick() {
+                for outcome in state.enemy_duel().tick(clock.server_time_seconds()) {
                     let Ok(permit) = Arc::clone(&commits).try_acquire_owned() else {
                         state.enemy_duel().complete_outcome(&outcome.room_id, &outcome.scene_id, &outcome.uid, false);
                         continue;

@@ -44,6 +44,8 @@ pub(super) struct ResultData {
     ranks: Vec<Rank>,
     choices: Vec<Choice>,
     rounds: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    round_indices: Vec<usize>,
     correct: i64,
     forced_all_in_win: bool,
     all_in_eliminated: bool,
@@ -218,6 +220,7 @@ pub(super) fn single_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resu
         ranks,
         choices,
         rounds: rounds.len() as i64,
+        round_indices: Vec::new(),
         correct,
         forced_all_in_win,
         all_in_eliminated,
@@ -239,6 +242,20 @@ pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resul
     {
         return Err(invalid_result());
     }
+    let round_indices = match args.get("roundIndices") {
+        Some(indices) => {
+            let indices: Vec<usize> =
+                serde_json::from_value(indices.clone()).map_err(|_| invalid_result())?;
+            if indices.len() != rounds as usize
+                || indices.last().is_some_and(|&i| i >= mode.max_rounds as usize)
+                || indices.windows(2).any(|w| w[0] >= w[1])
+            {
+                return Err(invalid_result());
+            }
+            indices
+        }
+        None => Vec::new(),
+    };
     let mut ids = HashSet::new();
     let mut ranks = Vec::with_capacity(list.len());
     let maximum = match mode.kind {
@@ -277,7 +294,7 @@ pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resul
                 .get("choices")
                 .and_then(Value::as_array)
                 .ok_or_else(invalid_result)?;
-            if choices.len() > rounds as usize {
+            if choices.len() != rounds as usize {
                 return Err(invalid_result());
             }
             choices
@@ -291,6 +308,7 @@ pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resul
         ranks,
         choices,
         rounds,
+        round_indices,
         correct,
         forced_all_in_win: args.get("forcedAllInWin").is_some_and(wire_bool),
         all_in_eliminated: args.get("allInEliminated").is_some_and(wire_bool),
@@ -306,7 +324,10 @@ fn contribution(
         .basic_scores()
         .filter(|scores| !scores.is_empty())
         .ok_or_else(|| RuleError::internal("争锋频道缺少基础贡献积分"))?;
-    let base = |i: usize| scores[i.min(scores.len() - 1)];
+    let base = |i: usize| {
+        let index = result.round_indices.get(i).copied().unwrap_or(i);
+        scores[index.min(scores.len() - 1)]
+    };
     let constants = activity.constants;
     let score: i64 = match mode.kind {
         ModeKind::Operation => {
@@ -344,6 +365,9 @@ fn comment(
     progress: &ResultData,
     high_score: bool,
 ) -> String {
+    if progress.rounds == 0 {
+        return String::new();
+    }
     activity
         .comments(mode.kind)
         .filter_map(|row| {

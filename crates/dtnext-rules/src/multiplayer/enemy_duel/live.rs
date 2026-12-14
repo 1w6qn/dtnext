@@ -57,7 +57,7 @@ impl Standing {
     }
 
     pub fn validate_bet(&self, mode: &Mode, round: u8, wager: Wager) -> Option<Wager> {
-        if self.funds == 0 {
+        if self.funds == 0 || i64::from(round) >= mode.max_rounds {
             return None;
         }
         let index = usize::from(round);
@@ -85,6 +85,12 @@ impl Standing {
         })
     }
 
+    pub fn enter_round(&mut self, mode: &Mode, round: u8) {
+        if self.shield == 1 || i64::from(round) >= mode.shield_rounds {
+            self.shield = 0;
+        }
+    }
+
     pub fn settle(&mut self, mode: &Mode, round: u8, result: u8, wager: Wager) {
         self.last = RoundScore {
             old: self.funds,
@@ -92,10 +98,10 @@ impl Standing {
             bet: wager.side,
             result,
         };
-        if self.funds == 0 {
+        if self.funds == 0 || result == 0 {
             return;
         }
-        self.rounds = round + 1;
+        self.rounds += 1;
         let picked = matches!(wager.side, 1 | 2);
         let won = picked && wager.side & result != 0;
         if won {
@@ -106,12 +112,10 @@ impl Standing {
             self.streak = 0;
         }
         if mode.kind == ModeKind::Stand {
-            if self.shield == 1 || i64::from(round) >= mode.shield_rounds {
-                self.shield = 0;
-            }
-            if !won && result != 0 && self.shield == 2 {
+            self.enter_round(mode, round);
+            if !won && self.shield == 2 {
                 self.shield = 1;
-            } else if !won && result != 0 {
+            } else if !won {
                 self.funds = 0;
             }
             self.choices.normal += 1;
@@ -134,7 +138,7 @@ impl Standing {
                     .funds
                     .saturating_add(cost.saturating_mul(multiplier as u32))
                     .min(mode.max_score as u32);
-            } else if result != 0 {
+            } else {
                 self.funds = if wager.all_in {
                     0
                 } else {
@@ -143,7 +147,7 @@ impl Standing {
             }
         }
         if self.funds > 0 {
-            self.survived = round + 1;
+            self.survived += 1;
         }
         self.last.new = self.funds;
     }
