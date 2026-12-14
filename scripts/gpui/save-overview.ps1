@@ -47,6 +47,7 @@ try {
                 $slot = $_
                 $members = [Collections.Generic.List[object]]::new()
                 $memberInstances = [Collections.Generic.List[object]]::new()
+                $editableSquad = $slot.Value.slots -is [array] -and $slot.Value.slots.Count -le 12
                 for ($i=0; $i -lt [Math]::Min(12, @($slot.Value.slots).Count); $i++) {
                     $member = $slot.Value.slots[$i]
                     $id = if ($member -and $member.charInstId -gt 0 -and $chars) {
@@ -56,10 +57,18 @@ try {
                     $members.Add($id)
                     $instance = $null
                     [ulong]$number = 0
-                    if ($member -and [ulong]::TryParse([string]$member.charInstId, [ref]$number) -and $number -gt 0) { $instance = $number }
+                    if ($null -ne $member) {
+                        if (($member.charInstId -is [long] -or $member.charInstId -is [int]) -and
+                            [ulong]::TryParse([string]$member.charInstId, [ref]$number) -and $number -gt 0 -and $number -le [int]::MaxValue) {
+                            $instance = $number
+                        } else {
+                            $editableSquad = $false
+                        }
+                    }
                     $memberInstances.Add($instance)
                 }
-                [ordered]@{id=$slot.Name;name=$slot.Value.name;members=$members.ToArray();memberInstances=$memberInstances.ToArray()}
+                [ordered]@{id=$slot.Name;name=$slot.Value.name;members=$members.ToArray();
+                    memberInstances=if ($editableSquad) { ,$memberInstances.ToArray() } else { $null }}
             }
         )
     }

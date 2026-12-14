@@ -631,6 +631,7 @@ impl Desktop {
                     let running = ui.tasks.busy();
                     ui.update_launch_task(cx);
                     if !running {
+                        ui.finish_squad_job();
                         ui.finish_save_write();
                         ui.tasks.remember_tool_result();
                         ui.match_startup_resource(cx);
@@ -689,6 +690,9 @@ impl Desktop {
         cx.notify();
     }
     fn local_service(&mut self, cx: &mut Context<Self>) {
+        if self.service.is_some() && self.block_squad_exit("停服", cx) {
+            return;
+        }
         if self.tasks.busy() {
             return;
         }
@@ -942,6 +946,9 @@ fn run() -> Result<()> {
                         let weak = desktop.downgrade();
                         window.on_window_should_close(cx, move |_, cx| {
                             weak.update(cx, |ui, cx| {
+                                if ui.block_squad_exit("关闭窗口", cx) {
+                                    return false;
+                                }
                                 ui.launch.cancel_guided();
                                 if ui.tasks.prevent_close() {
                                     cx.notify();
