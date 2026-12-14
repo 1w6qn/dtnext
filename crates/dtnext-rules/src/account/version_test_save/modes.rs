@@ -187,7 +187,8 @@ fn complete_mainss(state: &mut PlayerState, package: &Package, now: i64) -> Resu
             .and_then(|info| info.str("KeyItemId"))
             .filter(|key| !key.is_empty())
         {
-            if state.inventory_count(key) < 1 {
+            // 初建时发放，旧测试档保留既有行为；托管档更新不能补回已用的钥匙。
+            if !state.contains(super::MANAGED_ROSTER) && state.inventory_count(key) < 1 {
                 state.inventory_set(key, 1)?;
             }
         }

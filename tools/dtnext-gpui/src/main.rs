@@ -195,7 +195,7 @@ impl Desktop {
         let releases = resources.registry.root.clone().unwrap_or_else(|| repo.join("data/resources"));
         let empty = String::new();
         let game_directory = pages::connection::preferred_game_directory(&repo);
-        let prefer_maxed = launch_value("MAXED") == "1";
+        let prefer_maxed = matches!(launch_value("MAXED").as_str(), "" | "1");
         let (profiles, profile_error, profile_cleanup) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
             Ok(mut profiles) => {
                 let notice = match profiles.recycle_legacy(&repo) {
