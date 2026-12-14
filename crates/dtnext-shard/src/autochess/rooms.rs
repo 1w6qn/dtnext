@@ -311,17 +311,18 @@ impl RoomJournal {
             .and_then(|room| room.public_battle_expire(uid, now)))
     }
 
-    pub fn sync_team(
-        &self,
+    pub fn sync_team<'a>(
+        &'a self,
         state: &mut PlayerState,
         uid: &str,
         activity: &str,
         data: &AutoChessData,
         now: i64,
         phase_now: i64,
+        endpoint: Option<(&Value, &mut Option<RoomLock<'a>>)>,
     ) -> Result<Option<Value>, ShardError> {
-        let _lock = self.lock()?;
-        let Some(room) = self
+        let frames = self.lock()?;
+        let Some(mut room) = self
             .active(uid, Some(state), [data], phase_now, now)?
             .filter(|room| room.activity() == activity)
         else {
@@ -332,7 +333,20 @@ impl RoomJournal {
             season::clear_stale_team(state, activity)?;
             return Ok(None);
         }
-        season::set_team(state, activity, room.team(uid)?)?;
+        let mut team = room.team(uid)?;
+        // 后台刷新没有请求主机；只有客户端发起的同步才知道本次可达地址。
+        if let Some((endpoint, held)) = endpoint {
+            if let Some(address) = endpoint.as_str().filter(|s| !s.is_empty()) {
+                if team["serverAddress"] != address {
+                    room.set_address(uid, address)?;
+                    self.prepare_room(uid, state, &room, &members(&room), phase_now, frames, held)?;
+                    team = room.team(uid)?;
+                }
+            } else {
+                team = json!({"teamId":"", "serverAddress":"", "serverToken":""});
+            }
+        }
+        season::set_team(state, activity, team)?;
         Ok(Some(room.summary(uid)?))
     }
 

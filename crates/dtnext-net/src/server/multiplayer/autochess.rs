@@ -34,9 +34,7 @@ pub(crate) async fn sync_info(
     ctx: PostContext<'_>,
     request: request::ActAutoChessSyncInfoRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"actId": request.act_id});
-    execute(&ctx, now, "syncInfo", args).await
+    season_sync_info(ctx, request).await
 }
 
 pub(crate) async fn season_sync_info(
@@ -112,10 +110,14 @@ pub(crate) async fn get_scene_info(
     request: request::ActAutoChessGetSceneInfoRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
+    // A persisted room address may belong to another instance after a restart.
+    let Some(address) = ctx.state.autochess_address(ctx.host) else {
+        return service_unavailable();
+    };
     let args = json!({
         "actId": request.act_id,
         "gameId": request.game_id,
-        "serverAddress": ctx.state.autochess_address(ctx.host),
+        "serverAddress": address,
     });
     execute(&ctx, now, "getSceneInfo", args).await
 }
