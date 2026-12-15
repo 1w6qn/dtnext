@@ -4,14 +4,14 @@
 
 ## 从游戏外启动
 
-桌面操作从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，在仓库根目录用 PowerShell 7 执行 `pwsh -NoProfile -File scripts/start-gpui.ps1`，并按需加上参数。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `pwsh -NoProfile -File scripts/start-gpui.ps1 -BuildOnly -Offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
+桌面操作从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，在仓库根目录用 PowerShell 7 执行 `./dev.ps1 run gui`。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `./dev.ps1 run gui -BuildOnly -Offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
 
 可从[鹰角官网下载页](https://ak.hypergryph.com/download)安装国服 PC 游戏。GUI 打开后自动检测安装目录。检测依次查看已登记安装、运行中的游戏、鹰角启动器注册信息和常见非 C 盘路径，仅接受文件完整且主程序签名有效的安装。在「设置 → 游戏安装」可查看命中结果、重新检测或选目录；同一来源命中多个安装时不会擅自选择。
 
 通过命令行启动时先正常退出游戏，在仓库根目录使用 PowerShell 7。PC 客户端需要匹配的运行时桥与代理。例如，指定内容包和种子存档后启动私服：
 
 ```powershell
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -SeedSave "<player.json>" -Package "data/pkg/<content_hash>"
+./dev.ps1 run client -Mode Private -SeedSave "<player.json>" -Package "data/pkg/<content_hash>"
 ```
 
 `Private` 复用 `start-client-service.ps1`：构建服务与桥、备份配置、启动隔离服务，就绪后启动游戏。游戏端口默认 8443，管理端口默认 8444，监听本机回环；已有合适产物可追加 `-SkipBuild` 复用。
@@ -27,10 +27,10 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -SeedSave "<player.
 游戏关闭时可用：
 
 ```powershell
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
+./dev.ps1 run client -Mode Official
 ```
 
-`-ConfigureOnly` 只保存下次启动使用的模式。例如 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用 F8 面板。
+`-ConfigureOnly` 只保存下次启动使用的模式。例如 `./dev.ps1 run client -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用 F8 面板。
 
 ## 常用参数
 
@@ -57,7 +57,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 
 ## 漫游历史活动
 
-Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI 的「历史活动」页进入。直接打开历史页可运行 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode History`。页面自动读取所选发布的活动目录。按名称或 ID 搜索，选中原版或复刻，再选择存档槽和时段。自动模式使用新槽首日或已有槽上次停留的时间，也可指定作战日或领奖期。找不到期次时可用 `-Package <目录>` 打开另一内容包。
+Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI 的「历史活动」页进入。直接打开历史页可运行 `./dev.ps1 run client -Mode History`。页面自动读取所选发布的活动目录。按名称或 ID 搜索，选中原版或复刻，再选择存档槽和时段。自动模式使用新槽首日或已有槽上次停留的时间，也可指定作战日或领奖期。找不到期次时可用 `-Package <目录>` 打开另一内容包。
 
 在「历史活动 → 已有存档」按来源、活动期次、槽名、内容哈希和上次业务时间辨认原档。默认只读查找 `run/activity-history` 和 `run/native-gui/history`，显式指定历史根目录时只查该目录。缺少原包时，点「打开本机资源」恢复或导入对应发布，返回「历史活动」会自动刷新已有存档。在外部补回文件后，点「刷新存档与原包」。时钟不可读时先检查存档占用和完整性。「选回原包」只核对期次和原档时钟，不会启动游戏或改写存档。
 
@@ -81,7 +81,7 @@ cargo run --offline -p dtnext-bin -- --package $pkg --history-activity act29sre
 
 同一内容包、活动 ID 和存档槽共用 `run/activity-history/<content_hash>/act-<activity_id>/slot-<slot>` 下的独立进度。默认槽只允许向前推进；想从更早节点重玩，加 `--history-slot <新名称>`，不会覆盖原槽。可加 `--seed-save <旧存档.json>` 新建同一期的种子档，种子刷新时间不得晚于所选时刻。不同包之间不自动迁移存档。
 
-PC 客户端已安装桥时，关闭游戏后运行 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -ConfigureOnly -Port 18444`，然后手动启动匹配该期的客户端。漫游服务默认监听 `127.0.0.1:18444`；选择其他端口时，`--listen` 和上述 `-Port` 保持一致。退出客户端后可用相同命令把 `-Port` 改回普通私服端口，或按上文恢复官服。
+PC 客户端已安装桥时，关闭游戏后运行 `./dev.ps1 run client -Mode Private -ConfigureOnly -Port 18444`，然后手动启动匹配该期的客户端。漫游服务默认监听 `127.0.0.1:18444`；选择其他端口时，`--listen` 和上述 `-Port` 保持一致。退出客户端后可用相同命令把 `-Port` 改回普通私服端口，或按上文恢复官服。
 
 时间表来自所选内容包，不是玩法完成度清单。已移除的旧玩法仍需规则实现及对应客户端和资源。手动分发仍可用 `--asset-profile <文件.toml>`，不能与自动匹配同时启用。
 
@@ -91,7 +91,7 @@ PC 客户端已安装桥时，关闭游戏后运行 `pwsh -NoProfile -File scrip
 
 ```powershell
 cargo run --offline -p dtnext-bin -- --package $pkg --history-activity act55side --history-assets windows
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -ConfigureOnly -Port 18444 -HistoryResources
+./dev.ps1 run client -Mode Private -ConfigureOnly -Port 18444 -HistoryResources
 ```
 
 服务器使用 `data/resource-cache/resource-history/<Platform>/index.csv`。可用 `--history-asset-root` 指定另一份归档。自动选择只考虑同平台国服、原活动开场前七天到所选时间（领奖期不越过原作战截止）的已验证清单，且清单必须包含该活动的资源标识。已有原版只需归档一次；可通过 `--history-resource-version` 精确指定已登记版本，但不能越过所选时点。没有合适版本时明确失败，不混用其他平台、不拼接其他活动、不伪造资源。

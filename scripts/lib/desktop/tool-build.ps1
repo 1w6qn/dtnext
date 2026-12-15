@@ -43,9 +43,9 @@ function Invoke-VersionedCargo {
                 if (-not $file) { continue }
                 $name = [IO.Path]::GetFileName($file)
                 $id = $names[$name]
-                if($id -and [IO.File]::Exists($file)) {
+                if([IO.File]::Exists($file)) {
                     $reported[$name] = $file
-                    if($event.fresh -eq $false){$artifacts[$id]=@{file=$file;version=$version}}
+                    if($id -and $event.fresh -eq $false){$artifacts[$id]=@{file=$file;version=$version}}
                 }
             }
         }

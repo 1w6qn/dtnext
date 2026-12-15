@@ -43,14 +43,19 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 
 ## 按需构建与检查
 
-需要构建产物时，在仓库根目录执行以下 PowerShell 命令。脚本通过 `scripts/env.ps1` 使用 `tmp/rust` 下的本地 Rust 工具链；本机 MinGW 链接器路径在 `.cargo/config.toml`，换机器时先核对路径。
+在仓库根目录用 PowerShell 7+ 运行 [dev.ps1](dev.ps1)。`./dev.ps1 help` 列出任务和可运行工具。构建脚本通过 `scripts/env.ps1` 使用 `tmp/rust` 下的本地 Rust 工具链，本机 MinGW 链接器路径在 `.cargo/config.toml`，换机器时先核对路径。
 
 ```powershell
-pwsh -NoProfile -File scripts/build.ps1          # debug workspace 构建
-pwsh -NoProfile -File scripts/build.ps1 -Release # 需要 release 产物时
+./dev.ps1 check -Plan                  # 预览相对 HEAD 的改动及未跟踪文件涉及的检查
+./dev.ps1 check dtnext-rules server    # 仅检查指定包或工具，也可传源码文件路径
+./dev.ps1 build -ServerOnly            # 只构建服务端，去掉 -ServerOnly 构建主工作区
+./dev.ps1 build -Release               # release 工作区构建
+./dev.ps1 run data-package --help      # 按工具目录构建并运行，后续参数交给工具
 ```
 
-直接调用 Cargo 前先执行 `. ./scripts/env.ps1`。按改动范围选择构建目标，避免无关的全仓格式化。
+`check` 未指定目标时读取本地改动，合并同一工作区的 Cargo 包，分别处理独立工具、GPUI、契约一致性、验收目录和 PowerShell 语法。根 Cargo 清单、锁文件或链接配置变更会选中主工作区。参数 `-Offline` 禁用 Cargo 联网。工作树含其他任务的改动时显式指定本轮目标。检查不启动客户端，按路由查手工验收步骤见[审计流程](docs/audit/workflow.md#pc-隔离回归先落检查点再人工操作)。
+
+直接调用 Cargo 前先执行 `. ./scripts/env.ps1`。开发构建仅保留工作区代码的调试行号，需要查看局部变量时在构建前设置 `$env:CARGO_PROFILE_DEV_DEBUG = '2'`。避免无关的全仓格式化。
 
 **本项目不新增自动化测试**（约定见 `docs/design.md` 开头）。默认只审阅本轮差异；文档、注释和格式调整不触发构建。确需确认编译时，仅对受影响 crate 做一次检查或构建，已有成功结果直接复用。
 
@@ -61,9 +66,9 @@ pwsh -NoProfile -File scripts/build.ps1 -Release # 需要 release 产物时
 修改端点时编辑 `contracts/` 中对应清单，并更新处理分支；`crates/dtnext-contract/src/generated.rs` 由生成器维护。
 
 ```powershell
-pwsh -NoProfile -File scripts/contract.ps1         # 重新生成
-pwsh -NoProfile -File scripts/contract.ps1 -Check  # 按需核对生成文件
-pwsh -NoProfile -File scripts/contract.ps1 -Report # 按需查看覆盖情况
+./dev.ps1 contract         # 重新生成
+./dev.ps1 contract -Check  # 按需核对生成文件
+./dev.ps1 contract -Report # 按需查看覆盖情况
 ```
 
 客户端类型映射来自外部反编译树；修改该映射时使用 `scripts/type-map.ps1 -Reference <目录>`（或设置 `ARKNIGHTS_REF`），并核对 `contracts/type-overrides.json` 中的人工覆盖。
