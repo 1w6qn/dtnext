@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 mod envelope;
 mod guide;
+mod work;
 
 struct Roster {
     id: String,
@@ -266,17 +267,32 @@ pub(super) fn run(
     let last_visit = shifts.iter().rposition(|s| s.visit_at_end);
     let terminal = |i| i + 1 == shifts.len() || last_visit == Some(i);
     let mut visits = vec![0_i64; shifts.len() + 1];
+    let mut seconds = vec![0_i64; shifts.len() + 1];
     for (i, s) in shifts.iter().enumerate().rev() {
         visits[i] = visits[i + 1] + i64::from(s.visit_at_end);
+        seconds[i] = if visits[i] == 0 {
+            0
+        } else {
+            seconds[i + 1] + s.end - s.start
+        };
     }
     let envelope = envelope::Envelope::new(model, &mut initial.state.fork(), shifts[0].start);
-    let ceiling = envelope
-        .as_ref()
-        .map(|e| e.ceiling(model, &initial, visits[0]));
+    let ceiling = envelope.as_ref().map(|e| {
+        e.ceiling(
+            model,
+            &initial,
+            visits[0],
+            shifts[0].start,
+            seconds[0],
+            true,
+        )
+    });
     if let Some(top) = &ceiling {
         for (target, goal, upper) in model.targets(&top.top) {
-            ensure!(goal <= upper,
-                "no feasible joint schedule: {target} target {goal} exceeds capacity upper bound {upper}");
+            ensure!(
+                goal <= upper,
+                "no feasible joint schedule: {target} target {goal} exceeds production upper bound {upper}"
+            );
         }
     }
     let mut pruned = 0usize;
@@ -315,8 +331,12 @@ pub(super) fn run(
                 model,
                 &opening,
                 &seed.best,
-                shifts[0].start,
+                shifts[0],
                 allowance / shifts.len(),
+                envelope
+                    .as_ref()
+                    .and_then(|e| e.work.as_ref())
+                    .map(|w| &w.speed),
             )?;
             projections = hints.projections;
             while let Some(child) = hints.next(model, &opening, &pool, shifts, &mut per_shift)? {
@@ -333,7 +353,14 @@ pub(super) fn run(
         let frame = &mut stack[depth];
         if !frame.done {
             if let (Some(bound), None) = (&envelope, frame.ceiling) {
-                let top = bound.ceiling(model, &frame.node, visits[depth]);
+                let top = bound.ceiling(
+                    model,
+                    &frame.node,
+                    visits[depth],
+                    shifts[depth].start,
+                    seconds[depth],
+                    false,
+                );
                 frame.ceiling = Some(top.rank);
                 frame.done = model
                     .targets(&top.top)
@@ -443,7 +470,14 @@ pub(super) fn run(
         "evaluationsByPeriod":per_shift, "rejected":rejected, "merged":merged,
         "visitedLeaves":leaves, "feasibleLeaves":feasible,
         "guidedEvaluations":guided,"speedProjections":projections,"prunedSubtrees":pruned,
-        "capacityRelaxation":ceiling.as_ref().map(|n| json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars})),
+        "capacityRelaxation":ceiling.as_ref().map(|n| n.capacity.clone().unwrap_or_else(||json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars}))),
+        "workRelaxation":ceiling.as_ref().and_then(|n| {
+            n.capacity.as_ref()?;
+            let speed = &envelope.as_ref()?.work.as_ref()?.speed;
+            Some(json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars,
+                "seconds":seconds[0],"totalRatePer10000":speed.total_rate,
+                "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms}))
+        }),
         "lowerBound":bound, "upperBound":upper,
         "objectiveGap":upper.zip(bound).map(|(hi,lo)| hi-lo),
     });

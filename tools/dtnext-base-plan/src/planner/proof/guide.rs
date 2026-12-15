@@ -76,14 +76,95 @@ fn speed(model: &Model<'_>, state: &mut PlayerState, kind: &str) -> i64 {
         .sum()
 }
 
+fn production_teams(
+    model: &Model<'_>,
+    sample: &mut PlayerState,
+    shift: Shift,
+    profile: &rules::room_speed::ManufactureSpeedCeiling,
+    control: &Room,
+) -> Vec<Vec<Action>> {
+    let mut crew = profile.control.clone();
+    for id in room_ids(sample, &control.id) {
+        if crew.len() < control.seats && !crew.contains(&id) {
+            crew.push(id);
+        }
+    }
+    let mut reserved: BTreeSet<_> = crew.iter().copied().collect();
+    let mut factories = Vec::new();
+    for r in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+        if r.auto_assignment
+            && current_formula(sample, &r.id)
+                .and_then(|id| model.formulas.get(&id))
+                .is_some_and(|f| f.item_id == GOLD_BAR)
+        {
+            factories.push(r);
+        } else {
+            reserved.extend(room_ids(sample, &r.id));
+        }
+    }
+    factories.sort_by_key(|r| {
+        (sample
+            .get_f64(&["building", "rooms", "MANUFACTURE", &r.id, "buff", "speed"])
+            .unwrap_or_default()
+            * 10000.0)
+            .round() as i64
+    });
+    let mut preferred = Vec::new();
+    for &id in &profile.production {
+        let key = id.to_string();
+        if sample
+            .get_f64(&["building", "chars", &key, "ap"])
+            .unwrap_or_default()
+            < (shift.end - shift.start) as f64 * rules::mood::MOOD_AP_PER_POINT as f64 / 3600.0
+            || reserved.contains(&id)
+        {
+            continue;
+        }
+        let Some(op) = sample.get(&["troop", "chars", &key]) else {
+            continue;
+        };
+        let buffs = rules::building_skills::active_buffs(
+            model.package,
+            op["charId"].as_str().unwrap_or_default(),
+            level(&op),
+            op["evolvePhase"].as_i64().unwrap_or_default(),
+            "MANUFACTURE",
+            false,
+        );
+        if buffs.iter().any(|b| b.description.contains("归零")) {
+            continue;
+        }
+        if buffs
+            .iter()
+            .any(|b| b.targets.iter().any(|t| t == "F_GOLD"))
+        {
+            preferred.push(id);
+        }
+    }
+    let mut variants = vec![vec![Action::Assign(control.id.clone(), crew)]];
+    let mut available = preferred.into_iter();
+    for r in factories {
+        let team: Vec<_> = available.by_ref().take(r.seats).collect();
+        if team.len() < r.seats {
+            break;
+        }
+        let mut next = variants.last().unwrap().clone();
+        next.push(Action::Assign(r.id.clone(), team));
+        variants.push(next);
+    }
+    variants
+}
+
 impl Guide {
     pub(super) fn new(
         model: &Model<'_>,
         opening: &Node,
         seed: &Node,
-        start: i64,
+        first_shift: Shift,
         count: usize,
+        profile: Option<&rules::room_speed::ManufactureSpeedCeiling>,
     ) -> Result<Self> {
+        let start = first_shift.start;
         let base = seed
             .steps
             .iter()
@@ -232,6 +313,32 @@ impl Guide {
                 line[0].extend_from_slice(actions);
                 premium.push(line.clone());
                 lines.push_back(line);
+            }
+        }
+        // 中枢技能可能需要搭档，单换一人测不到组合收益。保留原班和高价订单两类起点。
+        if let Some((profile, control)) = profile.zip(
+            model
+                .rooms
+                .iter()
+                .find(|r| r.auto_assignment && r.kind == "CONTROL"),
+        ) {
+            for variant in production_teams(model, &mut sample, first_shift, profile, control) {
+                for first in std::iter::once(&base).chain(&premium) {
+                    if lines.len() >= count {
+                        break;
+                    }
+                    let mut line = first.clone();
+                    line[0].extend_from_slice(&variant);
+                    lines.push_back(line.clone());
+                    if line.len() > 1 {
+                        for actions in &mut line[1..] {
+                            actions.retain(|a| !matches!(a, Action::Formula(..)));
+                        }
+                        if !lines.contains(&line) {
+                            lines.push_back(line);
+                        }
+                    }
+                }
             }
         }
         // 追加收益依赖实际能交多少单，同时尝试提高中枢与赤金生产效率。

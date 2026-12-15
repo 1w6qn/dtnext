@@ -305,6 +305,95 @@ pub fn resource_pool_from_active(
     Ok(pool)
 }
 
+/// 固定布局和养成下放宽派驻冲突。该包资源产出随人数、等级单调不减，
+/// 心情条件只有大于 12 和不超过 12 两档，转化不消耗源点数。
+pub(crate) fn production_pool_ceiling(
+    package: &Package,
+    state: &mut PlayerState,
+) -> Option<HashMap<String, i64>> {
+    if package.content_hash != "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3"
+        || !local_dorm_points_enabled(state)
+        || !facility_level_scope_enabled(state)
+    {
+        return None;
+    }
+    crate::accrue::building_clock(state)?;
+    let slots = room_slots_of(state);
+    // 缺失 roomId 的槽位在心情投影中仍可能计入设施等级。
+    if slots.len() != state.object_len(&["building", "roomSlots"])? {
+        return None;
+    }
+    let mut occupied = BTreeSet::new();
+    let mut rooms = BTreeSet::new();
+    let mut dorm = DormRoom { level: 0, occupants: 0 };
+    let mut dorm_seats = 0_i64;
+    for (_, room, level, members) in &slots {
+        if *level < 0 || members.iter().any(|inst| !occupied.insert(*inst)) {
+            return None;
+        }
+        rooms.insert(room.as_str());
+        if room == "DORMITORY" {
+            let capacity = if *level > 0 {
+                crate::room::room_capacity(package, room, *level)?
+            } else {
+                0
+            };
+            let seats = capacity.max(i64::try_from(members.len()).ok()?);
+            dorm_seats = dorm_seats.checked_add(seats)?;
+            dorm.level = dorm.level.max(*level);
+            dorm.occupants = dorm.occupants.max(seats);
+        }
+    }
+    let mut ctx = ctx_from_slots(&slots, true);
+    ctx.dorm_occupants = dorm_seats;
+
+    let mut roster = Vec::new();
+    let mut sources = Vec::new();
+    for key in state.object_keys(&["troop", "chars"])? {
+        let id = state.get_str(&["troop", "chars", &key, "charId"])?;
+        let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
+        let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
+        roster.push(key.parse::<i64>().ok()?);
+        for &room in &rooms {
+            let buffs = active_buffs_with_slot_selection(
+                package, &id, level, phase, room, false, true,
+            );
+            if !buffs.is_empty() {
+                sources.push((room, buffs));
+            }
+        }
+    }
+    let mut counts = |term: fn(&str) -> Option<String>| {
+        let terms = sources.iter().flat_map(|(_, buffs)| buffs)
+            .filter_map(|buff| term(&buff.description));
+        term_counts(state, package, &roster, terms)
+    };
+    ctx.control_factions = counts(control_faction_term);
+    ctx.external_factions = counts(external_faction_term);
+    ctx.work_tag_counts = counts(work_facility_term);
+
+    let mut pool = HashMap::new();
+    let mut rules = Vec::new();
+    for (room, buffs) in sources {
+        let local = (room == "DORMITORY").then_some(dorm);
+        let mut best = HashMap::new();
+        for ap in [0.0, MAX_AP as f64] {
+            for (tag, points) in produce_for_room(&buffs, &ctx, Some(ap), local) {
+                let value = best.entry(tag).or_insert(0_i64);
+                *value = (*value).max(points);
+            }
+        }
+        for (tag, points) in best {
+            let sum = pool.entry(tag).or_insert(0_i64);
+            *sum = sum.checked_add(points)?;
+        }
+        rules.extend(transformation_rules(&buffs));
+    }
+    apply_rules(&mut pool, &rules).ok()?;
+    pool.retain(|_, value| *value > 0);
+    Some(pool)
+}
+
 /// 解析出的富文本数值：值与是否带 `%`。
 #[derive(Debug, Clone, Copy)]
 struct TagNumber {
