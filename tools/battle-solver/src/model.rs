@@ -55,6 +55,7 @@ pub struct Deploy {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
+    Crate { at: f64, cell: Cell, cost: i32 },
     Deploy { at: f64, choice: Deploy },
     Skill { at: f64, operator: usize },
 }

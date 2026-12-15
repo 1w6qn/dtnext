@@ -219,7 +219,8 @@ fn proposals(
                             cell,
                             direction,
                         },
-                        score: best_score * battle.feedback.site_weight(op, cell),
+                        score: best_score * battle.feedback.site_weight(op, cell)
+                            * battle.feedback.tile_weight(cell, &parent.choices, battle.roster),
                     });
                 }
             }

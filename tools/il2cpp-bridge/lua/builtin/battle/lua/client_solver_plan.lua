@@ -2,7 +2,8 @@
 local B=DTNEXT_BATTLE
 local Q={}
 local facing={up=0,right=1,down=2,left=3}
-local opcode={deploy=0,retreat=1,skill=2}
+local opcode={deploy=0,stageDeploy=0,retreat=1,skill=2}
+local crateId='trap_001_crate'
 local function number(value) return B.number(value) or B.enum(value) end
 local function check(member,field,actual)
   local expected=member[field]
@@ -26,10 +27,14 @@ function Q.validate(plan,stage,difficulty,version)
     members[member.charId]=member
   end
   for i,action in ipairs(plan.actions) do
-    local member=assert(members[action.charId],'unknown character at action '..i)
+    local member=members[action.charId]
+    assert(member or (action.type=='stageDeploy' and action.charId==crateId),'unknown character at action '..i)
     assert(action.at>=at and action.at<math.huge,'invalid time at action '..i)
     at=action.at
-    if action.type=='deploy' then
+    if action.type=='stageDeploy' then
+      assert(action.charId==crateId and action.direction=='up' and action.row%1==0 and action.col%1==0
+        and action.cost>=0,'invalid stage device at action '..i)
+    elseif action.type=='deploy' then
       assert(not deployed[action.charId] and facing[action.direction] and action.row%1==0 and action.col%1==0,
         'invalid deployment at action '..i)
       deployed[action.charId]=action
@@ -101,7 +106,12 @@ function Q.verify(plan,c,host,operations)
     ids[data.id],used[uid],expected[data.id]=uid,true,nil
   end
   for i,operation in ipairs(operations) do
-    assert(ids[operation.charId]==operation.uid,'native operator ID changed at action '..i)
+    if plan.actions[i].type=='stageDeploy' then
+      assert(operation.stageCard and operation.charId==crateId and not used[operation.uid],
+        'invalid stage device identity at action '..i)
+    else
+      assert(ids[operation.charId]==operation.uid,'native operator ID changed at action '..i)
+    end
   end
   return ids
 end
@@ -127,6 +137,19 @@ local function findCard(c,uid,charId)
     if card and card.uniqueId==uid and card.data.id==charId then return card end
   end
 end
+-- 关卡装置不在自有编队内，按本局牌组重新绑定，不能套用上一局 UID。
+local function stageCard(c,action)
+  local cards=c:GetDeck(c.playerSide).cards
+  local selected
+  for i=0,(cards.Count or cards.Length)-1 do
+    local card=cards[i]
+    if card and card.data.id==crateId and card.readyToSpawn then
+      assert(number(card.cost)==action.cost,'stage device cost differs from plan')
+      if not selected or card.uniqueId<selected.uniqueId then selected=card end
+    end
+  end
+  return selected
+end
 local function ready(c,cmd)
   if cmd.op==0 then
     local card=findCard(c,cmd.uid,cmd.charId)
@@ -143,7 +166,7 @@ function Q.bind(j,c,host)
   local ids=Q.verify(plan,c,host,j.operations)
   assert(number(c:GetLifePoint(c.playerSide))==plan.maxLife,'initial life differs from plan')
   for i,action in ipairs(plan.actions) do
-    if action.type=='deploy' then
+    if opcode[action.type]==0 then
       assert(action.row>=0 and action.row<c.map.height and action.col>=0 and action.col<c.map.width
         and c.map:GetTile(action.row,action.col),'invalid native tile at action '..i)
     end
@@ -159,8 +182,15 @@ function Q.bind(j,c,host)
     assert(delta and delta>0,'native frame duration unavailable')
     local latest=action.at+plan.windowTicks*delta
     assert(now<=latest,'missed native time window at action '..i)
-    local tile=action.type=='deploy' and action or deployed[action.charId]
-    local cmd={op=opcode[action.type],uid=ids[action.charId],charId=action.charId,
+    local tile=opcode[action.type]==0 and action or deployed[action.charId]
+    local uid=ids[action.charId]
+    local device=action.type=='stageDeploy'
+    if device then
+      local card=stageCard(c,action)
+      if not card then return end
+      uid=assert(number(card.uniqueId),'missing device identity')
+    end
+    local cmd={op=opcode[action.type],uid=uid,charId=action.charId,stageCard=device or nil,
       tick=tick,row=tile.row,col=tile.col,facing=facing[action.direction],actionIndex=i,
       plannedTime=action.at,submittedTime=now,latestTime=latest}
     if ready(c,cmd) then return cmd end
@@ -168,7 +198,7 @@ function Q.bind(j,c,host)
   local function confirm(cmd)
     assert(cmd.timestamp>=cmd.submittedTime and cmd.timestamp<=cmd.latestTime,
       'native action timestamp outside plan window at action '..cmd.actionIndex)
-    if cmd.op==0 then deployed[cmd.charId]=cmd
+    if cmd.op==0 and not cmd.stageCard then deployed[cmd.charId]=cmd
     elseif cmd.op==1 then deployed[cmd.charId]=nil end
   end
   local function requiredCost(charId)

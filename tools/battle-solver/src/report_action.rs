@@ -39,6 +39,7 @@ pub enum ActionKind<'a> {
 
 pub fn stage_card_name(id: &str) -> Option<&'static str> {
     match id {
+        "trap_001_crate" => Some("障碍物"),
         "trap_049_candle" => Some("骑士之徽"),
         "trap_012_mine" => Some("干扰地雷"),
         "trap_006_antidr" => Some("干扰装置"),

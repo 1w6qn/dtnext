@@ -44,7 +44,9 @@ fn attempt(dir: &Path, sealed: &Sealed) -> Result<Value> {
         "elapsedMs":result["elapsedMs"],"status":result["status"],"reason":result["reason"],
         "checkOnly":req["checkOnly"],"verified":false,"startedNs":started,
         "solveMs":sealed.solution["elapsedMs"],"evaluations":sealed.solution["evaluations"],
-        "solveStatus":sealed.solution["status"],"speed":req["speed"]
+        "solveStatus":sealed.solution["status"],"speed":req["speed"],
+        "withoutCrates":sealed.request["revision"]["withoutCrates"] == true,
+        "parentPlanId":sealed.request["revision"]["parentPlanId"]
     });
     let initial = dir.join("initial.json");
     if !initial.try_exists()? && result["status"] != "replayed_match" {
@@ -72,7 +74,24 @@ fn attempt(dir: &Path, sealed: &Sealed) -> Result<Value> {
     ] {
         row[key] = first[key].clone();
     }
+    let path = dir.join("replay.json");
+    if result["status"] != "replayed_match" && !path.try_exists()? {
+        return Ok(row);
+    }
+    let bytes = fs::read(path)?;
+    ensure!(
+        result
+            .get("replaySha256")
+            .is_none_or(|sha| sha == &practice::digest(&bytes)),
+        "复验回执摘要不匹配"
+    );
+    let replay: Value = serde_json::from_slice(&bytes)?;
+    let last = &replay["state"];
+    let speed = req["speed"].as_str().context("缺少请求倍率")?.parse()?;
+    row["replayOutcome"] = last["replayOutcome"].clone();
     if result["status"] != "replayed_match" {
+        row["firstDivergence"] = last["firstDivergence"].clone();
+        row["replayDefeat"] = json!(practice::replay_defeat(&sealed.plan, first, last, speed));
         return Ok(row);
     }
     let formation = read_json(&dir.join("formation.json"))?;
@@ -83,8 +102,6 @@ fn attempt(dir: &Path, sealed: &Sealed) -> Result<Value> {
             && formation["state"]["planId"] == sealed.plan_id,
         "缺少匹配的编队回读"
     );
-    let replay = read_json(&dir.join("replay.json"))?;
-    let last = &replay["state"];
     for state in [first, last] {
         ensure!(
             state["source"] == "plan"
@@ -96,7 +113,6 @@ fn attempt(dir: &Path, sealed: &Sealed) -> Result<Value> {
             "原生回执不属于该方案"
         );
     }
-    let speed = req["speed"].as_str().context("缺少请求倍率")?.parse()?;
     practice::verify_replay(&sealed.plan, first, last, speed)?;
     row["verified"] = json!(true);
     Ok(row)
@@ -105,6 +121,8 @@ fn attempt(dir: &Path, sealed: &Sealed) -> Result<Value> {
 fn failure_kind(row: &Value) -> &'static str {
     let first = &row["firstDivergence"];
     match first["phase"].as_str() {
+        Some("replay") if row["replayDefeat"] == true => "replayDefeat",
+        Some("replay") => "replayError",
         Some("settlement") => "settlement",
         Some("operation") if row["life"] == 0 && row["firstLeak"].is_object() => "earlyDefeat",
         Some("operation") if first["occupiedBy"].is_string() => "occupied",
@@ -153,6 +171,8 @@ pub(super) fn attach(inventory: &mut Value, root: &Path) -> Result<()> {
     let mut failures = BTreeMap::<&str, usize>::new();
     let mut verified = 0;
     let mut total = 0;
+    let mut controls = 0;
+    let mut controls_verified = 0;
     let mut stages: BTreeMap<String, &mut Value> = inventory["stages"]
         .as_array_mut()
         .unwrap()
@@ -192,6 +212,12 @@ pub(super) fn attach(inventory: &mut Value, root: &Path) -> Result<()> {
                     Ok(row) if seen.insert(row["attemptId"].as_str().unwrap().to_owned()) => {
                         if row["checkOnly"] == false {
                             total += 1;
+                            if row["withoutCrates"] == true {
+                                controls += 1;
+                                if row["verified"] == true {
+                                    controls_verified += 1;
+                                }
+                            }
                         }
                         if row["verified"] == true {
                             verified += 1;
@@ -247,6 +273,7 @@ pub(super) fn attach(inventory: &mut Value, root: &Path) -> Result<()> {
         *coverage.entry(status).or_default() += 1;
     }
     inventory["summary"]["native"] = json!({"stages":coverage,"attempts":total,
+        "withoutCrates":{"attempts":controls,"verified":controls_verified},
         "verifiedAttempts":verified,"failureCounts":failures,"rejectedRecords":rejected.len(),"incompleteAttempts":incomplete.len()});
     inventory["incompleteAttempts"] = json!(incomplete);
     inventory["rejectedRecords"] = json!(rejected);

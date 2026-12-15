@@ -334,7 +334,18 @@ pub fn execute(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
         "elapsedMs":start.elapsed().as_millis(),"evidence":attempt.dir,"solverProcess":process_resources()});
     let initial = attempt.dir.join("initial.json");
     if initial.try_exists()? {
-        summary["initialSha256"] = json!(digest(&fs::read(initial)?));
+        summary["initialSha256"] = json!(digest(&fs::read(&initial)?));
+    }
+    let replay = attempt.dir.join("replay.json");
+    if replay.try_exists()? {
+        let bytes = fs::read(replay)?;
+        summary["replaySha256"] = json!(digest(&bytes));
+        if result.is_err() && initial.try_exists()? {
+            let last: Value = serde_json::from_slice(&bytes)?;
+            if replay_defeat(&plan, &input::read_json(&initial)?["state"], &last["state"], attempt.args.speed.parse()?) {
+                summary["replayDefeat"] = json!(true);
+            }
+        }
     }
     match &result {
         Ok(status) => summary["status"] = json!(status),
@@ -545,6 +556,11 @@ fn verify_operations(plan: &Value, first: &Value) -> Result<()> {
             "第 {index} 步干员、顺序或时间不符"
         );
         let (opcode, tile) = match action["type"].as_str() {
+            Some("stageDeploy") => {
+                ensure!(op["stageCard"] == true && id == "trap_001_crate" && op["facing"] == 0
+                    && action["direction"] == "up", "第 {index} 步关卡装置或朝向不符");
+                (0, action)
+            }
             Some("deploy") => {
                 let facing = match action["direction"].as_str() {
                     Some("up") => 0,
@@ -574,24 +590,26 @@ fn verify_operations(plan: &Value, first: &Value) -> Result<()> {
     Ok(())
 }
 
+// 仅接受原生回放队列耗尽后给出的明确漏怪战败。同步、超时和操作错误都须停下排查。
+pub fn replay_defeat(plan: &Value, first: &Value, last: &Value, speed: u8) -> bool {
+    let outcome = &last["replayOutcome"];
+    last["status"] == "recheck_blocked" && last["verified"] == false
+        && last["firstDivergence"]["phase"] == "replay"
+        && last["reason"].as_str().is_some_and(|s| s.ends_with("native recheck result differs: result"))
+        && outcome["result"] == 2 && outcome["life"] == 0
+        && outcome["leaks"].as_u64().is_some_and(|n| n > 0)
+        && outcome["kills"].is_u64() && outcome["rank"].is_i64()
+        && verify_identity(plan, first, last, speed).is_ok()
+}
+
 pub fn verify_replay(plan: &Value, first: &Value, last: &Value, speed: u8) -> Result<()> {
     ensure!(
-        first["status"] == "observed_finish" && first["nativeResult"] == 1
-            && first["canVerify"] == true && first["goalMet"] == true
-            && first["requestedSpeed"] == speed && first["searchSpeed"] == speed,
-        "原生初战缺少胜利或倍率证据"
-    );
-    ensure!(
-        last["status"] == "replayed_match"
-            && last["verified"] == true
-            && last["goalMet"] == true
-            && last["requestedSpeed"] == speed
-            && last["searchSpeed"] == speed
-            && last["replaySpeed"] == speed,
+        last["status"] == "replayed_match" && last["verified"] == true && last["goalMet"] == true,
         "复验未通过：{} {}",
         last["status"],
         last["reason"]
     );
+    verify_identity(plan, first, last, speed)?;
     for (key, original) in [
         ("result", "nativeResult"),
         ("rank", "nativeRank"),
@@ -604,7 +622,27 @@ pub fn verify_replay(plan: &Value, first: &Value, last: &Value, speed: u8) -> Re
             "原生复验结算字段不匹配：{key}"
         );
     }
+    Ok(())
+}
+
+fn verify_identity(plan: &Value, first: &Value, last: &Value, speed: u8) -> Result<()> {
+    ensure!(
+        first["status"] == "observed_finish" && first["nativeResult"] == 1
+            && first["canVerify"] == true && first["goalMet"] == true
+            && first["requestedSpeed"] == speed && first["searchSpeed"] == speed,
+        "原生初战缺少胜利或倍率证据"
+    );
+    ensure!(
+        last["requestedSpeed"] == speed && last["searchSpeed"] == speed && last["replaySpeed"] == speed,
+        "复验倍率不一致"
+    );
     for field in [
+        "attemptId",
+        "planId",
+        "source",
+        "goal",
+        "clientVersion",
+        "plannedResVersion",
         "battleId",
         "stage",
         "difficulty",

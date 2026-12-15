@@ -48,20 +48,24 @@ $gamePid = 1234 # 换成已加载配套桥的实际游戏 PID
 cargo run --offline -p data-package --example export-levels -- --game $game --out $levels
 ~~~
 
-保留原始失败目录。用 `--feedback` 指定初战失败场次，继承该场已有的修正历史，可重复传入多个场次。必须匹配账号、发布、地图、难度、目标、约束与操作预算。配置、取消或复验失败不能作为战术反馈。新方案会排除已失败的动作与技能组合，调整首漏前的部署位置、开技和回费等待。连续开局零杀漏怪时降低原首发的优先级。操作完成后仍漏怪时尝试在首漏前增援，并优先补防缺少阻挡的地面路线。已观察到的占格会排除相同部署前缀下的冲突格，召唤物代号只用来调整相关干员的选位评分。首次漏怪时间取首次观察到漏怪的采样帧。用 `--native-trial` 可另行封存轻量模拟打完整场但未达标的非空方案供试跑，记录为 `candidate`。几何草案不进入该入口。
+开启 `--estimate-fragments` 后，轻量搜索支持单种预设的 1 级障碍物。先试初始路线，未达标再比较能延长路线的单箱、双箱布局，所有布局共用 `--max-evaluations` 预算。只考虑开局费用可负担的箱子，逐步检查地面路线。若实机开局零杀漏怪，且改道涉及的首波敌人尚未出现，单箱候选可先上干员再等回费放箱。费用和再部署间隔取自内容包，突袭按生效的关卡规则修正。模型按全部箱子已落地估算路径，实际生效时间、可部署性和改道效果由客户端确认。调整初始装置数量的关卡不启用放箱。机制参考 [PRTS 障碍物](https://prts.wiki/w/障碍物) 和 [2-3](https://prts.wiki/w/2-3)，本次适配 PC 2.8.01。
+
+保留原始失败目录。用 `--feedback` 指定失败场次，继承该场已有的修正历史，可重复传入多个场次。必须匹配账号、发布、地图、难度、目标、约束与操作预算。复验只在同局同种子、原生执行完全部操作后明确漏怪战败时才作为负反馈，原始初战和复验分别保存。配置错误、取消、超时、日志不一致和同步失败不会触发自动重搜。新方案会排除已失败的动作与技能组合，调整首漏前的部署位置、开技和回费等待。连续开局零杀漏怪时降低原首发的优先级。操作完成后仍漏怪时尝试在首漏前增援，并优先补防缺少阻挡的地面路线。已观察到的占格会排除相同部署前缀下的冲突格。开局变化后根据召唤物代号降低相关干员原位置及上场后冲突格的评分。同一来源在不同格子多次阻断部署时优先换人。首次漏怪时间取首次观察到漏怪的采样帧。用 `--native-trial` 可另行封存轻量模拟打完整场但未达标的非空方案供试跑，记录为 `candidate`。几何草案不进入该入口。
 
 ~~~powershell
 $failed = '.\tmp\round1\attempt-实际场次'
 & $solver --stage main_01-09 --levels $levels --roster $player --estimate-fragments --feedback $failed --run-dir .\tmp\round2
 # 从已有方案派生一次撤退和再部署。默认回到原格，也可同时指定 --row、--col 和 --direction。
 & $solver revise --from $run --run-dir .\tmp\cycle --operator char_497_ctable --retreat-at 20 --redeploy-at 61
+# 只去掉障碍物，保留选人、方向和出场时刻，供另开自然新局对照。
+& $solver revise --from $crateRun --run-dir .\tmp\without-crates --without-crates
 ~~~
 
 `revise` 只调整已封存自有编队的操作，保留上游方案摘要，不沿用原预测成绩。冷却、费用、实际可部署格及原生撤退权限由演习确认。需要等自然新局和独立录像复验达标后才计入实机成绩。
 
 [逐关执行脚本](practice-series.ps1)会打开关卡、点击演习按钮、应用指定队伍并开战。只在已同步的隔离私服使用，启用战斗插件，关闭 MAA 和其他战斗控制器，保持主界面或关卡列表。传入已封存的方案目录，或传入完整关卡 ID 和名单逐关求解。普通和突袭的入口分别核对，只点击演习。重复传入同一目录可另开自然新局。
 
-默认失败即停。指定 `-Roster` 与 `-RetryLimit` 后，只有已确认的初战结算未达标、或未执行完就漏怪战败才自动重搜，每关单独计次。遇到操作阻断、身份不匹配、复验失败或派生撤退方案时保留现场，检查回执后再继续。每次重搜新建目录，沿用原题面、限制与试跑许可。求解模式可附加 `-Constraints` 或显式启用 `-NativeTrial`。
+默认失败即停。指定 `-Roster` 与 `-RetryLimit` 后，只有初战结算未达标、未执行完就漏怪战败或确认复验漏怪战败才自动重搜，每关单独计次。遇到操作阻断、身份不匹配、其他复验错误或派生方案时保留现场，检查回执后再继续。每次重搜新建目录，沿用原题面、限制与试跑许可。求解模式可附加 `-Constraints`、设置每次求解的 `-MaxEvaluations` 或显式启用 `-NativeTrial`。
 
 ~~~powershell
 & .\tools\battle-solver\practice-series.ps1 -LaunchPath $launchPath -Team 4 -RunDir @($run, '.\tmp\round2') -Speed 4 -SkipStory
@@ -69,7 +73,7 @@ $failed = '.\tmp\round1\attempt-实际场次'
 & $solver inventory --levels $levels --runs .\tmp\series --out .\tmp\verified-inventory.json
 ~~~
 
-`--runs` 指向各求解目录的直接父目录。按发布、地图摘要、关卡、难度核对编队、初战和重放，输出 `summary.native`、逐关 `attempts` 和 `rejectedRecords`。每关按已证实的最高目标标记，失败场次仍单列。仅核对编队的记录不计演习次数。`firstVerified` 按该关卡的时间顺序统计首次通过所用的实机尝试数、已计时方案的求解耗时和演习命令耗时。同一方案多次开局只计一次求解，未计时的方案用 `untimedPlans` 单列。不同限制和种子需按场次另行比较。
+`--runs` 指向各求解目录的直接父目录。按发布、地图摘要、关卡、难度核对编队、初战和重放，输出 `summary.native`、逐关 `attempts` 和 `rejectedRecords`。每关按已证实的最高目标标记，失败场次仍单列。仅核对编队的记录不计演习次数。`firstVerified` 按该关卡的时间顺序统计首次通过所用的实机尝试数、已计时方案的求解耗时和演习命令耗时。同一方案多次开局只计一次求解，未计时的方案用 `untimedPlans` 单列。`summary.native.withoutCrates` 是总尝试中去掉障碍物的对照子集，每条记录以 `parentPlanId` 关联原方案。不同限制和种子需按场次另行比较。
 
 ## 在真实客户端运行现场策略
 

@@ -9,6 +9,7 @@ param(
     [Parameter(ParameterSetName='Solve')][string]$Constraints,
     [Parameter(ParameterSetName='Solve')][switch]$EstimateFragments,
     [Parameter(ParameterSetName='Solve')][switch]$NativeTrial,
+    [Parameter(ParameterSetName='Solve')][ValidateRange(1,2000)][int]$MaxEvaluations,
     [Parameter(Mandatory)][ValidateRange(1,4)][int]$Team,
     [ValidateSet(2,4,8,16,32)][int]$Speed = 4,
     [string]$Solver = (Join-Path $PSScriptRoot '../../target/debug/battle-solver.exe'),
@@ -57,7 +58,8 @@ function Wait-PracticePage([string]$Screen) {
 function Exit-PracticeResult($Receipt) {
     $id = $Receipt.battleId
     if ($id -notmatch '^[a-zA-Z0-9_-]+$') { throw '结算场次不明' }
-    if ($Receipt.nativeResult -ne 1) {
+    $outcome = if ($Receipt.replayOutcome) { $Receipt.replayOutcome.result } else { $Receipt.nativeResult }
+    if ($outcome -ne 1) {
         $until = (Get-Date).AddSeconds(30)
         do {
             $page = Invoke-PracticePage
@@ -113,7 +115,7 @@ u.RouteToStage(s.zoneId,s.stageId)
 function New-PracticeRetry($Directory, $Attempt) {
     $inputData = Get-Content -LiteralPath (Join-Path $Directory 'input.json') -Raw | ConvertFrom-Json
     $request = Get-Content -LiteralPath (Join-Path $Directory 'request.json') -Raw | ConvertFrom-Json
-    if ($request.revision) { throw '撤退派生方案需明确指定下一次操作，停止自动重搜' }
+    if ($request.revision) { throw '派生方案需明确指定下一次操作，停止自动重搜' }
     if ((Get-FileHash -LiteralPath $Roster).Hash -ne $inputData.rosterSha256) { throw '账号快照已变化' }
     $next = Join-Path (Split-Path -Parent $Directory) ("retry-" + [guid]::NewGuid().ToString('N'))
     $constraints = Join-Path $Attempt 'retry-constraints.json'
@@ -165,6 +167,15 @@ function Invoke-PracticeEntry($item, [int]$Remaining) {
             $first = (Get-Content -LiteralPath $initial -Raw | ConvertFrom-Json).state
             $earlyDefeat = $first.status -eq 'unconfirmed' -and $first.nativeResult -eq 2 -and
                 $first.life -eq 0 -and $null -ne $first.firstLeak
+            if ($result.replayDefeat -eq $true) {
+                $last = (Get-Content -LiteralPath (Join-Path $attempt 'replay.json') -Raw | ConvertFrom-Json).state
+                if ($last.attemptId -ne $s.attemptId -or $last.battleId -ne $first.battleId -or
+                    $last.replayOutcome.result -ne 2) { throw '复验失败回执不匹配' }
+                $retry = New-PracticeRetry $dir $attempt
+                Exit-PracticeResult $last
+                Invoke-PracticeEntry $retry ($Remaining - 1)
+                return
+            }
             if ($first.attemptId -eq $s.attemptId -and ($earlyDefeat -or
                 ($first.status -eq 'observed_finish' -and $first.goalMet -eq $false))) {
                 $retry = New-PracticeRetry $dir $attempt
@@ -188,6 +199,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Solve') {
         $options = @('--stage', $key, '--levels', $Levels, '--roster', $Roster, '--run-dir', $item)
         if ($EstimateFragments) { $options += '--estimate-fragments' }
         if ($NativeTrial) { $options += '--native-trial' }
+        if ($MaxEvaluations) { $options += @('--max-evaluations', $MaxEvaluations) }
         if ($Constraints) { $options += @('--constraints', $Constraints) }
         & $Solver @options | Out-Host
         if (!(Test-Path -LiteralPath (Join-Path $item 'plan.json'))) { throw "未封存可执行方案 $item" }

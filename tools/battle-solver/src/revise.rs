@@ -9,18 +9,21 @@ use crate::practice::{now_ns, read_sealed, write};
 #[derive(Parser)]
 #[command(
     name = "battle-solver revise",
-    about = "在新目录封存撤退、再部署的原生试跑候选，保留原方案"
+    about = "在新目录封存撤退、再部署或移除障碍物的原生试跑候选，保留原方案"
 )]
 struct Revision {
     #[arg(long)]
     from: PathBuf,
     #[arg(long)]
     run_dir: PathBuf,
-    #[arg(long)]
-    operator: String,
-    #[arg(long)]
-    retreat_at: f64,
-    #[arg(long)]
+    /// 只去掉障碍物操作，用同一队伍和相同部署时刻验证实际作用。
+    #[arg(long, conflicts_with_all = ["operator", "retreat_at", "redeploy_at"])]
+    without_crates: bool,
+    #[arg(long, required_unless_present = "without_crates")]
+    operator: Option<String>,
+    #[arg(long, required_unless_present = "without_crates")]
+    retreat_at: Option<f64>,
+    #[arg(long, requires = "retreat_at")]
     redeploy_at: Option<f64>,
     /// 再部署格及朝向，省略时沿用上次部署。
     #[arg(long, requires = "redeploy_at", requires_all = ["col", "direction"])]
@@ -41,34 +44,43 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
         .as_u64()
         .context("缺少动作预算")?;
     let actions = parent.plan["actions"].as_array_mut().context("缺少动作")?;
-    let last = actions
-        .iter()
-        .rev()
-        .find(|a| {
-            a["charId"] == args.operator
-                && a["at"].as_f64().is_some_and(|at| at < args.retreat_at)
-                && a["type"] != "skill"
-        })
-        .filter(|a| a["type"] == "deploy")
-        .context("撤退前没有该干员在场的部署记录")?
-        .clone();
-    actions.push(
-        json!({"type":"retreat","charId":args.operator,"name":last["name"],
-        "at":args.retreat_at,"row":last["row"],"col":last["col"]}),
-    );
-    if let Some(at) = args.redeploy_at {
-        ensure!(at > args.retreat_at, "再部署必须晚于撤退");
-        let mut next = last;
-        next["at"] = json!(at);
-        // The actual redeployment cost and cooldown are checked on the native card.
-        next.as_object_mut().unwrap().remove("cost");
-        if let (Some(row), Some(col), Some(direction)) = (args.row, args.col, &args.direction) {
-            next["row"] = json!(row);
-            next["col"] = json!(col);
-            next["direction"] = json!(direction);
-            next.as_object_mut().unwrap().remove("facing");
+    if args.without_crates {
+        let old = actions.len();
+        actions.retain(|a| !(a["type"] == "stageDeploy" && a["charId"] == "trap_001_crate"));
+        ensure!(actions.len() < old, "原方案没有障碍物操作");
+        parent.report["warnings"] = json!(["去掉障碍物的实机对照方案，不沿用原路线和预测"]);
+    } else {
+        let operator = args.operator.as_deref().context("缺少干员")?;
+        let retreat_at = args.retreat_at.context("缺少撤退时刻")?;
+        let last = actions
+            .iter()
+            .rev()
+            .find(|a| {
+                a["charId"] == operator
+                    && a["at"].as_f64().is_some_and(|at| at < retreat_at)
+                    && a["type"] != "skill"
+            })
+            .filter(|a| a["type"] == "deploy")
+            .context("撤退前没有该干员在场的部署记录")?
+            .clone();
+        actions.push(
+            json!({"type":"retreat","charId":operator,"name":last["name"],
+        "at":retreat_at,"row":last["row"],"col":last["col"]}),
+        );
+        if let Some(at) = args.redeploy_at {
+            ensure!(at > retreat_at, "再部署必须晚于撤退");
+            let mut next = last;
+            next["at"] = json!(at);
+            // The actual redeployment cost and cooldown are checked on the native card.
+            next.as_object_mut().unwrap().remove("cost");
+            if let (Some(row), Some(col), Some(direction)) = (args.row, args.col, &args.direction) {
+                next["row"] = json!(row);
+                next["col"] = json!(col);
+                next["direction"] = json!(direction);
+                next.as_object_mut().unwrap().remove("facing");
+            }
+            actions.push(next);
         }
-        actions.push(next);
     }
     ensure!(actions.len() as u64 <= max_actions.min(128), "动作超出预算");
     ensure!(
@@ -88,8 +100,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
         let id = action["charId"].as_str().context("缺少干员")?;
         let tile = (action["row"].as_u64(), action["col"].as_u64());
         let valid = match action["type"].as_str() {
+            Some("stageDeploy") => {
+                !active.values().any(|pos| *pos == tile)
+                    && active.insert(format!("device:{tile:?}"), tile).is_none()
+            }
             Some("deploy") => {
-                !active.values().any(|pos| *pos == tile) && active.insert(id, tile).is_none()
+                !active.values().any(|pos| *pos == tile)
+                    && active.insert(id.to_owned(), tile).is_none()
             }
             Some("retreat") => active.remove(id) == Some(tile),
             Some("skill") => active.contains_key(id),
@@ -97,7 +114,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
         };
         ensure!(valid, "动作冲突或开技时干员不在场：{action}");
     }
-    parent.request["revision"] = json!({"parentPlanId":parent.plan_id,"actions":actions});
+    parent.request["revision"] = json!({"parentPlanId":parent.plan_id,"withoutCrates":args.without_crates,"actions":actions});
     parent.report["actions"] = json!(actions);
     parent.report["status"] = json!("candidate");
     parent.report["evaluations"] = json!(0);

@@ -256,6 +256,50 @@ fn amount(board: &[Value]) -> Result<i32> {
     Ok(value as i32)
 }
 
+pub(super) fn crate_rules(
+    level: &Value,
+    difficulty: u64,
+    id: &str,
+    data: dtnext_data::Record<'_>,
+    base: f64,
+    occupied: &mut BTreeSet<Cell>,
+) -> Result<Option<i32>> {
+    let profession = data.i64("Profession").context("障碍物缺少职业掩码")? as u64;
+    // PC 2.8.01 的 trap_001_crate 省略 Position。只生成地面放置，按地面掩码筛选。
+    let position = data.i64("Position").unwrap_or(1) as u64;
+    let mut cost = Attribute::default();
+    for rune in array(&level["runes"])? {
+        if !applies(rune, difficulty)? {
+            continue;
+        }
+        let rule = rune["key"].as_str();
+        match rule {
+            Some("cbuff_token_initial_cnt") => return Ok(None),
+            Some("global_forbid_location") => {
+                forbid_locations(array(&rune["blackboard"])?, occupied)?;
+                continue;
+            }
+            Some("cbuff_char_cost" | "char_cost_mul" | "cbuff_excluded" | "char_exclude") => {}
+            _ => continue,
+        }
+        if profession & mask(&rune["professionMask"], PROFESSIONS)? == 0
+            || position & mask(&rune["buildableMask"], &["MELEE", "RANGED"])? == 0
+        {
+            continue;
+        }
+        let board = array(&rune["blackboard"])?;
+        if matches_board(board, "char", Some(id), None)?
+            && matches_selector(rune, "charIdFilter", "charIdExcludeFilter", id, None)?
+        {
+            if matches!(rule, Some("cbuff_excluded" | "char_exclude")) {
+                return Ok(None);
+            }
+            cost.change(Change::Mul, scale(board)?);
+        }
+    }
+    Ok(Some(cost.apply(base).floor().max(0.0) as i32))
+}
+
 fn forbid_locations(board: &[Value], occupied: &mut BTreeSet<Cell>) -> Result<()> {
     let cells = text(board, "location")?;
     // Some official levels terminate the coordinate list with one separator.
