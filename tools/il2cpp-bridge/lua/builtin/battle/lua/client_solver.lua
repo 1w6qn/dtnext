@@ -172,15 +172,9 @@ local function submit(c,cmd)
     return c:PlayerOp_Spawn(cmd.uid,facing,tile)
   end
   assert(cmd.op==2,'unsupported solver action')
-  local units=c.unitManager.characters
-  for i=0,math.min(assert(count(units)),2048)-1 do
-    local u=units[i]
-    if u and u.isAlive and same(u.playerSide,side) and u.data and u.data.uniqueId==cmd.uid and u.data.id==cmd.charId then
-      assert(u.skill and u.skill:IsOpTriggerable(side),'skill no longer ready')
-      return c:PlayerOp_TrigSkill(u,nil)
-    end
-  end
-  error('skill owner no longer present',0)
+  local u=assert(Q.skillOwner(c,cmd),'skill owner no longer present')
+  assert(u.skill and u.skill:IsOpTriggerable(side),'skill no longer ready')
+  return c:PlayerOp_TrigSkill(u,nil)
 end
 local function presentation(j,now)
   -- This is checked only after binding the exact local practice. Do not

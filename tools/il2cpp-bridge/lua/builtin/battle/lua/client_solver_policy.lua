@@ -33,19 +33,54 @@ local function newPolicy(controller, level, _flags, limits, _live)
     end
   end
   assert(#goals > 0, 'no native defensive route endpoint')
-  local sites = {}
+  local lowland = CS.Torappu.TileData.HeightType.LOWLAND
+  local terrain, sites = {}, {}
+  local function isLow(row,col)
+    if row < 0 or row >= map.height or col < 0 or col >= map.width then return false end
+    local key = row * map.width + col
+    if terrain[key] == nil then
+      local tile = map:GetTile(row,col)
+      terrain[key] = tile ~= nil and tile.heightType == lowland
+    end
+    return terrain[key]
+  end
+  -- Estimate the ground covered in front of a high tile once, outside the tick budget.
+  -- A single enemy's current position can point away from the rest of a junction.
+  local axes = {{1,0},{0,1},{-1,0},{0,-1}}
+  local function coverage(row,col,preferred)
+    local best, facing = 0, preferred
+    for offset=0,3 do
+      local dir = (preferred+offset)%4
+      local dr,dc = axes[dir+1][1],axes[dir+1][2]
+      local n = 0
+      for depth=1,3 do
+        for lateral=-1,1 do
+          if isLow(row+depth*dr+lateral*dc,col+depth*dc-lateral*dr) then n=n+1 end
+        end
+      end
+      if n>best then best,facing=n,dir end
+    end
+    return best,facing
+  end
   for _, goal in ipairs(goals) do
     local ranked = {}
     for dr = -3, 3 do
       for dc = -3, 3 do
         local d = math.abs(dr) + math.abs(dc)
         local row, col = goal.row + dr, goal.col + dc
-        if d > 0 and d <= 4 and row >= 0 and col >= 0 and row < map.height and col < map.width then
+        if d > 0 and d <= 5 and row >= 0 and col >= 0 and row < map.height and col < map.width then
           local tile = map:GetTile(row, col)
           if tile then
             local dot = dr * goal.dr + dc * goal.dc
             local score = d * 32 - dot / (math.abs(goal.dr) + math.abs(goal.dc))
-            ranked[#ranked + 1] = {tile=tile, row=row, col=col, score=score, facing=direction(goal.dr, goal.dc)}
+            local facing = direction(goal.dr,goal.dc)
+            local high = tile.heightType ~= lowland
+            if high then
+              local covered
+              covered,facing = coverage(row,col,facing)
+              score = score - 64 * covered
+            end
+            ranked[#ranked + 1] = {tile=tile, row=row, col=col, score=score, facing=facing, high=high}
           end
         end
       end
@@ -83,7 +118,6 @@ local function newPolicy(controller, level, _flags, limits, _live)
       dp=dp,cost=cost}
   end
   -- Allocate the next ground defender using only live units and their current routes.
-  local lowland = CS.Torappu.TileData.HeightType.LOWLAND
   local roles = CS.Torappu.ProfessionCategory
   local function guardExit(units, enemies, target)
     local guarded, distance, approaching = {}, {}, {}
@@ -140,7 +174,10 @@ local function newPolicy(controller, level, _flags, limits, _live)
       if u and u.isAlive and u.playerSide == side and u.data and u.data.uniqueId >= 2147483648 then
         local skill = u.skill
         local uid = u.data.uniqueId
-        if skill and skill.spEnough and not skill.isAffecting and skill.owner and skill:IsOpTriggerable(side) then
+        -- This policy does not place traps. Reserve trapmaster activations for explicit plans.
+        local branch = u.data.subProfessionData
+        if skill and skill.spEnough and not skill.isAffecting and skill.owner
+          and not (branch and branch.subProfessionId == 'traper') and skill:IsOpTriggerable(side) then
           if issuedSkills[uid] ~= u then
             local pos = u.gridPosition or u.rootTile
             return make(tick, 2, u.data, pos.row, pos.col, 0, money, 0), u
@@ -206,7 +243,7 @@ local function newPolicy(controller, level, _flags, limits, _live)
           check()
           if card:CheckBuildable(site.tile, true, true, false) then
             local facing = site.facing
-            if incoming and (incoming.row ~= site.row or incoming.col ~= site.col) then
+            if not site.high and incoming and (incoming.row ~= site.row or incoming.col ~= site.col) then
               facing = direction(incoming.row-site.row, incoming.col-site.col)
             end
             return make(tick, 0, card.data, site.row, site.col, facing, money, card.cost)

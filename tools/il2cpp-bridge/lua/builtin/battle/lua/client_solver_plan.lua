@@ -97,6 +97,19 @@ function Q.verify(plan,c,host,operations)
   return ids
 end
 
+function Q.skillOwner(c,cmd)
+  local units,side=c.unitManager.characters,c.playerSide
+  -- Torappu.UnorderedArray exposes the occupied prefix as lowercase count.
+  local n=assert(number(units.count or units.Count or units.Length),'native character count unavailable')
+  for i=0,math.min(n,2048)-1 do
+    local u=units[i]
+    if u and u.isAlive and u.data and u.data.uniqueId==cmd.uid and u.data.id==cmd.charId
+        and (u.playerSide==side or CS.System.Object.ReferenceEquals(u.playerSide,side)) then
+      return u
+    end
+  end
+end
+
 local function ready(c,cmd)
   local side=c.playerSide
   if cmd.op==0 then
@@ -108,14 +121,11 @@ local function ready(c,cmd)
       end
     end
   else
-    local units=c.unitManager.characters
-    for i=0,(units.Count or units.Length)-1 do
-      local u=units[i]
-      if u and u.isAlive and u.playerSide==side and u.data.uniqueId==cmd.uid and u.data.id==cmd.charId then
-        local pos=u.gridPosition or u.rootTile
-        cmd.row,cmd.col=pos.row,pos.col
-        return u.skill and u.skill:IsOpTriggerable(side)
-      end
+    local u=Q.skillOwner(c,cmd)
+    if u then
+      local pos=u.gridPosition or u.rootTile
+      cmd.row,cmd.col=pos.row,pos.col
+      return u.skill and u.skill:IsOpTriggerable(side)
     end
   end
 end
