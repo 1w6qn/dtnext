@@ -1,9 +1,43 @@
 //! 按访问班次扩展并筛选排班候选，原排班同时作为比较基线。
 
 use anyhow::Result;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
-use super::{Model, Node, Options, Shift, candidates::Candidates, orundum};
+use super::{
+    Action, Model, Node, Shift,
+    candidates::{Candidates, Rank, trim_orundum},
+};
+
+struct Seed {
+    plan: Vec<Action>,
+    priority: (bool, i64, Rank),
+    gaps: [i64; 4],
+    outcome: (i64, i64, i64, i64),
+}
+
+// 只对未达标的部分计进度，达标后按主目标择优。
+struct Milestone {
+    value: fn(&Node) -> i64,
+    target: i64,
+    best: Option<Node>,
+}
+
+impl Milestone {
+    fn new(value: fn(&Node) -> i64, target: i64) -> Self {
+        Self {
+            value,
+            target,
+            best: None,
+        }
+    }
+
+    fn consider(&mut self, node: &Node, model: &Model<'_>) {
+        let key = |n: &Node| ((self.value)(n).min(self.target), model.rank(n, false));
+        if self.best.as_ref().is_none_or(|old| key(node) > key(old)) {
+            self.best = Some(node.fork());
+        }
+    }
+}
 
 pub(super) struct SearchResult {
     pub(super) baseline: Node,
@@ -14,7 +48,7 @@ pub(super) struct SearchResult {
 pub(super) fn run(
     model: &mut Model<'_>,
     mut baseline: Node,
-    shifts: Vec<Shift>,
+    shifts: &[Shift],
     finish: i64,
     budget: i64,
 ) -> Result<SearchResult> {
@@ -23,7 +57,7 @@ pub(super) fn run(
     let mut evaluated = 0;
     let last_visit = shifts.iter().rev().find(|s| s.visit_at_end).map(|s| s.end);
     let goal = options.end_gold_reserve.unwrap_or(0).max(model.reserve);
-    for (i, period) in shifts.into_iter().enumerate() {
+    for (i, &period) in shifts.iter().enumerate() {
         let shift = i + 1;
         let end = period.end;
         // 末次上线后不再收货或交单；离线尾段不能用来补库存。
@@ -43,15 +77,31 @@ pub(super) fn run(
         // 允许先交单再补产，同时保留一条暂缓交单的路线，避免被高现金候选挤掉。
         let protect = !terminal && period.visit_at_end && goal > model.reserve;
         let ordinary = if terminal { goal } else { model.reserve };
-        let mut protected: Option<Node> = None;
+        // 同时跟踪提前达标和按时间进度达标的路线，避免两个极端挤掉混产方案。
+        let mut milestones = Vec::new();
+        if protect {
+            milestones.push(Milestone::new(|n| n.bars, goal));
+        }
+        if !terminal {
+            let elapsed = i128::from(end - shifts[0].start);
+            let horizon = i128::from(last_visit.unwrap_or(finish) - shifts[0].start);
+            let mut track = |value: fn(&Node) -> i64, target: i64| {
+                if target > 0 {
+                    milestones.push(Milestone::new(value, target));
+                    let pace = ((i128::from(target) * elapsed + horizon - 1) / horizon) as i64;
+                    if pace < target {
+                        milestones.push(Milestone::new(value, pace));
+                    }
+                }
+            };
+            track(|n| n.lmd, options.min_lmd);
+            track(|n| n.exp, options.min_exp);
+        }
         for floor in std::iter::once(ordinary).chain(protect.then_some(goal)) {
             model.delivery_floor = floor;
             let mut keep = |child: Node| {
-                if protect {
-                    let key = |n: &Node| (n.bars.min(goal), model.rank(n, false));
-                    if protected.as_ref().is_none_or(|old| key(&child) > key(old)) {
-                        protected = Some(child.fork());
-                    }
+                for milestone in &mut milestones {
+                    milestone.consider(&child, model);
                 }
                 candidates.push(child, model, terminal);
             };
@@ -75,16 +125,14 @@ pub(super) fn run(
                     }
                 } else {
                     for &mode in modes {
-                        for child in model.search_shift(
-                            parent.fork(),
+                        model.search_shift(
+                            parent,
                             period,
-                            options,
                             &mut evaluated,
                             mode,
                             terminal,
-                        )? {
-                            keep(child);
-                        }
+                            &mut keep,
+                        )?;
                     }
                 }
             }
@@ -97,21 +145,10 @@ pub(super) fn run(
             candidates.push(baseline.fork(), model, terminal);
         }
         let mut candidates = candidates.finish(shift)?;
-        if options.orundum.is_some() && !terminal {
-            candidates.sort_by_key(|n| std::cmp::Reverse(model.rank(n, false)));
-            let mut seen = HashSet::new();
-            candidates.retain(|node| seen.insert(node.steps.clone()));
+        if let Some(o) = options.orundum.as_ref().filter(|_| !terminal) {
+            trim_orundum(&mut candidates, model, o.min);
         }
-        if let Some(o) = &options.orundum {
-            if !terminal {
-                orundum::retain_frontier(&mut candidates, options.beam, o.min, model);
-            } else {
-                candidates.truncate(options.beam);
-            }
-        } else {
-            candidates.truncate(options.beam);
-        }
-        if let Some(node) = protected {
+        for node in milestones.into_iter().filter_map(|m| m.best) {
             if !candidates.iter().any(|n| n.steps.same_actions(&node.steps)) {
                 candidates.push(node);
             }
@@ -130,16 +167,17 @@ pub(super) fn run(
 }
 
 impl Model<'_> {
-    // 在一个班次开始前组合多个房间的改动；候选仍从同一份班初存档重新执行。
+    // 精修只决定下一轮从哪里继续；已评估的方案全部进入跨班筛选。
     fn search_shift(
         &self,
-        mut parent: Node,
+        parent: &mut Node,
         shift: Shift,
-        options: &Options,
         evaluated: &mut usize,
         orundum_active: Option<bool>,
         terminal: bool,
-    ) -> Result<Vec<Node>> {
+        mut keep: impl FnMut(Node),
+    ) -> Result<()> {
+        let options = self.options;
         let budget = if options.drain_natural_drones {
             i64::MAX
         } else {
@@ -147,52 +185,78 @@ impl Model<'_> {
         };
         let mut seen = BTreeSet::new();
         let mut plans = self.actions(&mut parent.state, options.branches);
-        let mut finalists = Vec::new();
         for round in 0..=options.refine_rounds {
-            let mut found = false;
+            let mut seeds = Vec::new();
             for plan in plans {
                 if !seen.insert(plan.clone()) {
                     continue;
                 }
                 *evaluated += 1;
-                if let Some(scored) =
-                    self.evaluate(&parent, &plan, shift, budget, true, orundum_active)?
-                {
-                    found = true;
-                    let key = |node: &Node| {
-                        let progress = self
-                            .options
-                            .orundum
-                            .as_ref()
-                            .filter(|_| orundum_active == Some(true))
-                            .map_or(0, |o| node.orundum.min(o.min));
-                        (
-                            terminal
-                                && self
-                                    .targets(node)
-                                    .iter()
-                                    .any(|(_, target, got)| got < target),
-                            std::cmp::Reverse(progress),
-                            std::cmp::Reverse(self.rank(node, true)),
-                        )
-                    };
-                    let score = key(&scored);
-                    let at = finalists.partition_point(|(_, node)| key(node) <= score);
-                    let limit = options.beam.max(3);
-                    if at < limit {
-                        finalists.insert(at, (plan, scored));
-                        finalists.truncate(limit);
-                    }
+                let Some(node) =
+                    self.evaluate(parent, &plan, shift, budget, true, orundum_active)?
+                else {
+                    continue;
+                };
+                if round < options.refine_rounds && !plan.is_empty() {
+                    let progress = options
+                        .orundum
+                        .as_ref()
+                        .filter(|_| orundum_active == Some(true))
+                        .map_or(0, |o| node.orundum.min(o.min));
+                    let deficits = self
+                        .targets(&node)
+                        .map(|(_, goal, got)| goal.saturating_sub(got).max(0));
+                    let priority = (
+                        !terminal || deficits == [0; 4],
+                        progress,
+                        self.rank(&node, terminal),
+                    );
+                    seeds.push(Seed {
+                        plan,
+                        priority,
+                        gaps: deficits,
+                        outcome: (node.lmd, node.exp, node.bars, node.orundum),
+                    });
+                }
+                keep(node);
+            }
+            if seeds.is_empty() {
+                break;
+            }
+            // 每轮仅扩展新前缀，同一收益组合先取一个，保留接近达标的路线。
+            seeds.sort_by_key(|s| std::cmp::Reverse(s.priority));
+            let round_budget = (2 * options.branches).min(96);
+            let width = options.beam.clamp(2, 6).min(seeds.len()).min(round_budget);
+            let mut selected = vec![0];
+            let closest = (0..seeds.len())
+                .min_by_key(|&i| {
+                    let gaps = seeds[i].gaps;
+                    (gaps.iter().filter(|&&v| v > 0).count(), gaps)
+                })
+                .unwrap();
+            if closest != 0 {
+                selected.push(closest);
+            }
+            let mut outcomes: BTreeSet<_> = selected.iter().map(|&i| seeds[i].outcome).collect();
+            for i in 1..seeds.len() {
+                if selected.len() >= width {
+                    break;
+                }
+                if outcomes.insert(seeds[i].outcome) {
+                    selected.push(i);
                 }
             }
-            if !found {
-                break;
-            }
-            if round == options.refine_rounds {
-                break;
+            for i in 1..seeds.len() {
+                if selected.len() >= width {
+                    break;
+                }
+                if !selected.contains(&i) {
+                    selected.push(i);
+                }
             }
             plans = Vec::new();
-            for (prefix, _) in finalists.iter().take(3) {
+            for i in selected {
+                let prefix = &seeds[i].plan;
                 let mut start_state = parent.state.fork();
                 if self
                     .apply_actions(&mut start_state, prefix, shift.start)?
@@ -200,16 +264,29 @@ impl Model<'_> {
                 {
                     continue;
                 }
-                for extra in self.actions(&mut start_state, options.branches.min(32)) {
-                    if extra.is_empty() {
-                        continue;
-                    }
+                // 同一次上线不在同一制造站来回切配方。先过滤再分配额度，给换人留出位置。
+                let changed = |slot: &String| {
+                    prefix
+                        .iter()
+                        .any(|a| matches!(a, Action::Formula(id, ..) if id == slot))
+                };
+                for extra in self
+                    .actions(&mut start_state, options.branches)
+                    .into_iter()
+                    .filter(|extra| {
+                        !extra.is_empty()
+                            && !extra
+                                .iter()
+                                .any(|a| matches!(a, Action::Formula(id, ..) if changed(id)))
+                    })
+                    .take(round_budget / width)
+                {
                     let mut combined = prefix.clone();
                     combined.extend(extra);
                     plans.push(combined);
                 }
             }
         }
-        Ok(finalists.into_iter().map(|(_, node)| node).collect())
+        Ok(())
     }
 }

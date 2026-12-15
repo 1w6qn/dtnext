@@ -41,7 +41,7 @@ pub(super) fn run(
                 options.hours = reference_options.hours;
                 options
             };
-            planner::solve(state, package, options, args.compare_details)
+            planner::solve(state, package, options, args.compare_details, false)
         };
         match build() {
             Ok(plan) => {
@@ -52,6 +52,8 @@ pub(super) fn run(
                 let mut row = json!({
                     "config":path, "reference":index == 0, "status":"ok",
                     "summary":plan.summary,
+                    "objectiveValue":plan.objective,
+                    "evaluatedCandidates":plan.evaluated,
                     "deltaFromReference":reference.as_ref().map(|r| plan.summary.minus(r)),
                     "effectiveConfiguration":plan.configuration,
                 });
