@@ -1,0 +1,165 @@
+//! 固定贸易站、无无人机、每次上线每站只派驻一次时，唯一长单技能的溢价笔数上限。
+use super::*;
+use std::collections::BTreeSet;
+
+const SCALE: i64 = 10_000;
+
+pub struct LongOrderBound {
+    pub holder: i64,
+    /// 每班持有人所在站的平均速度上界，含基础速度，单位为万分之一。
+    pub rates: Vec<i64>,
+    /// 仅靠本班工时能从头完成的长单数，不含跨班锁单。
+    pub full_orders: Vec<i64>,
+    pub imported_clocks: i64,
+    pub max_orders: i64,
+}
+
+impl LongOrderBound {
+    /// durations 只包括能够在计划结束前交单的时段。调用者给出全布局的库存上限。
+    pub fn new(
+        package: &Package,
+        state: &mut PlayerState,
+        start: i64,
+        durations: &[i64],
+        limit: i64,
+    ) -> Option<Self> {
+        if !fixed_orders_enabled(state)
+            || !production_idle_enabled(state)
+            || durations.is_empty()
+            || limit <= 0
+        {
+            return None;
+        }
+        crate::accrue::building_clock(state)?;
+        let mut holder = None;
+        let mut beta = false;
+        for key in state.object_keys(&["troop", "chars"])? {
+            let path = |field| ["troop", "chars", key.as_str(), field];
+            let id = state.get_str(&path("charId"))?;
+            let level = state.get_i64(&path("level")).unwrap_or(1);
+            let phase = state.get_i64(&path("evolvePhase")).unwrap_or(0);
+            for buff in
+                active_buffs_with_slot_selection(package, &id, level, phase, "TRADING", false, true)
+            {
+                let b = buff.buff_id.as_str();
+                if b.starts_with("trade_ord_pepe") || b.starts_with("trade_ord_closure") {
+                    return None;
+                }
+                if b.starts_with("trade_ord_long")
+                    && holder.replace(key.parse::<i64>().ok()?).is_some()
+                {
+                    return None;
+                }
+                beta |= b.starts_with("trade_ord_wt&cost") && b.contains("[01");
+            }
+        }
+        let holder = holder?;
+        let uid = state.get_i64(&status_path("uid")).unwrap_or_default();
+        let mut initial = 0;
+        let mut imported_clocks = 0;
+        let mut staffed = false;
+        let mut ids = BTreeSet::new();
+        let slots = crate::room_speed::room_slots_of(state);
+        let trade: Vec<_> = slots.iter().filter(|s| s.1 == "TRADING").collect();
+        if trade.len() != state.object_len(&["building", "rooms", "TRADING"])? {
+            return None;
+        }
+        for (slot, _, level, members) in &trade {
+            let room = state.get(&["building", "rooms", "TRADING", slot])?;
+            let stock = room["stock"].as_array()?;
+            initial = initial.max(stock.len() as i64);
+            staffed |= members.contains(&holder);
+            if room["strategy"].as_str() != Some("O_GOLD")
+                || room["lastUpdateTime"].as_i64()? < start
+                || !(1..=3).contains(level)
+            {
+                return None;
+            }
+            let pending = room["next"]["order"].as_i64()?;
+            let max = room["next"]["maxPoint"].as_i64()?;
+            if pending < 0 || max <= 0 || !ids.insert(pending) {
+                return None;
+            }
+            for order in stock {
+                if !ids.insert(order["instId"].as_i64()?) {
+                    return None;
+                }
+            }
+            // 已成单和已锁单由调用方按导入收益另计。旧计时没有锁定内容，
+            // 结算按非固定分支走站级分布，允许所有可用的暖机档位。
+            if let Some(order) = crate::ext::ext_get(state, &pending_path(slot)) {
+                if order["instId"].as_i64() != Some(pending) {
+                    return None;
+                }
+            } else if stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max)
+                < max as f64
+            {
+                let value = roll(uid, pending);
+                if (0..=2).any(|alpha| pick_count(*level, alpha, 0, value) > 3)
+                    || (beta && pick_count(*level, 0, 1, value) > 3)
+                {
+                    imported_clocks += 1;
+                }
+            }
+        }
+        // 每班每站至多装满一次，交付后才可继续生产。排除订单号饱和及旧号冲突。
+        let room_count = i64::try_from(trade.len()).ok()?;
+        let growth = limit
+            .checked_mul(room_count)?
+            .checked_mul(durations.len() as i64)?;
+        ids.last()?.checked_add(growth)?.checked_add(room_count)?;
+        let curve = crate::room_speed::long_order_rate_bound(package, state, holder, limit)?;
+        let shortest = ORDER_SECONDS
+            .iter()
+            .map(|p| p.1)
+            .min()?
+            .checked_mul(SCALE)?;
+        let long = order_seconds(4).checked_mul(SCALE)?;
+        let mut rates = Vec::new();
+        let mut full_orders = Vec::new();
+        // 想象一座不交单的站，开场免费完工一单，以后只做最短单，每单都能
+        // 换成该库存下最快的队伍。每次提速向前取整到秒，跨班延续剩余秒数。
+        // 任何真实站历史上到达同样库存都不会更早，故也覆盖保留的旧投影。
+        let mut stock = (initial + 1).min(limit) as usize;
+        let delay = |n: usize| {
+            if n + 1 == curve.len() {
+                i64::MAX
+            } else {
+                shortest / curve[n].0
+            }
+        };
+        let mut left = delay(stock);
+        let mut max_orders = imported_clocks + i64::from(staffed);
+        for (i, &duration) in durations.iter().enumerate() {
+            if duration <= 0 {
+                return None;
+            }
+            let mut remaining = duration;
+            let mut work = 0_i64;
+            while remaining > 0 {
+                let seconds = remaining.min(left);
+                work = work.checked_add(curve[stock].1.checked_mul(seconds)?)?;
+                remaining -= seconds;
+                left -= seconds;
+                if left == 0 && stock + 1 < curve.len() {
+                    stock += 1;
+                    left = delay(stock);
+                }
+            }
+            rates.push((work - 1) / duration + 1);
+            full_orders.push(work / long);
+            // 除了每次换班前可能留在原站的一笔未完锁单，其余新增溢价单都要在
+            // 同一站完成全部工时。最后一次收货后锁定的单不再产生收益。
+            max_orders = max_orders
+                .checked_add(work / long)?
+                .checked_add(i64::from(i + 1 < durations.len()))?;
+        }
+        Some(Self {
+            holder,
+            rates,
+            full_orders,
+            imported_clocks,
+            max_orders,
+        })
+    }
+}

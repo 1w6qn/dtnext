@@ -1,5 +1,50 @@
 use super::*;
 
+/// 长单工时界使用的贸易加成。全球技能按族取最高，局部技能按持有者放宽，
+/// 允许贸易分支和最大资源池同时生效。仅由已核对内容包的速度界调用。
+pub(crate) fn trade_control_ceiling(
+    package: &Package,
+    state: &mut PlayerState,
+    pool: &HashMap<String, i64>,
+) -> Option<f64> {
+    if !control_trade_threshold_enabled(state) {
+        return None;
+    }
+    let mut groups = BTreeMap::<String, f64>::new();
+    let mut local = 0.0;
+    for key in state.object_keys(&["troop", "chars"])? {
+        let path = |field| ["troop", "chars", key.as_str(), field];
+        let id = state.get_str(&path("charId"))?;
+        let level = state.get_i64(&path("level")).unwrap_or(1);
+        let phase = state.get_i64(&path("evolvePhase")).unwrap_or(0);
+        for buff in
+            active_buffs_with_slot_selection(package, &id, level, phase, "CONTROL", false, true)
+        {
+            let family = buff_group_key(&buff.buff_id);
+            let desc = &buff.description;
+            let speed = match family {
+                "control_tra_limit&spd3" => {
+                    local += parse_percent_values(desc).first()?.max(0.0);
+                    continue;
+                }
+                "control_tra_limit&spd" | "control_tra_limit&spd2" => {
+                    local += 3.0 * parse_percent_values(desc).first()?.max(0.0);
+                    continue;
+                }
+                "control_tra_spd" | "control_prod_tra_spd" => {
+                    *parse_percent_values(desc).first()?
+                }
+                "control_mp_bd&trade" => resource_scaled_control_value(desc, pool)?.1,
+                _ if control_target_room(&buff.buff_id) == Some("TRADING") => return None,
+                _ => continue,
+            };
+            let best = groups.entry(family.to_owned()).or_default();
+            *best = best.max(speed);
+        }
+    }
+    Some(local + groups.values().sum::<f64>())
+}
+
 struct Gain {
     holder: i64,
     partner: Option<i64>,
