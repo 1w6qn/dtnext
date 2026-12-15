@@ -187,6 +187,48 @@ impl Work {
         })
     }
 
+    // t 是所有站用于非赤金配方的总秒数。以各班时长的最大公约数为单位，
+    // 枚举一班里有几站生产赤金。表中保留至少占用 t 时还能分给赤金的最大工时。
+    fn gold_work(&self, shifts: &[Shift]) -> Option<(i64, Vec<i64>)> {
+        let last = shifts.iter().rposition(|s| s.visit_at_end)?;
+        let shifts = &shifts[..=last];
+        let rooms = self.stations.len();
+        let mut unit = 0;
+        for s in shifts {
+            let mut d = s.end.checked_sub(s.start)?;
+            if d <= 0 {
+                return None;
+            }
+            while d != 0 {
+                (unit, d) = (d, unit % d);
+            }
+        }
+        let mut dp = vec![0_i64];
+        for s in shifts {
+            let duration = s.end - s.start;
+            let width = usize::try_from(duration / unit).ok()?;
+            let size = dp.len().checked_add(rooms.checked_mul(width)?)?;
+            if size > 4096 {
+                return None;
+            }
+            let mut next = vec![-1; size];
+            for (g, &rate) in self.speed.gold_rates.iter().enumerate() {
+                let work = duration.checked_mul(rate)?;
+                let lost = (rooms - g) * width;
+                for (t, &prior) in dp.iter().enumerate() {
+                    if prior >= 0 {
+                        next[t + lost] = next[t + lost].max(prior.checked_add(work)?);
+                    }
+                }
+            }
+            dp = next;
+        }
+        for i in (1..dp.len()).rev() {
+            dp[i - 1] = dp[i - 1].max(dp[i]);
+        }
+        Some((unit, dp))
+    }
+
     pub(super) fn output(
         &self,
         model: &Model<'_>,
@@ -200,6 +242,8 @@ impl Work {
         let single = self.speed.single_rate.checked_mul(seconds)?;
         let mut bars = 0;
         let mut records = 0;
+        let mut gold_credit = 0_i64;
+        let mut exp_credit = 0_i64;
         for station in &self.stations {
             let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
             let last = state.get_i64(&path("lastUpdateTime")).unwrap_or(start);
@@ -213,6 +257,27 @@ impl Work {
                 .checked_add((progress * SCALE as f64).ceil() as i64)?;
             // 每次有效结算至少推进一秒。将每秒的浮点吸附误差放宽到万分之一点。
             let credit = carry.checked_add(seconds)?.checked_add(lag)?;
+            let overhead = lag
+                .checked_mul(self.speed.single_rate)?
+                .checked_add(seconds)?
+                .checked_add(lag)?;
+            let current = current_formula(state, &station.id);
+            let item = current
+                .as_ref()
+                .and_then(|id| model.formulas.get(id))
+                .map(|f| &f.item_id);
+            gold_credit = gold_credit.checked_add(if item.is_some_and(|id| id != GOLD_BAR) {
+                overhead
+            } else {
+                credit
+            })?;
+            exp_credit = exp_credit.checked_add(
+                if item.is_some_and(|id| !model.exp_items.contains_key(id)) {
+                    overhead
+                } else {
+                    credit
+                },
+            )?;
             let local = single.checked_add(credit)?;
             if local > 1_000_000_000 * SCALE {
                 return None;
@@ -229,6 +294,23 @@ impl Work {
         let points = shared / SCALE;
         let mut bars = bars.min(points / self.gold.points);
         let mut records = records.min(points / self.experience.points);
+        let gold_work = self.gold_work(shifts);
+        let simultaneous = |n: i64| -> Option<i64> {
+            let (unit, available) = gold_work.as_ref()?;
+            let need = n
+                .checked_mul(self.experience.points)?
+                .checked_mul(SCALE)?
+                .saturating_sub(exp_credit)
+                .max(0);
+            let step = unit.checked_mul(self.speed.single_rate)?;
+            let occupied = need / step + i64::from(need % step != 0);
+            let work = available
+                .get(usize::try_from(occupied).ok()?)
+                .copied()
+                .unwrap_or(0);
+            Some(work.checked_add(gold_credit)? / SCALE / self.gold.points)
+        };
+        bars = bars.min(simultaneous(0).unwrap_or(bars));
         let frontier = self.station_frontier(model, state, shifts);
         if let Some(limits) = &frontier {
             bars = bars.min(limits[0]);
@@ -241,6 +323,7 @@ impl Work {
         let objective = (0..=records)
             .filter_map(|n| {
                 let local = frontier.as_ref().map_or(bars, |limits| limits[n as usize]);
+                let local = local.min(simultaneous(n).unwrap_or(local));
                 let gold = local.min((points - n * self.experience.points) / self.gold.points);
                 value(gold * self.gold.output, n * self.experience.output)
             })

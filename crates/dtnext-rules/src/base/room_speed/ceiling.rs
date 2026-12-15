@@ -6,6 +6,8 @@ pub struct ManufactureSpeedCeiling {
     /// 包含基础工时，按万分之一生产点/秒向上取整。
     pub total_rate: i64,
     pub single_rate: i64,
+    /// 下标为同时生产赤金的站数。允许保留站沿用其他配方的历史峰值。
+    pub gold_rates: Vec<i64>,
     pub retained_rooms: usize,
     pub control: Vec<i64>,
     pub production: Vec<i64>,
@@ -47,55 +49,138 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
-    // 固定同站计数技能的持有者后，每个搭档只增加自身产能及命中的技能组数。
-    // 只枚举持有者子集，其余席位按边际生产力取前几名。
-    fn ordinary_peak(&self, ids: &[i64], normal: &[(i64, f64)]) -> Option<f64> {
+    // 先固定计数技能和转换技能所在站。此后每人的贡献只取决于他被派往哪一站，
+    // 可以用各站已占席位作索引，逐人逆序更新，禁止同一人充当多个站的搭档。
+    fn ordinary_frontier(
+        &self,
+        ids: &[i64],
+        normal: &[(i64, f64)],
+        abyss: &[(i64, f64)],
+        rooms: usize,
+    ) -> Option<Vec<Vec<f64>>> {
         let seats = self.facilities.members as usize;
-        let mut candidates = Vec::new();
-        let mut counters = Vec::new();
-        for &(inst, mut value) in normal {
-            let index = ids.iter().position(|&id| id == inst)?;
-            let mut mask = 0usize;
-            for b in &self.workers[index] {
-                if buff_group_key(&b.buff_id) != "manu_skill_spd1" {
-                    continue;
-                }
-                if counters.len() >= 8 {
-                    return None;
-                }
-                let (term, unit) = class_speed(&b.description)?;
-                let counts = skill_counts(self.package, self.workers, term)?;
-                value -= unit * largest_sum(counts.clone(), seats)? as f64;
-                mask |= 1 << counters.len();
-                counters.push((counts, unit));
-            }
-            candidates.push((mask, index, value.max(0.0)));
+        let radix = seats + 1;
+        let stride: Vec<_> = (0..rooms).map(|i| radix.pow(i as u32)).collect();
+        let states = radix.pow(rooms as u32);
+        if states > 256 {
+            return None;
         }
-        let mut best = 0.0_f64;
-        for selected in 0usize..(1 << counters.len()) {
-            let mut compulsory = 0;
-            let mut total = 0.0;
-            let mut extras = Vec::new();
-            for &(mask, index, base) in &candidates {
-                if mask & selected != mask {
-                    continue;
+        let mut counters = Vec::new();
+        let mut special = Vec::new();
+        let mut others = Vec::new();
+        let mut conversion = Vec::new();
+        for &(inst, mut base) in normal {
+            let index = ids.iter().position(|&id| id == inst)?;
+            let mut fixed = false;
+            for b in &self.workers[index] {
+                if b.buff_id.starts_with("manu_skill_change") {
+                    conversion.push(special.len());
+                    fixed = true;
                 }
-                let mut gain = base;
-                for (i, (counts, unit)) in counters.iter().enumerate() {
-                    if selected & (1 << i) != 0 {
-                        gain += *unit * counts[index] as f64;
+                if buff_group_key(&b.buff_id) == "manu_skill_spd1" {
+                    let (term, unit) = class_speed(&b.description)?;
+                    let plain = skill_counts(self.package, self.workers, term, false)?;
+                    let extended = skill_counts(self.package, self.workers, term, true)?;
+                    base -= unit * largest_sum(extended.clone(), seats)? as f64;
+                    counters.push((special.len(), unit, plain, extended));
+                    fixed = true;
+                }
+            }
+            if fixed {
+                special.push((index, base.max(0.0)));
+            } else {
+                others.push((index, base));
+            }
+        }
+        let assignments = (rooms + 1).checked_pow(special.len() as u32)?;
+        if counters.is_empty() || assignments.checked_mul(states)? > 65536 {
+            return None;
+        }
+        // 深海加成另算。只有其技能既不参与计数也不改变术语时，才能当作普通站的空位。
+        let mut independent = true;
+        for &(id, _) in abyss {
+            let idx = ids.iter().position(|i| *i == id)?;
+            independent &= !self.workers[idx].iter().any(|b| {
+                b.buff_id.starts_with("manu_skill_change")
+                    || buff_group_key(&b.buff_id) == "manu_skill_spd1"
+            }) && counters.iter().all(|(_, _, _, v)| v[idx] == 0);
+        }
+        others.retain(|&(i, base)| base > 0.0 || counters.iter().any(|(_, _, _, v)| v[i] > 0));
+        let mut best = vec![vec![0.0_f64; rooms * seats + 1]; rooms + 1];
+        for mut code in 0..assignments {
+            // 房间同质，按第一个特殊干员出现的次序编号。rooms 表示不参与。
+            let mut assigned = Vec::new();
+            let mut occupied = vec![0; rooms];
+            let mut next = 0;
+            for _ in &special {
+                let r = code % (rooms + 1);
+                code /= rooms + 1;
+                if r != rooms {
+                    if r > next || occupied[r] == seats {
+                        break;
+                    }
+                    next = next.max(r + 1);
+                    occupied[r] += 1;
+                }
+                assigned.push(r);
+            }
+            if assigned.len() != special.len() {
+                continue;
+            }
+            let gain = |r: usize, i: usize, base: f64| {
+                let converted = conversion.iter().any(|&j| assigned[j] == r);
+                counters.iter().filter(|(j, ..)| assigned[*j] == r).fold(
+                    base,
+                    |sum, (_, unit, plain, extended)| {
+                        sum + unit * (if converted { extended[i] } else { plain[i] }) as f64
+                    },
+                )
+            };
+            let mut dp = vec![f64::NEG_INFINITY; states];
+            let start = occupied
+                .iter()
+                .zip(&stride)
+                .map(|(x, y)| x * y)
+                .sum::<usize>();
+            dp[start] = special
+                .iter()
+                .zip(&assigned)
+                .filter(|(_, r)| **r < rooms)
+                .map(|(&(i, v), &r)| gain(r, i, v))
+                .sum();
+            for &(i, v) in &others {
+                for state in (start..states).rev() {
+                    if !dp[state].is_finite() {
+                        continue;
+                    }
+                    for (r, &step) in stride.iter().enumerate() {
+                        if state / step % radix < seats {
+                            dp[state + step] = dp[state + step].max(dp[state] + gain(r, i, v));
+                        }
                     }
                 }
-                if mask == 0 {
-                    extras.push(gain);
-                } else {
-                    compulsory += 1;
-                    total += gain;
+            }
+            for (state, value) in dp.into_iter().enumerate() {
+                if !value.is_finite() {
+                    continue;
+                }
+                let mut count = 0;
+                let mut used = 0;
+                for &step in &stride {
+                    let n = state / step % radix;
+                    count += n;
+                    used += usize::from(n > 0);
+                }
+                for (r, row) in best.iter_mut().enumerate().skip(used) {
+                    for x in &mut row[count..=r * seats] {
+                        *x = x.max(value);
+                    }
                 }
             }
-            if compulsory <= seats {
-                extras.sort_unstable_by(|a, b| b.total_cmp(a));
-                best = best.max(total + extras.iter().take(seats - compulsory).sum::<f64>());
+        }
+        if !independent {
+            for (n, row) in best.iter_mut().enumerate() {
+                row[..n * seats].fill(f64::INFINITY);
             }
         }
         Some(best)
@@ -215,7 +300,7 @@ pub fn manufacture_speed_ceiling(
     {
         return None;
     }
-    let pool = crate::resource_points::production_pool_ceiling(package, state)?;
+    let (pool, suppliers) = crate::resource_points::production_pool_with_control(package, state)?;
     let slots = room_slots_of(state);
     let mut old = Vec::new();
     let mut locked = HashSet::new();
@@ -239,7 +324,8 @@ pub fn manufacture_speed_ceiling(
     if old.len() != rooms {
         return None;
     }
-    let control = crate::mood::manufacture_control_ceiling(package, state, &pool, &locked)?;
+    let control =
+        crate::mood::manufacture_control_ceiling(package, state, &pool, &locked, &suppliers)?;
     let mut chars = HashMap::new();
     let mut fixed = HashMap::new();
     let mut workers = Vec::new();
@@ -278,112 +364,131 @@ pub fn manufacture_speed_ceiling(
         trading: slots.iter().filter(|s| s.1 == "TRADING").count() as i64,
         members: seats as i64,
     };
-    let ctx = Context {
-        package,
-        workers: &workers,
-        pool: &pool,
-        facilities,
-        formulas: recipes
-            .iter()
-            .map(|id| formula_buff_type(package, id))
-            .collect::<Option<_>>()?,
-        max_duration: recipes
-            .iter()
-            .map(|id| {
-                package
-                    .record("building_data", "ManufactFormulas", id)?
-                    .i64("CostPoint")
-            })
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .max()?,
-    };
-    let names = term_member_names(package, "cc.g.abyssal");
-    let mut normal = Vec::new();
-    let mut abyss = Vec::new();
-    let mut automation = Vec::new();
-    let mut retained = 0;
-    for (&inst, buffs) in ids.iter().zip(&workers) {
-        let (mut value, stale) = ctx.member(buffs)?;
-        retained += usize::from(stale);
-        // 存档可包含晚于内容包的干员。实际投影只对能解析姓名的成员计算具名联动。
-        let name = character_name(package, &chars[&inst]);
-        value += name
-            .and_then(|name| links.manufacture_speed.get(name))
-            .copied()
-            .unwrap_or_default()
-            .max(0.0);
-        let hunter = name.is_some_and(|name| names.iter().any(|n| n == name));
-        if links.manufacture_speed.is_empty() && buffs.iter().any(|b| facility_family(&b.buff_id)) {
-            if hunter
-                || !buffs
-                    .iter()
-                    .any(|b| facility_family(&b.buff_id) && zeroes_others(&b.description))
+    let mut opening = old
+        .into_iter()
+        .map(|s| ((1.0 + s) * 10000.0).ceil() as i64)
+        .collect::<Vec<_>>();
+    opening.sort_unstable_by(|a, b| b.cmp(a));
+    let profile = |formulas: Vec<String>| {
+        let ctx = Context {
+            package,
+            workers: &workers,
+            pool: &pool,
+            facilities: FacilityCounts { ..facilities },
+            formulas,
+            max_duration: recipes
+                .iter()
+                .map(|id| {
+                    package
+                        .record("building_data", "ManufactFormulas", id)?
+                        .i64("CostPoint")
+                })
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .max()?,
+        };
+        let names = term_member_names(package, "cc.g.abyssal");
+        let mut normal = Vec::new();
+        let mut abyss = Vec::new();
+        let mut automation = Vec::new();
+        let mut retained = 0;
+        for (&inst, buffs) in ids.iter().zip(&workers) {
+            let (mut value, stale) = ctx.member(buffs)?;
+            retained += usize::from(stale);
+            // 存档可包含晚于内容包的干员。实际投影只对能解析姓名的成员计算具名联动。
+            let name = character_name(package, &chars[&inst]);
+            value += name
+                .and_then(|name| links.manufacture_speed.get(name))
+                .copied()
+                .unwrap_or_default()
+                .max(0.0);
+            let hunter = name.is_some_and(|name| names.iter().any(|n| n == name));
+            if links.manufacture_speed.is_empty()
+                && buffs.iter().any(|b| facility_family(&b.buff_id))
             {
-                return None;
-            }
-            automation.push((inst, value));
-        } else if hunter {
-            abyss.push((inst, value));
-        } else {
-            normal.push((inst, value));
-        }
-    }
-    let places = rooms * seats;
-    let ordinary_peak = ctx.ordinary_peak(&ids, &normal).unwrap_or(f64::INFINITY);
-    let regular = prefix(&mut normal, places);
-    let hunters = prefix(&mut abyss, places);
-    let facilities = prefix(&mut automation, places);
-    let base = 1.0
-        + basic_speed_buff(package, "MANUFACTURE")
-            .unwrap_or(ROOM_SPEEDS[0].3)
-            .max(0.0)
-            * seats as f64;
-    let hunt = control.hunt.as_ref().map(|h| {
-        let available = abyss.iter().filter(|(id, _)| *id != h.holder).count();
-        (h, available)
-    });
-    // 自动化站的普通生产力和集群狩猎归零，仍可提供全局深海人数。
-    // 有发电站具名加成时不分离自动化组，允许它和所有普通加成并存。
-    let fresh = |n: usize| {
-        let mut best = 0.0_f64;
-        for z in 0..=automation.len().min(n) {
-            let staffed = n - z;
-            for k in 0..=abyss.len().min(staffed * seats) {
-                let mut bonus = control.speed * n as f64;
-                if let Some((h, available)) = hunt.filter(|(_, available)| k > 0 && k <= *available)
+                if hunter
+                    || !buffs
+                        .iter()
+                        .any(|b| facility_family(&b.buff_id) && zeroes_others(&b.description))
                 {
-                    // 各站按人数线性增加，达到上限后不再增加。固定总人数时均分最优，
-                    // 余数必须整人分配。其余站可提供人数，自动化站至少留一座给归零技能。
-                    let count = available.min(k + (rooms - staffed) * seats - z);
-                    let per = h.per * count as f64;
-                    let gain = |members: usize| (per * members as f64).min(h.cap);
-                    let q = k / staffed;
-                    let r = k % staffed;
-                    let local = gain(q) * (staffed - r) as f64 + gain(q + 1) * r as f64;
-                    bonus = bonus.max(h.control_speed * n as f64 + local);
+                    return None;
                 }
-                let mut ordinary = regular[staffed * seats - k];
-                if k == 0 && staffed > 0 {
-                    ordinary = ordinary.min(ordinary_peak * staffed as f64);
-                }
-                best = best.max(facilities[z * seats] + hunters[k] + ordinary + bonus);
+                automation.push((inst, value));
+            } else if hunter {
+                abyss.push((inst, value));
+            } else {
+                normal.push((inst, value));
             }
         }
-        ((base * n as f64 + best) * 10000.0 + n as f64 * 0.5).ceil() as i64
+        let places = rooms * seats;
+        let frontier = ctx.ordinary_frontier(&ids, &normal, &abyss, rooms);
+        let regular = prefix(&mut normal, places);
+        let hunters = prefix(&mut abyss, places);
+        let facilities = prefix(&mut automation, places);
+        let base = 1.0
+            + basic_speed_buff(package, "MANUFACTURE")
+                .unwrap_or(ROOM_SPEEDS[0].3)
+                .max(0.0)
+                * seats as f64;
+        let hunt = control.hunt.as_ref().map(|h| {
+            let available = abyss.iter().filter(|(id, _)| *id != h.holder).count();
+            (h, available)
+        });
+        // 自动化站的普通生产力和集群狩猎归零，仍可提供全局深海人数。
+        // 有发电站具名加成时不分离自动化组，允许它和所有普通加成并存。
+        let fresh = |n: usize| {
+            let mut best = 0.0_f64;
+            for z in 0..=automation.len().min(n) {
+                let staffed = n - z;
+                for k in 0..=abyss.len().min(staffed * seats) {
+                    let mut bonus = control.speed * n as f64;
+                    if let Some((h, available)) =
+                        hunt.filter(|(_, available)| k > 0 && k <= *available)
+                    {
+                        // 各站按人数线性增加，达到上限后不再增加。固定总人数时均分最优，
+                        // 余数必须整人分配。其余站可提供人数，自动化站至少留一座给归零技能。
+                        let count = available.min(k + (rooms - staffed) * seats - z);
+                        let per = h.per * count as f64;
+                        let gain = |members: usize| (per * members as f64).min(h.cap);
+                        let q = k / staffed;
+                        let r = k % staffed;
+                        let local = gain(q) * (staffed - r) as f64 + gain(q + 1) * r as f64;
+                        bonus = bonus.max(h.control_speed * n as f64 + local);
+                    }
+                    let mut ordinary = regular[staffed * seats - k];
+                    if let Some(rows) = &frontier {
+                        ordinary = ordinary.min(rows[staffed][staffed * seats - k]);
+                    }
+                    best = best.max(facilities[z * seats] + hunters[k] + ordinary + bonus);
+                }
+            }
+            ((base * n as f64 + best) * 10000.0 + n as f64 * 0.5).ceil() as i64
+        };
+        let rates = (0..=rooms).map(fresh).collect::<Vec<_>>();
+        Some((rates, retained.min(rooms), automation, normal))
     };
-    let opening = old.iter().sum::<f64>() + rooms as f64;
-    let single_rate =
-        fresh(1).max(((1.0 + old.into_iter().fold(0.0, f64::max)) * 10000.0).ceil() as i64);
-    let retained_rooms = retained.min(rooms);
-    let total_rate = (0..=retained_rooms)
-        .map(|k| fresh(rooms - k) + k as i64 * single_rate)
-        .max()?
-        .max((opening * 10000.0).ceil() as i64)
-        .min(single_rate.checked_mul(rooms as i64)?);
+    let formulas = recipes
+        .iter()
+        .map(|id| formula_buff_type(package, id))
+        .collect::<Option<Vec<_>>>()?;
+    let (fresh, retained_rooms, automation, normal) = profile(formulas)?;
+    let single_rate = fresh[1].max(opening[0]);
+    let joint = |rates: &[i64], n: usize| {
+        (0..=retained_rooms.min(n))
+            .map(|k| rates[n - k] + k as i64 * single_rate)
+            .max()
+            .unwrap_or_default()
+            .max(opening[..n].iter().sum::<i64>())
+            .min(single_rate * n as i64)
+    };
+    let total_rate = joint(&fresh, rooms);
+    // 保留旧速度的站不必满足新配方的技能条件，其余站必须按贵金属计算。
+    let (gold, ..) = profile(vec![String::from("M_GOLD")])?;
+    let gold_rates = (0..=rooms).map(|n| joint(&gold, n)).collect();
     Some(ManufactureSpeedCeiling {
         total_rate,
         single_rate,
+        gold_rates,
         retained_rooms,
         control: control.team,
         automation: automation.into_iter().map(|p| p.0).collect(),

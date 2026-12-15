@@ -600,6 +600,104 @@ impl Guide {
         })
     }
 
+    // 部分首班复用会留下引导限额。以已经完整结算的最佳班表为起点，
+    // 尝试换方站的计数组合和长单站的暖机搭档，再按真实订单与心情比较。
+    pub(super) fn refine(&mut self, model: &Model<'_>, best: &Node, limit: usize) -> Result<()> {
+        if limit == 0 {
+            return Ok(());
+        }
+        let base = best
+            .steps
+            .iter()
+            .map(replay::start_actions)
+            .collect::<Result<Line>>()?;
+        let mut state = best.state.fork();
+        let mut special = Vec::new();
+        let mut long = BTreeSet::new();
+        let mut partners = BTreeMap::new();
+        for kind in ["MANUFACTURE", "TRADING"] {
+            for &(id, skills) in model.shortlist.get(kind).into_iter().flatten() {
+                if skills == 0 {
+                    continue;
+                }
+                let Some(op) = state.get(&["troop", "chars", &id.to_string()]) else {
+                    continue;
+                };
+                let buffs = rules::building_skills::active_buffs(
+                    model.package,
+                    op["charId"].as_str().unwrap_or_default(),
+                    level(&op),
+                    op["evolvePhase"].as_i64().unwrap_or_default(),
+                    kind,
+                    false,
+                );
+                if buffs.iter().any(|b| {
+                    matches!(
+                        rules::buff_group_key(&b.buff_id),
+                        "manu_skill_spd1" | "manu_skill_change"
+                    )
+                }) {
+                    special.push(id);
+                }
+                for b in buffs {
+                    let group = rules::buff_group_key(&b.buff_id);
+                    if group == "trade_ord_long" {
+                        long.insert(id);
+                    }
+                    if matches!(
+                        group,
+                        "trade_ord_wt&cost"
+                            | "trade_ord_spd&share"
+                            | "trade_ord_spd&dorm&lv"
+                            | "trade_ord_spd&gold"
+                            | "trade_ord_spd&multiPar"
+                            | "trade_ord_spd&cost"
+                    ) {
+                        partners.entry(b.buff_id).or_insert(id);
+                    }
+                }
+            }
+        }
+        let mut choices = Vec::new();
+        for r in model.rooms.iter().filter(|r| r.auto_assignment) {
+            let team = room_ids(&mut state, &r.id);
+            if r.kind == "MANUFACTURE"
+                && r.seats == special.len()
+                && !special.is_empty()
+                && base.last().is_some_and(|actions| {
+                    actions
+                        .iter()
+                        .any(|a| matches!(a,Action::Formula(slot,_,_) if *slot==r.id))
+                })
+            {
+                choices.insert(0, Action::Assign(r.id.clone(), special.clone()));
+            }
+            if r.kind == "TRADING" && team.iter().any(|id| long.contains(id)) {
+                for &id in partners.values() {
+                    if team.contains(&id) {
+                        continue;
+                    }
+                    for (i, old) in team.iter().enumerate() {
+                        if long.contains(old) {
+                            continue;
+                        }
+                        let mut alt = team.clone();
+                        alt[i] = id;
+                        choices.push(Action::Assign(r.id.clone(), alt));
+                    }
+                }
+            }
+        }
+        for choice in choices.into_iter().take(limit) {
+            let mut line = base.clone();
+            if let Some(actions) = line.last_mut() {
+                actions.push(choice);
+                self.lines.push_back((line, false));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn next(
         &mut self,
         model: &mut Model<'_>,
