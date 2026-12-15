@@ -846,6 +846,11 @@ fn manufacture_skill_capacity_value(
     description: &str,
     context: &RoomMemberContext<'_>,
 ) -> Option<i64> {
+    let (term, per_skill) = manufacture_capacity_term(description)?;
+    Some(per_skill.saturating_mul(room_skill_class_count(context, term)?))
+}
+
+fn manufacture_capacity_term(description: &str) -> Option<(&str, i64)> {
     let (term, effect) = manufacture_term_effect(description)?;
     let (value, "的仓库上限容量") = vup_value(effect.strip_prefix("技能为自身")?)?
     else {
@@ -855,7 +860,7 @@ fn manufacture_skill_capacity_value(
     if per_skill <= 0 {
         return None;
     }
-    Some(per_skill.saturating_mul(room_skill_class_count(context, term)?))
+    Some((term, per_skill))
 }
 
 /// 同房具名条件：普通名称或带 TermDescriptionDict 的别名名单。
@@ -1425,6 +1430,17 @@ fn warehouse_capacity_speed_value(buff_id: &str, description: &str, capacity: i6
     Some(capacity * percent_after(description, anchor)?)
 }
 
+fn scale_capacity(description: &str, value: i64, members: i64, bottles: i64) -> i64 {
+    if description.contains("乌萨斯特饮") {
+        let step = number_after(description, "每有").unwrap_or(1).max(1);
+        value.saturating_mul(bottles.max(0) / step)
+    } else if description.contains("每个当前制造站内干员") {
+        value.saturating_mul(members.max(0))
+    } else {
+        value
+    }
+}
+
 /// 单名干员提供的仓库容量加成（格），同组多档取绝对增量最大者。
 fn member_capacity_bonus(
     inst: i64,
@@ -1457,7 +1473,7 @@ fn member_capacity_bonus(
         ) {
             continue;
         }
-        let mut value = if let Some(context) = drop_capacity {
+        let value = if let Some(context) = drop_capacity {
             if mood_drop(context, inst) > number_after(desc, "大于")? as f64 {
                 number_after(desc, "仓库容量")?
             } else {
@@ -1479,13 +1495,8 @@ fn member_capacity_bonus(
             };
             value
         };
-        if desc.contains("乌萨斯特饮") {
-            let step = number_after(desc, "每有").unwrap_or(1).max(1);
-            let bottles = pool.get("bd_tachanka").copied().unwrap_or(0).max(0);
-            value = value.saturating_mul(bottles / step);
-        } else if desc.contains("每个当前制造站内干员") {
-            value = value.saturating_mul(members.max(0));
-        }
+        let bottles = pool.get("bd_tachanka").copied().unwrap_or(0);
+        let value = scale_capacity(desc, value, members, bottles);
         let group = buff_group_key(&buff.buff_id).to_string();
         match best.get(&group).copied() {
             Some(previous) if value.abs() <= previous.abs() => {}
@@ -1516,6 +1527,120 @@ fn manufacture_capacity_bonus(
         )?);
     }
     Some(total)
+}
+
+fn largest_sum(mut values: Vec<i64>, seats: usize) -> Option<i64> {
+    values.sort_unstable_by(|a, b| b.cmp(a));
+    values.into_iter().take(seats).try_fold(0_i64, i64::checked_add)
+}
+
+/// 允许所有命中派系的干员同时进驻中枢。当前包其余特饮词条只消费或判断数量。
+fn bottle_bound(package: &Package, roster: &[String], buff: &ActiveBuff) -> Option<i64> {
+    let desc = &buff.description;
+    // 只支持单处引用的固定产出和中枢派系计数。遇到其他可变来源，不能用空上下文估计。
+    if desc.matches("bd_tachanka").count() != 1
+        || [
+            "转化为", "宿舍和活动室以外", "每个招募位", "宿舍内每有", "当前宿舍每级提供",
+            "当自身心情大于", "当自身心情处于",
+        ].iter().any(|phrase| desc.contains(*phrase))
+    {
+        return None;
+    }
+    let mut ctx = crate::resource_points::ResourcePointCtx::default();
+    if desc.contains("名<$cc.") || desc.contains("中枢内每有") {
+        let (_, tail) = desc.split_once("中枢内每有")?;
+        if desc.contains(['；', ';']) || desc.contains("，同时") {
+            return None;
+        }
+        let term = description_term_id(tail)?;
+        ctx.control_factions.insert(term.clone(), term_count(roster, package, &term));
+    }
+    let points = crate::resource_points::resource_point_produce(std::slice::from_ref(buff), &ctx, None);
+    Some(points.get("bd_tachanka").copied().unwrap_or(0).max(0))
+}
+
+/// 每名干员按命中的不同技能组计数，允许标准化转换始终生效。
+fn skill_count_bound(
+    package: &Package,
+    workers: &[Vec<ActiveBuff>],
+    term: &str,
+    seats: usize,
+) -> Option<i64> {
+    let mut names: HashSet<_> = term_member_names(package, term).into_iter().collect();
+    if term == "cc.sk.manu1" {
+        names.extend(term_member_names(package, "cc.sk.manu2"));
+        names.extend(term_member_names(package, "cc.sk.manu3"));
+    }
+    let mut counts = Vec::new();
+    for buffs in workers {
+        let mut groups = HashSet::new();
+        for buff in buffs {
+            let name = package.record(crate::trading::BUILDING_TABLE, "Buffs", &buff.buff_id)?
+                .str("BuffName")?;
+            if names.contains(name) {
+                groups.insert(buff_group_key(&buff.buff_id));
+            }
+        }
+        counts.push(i64::try_from(groups.len()).ok()?);
+    }
+    largest_sum(counts, seats)
+}
+
+/// 当前时间轴、固定房型与干员养成下，任意制造配方新投影的 buff.capacity 上界。
+/// 每人仅能驻扎一处。忽略配方限制、负贡献和涣散，独立放宽每项技能的触发条件。
+/// 旧投影可能在求值失败时保留，调用方须另取其与本上界的最大值。
+pub fn manufacture_capacity_bonus_bound(
+    package: &Package,
+    state: &mut PlayerState,
+    seats: usize,
+) -> Option<i64> {
+    crate::accrue::building_clock(state)?;
+    let members = i64::try_from(seats).ok()?;
+    let rooms: HashSet<_> = room_slots_of(state).into_iter().map(|(_, room, _, _)| room).collect();
+    let mut roster = Vec::new();
+    let mut workers = Vec::new();
+    let mut sources = Vec::new();
+    for key in state.object_keys(&["troop", "chars"])? {
+        let Some(id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
+            continue;
+        };
+        let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
+        let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
+        for room in &rooms {
+            let buffs = active_buffs_with_slot_selection(package, &id, level, phase, room, false, true);
+            sources.extend(buffs.iter().filter(|b| b.description.contains("bd_tachanka")).cloned());
+            if room == "MANUFACTURE" && !buffs.is_empty() {
+                workers.push(buffs);
+            }
+        }
+        roster.push(id);
+    }
+    let bottles = sources.iter().try_fold(0_i64, |sum, buff| {
+        sum.checked_add(bottle_bound(package, &roster, buff)?)
+    })?;
+    let mut bounds = Vec::new();
+    for buffs in &workers {
+        let mut best = HashMap::<&str, i64>::new();
+        for buff in buffs {
+            let desc = &buff.description;
+            let group = buff_group_key(&buff.buff_id);
+            let value = if group == "manu_prod_spd_addition&cost" {
+                number_after(desc, "仓库容量")?
+            } else if buff.buff_id.starts_with("manu_skill_limit") {
+                let (term, per_skill) = manufacture_capacity_term(desc)?;
+                per_skill.checked_mul(skill_count_bound(package, &workers, term, seats)?)?
+            } else if let Some(fixed) = capacity_points(desc) {
+                fixed
+            } else {
+                continue;
+            };
+            let bound = scale_capacity(desc, value, members, bottles);
+            let entry = best.entry(group).or_default();
+            *entry = (*entry).max(bound);
+        }
+        bounds.push(best.into_values().try_fold(0_i64, i64::checked_add)?);
+    }
+    largest_sum(bounds, seats)
 }
 
 /// variable2 家族：分母来自房间成员固定效率，由房间级单独汇总，避免逐干员重复计。

@@ -64,6 +64,8 @@ const ORDER_SECONDS: [(i64, i64); 3] = [(2, 8640), (3, 12600), (4, 16560)];
 const DEFAULT_ORDER_SECONDS: i64 = 12600;
 const DIAMOND_ORDER_SECONDS: i64 = 7200;
 const PEPE_ORDER_SECONDS: i64 = 16200;
+const PEPE_FIXED_GAIN: i64 = 1000;
+const CLOSURE_FIXED_GAIN: i64 = 1200;
 const PENDING_ORDER_ENABLED: &[&str] = &["building", "fixedTradeOrders"];
 const TRADE_INIT_ENABLED: &[&str] = &["building", "initTradeOrders"];
 const LONG_ORDER_MOOD: &[&str] = &["building", "tradeLongOrderMood"];
@@ -566,6 +568,20 @@ struct TradeOrderTraits {
     use_order_rarity: bool,
 }
 
+impl TradeOrderTraits {
+    fn apply_gain_buff(&mut self, buff: &ActiveBuff) {
+        if buff.buff_id.starts_with("trade_ord_against") {
+            self.against_extra = self
+                .against_extra
+                .max(number_after(&buff.description, "额外").unwrap_or(0));
+        } else if buff.buff_id.starts_with("trade_ord_long") {
+            self.long_bonus = self
+                .long_bonus
+                .max(number_after(&buff.description, "龙门币收益").unwrap_or(0));
+        }
+    }
+}
+
 /// 当前贸易站在岗干员提供的订单生成特征；佩佩优先于可露希尔。
 fn trade_order_traits(
     state: &mut PlayerState,
@@ -621,22 +637,13 @@ fn trade_order_traits(
         let mut warmup_beta = false;
         for buff in buffs {
             let id = buff.buff_id.as_str();
+            traits.apply_gain_buff(&buff);
             if id.starts_with("trade_ord_pepe") {
                 pepe = true;
             } else if id.starts_with("trade_ord_closure") {
                 closure = true;
             } else if id.starts_with("trade_ord_law") {
                 traits.law = true;
-            } else if id.starts_with("trade_ord_against") {
-                traits.against_extra = traits
-                    .against_extra
-                    .max(number_after(&buff.description, "额外").unwrap_or(0).max(0));
-            } else if id.starts_with("trade_ord_long") {
-                traits.long_bonus = traits.long_bonus.max(
-                    number_after(&buff.description, "龙门币收益")
-                        .unwrap_or(0)
-                        .max(0),
-                );
             } else if buff_group_key(id) == "trade_ord_spd&wt" {
                 traits.force_two = true;
             } else if id.starts_with("trade_ord_wt&cost") {
@@ -694,7 +701,7 @@ fn generate_order(
             "instId": inst_id,
             "delivery": [],
             "type": "O_GOLD",
-            "gain": { "id": "4001", "type": "GOLD", "count": if fixed { 1000 } else { constants.gold_rate * 2 } },
+            "gain": { "id": "4001", "type": "GOLD", "count": if fixed { PEPE_FIXED_GAIN } else { constants.gold_rate * 2 } },
             "buff": [],
             "special": "pepe",
         });
@@ -707,7 +714,7 @@ fn generate_order(
             "instId": inst_id,
             "delivery": [{ "id": "3003", "type": "MATERIAL", "count": 2 }],
             "type": "O_GOLD",
-            "gain": { "id": "4001", "type": "GOLD", "count": if fixed { 1200 } else { constants.gold_rate * 3 } },
+            "gain": { "id": "4001", "type": "GOLD", "count": if fixed { CLOSURE_FIXED_GAIN } else { constants.gold_rate * 3 } },
             "buff": [],
             "special": "closure",
         });
@@ -979,6 +986,110 @@ fn direct_order_limit_points(description: &str) -> Option<i64> {
     }
 }
 
+fn named_order_limit(buff: &ActiveBuff) -> Option<(&str, i64)> {
+    if !buff.buff_id.starts_with("control_meeting&ord") {
+        return None;
+    }
+    let (_, clause) = buff.description.split_once("；当<@cc.kw>")?;
+    let (name, _) = clause.split_once("</>入驻贸易站时")?;
+    Some((name, direct_order_limit_points(clause)?))
+}
+
+fn static_order_limit(buff: &ActiveBuff, level: i64) -> Option<i64> {
+    let id = buff.buff_id.as_str();
+    let desc = buff.description.as_str();
+    if id.starts_with("trade_ord_limit_count")
+        || id.starts_with("trade_ord_limit_diff")
+        || id.starts_with("trade_ord_spd_variable")
+        || !desc.contains("订单上限")
+    {
+        None
+    } else if id.starts_with("trade_ord_limit&trade&lv") {
+        Some(number_after(desc, "每级").unwrap_or(0).saturating_mul(level))
+    } else {
+        Some(direct_order_limit_points(desc).unwrap_or(0))
+    }
+}
+
+/// 固定站级、座位和干员练度时，任意合法排班的订单上限及新单龙门币收益上界。
+/// 使用已启用业务时钟的技能选档。导入的库存、已锁定订单和未刷新上限由调用者另计。
+pub fn order_envelope(
+    package: &Package,
+    state: &mut PlayerState,
+    constants: &TradingConstants,
+    level: i64,
+    seats: usize,
+) -> Option<(i64, i64)> {
+    crate::accrue::building_clock(state)?;
+    if !(1..=3).contains(&level) || constants.gold_rate <= 0 {
+        return None;
+    }
+    let mut traders = Vec::new();
+    let mut control = Vec::new();
+    let mut gains = TradeOrderTraits::default();
+    for inst in state.object_keys(&["troop", "chars"])? {
+        let id = state.get_str(&["troop", "chars", &inst, "charId"])?;
+        let lv = state
+            .get_i64(&["troop", "chars", &inst, "level"])
+            .unwrap_or(1);
+        let phase = state
+            .get_i64(&["troop", "chars", &inst, "evolvePhase"])
+            .unwrap_or(0);
+        let skills = |room| {
+            active_buffs_with_slot_selection(package, &id, lv, phase, room, false, true)
+        };
+        // 放宽同站条件和同组互斥，动态降上限与负加成均不计。
+        let mut bonus = 0_i64;
+        for buff in skills("TRADING") {
+            gains.apply_gain_buff(&buff);
+            bonus = bonus.checked_add(static_order_limit(&buff, level).unwrap_or(0).max(0))?;
+        }
+        control.extend(skills("CONTROL").into_iter().filter(|buff| {
+            named_order_limit(buff).is_some() || crate::mood::control_trade_limit(buff) > 0
+        }));
+        traders.push((id, bonus));
+    }
+    // 假设所有正向中枢技能可同时启用。指定干员的全房最大值也可按匹配人数累加。
+    for (id, bonus) in &mut traders {
+        for buff in &control {
+            if let Some((name, value)) = named_order_limit(buff) {
+                if room_has_name(package, std::slice::from_ref(id), name) {
+                    *bonus = bonus.checked_add(value.max(0))?;
+                }
+            } else if crate::mood::matches_described_faction(package, id, &buff.description) {
+                *bonus = bonus.checked_add(crate::mood::control_trade_limit(buff))?;
+            }
+        }
+    }
+    traders.sort_unstable_by_key(|&(_, bonus)| std::cmp::Reverse(bonus));
+    let limit = traders.into_iter().take(seats).try_fold(
+        constants.order_limit(level),
+        |sum, (_, bonus)| sum.checked_add(bonus),
+    )?;
+
+    // 导入的计时中订单可能走非固定分支，特殊单同时覆盖固定收益和按汇率结算。
+    let rate = constants.gold_rate;
+    let mut gain = PEPE_FIXED_GAIN
+        .max(CLOSURE_FIXED_GAIN)
+        .max(rate.checked_mul(3)?);
+    for &(count, _) in DISTRIBUTION
+        .into_iter()
+        .chain([
+            WARMUP_ALPHA_DISTRIBUTION,
+            WARMUP_ALPHA_ALPHA_DISTRIBUTION,
+            WARMUP_BETA_DISTRIBUTION,
+        ])
+        .flatten()
+    {
+        let value = if count < 4 {
+            count.checked_add(gains.against_extra)?.checked_mul(rate)?
+        } else {
+            count.checked_mul(rate)?.checked_add(gains.long_bonus)?
+        };
+        gain = gain.max(value);
+    }
+    Some((limit, gain))
+}
 
 /// 按当前贸易站排班重算订单上限：基础站级上限 + 技能增量，并写 `buff.limit` / `stockLimit`。
 ///
@@ -1002,12 +1113,7 @@ pub(crate) fn apply_trade_limit_projection(
             .flat_map(|(_, _, _, members)| members)
             .filter_map(|inst| active.get(inst))
             .flatten()
-            .filter(|buff| buff.buff_id.starts_with("control_meeting&ord"))
-            .filter_map(|buff| {
-                let (_, clause) = buff.description.split_once("；当<@cc.kw>")?;
-                let (name, _) = clause.split_once("</>入驻贸易站时")?;
-                Some((name, direct_order_limit_points(clause)?))
-            })
+            .filter_map(named_order_limit)
             .collect()
     } else {
         Vec::new()
@@ -1041,17 +1147,8 @@ pub(crate) fn apply_trade_limit_projection(
             for buff in buffs {
                 let id = buff.buff_id.as_str();
                 let desc = buff.description.as_str();
-                if id.starts_with("trade_ord_limit_count")
-                    || id.starts_with("trade_ord_limit_diff")
-                    || id.starts_with("trade_ord_spd_variable")
-                    || !desc.contains("订单上限")
-                {
+                let Some(mut value) = static_order_limit(buff, *level) else {
                     continue;
-                }
-                let mut value = if id.starts_with("trade_ord_limit&trade&lv") {
-                    number_after(desc, "每级").unwrap_or(0).saturating_mul(*level)
-                } else {
-                    direct_order_limit_points(desc).unwrap_or(0)
                 };
                 if desc.contains("当与") {
                     let matched = keyword_after(desc, "当与")

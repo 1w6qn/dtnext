@@ -1,0 +1,252 @@
+//! 忽略工时和技能冲突，同时用仓容与赤金收支两种松弛限制剩余收益。
+use super::*;
+
+pub(super) struct Envelope {
+    lmd: i64,
+    exp: i64,
+    bars: i64,
+    premium: i64,
+    imported: i64,
+    price: i64,
+    production: i128,
+    weights: (i128, i128),
+}
+
+pub(super) struct Ceiling {
+    pub(super) top: Node,
+    pub(super) rank: candidates::Rank,
+}
+
+impl Envelope {
+    pub(super) fn new(model: &Model<'_>, state: &mut PlayerState, start: i64) -> Option<Self> {
+        let opts = model.options;
+        if opts.orundum.is_some() || opts.max_drones > 0 || opts.drain_natural_drones {
+            return None;
+        }
+        let mut occupants = BTreeSet::new();
+        for slot in state.object_keys(&["building", "roomSlots"])? {
+            if state
+                .get_i64(&["building", "roomSlots", &slot, "completeConstructTime"])
+                .is_some_and(|t| t > start)
+                || room_ids(state, &slot)
+                    .into_iter()
+                    .any(|i| i > 0 && !occupants.insert(i))
+            {
+                return None;
+            }
+        }
+        let warehouse = rules::ext::ext_get_i64(state, &["building", "manufactureWarehouseAt"])
+            .is_some_and(|t| t <= start);
+        let mut factory = BTreeMap::new();
+        let mut trade = BTreeMap::new();
+        let rate = model.tick.trading.gold_rate;
+        // 放宽等级条件覆盖已解锁的所有档位。没有零交付技能时，可直接给每根赤金定价。
+        let mut free_orders = false;
+        let mut two_bar_special = false;
+        for key in state.object_keys(&["troop", "chars"])? {
+            let id = state.get_str(&["troop", "chars", &key, "charId"])?;
+            let phase = state
+                .get_i64(&["troop", "chars", &key, "evolvePhase"])
+                .unwrap_or(0);
+            for b in rules::building_skills::active_buffs(
+                model.package,
+                &id,
+                i64::MAX,
+                phase,
+                "TRADING",
+                false,
+            ) {
+                free_orders |= b.buff_id.starts_with("trade_ord_pepe");
+                two_bar_special |= b.buff_id.starts_with("trade_ord_closure");
+            }
+        }
+        let mut alternatives = Vec::new();
+        let weights = match opts.objective {
+            Objective::Lmd => (1, 0),
+            Objective::Experience => (0, 1),
+            Objective::Balanced => (i128::from(opts.lmd_weight), i128::from(opts.exp_weight)),
+        };
+        let mut bounds = Self {
+            lmd: 0,
+            exp: 0,
+            bars: 0,
+            premium: 0,
+            imported: 0,
+            price: rate,
+            production: 0,
+            weights,
+        };
+        for r in &model.rooms {
+            let id = r.id.as_str();
+            match r.kind.as_str() {
+                "MANUFACTURE" => {
+                    if rules::ext::ext_get(state, &["building", "manufactureReservations", id])
+                        .is_some()
+                    {
+                        return None;
+                    }
+                    let room = state.get(&["building", "rooms", "MANUFACTURE", id])?;
+                    let capacity = room["capacity"].as_i64().unwrap_or(0);
+                    let extra = factory.entry(r.seats).or_insert_with(|| {
+                        rules::room_speed::manufacture_capacity_bonus_bound(
+                            model.package,
+                            state,
+                            r.seats,
+                        )
+                    });
+                    let input = model
+                        .input_capacity
+                        .max(room["remainSolutionCnt"].as_i64().unwrap_or(0));
+                    let mut exp = 0;
+                    let mut bars = 0;
+                    for recipe in current_formula(state, id)
+                        .iter()
+                        .chain(&r.production.options)
+                        .chain(&r.production.mandatory)
+                    {
+                        let f = model.formulas.get(recipe)?;
+                        if !free_formula(f) {
+                            return None;
+                        }
+                        // 无法界定仓容时仍受排产份数限制。一次换方会先结清旧库存。
+                        let mut batches = input;
+                        if warehouse && capacity > 0 && f.output_weight > 0 {
+                            if let Some(bonus) = *extra {
+                                let bonus =
+                                    bonus.max(room["buff"]["capacity"].as_i64().unwrap_or(0));
+                                batches =
+                                    batches.min(capacity.saturating_add(bonus) / f.output_weight);
+                            }
+                        }
+                        let count = batches.saturating_mul(f.count.max(0));
+                        exp = exp.max(
+                            count.saturating_mul(*model.exp_items.get(&f.item_id).unwrap_or(&0)),
+                        );
+                        if f.item_id == GOLD_BAR {
+                            bars = bars.max(count);
+                        }
+                    }
+                    bounds.exp = bounds.exp.saturating_add(exp);
+                    bounds.bars = bounds.bars.saturating_add(bars);
+                    alternatives.push((bars, exp));
+                }
+                "TRADING" => {
+                    let level = state.get_i64(&["building", "roomSlots", id, "level"])?;
+                    let &(limit, gain) = trade
+                        .entry((level, r.seats))
+                        .or_insert_with(|| {
+                            rules::trading::order_envelope(
+                                model.package,
+                                state,
+                                model.tick.trading,
+                                level,
+                                r.seats,
+                            )
+                        })
+                        .as_ref()?;
+                    let room = state.get(&["building", "rooms", "TRADING", id])?;
+                    let stock = room["stock"].as_array()?;
+                    let pending = rules::ext::ext_get(state, &["building", "pendingTrade", id]);
+                    let mut imported = 0;
+                    for order in stock.iter().chain(pending.iter()) {
+                        if let Some(o) = gold_order(id, order) {
+                            imported = imported.max(o.lmd);
+                            bounds.imported = bounds.imported.checked_add(o.lmd)?;
+                        }
+                    }
+                    let peak = gain.max(imported);
+                    let slots = limit
+                        .max(room["stockLimit"].as_i64().unwrap_or(0))
+                        .max(stock.len() as i64);
+                    bounds.lmd = bounds.lmd.saturating_add(slots.saturating_mul(peak));
+                    // 普通/违约订单按实耗赤金计价，长单至少耗四根。两根赤金的
+                    // 特殊单至多支付三根的价值。低汇率下固定收益可能更高，放弃折价。
+                    let premium = if rate < rules::trading::DEFAULT_GOLD_RATE {
+                        peak
+                    } else if free_orders {
+                        rate.checked_mul(2)?.max(gain - rate.checked_mul(4)?)
+                    } else {
+                        bounds.price = bounds.price.max(gain.checked_add(3)? / 4);
+                        if two_bar_special {
+                            bounds.price =
+                                bounds.price.max(rate.checked_mul(3)?.checked_add(1)? / 2);
+                        }
+                        0
+                    };
+                    bounds.premium = bounds.premium.checked_add(slots.checked_mul(premium)?)?;
+                }
+                _ => {}
+            }
+        }
+        // 每班每站最多使用一种配方，赤金和经验不能各取一次最大值。
+        for (bars, exp) in alternatives {
+            bounds.production += (weights.0 * i128::from(bars.checked_mul(bounds.price)?))
+                .max(weights.1 * i128::from(exp));
+        }
+        Some(bounds)
+    }
+
+    pub(super) fn ceiling(&self, model: &Model<'_>, node: &Node, visits: i64) -> Ceiling {
+        let mut top = node.fork();
+        if visits == 0 {
+            return Ceiling {
+                rank: model.rank(&top, true),
+                top,
+            };
+        }
+        // 已完工未领取的批次独立于剩余排产，换方和上线都可能将其收入库存。
+        for r in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+            if let Some(f) =
+                current_formula(&mut top.state, &r.id).and_then(|k| model.formulas.get(&k))
+            {
+                let n = top
+                    .state
+                    .get_i64(&[
+                        "building",
+                        "rooms",
+                        "MANUFACTURE",
+                        &r.id,
+                        "outputSolutionCnt",
+                    ])
+                    .unwrap_or(0)
+                    .max(0)
+                    .saturating_mul(f.count.max(0));
+                top.exp = top.exp.saturating_add(
+                    n.saturating_mul(*model.exp_items.get(&f.item_id).unwrap_or(&0)),
+                );
+                if f.item_id == GOLD_BAR {
+                    top.bars = top.bars.saturating_add(n);
+                }
+            }
+        }
+        let keep = model
+            .reserve
+            .max(model.options.end_gold_reserve.unwrap_or(0));
+        let rate = self.price;
+        let (wl, we) = self.weights;
+        let extra = self
+            .premium
+            .saturating_mul(visits)
+            .saturating_add(self.imported);
+        let joint = wl
+            * (i128::from(node.lmd)
+                + i128::from(extra)
+                + i128::from(top.bars.saturating_sub(keep)) * i128::from(rate))
+            + we * i128::from(top.exp)
+            + i128::from(visits) * self.production;
+        top.exp = top.exp.saturating_add(self.exp.saturating_mul(visits));
+        top.bars = top.bars.saturating_add(self.bars.saturating_mul(visits));
+        let cash = top
+            .bars
+            .saturating_sub(keep)
+            .max(0)
+            .saturating_mul(rate)
+            .saturating_add(extra);
+        top.lmd = top
+            .lmd
+            .saturating_add(cash.min(self.lmd.saturating_mul(visits)));
+        let mut rank = model.rank(&top, true);
+        rank.0 = rank.0.min(joint);
+        Ceiling { top, rank }
+    }
+}
