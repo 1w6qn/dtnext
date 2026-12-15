@@ -39,6 +39,33 @@ impl Milestone {
     }
 }
 
+struct Pool {
+    candidates: Candidates,
+    milestones: Vec<Milestone>,
+}
+
+impl Pool {
+    fn offer(&mut self, child: Node, model: &Model<'_>, terminal: bool) {
+        for milestone in &mut self.milestones {
+            milestone.consider(&child, model);
+        }
+        self.candidates.push(child, model, terminal);
+    }
+
+    fn finish(self, model: &Model<'_>, shift: usize, terminal: bool) -> Result<Vec<Node>> {
+        let mut candidates = self.candidates.finish(shift)?;
+        if let Some(o) = model.options.orundum.as_ref().filter(|_| !terminal) {
+            trim_orundum(&mut candidates, model, o.min);
+        }
+        for node in self.milestones.into_iter().filter_map(|m| m.best) {
+            if !candidates.iter().any(|n| n.steps.same_actions(&node.steps)) {
+                candidates.push(node);
+            }
+        }
+        Ok(candidates)
+    }
+}
+
 pub(super) struct SearchResult {
     pub(super) baseline: Node,
     pub(super) best: Node,
@@ -54,6 +81,7 @@ pub(super) fn run(
 ) -> Result<SearchResult> {
     let options = model.options;
     let mut frontier = vec![baseline.fork()];
+    let mut default_count = 1;
     let mut evaluated = 0;
     let last_visit = shifts.iter().rev().find(|s| s.visit_at_end).map(|s| s.end);
     let goal = options.end_gold_reserve.unwrap_or(0).max(model.reserve);
@@ -68,7 +96,6 @@ pub(super) fn run(
             .ok_or_else(|| {
                 anyhow::anyhow!("existing assignment violates the opening gold reserve")
             })?;
-        let mut candidates = Candidates::new();
         let modes: &[Option<bool>] = if options.orundum.is_some() {
             &[Some(false), Some(true)]
         } else {
@@ -101,31 +128,34 @@ pub(super) fn run(
             track(|n| n.lmd, options.min_lmd);
             track(|n| n.exp, options.min_exp);
         }
+        // 并行保留零精修的筛选结果。重合的父节点只推进一次，末次结算统一择优。
+        let mut default_pool =
+            (options.refine_rounds > 0 && !terminal && default_count > 0).then(|| Pool {
+                candidates: Candidates::new(),
+                milestones: milestones
+                    .iter()
+                    .map(|m| Milestone::new(m.value, m.target))
+                    .collect(),
+            });
+        let mut pool = Pool {
+            candidates: Candidates::new(),
+            milestones,
+        };
         for floor in std::iter::once(ordinary).chain(protect.then_some(goal)) {
             model.delivery_floor = floor;
-            let mut keep = |child: Node| {
-                for milestone in &mut milestones {
-                    milestone.consider(&child, model);
-                }
-                candidates.push(child, model, terminal);
-            };
-            for parent in &mut frontier {
+            for (index, parent) in frontier.iter_mut().enumerate() {
+                let mut keep = |child: Node, refined: bool| {
+                    if !refined && index < default_count {
+                        if let Some(base) = &mut default_pool {
+                            base.offer(child.fork(), model, terminal);
+                        }
+                    }
+                    pool.offer(child, model, terminal);
+                };
                 if !period.can_plan() {
                     evaluated += 1;
                     if let Some(child) = model.evaluate(parent, &[], period, budget, true, None)? {
-                        keep(child);
-                    }
-                } else if options.refine_rounds == 0 {
-                    let actions = model.actions(&mut parent.state, options.branches);
-                    for &mode in modes {
-                        for plan in &actions {
-                            evaluated += 1;
-                            if let Some(child) =
-                                model.evaluate(parent, plan, period, budget, true, mode)?
-                            {
-                                keep(child);
-                            }
-                        }
+                        keep(child, false);
                     }
                 } else {
                     for &mode in modes {
@@ -142,22 +172,28 @@ pub(super) fn run(
             }
         }
         // 与强制配方冲突的原始排班只作对照，不能返回为规划结果。
-        if (!options.drain_natural_drones || candidates.is_empty())
-            && options.orundum.is_none()
+        if options.orundum.is_none()
             && !model.rooms.iter().any(|r| r.production.mandatory.is_some())
         {
-            candidates.push(baseline.fork(), model, terminal);
-        }
-        let mut candidates = candidates.finish(shift)?;
-        if let Some(o) = options.orundum.as_ref().filter(|_| !terminal) {
-            trim_orundum(&mut candidates, model, o.min);
-        }
-        for node in milestones.into_iter().filter_map(|m| m.best) {
-            if !candidates.iter().any(|n| n.steps.same_actions(&node.steps)) {
-                candidates.push(node);
+            for lane in std::iter::once(&mut pool).chain(default_pool.iter_mut()) {
+                if !options.drain_natural_drones || lane.candidates.is_empty() {
+                    lane.candidates.push(baseline.fork(), model, terminal);
+                }
             }
         }
-        frontier = candidates;
+        frontier = pool.finish(model, shift, terminal)?;
+        if let Some(base) = default_pool {
+            if base.candidates.is_empty() {
+                default_count = 0;
+            } else {
+                // 维持默认路线原有顺序，避免同分时改变下一班的截断位置。
+                let mut defaults = base.finish(model, shift, false)?;
+                default_count = defaults.len();
+                frontier.retain(|n| !defaults.iter().any(|d| d.steps.same_actions(&n.steps)));
+                defaults.append(&mut frontier);
+                frontier = defaults;
+            }
+        }
     }
     let best = frontier
         .into_iter()
@@ -171,15 +207,70 @@ pub(super) fn run(
 }
 
 impl Model<'_> {
+    pub(super) fn pairing_budget(&self) -> usize {
+        if self.options.max_staff_rooms_per_shift == Some(0)
+            || !self
+                .rooms
+                .iter()
+                .any(|r| r.auto_assignment && matches!(r.kind.as_str(), "MANUFACTURE" | "TRADING"))
+        {
+            return 0;
+        }
+        (self.options.branches / 3).min(8)
+    }
+
+    // 首轮最好的配方或补员方案可能还缺一次调动。在应用后的座次上生成换人动作，
+    // 再从原班初执行整个组合，保证跨房交换和换房数上限按整班校验。
+    fn pair_staff(
+        &self,
+        parent: &Node,
+        shift: Shift,
+        prefix: &[Action],
+    ) -> Result<Vec<Vec<Action>>> {
+        let mut state = parent.state.fork();
+        if self
+            .apply_actions(&mut state, prefix, shift.start)?
+            .is_none()
+        {
+            return Ok(Vec::new());
+        }
+        let mut plans = Vec::new();
+        for extra in self.actions(&mut state, self.options.branches) {
+            let Some(Action::Assign(slot, _)) = extra.first() else {
+                continue;
+            };
+            if extra.iter().any(|a| {
+                matches!(a, Action::Assign(id, _) if prefix.iter()
+                .any(|p| matches!(p, Action::Assign(other, _) if other == id)))
+            }) {
+                continue;
+            }
+            if !self
+                .rooms
+                .iter()
+                .any(|r| r.id == *slot && matches!(r.kind.as_str(), "MANUFACTURE" | "TRADING"))
+            {
+                continue;
+            }
+            let mut plan = prefix.to_vec();
+            plan.extend(extra);
+            plans.push(plan);
+            if plans.len() == self.pairing_budget() {
+                break;
+            }
+        }
+        Ok(plans)
+    }
+
     // 精修只决定下一轮从哪里继续；已评估的方案全部进入跨班筛选。
-    fn search_shift(
+    pub(super) fn search_shift(
         &self,
         parent: &mut Node,
         shift: Shift,
         evaluated: &mut usize,
         orundum_active: Option<bool>,
         terminal: bool,
-        mut keep: impl FnMut(Node),
+        mut keep: impl FnMut(Node, bool),
     ) -> Result<()> {
         let options = self.options;
         let budget = if options.drain_natural_drones {
@@ -189,6 +280,7 @@ impl Model<'_> {
         };
         let mut seen = BTreeSet::new();
         let mut plans = self.actions(&mut parent.state, options.branches);
+        let pair = self.pairing_budget() > 0;
         for round in 0..=options.refine_rounds {
             let mut seeds = Vec::new();
             for plan in plans {
@@ -201,7 +293,7 @@ impl Model<'_> {
                 else {
                     continue;
                 };
-                if round < options.refine_rounds && !plan.is_empty() {
+                if (round < options.refine_rounds || (round == 0 && pair)) && !plan.is_empty() {
                     let progress = options
                         .orundum
                         .as_ref()
@@ -222,13 +314,44 @@ impl Model<'_> {
                         outcome: (node.lmd, node.exp, node.bars, node.orundum),
                     });
                 }
-                keep(node);
+                keep(node, round > 0);
             }
             if seeds.is_empty() {
                 break;
             }
             // 每轮仅扩展新前缀，同一收益组合先取一个，保留接近达标的路线。
             seeds.sort_by_key(|s| std::cmp::Reverse(s.priority));
+            if round == 0 && pair {
+                // 切换贸易策略与制造配方后，人员收益会改变，给这种联合调整单独留出位置。
+                let conversion = seeds.iter().skip(1).find(|s| {
+                    s.plan.iter().any(|a| matches!(a, Action::TradeGold(_)))
+                        && s.plan.iter().any(|a| matches!(a, Action::Formula(..)))
+                        && !s.plan.iter().any(|a| matches!(a, Action::Assign(..)))
+                });
+                let mut pairs = self.pair_staff(parent, shift, &seeds[0].plan)?;
+                if let Some(seed) = conversion {
+                    let alternatives = self.pair_staff(parent, shift, &seed.plan)?;
+                    pairs.truncate(
+                        self.pairing_budget()
+                            .saturating_sub(alternatives.len().min(self.pairing_budget() / 2)),
+                    );
+                    pairs.extend(alternatives);
+                }
+                for plan in pairs.into_iter().take(self.pairing_budget()) {
+                    if !seen.insert(plan.clone()) {
+                        continue;
+                    }
+                    *evaluated += 1;
+                    if let Some(node) =
+                        self.evaluate(parent, &plan, shift, budget, true, orundum_active)?
+                    {
+                        keep(node, false);
+                    }
+                }
+            }
+            if round == options.refine_rounds {
+                break;
+            }
             let round_budget = (2 * options.branches).min(96);
             let width = options.beam.clamp(2, 6).min(seeds.len()).min(round_budget);
             let mut selected = vec![0];

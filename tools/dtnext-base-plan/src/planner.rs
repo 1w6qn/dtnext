@@ -1154,13 +1154,20 @@ impl Options {
     }
 }
 
+pub(crate) enum Check {
+    None,
+    Exhaustive,
+    Tree,
+    Seat(String),
+}
+
 /// 在存档的副本上沿线上业务时钟评估排班。
 pub(crate) fn solve(
     snapshot: &PlayerState,
     package: &Package,
     options: Options,
     with_details: bool,
-    check_quality: bool,
+    check: Check,
 ) -> Result<SolvedPlan> {
     options.validate()?;
     let mut state = snapshot.fork();
@@ -1239,9 +1246,16 @@ pub(crate) fn solve(
         recovered: 0,
         steps: History::default(),
     };
-    let reference = check_quality
-        .then(|| reference::enumerate(&model, baseline.fork(), &shifts))
-        .transpose()?;
+    let mut reference = match check {
+        Check::None | Check::Seat(_) => None,
+        Check::Exhaustive => Some(reference::enumerate(&model, baseline.fork(), &shifts)?),
+        Check::Tree => Some(reference::tree(&model, baseline.fork(), &shifts)?),
+    };
+    let seat_check = if let Check::Seat(seat) = check {
+        Some((seat, baseline.fork()))
+    } else {
+        None
+    };
     let search::SearchResult { baseline, best, evaluated } =
         search::run(&mut model, baseline, &shifts, finish, budget).map_err(|e| {
             if let Some(r) = &reference {
@@ -1255,6 +1269,9 @@ pub(crate) fn solve(
         })?;
     let replay = model.verify(&opening, &best, true)
         .map_err(|e| anyhow::anyhow!("planned actions failed offline replay: {e:#}"))?;
+    if let Some((seat, initial)) = seat_check {
+        reference = Some(reference::seat(&model, initial, &best, &seat)?);
+    }
     if with_details {
         model.verify(&opening, &baseline, false)
             .map_err(|e| anyhow::anyhow!("baseline failed offline replay: {e:#}"))?;
