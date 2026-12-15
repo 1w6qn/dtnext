@@ -225,7 +225,7 @@ struct Reference<'a> {
     optimum: Option<Node>,
 }
 
-fn eligible_staff(rooms: &[&Room], state: &mut PlayerState) -> Result<BTreeSet<i64>> {
+pub(super) fn eligible_staff(rooms: &[&Room], state: &mut PlayerState) -> Result<BTreeSet<i64>> {
     // 独立从驻扎和拥有关系还原候选池，避免把搜索侧漏掉的干员也从对照中排除。
     let mut eligible = BTreeSet::new();
     if !rooms.is_empty() {

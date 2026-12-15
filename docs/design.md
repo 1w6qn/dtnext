@@ -43,7 +43,7 @@
 
 存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。配置通过[配置库](../crates/dtnext-store/src/config_store.rs)读写，独立的社交、账号和房间库使用[辅助行库](../crates/dtnext-store/src/aux_store.rs)。玩家快照与相关业务行仍由分片在同一数据库事务中写入。分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
 
-离线[基建规划 CLI](../tools/dtnext-base-plan/usage.md)独立构建，只依赖内容包、玩家内存状态和规则层。实时基建与规划器共用规则层的时间推进。
+离线[基建规划 CLI](../tools/dtnext-base-plan/usage.md)独立构建，只依赖内容包、玩家内存状态和规则层。实时基建与规划器共用规则层的时间推进。联合排班证明只复用同一班次已穷尽的等价后缀。判断等价时比较含 `dnExt` 在内的全部有序业务值和影响后续约束、排名的累计量，避免客户端投影丢失隐藏时钟。规则不读取版本、投递和持久化标记。
 
 [卫戍协议离线休整期工具](../tools/stronghold-lab)单独构建，由自身的 Cargo 特性启用实验入口，不从正式服务包开启实验规则。
 

@@ -44,6 +44,12 @@ struct Args {
     /// 末班指定座位遍历全员替换与交换，如 slot_24:1（从 1 计数）。
     #[arg(long, conflicts_with_all = ["compare", "check_quality", "check_tree"])]
     check_seat: Option<String>,
+    /// 遍历全部联合排班，不按束宽或技能截断。仅完整覆盖后确认最优。
+    #[arg(long, conflicts_with_all = ["compare", "check_quality", "check_tree", "check_seat"])]
+    prove_optimal: bool,
+    /// 精确模式最多评估多少次班次转移，默认 20000，0 表示不限。
+    #[arg(long, requires = "prove_optimal")]
+    proof_budget: Option<usize>,
     #[arg(long)]
     hours: Option<i64>,
     #[arg(long)]
@@ -150,7 +156,9 @@ fn main_inner() -> Result<()> {
     let report = if args.compare.is_empty() {
         let mut options = load_options(args.config.as_deref())?;
         args.apply_overrides(&mut options);
-        let check = if let Some(seat) = args.check_seat {
+        let check = if args.prove_optimal {
+            planner::Check::Proof(args.proof_budget.unwrap_or(20_000))
+        } else if let Some(seat) = args.check_seat {
             planner::Check::Seat(seat)
         } else if args.check_tree {
             planner::Check::Tree

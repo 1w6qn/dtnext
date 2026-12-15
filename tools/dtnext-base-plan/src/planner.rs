@@ -21,6 +21,7 @@ use history::History;
 mod model;
 mod operations;
 mod orundum;
+mod proof;
 mod reference;
 mod replay;
 pub use orundum::OrundumPlan;
@@ -1156,6 +1157,7 @@ impl Options {
 
 pub(crate) enum Check {
     None,
+    Proof(usize),
     Exhaustive,
     Tree,
     Seat(String),
@@ -1247,16 +1249,21 @@ pub(crate) fn solve(
         steps: History::default(),
     };
     let mut reference = match check {
-        Check::None | Check::Seat(_) => None,
+        Check::None | Check::Seat(_) | Check::Proof(_) => None,
         Check::Exhaustive => Some(reference::enumerate(&model, baseline.fork(), &shifts)?),
         Check::Tree => Some(reference::tree(&model, baseline.fork(), &shifts)?),
     };
-    let seat_check = if let Check::Seat(seat) = check {
+    let seat_check = if let Check::Seat(seat) = &check {
         Some((seat, baseline.fork()))
     } else {
         None
     };
-    let search::SearchResult { baseline, best, evaluated } =
+    let mut proof = None;
+    let search::SearchResult { baseline, best, evaluated } = if let Check::Proof(limit) = check {
+        let (result, report) = proof::run(&mut model, baseline, &shifts, budget, limit)?;
+        proof = Some(report);
+        result
+    } else {
         search::run(&mut model, baseline, &shifts, finish, budget).map_err(|e| {
             if let Some(r) = &reference {
                 e.context(format!(
@@ -1266,11 +1273,12 @@ pub(crate) fn solve(
             } else {
                 e
             }
-        })?;
+        })?
+    };
     let replay = model.verify(&opening, &best, true)
         .map_err(|e| anyhow::anyhow!("planned actions failed offline replay: {e:#}"))?;
     if let Some((seat, initial)) = seat_check {
-        reference = Some(reference::seat(&model, initial, &best, &seat)?);
+        reference = Some(reference::seat(&model, initial, &best, seat)?);
     }
     if with_details {
         model.verify(&opening, &baseline, false)
@@ -1279,7 +1287,8 @@ pub(crate) fn solve(
     let objective = model.rank(&best, true).0;
     let mut details = with_details.then(|| json!({
         "objectiveValue": objective,
-        "method": "bounded_beam_real_rules", "provenOptimal": false,
+        "method": if proof.is_some() { "joint_schedule_enumeration" } else { "bounded_beam_real_rules" },
+        "provenOptimal": proof.as_ref().is_some_and(|p| p.complete),
         "replay": {"verified":true, "scope":"offline_building_rules", "best":replay},
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
         "contentHash": package.content_hash,
@@ -1296,6 +1305,9 @@ pub(crate) fn solve(
         "improvementOrundum": best.orundum.saturating_sub(baseline.orundum),
         "experienceFormulaId": model.exp_formula, "configuration": &options
     }));
+    if let (Some(proof), Some(report)) = (proof, details.as_mut()) {
+        report["optimalityProof"] = proof.report;
+    }
     if let (Some(reference), Some(report)) = (reference, details.as_mut()) {
         report["qualityCheck"] = reference.compare(&model, &best)?;
     }
