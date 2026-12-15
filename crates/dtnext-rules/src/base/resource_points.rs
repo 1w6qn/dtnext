@@ -311,6 +311,14 @@ pub(crate) fn production_pool_ceiling(
     package: &Package,
     state: &mut PlayerState,
 ) -> Option<HashMap<String, i64>> {
+    production_pool_with_control(package, state).map(|(pool, _)| pool)
+}
+
+/// 另记中枢直接产出的热情值，供制造速度界按实际可用席位扣除互斥的产出。
+pub(crate) fn production_pool_with_control(
+    package: &Package,
+    state: &mut PlayerState,
+) -> Option<(HashMap<String, i64>, BTreeMap<i64, i64>)> {
     if package.content_hash != "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3"
         || !local_dorm_points_enabled(state)
         || !facility_level_scope_enabled(state)
@@ -353,18 +361,19 @@ pub(crate) fn production_pool_ceiling(
         let id = state.get_str(&["troop", "chars", &key, "charId"])?;
         let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
         let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
-        roster.push(key.parse::<i64>().ok()?);
+        let inst = key.parse::<i64>().ok()?;
+        roster.push(inst);
         for &room in &rooms {
             let buffs = active_buffs_with_slot_selection(
                 package, &id, level, phase, room, false, true,
             );
             if !buffs.is_empty() {
-                sources.push((room, buffs));
+                sources.push((inst, room, buffs));
             }
         }
     }
     let mut counts = |term: fn(&str) -> Option<String>| {
-        let terms = sources.iter().flat_map(|(_, buffs)| buffs)
+        let terms = sources.iter().flat_map(|(_, _, buffs)| buffs)
             .filter_map(|buff| term(&buff.description));
         term_counts(state, package, &roster, terms)
     };
@@ -374,7 +383,8 @@ pub(crate) fn production_pool_ceiling(
 
     let mut pool = HashMap::new();
     let mut rules = Vec::new();
-    for (room, buffs) in sources {
+    let mut suppliers = BTreeMap::new();
+    for (inst, room, buffs) in sources {
         let local = (room == "DORMITORY").then_some(dorm);
         let mut best = HashMap::new();
         for ap in [0.0, MAX_AP as f64] {
@@ -384,6 +394,9 @@ pub(crate) fn production_pool_ceiling(
             }
         }
         for (tag, points) in best {
+            if room == "CONTROL" && tag == "bd_mujica" && points > 0 {
+                suppliers.insert(inst, points);
+            }
             let sum = pool.entry(tag).or_insert(0_i64);
             *sum = sum.checked_add(points)?;
         }
@@ -391,7 +404,7 @@ pub(crate) fn production_pool_ceiling(
     }
     apply_rules(&mut pool, &rules).ok()?;
     pool.retain(|_, value| *value > 0);
-    Some(pool)
+    Some((pool, suppliers))
 }
 
 /// 解析出的富文本数值：值与是否带 `%`。

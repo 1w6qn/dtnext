@@ -339,6 +339,15 @@ pub(super) fn run(
             while let Some(child) = hints.next(model, &opening, &pool, shifts, &mut per_shift)? {
                 incumbent.consider(model, child);
             }
+            if let Some(best) = &incumbent.best {
+                let remaining = allowance.saturating_sub(per_shift.iter().sum());
+                hints.refine(model, best, remaining / shifts.len())?;
+                while let Some(child) =
+                    hints.next(model, &opening, &pool, shifts, &mut per_shift)?
+                {
+                    incumbent.consider(model, child);
+                }
+            }
         }
         warm = Some(result);
     }
@@ -479,6 +488,7 @@ pub(super) fn run(
                     "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders
                 })),
                 "seconds":seconds[0],"totalRatePer10000":speed.total_rate,
+                "goldRatesPer10000":speed.gold_rates,
                 "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms}))
         }),
         "lowerBound":bound, "upperBound":upper,

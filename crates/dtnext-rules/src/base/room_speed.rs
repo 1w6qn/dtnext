@@ -1571,16 +1571,17 @@ fn skill_count_bound(
     term: &str,
     seats: usize,
 ) -> Option<i64> {
-    largest_sum(skill_counts(package, workers, term)?, seats)
+    largest_sum(skill_counts(package, workers, term, true)?, seats)
 }
 
 fn skill_counts(
     package: &Package,
     workers: &[Vec<ActiveBuff>],
     term: &str,
+    convert: bool,
 ) -> Option<Vec<i64>> {
     let mut names: HashSet<_> = term_member_names(package, term).into_iter().collect();
-    if term == "cc.sk.manu1" {
+    if convert && term == "cc.sk.manu1" {
         names.extend(term_member_names(package, "cc.sk.manu2"));
         names.extend(term_member_names(package, "cc.sk.manu3"));
     }

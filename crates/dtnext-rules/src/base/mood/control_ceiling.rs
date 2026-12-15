@@ -49,33 +49,76 @@ struct Gain {
     holder: i64,
     partner: Option<i64>,
     speed: f64,
+    passion: Option<Passion>,
+}
+
+struct Passion {
+    outside: i64,
+    suppliers: Vec<(i64, i64)>,
+    base: f64,
+    step: f64,
+    per: f64,
+}
+
+impl Passion {
+    fn speed(&self, seats: usize, used: &HashSet<i64>) -> f64 {
+        // 已在队内的供给者不再占位，其余按产出降序填满空位。
+        let mut free = seats - used.len();
+        let mut points = self.outside;
+        for &(id, value) in &self.suppliers {
+            if !used.contains(&id) {
+                if free == 0 {
+                    continue;
+                }
+                free -= 1;
+            }
+            points += value;
+        }
+        self.base + (points as f64 / self.step).floor() * self.per
+    }
 }
 
 #[derive(Default)]
 struct Best {
     gold: f64,
+    // 推荐队伍仍按放宽资源池后的分数排序，避免改变启发式选人。
+    relaxed: f64,
     team: Vec<i64>,
 }
 
 // 每个全局技能族只取一个来源。不同技能可以共用持有者或搭档，但不能多占中枢席位。
-fn best_speed(groups: &[Vec<Gain>], seats: usize, used: &mut HashSet<i64>) -> Best {
+fn best_speed(
+    groups: &[Vec<Gain>],
+    seats: usize,
+    used: &mut HashSet<i64>,
+    passion: Option<&Passion>,
+) -> Best {
     let Some((first, rest)) = groups.split_first() else {
         let mut team: Vec<_> = used.iter().copied().collect();
         team.sort_unstable();
         return Best {
+            gold: passion.map_or(0.0, |skill| skill.speed(seats, used)),
             team,
             ..Best::default()
         };
     };
-    let mut best = best_speed(rest, seats, used);
+    let mut best = best_speed(rest, seats, used, passion);
     for gain in first {
         let holder = used.insert(gain.holder);
         let partner = gain.partner.filter(|id| used.insert(*id));
         if used.len() <= seats {
-            let next = best_speed(rest, seats, used);
-            let gold = next.gold + gain.speed;
-            if gold > best.gold || (gold == best.gold && next.team.len() < best.team.len()) {
-                best.gold = gold;
+            let next = best_speed(rest, seats, used, gain.passion.as_ref().or(passion));
+            let fixed = if gain.passion.is_some() {
+                0.0
+            } else {
+                gain.speed
+            };
+            best.gold = best.gold.max(next.gold + fixed);
+            let relaxed = next.relaxed + gain.speed;
+            if relaxed > best.relaxed
+                || (relaxed == best.relaxed && next.team.len() < best.team.len())
+            {
+                best.relaxed = relaxed;
                 best.team = next.team;
             }
         }
@@ -110,6 +153,7 @@ pub(crate) fn manufacture_control_ceiling(
     state: &mut PlayerState,
     pool: &HashMap<String, i64>,
     excluded: &HashSet<i64>,
+    suppliers: &BTreeMap<i64, i64>,
 ) -> Option<ControlBound> {
     let mut seats = 0;
     let mut factory_seats = 0;
@@ -202,8 +246,36 @@ pub(crate) fn manufacture_control_ceiling(
                 holder: *holder,
                 partner,
                 speed,
+                passion: None,
             };
-            if desc.contains("当与") && desc.contains("一起工作") {
+            if family == "control_prod_bd_spd" {
+                // 只扣中枢直接产出。转化和其他房间仍按全员同时在岗放宽。
+                let (before, after) = desc.split_once("每有")?;
+                let (_, scaled) = desc.split_once("<$cc.bd_mujica>")?;
+                let step = *parse_vup_values(after).first()?;
+                let per = *parse_percent_values(scaled).first()?;
+                if step <= 0.0 || per < 0.0 {
+                    return None;
+                }
+                let outside =
+                    pool.get("bd_mujica").copied().unwrap_or(0) - suppliers.values().sum::<i64>();
+                let mut eligible: Vec<_> = suppliers
+                    .iter()
+                    .filter(|(id, _)| active.contains_key(*id))
+                    .map(|(&id, &value)| (id, value))
+                    .collect();
+                eligible.sort_unstable_by_key(|&(id, value)| (std::cmp::Reverse(value), id));
+                group.push(Gain {
+                    passion: Some(Passion {
+                        outside,
+                        suppliers: eligible,
+                        base: parse_percent_values(before).first().copied().unwrap_or(0.0),
+                        step,
+                        per,
+                    }),
+                    ..gain(None)
+                });
+            } else if desc.contains("当与") && desc.contains("一起工作") {
                 let (kind, term) = parse_faction_term(desc)?;
                 for (inst, id) in &members {
                     if inst != holder && occupancy.matches_faction(package, id, kind, term) {
@@ -216,10 +288,10 @@ pub(crate) fn manufacture_control_ceiling(
         }
     }
     let groups: Vec<_> = groups.into_values().collect();
-    let best = best_speed(&groups, seats, &mut HashSet::new());
+    let best = best_speed(&groups, seats, &mut HashSet::new(), None);
     let hunt = if let Some((per, cap)) = projection.abyssal_manufacture {
         let holder = leader?;
-        let control_speed = best_speed(&groups, seats, &mut HashSet::from([holder])).gold;
+        let control_speed = best_speed(&groups, seats, &mut HashSet::from([holder]), None).gold;
         Some(Hunt {
             holder,
             per,
