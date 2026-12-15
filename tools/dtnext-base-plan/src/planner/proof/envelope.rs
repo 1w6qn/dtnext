@@ -18,6 +18,8 @@ pub(super) struct Ceiling {
     pub(super) top: Node,
     pub(super) rank: candidates::Rank,
     pub(super) capacity: Option<Value>,
+    pub(super) possible: bool,
+    pub(super) station_frontier: bool,
 }
 
 impl Envelope {
@@ -203,7 +205,7 @@ impl Envelope {
         model: &Model<'_>,
         node: &Node,
         visits: i64,
-        start: i64,
+        shifts: &[Shift],
         seconds: i64,
         report: bool,
     ) -> Ceiling {
@@ -212,6 +214,8 @@ impl Envelope {
             return Ceiling {
                 rank: model.rank(&top, true),
                 capacity: None,
+                possible: true,
+                station_frontier: false,
                 top,
             };
         }
@@ -259,28 +263,43 @@ impl Envelope {
         let mut bars = self.bars.saturating_mul(visits);
         let cash = |bars: i64, batches: bool| {
             let available = bars.saturating_sub(keep).max(0);
-            // 只有长单能溢价时，每领取一次加成至少需要四根，尾数按普通价结算。
+            // 只有长单能溢价时，每领取一次加成至少需要四根。
             let gain = match self.long_bonus {
-                Some(bonus) if batches => available
-                    .saturating_mul(model.tick.trading.gold_rate)
-                    .saturating_add((available / 4).saturating_mul(bonus)),
+                Some(bonus) if batches => {
+                    let unit = i128::from(model.tick.trading.gold_rate);
+                    let bonus = i128::from(bonus);
+                    let mut payout =
+                        i128::from(available) * unit + i128::from(available / 4) * bonus;
+                    // 普通单最少两根。余一根时只能放弃这根，或少领一笔溢价。
+                    if available % 4 == 1 {
+                        payout -= if available == 1 {
+                            unit
+                        } else {
+                            unit.min(bonus)
+                        };
+                    }
+                    payout.min(i128::from(i64::MAX)) as i64
+                }
                 _ => available.saturating_mul(rate),
             };
             gain.saturating_add(extra)
                 .min(self.lmd.saturating_mul(visits))
         };
         let value = |gold: i64, xp: i64| {
-            let lmd = top
-                .lmd
-                .saturating_add(cash(top.bars.saturating_add(gold.min(bars)), true));
-            wl * i128::from(lmd) + we * i128::from(top.exp.saturating_add(xp.min(exp)))
+            let stock = top.bars.saturating_add(gold.min(bars));
+            let lmd = top.lmd.saturating_add(cash(stock, true));
+            let xp = top.exp.saturating_add(xp.min(exp));
+            (stock >= keep && lmd >= model.options.min_lmd && xp >= model.options.min_exp)
+                .then(|| wl * i128::from(lmd) + we * i128::from(xp))
         };
         let mut capacity = None;
+        let mut possible = true;
+        let mut station_frontier = false;
         let mut applied = false;
         if let Some(output) = self
             .work
             .as_ref()
-            .and_then(|w| w.output(&mut top.state, start, seconds, value))
+            .and_then(|w| w.output(model, &mut top.state, shifts, seconds, value))
         {
             applied = true;
             if report {
@@ -292,7 +311,12 @@ impl Envelope {
             }
             exp = exp.min(output.exp);
             bars = bars.min(output.bars);
-            joint = joint.min(output.objective);
+            station_frontier = output.station_frontier;
+            if let Some(objective) = output.objective {
+                joint = joint.min(objective);
+            } else {
+                possible = false;
+            }
         }
         top.exp = top.exp.saturating_add(exp);
         top.bars = top.bars.saturating_add(bars);
@@ -303,6 +327,8 @@ impl Envelope {
             top,
             rank,
             capacity,
+            possible,
+            station_frontier,
         }
     }
 }

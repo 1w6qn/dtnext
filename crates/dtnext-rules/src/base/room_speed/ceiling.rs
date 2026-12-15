@@ -9,6 +9,7 @@ pub struct ManufactureSpeedCeiling {
     pub retained_rooms: usize,
     pub control: Vec<i64>,
     pub production: Vec<i64>,
+    pub automation: Vec<i64>,
 }
 
 // 两种落差效果共享同一条心情。阈值和步长为整数，各整数点及开区间各取一次。
@@ -46,6 +47,60 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    // 固定同站计数技能的持有者后，每个搭档只增加自身产能及命中的技能组数。
+    // 只枚举持有者子集，其余席位按边际生产力取前几名。
+    fn ordinary_peak(&self, ids: &[i64], normal: &[(i64, f64)]) -> Option<f64> {
+        let seats = self.facilities.members as usize;
+        let mut candidates = Vec::new();
+        let mut counters = Vec::new();
+        for &(inst, mut value) in normal {
+            let index = ids.iter().position(|&id| id == inst)?;
+            let mut mask = 0usize;
+            for b in &self.workers[index] {
+                if buff_group_key(&b.buff_id) != "manu_skill_spd1" {
+                    continue;
+                }
+                if counters.len() >= 8 {
+                    return None;
+                }
+                let (term, unit) = class_speed(&b.description)?;
+                let counts = skill_counts(self.package, self.workers, term)?;
+                value -= unit * largest_sum(counts.clone(), seats)? as f64;
+                mask |= 1 << counters.len();
+                counters.push((counts, unit));
+            }
+            candidates.push((mask, index, value.max(0.0)));
+        }
+        let mut best = 0.0_f64;
+        for selected in 0usize..(1 << counters.len()) {
+            let mut compulsory = 0;
+            let mut total = 0.0;
+            let mut extras = Vec::new();
+            for &(mask, index, base) in &candidates {
+                if mask & selected != mask {
+                    continue;
+                }
+                let mut gain = base;
+                for (i, (counts, unit)) in counters.iter().enumerate() {
+                    if selected & (1 << i) != 0 {
+                        gain += *unit * counts[index] as f64;
+                    }
+                }
+                if mask == 0 {
+                    extras.push(gain);
+                } else {
+                    compulsory += 1;
+                    total += gain;
+                }
+            }
+            if compulsory <= seats {
+                extras.sort_unstable_by(|a, b| b.total_cmp(a));
+                best = best.max(total + extras.iter().take(seats - compulsory).sum::<f64>());
+            }
+        }
+        Some(best)
+    }
+
     fn skill_count(&self, term: &str) -> Option<i64> {
         if term_member_names(self.package, term).is_empty() {
             return None;
@@ -94,13 +149,8 @@ impl Context<'_> {
                 }
                 "manu_prod_spd_addition" => ramp_speed_value(desc, i64::MAX)?,
                 "manu_skill_spd1" => {
-                    let (term, effect) = manufacture_term_effect(desc)?;
-                    let effect = effect.strip_prefix("技能").unwrap_or(effect);
-                    let (value, "的生产力") = vup_value(effect.strip_prefix("为自身")?)?
-                    else {
-                        return None;
-                    };
-                    positive_percent(value)? * self.skill_count(term)? as f64
+                    let (term, unit) = class_speed(desc)?;
+                    unit * self.skill_count(term)? as f64
                 }
                 "manu_prod_cost_min" => ramp_speed_value(desc, self.max_duration)?,
                 "manu_formula_spd&bd" if desc.contains("同一个制造站") => positive(),
@@ -126,8 +176,18 @@ impl Context<'_> {
                 total += bonus.max(0.0);
             }
         }
-        Some((total, retained))
+        // 此技能在岗时整个房间走旧速度分支，涣散时则没有任何在岗技能。
+        Some((if retained { 0.0 } else { total }, retained))
     }
+}
+
+fn class_speed(desc: &str) -> Option<(&str, f64)> {
+    let (term, effect) = manufacture_term_effect(desc)?;
+    let effect = effect.strip_prefix("技能").unwrap_or(effect);
+    let (value, "的生产力") = vup_value(effect.strip_prefix("为自身")?)? else {
+        return None;
+    };
+    Some((term, positive_percent(value)?))
 }
 
 fn prefix(workers: &mut [(i64, f64)], seats: usize) -> Vec<f64> {
@@ -270,6 +330,7 @@ pub fn manufacture_speed_ceiling(
         }
     }
     let places = rooms * seats;
+    let ordinary_peak = ctx.ordinary_peak(&ids, &normal).unwrap_or(f64::INFINITY);
     let regular = prefix(&mut normal, places);
     let hunters = prefix(&mut abyss, places);
     let facilities = prefix(&mut automation, places);
@@ -302,8 +363,11 @@ pub fn manufacture_speed_ceiling(
                     let local = gain(q) * (staffed - r) as f64 + gain(q + 1) * r as f64;
                     bonus = bonus.max(h.control_speed * n as f64 + local);
                 }
-                best = best
-                    .max(facilities[z * seats] + hunters[k] + regular[staffed * seats - k] + bonus);
+                let mut ordinary = regular[staffed * seats - k];
+                if k == 0 && staffed > 0 {
+                    ordinary = ordinary.min(ordinary_peak * staffed as f64);
+                }
+                best = best.max(facilities[z * seats] + hunters[k] + ordinary + bonus);
             }
         }
         ((base * n as f64 + best) * 10000.0 + n as f64 * 0.5).ceil() as i64
@@ -322,6 +386,7 @@ pub fn manufacture_speed_ceiling(
         single_rate,
         retained_rooms,
         control: control.team,
+        automation: automation.into_iter().map(|p| p.0).collect(),
         production: normal
             .into_iter()
             .filter(|p| p.1 > 0.0)
