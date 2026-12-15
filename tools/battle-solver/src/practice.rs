@@ -14,7 +14,7 @@ use dtnext_data::{Package, resources::OpenedRelease};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{Args, StageInfo, constraints::Constraints, input};
+use crate::{Args, StageInfo, constraints::Constraints, feedback::Feedback, input};
 
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -88,7 +88,8 @@ pub fn solve(args: Args) -> Result<ExitCode> {
         "request.json",
         &json!({
             "stage":args.stage,"goal":args.goal,"estimateFragments":args.estimate_fragments,
-            "seed":args.seed,"searchSeed":args.search_seed,"draftIndex":args.draft_index,
+            "feedback":args.feedback,
+            "seed":args.seed,"searchSeed":args.search_seed,"draftIndex":args.draft_index,"nativeTrial":args.native_trial,
             "matrixScore":args.matrix_score,"matrixSelection":args.matrix_selection,
             "maxEvaluations":args.max_evaluations,"maxSquad":args.max_squad,
             "maxActions":args.max_actions,"maxSeconds":args.max_seconds,"windowTicks":args.window_ticks
@@ -114,17 +115,19 @@ impl Run {
         level: &str,
         roster: &str,
         constraints: &Constraints,
-    ) -> Result<()> {
-        write(
-            &self.dir,
-            "input.json",
-            &json!({
-                "stageId":info.id,"difficulty":info.difficulty,"levelId":info.level_id,"levels":args.levels,
-                "levelSha256":level,"rosterSha256":roster,"constraints":constraints,
-                "contentHash":pkg.content_hash,"requestSha256":digest(&fs::read(self.dir.join("request.json"))?)
-            }),
-        )?;
-        Ok(())
+    ) -> Result<Feedback> {
+        let request = fs::read(self.dir.join("request.json"))?;
+        let mut problem = json!({
+            "stageId":info.id,"difficulty":info.difficulty,"levelId":info.level_id,"levels":args.levels,
+            "levelSha256":level,"rosterSha256":roster,"constraints":constraints,
+            "contentHash":pkg.content_hash,"requestSha256":digest(&request)
+        });
+        let feedback = Feedback::load(&args.feedback, &problem, &serde_json::from_slice(&request)?)?;
+        if !args.feedback.is_empty() {
+            problem["feedbackSha256"] = json!(digest(&serde_json::to_vec(&feedback.failures)?));
+        }
+        write(&self.dir, "input.json", &problem)?;
+        Ok(feedback)
     }
 
     pub fn result(&self, args: &Args, pkg: &Package, report: &Value, account: bool) -> Result<()> {
@@ -147,7 +150,11 @@ impl Run {
     }
 
     fn seal(&self, args: &Args, pkg: &Package, report: &Value, account: bool) -> Result<String> {
-        ensure!(report["status"] == "predicted", "仅封存达到目标的轻量预测");
+        ensure!(
+            report["status"] == "predicted"
+                || (args.native_trial && report["trialReason"] == "simulationMiss"),
+            "仅封存轻量预测或显式选择的原生试跑方案"
+        );
         ensure!(
             account && args.custom_content.is_none(),
             "须使用真实账号名单及原始发布"
@@ -167,11 +174,13 @@ impl Run {
                 report["stageId"].as_str().context("缺少关卡")?,
             )
             .context("关卡不存在")?;
+        let difficulty = stage.i64("Difficulty").context("缺少关卡难度")?;
         ensure!(
             stage.bool("CanPractice") == Some(true)
-                && stage.i64("Difficulty") == Some(1)
-                && stage.bool("IsPredefined") != Some(true),
-            "需要可演习的普通自有编队关卡"
+                && matches!(difficulty, 1 | 2)
+                && stage.bool("IsPredefined") != Some(true)
+                && !(difficulty == 2 && stage.bool("IsHardPredefined") == Some(true)),
+            "需要可演习且难度为 1 或 2 的自有编队关卡"
         );
         ensure!(
             report["actions"].as_array().is_some_and(|a| a.len() <= 128),
@@ -191,7 +200,7 @@ impl Run {
             "releaseId":release.release.id,"contentHash":pkg.content_hash,
             "clientVersion":manifest.client_version.context("发布缺客户端版本")?,
             "resVersion":manifest.res_version.context("发布缺资源版本")?,
-            "stageId":report["stageId"],"levelId":report["levelId"],"difficulty":1,
+            "stageId":report["stageId"],"levelId":report["levelId"],"difficulty":difficulty,
             "goal":report["goal"],"maxLife":report["prediction"]["maxLife"],
             "squad":squad,"actions":report["actions"],"windowTicks":args.window_ticks,
             "estimateFragments":args.estimate_fragments
@@ -235,6 +244,63 @@ struct Attempt {
     start: Instant,
 }
 
+pub struct Sealed {
+    pub raw: Vec<u8>,
+    pub plan: Value,
+    pub plan_id: String,
+    pub problem: Value,
+    pub request: Value,
+    pub report: Value,
+    pub solution: Value,
+}
+
+pub fn read_sealed(dir: &Path) -> Result<Sealed> {
+    let release = current()?;
+    let pkg = release.package.context("发布缺少内容包")?;
+    read_for_release(dir, &release.release.id, &pkg.content_hash)
+}
+
+pub fn read_for_release(dir: &Path, release_id: &str, content_hash: &str) -> Result<Sealed> {
+    let raw = fs::read(dir.join("plan.json")).context("缺少已封存方案，请查看 solution.json")?;
+    let plan_id = digest(&raw);
+    let plan: Value = serde_json::from_slice(&raw)?;
+    let input = fs::read(dir.join("input.json"))?;
+    let problem: Value = serde_json::from_slice(&input)?;
+    let solution = input::read_json(&dir.join("solution.json"))?;
+    let request = fs::read(dir.join("request.json"))?;
+    let report = fs::read(dir.join("report.json"))?;
+    let args: Value = serde_json::from_slice(&request)?;
+    let record: Value = serde_json::from_slice(&report)?;
+    let trial = solution["status"] == "candidate" && record["status"] == "candidate"
+        && record["actions"] == plan["actions"]
+        && ((args["nativeTrial"] == true && record["trialReason"] == "simulationMiss")
+            || (args["revision"]["parentPlanId"].is_string()
+                && args["revision"]["actions"] == plan["actions"]));
+    ensure!(
+        solution["planId"] == plan_id
+            && (solution["status"] == "predicted" || trial)
+            && problem["stageId"] == plan["stageId"]
+            && problem["difficulty"] == plan["difficulty"]
+            && plan["inputId"] == digest(&input)
+            && problem["requestSha256"] == digest(&request)
+            && solution["reportSha256"] == digest(&report),
+        "方案或题面被改动，请重新求解"
+    );
+    ensure!(
+        plan["releaseId"] == release_id && plan["contentHash"] == content_hash,
+        "本机资源发布已变更，请重新求解"
+    );
+    Ok(Sealed {
+        raw,
+        plan,
+        plan_id,
+        problem,
+        request: args,
+        report: record,
+        solution,
+    })
+}
+
 pub fn execute(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
     let args = Practice::parse_from(std::iter::once("practice".into()).chain(args));
     let start = Instant::now();
@@ -243,29 +309,7 @@ pub fn execute(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
         "--bridge 需为本机桥 CLI 绝对路径"
     );
     let dir = &args.run_dir;
-    let raw = fs::read(dir.join("plan.json")).context("缺少已封存方案，请查看 solution.json")?;
-    let plan_id = digest(&raw);
-    let plan: Value = serde_json::from_slice(&raw)?;
-    let input = fs::read(dir.join("input.json"))?;
-    let problem: Value = serde_json::from_slice(&input)?;
-    let solution = input::read_json(&dir.join("solution.json"))?;
-    ensure!(
-        solution["planId"] == plan_id
-            && solution["status"] == "predicted"
-            && plan["inputId"] == digest(&input)
-            && problem["requestSha256"] == digest(&fs::read(dir.join("request.json"))?)
-            && solution["reportSha256"] == digest(&fs::read(dir.join("report.json"))?),
-        "方案或题面被改动，请重新求解"
-    );
-    let release = current()?;
-    ensure!(
-        plan["releaseId"] == release.release.id
-            && release
-                .package
-                .as_ref()
-                .is_some_and(|p| plan["contentHash"] == p.content_hash),
-        "本机资源发布已变更，请重新求解"
-    );
+    let Sealed { raw, plan, plan_id, .. } = read_sealed(dir)?;
     let stamp = now_ns()?;
     let id = digest(format!("{plan_id}/{stamp}/{}", args.expected_pid).as_bytes());
     let dir = dir.join(format!("attempt-{stamp}"));
@@ -288,6 +332,10 @@ pub fn execute(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
     let result = attempt.run(&plan);
     let mut summary = json!({"planId":attempt.plan_id,"attemptId":attempt.id,
         "elapsedMs":start.elapsed().as_millis(),"evidence":attempt.dir,"solverProcess":process_resources()});
+    let initial = attempt.dir.join("initial.json");
+    if initial.try_exists()? {
+        summary["initialSha256"] = json!(digest(&fs::read(initial)?));
+    }
     match &result {
         Ok(status) => summary["status"] = json!(status),
         Err(error) => {
@@ -406,7 +454,7 @@ impl Attempt {
                 armed["reason"]
             );
             eprintln!(
-                "队伍已核对。请在 90 秒内手动进入 {} 的普通演习，结算后保持画面等待自动复验。",
+                "队伍已核对。请在 90 秒内手动进入 {} 的同难度演习，结算后保持画面等待自动复验。",
                 plan["stageId"]
             );
             let first = self.wait(false)?;
@@ -427,54 +475,7 @@ impl Attempt {
                 verifying["reason"]
             );
             let last = self.wait(true)?;
-            let speed = self.args.speed.parse::<u8>()?;
-            ensure!(
-                last["status"] == "replayed_match"
-                    && last["verified"] == true
-                    && last["goalMet"] == true
-                    && last["requestedSpeed"] == speed
-                    && last["searchSpeed"] == speed
-                    && last["replaySpeed"] == speed,
-                "复验未通过：{} {}",
-                last["status"],
-                last["reason"]
-            );
-            for (key, original) in [
-                ("result", "nativeResult"),
-                ("rank", "nativeRank"),
-                ("life", "life"),
-                ("kills", "kills"),
-                ("leaks", "leaks"),
-            ] {
-                ensure!(
-                    last["replayOutcome"][key] == first[original] && !first[original].is_null(),
-                    "原生复验结算字段不匹配：{key}"
-                );
-            }
-            for field in [
-                "battleId",
-                "stage",
-                "difficulty",
-                "seed",
-                "operations",
-                "nativeResult",
-                "nativeRank",
-                "life",
-                "kills",
-                "leaks",
-            ] {
-                ensure!(
-                    !first[field].is_null() && first[field] == last[field],
-                    "复验字段不一致：{field}"
-                );
-            }
-            ensure!(
-                first["stage"] == plan["stageId"]
-                    && first["difficulty"] == plan["difficulty"]
-                    && first["operations"].as_array().map(Vec::len)
-                        == plan["actions"].as_array().map(Vec::len),
-                "执行场次或操作数量与方案不符"
-            );
+            verify_replay(plan, &first, &last, self.args.speed.parse()?)?;
             Ok("replayed_match")
         })();
         if result.is_err() {
@@ -518,4 +519,113 @@ impl Attempt {
             }
         }
     }
+}
+
+// 离线汇总时也逐条对照封存操作，不能只凭客户端的成功状态计入覆盖。
+fn verify_operations(plan: &Value, first: &Value) -> Result<()> {
+    let actions = plan["actions"].as_array().context("缺少封存动作")?;
+    let log = first["operations"].as_array().context("缺少初战操作日志")?;
+    ensure!(
+        log.len() == actions.len() && first["windowTicks"] == plan["windowTicks"],
+        "操作数量或时间窗与方案不符"
+    );
+    let mut deployed = std::collections::BTreeMap::new();
+    for (i, (action, op)) in actions.iter().zip(log).enumerate() {
+        let index = i + 1;
+        let id = action["charId"].as_str().context("动作缺少干员")?;
+        let uid = op["uid"].as_i64().context("缺少原生单位标识")?;
+        let at = action["at"].as_f64().context("缺少计划时刻")?;
+        let submitted = op["submittedTime"].as_f64().context("缺少提交时刻")?;
+        let timestamp = op["timestamp"].as_f64().context("缺少执行时刻")?;
+        let latest = op["latestTime"].as_f64().context("缺少时间窗终点")?;
+        ensure!(
+            op["actionIndex"] == index && op["charId"] == id
+                && op["plannedTime"].as_f64() == Some(at)
+                && at <= submitted && submitted <= timestamp && timestamp <= latest,
+            "第 {index} 步干员、顺序或时间不符"
+        );
+        let (opcode, tile) = match action["type"].as_str() {
+            Some("deploy") => {
+                let facing = match action["direction"].as_str() {
+                    Some("up") => 0,
+                    Some("right") => 1,
+                    Some("down") => 2,
+                    Some("left") => 3,
+                    _ => bail!("第 {index} 步朝向无效"),
+                };
+                ensure!(op["facing"] == facing && deployed.insert(id, (uid, action)).is_none(),
+                    "第 {index} 步朝向不符或重复部署");
+                (0, action)
+            }
+            Some(kind @ ("retreat" | "skill")) => {
+                let (unit, tile) = if kind == "retreat" {
+                    deployed.remove(id)
+                } else {
+                    deployed.get(id).copied()
+                }.context("操作对象尚未部署")?;
+                ensure!(unit == uid, "第 {index} 步操作对象不符");
+                (if kind == "retreat" { 1 } else { 2 }, tile)
+            }
+            _ => bail!("第 {index} 步动作类型无效"),
+        };
+        ensure!(op["op"] == opcode && op["row"] == tile["row"] && op["col"] == tile["col"],
+            "第 {index} 步类型或位置与方案不符");
+    }
+    Ok(())
+}
+
+pub fn verify_replay(plan: &Value, first: &Value, last: &Value, speed: u8) -> Result<()> {
+    ensure!(
+        first["status"] == "observed_finish" && first["nativeResult"] == 1
+            && first["canVerify"] == true && first["goalMet"] == true
+            && first["requestedSpeed"] == speed && first["searchSpeed"] == speed,
+        "原生初战缺少胜利或倍率证据"
+    );
+    ensure!(
+        last["status"] == "replayed_match"
+            && last["verified"] == true
+            && last["goalMet"] == true
+            && last["requestedSpeed"] == speed
+            && last["searchSpeed"] == speed
+            && last["replaySpeed"] == speed,
+        "复验未通过：{} {}",
+        last["status"],
+        last["reason"]
+    );
+    for (key, original) in [
+        ("result", "nativeResult"),
+        ("rank", "nativeRank"),
+        ("life", "life"),
+        ("kills", "kills"),
+        ("leaks", "leaks"),
+    ] {
+        ensure!(
+            last["replayOutcome"][key] == first[original] && !first[original].is_null(),
+            "原生复验结算字段不匹配：{key}"
+        );
+    }
+    for field in [
+        "battleId",
+        "stage",
+        "difficulty",
+        "seed",
+        "operations",
+        "nativeResult",
+        "nativeRank",
+        "life",
+        "kills",
+        "leaks",
+    ] {
+        ensure!(
+            !first[field].is_null() && first[field] == last[field],
+            "复验字段不一致：{field}"
+        );
+    }
+    ensure!(
+        first["stage"] == plan["stageId"]
+            && first["difficulty"] == plan["difficulty"]
+            && (plan["goal"] != "perfect" || first["leaks"] == 0),
+        "执行场次或通关目标与方案不符"
+    );
+    verify_operations(plan, first)
 }

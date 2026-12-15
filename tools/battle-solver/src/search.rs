@@ -32,10 +32,17 @@ fn traffic(battle: &Battle<'_>, outcome: &Outcome, counts: &[usize]) -> BTreeMap
         .enumerate()
         .filter(|(id, _)| counts[*id] > 0)
     {
-        // 之前漏怪的路线优先补强。越接近蓝门，经过同一格的路线往往越集中。
-        let demand = (counts[id] + 3 * outcome.route_leaks[id]) as f64 / battle.expected as f64;
+        // 打完整场后按漏怪占比分配补防权重，否则少数漏怪会被已守住的主路淹没。
+        // 单生命关只要一个漏怪就结束，已有部署时优先消除这条致命路线。
+        let observed = if outcome.finished || (battle.stage.life_points == 1 && outcome.deployed > 0) {
+            outcome.leaked.max(1)
+        } else {
+            battle.expected
+        };
+        let demand = counts[id] as f64 / battle.expected as f64
+            + 3.0 * outcome.route_leaks[id] as f64 / observed as f64;
         for (i, point) in route.points.iter().enumerate() {
-            if let Waypoint::Move(cell) = point {
+            if let Waypoint::Move(cell) | Waypoint::Appear(cell) = point {
                 let value = demand * (0.5 + i as f64 / route.points.len() as f64);
                 let tile = traffic.entry(*cell).or_default();
                 if route.flying {
@@ -99,6 +106,27 @@ fn proposals(
     let mut groups: [Vec<Proposal>; 3] = Default::default();
     let by_score =
         |a: &Proposal, b: &Proposal| b.score.total_cmp(&a.score).then(a.deploy.cmp(&b.deploy));
+    // 多路同时来敌时，优先给还没有阻挡的地面路线补人。
+    let mut unguarded = BTreeMap::<Cell, f64>::new();
+    if battle.feedback.reinforcement().is_some() {
+        for (route, &count) in battle.stage.routes.iter().zip(counts) {
+            if route.flying || count == 0 {
+                continue;
+            }
+            let cells = route.points.iter().filter_map(|p| match p {
+                Waypoint::Move(cell) | Waypoint::Appear(cell) => Some(*cell),
+                _ => None,
+            });
+            if cells.clone().any(|cell| parent.choices.iter().any(|d| {
+                d.cell == cell && battle.roster[d.operator].block > 0
+            })) {
+                continue;
+            }
+            for cell in cells {
+                *unguarded.entry(cell).or_default() += count as f64 / battle.expected as f64;
+            }
+        }
+    }
     let mut sites = Vec::new();
     let mut best = Vec::new();
     for (&(placement, target, _), members) in profiles {
@@ -156,12 +184,24 @@ fn proposals(
             let stamina = (op.hp + op.def * 4.0).max(0.0).sqrt();
             let upkeep = battle.upkeep[id].map_or(0.0, DpUpkeep::rate);
             // An early merchant reserves income that other squad members need to deploy.
-            let cost_weight = 1.0 / (8.0 + f64::from(op.cost) + 8.0 * upkeep);
+            let opening = if parent.choices.is_empty() {
+                battle.feedback.opening_weight(op)
+            } else {
+                1.0
+            };
+            let cost_weight = opening / (8.0 + f64::from(op.cost) + 8.0 * upkeep);
             let block_weight = 2.5 * power + 0.6 * stamina;
             let block_count = f64::from(op.block).sqrt();
             best.clear();
             for &(cell, traffic, scores) in &sites {
-                let block = if ground { traffic } else { 0.0 };
+                if battle.feedback.blocked_after(cell, &parent.choices, battle.roster) {
+                    continue;
+                }
+                let block = if ground {
+                    traffic + 5.0 * unguarded.get(&cell).copied().unwrap_or_default()
+                } else {
+                    0.0
+                };
                 let block_bonus = block * block_weight * block_count;
                 let mut best_facing = None;
                 let mut best_score = 0.0;
@@ -179,7 +219,7 @@ fn proposals(
                             cell,
                             direction,
                         },
-                        score: best_score,
+                        score: best_score * battle.feedback.site_weight(op, cell),
                     });
                 }
             }
@@ -295,12 +335,26 @@ pub fn search(
     let mut beam = vec![0];
     let mut evaluations = 1;
     let depth_limit = prepared.max_squad.min(battle.stage.tiles.len());
+    let reinforcement = battle.feedback.reinforcement();
+    let reinforced = |plan: &Plan| {
+        reinforcement.is_none_or(|(target, before)| {
+            plan.outcome.actions.iter().filter(|action| {
+                matches!(action, crate::model::Action::Deploy { at, .. } if *at < before)
+            }).count() >= target.min(depth_limit)
+        })
+    };
+    let preferred = |plan: &Plan| plan.outcome.meets(goal, battle.expected) && reinforced(plan);
     let rank = |a: &Plan, b: &Plan| {
-        b.outcome
-            .compare(&a.outcome, goal, battle.expected)
+        preferred(b).cmp(&preferred(a))
+            .then_with(|| b.outcome.compare(&a.outcome, goal, battle.expected))
             .then(a.choices.cmp(&b.choices))
     };
-    let mut wins = usize::from(nodes[0].outcome.meets(goal, battle.expected));
+    // 失败过的部署前缀仍可继续补人，只禁止原样返回同一套动作。
+    let excluded = |plan: &Plan| {
+        battle.feedback.excludes(&plan.outcome, &plan.squad, battle.roster)
+    };
+    let won = |plan: &Plan| preferred(plan) && !excluded(plan);
+    let mut wins = usize::from(won(&nodes[0]));
     for depth in 0..depth_limit {
         if wins >= keep || evaluations >= budget || beam.is_empty() {
             break;
@@ -333,7 +387,6 @@ pub fn search(
                 if outcome.deployed < choices.len() {
                     continue;
                 }
-                wins += usize::from(outcome.meets(goal, battle.expected));
                 expanded.push(nodes.len());
                 let mut squad = nodes[parent_id].squad.clone();
                 let base = operators[deploy.operator];
@@ -342,11 +395,13 @@ pub fn search(
                 } else {
                     squad.push(deploy.operator);
                 }
-                nodes.push(Plan {
+                let candidate = Plan {
                     squad,
                     choices,
                     outcome,
-                });
+                };
+                wins += usize::from(won(&candidate));
+                nodes.push(candidate);
                 if wins >= keep {
                     break;
                 }
@@ -356,9 +411,29 @@ pub fn search(
             }
         }
         expanded.sort_by(|a, b| rank(&nodes[*a], &nodes[*b]));
-        expanded.truncate(3);
-        beam = expanded;
+        // 先保留不同的布防位置，再用同位置换人或换技能的分支补满搜索宽度。
+        beam.clear();
+        for &id in &expanded {
+            if beam.iter().all(|&prev| {
+                nodes[prev].choices.iter().map(|d| d.cell)
+                    .ne(nodes[id].choices.iter().map(|d| d.cell))
+            }) {
+                beam.push(id);
+                if beam.len() == 3 {
+                    break;
+                }
+            }
+        }
+        for id in expanded {
+            if beam.len() == 3 {
+                break;
+            }
+            if !beam.contains(&id) {
+                beam.push(id);
+            }
+        }
     }
+    nodes.retain(|plan| !excluded(plan));
     nodes.sort_by(rank);
     nodes.truncate(keep);
     for plan in &mut nodes {

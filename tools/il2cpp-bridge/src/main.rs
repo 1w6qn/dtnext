@@ -502,8 +502,8 @@ fn main_inner() -> Result<()> {
                         bail!("方案超过 256 KiB 或摘要不匹配");
                     }
                     let mut plan: Value = serde_json::from_slice(&raw)?;
-                    if plan["format"] != "dtnext-practice-v1" || plan["difficulty"] != 1 {
-                        bail!("仅支持普通单人演习的封存方案");
+                    if plan["format"] != "dtnext-practice-v1" || !matches!(plan["difficulty"].as_u64(), Some(1 | 2)) {
+                        bail!("只接受普通或突袭单人演习的封存方案");
                     }
                     plan["planId"] = json!(plan_id);
                     request["plan"] = plan;

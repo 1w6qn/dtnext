@@ -17,7 +17,7 @@ $run = '.\tmp\solve-1-7'
 Get-Content -LiteralPath "$run/solution.json"
 ~~~
 
-`inventory` 不传 `--levels` 时只读元数据。主表分组与[能力评估](roadmap.md#当前发布能进入哪些路径)一致。常驻回顾、集成战略、保全派驻和全息矩阵另列在 `supplemental`，可能与主表重合。地图 `parsed` 只表示能读取关卡结构。玩法目标、原生入口和通关仍须单独核实。
+`inventory` 不传 `--levels` 时只读元数据。普通、突袭、其他难度变体和仅支持草案的入口分别计数。常驻回顾、集成战略、保全派驻和全息矩阵另列在 `supplemental`，可能与主表重合。地图 `parsed` 只表示能读取关卡结构。玩法目标、原生入口和通关仍须单独核实。
 
 求解默认从名单自动选人选技。可用 `--constraints 文件.json` 限制选择，字段均可省略。例如要求带黑角、禁用夜刀、至多一名术师，并指定银灰入队时携带一技能。
 
@@ -27,9 +27,9 @@ Get-Content -LiteralPath "$run/solution.json"
 
 `lockedSquad` 可指定完整有序名单，`required` 只锁定部分人选，无须全部部署。`lockedSkills` 从 0 起算。`lockedForms`、`lockedModules` 按干员 ID 检查当前形态和模组，本体写干员 ID，无战斗模组写 JSON 的 `null`。不会自动切形态、切模组、升级或借助战。约束与名单冲突、缺失干员、几何草案或简化名单均拒绝带约束求解。
 
-默认保留动态出兵限制。示例中的 `--estimate-fragments` 仅对带 `blockFragment` 的普通出兵启用静态排程估计，可能影响开技和部署时机。遇到需要精确动态时序的关卡请去掉此选项。关卡 JSON 支持行数组或 `rowSize/columnSize/matrixData` 扁平矩阵，导出时须保留真实路线索引。
+默认保留动态出兵限制。示例中的 `--estimate-fragments` 对带 `blockFragment` 的出兵、光标、敌情和剧情按静态排程估计，可能影响开技和部署时机。遇到需要精确动态时序的关卡请去掉此选项。关卡 JSON 支持行数组或 `rowSize/columnSize/matrixData` 扁平矩阵，导出时须保留真实路线索引。
 
-**只有 `solution.json` 含 `planId` 时才能继续。** 先在已同步的隔离本机私服打开目标普通演习的可编辑编队页，移除助战并关闭冲突插件。核对 `plan.json` 后指定允许改写的队伍。下面的命令会写入第 4 队，游戏可在开战时保存队伍。加 `--check-only` 只核对当前选中队伍，不写入、不布置演习。
+**只有 `solution.json` 含 `planId` 时才能继续。** 先在已同步的隔离本机私服打开目标普通或突袭演习的可编辑编队页，移除助战并关闭冲突插件。核对 `plan.json` 后指定允许改写的队伍。下面的命令会写入第 4 队，游戏可在开战时保存队伍。加 `--check-only` 只核对当前选中队伍，不写入、不布置演习。
 
 ~~~powershell
 $gamePid = 1234 # 换成已加载配套桥的实际游戏 PID
@@ -38,7 +38,38 @@ $gamePid = 1234 # 换成已加载配套桥的实际游戏 PID
 
 看到已布置提示后在 90 秒内手动进入同关演习。程序按封存时刻部署与开技，默认容许延迟 30 tick（求解时可用 `--window-ticks` 设置）。保持结算画面，程序自动请求原生录像复验。中止用下节的 `stop`。每次执行在 `attempt-*` 单独保存编队、初战、复验和最终结果，失败时查看 `result.json` 与 `firstDivergence`。重复执行同一份方案会新增场次。
 
-求解记录包含参数、输入摘要、报告及计时，不复制整份账号。Windows 的 `solverProcess` 只计求解器进程 CPU 时间与峰值工作集。方案仅支持同发布的普通自有队伍、部署和无目标开技，最多 128 步。执行前核对本地发布、内容包和方案摘要，入场核对应用版本、关卡与实际队伍。客户端实际载入的热更资源版本尚不能独立读取，回执标记 `clientResVersionChecked=false`。
+求解记录包含参数、输入摘要、报告及计时，不复制整份账号。Windows 的 `solverProcess` 只计求解器进程 CPU 时间与峰值工作集。使用同发布的可演习自有队伍，支持部署、无目标开技、撤退和再部署，最多 128 步。执行前核对本地发布、内容包和方案摘要，入场核对应用版本、关卡与实际队伍。客户端实际载入的热更资源版本尚不能独立读取，回执标记 `clientResVersionChecked=false`。
+
+## 地图、失败修正与逐关演习
+
+在仓库根目录加载 `. ./scripts/env.ps1`，用同版内容包和已安装的 PC 游戏提取地图。`--game` 指向包含 `Arknights_Data` 的目录。省略时只用本机发布缓存，输出可能不完整。不会联网补下载。单独验证突袭时传完整关卡键，如 `--stage 'main_01-07#f#'`。关卡编号默认只匹配普通难度。
+
+~~~powershell
+cargo run --offline -p data-package --example export-levels -- --game $game --out $levels
+~~~
+
+保留原始失败目录。用 `--feedback` 指定初战失败场次，继承该场已有的修正历史，可重复传入多个场次。必须匹配账号、发布、地图、难度、目标、约束与操作预算。配置、取消或复验失败不能作为战术反馈。新方案会排除已失败的动作与技能组合，调整首漏前的部署位置、开技和回费等待。连续开局零杀漏怪时降低原首发的优先级。操作完成后仍漏怪时尝试在首漏前增援，并优先补防缺少阻挡的地面路线。已观察到的占格会排除相同部署前缀下的冲突格，召唤物代号只用来调整相关干员的选位评分。首次漏怪时间取首次观察到漏怪的采样帧。用 `--native-trial` 可另行封存轻量模拟打完整场但未达标的非空方案供试跑，记录为 `candidate`。几何草案不进入该入口。
+
+~~~powershell
+$failed = '.\tmp\round1\attempt-实际场次'
+& $solver --stage main_01-09 --levels $levels --roster $player --estimate-fragments --feedback $failed --run-dir .\tmp\round2
+# 从已有方案派生一次撤退和再部署。默认回到原格，也可同时指定 --row、--col 和 --direction。
+& $solver revise --from $run --run-dir .\tmp\cycle --operator char_497_ctable --retreat-at 20 --redeploy-at 61
+~~~
+
+`revise` 只调整已封存自有编队的操作，保留上游方案摘要，不沿用原预测成绩。冷却、费用、实际可部署格及原生撤退权限由演习确认。需要等自然新局和独立录像复验达标后才计入实机成绩。
+
+[逐关执行脚本](practice-series.ps1)会打开关卡、点击演习按钮、应用指定队伍并开战。只在已同步的隔离私服使用，启用战斗插件，关闭 MAA 和其他战斗控制器，保持主界面或关卡列表。传入已封存的方案目录，或传入完整关卡 ID 和名单逐关求解。普通和突袭的入口分别核对，只点击演习。重复传入同一目录可另开自然新局。
+
+默认失败即停。指定 `-Roster` 与 `-RetryLimit` 后，只有已确认的初战结算未达标、或未执行完就漏怪战败才自动重搜，每关单独计次。遇到操作阻断、身份不匹配、复验失败或派生撤退方案时保留现场，检查回执后再继续。每次重搜新建目录，沿用原题面、限制与试跑许可。求解模式可附加 `-Constraints` 或显式启用 `-NativeTrial`。
+
+~~~powershell
+& .\tools\battle-solver\practice-series.ps1 -LaunchPath $launchPath -Team 4 -RunDir @($run, '.\tmp\round2') -Speed 4 -SkipStory
+& .\tools\battle-solver\practice-series.ps1 -LaunchPath $launchPath -Team 4 -Stage 'main_01-07','main_01-07#f#' -Levels $levels -Roster $player -OutputDir .\tmp\series -EstimateFragments -RetryLimit 3 -SkipStory
+& $solver inventory --levels $levels --runs .\tmp\series --out .\tmp\verified-inventory.json
+~~~
+
+`--runs` 指向各求解目录的直接父目录。按发布、地图摘要、关卡、难度核对编队、初战和重放，输出 `summary.native`、逐关 `attempts` 和 `rejectedRecords`。每关按已证实的最高目标标记，失败场次仍单列。仅核对编队的记录不计演习次数。`firstVerified` 按该关卡的时间顺序统计首次通过所用的实机尝试数、已计时方案的求解耗时和演习命令耗时。同一方案多次开局只计一次求解，未计时的方案用 `untimedPlans` 单列。不同限制和种子需按场次另行比较。
 
 ## 在真实客户端运行现场策略
 

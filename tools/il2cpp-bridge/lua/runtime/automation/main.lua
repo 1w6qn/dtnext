@@ -199,7 +199,7 @@ handlers.client_solver_probe=function(p)
     local plan=p.plan
     local team=integer(p.team,1,4,'team')
     if not team or not p.expectedPid or type(plan)~='table' or plan.format~='dtnext-practice-v1'
-      or plan.difficulty~=1 or plan.planId~=stringValue(p.planId,'planId',64)
+      or (plan.difficulty~=1 and plan.difficulty~=2) or plan.planId~=stringValue(p.planId,'planId',64)
       or not stringValue(p.attemptId,'attemptId',64) then fail('missing practice identity') end
     local mgr=manager()
     if solver.active() or mgr.frameFault.battle or not ((DTNEXT_PLUGINS or {}).battle or {}).enabled then
