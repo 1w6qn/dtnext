@@ -35,6 +35,16 @@ impl ObjectStamp {
 }
 
 impl PlayerState {
+    /// 比较全部分区（含隐藏分区）的有序业务值。未解析且未共享的分区保守判异。
+    /// 不比较版本、投递和持久化标记，只适用于不读取这些元数据的规则。
+    pub fn same_ordered_values(&self, other: &Self) -> bool {
+        self.parts.len() == other.parts.len()
+            && self.parts.iter().zip(&other.parts).all(|(a, b)| {
+                a.key.name == b.key.name && (a.shares_content(b)
+                    || matches!((&a.tree, &b.tree), (Some(x), Some(y)) if x.same_ordered_values(y)))
+            })
+    }
+
     pub fn partition_stamp(&self, key: &str) -> Option<PartitionStamp> {
         use PartitionSource::*;
         let part = &self.parts[*self.index.get(key)?];

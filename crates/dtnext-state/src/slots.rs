@@ -40,6 +40,20 @@ pub(crate) struct Obj {
 impl Obj {
     const INDEX_THRESHOLD: usize = 8;
 
+    /// 保留规则可观察的键序、值类型和浮点位模式，不做 JSON 数值归一化。
+    pub(crate) fn same_ordered_values(&self, other: &Self) -> bool {
+        self.len() == other.len()
+            && self.entries().zip(other.entries()).all(|((ka, a), (kb, b))| {
+                ka == kb && match (a, b) {
+                    (Val::Obj(x), Val::Obj(y)) => Arc::ptr_eq(x, y) || x.same_ordered_values(y),
+                    (Val::Int(x), Val::Int(y)) => x == y,
+                    (Val::Float(x), Val::Float(y)) => x.to_bits() == y.to_bits(),
+                    (Val::Raw(x), Val::Raw(y)) => Arc::ptr_eq(x, y) || x == y,
+                    _ => false,
+                }
+            })
+    }
+
     /// 与转成 JSON 对象后比较的语义一致，键序无关，候选态共享的子树无需展开。
     pub(crate) fn same_content(&self, other: &Self) -> bool {
         self.len() == other.len() && self.entries().all(|(key, left)| {
