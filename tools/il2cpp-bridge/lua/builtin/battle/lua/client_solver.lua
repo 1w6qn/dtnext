@@ -58,6 +58,13 @@ local function context(stage,difficulty,rechecking)
   assert(tick and tick>=0 and tick%1==0 and count(logs),'native clock or operation journal unavailable')
   return controller,ui,level,battleId,logs,tick,currentEndpoint,host
 end
+local function observeLeak(j,c,tick)
+  local scheduler=get(c,'scheduler')
+  local leaks=B.number(get(scheduler,'validMissedEnemiesCnt'))
+  if not leaks or leaks<=0 then return end
+  j.firstLeak={tick=tick,time=B.time(c),kills=B.number(get(scheduler,'killedEnemiesCnt')),leaks=leaks}
+  j.firstLeak.life=B.number(c:GetLifePoint(c.playerSide))
+end
 local function complete(j,status,reason)
   local speedError=S.release(j)
   if j.verification then
@@ -78,6 +85,22 @@ local function complete(j,status,reason)
     local index=j.journalIndex or (phase=='operation' and #j.operations+1 or nil)
     j.firstDivergence={phase=phase,tick=j.replayTick or j.tick,actionIndex=index,
       expected=index and j.plan.actions[index],actual=j.observedOperation,reason=reason}
+    local expected=j.firstDivergence.expected
+    if phase=='operation' and expected and expected.type=='deploy' and j.controller then
+      pcall(function() j.firstDivergence.cost=B.number(j.controller:GetCost(j.controller.playerSide)) end)
+      pcall(function() j.firstDivergence.requiredCost=j.policy.requiredCost(expected.charId) end)
+      pcall(function()
+        local units=j.controller.unitManager.characters
+        for i=0,math.min(units.count or units.Count or units.Length,2048)-1 do
+          local u=units[i]
+          local pos=u and u.isAlive and u.rootTile
+          if pos and pos.row==expected.row and pos.col==expected.col and u.data then
+            j.firstDivergence.occupiedBy=u.data.id
+            break
+          end
+        end
+      end)
+    end
   end
   j.status,j.reason=status,reason
   j.policy,j.controller,j.logs,j.pending,j.owner,j.uid=nil,nil,nil,nil,nil,nil
@@ -92,7 +115,7 @@ function M.state()
     windowTicks=plan and plan.windowTicks,firstDivergence=j.firstDivergence,replayOutcome=j.replayOutcome,
     plannedResVersion=plan and plan.resVersion,clientResVersionChecked=plan and false,
     seed=j.seed,clientVersion=j.clientVersion,missedTicks=j.missedTicks,
-    life=j.life,kills=j.kills,leaks=j.leaks,verified=j.status=='replayed_match',operations=j.operations,
+    life=j.life,kills=j.kills,leaks=j.leaks,firstLeak=j.firstLeak,verified=j.status=='replayed_match',operations=j.operations,
     replayTick=j.replayTick,requestedSpeed=j.requestedSpeed,searchSpeed=j.searchSpeed,replaySpeed=j.replaySpeed,canVerify=V.canVerify(j),
     presentation=j.presentation,storySkips=j.storySkips,nativeResult=j.nativeResult,nativeRank=j.nativeRank}
 end
@@ -171,8 +194,9 @@ local function submit(c,cmd)
     assert(tile and facing~=nil and integer(facing)==cmd.facing,'unknown native placement')
     return c:PlayerOp_Spawn(cmd.uid,facing,tile)
   end
-  assert(cmd.op==2,'unsupported solver action')
-  local u=assert(Q.skillOwner(c,cmd),'skill owner no longer present')
+  assert(cmd.op==1 or cmd.op==2,'unsupported solver action')
+  local u=assert(Q.target(c,cmd),'operator no longer present at planned tile')
+  if cmd.op==1 then return c:PlayerOp_Withdraw(u) end
   assert(u.skill and u.skill:IsOpTriggerable(side),'skill no longer ready')
   return c:PlayerOp_TrigSkill(u,nil)
 end
@@ -254,6 +278,7 @@ function M.frame()
     local before=j.tick
     j.tick=tick
     j.missedTicks=j.missedTicks+math.max(0,tick-before-1)
+    if not j.firstLeak and (tick>before or get(c,'isFinished')==true) then pcall(observeLeak,j,c,tick) end
     local confirmed=receive(j,count(logs),tick)
     if get(c,'isFinished')==true then
       local result=V.outcome(c)

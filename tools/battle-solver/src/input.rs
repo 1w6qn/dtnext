@@ -186,7 +186,8 @@ pub fn resolve_stage(pkg: &Package, label: &str, exact_native: bool) -> Result<S
         }
     };
     ensure!(
-        ordinary(stage) || (exact_native && stage.str("StageId") == Some(label)),
+        ordinary(stage) || (stage.str("StageId") == Some(label)
+            && (exact_native || matches!(stage.i64("Difficulty"), Some(1 | 2)))),
         "特殊难度需在原生模式下给出完整 stageId：{label}"
     );
     ensure!(
@@ -194,7 +195,8 @@ pub fn resolve_stage(pkg: &Package, label: &str, exact_native: bool) -> Result<S
         "{label} 是剧情关卡"
     );
     ensure!(
-        stage.bool("IsPredefined") != Some(true),
+        stage.bool("IsPredefined") != Some(true)
+            && !(stage.i64("Difficulty") == Some(2) && stage.bool("IsHardPredefined") == Some(true)),
         "{label} 使用关卡固定编队，当前求解器仅支持生成自有干员的部署及技能操作"
     );
     let level_id = stage

@@ -2,6 +2,7 @@
 local B=DTNEXT_BATTLE
 local Q={}
 local facing={up=0,right=1,down=2,left=3}
+local opcode={deploy=0,retreat=1,skill=2}
 local function number(value) return B.number(value) or B.enum(value) end
 local function check(member,field,actual)
   local expected=member[field]
@@ -13,7 +14,8 @@ local function check(member,field,actual)
 end
 function Q.validate(plan,stage,difficulty,version)
   assert(type(plan.planId)=='string' and #plan.planId==64 and plan.planId:match('^%x+$'),'invalid plan ID')
-  assert(plan.stageId==stage and plan.difficulty==difficulty and difficulty==1,'plan stage or difficulty mismatch')
+  assert(plan.stageId==stage and plan.difficulty==difficulty and (difficulty==1 or difficulty==2),
+    'plan stage or difficulty mismatch')
   assert(type(version)=='string' and version==plan.clientVersion,'plan client version mismatch')
   assert((plan.goal=='clear' or plan.goal=='perfect') and plan.maxLife>0,'unsupported plan goal')
   assert(plan.windowTicks>=1 and plan.windowTicks<=120 and plan.windowTicks%1==0,'invalid plan window')
@@ -30,10 +32,17 @@ function Q.validate(plan,stage,difficulty,version)
     if action.type=='deploy' then
       assert(not deployed[action.charId] and facing[action.direction] and action.row%1==0 and action.col%1==0,
         'invalid deployment at action '..i)
-      deployed[action.charId]=true
+      deployed[action.charId]=action
     else
-      assert(action.type=='skill' and deployed[action.charId] and member.skillIndex>=0
-        and (not action.skillId or action.skillId==member.skillId),'invalid skill at action '..i)
+      local tile=deployed[action.charId]
+      assert(tile and (action.row==nil or action.row==tile.row) and (action.col==nil or action.col==tile.col),
+        'missing or mismatched deployment at action '..i)
+      if action.type=='retreat' then
+        deployed[action.charId]=nil
+      else
+        assert(action.type=='skill' and member.skillIndex>=0
+          and (not action.skillId or action.skillId==member.skillId),'invalid skill at action '..i)
+      end
     end
   end
 end
@@ -97,7 +106,7 @@ function Q.verify(plan,c,host,operations)
   return ids
 end
 
-function Q.skillOwner(c,cmd)
+function Q.target(c,cmd)
   local units,side=c.unitManager.characters,c.playerSide
   -- Torappu.UnorderedArray exposes the occupied prefix as lowercase count.
   local n=assert(number(units.count or units.Count or units.Length),'native character count unavailable')
@@ -105,29 +114,29 @@ function Q.skillOwner(c,cmd)
     local u=units[i]
     if u and u.isAlive and u.data and u.data.uniqueId==cmd.uid and u.data.id==cmd.charId
         and (u.playerSide==side or CS.System.Object.ReferenceEquals(u.playerSide,side)) then
-      return u
+      local pos=u.gridPosition or u.rootTile
+      if pos and pos.row==cmd.row and pos.col==cmd.col then return u end
     end
   end
 end
 
-local function ready(c,cmd)
-  local side=c.playerSide
-  if cmd.op==0 then
-    local cards=c:GetDeck(side).cards
-    for i=0,(cards.Count or cards.Length)-1 do
-      local card=cards[i]
-      if card and card.uniqueId==cmd.uid and card.data.id==cmd.charId then
-        return card.readyToSpawn and card.cost<=c:GetCost(side)
-      end
-    end
-  else
-    local u=Q.skillOwner(c,cmd)
-    if u then
-      local pos=u.gridPosition or u.rootTile
-      cmd.row,cmd.col=pos.row,pos.col
-      return u.skill and u.skill:IsOpTriggerable(side)
-    end
+local function findCard(c,uid,charId)
+  local cards=c:GetDeck(c.playerSide).cards
+  for i=0,(cards.Count or cards.Length)-1 do
+    local card=cards[i]
+    if card and card.uniqueId==uid and card.data.id==charId then return card end
   end
+end
+local function ready(c,cmd)
+  if cmd.op==0 then
+    local card=findCard(c,cmd.uid,cmd.charId)
+    return card and card.readyToSpawn and card.cost<=c:GetCost(c.playerSide)
+      and card:CheckBuildable(c.map:GetTile(cmd.row,cmd.col),true,true,false)
+  end
+  local u=Q.target(c,cmd)
+  if not u then return false end
+  if cmd.op==1 then return B.get(u,'manuallyWithdrawable',B.get(u,'withdrawable'))==true end
+  return u.skill and u.skill:IsOpTriggerable(c.playerSide)
 end
 function Q.bind(j,c,host)
   local plan=j.plan
@@ -139,6 +148,7 @@ function Q.bind(j,c,host)
         and c.map:GetTile(action.row,action.col),'invalid native tile at action '..i)
     end
   end
+  local deployed={}
   local function step(tick)
     local i=#j.operations+1
     local action=plan.actions[i]
@@ -149,16 +159,22 @@ function Q.bind(j,c,host)
     assert(delta and delta>0,'native frame duration unavailable')
     local latest=action.at+plan.windowTicks*delta
     assert(now<=latest,'missed native time window at action '..i)
-    local cmd={op=action.type=='deploy' and 0 or 2,uid=ids[action.charId],charId=action.charId,
-      tick=tick,row=action.row,col=action.col,facing=facing[action.direction],actionIndex=i,
+    local tile=action.type=='deploy' and action or deployed[action.charId]
+    local cmd={op=opcode[action.type],uid=ids[action.charId],charId=action.charId,
+      tick=tick,row=tile.row,col=tile.col,facing=facing[action.direction],actionIndex=i,
       plannedTime=action.at,submittedTime=now,latestTime=latest}
     if ready(c,cmd) then return cmd end
   end
   local function confirm(cmd)
     assert(cmd.timestamp>=cmd.submittedTime and cmd.timestamp<=cmd.latestTime,
       'native action timestamp outside plan window at action '..cmd.actionIndex)
+    if cmd.op==0 then deployed[cmd.charId]=cmd
+    elseif cmd.op==1 then deployed[cmd.charId]=nil end
   end
-  return {step=step,confirm=confirm}
+  local function requiredCost(charId)
+    return B.number(B.get(findCard(c,ids[charId],charId),'cost'))
+  end
+  return {step=step,confirm=confirm,requiredCost=requiredCost}
 end
 DTNEXT_CLIENT_SOLVER_PLAN=Q
 return Q

@@ -10,6 +10,7 @@ use std::{
 };
 
 use crate::{input, matrix, practice};
+mod evidence;
 
 #[derive(Parser)]
 #[command(
@@ -22,6 +23,9 @@ struct Args {
     /// 可选，逐条检查地图 JSON、LevelId 和文件摘要。
     #[arg(long)]
     levels: Option<PathBuf>,
+    /// 从该目录的各求解子目录核对本次发布的初战和复验。
+    #[arg(long, requires = "levels", conflicts_with = "package")]
+    runs: Option<PathBuf>,
     /// 新建清单 JSON，未指定时写入标准输出。
     #[arg(long)]
     out: Option<PathBuf>,
@@ -37,10 +41,15 @@ fn stage_row(key: &str, row: Record<'_>) -> Value {
         "story"
     } else if level.is_none() {
         "missingLevelId"
-    } else if row.bool("IsPredefined") == Some(true) {
+    } else if row.bool("IsPredefined") == Some(true)
+        || (difficulty == Some(2) && row.bool("IsHardPredefined") == Some(true)) {
         "fixed"
     } else if difficulty == Some(1) && matches!(group, 0 | 2) {
         "ordinary"
+    } else if difficulty == Some(2) {
+        "challenge"
+    } else if difficulty == Some(1) {
+        "variant"
     } else {
         "draftOnly"
     };
@@ -184,7 +193,7 @@ fn collect(pkg: &Package, levels: Option<PathBuf>, release: Value) -> Result<Val
 
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
     let args = Args::parse_from(std::iter::once("inventory".into()).chain(args));
-    let value = if let Some(path) = args.package {
+    let mut value = if let Some(path) = args.package {
         collect(&Package::open(path)?, args.levels, Value::Null)?
     } else {
         let current = practice::current()?;
@@ -195,6 +204,9 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
             json!({"id":current.release.id,"clientVersion":current.release.manifest.client_version,"resVersion":current.release.manifest.res_version}),
         )?
     };
+    if let Some(dir) = args.runs {
+        evidence::attach(&mut value, &dir)?;
+    }
     if let Some(path) = args.out {
         use std::io::Write;
         let mut writer = BufWriter::new(File::create_new(path)?);

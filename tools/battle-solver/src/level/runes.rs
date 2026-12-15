@@ -131,6 +131,7 @@ impl Restrictions<'_> {
         panel: &mut EnemyPanel,
         speed_scale: f32,
     ) -> Result<()> {
+        let mut atk = Attribute::default();
         let mut hp = Attribute::default();
         let mut def = Attribute::default();
         let mut res = Attribute::default();
@@ -167,6 +168,7 @@ impl Restrictions<'_> {
             }
             for entry in rule.board {
                 let attribute = match entry["key"].as_str() {
+                    Some("atk") => &mut atk,
                     Some("max_hp") => &mut hp,
                     Some("def") => &mut def,
                     Some("magic_resistance") => &mut res,
@@ -176,6 +178,7 @@ impl Restrictions<'_> {
                 attribute.change(rule.change, attribute_amount(entry)?);
             }
         }
+        panel.atk = atk.apply(f64::from(panel.atk)).max(0.0) as f32;
         panel.hp = hp.apply(f64::from(panel.hp)).max(1.0) as f32;
         panel.def = def.apply(f64::from(panel.def)) as f32;
         panel.res = res.apply(f64::from(panel.res)) as f32;
@@ -198,7 +201,7 @@ fn text<'a>(board: &'a [Value], key: &str) -> Result<&'a str> {
 }
 
 fn scale(board: &[Value]) -> Result<f64> {
-    let n = field(board, "scale")
+    let n = field(board, "scale").or_else(|| field(board, "range_scale"))
         .and_then(|e| e["value"].as_f64())
         .context("符文缺少 scale")?;
     ensure!(n.is_finite() && n >= 0.0, "符文倍率无效");
@@ -405,7 +408,7 @@ pub(super) fn restrictions<'a>(
                     .min(amount(board)?.try_into().context("编队上限不能为负数")?);
             }
             "global_forbid_location" => forbid_locations(board, occupied)?,
-            "global_cost_recovery_mul" if packed => {
+            "global_cost_recovery_mul" | "cbuff_cost_recovery" => {
                 let interval = scale(board)?;
                 deployment.dp_interval *= interval as f32;
                 ensure!(deployment.dp_interval.is_finite(), "费用回复间隔超出范围");
@@ -466,7 +469,7 @@ pub(super) fn restrictions<'a>(
             "enemy_attribute_add" if packed => {
                 rules.enemy_adjustments.push(adjustment(Change::Add, false));
             }
-            "enemy_attribute_mul" if packed => {
+            "enemy_attribute_mul" | "ebuff_attribute" => {
                 rules.enemy_adjustments.push(adjustment(Change::Mul, false));
             }
             "enemy_attribute_additive_mul" if packed => {
@@ -474,7 +477,7 @@ pub(super) fn restrictions<'a>(
                     .enemy_adjustments
                     .push(adjustment(Change::AdditiveMul, false));
             }
-            "enemy_attackradius_mul" if packed => {
+            "enemy_attackradius_mul" | "ebuff_attack_radius" => {
                 rules.enemy_adjustments.push(adjustment(Change::Mul, true));
             }
             "level_hidden_group_enable" if !packed_runes.is_empty() => {

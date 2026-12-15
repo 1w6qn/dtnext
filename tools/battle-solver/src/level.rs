@@ -23,6 +23,16 @@ pub struct Stage {
     pub life_points: i32,
     pub excluded: BTreeSet<String>,
     pub warnings: Vec<String>,
+    pub squad_limit: usize,
+    operator_adjustments: BTreeMap<String, runes::OperatorAdjustments>,
+}
+
+impl Stage {
+    pub fn adjust_operator(&self, op: &mut Operator) {
+        if let Some(adjustments) = self.operator_adjustments.get(&op.char_id) {
+            adjustments.apply(op);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -160,7 +170,8 @@ pub struct Route {
 #[derive(Clone, Copy)]
 pub enum Waypoint {
     Move(Cell),
-    Teleport(Cell),
+    Disappear,
+    Appear(Cell),
     Wait(f32),
     WaitUntil { clock: RouteClock, seconds: f32 },
 }
@@ -339,7 +350,7 @@ impl Grid {
                 match tile_key {
                     "tile_forbidden" | "tile_floor" | "tile_road" | "tile_wall" | "tile_empty"
                     | "tile_start" | "tile_end" | "tile_flystart" | "tile_fence"
-                    | "tile_fence_bound" => {}
+                    | "tile_fence_bound" | "tile_telin" | "tile_telout" => {}
                     "tile_hole" => pass &= !1, // 固定路线走入坑洞时按不可模拟处理。
                     other => {
                         warnings.insert(format!("地形 {other} 仅计入部署与通行属性"));
@@ -531,6 +542,7 @@ fn load_route(
     let mut has_offset =
         offset_is_set(&raw["spawnRandomRange"]) || offset_is_set(&raw["spawnOffset"]);
     let checkpoints = array(&raw["checkpoints"])?;
+    let mut hidden = false;
     for checkpoint in checkpoints {
         match schedule_tag(
             &checkpoint["type"],
@@ -549,6 +561,10 @@ fn load_route(
             ],
         )? {
             "MOVE" => {
+                model_supports!(
+                    !hidden || usage == LevelUse::NativeGeometry,
+                    "消失期间发生移动，需要原生判定何时解除传送"
+                );
                 let next = cell(&checkpoint["position"])?;
                 points.extend(
                     grid.path(current, next, mask, diagonal, usage)?
@@ -577,11 +593,28 @@ fn load_route(
                 };
                 points.push(Waypoint::WaitUntil { clock, seconds });
             }
-            "DISAPPEAR" if usage == LevelUse::NativeGeometry => {}
-            "APPEAR_AT_POS" if usage == LevelUse::NativeGeometry => {
+            "DISAPPEAR" => {
+                model_supports!(!hidden || usage == LevelUse::NativeGeometry, "重复进入传送");
+                hidden = true;
+                points.push(Waypoint::Disappear);
+                let wait = number(checkpoint, "time", 0.0)?;
+                ensure!(wait >= 0.0, "传送等待时长无效");
+                if wait > 0.0 {
+                    points.push(Waypoint::Wait(wait));
+                }
+            }
+            "APPEAR_AT_POS" => {
+                model_supports!(hidden || usage == LevelUse::NativeGeometry, "缺少对应传送入口");
                 let next = cell(&checkpoint["position"])?;
-                ensure!(grid.index(next).is_some(), "再出现位置超出地图");
-                points.push(Waypoint::Teleport(next));
+                let i = grid.index(next).context("再出现位置超出地图")?;
+                model_supports!(
+                    usage == LevelUse::NativeGeometry || grid.passable[i] & mask != 0,
+                    "传送出口 {next:?} 不允许此移动类型"
+                );
+                has_offset |= offset_is_set(&checkpoint["reachOffset"])
+                    || checkpoint["randomizeReachOffset"] == true;
+                hidden = false;
+                points.push(Waypoint::Appear(next));
                 current = next;
             }
             other if usage == LevelUse::NativeGeometry => {
@@ -590,6 +623,7 @@ fn load_route(
             other => bail!(NativeOnly(format!("路径指令 {other} 需要原生推演"))),
         }
     }
+    model_supports!(!hidden || usage == LevelUse::NativeGeometry, "路线缺少传送出口");
     points.extend(
         grid.path(current, cell(&raw["endPosition"])?, mask, diagonal, usage)?
             .into_iter()
@@ -683,7 +717,7 @@ fn load_wave(
                     );
                 }
                 if a["blockFragment"] == true {
-                    let Some(warnings) = estimate_warnings.as_deref_mut().filter(|_| kind == "SPAWN") else {
+                    let Some(warnings) = estimate_warnings.as_deref_mut().filter(|_| matches!(kind, "SPAWN" | "PREVIEW_CURSOR" | "DISPLAY_ENEMY_INFO" | "STORY")) else {
                         return Err(NativeOnly(format!("动作 {kind} 阻塞出兵片段，需原生推演")).into());
                     };
                     warnings.insert("已按静态排程估计 blockFragment 出兵，后续波次和开技时机须实机确认".into());
@@ -860,6 +894,7 @@ fn enemy_fields(pkg: &Package, id: &str, level: &Value, usage: LevelUse) -> Resu
 }
 
 struct EnemyPanel {
+    atk: f32,
     hp: f32,
     def: f32,
     res: f32,
@@ -876,6 +911,7 @@ fn enemy_panel(fields: &Value, speed_scale: f32) -> Result<EnemyPanel> {
         "敌人的生命或移速无效"
     );
     Ok(EnemyPanel {
+        atk: number(fields, "atk", 0.0)?,
         hp,
         def: number(fields, "def", 0.0)?,
         res: number(fields, "magicResistance", 0.0)?,
@@ -890,9 +926,11 @@ fn load_enemy(
     level: &Value,
     speed_scale: f32,
     warnings: &mut BTreeSet<String>,
+    rules: &runes::Restrictions<'_>,
 ) -> Result<Enemy> {
     let fields = enemy_fields(pkg, id, level, LevelUse::StaticBattle)?;
-    let panel = enemy_panel(&fields, speed_scale)?;
+    let mut panel = enemy_panel(&fields, speed_scale)?;
+    rules.adjust_enemy(id, &fields, &mut panel, speed_scale)?;
     let prefab = fields["prefabKey"]
         .as_str()
         .or_else(|| fields["key"].as_str())
@@ -916,7 +954,7 @@ fn load_enemy(
         matches!(method, "NONE" | "MELEE" | "RANGED" | "ALL"),
         "未知攻击方式 {method}"
     );
-    let atk = number(&fields, "atk", 0.0)?;
+    let atk = panel.atk;
     let base_time = number(&fields, "baseAttackTime", 1.0)?;
     let attack_speed = number(&fields, "attackSpeed", 100.0)?;
     let attacking =
@@ -970,7 +1008,7 @@ fn load_enemy(
         fields["notCountInTotal"] != true,
         "暂不支持不计入作战目标的敌人"
     );
-    let range = number(&fields, "rangeRadius", -1.0)?;
+    let range = panel.attack_radius;
     let life_loss = integer(&fields, "lifePointReduce", 1)?;
     ensure!(
         life_loss >= 0 && block_cost >= 0,
@@ -1011,28 +1049,6 @@ fn excluded_ids(level: &Value) -> Result<BTreeSet<String>> {
     Ok(excluded)
 }
 
-fn static_exclusions(level: &Value) -> Result<BTreeSet<String>> {
-    let mut excluded = excluded_ids(level)?;
-    for rune in array(&level["runes"])? {
-        if !runes::applies(rune, 1)? {
-            continue;
-        }
-        let key = rune["key"].as_str().context("缺少符文 key")?;
-        if !matches!(key, "cbuff_excluded" | "char_exclude") {
-            bail!(NativeOnly(format!("关卡符文 {key} 需要原生推演")));
-        }
-        let id = array(&rune["blackboard"])?
-            .iter()
-            .find(|v| v["key"] == "char")
-            .and_then(|v| v["valueStr"].as_str())
-            .ok_or_else(|| NativeOnly("职业或地形排除符文需要原生推演".to_owned()))?;
-        for char_id in id.split('|').filter(|s| !s.is_empty()) {
-            excluded.insert(char_id.to_owned());
-        }
-    }
-    Ok(excluded)
-}
-
 fn unavailable_tiles(
     level: &Value,
     usage: LevelUse,
@@ -1043,22 +1059,28 @@ fn unavailable_tiles(
         .map(cell)
         .collect::<Result<BTreeSet<_>>>()?;
     let pre = &level["predefines"];
-    model_supports!(
-        usage == LevelUse::NativeGeometry
-            || (!nonempty(&pre["characterCards"]) && !nonempty(&pre["tokenCards"])),
-        "暂不支持带预设部署卡的关卡"
-    );
+    if usage == LevelUse::StaticBattle {
+        model_supports!(!nonempty(&pre["characterCards"]), "暂不支持预设干员卡");
+        for card in array(&pre["tokenCards"])? {
+            model_supports!(card["inst"]["characterKey"] == "trap_001_crate", "预设装置卡需要原生推演");
+            warnings.insert("本次搜索不放置路障，按初始路径计算".into());
+        }
+    }
     for field in ["characterInsts", "tokenInsts"] {
         for instance in array(&pre[field])? {
             if instance["hidden"] == true {
+                if usage == LevelUse::StaticBattle && field == "characterInsts" {
+                    occupied.insert(cell(&instance["position"])?);
+                    warnings.insert("为隐藏预设干员保留位置，不计入我方输出".into());
+                }
                 continue;
             }
             if usage == LevelUse::StaticBattle {
                 let id = instance["inst"]["characterKey"]
                     .as_str()
                     .context("预设单位缺少 characterKey")?;
-                model_supports!(id == "trap_002_emp", "预设单位 {id} 需要原生推演");
-                warnings.insert("震撼装置保留占格，作业按不主动开启计算".into());
+                model_supports!(matches!(id, "trap_002_emp" | "trap_346_msos"), "预设单位 {id} 需要原生推演");
+                warnings.insert(format!("预设装置 {id} 保留占格，不估算主动效果"));
             }
             occupied.insert(cell(&instance["position"])?);
         }
@@ -1126,6 +1148,7 @@ struct EnemyRouteSpawns {
 
 struct TimedStop {
     cell: Cell,
+    transit: Option<usize>,
     distance: f64,
     prior_wait: f64,
     clock: RouteClock,
@@ -1138,12 +1161,14 @@ struct RouteTiming {
     distance: f64,
     wait_seconds: f64,
     wait_cells: BTreeMap<Cell, f64>,
+    transit: BTreeMap<usize, f64>,
     timed_stops: Vec<TimedStop>,
 }
 
 impl RouteTiming {
     fn new(route: &Route) -> Self {
         let mut timing = Self::default();
+        let mut hidden = false;
         for &point in &route.points {
             match point {
                 Waypoint::Move(cell) => {
@@ -1153,10 +1178,16 @@ impl RouteTiming {
                     }
                     timing.cells.push(cell);
                 }
-                Waypoint::Teleport(cell) => timing.cells.push(cell),
+                Waypoint::Disappear => hidden = true,
+                Waypoint::Appear(cell) => {
+                    hidden = false;
+                    timing.cells.push(cell);
+                }
                 Waypoint::Wait(seconds) => {
                     timing.wait_seconds += f64::from(seconds);
-                    if let Some(&cell) = timing.cells.last() {
+                    if hidden {
+                        *timing.transit.entry(timing.cells.len()).or_default() += f64::from(seconds);
+                    } else if let Some(&cell) = timing.cells.last() {
                         *timing.wait_cells.entry(cell).or_default() += f64::from(seconds);
                     }
                 }
@@ -1164,6 +1195,7 @@ impl RouteTiming {
                     if let Some(&cell) = timing.cells.last() {
                         timing.timed_stops.push(TimedStop {
                             cell,
+                            transit: hidden.then_some(timing.cells.len()),
                             distance: timing.distance,
                             prior_wait: timing.wait_seconds,
                             clock,
@@ -1239,6 +1271,7 @@ fn summarize_lane(
         distance,
         wait_seconds,
         wait_cells,
+        mut transit,
         timed_stops,
     } = timing;
     let groups = &usage.enemies;
@@ -1254,7 +1287,7 @@ fn summarize_lane(
         res: 0.0,
         attack_radius: 0.0,
         speed: 0.0,
-        wait_seconds,
+        wait_seconds: wait_cells.values().sum(),
         wait_cells: wait_cells
             .iter()
             .map(|(&cell, &wait)| (cell, wait))
@@ -1301,7 +1334,7 @@ fn summarize_lane(
             if release > reached {
                 let duration = release - reached;
                 timed_wait += duration;
-                holds.push((stop.cell, duration));
+                holds.push((stop, duration));
             }
         }
         let arrival_before_timed_stops = first + wait_seconds + travel_seconds(distance, speed);
@@ -1324,9 +1357,13 @@ fn summarize_lane(
     }
     let mut screen_wait = wait_seconds;
     let mut screen_stops = wait_cells;
-    for (cell, seconds) in earliest_holds {
+    for (stop, seconds) in earliest_holds {
         screen_wait += seconds;
-        *screen_stops.entry(cell).or_default() += seconds;
+        if let Some(exit) = stop.transit {
+            *transit.entry(exit).or_default() += seconds;
+        } else {
+            *screen_stops.entry(stop.cell).or_default() += seconds;
+        }
     }
     let step = (lane.screen_arrival - lane.first_spawn - screen_wait).max(0.0)
         / lane.cells.len().max(1) as f64;
@@ -1334,7 +1371,10 @@ fn summarize_lane(
     lane.screen_windows = lane
         .cells
         .iter()
-        .map(|&cell| {
+        .enumerate()
+        .map(|(index, &cell)| {
+            // 传送耗时推迟出口及后续的到达时刻，入口没有这段可攻击时间。
+            now += transit.get(&index).copied().unwrap_or_default();
             let begin = now;
             now += step + screen_stops.remove(&cell).unwrap_or_default();
             (cell, begin, now)
@@ -1602,19 +1642,30 @@ fn dp_per_kill(level: &Value) -> Result<f32> {
     Ok(amount)
 }
 
-pub fn load_stage(pkg: &Package, level: &Value, estimate_fragments: bool) -> Result<Stage> {
+pub fn load_stage(
+    pkg: &Package,
+    level: &Value,
+    estimate_fragments: bool,
+    info: &crate::input::StageInfo,
+    roster: &[Operator],
+) -> Result<Stage> {
     model_supports!(!is_night_map(level), "黑夜视野会改变可部署地格");
-    model_supports!(
-        !nonempty(&level["branches"]),
-        "暂不支持动态出兵分支 branches"
-    );
-    model_supports!(
-        !nonempty(&level["extraRoutes"]),
-        "暂不支持额外生成单位使用的 extraRoutes"
-    );
+    let support = &level["branches"]["predefined_character"];
+    let scripted_allies = estimate_fragments && !support.is_null()
+        && level["branches"].as_object().is_some_and(|o| o.len() == 1)
+        && array(&support["phases"])?.iter().all(|phase| {
+            phase["actions"].as_array().is_some_and(|actions| actions.iter().all(|a| {
+                schedule_tag(&a["actionType"], ACTIONS).ok() == Some("ACTIVATE_PREDEFINED")
+                    && a["key"].as_str().is_some_and(|k| k.starts_with("char_"))
+            }))
+        });
+    model_supports!(scripted_allies || !nonempty(&level["branches"]), "暂不支持动态出兵分支 branches");
+    // Some levels reserve extra routes only for scripted allies. Wave actions
+    // referencing an extra route are independently rejected by load_wave.
+    model_supports!(scripted_allies || !nonempty(&level["extraRoutes"]), "暂不支持额外生成单位使用的 extraRoutes");
     let dp_per_kill = dp_per_kill(level)?;
     let options = &level["options"];
-    let deployment = deployment_options(options)?;
+    let mut deployment = deployment_options(options)?;
     model_supports!(
         options["functionDisableMask"].is_null()
             || options["functionDisableMask"] == "NONE"
@@ -1629,9 +1680,20 @@ pub fn load_stage(pkg: &Package, level: &Value, estimate_fragments: bool) -> Res
         !nonempty(&options["configBlackBoard"]),
         "暂不支持关卡选项中的特殊机制 configBlackBoard"
     );
-    let excluded = static_exclusions(level)?;
     let mut warnings = BTreeSet::new();
-    let occupied = unavailable_tiles(level, LevelUse::StaticBattle, &mut warnings)?;
+    let mut occupied = unavailable_tiles(level, LevelUse::StaticBattle, &mut warnings)?;
+    let rules = runes::restrictions(pkg, level, info, roster, &mut deployment, &mut occupied, &[])?;
+    for key in &rules.native_rules {
+        match key.as_str() {
+            "cbuff_token_initial_cnt" if estimate_fragments => {
+                warnings.insert("关卡调整装置初始数量，当前方案不部署装置".into());
+            }
+            "ebuff_skill_cd" if estimate_fragments => {
+                warnings.insert("关卡改变敌方技能冷却，轻量模型不模拟敌方技能，需实机复验".into());
+            }
+            _ => bail!(NativeOnly(format!("关卡符文 {key} 需要原生推演"))),
+        }
+    }
     let grid = Grid::load(&level["mapData"], &occupied, &mut warnings)?;
     if nonempty(&level["mapData"]["effects"]) || nonempty(&level["mapData"]["layerRects"]) {
         warnings.insert("地图附加区域效果未模拟".into());
@@ -1671,7 +1733,7 @@ pub fn load_stage(pkg: &Package, level: &Value, estimate_fragments: bool) -> Res
     let mut enemies = BTreeMap::new();
     for spawn in spawns {
         if !enemies.contains_key(&spawn.enemy) {
-            let enemy = load_enemy(pkg, &spawn.enemy, level, speed_scale, &mut warnings)
+            let enemy = load_enemy(pkg, &spawn.enemy, level, speed_scale, &mut warnings, &rules)
                 .with_context(|| format!("解析敌人 {}", spawn.enemy))?;
             enemies.insert(spawn.enemy.clone(), enemy);
         }
@@ -1694,7 +1756,9 @@ pub fn load_stage(pkg: &Package, level: &Value, estimate_fragments: bool) -> Res
         dp_per_kill,
         deploy_limit: deployment.deploy_limit,
         life_points: deployment.life_points,
-        excluded,
+        excluded: rules.excluded,
+        squad_limit: rules.squad_limit,
+        operator_adjustments: rules.operators,
         warnings: warnings.into_iter().collect(),
     })
 }

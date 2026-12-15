@@ -9,6 +9,7 @@ const MAX_SECONDS: usize = 3600;
 
 pub struct Battle<'a> {
     pub stage: &'a Stage,
+    pub feedback: &'a crate::feedback::Feedback,
     pub roster: &'a [Operator],
     pub upkeep: &'a [Option<DpUpkeep>],
     pub expected: usize,
@@ -92,6 +93,7 @@ struct Mob<'a> {
     row: f64,
     col: f64,
     cell: Cell,
+    hidden: bool,
     wait: f64,
     remaining: f64,
     hp: f64,
@@ -109,7 +111,7 @@ impl Mob<'_> {
                 let used = seconds.min(self.wait);
                 self.wait -= used;
                 seconds -= used;
-                if seconds <= 0.0 {
+                if self.wait > 0.0 {
                     return false;
                 }
             }
@@ -122,11 +124,23 @@ impl Mob<'_> {
                     let origin = clock.origin(self.wave_start, self.fragment_start);
                     // Absolute waits keep running while the enemy is blocked or attacking.
                     seconds = seconds.min(step_end - (origin + f64::from(at)));
-                    if seconds <= 0.0 {
+                    if seconds < 0.0 {
                         return false;
                     }
                 }
-                Waypoint::Teleport(_) => unreachable!("传送路线需要原生推演"),
+                // PRTS 作战机制 r441625「传送」：消失期间仍在本波中，不能被选中、
+                // 阻挡或主动攻击。等待结束后在出口继续消耗本步剩余的移动时间。
+                Waypoint::Disappear => {
+                    self.hidden = true;
+                    self.blocker = None;
+                }
+                Waypoint::Appear(cell) => {
+                    self.hidden = false;
+                    self.row = f64::from(cell.row);
+                    self.col = f64::from(cell.col);
+                    self.cell = cell;
+                    self.remaining = battle.distance_left[self.route][self.next];
+                }
                 Waypoint::Move(cell) => {
                     let dy = f64::from(cell.row) - self.row;
                     let dx = f64::from(cell.col) - self.col;
@@ -183,6 +197,7 @@ impl<'a> Battle<'a> {
         upkeep: &'a [Option<DpUpkeep>],
         max_actions: usize,
         max_seconds: f64,
+        feedback: &'a crate::feedback::Feedback,
     ) -> Self {
         let distance_left = stage
             .routes
@@ -192,12 +207,13 @@ impl<'a> Battle<'a> {
                 let mut last: Option<Cell> = None;
                 let mut distance = 0.0;
                 for (i, point) in route.points.iter().enumerate().rev() {
-                    if let Waypoint::Move(cell) = point {
+                    if let Waypoint::Move(cell) | Waypoint::Appear(cell) = point {
                         if let Some(to) = last {
                             distance +=
                                 f64::from(to.row - cell.row).hypot(f64::from(to.col - cell.col));
                         }
-                        last = Some(*cell);
+                        // 出口至后一格计入路程，入口至出口的瞬移不计。
+                        last = matches!(point, Waypoint::Move(_)).then_some(*cell);
                     }
                     suffix[i] = distance;
                 }
@@ -206,6 +222,7 @@ impl<'a> Battle<'a> {
             .collect();
         Self {
             stage,
+            feedback,
             roster,
             upkeep,
             expected: stage.waves.iter().map(|w| w.spawns.len()).sum(),
@@ -262,6 +279,7 @@ impl<'a> Battle<'a> {
                         row: f64::from(start.row),
                         col: f64::from(start.col),
                         cell: *start,
+                        hidden: matches!(route.points.get(1), Some(Waypoint::Disappear)),
                         wait: 0.0,
                         hp: f64::from(kind.hp),
                         remaining: self.distance_left[spawn.route][0],
@@ -313,6 +331,13 @@ impl<'a> Battle<'a> {
                     && now <= self.max_seconds
                     && result.actions.len() < self.max_actions
                     && dp >= op.cost as f32
+                    && self.feedback.ready(
+                        result.actions.len(),
+                        op,
+                        false,
+                        now,
+                        stage.dp_interval,
+                    )
                     && units.iter().filter(|u| u.hp > 0.0).count() < stage.deploy_limit
                 {
                     dp -= op.cost as f32;
@@ -388,9 +413,18 @@ impl<'a> Battle<'a> {
                     {
                         unit.sp += STEP;
                     }
-                    let allowed = skill.trigger == Trigger::Auto
-                        || (now <= self.max_seconds && out.actions.len() < self.max_actions);
-                    if unit.sp >= skill.sp_cost && allowed {
+                    if unit.sp >= skill.sp_cost
+                        && (skill.trigger == Trigger::Auto
+                            || (now <= self.max_seconds
+                                && out.actions.len() < self.max_actions
+                                && self.feedback.ready(
+                                    out.actions.len(),
+                                    op,
+                                    true,
+                                    now,
+                                    self.stage.dp_interval,
+                                )))
+                    {
                         ready_skill = Some(skill);
                     }
                 }
@@ -421,6 +455,7 @@ impl<'a> Battle<'a> {
                     .enumerate()
                     .filter(|(_, m)| {
                         m.hp > 0.0
+                            && !m.hidden
                             && (m.blocker == Some(index)
                                 || (op.hits_air || !self.stage.routes[m.route].flying)
                                     && unit.range.contains(&m.cell))
@@ -501,7 +536,11 @@ impl<'a> Battle<'a> {
         }
         for m in mobs.iter_mut().filter(|m| m.hp > 0.0) {
             m.blocker = m.blocker.filter(|i| units[*i].hp > 0.0);
-            if m.blocker.is_none() && !self.stage.routes[m.route].flying && m.kind.block_cost > 0 {
+            if !m.hidden
+                && m.blocker.is_none()
+                && !self.stage.routes[m.route].flying
+                && m.kind.block_cost > 0
+            {
                 for (i, unit) in units.iter().enumerate() {
                     let op = &self.roster[unit.choice.operator];
                     if unit.hp > 0.0
@@ -515,7 +554,7 @@ impl<'a> Battle<'a> {
                 }
             }
             let mut attacked = false;
-            if m.kind.atk > 0.0 && now >= m.next_attack {
+            if !m.hidden && m.kind.atk > 0.0 && now >= m.next_attack {
                 let target = m.blocker.or_else(|| {
                     if !m.kind.ranged {
                         return None;
