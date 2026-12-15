@@ -83,6 +83,10 @@ pub(super) fn run(
             milestones.push(Milestone::new(|n| n.bars, goal));
         }
         if !terminal {
+            // 本班换人虽能提产，却可能提前耗尽下一班的主力心情。
+            if period.can_plan() && options.change_staff {
+                milestones.push(Milestone::new(|n| i64::from(n.steps.kept_staff()), 1));
+            }
             let elapsed = i128::from(end - shifts[0].start);
             let horizon = i128::from(last_visit.unwrap_or(finish) - shifts[0].start);
             let mut track = |value: fn(&Node) -> i64, target: i64| {

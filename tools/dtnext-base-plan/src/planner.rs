@@ -497,13 +497,18 @@ impl Model<'_> {
         }
         let alternate: Vec<_> = mixed.iter().filter_map(|pair| pair[1].clone()).collect();
         if !alternate.is_empty() {
-            proposals.push(alternate);
+            proposals.push(alternate.clone());
         }
         if !strategies.is_empty() && !preferred.is_empty() {
             proposals.push(strategies.iter().chain(&preferred).cloned().collect());
         }
         if !refreshed_all.is_empty() {
             proposals.push(refreshed_all.clone());
+            if !alternate.is_empty() {
+                proposals.push(
+                    alternate.into_iter().chain(refreshed_all.iter().cloned()).collect(),
+                );
+            }
             if !preferred.is_empty() || !strategies.is_empty() {
                 proposals.push(
                     strategies
@@ -530,6 +535,20 @@ impl Model<'_> {
                 proposals.push(plan);
             }
         }
+        // 配方已有整组候选。优先给生产房各一次换人机会，避免宿舍和重复配方耗尽预算。
+        for (room, choices) in self.rooms.iter().zip(&row) {
+            if proposals.len() >= limit {
+                break;
+            }
+            if matches!(room.kind.as_str(), "MANUFACTURE" | "TRADING") {
+                if let Some(team) = choices.iter().find(|plan| {
+                    matches!(plan.first(), Some(Action::Assign(..))) && !seen.contains(*plan)
+                }) {
+                    seen.insert(team.clone());
+                    proposals.push(team.clone());
+                }
+            }
+        }
         // 各房间轮流取一个候选，不让操作者最多的房间吃光搜索预算。
         for rank in 0..row.iter().map(Vec::len).max().unwrap_or_default() {
             for options in &row {
@@ -543,6 +562,18 @@ impl Model<'_> {
                     }
                 }
             }
+        }
+        // 小候选池常有余量。将同房的单人替换合并成整队，并一并尝试开工配方。
+        for (index, choices) in row.iter().enumerate() {
+            if proposals.len() >= limit {
+                break;
+            }
+            add_team_variants(&self.rooms[index], &seats[index], choices, |plan| {
+                if seen.insert(plan.clone()) {
+                    proposals.push(plan);
+                }
+                proposals.len() < limit
+            });
         }
         proposals.truncate(limit);
         proposals
@@ -930,6 +961,50 @@ impl Model<'_> {
             details,
         });
         Ok(Some(next))
+    }
+}
+
+fn add_team_variants(
+    room: &Room,
+    seats: &[i64],
+    choices: &[Vec<Action>],
+    mut offer: impl FnMut(Vec<Action>) -> bool,
+) {
+    // 只组合单房操作，跨房交换必须保留原来的成对动作。
+    let mut teams = Vec::new();
+    let mut replacements = BTreeSet::new();
+    let mut recipes = vec![None];
+    for plan in choices {
+        match plan.as_slice() {
+            [Action::Assign(_, team)] => {
+                teams.push(team);
+                for (pos, &id) in team.iter().enumerate() {
+                    if id > 0 && seats.get(pos) != Some(&id) {
+                        replacements.insert((pos, id));
+                    }
+                }
+            }
+            [recipe @ Action::Formula(..)] => recipes.push(Some(recipe)),
+            _ => {}
+        }
+    }
+    for base in teams {
+        for &(pos, id) in &replacements {
+            if base.contains(&id) {
+                continue;
+            }
+            let mut team = base.clone();
+            team[pos] = id;
+            let assign = Action::Assign(room.id.clone(), team);
+            for &recipe in &recipes {
+                let mut plan = Vec::new();
+                plan.extend(recipe.cloned());
+                plan.push(assign.clone());
+                if !offer(plan) {
+                    return;
+                }
+            }
+        }
     }
 }
 
