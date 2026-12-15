@@ -13,6 +13,8 @@ pub(crate) struct SolvedPlan {
     pub end: i64,
     pub configuration: Options,
     pub summary: Metrics,
+    pub evaluated: usize,
+    pub objective: i128,
     pub details: Option<Value>,
 }
 

@@ -35,6 +35,9 @@ struct Args {
     /// 同时输出每个成功方案的完整班表。
     #[arg(long, requires = "compare")]
     compare_details: bool,
+    /// 固定人手的小规模规划，另行穷举配方序列并报告目标差距。
+    #[arg(long, conflicts_with = "compare")]
+    check_quality: bool,
     #[arg(long)]
     hours: Option<i64>,
     #[arg(long)]
@@ -141,7 +144,7 @@ fn main_inner() -> Result<()> {
     let report = if args.compare.is_empty() {
         let mut options = load_options(args.config.as_deref())?;
         args.apply_overrides(&mut options);
-        planner::solve(&state, &package, options, true)?
+        planner::solve(&state, &package, options, true, args.check_quality)?
             .details
             .expect("requested a full plan")
     } else {

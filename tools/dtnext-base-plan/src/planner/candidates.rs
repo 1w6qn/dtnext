@@ -1,9 +1,10 @@
 //! Incremental beam retention for a single objective or the final constrained round.
-use super::{Model, Node};
+use super::{Model, Node, orundum};
 use anyhow::{Result, bail, ensure};
 use std::cmp::Reverse;
+use std::collections::HashSet;
 
-type Rank = (i128, i64, i64, i64, i128, i64, i128);
+pub(super) type Rank = (i128, i64, i64, i64, i128, i64, i128);
 type ClosestRank = (usize, i64, i64, i64, i64, Reverse<Rank>);
 impl Model<'_> {
     pub(super) fn targets(&self, node: &Node) -> [(&'static str, i64, i64); 4] {
@@ -66,10 +67,12 @@ impl Candidates {
                 return;
             }
         }
-        // Intermediate orundum rounds select three overlapping fronts after global
-        // action-history deduplication. Do not replace that policy with one top-K.
-        if options.orundum.is_some() && !terminal {
+        // 每个分组只需保留前 beam 名，分批合并避免精修时持有所有分支的存档。
+        if let Some(goal) = options.orundum.as_ref().filter(|_| !terminal) {
             self.nodes.push(node);
+            if self.nodes.len() >= 8 * options.beam {
+                trim_orundum(&mut self.nodes, model, goal.min);
+            }
             return;
         }
         let rank = model.rank(&node, terminal);
@@ -87,10 +90,35 @@ impl Candidates {
         let at = self
             .nodes
             .partition_point(|old| model.rank(old, terminal) >= rank);
-        if at < options.beam {
-            self.nodes.insert(at, node);
-            self.nodes.truncate(options.beam);
+        // 无跨班底线时保留完整排名。同收支的排班可能有不同心情和在制进度。
+        let diversify = !terminal
+            && (options.min_exp > 0
+                || options.min_lmd > 0
+                || options
+                    .end_gold_reserve
+                    .is_some_and(|goal| goal > model.reserve));
+        if !diversify && at >= options.beam {
+            return;
         }
+        self.nodes.insert(at, node);
+        if self.nodes.len() <= options.beam {
+            return;
+        }
+        // 有底线时只在后半束优先覆盖不同收支。
+        let mut discard = options.beam;
+        if diversify {
+            for i in (options.beam.div_ceil(2)..=options.beam).rev() {
+                let outcome = |n: &Node| (n.lmd, n.exp, n.bars, n.drones);
+                if self.nodes[..i]
+                    .iter()
+                    .any(|n| outcome(n) == outcome(&self.nodes[i]))
+                {
+                    discard = i;
+                    break;
+                }
+            }
+        }
+        self.nodes.remove(discard);
     }
 
     pub(super) fn finish(self, shift: usize) -> Result<Vec<Node>> {
@@ -119,4 +147,11 @@ impl Candidates {
         }
         Ok(self.nodes)
     }
+}
+
+pub(super) fn trim_orundum(nodes: &mut Vec<Node>, model: &Model<'_>, goal: i64) {
+    nodes.sort_by_key(|n| Reverse(model.rank(n, false)));
+    let mut seen = HashSet::new();
+    nodes.retain(|n| seen.insert(n.steps.clone()));
+    orundum::retain_frontier(nodes, model.options.beam, goal, model);
 }

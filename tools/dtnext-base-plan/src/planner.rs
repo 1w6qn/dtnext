@@ -21,6 +21,7 @@ use history::History;
 mod model;
 mod operations;
 mod orundum;
+mod reference;
 mod replay;
 pub use orundum::OrundumPlan;
 mod report;
@@ -270,7 +271,7 @@ impl Model<'_> {
             .fold(0_i64, i64::saturating_add)
     }
 
-    fn rank(&self, node: &Node, terminal: bool) -> (i128, i64, i64, i64, i128, i64, i128) {
+    fn rank(&self, node: &Node, terminal: bool) -> candidates::Rank {
         let legacy = self.options.objective == Objective::Lmd && self.options.min_exp == 0;
         let drone_tie = if self.drain_natural_drones {
             node.drones
@@ -1084,6 +1085,7 @@ pub(crate) fn solve(
     package: &Package,
     options: Options,
     with_details: bool,
+    check_quality: bool,
 ) -> Result<SolvedPlan> {
     options.validate()?;
     let mut state = snapshot.fork();
@@ -1162,15 +1164,29 @@ pub(crate) fn solve(
         recovered: 0,
         steps: History::default(),
     };
+    let reference = check_quality
+        .then(|| reference::enumerate(&model, baseline.fork(), &shifts))
+        .transpose()?;
     let search::SearchResult { baseline, best, evaluated } =
-        search::run(&mut model, baseline, shifts, finish, budget)?;
+        search::run(&mut model, baseline, &shifts, finish, budget).map_err(|e| {
+            if let Some(r) = &reference {
+                e.context(format!(
+                    "exhaustive reference found a feasible plan with objective {}",
+                    r.objective
+                ))
+            } else {
+                e
+            }
+        })?;
     let replay = model.verify(&opening, &best, true)
         .map_err(|e| anyhow::anyhow!("planned actions failed offline replay: {e:#}"))?;
     if with_details {
         model.verify(&opening, &baseline, false)
             .map_err(|e| anyhow::anyhow!("baseline failed offline replay: {e:#}"))?;
     }
-    let details = with_details.then(|| json!({
+    let objective = model.rank(&best, true).0;
+    let mut details = with_details.then(|| json!({
+        "objectiveValue": objective,
         "method": "bounded_beam_real_rules", "provenOptimal": false,
         "replay": {"verified":true, "scope":"offline_building_rules", "best":replay},
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
@@ -1188,11 +1204,16 @@ pub(crate) fn solve(
         "improvementOrundum": best.orundum.saturating_sub(baseline.orundum),
         "experienceFormulaId": model.exp_formula, "configuration": &options
     }));
+    if let (Some(reference), Some(report)) = (reference, details.as_mut()) {
+        report["qualityCheck"] = reference.compare(&model, &best)?;
+    }
     Ok(SolvedPlan {
         start,
         end: finish,
         configuration: options,
         summary: best.metrics(),
+        evaluated,
+        objective,
         details,
     })
 }
