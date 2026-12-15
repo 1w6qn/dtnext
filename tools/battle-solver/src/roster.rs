@@ -190,7 +190,7 @@ fn read_character(inst: &str, raw: &Value, requested_skill: Option<i32>) -> Resu
         None => &saved.build,
     };
     let skills = build.skills.as_deref().unwrap_or_default();
-    let selected = requested_skill.or(build.default_skill_index);
+    let selected = requested_skill.or(build.default_skill_index.filter(|&index| index != -1));
     let index = selected.unwrap_or_else(|| {
         skills
             .iter()
@@ -198,6 +198,7 @@ fn read_character(inst: &str, raw: &Value, requested_skill: Option<i32>) -> Resu
             .map_or(-1, |index| index as i32)
     });
     let learned = if index >= 0 {
+        ensure!(index <= 2, "技能索引 {index} 超出可编队技能槽");
         let entry = skills.get(index as usize).with_context(|| {
             format!("当前形态缺少所选技能槽 {} 的存档数据", i64::from(index) + 1)
         })?;
@@ -229,12 +230,11 @@ fn read_character(inst: &str, raw: &Value, requested_skill: Option<i32>) -> Resu
             .as_ref()
             .and_then(|map| map.get(id))
             .context("所选模组缺少存档数据")?;
-        for field in ["locked", "hide"] {
-            ensure!(
-                equip.get(field).map(flag).unwrap_or(Some(false)) == Some(false),
-                "所选模组 {id} 尚未解锁或隐藏"
-            );
-        }
+        ensure!(
+            flag(&equip["locked"]) == Some(false)
+                && equip.get("hide").is_none_or(|value| flag(value) == Some(false)),
+            "所选模组 {id} 缺少解锁记录、尚未解锁或隐藏"
+        );
         module_level = Some(i32::try_from(
             equip["level"].as_i64().context("存档缺少模组等级")?,
         )?);

@@ -1,0 +1,521 @@
+use std::{
+    ffi::OsString,
+    fs::{self, File},
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use clap::Parser;
+use dtnext_data::{Package, resources::OpenedRelease};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{Args, StageInfo, constraints::Constraints, input};
+
+pub fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+pub fn now_ns() -> Result<u128> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos())
+}
+
+pub fn write(dir: &Path, name: &str, value: &Value) -> Result<String> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    let mut file = File::create_new(dir.join(name))?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    Ok(digest(&bytes))
+}
+
+#[cfg(windows)]
+fn process_resources() -> Value {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::{GetCurrentProcess, GetProcessTimes},
+        },
+    };
+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    let [mut created, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    // 仅查询当前进程的伪句柄。两个调用同步写入上述结构，失败的指标留空。
+    unsafe {
+        let process = GetCurrentProcess();
+        let cpu = GetProcessTimes(process, &mut created, &mut exit, &mut kernel, &mut user);
+        let memory = GetProcessMemoryInfo(
+            process,
+            &mut counters,
+            size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        );
+        json!({"cpuMs":(cpu!=0).then(||(ticks(kernel)+ticks(user))/10000),
+            "peakWorkingSetBytes":(memory!=0).then_some(counters.PeakWorkingSetSize)})
+    }
+}
+
+#[cfg(not(windows))]
+fn process_resources() -> Value {
+    Value::Null
+}
+
+pub fn current() -> Result<OpenedRelease> {
+    OpenedRelease::current_if_present(Path::new("data/resources"))?
+        .context("请先选定本机完整资源发布")
+}
+
+pub struct Run {
+    dir: PathBuf,
+    start: Instant,
+}
+
+pub fn solve(args: Args) -> Result<ExitCode> {
+    let Some(dir) = &args.run_dir else {
+        return crate::solve(&args, None);
+    };
+    let start = Instant::now();
+    fs::create_dir(dir).with_context(|| format!("需要新的记录目录 {}", dir.display()))?;
+    let run = Run {
+        dir: dir.clone(),
+        start,
+    };
+    write(
+        dir,
+        "request.json",
+        &json!({
+            "stage":args.stage,"goal":args.goal,"estimateFragments":args.estimate_fragments,
+            "seed":args.seed,"searchSeed":args.search_seed,"draftIndex":args.draft_index,
+            "matrixScore":args.matrix_score,"matrixSelection":args.matrix_selection,
+            "maxEvaluations":args.max_evaluations,"maxSquad":args.max_squad,
+            "maxActions":args.max_actions,"maxSeconds":args.max_seconds,"windowTicks":args.window_ticks
+        }),
+    )?;
+    let result = crate::solve(&args, Some(&run));
+    if let Err(error) = &result {
+        write(
+            dir,
+            "error.json",
+            &json!({"elapsedMs":start.elapsed().as_millis(),"solverProcess":process_resources(),"error":format!("{error:#}")}),
+        )?;
+    }
+    result
+}
+
+impl Run {
+    pub fn inputs(
+        &self,
+        args: &Args,
+        info: &StageInfo,
+        pkg: &Package,
+        level: &str,
+        roster: &str,
+        constraints: &Constraints,
+    ) -> Result<()> {
+        write(
+            &self.dir,
+            "input.json",
+            &json!({
+                "stageId":info.id,"difficulty":info.difficulty,"levelId":info.level_id,"levels":args.levels,
+                "levelSha256":level,"rosterSha256":roster,"constraints":constraints,
+                "contentHash":pkg.content_hash,"requestSha256":digest(&fs::read(self.dir.join("request.json"))?)
+            }),
+        )?;
+        Ok(())
+    }
+
+    pub fn result(&self, args: &Args, pkg: &Package, report: &Value, account: bool) -> Result<()> {
+        let elapsed = self.start.elapsed().as_millis();
+        let report_id = write(&self.dir, "report.json", report)?;
+        let mut summary = json!({"status":report["status"],"searchFinishedMs":elapsed,
+            "searchFinishedNs":now_ns()?.to_string(),
+            "reportSha256":report_id,"evaluations":report["evaluations"]});
+        match self.seal(args, pkg, report, account) {
+            Ok(id) => summary["planId"] = json!(id),
+            Err(error) => {
+                eprintln!("未生成可执行方案：{error:#}");
+                summary["unavailable"] = json!(format!("{error:#}"));
+            }
+        }
+        summary["elapsedMs"] = json!(self.start.elapsed().as_millis());
+        summary["solverProcess"] = process_resources();
+        write(&self.dir, "solution.json", &summary)?;
+        Ok(())
+    }
+
+    fn seal(&self, args: &Args, pkg: &Package, report: &Value, account: bool) -> Result<String> {
+        ensure!(report["status"] == "predicted", "仅封存达到目标的轻量预测");
+        ensure!(
+            account && args.custom_content.is_none(),
+            "须使用真实账号名单及原始发布"
+        );
+        let release = current()?;
+        ensure!(
+            release
+                .package
+                .as_ref()
+                .is_some_and(|p| p.content_hash == pkg.content_hash),
+            "内容包与当前发布不匹配"
+        );
+        let stage = pkg
+            .record(
+                "stage_table",
+                "Stages",
+                report["stageId"].as_str().context("缺少关卡")?,
+            )
+            .context("关卡不存在")?;
+        ensure!(
+            stage.bool("CanPractice") == Some(true)
+                && stage.i64("Difficulty") == Some(1)
+                && stage.bool("IsPredefined") != Some(true),
+            "需要可演习的普通自有编队关卡"
+        );
+        ensure!(
+            report["actions"].as_array().is_some_and(|a| a.len() <= 128),
+            "方案超过原生操作上限 128"
+        );
+        let mut squad = report["squad"].as_array().context("缺少编队")?.clone();
+        ensure!((1..=12).contains(&squad.len()), "需要 1 到 12 名自有干员");
+        for member in &mut squad {
+            member
+                .as_object_mut()
+                .context("无效成员")?
+                .retain(|_, v| !v.is_null());
+        }
+        let manifest = release.release.manifest;
+        let plan = json!({
+            "format":"dtnext-practice-v1","inputId":digest(&fs::read(self.dir.join("input.json"))?),
+            "releaseId":release.release.id,"contentHash":pkg.content_hash,
+            "clientVersion":manifest.client_version.context("发布缺客户端版本")?,
+            "resVersion":manifest.res_version.context("发布缺资源版本")?,
+            "stageId":report["stageId"],"levelId":report["levelId"],"difficulty":1,
+            "goal":report["goal"],"maxLife":report["prediction"]["maxLife"],
+            "squad":squad,"actions":report["actions"],"windowTicks":args.window_ticks,
+            "estimateFragments":args.estimate_fragments
+        });
+        write(&self.dir, "plan.json", &plan)
+    }
+}
+
+#[derive(Parser)]
+#[command(
+    name = "battle-solver practice",
+    about = "在本机演习编队页应用指定队伍，手动进入演习后执行封存方案并独立复验"
+)]
+struct Practice {
+    #[arg(long)]
+    run_dir: PathBuf,
+    #[arg(long)]
+    bridge: PathBuf,
+    #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
+    expected_pid: u32,
+    /// 会改写游戏内指定队伍。若只需检查当前队伍，使用 --check-only。
+    #[arg(long,value_parser=clap::value_parser!(u8).range(1..=4))]
+    team: u8,
+    /// 只检查当前编队，既不改队也不布置演习。
+    #[arg(long)]
+    check_only: bool,
+    #[arg(long,default_value="4",value_parser=["2","4","8","16","32"])]
+    speed: String,
+    #[arg(long,default_value_t=9000,value_parser=clap::value_parser!(u32).range(60..=18000))]
+    ticks: u32,
+    #[arg(long)]
+    skip_story: bool,
+}
+
+struct Attempt {
+    args: Practice,
+    dir: PathBuf,
+    raw: Vec<u8>,
+    plan_id: String,
+    id: String,
+    start: Instant,
+}
+
+pub fn execute(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
+    let args = Practice::parse_from(std::iter::once("practice".into()).chain(args));
+    let start = Instant::now();
+    ensure!(
+        args.bridge.is_absolute() && args.bridge.is_file(),
+        "--bridge 需为本机桥 CLI 绝对路径"
+    );
+    let dir = &args.run_dir;
+    let raw = fs::read(dir.join("plan.json")).context("缺少已封存方案，请查看 solution.json")?;
+    let plan_id = digest(&raw);
+    let plan: Value = serde_json::from_slice(&raw)?;
+    let input = fs::read(dir.join("input.json"))?;
+    let problem: Value = serde_json::from_slice(&input)?;
+    let solution = input::read_json(&dir.join("solution.json"))?;
+    ensure!(
+        solution["planId"] == plan_id
+            && solution["status"] == "predicted"
+            && plan["inputId"] == digest(&input)
+            && problem["requestSha256"] == digest(&fs::read(dir.join("request.json"))?)
+            && solution["reportSha256"] == digest(&fs::read(dir.join("report.json"))?),
+        "方案或题面被改动，请重新求解"
+    );
+    let release = current()?;
+    ensure!(
+        plan["releaseId"] == release.release.id
+            && release
+                .package
+                .as_ref()
+                .is_some_and(|p| plan["contentHash"] == p.content_hash),
+        "本机资源发布已变更，请重新求解"
+    );
+    let stamp = now_ns()?;
+    let id = digest(format!("{plan_id}/{stamp}/{}", args.expected_pid).as_bytes());
+    let dir = dir.join(format!("attempt-{stamp}"));
+    fs::create_dir(&dir)?;
+    write(
+        &dir,
+        "attempt.json",
+        &json!({"attemptId":id,"planId":plan_id,"expectedPid":args.expected_pid,
+        "team":args.team,"speed":args.speed,"ticks":args.ticks,"skipStory":args.skip_story,
+        "checkOnly":args.check_only,"startedNs":stamp.to_string()}),
+    )?;
+    let attempt = Attempt {
+        args,
+        dir,
+        raw,
+        plan_id,
+        id,
+        start,
+    };
+    let result = attempt.run(&plan);
+    let mut summary = json!({"planId":attempt.plan_id,"attemptId":attempt.id,
+        "elapsedMs":start.elapsed().as_millis(),"evidence":attempt.dir,"solverProcess":process_resources()});
+    match &result {
+        Ok(status) => summary["status"] = json!(status),
+        Err(error) => {
+            summary["status"] = json!("failed");
+            summary["reason"] = json!(format!("{error:#}"));
+        }
+    }
+    write(&attempt.dir, "result.json", &summary)?;
+    println!("{}", serde_json::to_string_pretty(&summary)?);
+    result.map(|_| ExitCode::SUCCESS)
+}
+
+impl Attempt {
+    fn command(&self, step: &str) -> Result<Value> {
+        let send = matches!(step, "apply" | "check" | "arm");
+        let mut command = Command::new(&self.args.bridge);
+        command.args([
+            "client-solver",
+            "--expected-pid",
+            &self.args.expected_pid.to_string(),
+            "plan",
+            step,
+            "--plan-id",
+            &self.plan_id,
+            "--attempt-id",
+            &self.id,
+            "--team",
+            &self.args.team.to_string(),
+            "--speed",
+            &self.args.speed,
+            "--ticks",
+            &self.args.ticks.to_string(),
+        ]);
+        if self.args.skip_story {
+            command.arg("--skip-story");
+        }
+        let mut child = command
+            .stdin(if send { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("启动本机桥失败")?;
+        let input = child
+            .stdin
+            .take()
+            .map(|mut stdin| stdin.write_all(&self.raw))
+            .transpose();
+        let output = child.wait_with_output()?;
+        ensure!(
+            output.status.success(),
+            "桥命令 {step} 失败：{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        input?;
+        let state: Value = serde_json::from_slice(&output.stdout).context("解析本机桥状态")?;
+        ensure!(state["planId"] == self.plan_id, "桥回执未绑定指定方案");
+        Ok(state)
+    }
+
+    fn save(&self, name: &str, state: &Value) -> Result<()> {
+        write(
+            &self.dir,
+            name,
+            &json!({"elapsedMs":self.start.elapsed().as_millis(),"state":state}),
+        )?;
+        Ok(())
+    }
+
+    fn run(&self, plan: &Value) -> Result<&'static str> {
+        if !self.args.check_only {
+            let mut applied = self.command("apply")?;
+            self.save("apply.json", &applied)?;
+            if applied["status"] == "formation_selected" {
+                thread::sleep(Duration::from_millis(500));
+                applied = self.command("apply")?;
+                self.save("selected-apply.json", &applied)?;
+            }
+            ensure!(
+                matches!(
+                    applied["status"].as_str(),
+                    Some("formation_pending" | "formation_ready")
+                ),
+                "未能应用编队：{}",
+                applied["reason"]
+            );
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            if !self.args.check_only {
+                thread::sleep(Duration::from_millis(400));
+            }
+            let checked = self.command("check")?;
+            if checked["status"] == "formation_pending"
+                && !self.args.check_only
+                && Instant::now() < until
+            {
+                continue;
+            }
+            self.save("formation.json", &checked)?;
+            ensure!(
+                checked["status"] == "formation_ready",
+                "编队回读未通过：{}",
+                checked["reason"]
+            );
+            break;
+        }
+        if self.args.check_only {
+            return Ok("formation_ready");
+        }
+        let result = (|| {
+            let armed = self.command("arm")?;
+            self.save("armed.json", &armed)?;
+            ensure!(
+                armed["status"] == "armed" && armed["attemptId"] == self.id,
+                "未能布置任务：{}",
+                armed["reason"]
+            );
+            eprintln!(
+                "队伍已核对。请在 90 秒内手动进入 {} 的普通演习，结算后保持画面等待自动复验。",
+                plan["stageId"]
+            );
+            let first = self.wait(false)?;
+            ensure!(
+                first["status"] == "observed_finish"
+                    && first["nativeResult"] == 1
+                    && first["canVerify"] == true
+                    && first["goalMet"] == true,
+                "初战未达标：{} {}",
+                first["status"],
+                first["reason"]
+            );
+            let verifying = self.command("verify")?;
+            self.save("verify.json", &verifying)?;
+            ensure!(
+                verifying["status"] == "rechecking",
+                "复验未启动：{}",
+                verifying["reason"]
+            );
+            let last = self.wait(true)?;
+            let speed = self.args.speed.parse::<u8>()?;
+            ensure!(
+                last["status"] == "replayed_match"
+                    && last["verified"] == true
+                    && last["goalMet"] == true
+                    && last["requestedSpeed"] == speed
+                    && last["searchSpeed"] == speed
+                    && last["replaySpeed"] == speed,
+                "复验未通过：{} {}",
+                last["status"],
+                last["reason"]
+            );
+            for (key, original) in [
+                ("result", "nativeResult"),
+                ("rank", "nativeRank"),
+                ("life", "life"),
+                ("kills", "kills"),
+                ("leaks", "leaks"),
+            ] {
+                ensure!(
+                    last["replayOutcome"][key] == first[original] && !first[original].is_null(),
+                    "原生复验结算字段不匹配：{key}"
+                );
+            }
+            for field in [
+                "battleId",
+                "stage",
+                "difficulty",
+                "seed",
+                "operations",
+                "nativeResult",
+                "nativeRank",
+                "life",
+                "kills",
+                "leaks",
+            ] {
+                ensure!(
+                    !first[field].is_null() && first[field] == last[field],
+                    "复验字段不一致：{field}"
+                );
+            }
+            ensure!(
+                first["stage"] == plan["stageId"]
+                    && first["difficulty"] == plan["difficulty"]
+                    && first["operations"].as_array().map(Vec::len)
+                        == plan["actions"].as_array().map(Vec::len),
+                "执行场次或操作数量与方案不符"
+            );
+            Ok("replayed_match")
+        })();
+        if result.is_err() {
+            // 停止也校验尝试标识，不能中断用户另行布置的新任务。
+            if let Ok(stopped) = self.command("stop") {
+                self.save("stop.json", &stopped)?;
+            }
+        }
+        result
+    }
+
+    fn wait(&self, replay: bool) -> Result<Value> {
+        let until = Instant::now() + Duration::from_secs(if replay { 670 } else { 720 });
+        let mut bound = false;
+        loop {
+            if Instant::now() >= until {
+                bail!("等待演习状态超时");
+            }
+            thread::sleep(Duration::from_millis(500));
+            let state = self.command("status")?;
+            ensure!(state["attemptId"] == self.id, "当前任务已切换");
+            match (replay, state["status"].as_str()) {
+                (false, Some("armed")) | (true, Some("rechecking")) => {}
+                (false, Some("running")) => {
+                    if !bound {
+                        self.save("running.json", &state)?;
+                        bound = true;
+                    }
+                }
+                _ => {
+                    self.save(
+                        if replay {
+                            "replay.json"
+                        } else {
+                            "initial.json"
+                        },
+                        &state,
+                    )?;
+                    return Ok(state);
+                }
+            }
+        }
+    }
+}

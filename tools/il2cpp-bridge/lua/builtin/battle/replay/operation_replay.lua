@@ -15,12 +15,32 @@ function V.outcome(c)
     life=assert(number(c:GetLifePoint(c.playerSide)),'native result life unavailable'),
     kills=required(scheduler,'killedEnemiesCnt'),leaks=required(scheduler,'validMissedEnemiesCnt')}
 end
-local function logMatches(row,old)
+function V.canVerify(j)
+  if j.status~='observed_finish' or j.nativeResult~=1 or j.firstDivergence then return false end
+  if j.plan then return j.goalMet==true and #j.operations==#j.plan.actions end
+  return #j.operations>0
+end
+function V.operation(row)
   local sign,pos=get(row,'signiture'),get(row,'pos')
-  return required(row,'op')==old.op and required(row,'timestamp')==old.timestamp
-    and required(sign,'uniqueId')==old.uid and get(sign,'charId')==old.charId
-    and required(pos,'row')==old.row and required(pos,'col')==old.col
-    and (old.op~=0 or required(row,'direction')==old.facing)
+  local op=required(row,'op')
+  return {op=op,timestamp=required(row,'timestamp'),uid=required(sign,'uniqueId'),charId=get(sign,'charId'),
+    row=required(pos,'row'),col=required(pos,'col'),facing=op==0 and required(row,'direction') or nil}
+end
+function V.matches(actual,old)
+  return actual.op==old.op and (old.timestamp==nil or actual.timestamp==old.timestamp)
+    and actual.uid==old.uid and actual.charId==old.charId and actual.row==old.row and actual.col==old.col
+    and (old.op~=0 or actual.facing==old.facing)
+end
+function V.checkJournal(j,logs)
+  local n=number(get(logs,'Count') or get(logs,'Length'))
+  assert(n==#j.operations,'native journal length differs from captured operations')
+  for i,old in ipairs(j.operations) do
+    j.journalIndex=i
+    local actual=V.operation(logs[i-1])
+    j.observedOperation=actual
+    assert(V.matches(actual,old),'native journal differs at action '..i)
+    j.journalIndex,j.observedOperation=nil,nil
+  end
 end
 local function ownsInput(v,input)
   return get(input,'battleId')==v.id and get(input,'isAutoBattle')==true
@@ -61,8 +81,7 @@ function V.cancel(v)
   if not stopped then return tostring(stopErr) end
 end
 function V.prepare(j,c,ui,level,id,host)
-  assert(j.status=='observed_finish' and j.nativeResult==1 and #j.operations>0,
-    'only the last native win with recorded actions can be rechecked')
+  assert(V.canVerify(j),'no confirmed native win eligible for replay')
   assert(get(c,'isFinished')==true and id==j.id and required(c,'randomSeed')==j.seed,
     'original practice is no longer open')
   local expected=V.outcome(c)
@@ -70,13 +89,10 @@ function V.prepare(j,c,ui,level,id,host)
     and expected.kills==j.kills and expected.leaks==j.leaks,'original practice result changed')
   local journal=c.logger:AchieveJournal(c)
   local logs=assert(journal.logs,'native solution journal unavailable')
-  assert(required(logs,'Count')==#j.operations and required(journal,'randomSeed')==j.seed,
-    'original journal does not match captured solution')
+  assert(required(journal,'randomSeed')==j.seed,'original journal seed changed')
+  V.checkJournal(j,logs)
   local copy=CS.System.Activator.CreateInstance(logs:GetType())
-  for i=1,#j.operations do
-    assert(logMatches(logs[i-1],j.operations[i]),'source journal operation differs')
-    copy:Add(logs[i-1])
-  end
+  for i=1,#j.operations do copy:Add(logs[i-1]) end
   journal.logs=copy
   local meta=journal.metadata
   -- Disable time-driven native replay finish; require real engine settlement.
@@ -118,6 +134,11 @@ function V.advance(j,c,ui,level,id,host,tick,presentation)
   if not v.controller then
     assert(ownsInput(v,host.input) and get(c,'isAutoReplayOn')==true
       and required(c,'randomSeed')==j.seed,'native replay did not use the intended journal and seed')
+    if j.plan then
+      assert(tick<=30 and get(c,'isFinished')==false and number(c:GetLifePoint(c.playerSide))==j.plan.maxLife,
+        'replay did not start from the planned initial state')
+      DTNEXT_CLIENT_SOLVER_PLAN.verify(j.plan,c,host,j.operations)
+    end
     v.controller=c
     restore(v)
     v.deadline=now+600
@@ -126,6 +147,9 @@ function V.advance(j,c,ui,level,id,host,tick,presentation)
   end
   j.replayTick=tick
   assert(get(c,'isAutoReplayOn')==true and c:IsAutoBattleUnsync()==false,'native replay desynchronized')
+  if v.count==0 then
+    assert(required(get(get(c,'logger'),'m_logs'),'Count')==0,'unexpected operation in empty replay')
+  end
   local pending,retry=queues(v,c)
   assert(retry==0 and pending>=0 and pending<=(v.remaining or v.count),
     'native replay has unresolved or foreign operations')
@@ -135,11 +159,7 @@ function V.advance(j,c,ui,level,id,host,tick,presentation)
   v.remaining=pending
   if not v.seenFull then
     assert(pending==v.count,'could not observe the full native replay queue before consumption')
-    local native=v.waiting:ToArray()
-    assert(required(native,'Length')==v.count,'native queue copy has wrong length')
-    for i=1,v.count do
-      assert(logMatches(native[i-1],j.operations[i]),'native replay queue does not match recorded operations')
-    end
+    V.checkJournal(j,v.waiting:ToArray())
     v.seenFull=true
   end
   if get(c,'isFinished')==false then
@@ -154,8 +174,9 @@ function V.advance(j,c,ui,level,id,host,tick,presentation)
   if get(c,'isFinished')==true then
     assert(pending==0 and j.replaySpeed==j.requestedSpeed,'native replay did not prove execution at the requested speed')
     local actual=V.outcome(c)
-    for key,value in pairs(v.expected) do
-      assert(actual[key]==value,'native recheck result differs: '..key)
+    j.replayOutcome=actual
+    for _,key in ipairs({'result','rank','life','kills','leaks'}) do
+      assert(actual[key]==v.expected[key],'native recheck result differs: '..key)
     end
     return true
   end

@@ -642,6 +642,7 @@ fn load_wave(
     remaining: &mut usize,
     usage: LevelUse,
     hidden_groups: Option<&BTreeMap<String, bool>>,
+    mut estimate_warnings: Option<&mut BTreeSet<String>>,
 ) -> Result<Wave> {
     let mut exact_count = true;
     let mut end = number(raw, "preDelay", 0.0)?;
@@ -681,11 +682,17 @@ fn load_wave(
                         a[key]
                     );
                 }
+                if a["blockFragment"] == true {
+                    let Some(warnings) = estimate_warnings.as_deref_mut().filter(|_| kind == "SPAWN") else {
+                        return Err(NativeOnly(format!("动作 {kind} 阻塞出兵片段，需原生推演")).into());
+                    };
+                    warnings.insert("已按静态排程估计 blockFragment 出兵，后续波次和开技时机须实机确认".into());
+                }
                 model_supports!(
                     a["managedByScheduler"] != false
-                        && a["blockFragment"] != true
+                        && a["useExtraRoute"] != true
                         && a["forceBlockWaveInBranch"] != true,
-                    "暂不支持动态执行或阻塞 fragment 的动作 {kind}"
+                    "暂不支持动态执行或额外路径的动作 {kind}"
                 );
             } else if kind == "SPAWN" {
                 exact_count &= (hidden_groups.is_some() || !nonempty(&a["hiddenGroup"]))
@@ -1388,7 +1395,7 @@ pub fn native_geometry(
     let groups = (!packed_runes.is_empty()).then_some(&rules.hidden_groups);
     let mut has_harmless_enemies = false;
     for (i, raw) in array(&level["waves"])?.iter().enumerate() {
-        let wave = load_wave(raw, &mut remaining, LevelUse::NativeGeometry, groups)
+        let wave = load_wave(raw, &mut remaining, LevelUse::NativeGeometry, groups, None)
             .with_context(|| format!("第 {} 波", i + 1))?;
         exact_count &= wave.exact_count;
         for mut spawn in wave.spawns {
@@ -1595,7 +1602,7 @@ fn dp_per_kill(level: &Value) -> Result<f32> {
     Ok(amount)
 }
 
-pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
+pub fn load_stage(pkg: &Package, level: &Value, estimate_fragments: bool) -> Result<Stage> {
     model_supports!(!is_night_map(level), "黑夜视野会改变可部署地格");
     model_supports!(
         !nonempty(&level["branches"]),
@@ -1634,7 +1641,8 @@ pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
         .iter()
         .enumerate()
         .map(|(i, wave)| {
-            load_wave(wave, &mut remaining, LevelUse::StaticBattle, None)
+            load_wave(wave, &mut remaining, LevelUse::StaticBattle, None,
+                estimate_fragments.then_some(&mut warnings))
                 .with_context(|| format!("第 {} 波", i + 1))
         })
         .collect::<Result<Vec<_>>>()?;

@@ -1,14 +1,17 @@
 mod adapt;
 mod burst;
 mod client_solver;
+mod constraints;
 mod export;
 mod hold;
 mod input;
+mod inventory;
 mod level;
 mod matrix;
 mod model;
 mod native_search;
 mod opening;
+mod practice;
 mod operator_data;
 mod proposals;
 mod report_action;
@@ -35,7 +38,7 @@ const DEFAULT_EVALUATION_BUDGET: u16 = 192;
 #[derive(Parser)]
 #[command(
     about = "按自有干员的练度搜索关卡的编队与操作",
-    after_help = "使用 battle-solver realtime --help 查看逐 tick 原生求解，matrix-list 查看全息作战矩阵关卡，export --help 查看导出方式。"
+    after_help = "inventory 输出关卡清单。--run-dir 保存求解结果，practice 执行指定方案并复验。realtime 控制现场策略，matrix-list 查看全息作战矩阵关卡，export 导出作业。"
 )]
 struct Args {
     /// 关卡编号或 stageId，如 1-7、main_01-07
@@ -50,6 +53,18 @@ struct Args {
     /// 玩家存档、同步响应、troop 分区或简化练度名单 JSON
     #[arg(long, visible_alias = "save")]
     roster: PathBuf,
+    /// 账号编队约束 JSON，仅供轻量搜索使用。
+    #[arg(long)]
+    constraints: Option<PathBuf>,
+    /// 新建求解记录目录。当前发布、实存档和普通关卡的有效预测可用于 practice。
+    #[arg(long)]
+    run_dir: Option<PathBuf>,
+    /// 方案操作允许的最大延迟（原生 tick）。
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u16).range(1..=120))]
+    window_ticks: u16,
+    /// 允许将带 blockFragment 的出兵按静态时序估计，必须在原生演习确认。
+    #[arg(long, requires = "run_dir", conflicts_with = "draft_index")]
+    estimate_fragments: bool,
     /// LevelData 目录或所选关卡的原始 JSON
     #[arg(long, default_value = "data/levels")]
     levels: PathBuf,
@@ -146,23 +161,14 @@ fn report(
     let out = &plan.outcome;
     let mut warnings: BTreeSet<_> = battle.stage.warnings.iter().cloned().collect();
     let mut squad = Vec::new();
-    for choice in &plan.choices {
-        let op = &battle.roster[choice.operator];
+    for &id in &plan.squad {
+        let op = &battle.roster[id];
         warnings.extend(
             op.limitations
                 .iter()
                 .map(|text| format!("{} · {text}", op.name)),
         );
         squad.push(member(op));
-    }
-    if squad.is_empty() {
-        if let Some(op) = battle
-            .roster
-            .iter()
-            .find(|op| !battle.stage.excluded.contains(&op.char_id))
-        {
-            squad.push(member(op));
-        }
     }
     let actions: Vec<_> = out.actions.iter().map(|action| match *action {
         Action::Deploy { at, choice } => {
@@ -188,44 +194,27 @@ fn report(
 fn lightweight_report(
     pkg: &dtnext_data::Package,
     stage: &level::Stage,
-    choices: &[Vec<Operator>],
+    choices: Vec<Vec<Operator>>,
+    constraints: &constraints::Constraints,
     info: &StageInfo,
     args: &Args,
     budget: usize,
 ) -> Result<Value> {
-    let mut roster: Vec<_> = choices.iter().map(|options| options[0].clone()).collect();
-    let mut skill_variants = Vec::with_capacity(choices.len());
-    for options in choices {
-        let start = roster.len();
-        roster.extend(
-            options
-                .iter()
-                .skip(1)
-                .filter(|op| op.skill.is_some())
-                .cloned(),
-        );
-        skill_variants.push(start..roster.len());
-    }
+    let prepared = constraints.prepare(choices, stage, info.squad_limit.min(args.max_squad.into()))?;
+    let roster = &prepared.roster;
     let upkeep: Vec<_> = roster
         .iter()
         .map(|op| proposals::merchant_upkeep(pkg, op))
         .collect();
     let battle = Battle::new(
         stage,
-        &roster,
+        roster,
         &upkeep,
         usize::from(args.max_actions),
         f64::from(args.max_seconds),
     );
     ensure!(battle.expected > 0, "关卡没有可推演的敌人");
-    let result = search::search(
-        &battle,
-        &skill_variants,
-        info.squad_limit.min(args.max_squad.into()),
-        budget,
-        args.goal,
-        1,
-    );
+    let result = search::search(&battle, &prepared, budget, args.goal, 1);
     Ok(report(
         result.plans.first().context("搜索未产生候选")?,
         &battle,
@@ -345,7 +334,7 @@ fn show(r: &Value) {
     }
 }
 
-fn run(args: Args) -> Result<ExitCode> {
+fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
     let exact_native = args.draft_index.is_some();
     let pkg = input::package(
         args.package.as_deref(),
@@ -373,7 +362,7 @@ fn run(args: Args) -> Result<ExitCode> {
         input::resolve_stage(&pkg, label, exact_native)?
     };
     let path = input::level_path(&args.levels, &info.level_id)?;
-    let raw_level = input::read_json(&path)?;
+    let (raw_level, level_hash) = input::read_level(&path)?;
     if let Some(recorded) = raw_level["levelId"].as_str().filter(|s| !s.is_empty()) {
         ensure!(
             recorded.eq_ignore_ascii_case(&info.level_id),
@@ -381,13 +370,20 @@ fn run(args: Args) -> Result<ExitCode> {
             info.level_id
         );
     }
-    let save = input::read_roster(&args.roster)?;
+    let (save, roster_hash) = input::read_roster(&args.roster)?;
+    let constraints = args.constraints.as_deref().map(input::read_json).transpose()?
+        .map(serde_json::from_value::<constraints::Constraints>).transpose()?.unwrap_or_default();
+    if let Some(run) = run {
+        run.inputs(args, &info, &pkg, &level_hash, &roster_hash, &constraints)?;
+    }
+    ensure!(args.constraints.is_none() || (save.explicit.is_none() && save.chars.is_some()),
+        "编队约束需要实存档的 troop.chars");
     let roster = roster::load_roster(&pkg, &save)?;
     let mut deferred = None;
     let static_stage = if exact_native || level::has_escorts(&raw_level) {
         None
     } else {
-        match level::load_stage(&pkg, &raw_level) {
+        match level::load_stage(&pkg, &raw_level, args.estimate_fragments) {
             Ok(stage) => Some(stage),
             Err(error) if error.is::<level::NativeOnly>() => {
                 deferred = Some(format!(
@@ -403,20 +399,26 @@ fn run(args: Args) -> Result<ExitCode> {
         lightweight_report(
             &pkg,
             stage,
-            &skills,
+            skills,
+            &constraints,
             &info,
-            &args,
+            args,
             args.max_evaluations.into(),
         )?
     } else {
+        ensure!(args.constraints.is_none(), "几何候选不支持账号编队约束，拒绝忽略约束。{}",
+            deferred.as_deref().unwrap_or("已选草案模式或关卡含护送目标"));
         let packed_runes = info
             .matrix
             .as_ref()
             .map_or(&[][..], |selection| selection.packed.as_slice());
         let mut map = level::native_geometry(&pkg, &raw_level, &info, &roster, packed_runes)?;
         map.warnings.extend(deferred);
-        native_search::solve(&pkg, &info, &map, &skills, &args)?
+        native_search::solve(&pkg, &info, &map, &skills, args)?
     };
+    if let Some(run) = run {
+        run.result(args, &pkg, &report, save.chars.is_some() && save.explicit.is_none())?;
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -439,7 +441,11 @@ fn main() -> ExitCode {
     };
     let mut args = std::env::args_os().skip(1);
     let sub = args.next();
-    let result = if sub.as_deref().is_some_and(|sub| sub == "export") {
+    let result = if sub.as_deref().is_some_and(|sub| sub == "inventory") {
+        inventory::run(args)
+    } else if sub.as_deref().is_some_and(|sub| sub == "practice") {
+        practice::execute(args)
+    } else if sub.as_deref().is_some_and(|sub| sub == "export") {
         export::run(args)
     } else if sub.as_deref().is_some_and(|sub| sub == "realtime") {
         client_solver::run(args)
@@ -448,7 +454,7 @@ fn main() -> ExitCode {
             std::iter::once("matrix-list".into()).chain(args),
         ))
     } else {
-        run(Args::parse())
+        practice::solve(Args::parse())
     };
     result.unwrap_or_else(|e| {
         dtnext_log::diagnostic!("battle-solver · {e:#}");

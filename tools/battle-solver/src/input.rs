@@ -80,14 +80,34 @@ fn members(raw: &RawValue) -> serde_json::Result<Members<'_>> {
     }
 }
 
-pub fn read_roster(path: &Path) -> Result<RosterInput> {
+pub fn read_level(path: &Path) -> Result<(Value, String)> {
+    let (mut level, hash) = read_json_with(path, |bytes| {
+        Ok((dtnext_json::from_slice::<Value>(bytes)?, crate::practice::digest(bytes)))
+    })?;
+    // FBO 导出的矩阵按从上到下的行序扁平化，行翻转统一留给 Grid::load。
+    if let Some(map) = level.pointer_mut("/mapData/map").filter(|map| map.is_object()) {
+        let size = |key: &str| map[key].as_u64().and_then(|v| usize::try_from(v).ok())
+            .filter(|size| *size > 0).with_context(|| format!("地图矩阵缺少有效的 {key}"));
+        let (width, height) = (size("columnSize")?, size("rowSize")?);
+        let Value::Array(data) = map["matrixData"].take() else {
+            bail!("地图矩阵缺少 matrixData");
+        };
+        ensure!(width.checked_mul(height) == Some(data.len()), "地图矩阵与行列数不匹配");
+        let mut cells = data.into_iter();
+        *map = Value::Array((0..height).map(|_| Value::Array(cells.by_ref().take(width).collect())).collect());
+    }
+    Ok((level, hash))
+}
+
+pub fn read_roster(path: &Path) -> Result<(RosterInput, String)> {
     read_json_with(path, |bytes| {
+        let hash = crate::practice::digest(bytes);
         let root: &RawValue = serde_json::from_slice(bytes)?;
         if root.get().starts_with('[') {
-            return Ok(RosterInput {
+            return Ok((RosterInput {
                 explicit: Some(dtnext_json::from_str(root.get())?),
                 chars: None,
-            });
+            }, hash));
         }
         let root = members(root)?;
         let nested_user = root.get("user").map(|raw| members(raw)).transpose()?;
@@ -119,7 +139,7 @@ pub fn read_roster(path: &Path) -> Result<RosterInput> {
             .filter(|raw| raw.get().starts_with('['))
             .map(|raw| dtnext_json::from_str(raw.get()))
             .transpose()?;
-        Ok(RosterInput { explicit, chars })
+        Ok((RosterInput { explicit, chars }, hash))
     })
 }
 

@@ -20,6 +20,9 @@ struct Args {
     /// 必须是当前已加载 DTNext 桥的游戏 PID。
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     expected_pid: u32,
+    /// 逐次保存现场策略及桥命令回执，不覆盖早先记录。
+    #[arg(long)]
+    record_dir: Option<PathBuf>,
     /// 传给桥的子命令：start、status、verify 或 stop。
     #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
     command: Vec<OsString>,
@@ -37,13 +40,28 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
         matches!(verb, "start" | "status" | "verify" | "stop"),
         "不支持的 Lua 演习子命令：{verb}"
     );
-    let status = Command::new(args.bridge)
+    let mut command = Command::new(args.bridge);
+    command
         .arg("client-solver")
         .arg("--expected-pid")
         .arg(args.expected_pid.to_string())
-        .args(args.command)
-        .status()
-        .context("无法运行客户端 Lua 求解桥")?;
+        .args(&args.command);
+    let status = if let Some(dir) = &args.record_dir {
+        use std::io::Write;
+        std::fs::create_dir_all(dir)?;
+        let stamp = crate::practice::now_ns()?;
+        let output = command.output().context("无法运行客户端 Lua 求解桥")?;
+        let state = serde_json::from_slice::<serde_json::Value>(&output.stdout).ok();
+        crate::practice::write(dir, &format!("{stamp}-{verb}.json"), &serde_json::json!({
+            "expectedPid":args.expected_pid,"command":args.command,"startedNs":stamp.to_string(),
+            "exitCode":output.status.code(),"state":state,"stderr":String::from_utf8_lossy(&output.stderr)
+        }))?;
+        std::io::stdout().write_all(&output.stdout)?;
+        std::io::stderr().write_all(&output.stderr)?;
+        output.status
+    } else {
+        command.status().context("无法运行客户端 Lua 求解桥")?
+    };
     Ok(ExitCode::from(
         status
             .code()

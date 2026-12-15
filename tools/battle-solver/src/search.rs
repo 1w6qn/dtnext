@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
-use std::ops::Range;
 
+use crate::constraints::PreparedSquad;
 use crate::level::Waypoint;
 use crate::model::{Cell, Deploy, Direction, Goal, Placement};
 use crate::roster::DpUpkeep;
 use crate::simulation::{attack_cells, Battle, Outcome};
 
 pub struct Plan {
-    pub choices: Vec<Deploy>,
+    pub squad: Vec<usize>,
+    choices: Vec<Deploy>,
     pub outcome: Outcome,
 }
 
@@ -70,10 +71,11 @@ fn proposals(
     counts: &[usize],
     profiles: &CoverageGroups<'_>,
     operators: &[usize],
-    skill_variants: &[Range<usize>],
+    prepared: &PreparedSquad<'_>,
     limit: usize,
 ) -> Vec<Deploy> {
     let flow = traffic(battle, &parent.outcome, counts);
+    let skill_variants = &prepared.skill_variants;
     let mut used = vec![false; skill_variants.len()];
     for choice in &parent.choices {
         used[operators[choice.operator]] = true;
@@ -100,7 +102,10 @@ fn proposals(
     let mut sites = Vec::new();
     let mut best = Vec::new();
     for (&(placement, target, _), members) in profiles {
-        let available = members.iter().copied().filter(|&id| !used[id]);
+        let available = members
+            .iter()
+            .copied()
+            .filter(|&id| !used[id] && prepared.can_deploy(&parent.squad, id));
         let Some(example) = available.clone().next() else {
             continue;
         };
@@ -248,12 +253,12 @@ fn proposals(
 
 pub fn search(
     battle: &Battle<'_>,
-    skill_variants: &[Range<usize>],
-    max_squad: usize,
+    prepared: &PreparedSquad<'_>,
     budget: usize,
     goal: Goal,
     keep: usize,
 ) -> Search {
+    let skill_variants = &prepared.skill_variants;
     let mut operators: Vec<_> = (0..skill_variants.len()).collect();
     operators.resize(battle.roster.len(), 0);
     for (id, alternates) in skill_variants.iter().enumerate() {
@@ -266,7 +271,7 @@ pub fn search(
     // 射程、地形和索敌类型相同的干员共享覆盖计算，评分时再计入各自练度。
     let mut profiles = CoverageGroups::new();
     for (id, op) in battle.roster[..skill_variants.len()].iter().enumerate() {
-        if op.cost as f32 > battle.stage.max_dp || battle.stage.excluded.contains(&op.char_id) {
+        if op.cost as f32 > battle.stage.max_dp {
             continue;
         }
         let targets = match (op.heals, op.can_attack, op.hits_air) {
@@ -280,17 +285,16 @@ pub fn search(
             .or_default()
             .push(id);
     }
-    // 节点只记录部署顺序。模拟推进到费用和人口均满足时才真正落地。
+    // 必带干员在首次部署前就占用编队位及职业名额，可以整场留在待部署区。
     let baseline = Plan {
+        squad: prepared.required.clone(),
         choices: Vec::new(),
         outcome: battle.run(&[]),
     };
     let mut nodes = vec![baseline];
     let mut beam = vec![0];
     let mut evaluations = 1;
-    let depth_limit = max_squad
-        .min(skill_variants.len())
-        .min(battle.stage.tiles.len());
+    let depth_limit = prepared.max_squad.min(battle.stage.tiles.len());
     let rank = |a: &Plan, b: &Plan| {
         b.outcome
             .compare(&a.outcome, goal, battle.expected)
@@ -317,7 +321,7 @@ pub fn search(
                 &counts,
                 &profiles,
                 &operators,
-                skill_variants,
+                prepared,
                 count,
             );
             for deploy in proposals {
@@ -331,7 +335,18 @@ pub fn search(
                 }
                 wins += usize::from(outcome.meets(goal, battle.expected));
                 expanded.push(nodes.len());
-                nodes.push(Plan { choices, outcome });
+                let mut squad = nodes[parent_id].squad.clone();
+                let base = operators[deploy.operator];
+                if let Some(slot) = squad.iter_mut().find(|id| **id == base) {
+                    *slot = deploy.operator;
+                } else {
+                    squad.push(deploy.operator);
+                }
+                nodes.push(Plan {
+                    squad,
+                    choices,
+                    outcome,
+                });
                 if wins >= keep {
                     break;
                 }
@@ -346,6 +361,12 @@ pub fn search(
     }
     nodes.sort_by(rank);
     nodes.truncate(keep);
+    for plan in &mut nodes {
+        // 零操作也需要合法队伍，搜索期间不能让兜底人选占用编队位。
+        if plan.squad.is_empty() {
+            plan.squad.push(0);
+        }
+    }
     Search {
         evaluations,
         plans: nodes,

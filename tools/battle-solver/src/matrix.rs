@@ -24,7 +24,7 @@ pub struct Stage {
     pub code: String,
     pub name: String,
     pub level_id: String,
-    season: String,
+    pub season: String,
     runes: Vec<Rune>,
     groups: Vec<Group>,
 }
