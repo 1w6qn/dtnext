@@ -2198,6 +2198,22 @@ fn room_product_family(buff: &ActiveBuff, local_trade_threshold: bool) -> Option
     }
 }
 
+fn member_order_limit(description: &str) -> i64 {
+    description
+        .split_once("订单上限")
+        .and_then(|(_, tail)| parse_next_stat_tag(tail))
+        .map_or(0, |(_, value)| value as i64)
+}
+
+/// 仅逐人累加的中枢技能影响订单数。三人门槛技能只加速。
+pub(super) fn control_trade_limit(buff: &ActiveBuff) -> i64 {
+    if room_product_family(buff, false) == Some("TRADING") {
+        member_order_limit(&buff.description)
+    } else {
+        0
+    }
+}
+
 /// 作用于目标房间内成员的中枢技能；与全局速度加成分开。
 fn control_room_products(
     slots: &[(String, String, i64, Vec<i64>)],
@@ -2281,14 +2297,9 @@ fn control_room_products(
             } else {
                 products.speed += speed * count as f64;
             }
-            if let Some((_, value)) = desc
-                .split_once("订单上限")
-                .and_then(|(_, tail)| parse_next_stat_tag(tail))
-            {
-                products.order_limit = products
-                    .order_limit
-                    .saturating_add((value as i64).saturating_mul(count as i64));
-            }
+            products.order_limit = products
+                .order_limit
+                .saturating_add(member_order_limit(desc).saturating_mul(count as i64));
         }
         if products != ControlRoomProducts::default() {
             result.insert(slot.clone(), products);

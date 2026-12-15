@@ -2,8 +2,12 @@
 use super::*;
 use std::collections::VecDeque;
 
+mod envelope;
+mod guide;
+
 struct Roster {
     id: String,
+    production: bool,
     // 每个座位记录原干员在人员池中的位置。枚举时先尝试原班表。
     current: Vec<usize>,
 }
@@ -17,6 +21,7 @@ struct Frame {
     floors: Vec<i64>,
     modes: Vec<Option<bool>>,
     done: bool,
+    ceiling: Option<candidates::Rank>,
 }
 
 impl Frame {
@@ -55,6 +60,7 @@ impl Frame {
                         .collect::<Result<Vec<_>>>()?;
                     rooms.push(Roster {
                         id: r.id.clone(),
+                        production: matches!(r.kind.as_str(), "MANUFACTURE" | "TRADING"),
                         current,
                     });
                     radix.extend(std::iter::repeat_n(pool.len(), r.seats));
@@ -96,6 +102,8 @@ impl Frame {
                 }
             }
         }
+        // 低位更频繁进位，避免深搜长期只枚举最末宿舍。派驻仍按槽位顺序执行。
+        rooms.sort_by_key(|r| r.production);
         // 配方和贸易策略的第零项为不操作。强制配方由 evaluate 统一应用。
         radix.extend(choices.iter().map(|row| row.len() + 1));
         radix.extend([modes.len(), floors.len()]);
@@ -108,6 +116,7 @@ impl Frame {
             floors,
             modes,
             done: false,
+            ceiling: None,
         })
     }
 
@@ -161,6 +170,7 @@ impl Frame {
                 }
                 index += 1;
             }
+            staff.sort_unstable();
             plan.extend(staff);
             let mode = self.modes[self.digits[index]];
             let floor = self.floors[self.digits[index + 1]];
@@ -198,6 +208,33 @@ pub(super) struct Proof {
     pub(super) report: Value,
 }
 
+#[derive(Default)]
+struct Incumbent {
+    best: Option<Node>,
+    leaves: usize,
+    feasible: usize,
+}
+
+impl Incumbent {
+    fn consider(&mut self, model: &Model<'_>, child: Node) {
+        self.leaves += 1;
+        if model
+            .targets(&child)
+            .iter()
+            .all(|(_, goal, got)| got >= goal)
+        {
+            self.feasible += 1;
+            if self
+                .best
+                .as_ref()
+                .is_none_or(|old| model.rank(&child, true) > model.rank(old, true))
+            {
+                self.best = Some(child);
+            }
+        }
+    }
+}
+
 pub(super) fn run(
     model: &mut Model<'_>,
     initial: Node,
@@ -228,18 +265,91 @@ pub(super) fn run(
     }
     let last_visit = shifts.iter().rposition(|s| s.visit_at_end);
     let terminal = |i| i + 1 == shifts.len() || last_visit == Some(i);
-    let mut stack = vec![Frame::new(model, initial, &pool, shifts[0], terminal(0))?];
+    let mut visits = vec![0_i64; shifts.len() + 1];
+    for (i, s) in shifts.iter().enumerate().rev() {
+        visits[i] = visits[i + 1] + i64::from(s.visit_at_end);
+    }
+    let envelope = envelope::Envelope::new(model, &mut initial.state.fork(), shifts[0].start);
+    let ceiling = envelope
+        .as_ref()
+        .map(|e| e.ceiling(model, &initial, visits[0]));
+    if let Some(top) = &ceiling {
+        for (target, goal, upper) in model.targets(&top.top) {
+            ensure!(goal <= upper,
+                "no feasible joint schedule: {target} target {goal} exceeds capacity upper bound {upper}");
+        }
+    }
+    let mut pruned = 0usize;
     let mut cache = VecDeque::<Completed>::new();
-    let mut evaluated = 0usize;
     let mut merged = 0usize;
     let mut rejected = 0usize;
-    let mut leaves = 0usize;
-    let mut feasible = 0usize;
-    let mut best: Option<Node> = None;
+    let mut incumbent = Incumbent::default();
     let mut per_shift = vec![0usize; shifts.len()];
+    let mut warm = None;
+    let mut projections = 0;
+    // 单班满座排列已超过限额时，优先试算跨班方案。小树保持原有评估次数。
+    let n = pool.len() - 1;
+    let permutations = (0..seat_count.min(n)).fold(1usize, |v, i| v.saturating_mul(n - i));
+    let allowance = if limit == 0 {
+        512
+    } else {
+        (limit / 2).min(512)
+    };
+    if permutations > limit.max(20_000)
+        && allowance >= shifts.len()
+        && cap == usize::MAX
+        && shifts.iter().all(|s| s.can_plan())
+        && budget == 0
+        && options.orundum.is_none()
+        && options.end_gold_reserve.is_none()
+    {
+        let result = search::run(
+            model,
+            opening.fork(),
+            shifts,
+            shifts.last().unwrap().end,
+            budget,
+        );
+        if let Ok(seed) = &result {
+            let mut hints = guide::Guide::new(
+                model,
+                &opening,
+                &seed.best,
+                shifts[0].start,
+                allowance / shifts.len(),
+            )?;
+            projections = hints.projections;
+            while let Some(child) = hints.next(model, &opening, &pool, shifts, &mut per_shift)? {
+                incumbent.consider(model, child);
+            }
+        }
+        warm = Some(result);
+    }
+    let guided: usize = per_shift.iter().sum();
+    let mut evaluated = guided;
+    let mut stack = vec![Frame::new(model, initial, &pool, shifts[0], terminal(0))?];
     while !stack.is_empty() {
         let depth = stack.len() - 1;
         let frame = &mut stack[depth];
+        if !frame.done {
+            if let (Some(bound), None) = (&envelope, frame.ceiling) {
+                let top = bound.ceiling(model, &frame.node, visits[depth]);
+                frame.ceiling = Some(top.rank);
+                frame.done = model
+                    .targets(&top.top)
+                    .iter()
+                    .any(|(_, goal, got)| got < goal);
+            }
+            if frame.done
+                || frame
+                    .ceiling
+                    .zip(incumbent.best.as_ref())
+                    .is_some_and(|(top, old)| top <= model.rank(old, true))
+            {
+                frame.done = true;
+                pruned += 1;
+            }
+        }
         let Some((plan, mode, floor)) = frame.next(&pool, cap) else {
             let completed = stack.pop().unwrap();
             if cache.len() == 256 {
@@ -263,20 +373,7 @@ pub(super) fn run(
             continue;
         };
         if depth + 1 == shifts.len() {
-            leaves += 1;
-            if model
-                .targets(&child)
-                .iter()
-                .all(|(_, goal, got)| got >= goal)
-            {
-                feasible += 1;
-                if best
-                    .as_ref()
-                    .is_none_or(|old| model.rank(&child, true) > model.rank(old, true))
-                {
-                    best = Some(child);
-                }
-            }
+            incumbent.consider(model, child);
         } else if cache.iter().any(|done| done.covers(depth + 1, &child)) {
             merged += 1;
         } else {
@@ -290,6 +387,11 @@ pub(super) fn run(
         }
     }
     let complete = stack.is_empty();
+    let Incumbent {
+        mut best,
+        leaves,
+        feasible,
+    } = incumbent;
     // 限额打断时，深搜可能只动过末班。常规搜索独立补解，动作顺序可能不同，
     // 所以只用于择优输出，不参与证明范围内的上下界或状态合并。
     let bound = best.as_ref().map(|n| model.rank(n, true).0);
@@ -297,7 +399,10 @@ pub(super) fn run(
     let mut fallback = None;
     let mut total = evaluated;
     if !complete {
-        match search::run(model, opening, shifts, shifts.last().unwrap().end, budget) {
+        let result = warm.unwrap_or_else(|| {
+            search::run(model, opening, shifts, shifts.last().unwrap().end, budget)
+        });
+        match result {
             Ok(beam) => {
                 total += beam.evaluated;
                 let rank = model.rank(&beam.best, true);
@@ -312,23 +417,35 @@ pub(super) fn run(
             ),
             Err(err) => fallback = Some(json!({"error":format!("{err:#}")})),
         }
+    } else if let Some(Ok(seed)) = warm {
+        total += seed.evaluated;
     }
-    let best = best.ok_or_else(|| anyhow::anyhow!(
+    let best = best.ok_or_else(|| {
+        anyhow::anyhow!(
         "no feasible joint schedule in the configured decision space after {evaluated} evaluations"
-    ))?;
+    )
+    })?;
+    let relaxed = ceiling.as_ref().map(|n| n.rank.0);
+    let upper = if complete { bound } else { relaxed };
+    ensure!(
+        bound.zip(relaxed).is_none_or(|(lo, hi)| lo <= hi),
+        "proof bound contradicted by a feasible schedule"
+    );
     let report = json!({
         "scope":"fixed_layout_joint_staffing_and_configured_production",
         "actionOrder":"mandatory_orundum_then_production_then_staff_by_slot",
         "endOperations":"configured_policy",
         "complete":complete,
-        "termination":if complete {"exhausted"} else {"budget"},
+        "termination":if !complete {"budget"} else if pruned != 0 {"bounded"} else {"exhausted"},
         "evaluationLimit":(limit != 0).then_some(limit),
         "evaluated":evaluated, "selected":source, "fallback":fallback,
         "eligibleStaff":pool.len()-1, "staffRooms":room_ids, "seats":seat_count,
         "evaluationsByPeriod":per_shift, "rejected":rejected, "merged":merged,
         "visitedLeaves":leaves, "feasibleLeaves":feasible,
-        "lowerBound":bound, "upperBound":if complete {bound} else {None},
-        "objectiveGap":complete.then_some(0),
+        "guidedEvaluations":guided,"speedProjections":projections,"prunedSubtrees":pruned,
+        "capacityRelaxation":ceiling.as_ref().map(|n| json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars})),
+        "lowerBound":bound, "upperBound":upper,
+        "objectiveGap":upper.zip(bound).map(|(hi,lo)| hi-lo),
     });
     Ok((
         search::SearchResult {
