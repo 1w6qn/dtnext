@@ -1,6 +1,6 @@
 # 原生客户端 Lua 演习求解
 
-单局通关、整批通过条件与证据要求见[战斗求解器验收标准](../../battle-solver/acceptance.md)。
+同局录像复验与新局执行方案的区别见[战斗求解器最终能力验收标准](../../battle-solver/acceptance.md#5-实机怎样证明交付方案有效)。
 
 重新构建并在**隔离的本机测试客户端**使用新桥。在已同步的本机私服启用「战斗」插件，关闭 MAA、帧存档、战斗训练及随机序列修改。进入关卡前，使用 `il2cpp-bridge client-solver start --stage main_01-07 --difficulty 1`。可用 `--speed 2|4|8|16|32` 选择倍速，默认 `4`；加 `--skip-story` 允许原生跳过可跳过的剧情。进度和停止分别使用 `client-solver status`、`client-solver stop`。
 
