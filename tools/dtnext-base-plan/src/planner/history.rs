@@ -18,6 +18,10 @@ struct Link {
     action_hash: u64,
 }
 impl History {
+    pub(super) fn kept_staff(&self) -> bool {
+        self.tail.as_ref().is_none_or(|link| link.step.staff_rooms_changed == 0)
+    }
+
     pub(super) fn push(&mut self, step: Step) {
         let mut hash = DefaultHasher::new();
         self.tail
