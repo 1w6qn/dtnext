@@ -20,9 +20,28 @@ pub enum SpType {
     Hit,
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct SweepingStance {
+    pub block: i32,
+    pub regen: f64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct SecondCast {
+    pub atk: f64,
+    pub speed: f64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skill {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stance: Option<SweepingStance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_cast: Option<SecondCast>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<Vec<Cell>>,
+    pub max_targets: usize,
     pub trigger: Trigger,
     pub sp_type: SpType,
     pub initial_sp: f64,
@@ -614,7 +633,7 @@ fn active_module(
     Ok((Some(id.to_string()), level))
 }
 
-fn modeled_skill(id: &str, level: Record<'_>) -> Option<Skill> {
+fn modeled_skill(tables: &Tables<'_>, id: &str, level: Record<'_>) -> Option<Skill> {
     let name = level.str("Name")?;
     let sp = level.table("SpData")?;
     let trigger = match level.i64("SkillType")? {
@@ -630,6 +649,10 @@ fn modeled_skill(id: &str, level: Record<'_>) -> Option<Skill> {
     };
     let bb = blackboard(level, "Blackboard");
     let mut skill = Skill {
+        stance: None,
+        second_cast: None,
+        range: None,
+        max_targets: 1,
         trigger,
         sp_type,
         initial_sp: sp.i64("InitSp").unwrap_or_default() as f64,
@@ -649,7 +672,39 @@ fn modeled_skill(id: &str, level: Record<'_>) -> Option<Skill> {
         return None;
     }
     let prefab = level.str("PrefabId").unwrap_or("");
-    if prefab == "skcom_charge_cost" && skill.duration == 0.0 {
+    if matches!(id, "skchr_thorns_3" | "skchr_huang_2" | "skchr_svrash_3") {
+        let range = tables.ranges.get(level.str("RangeId")?)?;
+        if range.direction != 1 || range.grids.is_empty() {
+            return None;
+        }
+        skill.range = Some(range.grids.clone());
+        skill.atk_bonus = *bb.get("atk")?;
+        match id {
+            "skchr_thorns_3" if skill.duration > 0.0 && bb.get("thorns_s_3[b].duration") == Some(&-1.0) => {
+                skill.attack_speed_bonus = *bb.get("attack_speed")?;
+                skill.second_cast = Some(SecondCast {
+                    atk: *bb.get("thorns_s_3[b].atk")?,
+                    speed: *bb.get("thorns_s_3[b].attack_speed")?,
+                });
+            }
+            "skchr_huang_2" if skill.duration == -1.0 => skill.def_bonus = *bb.get("def")?,
+            "skchr_svrash_3" if skill.duration > 0.0 => {
+                skill.def_bonus = *bb.get("def")?;
+                skill.max_targets = *bb.get("attack@max_target")? as usize;
+                if skill.max_targets == 0 {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    } else if id == "skchr_f12yin_2" && level.str("RangeId") == Some("0-1") {
+        skill.atk_bonus = *bb.get("atk")?;
+        skill.def_bonus = *bb.get("def")?;
+        skill.stance = Some(SweepingStance {
+            block: *bb.get("block_cnt")? as i32,
+            regen: *bb.get("hp_recovery_per_sec_by_max_hp_ratio")?,
+        });
+    } else if prefab == "skcom_charge_cost" && skill.duration == 0.0 {
         skill.dp = *bb.get("cost")? as i32;
     } else if (id == "skchr_kroos_1" || name.starts_with("强力击·")) && skill.duration == 0.0 {
         skill.attack_scale = *bb.get("atk_scale")?;
@@ -689,11 +744,12 @@ struct SelectedSkill {
 }
 
 fn select_skill(
-    pkg: &Package,
+    tables: &Tables<'_>,
     character: Record<'_>,
     owned: &Owned,
     notes: &mut Vec<String>,
 ) -> Result<SelectedSkill> {
+    let pkg = tables.pkg;
     let slots = character.list("Skills");
     let by_id = |id| {
         records(slots)
@@ -756,7 +812,10 @@ fn select_skill(
     let record = skill_level(pkg, id, level)
         .with_context(|| format!("技能 {id} 缺少 {level} 级数据"))?;
     let name = record.str("Name").unwrap_or(id);
-    let effect = modeled_skill(id, record);
+    let effect = modeled_skill(tables, id, record);
+    if effect.as_ref().is_some_and(|s| s.stance.is_some()) {
+        notes.push(format!("技能「{name}」只搜索首次切换并保持架势，按阻挡目标计算群攻"));
+    }
     if effect.is_none() {
         if id.starts_with("skcom_assist_cost") {
             notes.push(format!(
@@ -924,7 +983,7 @@ fn build_operator(tables: &Tables<'_>, owned: Owned) -> Result<Operator> {
     let mut notes = Vec::new();
     apply_potential(pkg, data, owned.potential_rank, &mut stats, &mut notes)?;
     let (module_id, module_level) = active_module(pkg, &owned, &mut stats, &mut notes)?;
-    let mut skill = select_skill(pkg, data, &owned, &mut notes)?;
+    let mut skill = select_skill(tables, data, &owned, &mut notes)?;
     apply_talents(data, &owned, &mut stats, &mut skill.effect, &mut notes);
     let range_id = phase_data
         .str("RangeId")

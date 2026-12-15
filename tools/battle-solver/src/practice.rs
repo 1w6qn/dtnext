@@ -73,9 +73,9 @@ pub struct Run {
     start: Instant,
 }
 
-pub fn solve(args: Args) -> Result<ExitCode> {
+pub(super) fn solve(args: Args, worker: Option<&crate::Worker>) -> Result<ExitCode> {
     let Some(dir) = &args.run_dir else {
-        return crate::solve(&args, None);
+        return crate::solve(&args, None, worker);
     };
     let start = Instant::now();
     fs::create_dir(dir).with_context(|| format!("需要新的记录目录 {}", dir.display()))?;
@@ -91,11 +91,11 @@ pub fn solve(args: Args) -> Result<ExitCode> {
             "feedback":args.feedback,
             "seed":args.seed,"searchSeed":args.search_seed,"draftIndex":args.draft_index,"nativeTrial":args.native_trial,
             "matrixScore":args.matrix_score,"matrixSelection":args.matrix_selection,
-            "maxEvaluations":args.max_evaluations,"maxSquad":args.max_squad,
+            "maxEvaluations":args.max_evaluations,"refineEvaluations":args.refine_evaluations,"maxSquad":args.max_squad,
             "maxActions":args.max_actions,"maxSeconds":args.max_seconds,"windowTicks":args.window_ticks
         }),
     )?;
-    let result = crate::solve(&args, Some(&run));
+    let result = crate::solve(&args, Some(&run), worker);
     if let Err(error) = &result {
         write(
             dir,
@@ -111,6 +111,8 @@ fn trial_report(report: &Value) -> bool {
         && report["prediction"]["finished"] == true
         && report["actions"].as_array().is_some_and(|a| !a.is_empty())
         && (report["trialReason"] == "simulationMiss"
+            || (report["trialReason"] == "unmodeledMechanics"
+                && report["trialMechanics"].as_array().is_some_and(|v| !v.is_empty()))
             || (report["trialReason"] == "unmodeledDevices"
                 && report["trialDevices"].as_array().is_some_and(|v| !v.is_empty())))
 }
@@ -139,13 +141,13 @@ impl Run {
         Ok(feedback)
     }
 
-    pub fn result(&self, args: &Args, pkg: &Package, report: &Value, account: bool) -> Result<()> {
+    pub fn result(&self, args: &Args, pkg: &Package, report: &Value, account: bool, cached: Option<&OpenedRelease>) -> Result<()> {
         let elapsed = self.start.elapsed().as_millis();
         let report_id = write(&self.dir, "report.json", report)?;
         let mut summary = json!({"status":report["status"],"searchFinishedMs":elapsed,
             "searchFinishedNs":now_ns()?.to_string(),
             "reportSha256":report_id,"evaluations":report["evaluations"]});
-        match self.seal(args, pkg, report, account) {
+        match self.seal(args, pkg, report, account, cached) {
             Ok(id) => summary["planId"] = json!(id),
             Err(error) => {
                 eprintln!("未生成可执行方案：{error:#}");
@@ -153,12 +155,12 @@ impl Run {
             }
         }
         summary["elapsedMs"] = json!(self.start.elapsed().as_millis());
-        summary["solverProcess"] = process_resources();
+        summary[if cached.is_some() { "workerCumulative" } else { "solverProcess" }] = process_resources();
         write(&self.dir, "solution.json", &summary)?;
         Ok(())
     }
 
-    fn seal(&self, args: &Args, pkg: &Package, report: &Value, account: bool) -> Result<String> {
+    fn seal(&self, args: &Args, pkg: &Package, report: &Value, account: bool, cached: Option<&OpenedRelease>) -> Result<String> {
         ensure!(
             report["status"] == "predicted"
                 || (args.native_trial && trial_report(report)),
@@ -168,7 +170,13 @@ impl Run {
             account && args.custom_content.is_none(),
             "须使用真实账号名单及原始发布"
         );
-        let release = current()?;
+        let standalone;
+        let release = if let Some(release) = cached {
+            release
+        } else {
+            standalone = current()?;
+            &standalone
+        };
         ensure!(
             release
                 .package
@@ -203,12 +211,12 @@ impl Run {
                 .context("无效成员")?
                 .retain(|_, v| !v.is_null());
         }
-        let manifest = release.release.manifest;
+        let manifest = &release.release.manifest;
         let plan = json!({
             "format":"dtnext-practice-v1","inputId":digest(&fs::read(self.dir.join("input.json"))?),
             "releaseId":release.release.id,"contentHash":pkg.content_hash,
-            "clientVersion":manifest.client_version.context("发布缺客户端版本")?,
-            "resVersion":manifest.res_version.context("发布缺资源版本")?,
+            "clientVersion":manifest.client_version.as_ref().context("发布缺客户端版本")?,
+            "resVersion":manifest.res_version.as_ref().context("发布缺资源版本")?,
             "stageId":report["stageId"],"levelId":report["levelId"],"difficulty":difficulty,
             "goal":report["goal"],"maxLife":report["prediction"]["maxLife"],
             "squad":squad,"actions":report["actions"],"windowTicks":args.window_ticks,

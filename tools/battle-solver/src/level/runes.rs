@@ -328,6 +328,15 @@ enum OperatorRule {
     Attributes(Change),
 }
 
+fn global_defense_multiplier(rune: &Value, board: &[Value]) -> Result<bool> {
+    Ok(mask(&rune["professionMask"], PROFESSIONS)? == (1 << PROFESSIONS.len()) - 1
+        && mask(&rune["buildableMask"], &["MELEE", "RANGED"])? == 3
+        && array(&rune["charIdFilter"])?.is_empty()
+        && array(&rune["charIdExcludeFilter"])?.is_empty()
+        && matches!(board, [entry] if entry["key"] == "def"
+            && entry["value"].as_f64().is_some_and(|n| n.is_finite() && n >= 0.0)))
+}
+
 fn apply_operator_rule(
     pkg: &Package,
     roster: &[Operator],
@@ -495,7 +504,9 @@ pub(super) fn restrictions<'a>(
                 )?;
             }
             "char_attribute_add" | "char_attribute_mul" | "char_attribute_additive_mul"
-                if packed =>
+                if packed
+                    || (key == "char_attribute_mul"
+                        && global_defense_multiplier(rune, board)?) =>
             {
                 let change = match key {
                     "char_attribute_add" => Change::Add,

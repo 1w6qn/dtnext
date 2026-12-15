@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import threading
 from uuid import uuid4
 
 
@@ -108,6 +109,7 @@ def summarize(root, config, data):
     times = sorted(r["wallMs"] for r in offline)
     summary = dict(total=len(rows), states=counts, solved=len(offline),
                    offline=dict(Counter(r["kind"] for r in offline)),
+                   actionStages=dict(Counter(action for r in offline for action in r.get("actions", {}))),
                    mixedStages=sum(bool(r.get("mixedPlans")) for r in rows),
                    trials=dict(Counter(r["trialReason"] for r in offline if r["kind"] == "trial")),
                    reasons=dict(Counter(r["reason"] for r in offline if "reason" in r).most_common()),
@@ -136,11 +138,14 @@ def classify(folder, stage, config, code):
     metrics = dict(evaluations=solution["evaluations"], elapsedMs=solution["elapsedMs"])
     if "planId" in solution:
         require((status == "predicted" and code == 0 or
-                 status == "candidate" and code == 2 and report.get("trialReason") in ("simulationMiss", "unmodeledDevices"))
+                 status == "candidate" and code == 2 and report.get("trialReason") in ("simulationMiss", "unmodeledDevices", "unmodeledMechanics"))
                 and solution["planId"] == digest(folder / "plan.json"), f"封存结果异常 {folder}")
         return dict(kind="predicted" if status == "predicted" else "trial",
                     planId=solution["planId"], trialReason=report.get("trialReason"),
-                    devices=report.get("trialDevices", []), **metrics)
+                    devices=report.get("trialDevices", []), mechanics=report.get("trialMechanics", []),
+                    actions=dict(Counter(a["type"] for a in report["actions"])),
+                    firstPassFinished=report.get("firstPassFinished"), refined=report.get("refineEvaluations", 0),
+                    **metrics)
     if report.get("draftReason"):
         return dict(kind="draft", reason=report["draftReason"].split("，仅生成候选")[0], **metrics)
     if status == "not-found":
@@ -148,33 +153,77 @@ def classify(folder, stage, config, code):
     return dict(kind="unsealed", reason=solution.get("unavailable", status), **metrics)
 
 
-def solve_one(root, config, stage, feedback=None):
+class Worker:
+    """一个线程独占一个离线进程。超时仅终止本题所在进程，下题重建。"""
+    def __init__(self, root, config):
+        self.root, self.config = root, config
+        self.proc = None
+
+    def close(self):
+        if self.proc:
+            self.proc.stdin.close()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc.stdout.close()
+            self.proc = None
+
+    def request(self, cmd):
+        if not self.proc:
+            with (self.root / "worker.log").open("ab") as log:
+                self.proc = subprocess.Popen([cmd[0], "offline-worker", self.config["roster"]],
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+        proc = self.proc
+        expired = threading.Event()
+
+        def stop():
+            expired.set()
+            proc.kill()
+
+        timer = threading.Timer(self.config["timeout"], stop)
+        timer.start()
+        try:
+            proc.stdin.write(json.dumps(list(map(str, cmd[1:]))).encode() + b"\n")
+            proc.stdin.flush()
+            line = proc.stdout.readline().strip()
+        finally:
+            timer.cancel()
+            timer.join()
+        if expired.is_set():
+            self.close()
+            raise subprocess.TimeoutExpired(cmd, self.config["timeout"])
+        require(line in (b"0", b"1", b"2"), "离线进程异常终止，见 worker.log")
+        return int(line)
+
+
+def solve_one(root, config, stage, feedback=None, worker=None):
     key = stage["stageId"]
     folder = root / "work" / uuid4().hex
     cmd = [config["solver"], "--stage", key, "--roster", config["roster"], "--levels", config["levels"],
            "--run-dir", folder, "--max-evaluations", str(config["budget"]), "--estimate-fragments"]
     if config["trial"]:
         cmd.append("--native-trial")
+    if config.get("refine"):
+        cmd.extend(["--refine-evaluations", str(config["refine"])])
     if feedback:
         cmd.extend(["--feedback", feedback])
     start = time.monotonic()
-    with (root / "work" / (folder.name + ".log")).open("xb") as log:
-        try:
-            result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=log, timeout=config["timeout"])
-        except subprocess.TimeoutExpired:
-            record = dict(kind="timeout", reason="单关超时")
+    try:
+        if worker:
+            code = worker.request(cmd)
         else:
-            record = classify(folder, stage, config, result.returncode)
+            code = subprocess.run(cmd, stdout=subprocess.DEVNULL, timeout=config["timeout"]).returncode
+    except subprocess.TimeoutExpired:
+        record = dict(kind="timeout", reason="单关超时")
+    else:
+        record = classify(folder, stage, config, code)
     if record["kind"] in ("timeout", "processError"):
         # 未写完的方案留在 work，避免部分写入的 plan.json 混入验收。
         record["work"] = folder.name
         folder = root / "work" / uuid4().hex
     folder.mkdir(exist_ok=True)
-    log_path = Path(log.name)
-    if log_path.stat().st_size:
-        log_path.rename(folder / "stderr.log")
-    else:
-        log_path.unlink()
     record.update(stageId=key, wallMs=round((time.monotonic()-start)*1000))
     save(folder / "offline.json", record)
     name = "retry-" + uuid4().hex if feedback else "base-" + sha256(key.encode()).hexdigest()[:20]
@@ -184,22 +233,36 @@ def solve_one(root, config, stage, feedback=None):
 
 def solve(root, config, data, rows, args):
     stages = {s["stageId"]: s for s in data["stages"]}
-    todo = [stages[r["stageId"]] for r in rows if r["state"] == "pending"]
+    todo = [stages[r["stageId"]] for r in rows if r["state"] == "pending"
+            and (not args.prefix or r["stageId"].startswith(tuple(args.prefix)))]
     todo.sort(key=lambda s: (not s["stageId"].startswith(("main_", "sub_")), s["stageId"]))
     todo = todo[:args.limit]
     counts = Counter()
     start = time.monotonic()
-    with ThreadPoolExecutor(args.jobs) as pool:
-        futures = [pool.submit(solve_one, root, config, stage) for stage in todo]
-        try:
-            for i, future in enumerate(as_completed(futures), 1):
-                record, _ = future.result()
-                counts[record["kind"]] += 1
-                if i % 100 == 0 or i == len(todo):
-                    print(f"{i}/{len(todo)} {time.monotonic()-start:.1f}s {dict(counts)}", flush=True)
-        finally:
-            for future in futures:
-                future.cancel()
+    workers = []
+    state = threading.local()
+
+    def task(stage):
+        if not hasattr(state, "worker"):
+            state.worker = Worker(root, config)
+            workers.append(state.worker)
+        return solve_one(root, config, stage, worker=state.worker)
+
+    try:
+        with ThreadPoolExecutor(args.jobs) as pool:
+            futures = [pool.submit(task, stage) for stage in todo]
+            try:
+                for i, future in enumerate(as_completed(futures), 1):
+                    record, _ = future.result()
+                    counts[record["kind"]] += 1
+                    if i % 100 == 0 or i == len(todo):
+                        print(f"{i}/{len(todo)} {time.monotonic()-start:.1f}s {dict(counts)}", flush=True)
+            finally:
+                for future in futures:
+                    future.cancel()
+    finally:
+        for worker in workers:
+            worker.close()
 
 
 def practice(root, config, data, rows, args):
@@ -211,12 +274,13 @@ def practice(root, config, data, rows, args):
         kinds.insert(0, "failed")
     stages = {s["stageId"]: s for s in data["stages"]}
     todo = [r for r in rows if r["state"] in kinds and
+            (not args.action_filter or args.action_filter in r.get("offline", {}).get("actions", {})) and
             (r["state"] != "failed" or (("feedback" in r or "budgetRetry" in r) and r.get("offline", {}).get("kind") in kinds)) and
             (not args.prefix or r["stageId"].startswith(tuple(args.prefix)))]
     if args.sample:
         def group(row):
             offline = row["offline"]
-            return (row["zoneId"], row["route"], offline.get("trialReason"), tuple(offline.get("devices", [])))
+            return (row["zoneId"], row["route"], offline.get("trialReason"), tuple(offline.get("devices", [])), tuple(offline.get("mechanics", [])))
 
         def duration(row):
             report = read(root / "runs" / row["run"] / "report.json")
@@ -239,6 +303,9 @@ def practice(root, config, data, rows, args):
         return
     require(args.launch and args.team, "实机执行需要 --launch 和 --team")
     for i, row in enumerate(todo, 1):
+        if (root / "pause").exists():
+            print("批次已暂停，未开始下一关", flush=True)
+            break
         record, name = row["offline"], row["run"]
         if "budgetRetry" in row:
             name = row["budgetRetry"]
@@ -269,7 +336,15 @@ def practice(root, config, data, rows, args):
             cmd.append("-PredictedOnly")
         if args.skip_story:
             cmd.append("-SkipStory")
-        subprocess.run(cmd, check=True)
+        event = dict(stageId=row["stageId"], run=name, startedNs=str(time.time_ns()))
+        result = subprocess.run(cmd)
+        event.update(endedNs=str(time.time_ns()), exitCode=result.returncode)
+        with (root / "practice.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(event, ensure_ascii=False) + "\n")
+        if result.returncode == 3:
+            print(f'{row["stageId"]} 未选关，客户端确认不可用', flush=True)
+            continue
+        result.check_returncode()
 
 
 def main():
@@ -287,6 +362,7 @@ def main():
     offline.add_argument("--jobs", type=int, default=4)
     offline.add_argument("--budget", type=int, default=192)
     offline.add_argument("--timeout", type=int, default=120)
+    offline.add_argument("--refine", type=int, default=256, help="未达标时追加的补防及换位评估次数")
     offline.add_argument("--native-trial", action="store_true")
     live = actions.add_parser("practice")
     live.add_argument("--launch", type=Path)
@@ -295,7 +371,9 @@ def main():
     live.add_argument("--speed", type=int, choices=(2, 4, 8, 16, 32), default=32)
     live.add_argument("--retry", type=int, default=0)
     live.add_argument("--sample", action="store_true", help="每种分区、入口、试跑原因与装置组合只取最短一关")
-    live.add_argument("--prefix", action="append", default=[])
+    live.add_argument("--action", dest="action_filter", choices=("retreat", "skill", "stageDeploy"), help="只排入含指定战术动作的方案")
+    for sub in (offline, live):
+        sub.add_argument("--prefix", action="append", default=[])
     live.add_argument("--include-trials", action="store_true")
     live.add_argument("--retry-failed", action="store_true")
     live.add_argument("--skip-story", action="store_true")
@@ -321,10 +399,10 @@ def main():
 def run(root, args):
     manifest = root / "batch.json"
     if args.action == "solve":
-        require(1 <= args.jobs <= 32 and 1 <= args.budget <= 2000 and args.timeout > 0, "无效的并发或预算")
+        require(1 <= args.jobs <= 32 and 1 <= args.budget <= 2000 and 0 <= args.refine <= 2000 and args.timeout > 0, "无效的并发或预算")
         config = dict(solver=str(args.solver.resolve(strict=True)), roster=str(args.roster.resolve(strict=True)),
                       levels=str(args.levels.resolve(strict=True)), trial=args.native_trial,
-                      budget=args.budget, timeout=args.timeout,
+                      budget=args.budget, refine=args.refine, timeout=args.timeout,
                       history=[str(p.resolve(strict=True)) for p in args.history])
         (root / "runs").mkdir(parents=True, exist_ok=True)
         (root / "work").mkdir(exist_ok=True)

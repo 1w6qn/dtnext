@@ -22,6 +22,7 @@ pub struct Stage {
     pub dp_interval: f32,
     pub dp_per_kill: f32,
     pub trial_devices: BTreeSet<String>,
+    pub trial_mechanics: BTreeSet<String>,
     pub deploy_limit: usize,
     pub life_points: i32,
     pub excluded: BTreeSet<String>,
@@ -147,6 +148,8 @@ macro_rules! model_supports {
         ensure!($condition, NativeOnly(format!($($arg)+)))
     };
 }
+
+mod trial;
 
 #[derive(Clone)]
 pub struct Enemy {
@@ -377,6 +380,10 @@ impl Grid {
                         "ALL" => Placement::All,
                         other => bail!("未知部署类型 {other}"),
                     };
+                // PRTS BB-2：接驳地块部署需要已在场的干员维持锁链，静态候选只用独立部署格。
+                if matches!(tile_key, "tile_merope" | "tile_rarope") {
+                    continue;
+                }
                 if !unavailable.contains(&pos) && tile["isNonebuildableLike"] != true {
                     grid.tiles.push((pos, kind));
                 }
@@ -680,6 +687,7 @@ fn load_wave(
     usage: LevelUse,
     hidden_groups: Option<&BTreeMap<String, bool>>,
     mut estimate_warnings: Option<&mut BTreeSet<String>>,
+    mut trial: Option<&mut trial::Trial<'_>>,
 ) -> Result<Wave> {
     let mut exact_count = true;
     let mut end = number(raw, "preDelay", 0.0)?;
@@ -754,6 +762,10 @@ fn load_wave(
                 }
                 "SPAWN" => {}
                 _ if usage == LevelUse::NativeGeometry => continue,
+                "ACTIVATE_PREDEFINED" | "TRIGGER_PREDEFINED" if trial.is_some() => {
+                    trial.as_deref_mut().unwrap().predefined(kind, a)?;
+                    continue;
+                }
                 other => bail!(NativeOnly(format!("关卡动作 {other} 需要原生推演"))),
             }
             let enemy = a["key"]
@@ -1452,7 +1464,7 @@ pub fn native_geometry(
     let groups = (!packed_runes.is_empty()).then_some(&rules.hidden_groups);
     let mut has_harmless_enemies = false;
     for (i, raw) in array(&level["waves"])?.iter().enumerate() {
-        let wave = load_wave(raw, &mut remaining, LevelUse::NativeGeometry, groups, None)
+        let wave = load_wave(raw, &mut remaining, LevelUse::NativeGeometry, groups, None, None)
             .with_context(|| format!("第 {} 波", i + 1))?;
         exact_count &= wave.exact_count;
         for mut spawn in wave.spawns {
@@ -1670,10 +1682,15 @@ pub fn load_stage(
                     && a["key"].as_str().is_some_and(|k| k.starts_with("char_"))
             }))
         });
-    model_supports!(scripted_allies || !nonempty(&level["branches"]), "暂不支持动态出兵分支 branches");
-    // Some levels reserve extra routes only for scripted allies. Wave actions
-    // referencing an extra route are independently rejected by load_wave.
-    model_supports!(scripted_allies || !nonempty(&level["extraRoutes"]), "暂不支持额外生成单位使用的 extraRoutes");
+    let mut trial = trial::Trial::new(level);
+    if !scripted_allies {
+        if nonempty(&level["branches"]) {
+            model_supports!(native_trial, "暂不支持动态出兵分支 branches");
+            trial.branches(pkg)?;
+        } else {
+            model_supports!(!nonempty(&level["extraRoutes"]), "暂不支持额外生成单位使用的 extraRoutes");
+        }
+    }
     let dp_per_kill = dp_per_kill(level)?;
     let options = &level["options"];
     let mut deployment = deployment_options(options)?;
@@ -1698,6 +1715,7 @@ pub fn load_stage(
     let rules = runes::restrictions(pkg, level, info, roster, &mut deployment, &mut occupied, &[])?;
     for key in &rules.native_rules {
         match key.as_str() {
+            "env_system_new" if native_trial => trial.environment(info.difficulty)?,
             "cbuff_token_initial_cnt" if estimate_fragments => {
                 warnings.insert("关卡调整装置初始数量，当前方案不部署装置".into());
             }
@@ -1710,7 +1728,8 @@ pub fn load_stage(
             _ => bail!(NativeOnly(format!("关卡符文 {key} 需要原生推演"))),
         }
     }
-    let grid = Grid::load(&level["mapData"], &occupied, &mut warnings)?;
+    let mut grid = Grid::load(&level["mapData"], &occupied, &mut warnings)?;
+    trial.reserve_stove_paths(&grid)?;
     if nonempty(&level["mapData"]["effects"]) || nonempty(&level["mapData"]["layerRects"]) {
         warnings.insert("地图附加区域效果未模拟".into());
     }
@@ -1720,7 +1739,7 @@ pub fn load_stage(
         .enumerate()
         .map(|(i, wave)| {
             load_wave(wave, &mut remaining, LevelUse::StaticBattle, None,
-                estimate_fragments.then_some(&mut warnings))
+                estimate_fragments.then_some(&mut warnings), native_trial.then_some(&mut trial))
                 .with_context(|| format!("第 {} 波", i + 1))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -1760,6 +1779,8 @@ pub fn load_stage(
             spawn.route
         );
     }
+    grid.tiles.retain(|(cell, _)| !trial.reserved.contains(cell));
+    warnings.extend(trial.warnings);
     Ok(Stage {
         map_height: grid.height,
         tiles: grid.tiles,
@@ -1771,6 +1792,7 @@ pub fn load_stage(
         dp_interval: deployment.dp_interval,
         dp_per_kill,
         trial_devices,
+        trial_mechanics: trial.mechanics,
         deploy_limit: deployment.deploy_limit,
         life_points: deployment.life_points,
         excluded: rules.excluded,
