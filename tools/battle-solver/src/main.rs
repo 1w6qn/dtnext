@@ -457,7 +457,7 @@ fn main() -> ExitCode {
         practice::solve(Args::parse())
     };
     result.unwrap_or_else(|e| {
-        dtnext_log::diagnostic!("battle-solver · {e:#}");
+        dtnext_log::report_error("battle-solver", &format!("{e:#}"));
         ExitCode::from(2)
     })
 }

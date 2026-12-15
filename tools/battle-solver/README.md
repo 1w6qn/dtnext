@@ -47,14 +47,31 @@ $gamePid = 1234 # 换成已加载配套桥的实际游戏 PID
 ~~~powershell
 $bridge = 'D:/develop/DoctorateNext/target/release/il2cpp-bridge.exe'
 $gamePid = 1234 # 换成已加载 DTNext 客户端桥的实际游戏 PID
-.\target\release\battle-solver.exe realtime --bridge $bridge --expected-pid $gamePid start --stage main_01-07 --difficulty 1
-# 手动在游戏中进入同一关卡的演习，不能是正式作战。
-.\target\release\battle-solver.exe realtime --bridge $bridge --expected-pid $gamePid status
-# 结束后用本场的实际原生录像复验，不需要手动重进。
-.\target\release\battle-solver.exe realtime --bridge $bridge --expected-pid $gamePid verify
-.\target\release\battle-solver.exe realtime --bridge $bridge --expected-pid $gamePid status
-# 随时停止求解探针。
-.\target\release\battle-solver.exe realtime --bridge $bridge --expected-pid $gamePid stop
+$solver = '.\target\release\battle-solver.exe'
+$rt = @('realtime', '--bridge', $bridge, '--expected-pid', $gamePid)
+& $solver @rt start --stage main_01-07 --difficulty 1
+if ($LASTEXITCODE) { throw '现场任务未启动' }
+# 在轮询期间手动进入同关的普通演习。等到结算页再请求复验，原生战斗实例可能已经释放。
+$battleId = $null
+do {
+    Start-Sleep -Milliseconds 450
+    $state = & $solver @rt status | ConvertFrom-Json
+    if ($state.source -ne 'live' -or $state.stage -ne 'main_01-07' -or
+        ($battleId -and $state.battleId -ne $battleId)) { throw '现场任务已变化' }
+    if ($state.battleId) { $battleId = $state.battleId }
+} while ($state.status -in 'armed','running')
+$state
+if ($state.status -eq 'observed_finish' -and $state.nativeResult -eq 1 -and $state.canVerify) {
+    & $solver @rt verify
+    # 重放期间保持画面，反复查询直到退出 rechecking。
+    do {
+        Start-Sleep -Seconds 1
+        $result = & $solver @rt status | ConvertFrom-Json
+        if ($result.battleId -ne $battleId) { throw '复验场次已变化' }
+    } while ($result.status -eq 'rechecking')
+    $result
+}
+# 需要中止时另行执行 & $solver @rt stop
 ~~~
 
 也可直接运行 `il2cpp-bridge client-solver --expected-pid <PID> ...`。在 `realtime` 的动作前加 `--record-dir <目录>` 可逐次保存回执。现场策略的 `start` 不接收离线计划，不能给其他方案、编队或种子判分。命令成功仅表示已提交动作或读到状态。复验必须等到原生录像结算完成并匹配。没有可用客户端或演习入口时，记为不可评测，不算战败。
