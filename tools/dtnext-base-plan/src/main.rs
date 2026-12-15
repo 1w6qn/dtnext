@@ -38,6 +38,12 @@ struct Args {
     /// 对小规模规划另行穷举排班和配方，报告目标差距。
     #[arg(long, conflicts_with = "compare")]
     check_quality: bool,
+    /// 不剪掉跨班分支，检查给定候选生成策略下的最优值。
+    #[arg(long, conflicts_with_all = ["compare", "check_quality"])]
+    check_tree: bool,
+    /// 末班指定座位遍历全员替换与交换，如 slot_24:1（从 1 计数）。
+    #[arg(long, conflicts_with_all = ["compare", "check_quality", "check_tree"])]
+    check_seat: Option<String>,
     #[arg(long)]
     hours: Option<i64>,
     #[arg(long)]
@@ -144,7 +150,16 @@ fn main_inner() -> Result<()> {
     let report = if args.compare.is_empty() {
         let mut options = load_options(args.config.as_deref())?;
         args.apply_overrides(&mut options);
-        planner::solve(&state, &package, options, true, args.check_quality)?
+        let check = if let Some(seat) = args.check_seat {
+            planner::Check::Seat(seat)
+        } else if args.check_tree {
+            planner::Check::Tree
+        } else if args.check_quality {
+            planner::Check::Exhaustive
+        } else {
+            planner::Check::None
+        };
+        planner::solve(&state, &package, options, true, check)?
             .details
             .expect("requested a full plan")
     } else {

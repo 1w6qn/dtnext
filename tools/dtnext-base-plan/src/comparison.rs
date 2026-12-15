@@ -41,7 +41,13 @@ pub(super) fn run(
                 options.hours = reference_options.hours;
                 options
             };
-            planner::solve(state, package, options, args.compare_details, false)
+            planner::solve(
+                state,
+                package,
+                options,
+                args.compare_details,
+                planner::Check::None,
+            )
         };
         match build() {
             Ok(plan) => {

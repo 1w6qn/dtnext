@@ -40,6 +40,33 @@ enum Operation {
     FactoryBoost { slot_id: String, cost: Option<i64> },
 }
 
+pub(super) fn start_actions(step: &Step) -> Result<Vec<Action>> {
+    step.actions
+        .actions_at_start
+        .iter()
+        .map(|raw| {
+            Ok(match Operation::deserialize(raw)? {
+                Operation::Assign {
+                    room_slot_id,
+                    char_inst_id_list,
+                } => Action::Assign(room_slot_id, char_inst_id_list),
+                Operation::Manufacture {
+                    room_slot_id,
+                    target_formula_id,
+                    solution_count,
+                } => Action::Formula(room_slot_id, target_formula_id, Some(solution_count)),
+                Operation::Strategy { slot_id, strategy } if strategy == "O_GOLD" => {
+                    Action::TradeGold(slot_id)
+                }
+                Operation::Strategy { slot_id, strategy } if strategy == "O_DIAMOND" => {
+                    Action::TradeOrundum(slot_id)
+                }
+                _ => bail!("unexpected shift start action"),
+            })
+        })
+        .collect()
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Verified {
