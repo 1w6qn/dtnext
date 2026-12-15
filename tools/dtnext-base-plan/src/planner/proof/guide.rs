@@ -4,9 +4,133 @@ use super::*;
 type Line = Vec<Vec<Action>>;
 
 pub(super) struct Guide {
-    lines: VecDeque<Line>,
-    first: Option<(Vec<Action>, Node)>,
+    lines: VecDeque<(Line, bool)>,
+    first: VecDeque<(Vec<Action>, Node)>,
     pub(super) projections: usize,
+}
+
+// 只用在前一班实际结算后已恢复的候补。八成班长是候补筛选阈值，实际消耗由规则重算。
+fn relieve(model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &mut Vec<Action>) {
+    let duration =
+        (shift.end - shift.start) as f64 * rules::mood::MOOD_AP_PER_POINT as f64 / 3600.0;
+    let mut busy = BTreeSet::new();
+    for r in model.rooms.iter().filter(|r| r.kind != "DORMITORY") {
+        busy.extend(room_ids(state, &r.id));
+    }
+    let mut relief = Vec::new();
+    for r in model
+        .rooms
+        .iter()
+        .filter(|r| r.auto_assignment && matches!(r.kind.as_str(), "TRADING" | "MANUFACTURE"))
+    {
+        let mut team = room_ids(state, &r.id);
+        let changed = actions.iter().find_map(|a| match a {
+            Action::Formula(slot, id, _) if *slot == r.id => Some(id.clone()),
+            _ => None,
+        });
+        let recipe = changed.clone().or_else(|| current_formula(state, &r.id));
+        let target = if recipe
+            .as_ref()
+            .and_then(|id| model.formulas.get(id))
+            .is_some_and(|f| f.item_id == GOLD_BAR)
+        {
+            "F_GOLD"
+        } else {
+            "F_EXP"
+        };
+        let mut replace = Vec::new();
+        for (pos, id) in team.iter().enumerate() {
+            if changed.is_some()
+                || state
+                    .get_f64(&["building", "chars", &id.to_string(), "ap"])
+                    .unwrap_or_default()
+                    < duration * 0.8
+            {
+                replace.push(pos);
+            }
+        }
+        if replace.is_empty() {
+            continue;
+        }
+        let mut candidates = Vec::new();
+        for &(id, skills) in model.shortlist.get(&r.kind).into_iter().flatten() {
+            if skills == 0 || busy.contains(&id) {
+                continue;
+            }
+            let key = id.to_string();
+            if state
+                .get_f64(&["building", "chars", &key, "ap"])
+                .unwrap_or_default()
+                < duration * 0.8
+            {
+                continue;
+            }
+            let Some(op) = state.get(&["troop", "chars", &key]) else {
+                continue;
+            };
+            let buffs = rules::building_skills::active_buffs(
+                model.package,
+                op["charId"].as_str().unwrap_or_default(),
+                level(&op),
+                op["evolvePhase"].as_i64().unwrap_or_default(),
+                &r.kind,
+                false,
+            );
+            let mut score = 0.0_f64;
+            for b in buffs {
+                let group = rules::buff_group_key(&b.buff_id);
+                if r.kind == "MANUFACTURE" && !b.targets.iter().any(|t| t == target) {
+                    continue;
+                }
+                let p = rules::mood::parse_percent_values(&b.description);
+                let direct = p.first().copied().unwrap_or_default();
+                let benefit = match group {
+                    "trade_ord_spd"
+                    | "trade_ord_spd&cost"
+                    | "trade_ord_spd&limit"
+                    | "trade_ord_spd&par"
+                    | "trade_ord_spd_ext"
+                    | "trade_ord_spd&multiPar"
+                    | "manu_formula_spd"
+                    | "manu_formula_spd&cost"
+                    | "manu_formula_spd&limit&cost"
+                    | "manu_formula_spd&bd"
+                    | "manu_prod_spd"
+                    | "manu_prod_spd&limit&cost" => direct,
+                    "trade_ord_spd&share" => direct * (r.seats - 1) as f64,
+                    "trade_ord_spd&dorm&lv" => {
+                        direct
+                            * model
+                                .rooms
+                                .iter()
+                                .filter(|room| room.kind == "DORMITORY")
+                                .map(|room| {
+                                    state
+                                        .get_i64(&["building", "roomSlots", &room.id, "level"])
+                                        .unwrap_or_default()
+                                })
+                                .sum::<i64>() as f64
+                    }
+                    "manu_prod_spd&bd" => p.iter().sum(),
+                    _ => 0.0,
+                };
+                score = score.max(benefit);
+            }
+            if score > 0.0 {
+                candidates.push((std::cmp::Reverse((score * 10000.0).round() as i64), id));
+            }
+        }
+        candidates.sort_unstable();
+        if candidates.is_empty() {
+            continue;
+        }
+        for (pos, (_, id)) in replace.into_iter().zip(candidates) {
+            team[pos] = id;
+            busy.insert(id);
+        }
+        relief.push(Action::Assign(r.id.clone(), team));
+    }
+    actions.extend(relief);
 }
 
 impl Frame {
@@ -142,15 +266,30 @@ fn production_teams(
         }
     }
     let mut variants = vec![vec![Action::Assign(control.id.clone(), crew)]];
+    // 自动化会清空同站的普通加成，必须把按设施数量加成的干员一起放进去。
+    if let Some(r) = factories.first() {
+        let group: Vec<_> = profile
+            .automation
+            .iter()
+            .copied()
+            .filter(|id| !reserved.contains(id))
+            .take(r.seats)
+            .collect();
+        if group.len() == r.seats {
+            let mut joint = variants[0].clone();
+            joint.push(Action::Assign(r.id.clone(), group));
+            variants.push(joint);
+        }
+    }
     let mut available = preferred.into_iter();
+    let mut next = variants[0].clone();
     for r in factories {
         let team: Vec<_> = available.by_ref().take(r.seats).collect();
         if team.len() < r.seats {
             break;
         }
-        let mut next = variants.last().unwrap().clone();
         next.push(Action::Assign(r.id.clone(), team));
-        variants.push(next);
+        variants.push(next.clone());
     }
     variants
 }
@@ -175,8 +314,8 @@ impl Guide {
         let mut projections = 0;
         if count <= 1 || model.apply_actions(&mut sample, &base[0], start)?.is_none() {
             return Ok(Self {
-                lines,
-                first: None,
+                lines: lines.into_iter().map(|line| (line, false)).collect(),
+                first: VecDeque::new(),
                 projections,
             });
         }
@@ -194,6 +333,7 @@ impl Guide {
         let initial = speed(model, &mut sample, "MANUFACTURE");
         let trade = speed(model, &mut sample, "TRADING");
         let mut special = BTreeSet::new();
+        let mut breach = BTreeSet::new();
         for r in model
             .rooms
             .iter()
@@ -214,6 +354,12 @@ impl Guide {
                             &r.kind,
                             false,
                         );
+                        if buffs
+                            .iter()
+                            .any(|b| b.buff_id.starts_with("trade_ord_against"))
+                        {
+                            breach.insert(id);
+                        }
                         if buffs.iter().any(|b| {
                             ["trade_ord_long", "trade_ord_closure", "trade_ord_pepe"]
                                 .iter()
@@ -316,13 +462,82 @@ impl Guide {
             }
         }
         // 中枢技能可能需要搭档，单换一人测不到组合收益。保留原班和高价订单两类起点。
+        let mut rotations = Vec::new();
         if let Some((profile, control)) = profile.zip(
             model
                 .rooms
                 .iter()
                 .find(|r| r.auto_assignment && r.kind == "CONTROL"),
         ) {
-            for variant in production_teams(model, &mut sample, first_shift, profile, control) {
+            let variants = production_teams(model, &mut sample, first_shift, profile, control);
+            // 用同一位高价订单干员搭配不同房间的违约订单干员。后者能提高每单消耗的
+            // 赤金数量，在制造加速后可以少留一批尚未变现的库存。
+            let mut paired = Vec::new();
+            for line in &premium {
+                let mut seen = BTreeSet::new();
+                for (_, _, slot, _, id, actions) in &swaps {
+                    if !breach.contains(id)
+                        || !model
+                            .rooms
+                            .iter()
+                            .any(|r| r.id == *slot && r.kind == "TRADING")
+                        || line[0]
+                            .iter()
+                            .any(|a| matches!(a,Action::Assign(s,_) if s==slot))
+                        || !seen.insert(slot)
+                    {
+                        continue;
+                    }
+                    let mut next = line.clone();
+                    next[0].extend_from_slice(actions);
+                    paired.push(next);
+                }
+            }
+            let mut coordinated = Vec::new();
+            if let Some(variant) = variants.get(1) {
+                for first in std::iter::once(&base).chain(&paired).chain(&premium) {
+                    let mut line = first.clone();
+                    line[0].extend_from_slice(variant);
+                    coordinated.push(line.clone());
+                    if line.len() > 1 {
+                        line[0].retain(|a| match a {
+                            Action::Assign(slot, _) if !variant.contains(a) => !model
+                                .rooms
+                                .iter()
+                                .any(|r| r.id == *slot && r.kind == "MANUFACTURE"),
+                            _ => true,
+                        });
+                        for actions in &mut line[1..] {
+                            actions.retain(|a| !matches!(a, Action::Assign(..)));
+                        }
+                        rotations.push(line.clone());
+                    }
+                    if let Some(gold) = &model.gold_formula {
+                        for r in model
+                            .rooms
+                            .iter()
+                            .filter(|r| r.production.options.contains(gold))
+                        {
+                            line[0].push(Action::Formula(r.id.clone(), gold.clone(), None));
+                        }
+                        coordinated.push(line);
+                    }
+                }
+            }
+            // 少做一次换方可能多收一批记录。与转产赤金的方案共用同一首班结果。
+            for i in 0..rotations.len() {
+                let mut keep = rotations[i].clone();
+                for actions in &mut keep[1..] {
+                    actions.retain(|a| !matches!(a, Action::Formula(..)));
+                }
+                if keep != rotations[i] {
+                    rotations.push(keep);
+                }
+            }
+            for (i, variant) in variants.into_iter().enumerate() {
+                if i == 1 {
+                    lines.extend(coordinated.drain(..));
+                }
                 for first in std::iter::once(&base).chain(&premium) {
                     if lines.len() >= count {
                         break;
@@ -372,10 +587,15 @@ impl Guide {
                 lines.push_back(later);
             }
         }
+        let mut lines: VecDeque<_> = lines.into_iter().map(|line| (line, false)).collect();
+        let at = lines.len().min(count * 2 / 3);
+        let tail = lines.split_off(at);
+        lines.extend(rotations.into_iter().map(|line| (line, true)));
+        lines.extend(tail);
         lines.truncate(count);
         Ok(Self {
             lines,
-            first: None,
+            first: VecDeque::new(),
             projections,
         })
     }
@@ -388,11 +608,14 @@ impl Guide {
         shifts: &[Shift],
         per_shift: &mut [usize],
     ) -> Result<Option<Node>> {
-        'line: while let Some(line) = self.lines.pop_front() {
+        'line: while let Some((mut line, rotate)) = self.lines.pop_front() {
             let mut node = opening.fork();
-            for (i, actions) in line.iter().enumerate() {
+            for (i, actions) in line.iter_mut().enumerate() {
+                if rotate && i > 0 {
+                    relieve(model, &mut node.state, shifts[i], actions);
+                }
                 if i == 0 {
-                    if let Some((_, cached)) = self.first.as_ref().filter(|(a, _)| a == actions) {
+                    if let Some((_, cached)) = self.first.iter().find(|(a, _)| a == actions) {
                         node = cached.fork();
                         continue;
                     }
@@ -408,8 +631,11 @@ impl Guide {
                 else {
                     continue 'line;
                 };
-                if i == 0 && self.first.is_none() {
-                    self.first = Some((actions.clone(), child.fork()));
+                if i == 0 && shifts.len() > 1 {
+                    if self.first.len() == 16 {
+                        self.first.pop_front();
+                    }
+                    self.first.push_back((actions.clone(), child.fork()));
                 }
                 node = child;
             }

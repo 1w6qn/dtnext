@@ -277,16 +277,9 @@ pub(super) fn run(
         };
     }
     let envelope = envelope::Envelope::new(model, &mut initial.state.fork(), shifts[0].start);
-    let ceiling = envelope.as_ref().map(|e| {
-        e.ceiling(
-            model,
-            &initial,
-            visits[0],
-            shifts[0].start,
-            seconds[0],
-            true,
-        )
-    });
+    let ceiling = envelope
+        .as_ref()
+        .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true));
     if let Some(top) = &ceiling {
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -294,6 +287,10 @@ pub(super) fn run(
                 "no feasible joint schedule: {target} target {goal} exceeds production upper bound {upper}"
             );
         }
+        ensure!(
+            top.possible,
+            "no feasible joint schedule: production cannot meet all targets simultaneously"
+        );
     }
     let mut pruned = 0usize;
     let mut cache = VecDeque::<Completed>::new();
@@ -357,15 +354,16 @@ pub(super) fn run(
                     model,
                     &frame.node,
                     visits[depth],
-                    shifts[depth].start,
+                    &shifts[depth..],
                     seconds[depth],
                     false,
                 );
                 frame.ceiling = Some(top.rank);
-                frame.done = model
-                    .targets(&top.top)
-                    .iter()
-                    .any(|(_, goal, got)| got < goal);
+                frame.done = !top.possible
+                    || model
+                        .targets(&top.top)
+                        .iter()
+                        .any(|(_, goal, got)| got < goal);
             }
             if frame.done
                 || frame
@@ -475,6 +473,7 @@ pub(super) fn run(
             n.capacity.as_ref()?;
             let speed = &envelope.as_ref()?.work.as_ref()?.speed;
             Some(json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars,
+                "stationFrontier":n.station_frontier,
                 "seconds":seconds[0],"totalRatePer10000":speed.total_rate,
                 "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms}))
         }),

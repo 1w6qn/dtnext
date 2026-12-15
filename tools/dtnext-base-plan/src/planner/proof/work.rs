@@ -1,4 +1,4 @@
-//! 用生产点给剩余班次定界。允许转移进度和任意时刻换方，但同一生产点只能花一次。
+//! 全站共享生产点上界与逐站换方的整数产出上界。
 use super::*;
 
 const SCALE: i64 = 10_000;
@@ -25,10 +25,107 @@ pub(super) struct Work {
 pub(super) struct Output {
     pub(super) bars: i64,
     pub(super) exp: i64,
-    pub(super) objective: i128,
+    pub(super) objective: Option<i128>,
+    pub(super) station_frontier: bool,
 }
 
 impl Work {
+    // 每班每站只用一种配方。给定作战记录批数，保留最多能同时生产的赤金批数。
+    // 总工时界仍会在合并后约束实际批数，因此每站也允许少生产一些记录。
+    fn station_frontier(
+        &self,
+        model: &Model<'_>,
+        state: &mut PlayerState,
+        shifts: &[Shift],
+    ) -> Option<Vec<i64>> {
+        let last = shifts.iter().rposition(|s| s.visit_at_end)?;
+        if last >= 168 {
+            return None;
+        }
+        let mut frontier = vec![0_i64];
+        for station in &self.stations {
+            let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
+            let start = shifts[0].start;
+            if state
+                .get_i64(&path("lastUpdateTime"))
+                .is_some_and(|t| t < start)
+            {
+                return None;
+            }
+            let progress = (state
+                .get_f64(&path("processPoint"))
+                .unwrap_or_default()
+                .max(0.0)
+                * SCALE as f64)
+                .ceil() as i64;
+            let formula = current_formula(state, &station.id);
+            let item = formula
+                .as_ref()
+                .and_then(|id| model.formulas.get(id))
+                .map(|f| &f.item_id);
+            let old_gold = item.is_some_and(|s| s == GOLD_BAR);
+            let old_exp = item.is_some_and(|s| model.exp_items.contains_key(s));
+            // dp[i][n] 是前 i 班产出 n 批记录时最多的赤金批数。枚举最后一段
+            // 连续生产的起点，同配方连续段可合并，只有开场延续原配方才能带入进度。
+            let mut dp = vec![vec![0_i64]];
+            for end in 0..=last {
+                let mut row = Vec::new();
+                for (first, prev) in dp.iter().enumerate() {
+                    let elapsed = shifts[end].end - shifts[first].start;
+                    let points = elapsed.checked_mul(self.speed.single_rate.checked_add(1)?)?;
+                    let count = |keep: bool, batch: Batch| {
+                        (points + if first == 0 && keep { progress } else { 0 })
+                            / SCALE
+                            / batch.points
+                    };
+                    let gold = if station.gold {
+                        count(old_gold, self.gold)
+                    } else {
+                        0
+                    };
+                    let n = if station.experience {
+                        count(old_exp, self.experience) as usize
+                    } else {
+                        0
+                    };
+                    if prev.len() + n > 1025 {
+                        return None;
+                    }
+                    if row.len() < prev.len() + n {
+                        row.resize(prev.len() + n, -1);
+                    }
+                    for (i, &bars) in prev.iter().enumerate() {
+                        if bars < 0 {
+                            continue;
+                        }
+                        if station.gold {
+                            row[i] = row[i].max(bars + gold);
+                        }
+                        if station.experience {
+                            row[i + n] = row[i + n].max(bars);
+                        }
+                    }
+                }
+                dp.push(row);
+            }
+            let mut local = dp.pop()?;
+            if local.iter().all(|&bars| bars < 0) {
+                return None;
+            }
+            for i in (1..local.len()).rev() {
+                local[i - 1] = local[i - 1].max(local[i]);
+            }
+            let mut merged = vec![0; frontier.len() + local.len() - 1];
+            for (i, &a) in frontier.iter().enumerate() {
+                for (j, &b) in local.iter().enumerate() {
+                    merged[i + j] = merged[i + j].max(a + b);
+                }
+            }
+            frontier = merged;
+        }
+        Some(frontier)
+    }
+
     pub(super) fn new(model: &Model<'_>, state: &mut PlayerState) -> Option<Self> {
         let mut stations = Vec::new();
         let mut gold = None;
@@ -92,11 +189,13 @@ impl Work {
 
     pub(super) fn output(
         &self,
+        model: &Model<'_>,
         state: &mut PlayerState,
-        start: i64,
+        shifts: &[Shift],
         seconds: i64,
-        value: impl Fn(i64, i64) -> i128,
+        value: impl Fn(i64, i64) -> Option<i128>,
     ) -> Option<Output> {
+        let start = shifts[0].start;
         let mut shared = self.speed.total_rate.checked_mul(seconds)?;
         let single = self.speed.single_rate.checked_mul(seconds)?;
         let mut bars = 0;
@@ -128,22 +227,29 @@ impl Work {
             }
         }
         let points = shared / SCALE;
-        let bars = bars.min(points / self.gold.points);
-        let records = records.min(points / self.experience.points);
+        let mut bars = bars.min(points / self.gold.points);
+        let mut records = records.min(points / self.experience.points);
+        let frontier = self.station_frontier(model, state, shifts);
+        if let Some(limits) = &frontier {
+            bars = bars.min(limits[0]);
+            records = records.min(limits.len() as i64 - 1);
+        }
         // 固定经验批数后，剩余生产点全部用于赤金即为该切片的上界。
         if records > 10_000 {
             return None;
         }
         let objective = (0..=records)
-            .map(|n| {
-                let gold = bars.min((points - n * self.experience.points) / self.gold.points);
+            .filter_map(|n| {
+                let local = frontier.as_ref().map_or(bars, |limits| limits[n as usize]);
+                let gold = local.min((points - n * self.experience.points) / self.gold.points);
                 value(gold * self.gold.output, n * self.experience.output)
             })
-            .max()?;
+            .max();
         Some(Output {
             bars: bars * self.gold.output,
             exp: records * self.experience.output,
             objective,
+            station_frontier: frontier.is_some(),
         })
     }
 }
