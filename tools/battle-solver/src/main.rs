@@ -160,6 +160,10 @@ fn member(op: &Operator) -> Value {
 
 fn actions(out: &simulation::Outcome, roster: &[Operator]) -> Vec<Value> {
     out.actions.iter().map(|action| match *action {
+        Action::Crate { at, cell, cost } => json!({
+            "type":"stageDeploy", "at":at, "charId":"trap_001_crate", "name":"障碍物",
+            "cost":cost, "row":cell.row, "col":cell.col, "direction":"up"
+        }),
         Action::Deploy { at, choice } => {
             let op = &roster[choice.operator];
             json!({"type":"deploy", "at":at, "charId":op.char_id, "name":op.name, "cost":op.cost,
@@ -211,6 +215,8 @@ fn lightweight_report(
     info: &StageInfo,
     args: &Args,
     feedback: &feedback::Feedback,
+    raw_level: &Value,
+    original: &[Operator],
 ) -> Result<Value> {
     for op in choices.iter_mut().flatten() {
         stage.adjust_operator(op);
@@ -226,36 +232,94 @@ fn lightweight_report(
     } else {
         args.max_actions.min(128)
     };
-    let battle = Battle::new(
-        stage,
-        roster,
-        &upkeep,
-        usize::from(max_actions),
-        f64::from(args.max_seconds),
-        feedback,
+    let base = stage;
+    let evaluate = |stage: &level::Stage, opening: &[Action], budget: usize| -> Result<Value> {
+        let mut battle = Battle::new(
+            stage,
+            roster,
+            &upkeep,
+            usize::from(max_actions),
+            f64::from(args.max_seconds),
+            feedback,
+        );
+        ensure!(battle.expected > 0, "关卡没有可推演的敌人");
+        battle.opening = opening;
+        if let [Action::Crate { cell, .. }] = opening {
+            if feedback.lost_opening() {
+                if let Some(wave) = base.waves.first() {
+                    battle.crate_deadline = wave.spawns.iter().filter(|spawn| {
+                        let route = &base.routes[spawn.route];
+                        !route.flying && route.points.iter().any(|p| matches!(p, level::Waypoint::Move(c) if c == cell))
+                    }).map(|spawn| f64::from(spawn.time)).fold(f64::from(wave.duration), f64::min);
+                }
+            }
+        }
+        battle.opening_cost = opening.iter().map(|a| match a {
+            Action::Crate { cost, .. } => *cost as f32,
+            _ => 0.0,
+        }).sum();
+        let result = search::search(&battle, &prepared, budget, args.goal, 1);
+        let mut candidate = report(
+            result.plans.first().context("搜索未产生新的候选")?,
+            &battle,
+            info,
+            args,
+            &pkg.content_hash,
+            result.evaluations,
+        );
+        if args.native_trial && candidate["status"] == "not-found"
+            && candidate["prediction"]["finished"] == true
+            && candidate["actions"].as_array().is_some_and(|actions| !actions.is_empty())
+        {
+            candidate["status"] = json!("candidate");
+            candidate["trialReason"] = json!("simulationMiss");
+        }
+        Ok(candidate)
+    };
+    let budget = usize::from(args.max_evaluations);
+    let mut layouts = if args.estimate_fragments && budget >= 96 {
+        level::crate_variants(pkg, raw_level, info.difficulty)?
+    } else {
+        Vec::new()
+    };
+    let spacing = |layout: &level::CrateLayout| layout.redeploy.max(0.25) + 0.5;
+    layouts.retain(|layout| {
+        let n = layout.cells.len();
+        n > 0 && n < args.max_actions.min(128) as usize && layout.cost >= 0
+            && layout.cost as f32 * n as f32 <= stage.initial_dp
+            && (n - 1) as f64 * spacing(layout) + 0.5 <= f64::from(args.max_seconds)
+    });
+    // 优先试无装置方案。箱子和干员共享费用、动作和评估预算。
+    layouts.truncate((budget / 96).max(1));
+    let base_budget = budget / (layouts.len() + 1);
+    let mut best = evaluate(stage, &[], base_budget)?;
+    let mut used = best["evaluations"].as_u64().unwrap() as usize;
+    let rank = |r: &Value| (
+        r["status"] == "predicted", r["status"] == "candidate",
+        r["prediction"]["killed"].as_u64(), r["prediction"]["remainingLife"].as_i64(),
     );
-    ensure!(battle.expected > 0, "关卡没有可推演的敌人");
-    let result = search::search(&battle, &prepared, args.max_evaluations.into(), args.goal, 1);
-    let mut report = report(
-        result.plans.first().context("搜索未产生新的候选")?,
-        &battle,
-        info,
-        args,
-        &pkg.content_hash,
-        result.evaluations,
-    );
-    if args.native_trial && report["status"] == "not-found"
-        && report["prediction"]["finished"] == true
-        && report["actions"].as_array().is_some_and(|actions| !actions.is_empty())
-    {
-        report["status"] = json!("candidate");
-        report["trialReason"] = json!("simulationMiss");
+    for (i, layout) in layouts.iter().enumerate() {
+        if best["status"] == "predicted" || used >= budget {
+            break;
+        }
+        let mut changed = level::load_stage(pkg, &layout.level, true, info, original)?;
+        changed.warnings.push("按开局障碍物全部生效后重新寻路，落地前的行进偏差和装置冷却须实机确认".into());
+        let opening: Vec<_> = layout.cells.iter().enumerate().map(|(j, &cell)| {
+            Action::Crate { cell, cost: layout.cost, at: 0.5 + j as f64 * spacing(layout) }
+        }).collect();
+        let candidate = evaluate(&changed, &opening, (budget - used) / (layouts.len() - i))?;
+        used += candidate["evaluations"].as_u64().unwrap() as usize;
+        if rank(&candidate) > rank(&best) {
+            best = candidate;
+        }
     }
+    best["evaluations"] = json!(used);
+
     if !args.feedback.is_empty() {
-        report["feedback"] = serde_json::to_value(&feedback.failures)?;
-        report["feedbackSummary"] = feedback.summary();
+        best["feedback"] = serde_json::to_value(&feedback.failures)?;
+        best["feedbackSummary"] = feedback.summary();
     }
-    Ok(report)
+    Ok(best)
 }
 
 fn action_line(raw: &Value) -> String {
@@ -432,13 +496,7 @@ fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
     let skills = roster::skill_options(&pkg, &save, &roster)?;
     let report = if let Some(stage) = static_stage.as_ref() {
         lightweight_report(
-            &pkg,
-            stage,
-            skills,
-            &constraints,
-            &info,
-            args,
-            &feedback,
+            &pkg, stage, skills, &constraints, &info, args, &feedback, &raw_level, &roster,
         )?
     } else {
         ensure!(args.feedback.is_empty(), "演习反馈仅支持轻量搜索");

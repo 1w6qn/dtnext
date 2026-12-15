@@ -13,6 +13,9 @@ pub struct Battle<'a> {
     pub roster: &'a [Operator],
     pub upkeep: &'a [Option<DpUpkeep>],
     pub expected: usize,
+    pub opening: &'a [Action],
+    pub opening_cost: f32,
+    pub crate_deadline: f64,
     max_actions: usize,
     max_seconds: f64,
     // 从每个检查点到终点的剩余路程，用于索敌和比较未通关候选。
@@ -225,6 +228,9 @@ impl<'a> Battle<'a> {
             feedback,
             roster,
             upkeep,
+            opening: &[],
+            opening_cost: 0.0,
+            crate_deadline: 0.0,
             expected: stage.waves.iter().map(|w| w.spawns.len()).sum(),
             max_actions,
             max_seconds,
@@ -235,7 +241,7 @@ impl<'a> Battle<'a> {
     pub fn run(&self, plan: &[Deploy]) -> Outcome {
         let stage = self.stage;
         let mut result = Outcome {
-            actions: Vec::new(),
+            actions: self.opening.to_vec(),
             killed: 0,
             leaked: 0,
             life: stage.life_points,
@@ -248,7 +254,26 @@ impl<'a> Battle<'a> {
         };
         let mut units: Vec<Unit> = Vec::with_capacity(plan.len());
         let mut mobs = Vec::new();
-        let mut dp = stage.initial_dp;
+        let mut dp = stage.initial_dp - self.opening_cost;
+        let mut first_deploy = match self.opening.last() {
+            Some(Action::Crate { at, .. }) => at + 0.5,
+            _ => 0.5,
+        };
+        // 首波从其他线路到来时先保住开局，再在受影响的第一名敌人出生前用箱子改道。
+        let mut pending = None;
+        if let ([Action::Crate { cell, cost, .. }], Some(first)) = (self.opening, plan.first()) {
+            let op = &self.roster[first.operator];
+            let interval = f64::from(stage.dp_interval);
+            let need = (op.cost as f32 + *cost as f32 - stage.initial_dp).max(0.0).ceil();
+            if self.crate_deadline > 0.0 && interval > 0.0 && self.upkeep[first.operator].is_none()
+                && f64::from(need) * interval + 1.0 < self.crate_deadline.min(self.max_seconds)
+            {
+                result.actions.clear();
+                dp = stage.initial_dp;
+                first_deploy = 0.5;
+                pending = Some((*cell, *cost));
+            }
+        }
         let mut next_dp = f64::from(stage.dp_interval);
         let mut next_upkeep = f64::INFINITY;
         let mut wave_index = 0;
@@ -325,9 +350,19 @@ impl<'a> Battle<'a> {
                 }
             }
             // 同一刻只下一个干员，输出的顺序可按游戏内操作逐步执行。
-            if let Some(&choice) = plan.get(units.len()) {
+            if let (Some((cell, cost)), Some(first)) = (pending, units.first()) {
+                if now >= self.crate_deadline || now > self.max_seconds || result.actions.len() >= self.max_actions {
+                    break;
+                }
+                if now >= first.placed_at + 0.5 && dp >= cost as f32 {
+                    dp -= cost as f32;
+                    result.actions.push(Action::Crate { at: now, cell, cost });
+                    pending = None;
+                    first_deploy = now + 0.5;
+                }
+            } else if let Some(&choice) = plan.get(units.len()) {
                 let op = &self.roster[choice.operator];
-                if now >= 0.5
+                if now >= first_deploy
                     && now <= self.max_seconds
                     && result.actions.len() < self.max_actions
                     && dp >= op.cost as f32
@@ -385,6 +420,11 @@ impl<'a> Battle<'a> {
                 result.finished = true;
                 break;
             }
+        }
+        if pending.is_some() {
+            result.finished = false;
+            result.deployed = 0;
+            return result;
         }
         result.deployed = units.len();
         result

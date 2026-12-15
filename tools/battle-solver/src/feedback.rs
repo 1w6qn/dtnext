@@ -47,6 +47,7 @@ pub struct Feedback {
     delays: BTreeMap<usize, Vec<Delay>>,
     blocked: BTreeMap<Cell, Vec<Vec<(String, Cell)>>>,
     token_sites: BTreeMap<String, BTreeSet<Cell>>,
+    token_conflicts: BTreeMap<Cell, BTreeSet<String>>,
 }
 
 struct Delay {
@@ -144,6 +145,10 @@ impl Feedback {
                             .nth(2)
                             .is_some_and(|code| token.split('_').nth(2) == Some(code))
                         {
+                            self.token_conflicts
+                                .entry(tile)
+                                .or_default()
+                                .insert(d.char_id.clone());
                             self.token_sites
                                 .entry(d.char_id.clone())
                                 .or_default()
@@ -177,7 +182,9 @@ impl Feedback {
         }
         // 首漏之后才上场的干员没有参与这次防守，不能据此降低其选位评分。
         let until = failure.first_leak["time"].as_f64().unwrap_or(f64::INFINITY);
-        if failure.cause == "settlement" || !failure.first_leak.is_null() {
+        if matches!(failure.cause.as_str(), "settlement" | "replayDefeat")
+            || !failure.first_leak.is_null()
+        {
             for deploy in &failure.deployments {
                 if deploy.timestamp <= until {
                     self.weak_sites
@@ -221,6 +228,28 @@ impl Feedback {
         })
     }
 
+    // 换过开局后陷阱仍可能占据同格，优先在疑似来源上场前部署或改用其他格。
+    pub fn tile_weight(
+        &self,
+        tile: Cell,
+        choices: &[crate::model::Deploy],
+        roster: &[Operator],
+    ) -> f64 {
+        if self.token_conflicts.get(&tile).is_some_and(|owners| {
+            choices
+                .iter()
+                .any(|d| owners.contains(&roster[d.operator].char_id))
+        }) {
+            0.05
+        } else {
+            1.0
+        }
+    }
+
+    pub fn lost_opening(&self) -> bool {
+        self.failures.iter().any(|f| f.first_leak["kills"] == 0)
+    }
+
     // 多次开局零杀即漏怪时换首发，仍保留该干员后续上场的机会。
     pub fn opening_weight(&self, op: &Operator) -> f64 {
         let early = self
@@ -245,6 +274,10 @@ impl Feedback {
     // 已执行完所有操作仍漏怪时，尝试在首漏前补一人。受限题允许退回较小的可行队。
     pub fn reinforcement(&self) -> Option<(usize, f64)> {
         self.failures.iter().rev().find_map(|failure| {
+            if failure.cause == "replayDefeat" {
+                // 重放终局有明确漏怪但没有首漏时刻，不能套用初战的时间。
+                return Some((failure.deployments.len() + 1, f64::INFINITY));
+            }
             if failure.cause != "settlement" {
                 return None;
             }
@@ -259,6 +292,10 @@ impl Feedback {
     }
 
     pub fn site_weight(&self, op: &Operator, cell: Cell) -> f64 {
+        // 同一来源在不同格子阻断过后续操作，换一名干员比继续猜陷阱落点更可靠。
+        if self.token_conflicts.values().filter(|ids| ids.contains(&op.char_id)).nth(1).is_some() {
+            return 0.02;
+        }
         if self
             .token_sites
             .get(&op.char_id)
@@ -370,7 +407,27 @@ impl Failure {
                 }),
             "初战已确认动作与计划不符"
         );
+        let mut divergence = first.clone();
         let cause = match (state["status"].as_str(), first["phase"].as_str()) {
+            (Some("observed_finish"), None) if state["goalMet"] == true => {
+                let raw = fs::read(dir.join("replay.json")).context("缺少复验结算")?;
+                let sha = digest(&raw);
+                ensure!(
+                    result.get("replaySha256").is_none_or(|v| v == &sha),
+                    "复验摘要不一致"
+                );
+                let replay: Value = serde_json::from_slice(&raw)?;
+                let last = &replay["state"];
+                let speed = attempt["speed"].as_str().context("缺少倍率")?.parse()?;
+                ensure!(
+                    crate::practice::replay_defeat(plan, state, last, speed),
+                    "仅接受已执行完整日志且明确漏怪战败的复验"
+                );
+                divergence = last["firstDivergence"].clone();
+                divergence["replayOutcome"] = last["replayOutcome"].clone();
+                divergence["replaySha256"] = json!(sha);
+                "replayDefeat"
+            }
             (Some("observed_finish"), Some("settlement")) if state["goalMet"] == false => {
                 ensure!(operations.len() == actions.len(), "结算反馈缺少执行记录");
                 "settlement"
@@ -418,7 +475,7 @@ impl Failure {
                     _ => "operation",
                 }
             }
-            _ => bail!("仅接受初战操作或结算失败，不能用配置、停止、超时或复验错误修正战术"),
+            _ => bail!("仅接受初战操作或结算失败及明确的复验漏怪战败"),
         };
         let skills = plan["squad"]
             .as_array()
@@ -438,11 +495,11 @@ impl Failure {
             seed: state["seed"].as_i64().context("缺少初战种子")?,
             elapsed_ms: result["elapsedMs"].as_u64().context("缺少实机耗时")?,
             cause: cause.into(),
-            first_divergence: first.clone(),
+            first_divergence: divergence,
             first_leak: state["firstLeak"].clone(),
             deployments: operations
                 .iter()
-                .filter(|a| a["op"] == 0)
+                .filter(|a| a["op"] == 0 && a["charId"] != "trap_001_crate")
                 .cloned()
                 .map(serde_json::from_value)
                 .collect::<Result<_, _>>()?,

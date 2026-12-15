@@ -6,7 +6,9 @@ use dtnext_data::Package;
 use serde_json::Value;
 
 use crate::{roster::Operator, Cell, Placement};
+mod crates;
 mod runes;
+pub use crates::{crate_variants, CrateLayout};
 
 #[derive(Clone)]
 pub struct Stage {
@@ -1469,14 +1471,7 @@ pub fn native_geometry(
                     }
                     let panel = match enemy_panel(&fields, speed_scale) {
                         Ok(mut panel) => {
-                            if !packed_runes.is_empty() {
-                                rules.adjust_enemy(
-                                    &spawn.enemy,
-                                    &fields,
-                                    &mut panel,
-                                    speed_scale,
-                                )?;
-                            }
+                            rules.adjust_enemy(&spawn.enemy, &fields, &mut panel, speed_scale)?;
                             Some(panel)
                         }
                         Err(error) if error.is::<NativeOnly>() => {
@@ -1690,6 +1685,9 @@ pub fn load_stage(
             }
             "ebuff_skill_cd" if estimate_fragments => {
                 warnings.insert("关卡改变敌方技能冷却，轻量模型不模拟敌方技能，需实机复验".into());
+            }
+            "ebuff_weight" if estimate_fragments => {
+                warnings.insert("关卡改变敌方重量，轻量模型不模拟推拉位移，需实机复验".into());
             }
             _ => bail!(NativeOnly(format!("关卡符文 {key} 需要原生推演"))),
         }
