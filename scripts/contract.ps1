@@ -1,4 +1,5 @@
 # contract-gen: regenerate (default), -Check to verify freshness, -Report for surface coverage.
+[CmdletBinding()]
 param([switch]$Check, [switch]$Report, [switch]$RouteIndex)
 . (Join-Path $PSScriptRoot 'env.ps1')
 $proj = Split-Path -Parent $PSScriptRoot

@@ -4,22 +4,18 @@ Rust 编写的明日方舟（Arknights）私服服务端，含游戏 API、Web �
 
 ## 快速开始
 
-在仓库根目录使用 PowerShell 7+。脚本使用 `tmp/rust` 下的工具链，换机器时核对[环境脚本](scripts/env.ps1)和 [MinGW 路径](.cargo/config.toml)。
+在仓库根目录用 PowerShell 7+ 运行[开发入口](dev.ps1)。脚本使用 `tmp/rust` 下的工具链，换机器时核对[环境脚本](scripts/env.ps1)和 [MinGW 路径](.cargo/config.toml)。
 
 ```powershell
-pwsh -NoProfile -File scripts/build.ps1 -ServerOnly
-. ./scripts/env.ps1
-./target/debug/dtnext.exe --config config/dtnext.toml
+./dev.ps1 run
 ```
 
-去掉 `-ServerOnly` 可构建整个工作区，两种方式均可追加 `-Release`。开发构建仅保留工作区代码的调试行号。需要查看局部变量时，构建前设置 `$env:CARGO_PROFILE_DEV_DEBUG = '2'`。
-
-通过 `--config` 加载[开发配置](config/dtnext.toml)后，游戏 API 监听 `127.0.0.1:8443`，[管理控制台](http://127.0.0.1:8444/console)凭据在 `run/admin-token`，分片日志与状态库在 `run/logs`。
+默认增量构建并启动服务端，加载[开发配置](config/dtnext.toml)。游戏 API 监听 `127.0.0.1:8443`，[管理控制台](http://127.0.0.1:8444/console)凭据在 `run/admin-token`，分片日志与状态库在 `run/logs`。
 
 默认使用最小玩家状态。联调时可在配置中设置 `package` 和 `seed_save`，或直接指定[内容包](docs/resource-updates.md)和[存档](docs/data/02-player-state.md#官服存档导入)。
 
 ```powershell
-cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<content_hash>" --seed-save "<player.json>"
+./dev.ps1 run server --package "data/pkg/<content_hash>" --seed-save "<player.json>"
 ```
 
 ## Windows 桌面与 PC 客户端
@@ -28,4 +24,6 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<cont
 
 ## 代码导航
 
-[源码与工具](docs/README.md#常用代码定位) · [分层架构](docs/design.md#2-分层架构) · [开发约定](AGENTS.md) · [配置说明](docs/configuration.md) · [文档导航](docs/README.md)
+`./dev.ps1 help` 列出任务和工具，`./dev.ps1 check -Plan` 预览本地改动对应的检查项。
+
+[源码与工具](docs/README.md#常用代码定位) · [分层架构](docs/design.md#2-分层架构) · [开发约定](AGENTS.md#按需构建与检查) · [配置说明](docs/configuration.md) · [文档导航](docs/README.md)
