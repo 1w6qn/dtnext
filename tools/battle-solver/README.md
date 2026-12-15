@@ -1,6 +1,6 @@
 # 战斗求解器
 
-见[验收标准](acceptance.md)，按单局原生复验、固定关卡组成绩和异常场景分别判定。运行前先按[客户端演习说明](../il2cpp-bridge/docs/client-solver.md)准备隔离环境。
+[最终能力验收标准](acceptance.md)涵盖全关卡、自动编队、极限练度、求解效率和实机复现。以下说明当前可用功能。运行前先按[客户端演习说明](../il2cpp-bridge/docs/client-solver.md)准备隔离环境。
 
 ## 在真实客户端运行
 
