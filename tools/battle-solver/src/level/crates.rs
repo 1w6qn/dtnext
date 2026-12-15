@@ -67,7 +67,7 @@ pub fn crate_variants(pkg: &Package, level: &Value, difficulty: u64) -> Result<V
             .with_context(|| format!("障碍物缺少有效的 {key}"))
     };
     let mut warnings = BTreeSet::new();
-    let mut occupied = unavailable_tiles(level, LevelUse::StaticBattle, &mut warnings)?;
+    let mut occupied = unavailable_tiles(level, LevelUse::StaticBattle, &mut warnings, None)?;
     let Some(cost) =
         runes::crate_rules(level, difficulty, CRATE, trap, stat("Cost")?, &mut occupied)?
     else {
