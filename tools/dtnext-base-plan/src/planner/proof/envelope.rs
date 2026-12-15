@@ -9,6 +9,7 @@ pub(super) struct Envelope {
     imported: i64,
     price: i64,
     long_bonus: Option<i64>,
+    pub(super) long_orders: Option<rules::trading::LongOrderBound>,
     production: i128,
     weights: (i128, i128),
     pub(super) work: Option<work::Work>,
@@ -23,7 +24,12 @@ pub(super) struct Ceiling {
 }
 
 impl Envelope {
-    pub(super) fn new(model: &Model<'_>, state: &mut PlayerState, start: i64) -> Option<Self> {
+    pub(super) fn new(
+        model: &Model<'_>,
+        state: &mut PlayerState,
+        shifts: &[Shift],
+    ) -> Option<Self> {
+        let start = shifts.first()?.start;
         let opts = model.options;
         if opts.orundum.is_some() || opts.max_drones > 0 || opts.drain_natural_drones {
             return None;
@@ -44,6 +50,7 @@ impl Envelope {
             .is_some_and(|t| t <= start);
         let mut factory = BTreeMap::new();
         let mut trade = BTreeMap::new();
+        let mut stock_limit = 0;
         let rate = model.tick.trading.gold_rate;
         // 放宽等级条件覆盖已解锁的所有档位。没有零交付技能时，可直接给每根赤金定价。
         let mut free_orders = false;
@@ -78,6 +85,7 @@ impl Envelope {
             premium: 0,
             imported: 0,
             price: rate,
+            long_orders: None,
             long_bonus: (!free_orders
                 && !two_bar_special
                 && rate >= rules::trading::DEFAULT_GOLD_RATE)
@@ -171,6 +179,7 @@ impl Envelope {
                     let slots = limit
                         .max(room["stockLimit"].as_i64().unwrap_or(0))
                         .max(stock.len() as i64);
+                    stock_limit = stock_limit.max(slots);
                     bounds.lmd = bounds.lmd.saturating_add(slots.saturating_mul(peak));
                     // 普通/违约订单按实耗赤金计价，长单至少耗四根。两根赤金的
                     // 特殊单至多支付三根的价值。低汇率下固定收益可能更高，放弃折价。
@@ -197,7 +206,58 @@ impl Envelope {
                 .max(weights.1 * i128::from(exp));
         }
         bounds.work = work::Work::new(model, state);
+        if bounds.work.is_some() && bounds.long_bonus.is_some_and(|b| b > 0) {
+            if let Some(last) = shifts.iter().rposition(|s| s.visit_at_end) {
+                let durations: Vec<_> = shifts[..=last].iter().map(|s| s.end - s.start).collect();
+                bounds.long_orders = rules::trading::LongOrderBound::new(
+                    model.package,
+                    state,
+                    start,
+                    &durations,
+                    stock_limit,
+                );
+            }
+        }
         Some(bounds)
+    }
+
+    fn remaining_premiums(
+        &self,
+        model: &Model<'_>,
+        state: &mut PlayerState,
+        shifts: &[Shift],
+    ) -> Option<i64> {
+        let bound = self.long_orders.as_ref()?;
+        let periods = shifts.iter().rposition(|s| s.visit_at_end)? + 1;
+        let first = bound.full_orders.len().checked_sub(periods)?;
+        if first == 0 {
+            return Some(bound.max_orders);
+        }
+        // 前面班次的工时不能转移。只保留已成单、锁单和可能尚在计时的导入单。
+        let mut remaining = bound.full_orders[first..].iter().sum::<i64>() + periods as i64 - 1;
+        let mut legacy = 0;
+        let rate = model.tick.trading.gold_rate;
+        for r in model.rooms.iter().filter(|r| r.kind == "TRADING") {
+            let room = state.get(&["building", "rooms", "TRADING", &r.id])?;
+            if room["lastUpdateTime"].as_i64()? < shifts[0].start {
+                return None;
+            }
+            let pending = rules::ext::ext_get(state, &["building", "pendingTrade", &r.id]);
+            for order in room["stock"].as_array()?.iter().chain(pending.iter()) {
+                if gold_order(&r.id, order).is_some_and(|o| o.lmd > o.cost.saturating_mul(rate)) {
+                    remaining += 1;
+                }
+            }
+            let next = &room["next"];
+            if pending.is_none() && next["processPoint"].as_f64()? < next["maxPoint"].as_f64()? {
+                legacy += 1;
+            }
+            // 换人前还可能以旧班人员锁一单。
+            if room_ids(state, &r.id).contains(&bound.holder) {
+                remaining += 1;
+            }
+        }
+        Some(remaining + legacy.min(bound.imported_clocks))
     }
 
     pub(super) fn ceiling(
@@ -261,6 +321,29 @@ impl Envelope {
         let mut joint = opening + i128::from(visits) * self.production;
         let mut exp = self.exp.saturating_mul(visits);
         let mut bars = self.bars.saturating_mul(visits);
+        let order_budget = self.long_orders.as_ref().map_or(i64::MAX, |bound| {
+            let remaining = self
+                .remaining_premiums(model, &mut top.state, shifts)
+                .unwrap_or(bound.max_orders)
+                .min(bound.max_orders);
+            // 导入收益另计，无法区分其来源时不扣次。没有明细的步骤同样放宽。
+            if self.imported != 0 {
+                return remaining;
+            }
+            let used = node
+                .steps
+                .iter()
+                .filter_map(|step| step.details.as_ref())
+                .flat_map(|s| &s.deliver_at_end)
+                .filter(|o| {
+                    o["goldBars"]
+                        .as_i64()
+                        .zip(o["lmd"].as_i64())
+                        .is_some_and(|(n, v)| v > n.saturating_mul(model.tick.trading.gold_rate))
+                })
+                .count();
+            remaining.min((bound.max_orders - used as i64).max(0))
+        });
         let cash = |bars: i64, batches: bool| {
             let available = bars.saturating_sub(keep).max(0);
             // 只有长单能溢价时，每领取一次加成至少需要四根。
@@ -268,10 +351,10 @@ impl Envelope {
                 Some(bonus) if batches => {
                     let unit = i128::from(model.tick.trading.gold_rate);
                     let bonus = i128::from(bonus);
-                    let mut payout =
-                        i128::from(available) * unit + i128::from(available / 4) * bonus;
+                    let count = (available / 4).min(order_budget);
+                    let mut payout = i128::from(available) * unit + i128::from(count) * bonus;
                     // 普通单最少两根。余一根时只能放弃这根，或少领一笔溢价。
-                    if available % 4 == 1 {
+                    if available - count * 4 == 1 {
                         payout -= if available == 1 {
                             unit
                         } else {

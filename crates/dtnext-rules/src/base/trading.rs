@@ -31,6 +31,9 @@ use serde_json::{json, Value};
 use crate::room_speed::{stable_points, work_ratio};
 use crate::RuleError;
 
+mod long_bound;
+pub use long_bound::LongOrderBound;
+
 /// building_data 表名与根记录类名。
 pub const BUILDING_TABLE: &str = "building_data";
 const BUILDING_ROOT_CLASS: &str = "clz_Torappu_BuildingData";
@@ -986,7 +989,7 @@ fn direct_order_limit_points(description: &str) -> Option<i64> {
     }
 }
 
-fn named_order_limit(buff: &ActiveBuff) -> Option<(&str, i64)> {
+pub(crate) fn named_order_limit(buff: &ActiveBuff) -> Option<(&str, i64)> {
     if !buff.buff_id.starts_with("control_meeting&ord") {
         return None;
     }
@@ -995,7 +998,7 @@ fn named_order_limit(buff: &ActiveBuff) -> Option<(&str, i64)> {
     Some((name, direct_order_limit_points(clause)?))
 }
 
-fn static_order_limit(buff: &ActiveBuff, level: i64) -> Option<i64> {
+pub(crate) fn static_order_limit(buff: &ActiveBuff, level: i64) -> Option<i64> {
     let id = buff.buff_id.as_str();
     let desc = buff.description.as_str();
     if id.starts_with("trade_ord_limit_count")

@@ -276,7 +276,7 @@ pub(super) fn run(
             seconds[i + 1] + s.end - s.start
         };
     }
-    let envelope = envelope::Envelope::new(model, &mut initial.state.fork(), shifts[0].start);
+    let envelope = envelope::Envelope::new(model, &mut initial.state.fork(), shifts);
     let ceiling = envelope
         .as_ref()
         .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true));
@@ -474,6 +474,10 @@ pub(super) fn run(
             let speed = &envelope.as_ref()?.work.as_ref()?.speed;
             Some(json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars,
                 "stationFrontier":n.station_frontier,
+                "longOrders":envelope.as_ref()?.long_orders.as_ref().map(|bound|json!({
+                    "holder":bound.holder,"maxOrders":bound.max_orders,"ratesPer10000":bound.rates,
+                    "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders
+                })),
                 "seconds":seconds[0],"totalRatePer10000":speed.total_rate,
                 "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms}))
         }),
