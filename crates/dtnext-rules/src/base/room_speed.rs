@@ -25,6 +25,9 @@ use crate::mood::{
 };
 use crate::RuleError;
 
+mod ceiling;
+pub use ceiling::{manufacture_speed_ceiling, ManufactureSpeedCeiling};
+
 const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];
 const TRADE_GOLD_LINE_GLOBAL: &[&str] = &["building", "tradeGoldLineGlobalAt"];
 const MULTI_RESOURCE_SPEED: &[&str] = &["building", "multiResourceSpeedSince"];

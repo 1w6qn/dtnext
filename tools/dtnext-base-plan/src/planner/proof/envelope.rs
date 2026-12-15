@@ -1,4 +1,4 @@
-//! 忽略工时和技能冲突，同时用仓容与赤金收支两种松弛限制剩余收益。
+//! 取仓容、赤金收支与生产工时松弛的交集。
 use super::*;
 
 pub(super) struct Envelope {
@@ -8,13 +8,16 @@ pub(super) struct Envelope {
     premium: i64,
     imported: i64,
     price: i64,
+    long_bonus: Option<i64>,
     production: i128,
     weights: (i128, i128),
+    pub(super) work: Option<work::Work>,
 }
 
 pub(super) struct Ceiling {
     pub(super) top: Node,
     pub(super) rank: candidates::Rank,
+    pub(super) capacity: Option<Value>,
 }
 
 impl Envelope {
@@ -73,8 +76,13 @@ impl Envelope {
             premium: 0,
             imported: 0,
             price: rate,
+            long_bonus: (!free_orders
+                && !two_bar_special
+                && rate >= rules::trading::DEFAULT_GOLD_RATE)
+                .then_some(0),
             production: 0,
             weights,
+            work: None,
         };
         for r in &model.rooms {
             let id = r.id.as_str();
@@ -155,6 +163,9 @@ impl Envelope {
                         }
                     }
                     let peak = gain.max(imported);
+                    if let Some(bonus) = &mut bounds.long_bonus {
+                        *bonus = (*bonus).max(gain - rate.checked_mul(4)?);
+                    }
                     let slots = limit
                         .max(room["stockLimit"].as_i64().unwrap_or(0))
                         .max(stock.len() as i64);
@@ -183,14 +194,24 @@ impl Envelope {
             bounds.production += (weights.0 * i128::from(bars.checked_mul(bounds.price)?))
                 .max(weights.1 * i128::from(exp));
         }
+        bounds.work = work::Work::new(model, state);
         Some(bounds)
     }
 
-    pub(super) fn ceiling(&self, model: &Model<'_>, node: &Node, visits: i64) -> Ceiling {
+    pub(super) fn ceiling(
+        &self,
+        model: &Model<'_>,
+        node: &Node,
+        visits: i64,
+        start: i64,
+        seconds: i64,
+        report: bool,
+    ) -> Ceiling {
         let mut top = node.fork();
         if visits == 0 {
             return Ceiling {
                 rank: model.rank(&top, true),
+                capacity: None,
                 top,
             };
         }
@@ -228,25 +249,60 @@ impl Envelope {
             .premium
             .saturating_mul(visits)
             .saturating_add(self.imported);
-        let joint = wl
+        let opening = wl
             * (i128::from(node.lmd)
                 + i128::from(extra)
                 + i128::from(top.bars.saturating_sub(keep)) * i128::from(rate))
-            + we * i128::from(top.exp)
-            + i128::from(visits) * self.production;
-        top.exp = top.exp.saturating_add(self.exp.saturating_mul(visits));
-        top.bars = top.bars.saturating_add(self.bars.saturating_mul(visits));
-        let cash = top
-            .bars
-            .saturating_sub(keep)
-            .max(0)
-            .saturating_mul(rate)
-            .saturating_add(extra);
-        top.lmd = top
-            .lmd
-            .saturating_add(cash.min(self.lmd.saturating_mul(visits)));
+            + we * i128::from(top.exp);
+        let mut joint = opening + i128::from(visits) * self.production;
+        let mut exp = self.exp.saturating_mul(visits);
+        let mut bars = self.bars.saturating_mul(visits);
+        let cash = |bars: i64, batches: bool| {
+            let available = bars.saturating_sub(keep).max(0);
+            // 只有长单能溢价时，每领取一次加成至少需要四根，尾数按普通价结算。
+            let gain = match self.long_bonus {
+                Some(bonus) if batches => available
+                    .saturating_mul(model.tick.trading.gold_rate)
+                    .saturating_add((available / 4).saturating_mul(bonus)),
+                _ => available.saturating_mul(rate),
+            };
+            gain.saturating_add(extra)
+                .min(self.lmd.saturating_mul(visits))
+        };
+        let value = |gold: i64, xp: i64| {
+            let lmd = top
+                .lmd
+                .saturating_add(cash(top.bars.saturating_add(gold.min(bars)), true));
+            wl * i128::from(lmd) + we * i128::from(top.exp.saturating_add(xp.min(exp)))
+        };
+        let mut capacity = None;
+        let mut applied = false;
+        if let Some(output) = self
+            .work
+            .as_ref()
+            .and_then(|w| w.output(&mut top.state, start, seconds, value))
+        {
+            applied = true;
+            if report {
+                let stock = top.bars.saturating_add(bars);
+                let lmd = top.lmd.saturating_add(cash(stock, false));
+                let xp = top.exp.saturating_add(exp);
+                let objective = (wl * i128::from(lmd) + we * i128::from(xp)).min(joint);
+                capacity = Some(json!({"objective":objective,"lmd":lmd,"exp":xp,"goldBars":stock}));
+            }
+            exp = exp.min(output.exp);
+            bars = bars.min(output.bars);
+            joint = joint.min(output.objective);
+        }
+        top.exp = top.exp.saturating_add(exp);
+        top.bars = top.bars.saturating_add(bars);
+        top.lmd = top.lmd.saturating_add(cash(top.bars, applied));
         let mut rank = model.rank(&top, true);
         rank.0 = rank.0.min(joint);
-        Ceiling { top, rank }
+        Ceiling {
+            top,
+            rank,
+            capacity,
+        }
     }
 }

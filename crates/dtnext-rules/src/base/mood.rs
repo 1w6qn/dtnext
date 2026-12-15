@@ -16,6 +16,9 @@ pub use crate::building_skills::{
 pub(crate) use crate::building_skills::active_buffs_with_slot_selection;
 use crate::building_skills::{BUFFS_CONTAINER, BUILDING_TABLE};
 
+mod control_ceiling;
+pub(crate) use control_ceiling::manufacture_control_ceiling;
+
 /// 心情上限（raw AP）。
 pub const MAX_AP: i64 = 8_640_000;
 const BUILDING_AP_FIX: &[&str] = &["building", "preciseApReadSince"];
