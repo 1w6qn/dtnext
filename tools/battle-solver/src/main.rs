@@ -20,6 +20,7 @@ mod revise;
 mod roster;
 mod search;
 mod simulation;
+mod tactics;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -97,6 +98,9 @@ struct Args {
     /// 离线模拟次数上限，原生搜索时为快速筛选的候选上限
     #[arg(long, default_value_t = DEFAULT_EVALUATION_BUDGET, value_parser = clap::value_parser!(u16).range(1..=2000))]
     max_evaluations: u16,
+    /// 首轮未达标后追加的模拟预算，用于补防、留技和撤退换位。
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u16).range(0..=2000))]
+    refine_evaluations: u16,
     /// 原生引擎的随机种子
     #[arg(long, default_value_t = 1, allow_hyphen_values = true)]
     seed: i32,
@@ -164,9 +168,14 @@ fn actions(out: &simulation::Outcome, roster: &[Operator]) -> Vec<Value> {
             "type":"stageDeploy", "at":at, "charId":"trap_001_crate", "name":"障碍物",
             "cost":cost, "row":cell.row, "col":cell.col, "direction":"up"
         }),
-        Action::Deploy { at, choice } => {
+        Action::Retreat { at, choice } => {
             let op = &roster[choice.operator];
-            json!({"type":"deploy", "at":at, "charId":op.char_id, "name":op.name, "cost":op.cost,
+            json!({"type":"retreat","at":at,"charId":op.char_id,"name":op.name,
+                "row":choice.cell.row,"col":choice.cell.col})
+        }
+        Action::Deploy { at, choice, cost } => {
+            let op = &roster[choice.operator];
+            json!({"type":"deploy", "at":at, "charId":op.char_id, "name":op.name, "cost":cost,
                 "row":choice.cell.row, "col":choice.cell.col, "direction":choice.direction, "facing":choice.direction.label()})
         }
         Action::Skill { at, operator } => {
@@ -258,7 +267,12 @@ fn lightweight_report(
             Action::Crate { cost, .. } => *cost as f32,
             _ => 0.0,
         }).sum();
-        let result = search::search(&battle, &prepared, budget, args.goal, 1);
+        let mut result = search::search(&battle, &prepared, budget, args.goal, 1);
+        let first_pass = result.evaluations;
+        let was_complete = result.plans.first().is_some_and(|p| p.outcome.finished);
+        if opening.is_empty() {
+            tactics::refine(&battle, &prepared, &mut result, args.refine_evaluations.into(), args.goal);
+        }
         let mut candidate = report(
             result.plans.first().context("搜索未产生新的候选")?,
             &battle,
@@ -267,6 +281,12 @@ fn lightweight_report(
             &pkg.content_hash,
             result.evaluations,
         );
+        candidate["refineEvaluations"] = json!(result.evaluations - first_pass);
+        candidate["firstPassFinished"] = json!(was_complete);
+        if !stage.trial_mechanics.is_empty() {
+            candidate["trialMechanics"] = json!(stage.trial_mechanics);
+            candidate["status"] = json!("not-found");
+        }
         if !stage.trial_devices.is_empty() {
             candidate["trialDevices"] = json!(stage.trial_devices);
             candidate["status"] = json!("not-found");
@@ -276,7 +296,9 @@ fn lightweight_report(
             && candidate["actions"].as_array().is_some_and(|actions| !actions.is_empty())
         {
             candidate["status"] = json!("candidate");
-            candidate["trialReason"] = json!(if stage.trial_devices.is_empty() {
+            candidate["trialReason"] = json!(if !stage.trial_mechanics.is_empty() {
+                "unmodeledMechanics"
+            } else if stage.trial_devices.is_empty() {
                 "simulationMiss"
             } else {
                 "unmodeledDevices"
@@ -301,7 +323,8 @@ fn lightweight_report(
     layouts.truncate((budget / 96).max(1));
     let base_budget = budget / (layouts.len() + 1);
     let mut best = evaluate(stage, &[], base_budget)?;
-    let mut used = best["evaluations"].as_u64().unwrap() as usize;
+    let extra = best["refineEvaluations"].as_u64().unwrap() as usize;
+    let mut used = best["evaluations"].as_u64().unwrap() as usize - extra;
     let rank = |r: &Value| (
         r["status"] == "predicted", r["status"] == "candidate",
         r["prediction"]["killed"].as_u64(), r["prediction"]["remainingLife"].as_i64(),
@@ -321,7 +344,8 @@ fn lightweight_report(
             best = candidate;
         }
     }
-    best["evaluations"] = json!(used);
+    best["evaluations"] = json!(used + extra);
+    best["refineEvaluations"] = json!(extra);
 
     if !args.feedback.is_empty() {
         best["feedback"] = serde_json::to_value(&feedback.failures)?;
@@ -439,13 +463,64 @@ fn show(r: &Value) {
     }
 }
 
-fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
+struct Account {
+    roster: Vec<Operator>,
+    skills: Vec<Vec<Operator>>,
+    hash: String,
+    owned: bool,
+}
+
+impl Account {
+    fn load(pkg: &dtnext_data::Package, path: &std::path::Path) -> Result<Self> {
+        let (save, hash) = input::read_roster(path)?;
+        let roster = roster::load_roster(pkg, &save)?;
+        let skills = roster::skill_options(pkg, &save, &roster)?;
+        Ok(Self { roster, skills, hash, owned: save.chars.is_some() && save.explicit.is_none() })
+    }
+}
+
+struct Worker {
+    release: dtnext_data::resources::OpenedRelease,
+    account: Account,
+}
+
+// 同一进程只接受一个固定账号的离线任务。各关独立封存，不共享地图、反馈和搜索状态。
+fn worker(mut argv: impl Iterator<Item = std::ffi::OsString>) -> Result<ExitCode> {
+    use std::io::{BufRead, Write};
+    let path = PathBuf::from(argv.next().context("缺少名单路径")?);
+    ensure!(argv.next().is_none(), "批量进程只接收名单路径");
+    let release = practice::current()?;
+    let account = Account::load(release.package.as_ref().context("发布缺少内容包")?, &path)?;
+    ensure!(account.owned, "批量演习需要账号实际名单");
+    let worker = Worker { release, account };
+    for line in std::io::stdin().lock().lines() {
+        let options: Vec<String> = serde_json::from_str(&line?)?;
+        let args = Args::try_parse_from(std::iter::once("battle-solver".to_owned()).chain(options))?;
+        ensure!(args.roster == path && args.run_dir.is_some() && args.package.is_none()
+            && args.custom_content.is_none() && args.export_dir.is_none() && args.draft_index.is_none()
+            && args.matrix_score.is_none(), "批量题面不一致");
+        let code = match practice::solve(args, Some(&worker)) {
+            Ok(code) if code == ExitCode::SUCCESS => 0,
+            Ok(code) if code == ExitCode::from(1) => 1,
+            _ => 2,
+        };
+        println!("{code}");
+        std::io::stdout().flush()?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn solve(args: &Args, run: Option<&practice::Run>, worker: Option<&Worker>) -> Result<ExitCode> {
     let exact_native = args.draft_index.is_some();
-    let pkg = input::package(
-        args.package.as_deref(),
-        args.custom_content.as_deref(),
-        args.matrix_score.is_some(),
-    )?;
+    let standalone;
+    let account;
+    let (pkg, data) = if let Some(w) = worker {
+        (w.release.package.as_ref().context("发布缺少内容包")?, &w.account)
+    } else {
+        standalone = input::package(args.package.as_deref(), args.custom_content.as_deref(), args.matrix_score.is_some())?;
+        account = Account::load(&standalone, &args.roster)?;
+        (&standalone, &account)
+    };
     let label = args.stage.trim();
     let info = if let Some(score) = args.matrix_score {
         ensure!(exact_native, "全息作战矩阵需要 --draft-index");
@@ -475,7 +550,7 @@ fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
             info.level_id
         );
     }
-    let (save, roster_hash) = input::read_roster(&args.roster)?;
+    let roster_hash = &data.hash;
     let constraints = args.constraints.as_deref().map(input::read_json).transpose()?
         .map(serde_json::from_value::<constraints::Constraints>).transpose()?.unwrap_or_default();
     let feedback = if let Some(run) = run {
@@ -483,9 +558,9 @@ fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
     } else {
         feedback::Feedback::default()
     };
-    ensure!(args.constraints.is_none() || (save.explicit.is_none() && save.chars.is_some()),
+    ensure!(args.constraints.is_none() || data.owned,
         "编队约束需要实存档的 troop.chars");
-    let roster = roster::load_roster(&pkg, &save)?;
+    let roster = &data.roster;
     let mut deferred = None;
     let static_stage = if exact_native || level::has_escorts(&raw_level) {
         None
@@ -501,10 +576,9 @@ fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
             Err(error) => return Err(error),
         }
     };
-    let skills = roster::skill_options(&pkg, &save, &roster)?;
     let report = if let Some(stage) = static_stage.as_ref() {
         lightweight_report(
-            &pkg, stage, skills, &constraints, &info, args, &feedback, &raw_level, &roster,
+            pkg, stage, data.skills.clone(), &constraints, &info, args, &feedback, &raw_level, roster,
         )?
     } else {
         ensure!(args.feedback.is_empty(), "演习反馈仅支持轻量搜索");
@@ -519,17 +593,19 @@ fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
             if exact_native { "指定原生草案".into() } else { "关卡含护送目标".into() }
         });
         map.warnings.push(reason.clone());
-        let mut draft = native_search::solve(&pkg, &info, &map, &skills, args)?;
+        let mut draft = native_search::solve(pkg, &info, &map, &data.skills, args)?;
         draft["draftReason"] = json!(reason);
         draft
     };
     if let Some(run) = run {
-        run.result(args, &pkg, &report, save.chars.is_some() && save.explicit.is_none())?;
+        run.result(args, pkg, &report, data.owned, worker.map(|w| &w.release))?;
     }
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-    } else {
-        show(&report);
+    if worker.is_none() {
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            show(&report);
+        }
     }
     if let Some(dir) = &args.export_dir {
         export::write_report(&report, dir, args.export_format.as_deref().unwrap_or("text,maa"))?;
@@ -548,7 +624,9 @@ fn main() -> ExitCode {
     };
     let mut args = std::env::args_os().skip(1);
     let sub = args.next();
-    let result = if sub.as_deref().is_some_and(|sub| sub == "inventory") {
+    let result = if sub.as_deref().is_some_and(|sub| sub == "offline-worker") {
+        worker(args)
+    } else if sub.as_deref().is_some_and(|sub| sub == "inventory") {
         inventory::run(args)
     } else if sub.as_deref().is_some_and(|sub| sub == "practice") {
         practice::execute(args)
@@ -563,7 +641,7 @@ fn main() -> ExitCode {
             std::iter::once("matrix-list".into()).chain(args),
         ))
     } else {
-        practice::solve(Args::parse())
+        practice::solve(Args::parse(), None)
     };
     result.unwrap_or_else(|e| {
         dtnext_log::report_error("battle-solver", &format!("{e:#}"));

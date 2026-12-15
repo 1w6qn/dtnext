@@ -7,6 +7,14 @@ use crate::roster::{DpUpkeep, Operator, SpType, Trigger};
 const STEP: f64 = 0.25;
 const MAX_SECONDS: usize = 3600;
 
+#[derive(Clone, Copy, Default)]
+pub enum Tactic {
+    #[default]
+    Immediate,
+    HoldSkill { operator: usize, from: f64, until: f64 },
+    Rotate { slot: usize, at: f64 },
+}
+
 pub struct Battle<'a> {
     pub stage: &'a Stage,
     pub feedback: &'a crate::feedback::Feedback,
@@ -32,7 +40,9 @@ pub struct Outcome {
     pub route_leaks: Vec<usize>,
     pub deployed: usize,
     damage_fraction: f64,
-    first_leak: Option<f64>,
+    pub(crate) first_leak: Option<f64>,
+    pub(crate) first_leak_route: Option<usize>,
+    pub(crate) dp_at_leak: f32,
 }
 
 impl Outcome {
@@ -71,6 +81,8 @@ impl Outcome {
 struct Unit {
     choice: Deploy,
     range: Vec<Cell>,
+    skill_range: Option<Vec<Cell>>,
+    casts: usize,
     hp: f64,
     next_attack: f64,
     sp: f64,
@@ -184,7 +196,11 @@ impl Mob<'_> {
 }
 
 pub fn attack_cells(op: &Operator, deploy: Deploy) -> impl Iterator<Item = Cell> + '_ {
-    op.range.iter().map(move |&offset| {
+    oriented_cells(&op.range, deploy)
+}
+
+pub(crate) fn oriented_cells(offsets: &[Cell], deploy: Deploy) -> impl Iterator<Item = Cell> + '_ {
+    offsets.iter().map(move |&offset| {
         let delta = deploy.direction.offset(offset);
         Cell {
             row: deploy.cell.row + delta.row,
@@ -239,6 +255,11 @@ impl<'a> Battle<'a> {
     }
 
     pub fn run(&self, plan: &[Deploy]) -> Outcome {
+        self.run_variant(plan, Tactic::Immediate)
+    }
+
+    pub fn run_variant(&self, plan: &[Deploy], tactic: Tactic) -> Outcome {
+        let mut withdrawn = None;
         let stage = self.stage;
         let mut result = Outcome {
             actions: self.opening.to_vec(),
@@ -251,6 +272,8 @@ impl<'a> Battle<'a> {
             deployed: 0,
             damage_fraction: 0.0,
             first_leak: None,
+            first_leak_route: None,
+            dp_at_leak: 0.0,
         };
         let mut units: Vec<Unit> = Vec::with_capacity(plan.len());
         let mut mobs = Vec::new();
@@ -349,6 +372,22 @@ impl<'a> Battle<'a> {
                     next_upkeep = next_upkeep.min(upkeep.next);
                 }
             }
+            if let Tactic::Rotate { slot, at } = tactic {
+                if withdrawn.is_none() && now >= at {
+                    let Some(unit) = units.get_mut(slot) else { break };
+                    if unit.hp <= 0.0 || now > self.max_seconds || result.actions.len() >= self.max_actions {
+                        break;
+                    }
+                    let choice = unit.choice;
+                    let op = &self.roster[choice.operator];
+                    // 保留索引以便清除阻挡关系。新部署重新初始化技能、仇恨顺序与持续扣费。
+                    unit.hp = 0.0;
+                    dp = (dp + (op.cost / 2) as f32).min(stage.max_dp);
+                    withdrawn = Some(now);
+                    result.actions.push(Action::Retreat { at: now, choice });
+                    first_deploy = now + 0.5;
+                }
+            }
             // 同一刻只下一个干员，输出的顺序可按游戏内操作逐步执行。
             if let (Some((cell, cost)), Some(first)) = (pending, units.first()) {
                 if now >= self.crate_deadline || now > self.max_seconds || result.actions.len() >= self.max_actions {
@@ -362,10 +401,13 @@ impl<'a> Battle<'a> {
                 }
             } else if let Some(&choice) = plan.get(units.len()) {
                 let op = &self.roster[choice.operator];
-                if now >= first_deploy
+                let repeat = matches!(tactic, Tactic::Rotate { .. }) && units.len() + 1 == plan.len();
+                let cost = if repeat { op.cost * 3 / 2 } else { op.cost };
+                let rested = !repeat || withdrawn.is_some_and(|at| now >= at + op.redeploy + 1.0);
+                if rested && now >= first_deploy
                     && now <= self.max_seconds
                     && result.actions.len() < self.max_actions
-                    && dp >= op.cost as f32
+                    && dp >= cost as f32
                     && self.feedback.ready(
                         result.actions.len(),
                         op,
@@ -375,7 +417,7 @@ impl<'a> Battle<'a> {
                     )
                     && units.iter().filter(|u| u.hp > 0.0).count() < stage.deploy_limit
                 {
-                    dp -= op.cost as f32;
+                    dp -= cost as f32;
                     let upkeep = self.upkeep[choice.operator].map(|cost| {
                         let next = now + cost.interval;
                         next_upkeep = next_upkeep.min(next);
@@ -384,6 +426,9 @@ impl<'a> Battle<'a> {
                     units.push(Unit {
                         choice,
                         range: attack_cells(op, choice).collect(),
+                        skill_range: op.skill.as_ref().and_then(|s| s.range.as_deref())
+                            .map(|range| oriented_cells(range, choice).collect()),
+                        casts: 0,
                         hp: op.hp,
                         next_attack: now + op.attack_interval * 0.5,
                         sp: op.skill.as_ref().map_or(0.0, |s| s.initial_sp),
@@ -392,11 +437,11 @@ impl<'a> Battle<'a> {
                         powered_strike: false,
                         upkeep,
                     });
-                    result.actions.push(Action::Deploy { at: now, choice });
+                    result.actions.push(Action::Deploy { at: now, choice, cost });
                 }
             }
-            self.allies_act(now, &mut units, &mut mobs, &mut dp, &mut result);
-            self.enemies_act(now, &mut units, &mut mobs, &mut result);
+            self.allies_act(now, &mut units, &mut mobs, &mut dp, &mut result, tactic);
+            self.enemies_act(now, &mut units, &mut mobs, dp, &mut result);
             if result.life <= 0 {
                 break;
             }
@@ -437,6 +482,7 @@ impl<'a> Battle<'a> {
         mobs: &mut [Mob<'_>],
         dp: &mut f32,
         out: &mut Outcome,
+        tactic: Tactic,
     ) {
         for index in 0..units.len() {
             let unit = &mut units[index];
@@ -446,6 +492,9 @@ impl<'a> Battle<'a> {
             let op = &self.roster[unit.choice.operator];
             let mut ready_skill = None;
             if let Some(skill) = &op.skill {
+                if let Some(stance) = skill.stance.filter(|_| now < unit.skill_until) {
+                    unit.hp = (unit.hp + stance.regen * op.hp * STEP).min(op.hp);
+                }
                 if now >= unit.skill_until && !unit.powered_strike {
                     if matches!(skill.sp_type, SpType::Time)
                         && now > unit.placed_at
@@ -456,6 +505,8 @@ impl<'a> Battle<'a> {
                     if unit.sp >= skill.sp_cost
                         && (skill.trigger == Trigger::Auto
                             || (now <= self.max_seconds
+                                && !matches!(tactic, Tactic::HoldSkill { operator, from, until }
+                                    if operator == unit.choice.operator && now >= from && now < until)
                                 && out.actions.len() < self.max_actions
                                 && self.feedback.ready(
                                     out.actions.len(),
@@ -470,10 +521,17 @@ impl<'a> Battle<'a> {
                 }
             }
             let attack_due = now >= unit.next_attack;
-            // 已就绪的非回费技能可以在两次攻击之间开技，仍需检查目标。
+            // 架势无需等待目标，切换当帧起仅攻击阻挡的敌人。
+            let sweeping = op.skill.as_ref().is_some_and(|s| {
+                s.stance.is_some() && (now < unit.skill_until || ready_skill.is_some())
+            });
             let needs_target = attack_due || ready_skill.is_some_and(|skill| skill.dp <= 0);
             let unit = &units[index];
+            // 开技决策要能看见扩展范围里的目标，包括普攻范围外的第一波敌人。
+            let armed = ready_skill.or_else(|| op.skill.as_ref().filter(|_| now < unit.skill_until));
+            let range = armed.and(unit.skill_range.as_ref()).unwrap_or(&unit.range);
             let mut enemy_target = None;
+            let mut additional = Vec::new();
             let mut heal_target = None;
             if needs_target && op.heals {
                 heal_target = units
@@ -490,30 +548,51 @@ impl<'a> Battle<'a> {
                     })
                     .map(|(i, _)| i);
             } else if needs_target && op.can_attack {
-                enemy_target = mobs
+                let targets = mobs
                     .iter()
                     .enumerate()
                     .filter(|(_, m)| {
                         m.hp > 0.0
                             && !m.hidden
                             && (m.blocker == Some(index)
-                                || (op.hits_air || !self.stage.routes[m.route].flying)
-                                    && unit.range.contains(&m.cell))
-                    })
-                    .min_by(|(_, a), (_, b)| {
-                        (b.blocker == Some(index))
-                            .cmp(&(a.blocker == Some(index)))
-                            .then_with(|| a.remaining.total_cmp(&b.remaining))
+                                || !sweeping && (op.hits_air || !self.stage.routes[m.route].flying)
+                                    && range.contains(&m.cell))
                     })
                     .map(|(i, _)| i);
+                let priority = |&i: &usize, &j: &usize| {
+                    let (a, b) = (&mobs[i], &mobs[j]);
+                    (b.blocker == Some(index))
+                        .cmp(&(a.blocker == Some(index)))
+                        .then_with(|| a.remaining.total_cmp(&b.remaining))
+                        .then(i.cmp(&j))
+                };
+                let limit = if sweeping {
+                    usize::MAX
+                } else if op.sub_profession == "centurion" {
+                    op.block.max(1) as usize
+                } else {
+                    armed.map_or(1, |s| s.max_targets)
+                };
+                if limit == 1 || !attack_due {
+                    enemy_target = targets.min_by(priority);
+                } else {
+                    additional.extend(targets);
+                    additional.sort_unstable_by(priority);
+                    additional.truncate(limit);
+                    enemy_target = additional.pop();
+                }
             }
             let unit = &mut units[index];
             if let Some(skill) = ready_skill
-                .filter(|skill| skill.dp > 0 || heal_target.is_some() || enemy_target.is_some())
+                .filter(|skill| sweeping || skill.dp > 0 || skill.second_cast.is_some()
+                    || skill.duration < 0.0 || heal_target.is_some() || enemy_target.is_some())
             {
                 unit.sp = 0.0;
-                unit.skill_until = now + skill.duration;
-                unit.powered_strike = skill.duration <= 0.0
+                unit.casts += 1;
+                let permanent = sweeping || skill.duration < 0.0
+                    || (unit.casts >= 2 && skill.second_cast.is_some());
+                unit.skill_until = if permanent { f64::INFINITY } else { now + skill.duration };
+                unit.powered_strike = !permanent && skill.duration == 0.0
                     && (skill.attack_scale != 1.0 || skill.atk_bonus != 0.0 || skill.hits > 1);
                 *dp = (*dp + skill.dp as f32).min(self.stage.max_dp);
                 if matches!(skill.trigger, Trigger::Manual) {
@@ -530,10 +609,13 @@ impl<'a> Battle<'a> {
                 .skill
                 .as_ref()
                 .filter(|_| unit.powered_strike || now < unit.skill_until);
-            let attack = active.map_or(op.atk, |s| op.atk * (1.0 + s.atk_bonus) * s.attack_scale);
+            let second = active.and_then(|s| s.second_cast).filter(|_| unit.casts >= 2);
+            let attack = active.map_or(op.atk, |s| {
+                op.atk * (1.0 + second.map_or(s.atk_bonus, |bonus| bonus.atk)) * s.attack_scale
+            });
             let interval = active.map_or(op.attack_interval, |s| {
-                op.attack_interval * op.attack_speed
-                    / (op.attack_speed + s.attack_speed_bonus).clamp(10.0, 600.0)
+                let speed = second.map_or(s.attack_speed_bonus, |bonus| bonus.speed);
+                op.attack_interval * op.attack_speed / (op.attack_speed + speed).clamp(10.0, 600.0)
             });
             let hits = active.map_or(1, |s| s.hits);
             unit.next_attack = next_attack(now, unit.next_attack, interval);
@@ -544,14 +626,19 @@ impl<'a> Battle<'a> {
                 }
             }
             if let Some(i) = enemy_target {
-                let m = &mut mobs[i];
-                let damage =
-                    damage(attack, op.arts, m.kind.def.into(), m.kind.res.into()) * f64::from(hits);
-                out.damage_fraction += damage.min(m.hp) / f64::from(m.kind.hp);
-                m.hp -= damage;
-                if m.hp <= 0.0 {
-                    out.killed += 1;
-                    *dp = (*dp + self.stage.dp_per_kill).min(self.stage.max_dp);
+                let mut strike = |m: &mut Mob<'_>| {
+                    let damage = damage(attack, op.arts, m.kind.def.into(), m.kind.res.into())
+                        * f64::from(hits);
+                    out.damage_fraction += damage.min(m.hp) / f64::from(m.kind.hp);
+                    m.hp -= damage;
+                    if m.hp <= 0.0 {
+                        out.killed += 1;
+                        *dp = (*dp + self.stage.dp_per_kill).min(self.stage.max_dp);
+                    }
+                };
+                strike(&mut mobs[i]);
+                for target in additional {
+                    strike(&mut mobs[target]);
                 }
             } else if let Some(i) = heal_target {
                 let max_hp = self.roster[units[i].choice.operator].hp;
@@ -565,9 +652,10 @@ impl<'a> Battle<'a> {
         now: f64,
         units: &mut [Unit],
         mobs: &mut Vec<Mob<'_>>,
+        dp: f32,
         out: &mut Outcome,
     ) {
-        let mut blocked = [0; 12];
+        let mut blocked = [0; 13]; // 12 名干员加一次撤退后再部署。
         for m in mobs.iter_mut().filter(|m| m.hp > 0.0) {
             m.blocker = m.blocker.filter(|i| units[*i].hp > 0.0);
             if let Some(i) = m.blocker {
@@ -583,8 +671,10 @@ impl<'a> Battle<'a> {
             {
                 for (i, unit) in units.iter().enumerate() {
                     let op = &self.roster[unit.choice.operator];
+                    let extra = op.skill.as_ref().and_then(|s| s.stance)
+                        .filter(|_| now < unit.skill_until).map_or(0, |s| s.block);
                     if unit.hp > 0.0
-                        && op.block - blocked[i] >= m.kind.block_cost
+                        && op.block + extra - blocked[i] >= m.kind.block_cost
                         && unit.choice.cell == m.cell
                     {
                         m.blocker = Some(i);
@@ -627,7 +717,11 @@ impl<'a> Battle<'a> {
             if m.blocker.is_none() && !attacked && m.travel(self, now) {
                 out.leaked += 1;
                 out.route_leaks[m.route] += 1;
-                out.first_leak.get_or_insert(now);
+                if out.first_leak.is_none() {
+                    out.first_leak = Some(now);
+                    out.first_leak_route = Some(m.route);
+                    out.dp_at_leak = dp;
+                }
                 out.life = (out.life - m.kind.life_loss).max(0);
                 m.hp = 0.0;
             }
