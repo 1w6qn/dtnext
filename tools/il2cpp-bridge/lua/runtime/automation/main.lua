@@ -186,13 +186,36 @@ handlers.battle_state=function(p)
     mode=tools and tools.mode}
 end
 handlers.client_solver_probe=function(p)
-  fields(p,{action=true,stage=true,difficulty=true,ticks=true,skipStory=true,speed=true,expectedPid=true})
+  fields(p,{action=true,stage=true,difficulty=true,ticks=true,skipStory=true,speed=true,expectedPid=true,
+    plan=true,attemptId=true,planId=true,team=true})
   if p.expectedPid~=nil then
     local pid=integer(p.expectedPid,1,4294967295,'expectedPid')
     if dtnext.metrics().pid~=pid then fail('running client process does not match expected PID') end
   end
   local solver=DTNEXT_CLIENT_SOLVER
   if not solver then fail('client solver probe not loaded') end
+  local arm=p.action=='arm'
+  if arm or p.action=='apply' or p.action=='check' then
+    local plan=p.plan
+    local team=integer(p.team,1,4,'team')
+    if not team or not p.expectedPid or type(plan)~='table' or plan.format~='dtnext-practice-v1'
+      or plan.difficulty~=1 or plan.planId~=stringValue(p.planId,'planId',64)
+      or not stringValue(p.attemptId,'attemptId',64) then fail('missing practice identity') end
+    local mgr=manager()
+    if solver.active() or mgr.frameFault.battle or not ((DTNEXT_PLUGINS or {}).battle or {}).enabled then
+      fail('practice requires an idle working battle plugin')
+    end
+    local formation=DTNEXT_CLIENT_SOLVER_FORMATION
+    if p.action=='apply' then return formation.apply(plan,team) end
+    local result=formation.check(plan,team)
+    if not arm or result.status~='formation_ready' then return result end
+    p.stage,p.difficulty=plan.stageId,plan.difficulty
+  elseif p.plan~=nil then fail('unexpected practice plan')
+  elseif p.attemptId~=nil or p.planId~=nil then
+    local current=solver.state()
+    if not p.expectedPid or not p.attemptId or not p.planId or current.attemptId~=p.attemptId
+      or current.planId~=p.planId then fail('another practice attempt owns the client') end
+  end
   if p.action=='status' then return solver.state() end
   if p.action=='stop' then
     local result=solver.stop()
@@ -208,7 +231,7 @@ handlers.client_solver_probe=function(p)
     m:RefreshFrames()
     return result
   end
-  if p.action~='start' then fail('expected start, verify, status or stop') end
+  if not arm and p.action~='start' then fail('unknown client solver action') end
   stringValue(p.stage,'stage',128)
   if type(p.stage)~='string' or p.stage=='' then fail('exact stage ID is required') end
   local hub=(DTNEXT_PLUGINS or {}).battle
@@ -216,7 +239,11 @@ handlers.client_solver_probe=function(p)
   local mgr=manager()
   if mgr.frameFault.battle then fail('battle plugin frame loop is disabled after a fault') end
   local result=solver.start(p.stage,integer(p.ticks,60,18000,'ticks',9000),
-    integer(p.difficulty,1,2,'difficulty',1),bool(p.skipStory,'skipStory',false),integer(p.speed,2,32,'speed',4))
+    integer(p.difficulty,1,2,'difficulty',1),bool(p.skipStory,'skipStory',false),integer(p.speed,2,32,'speed',4),p.plan)
+  if arm then
+    solver.job.attemptId=p.attemptId
+    result=solver.state()
+  end
   mgr:RefreshFrames()
   return result
 end

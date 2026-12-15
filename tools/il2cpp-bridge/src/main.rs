@@ -316,6 +316,23 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ClientSolverAction {
+    /// 由 battle-solver practice 调用。组队和布置时从标准输入读取封存方案。
+    Plan {
+        #[arg(value_parser = ["apply", "check", "arm", "verify", "status", "stop"])]
+        step: String,
+        #[arg(long)]
+        plan_id: String,
+        #[arg(long)]
+        attempt_id: String,
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=4))]
+        team: u8,
+        #[arg(long, default_value = "4", value_parser = ["2", "4", "8", "16", "32"])]
+        speed: String,
+        #[arg(long, default_value_t = 9000, value_parser = clap::value_parser!(u32).range(60..=18000))]
+        ticks: u32,
+        #[arg(long)]
+        skip_story: bool,
+    },
     /// 进入演习前布置一次求解任务；不会自动进入关卡。
     Start {
         /// 服务器提供的准确关卡 ID。
@@ -469,6 +486,33 @@ fn main_inner() -> Result<()> {
     }
     if let Command::ClientSolver { action, expected_pid } = &cli.command {
         let mut params = match action {
+            ClientSolverAction::Plan { step, plan_id, attempt_id, team, speed, ticks, skip_story } => {
+                use sha2::{Digest, Sha256};
+                use std::io::Read;
+                if expected_pid.is_none() || [plan_id, attempt_id].iter().any(|id| {
+                    id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit())
+                }) {
+                    bail!("执行方案需要指定 PID、方案摘要和尝试标识");
+                }
+                let mut request = json!({"action":step,"team":team,"planId":plan_id,"attemptId":attempt_id});
+                if matches!(step.as_str(), "apply" | "check" | "arm") {
+                    let mut raw = Vec::new();
+                    std::io::stdin().take(262145).read_to_end(&mut raw)?;
+                    if raw.len() > 262144 || format!("{:x}", Sha256::digest(&raw)) != *plan_id {
+                        bail!("方案超过 256 KiB 或摘要不匹配");
+                    }
+                    let mut plan: Value = serde_json::from_slice(&raw)?;
+                    if plan["format"] != "dtnext-practice-v1" || plan["difficulty"] != 1 {
+                        bail!("仅支持普通单人演习的封存方案");
+                    }
+                    plan["planId"] = json!(plan_id);
+                    request["plan"] = plan;
+                    request["ticks"] = json!(ticks);
+                    request["speed"] = json!(speed.parse::<u8>()?);
+                    request["skipStory"] = json!(skip_story);
+                }
+                request
+            }
             ClientSolverAction::Start { stage, difficulty, ticks, skip_story, speed } => {
                 if stage.trim().is_empty() || stage.len() > 128 || stage.chars().any(char::is_control) {
                     bail!("需要 1–128 字节的准确关卡 ID");

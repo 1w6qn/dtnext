@@ -128,6 +128,8 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("battle-tick-policy", "lua/builtin/battle/lua/client_solver_policy.lua"),
     chunk!("client-solver-speed", "lua/builtin/battle/lua/client_solver_speed.lua"),
     chunk!("client-solver-replay", "lua/builtin/battle/replay/operation_replay.lua"),
+    chunk!("client-solver-formation", "lua/builtin/battle/lua/client_solver_formation.lua"),
+    chunk!("client-solver-plan", "lua/builtin/battle/lua/client_solver_plan.lua"),
     chunk!("client-solver", "lua/builtin/battle/lua/client_solver.lua"),
     chunk!("battle-session", "lua/runtime/battle/session.lua"),
     plugin!("battle"),

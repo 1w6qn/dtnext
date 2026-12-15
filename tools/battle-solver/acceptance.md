@@ -2,7 +2,7 @@
 
 玩家给出**关卡、可用干员和目标**，求解器自行编队、选择技能与模组、制定战术，交付能在对应版本原生客户端执行的方案。玩家可以确认编队、启动关卡和处理剧情，无需提供攻略、预选核心干员或在战斗中补操作。
 
-本文规定最终交付目标。当前 [CLI](README.md) 的离线搜索与[客户端演习](../il2cpp-bridge/docs/client-solver.md) 仍是两条路径，`realtime` 不能接收指定的离线候选。现有功能和历史成绩都不能代替下列验收。
+本文规定最终交付目标。[指定方案演习](README.md#从账号求解到演习复验)使用 `practice`，现场策略使用 `realtime`。现有功能和历史成绩都不能代替下列验收。
 
 | 能力 | 通过条件 |
 | --- | --- |
@@ -71,7 +71,7 @@
 3. **核对原生复验。** 支持录像时，使用新战斗实例、原种子和原日志。核对完整初始队列、操作顺序和执行倍率，无重试、无失步、队列清空，胜负、评级、生命、击杀、漏怪及玩法目标一致。原生不提供录像的模式以独立新局再次执行并核对完整过程及结算。工具暂不支持复验时保留缺口。
 4. **验证稳定性。** 验收前固定验证场次和随机条件，包含未用于搜索的自然新局。随机性影响结果的关卡须覆盖不同种子，全部指定新局均须达标，逐局报告实际种子、成功数和总数。仅同一种子可用的解标为种子限定，不能计作跨种子复现。保留失败尝试，不挑选成功录像。
 
-**现有演习证据的边界。** [求解探针](../il2cpp-bridge/lua/builtin/battle/lua/client_solver.lua) 的 `observed_finish` 包含战败。须保存 `nativeResult == 1`、非空 `operations` 和 `canVerify == true` 的初战回执，在原结算页执行 `verify`，等到同局 `replayed_match` 且 `verified == true`，并核对三项倍率与原生目标。[复验模块](../il2cpp-bridge/lua/builtin/battle/replay/operation_replay.lua) 仅证明本场录像一致，不能单独证明指定离线方案、零操作解或跨种子稳定性。`predicted`、`candidate`、命令成功和导出成功均不计实机通过。
+**现有演习证据的边界。** [求解探针](../il2cpp-bridge/lua/builtin/battle/lua/client_solver.lua) 的 `observed_finish` 包含战败。须保存 `nativeResult == 1` 和 `canVerify == true` 的初战回执，等到同局 `replayed_match` 且 `verified == true`，并核对三项倍率与原生目标。`source=live` 要求非空操作。`source=plan` 还须核对 `planId`、`attemptId`、`goalMet`、操作窗口及 `replayOutcome`，零操作仅限事先封存的空序列且初战和复验均无额外指令。[复验模块](../il2cpp-bridge/lua/builtin/battle/replay/operation_replay.lua) 仅证明本场录像一致。资源版本未核实、其他种子未试跑的范围应单列。`predicted`、`candidate`、命令成功和导出成功均不计实机通过。
 
 ## 结果与证据
 

@@ -167,6 +167,21 @@ local function checkRequirements(card,oper)
   if not skill or get(skill,'unlock')~=true or not text(get(skill,'skillId')) then return false end
   return true,index,get(skill,'skillId')
 end
+function N.eachOwned(data,include,visit)
+  local keys={}
+  dict(get(get(data or playerData(),'troop'),'chars'),4096,function(storedKey,player)
+    if not include(player) then return end
+    local key=integer(get(player,'instId'),1,2147483647)
+    if not key or keys[key] then fail('玩家干员实例标识缺失或重复') end
+    keys[key]=true
+    visit(key,player,storedKey)
+  end)
+end
+function N.ownedCard(key,player)
+  local card=CS.Torappu.UI.CharacterCardViewModel()
+  if card:FillViewModel(player,true)~=true or number(get(card,'chrInstId'))~=key then fail('无法构建自有干员模型') end
+  return card
+end
 function A:resolveRoster(plan,data)
   local wanted,deployed={},{}
   for _,oper in ipairs(plan.opers or {}) do wanted[oper.name]=true end
@@ -183,14 +198,11 @@ function A:resolveRoster(plan,data)
       needed[id]=true; aliases[id]=get(record,'appellation')
     end
   end)
-  local cards={}; local keys={}
-  dict(get(get(data,'troop'),'chars'),4096,function(_,player)
-    if not needed[get(player,'charId')] and not needed[get(player,'currentTmpl')] then return end
-    local key=integer(get(player,'instId'),1,2147483647)
-    if not key or keys[key] then fail('玩家干员实例标识缺失或重复') end
-    keys[key]=true
-    local card=CS.Torappu.UI.CharacterCardViewModel()
-    if card:FillViewModel(player,true)~=true or number(get(card,'chrInstId'))~=key then fail('无法构建自有干员模型') end
+  local cards={}
+  N.eachOwned(data,function(player)
+    return needed[get(player,'charId')] or needed[get(player,'currentTmpl')]
+  end,function(key,player)
+    local card=N.ownedCard(key,player)
     cards[#cards+1]={key=key,card=card,player=player,alias=aliases[get(card,'tmplId')] or aliases[get(card,'charId')]}
   end)
   table.sort(cards,function(a,b)
@@ -373,18 +385,23 @@ function A:squadContext(selection,ctx)
 end
 local function memberKey(member) return integer(get(get(member,'editModel'),'charInstId'),1,2147483647) end
 function A:verifyMembers(selection,members,length,exact)
+  if not integer(length,1,24) then fail('原生编队槽位不可读取') end
   local actual={}; local count=0
   for i=0,length-1 do
     local member=members[i]; local key=memberKey(member)
     if key then
       if actual[key] then fail('编队中存在重复干员，无法自动匹配') end
       actual[key]=member; count=count+1
+    elseif selection.verifyMember and member:IsEmpty()~=true then
+      fail('编队中存在无法核实实例的成员')
     end
   end
   if exact and count~=#selection.rows then fail('原生编队人数与目标不符') end
   for _,row in ipairs(selection.rows) do
     local member=actual[row.key]
-    if not member or number(get(member,'skillIndex'))~=row.skillIndex then fail('指定编队未包含作业要求的干员／携带技能') end
+    if not member then fail('指定编队缺少自有干员 '..row.key) end
+    if selection.verifyMember then selection.verifyMember(row,member)
+    elseif number(get(member,'skillIndex'))~=row.skillIndex then fail('指定编队未包含作业要求的携带技能') end
   end
   return true
 end
@@ -407,6 +424,9 @@ function A:applyFormation(selection,ctx,ticket)
     return 'pending','正在打开原生编队界面'
   end
   if ctx.screen~='squad' then return 'wait','等待目标关卡编队界面' end
+  return self:editSquad(selection,ctx,ticket)
+end
+function A:editSquad(selection,ctx,ticket)
   local home,bean,group,squad,members,length=self:squadContext(selection,ctx)
   if number(get(group,'selectedIndex'))~=selection.squadIndex-1 then
     if ticket.selected then return 'pending','等待编队编号切换确认' end
@@ -426,7 +446,7 @@ function A:applyFormation(selection,ctx,ticket)
   local record={home=home,bean=bean,group=group,squad=squad,before=before,beforeCount=beforeCount,desired=desired,length=length,selection=selection}
   self.edit=record
   local ok,err=pcall(function()
-    home:CleanAssist()
+    if not selection.noAssist then home:CleanAssist() end
     squad.members=desired
     if squad:CountValidMembers()~=#selection.rows then fail('原生编队人数校验失败') end
     self:verifyMembers(selection,squad.members,length,true)

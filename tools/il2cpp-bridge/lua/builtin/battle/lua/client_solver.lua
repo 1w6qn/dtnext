@@ -1,6 +1,6 @@
--- Experimental original-client runner. It owns only the operations it issues,
--- never enters a stage or touches the replay queue.
+-- The player enters practice. Each run has exactly one source of commands.
 local B,P,V,S=DTNEXT_BATTLE,DTNEXT_TICK_POLICY,DTNEXT_CLIENT_SOLVER_REPLAY,DTNEXT_CLIENT_SOLVER_SPEED
+local Q=DTNEXT_CLIENT_SOLVER_PLAN
 local M={job=nil}
 local function get(o,k) return B.get(o,k) end
 local function same(a,b)
@@ -18,6 +18,7 @@ local function endpoint()
   assert(type(uid)=='string' and uid~='','requires a bound local save')
   return service.endpoint,service.owner,uid
 end
+M.localSession=endpoint
 local function context(stage,difficulty,rechecking)
   local currentEndpoint=endpoint()
   local plugins=DTNEXT_PLUGINS
@@ -71,27 +72,41 @@ local function complete(j,status,reason)
     if status=='replayed_match' then status='recheck_blocked' end
     reason=(reason and (reason..'; ') or '')..speedError
   end
+  if j.plan and reason and not j.firstDivergence and status~='cancelled' then
+    local phase=j.status=='armed' and 'configuration' or j.status=='rechecking' and 'replay'
+      or j.goalMet~=nil and 'settlement' or 'operation'
+    local index=j.journalIndex or (phase=='operation' and #j.operations+1 or nil)
+    j.firstDivergence={phase=phase,tick=j.replayTick or j.tick,actionIndex=index,
+      expected=index and j.plan.actions[index],actual=j.observedOperation,reason=reason}
+  end
   j.status,j.reason=status,reason
   j.policy,j.controller,j.logs,j.pending,j.owner,j.uid=nil,nil,nil,nil,nil,nil
 end
 function M.state()
   local j=M.job
   if not j then return {status='idle'} end
+  local plan=j.plan
   return {experimental=true,status=j.status,reason=j.reason,stage=j.stage,difficulty=j.difficulty,tick=j.tick,
+    source=plan and 'plan' or 'live',planId=plan and plan.planId,attemptId=j.attemptId,battleId=j.id,
+    goal=plan and plan.goal,goalMet=j.goalMet,plannedActions=plan and #plan.actions,
+    windowTicks=plan and plan.windowTicks,firstDivergence=j.firstDivergence,replayOutcome=j.replayOutcome,
+    plannedResVersion=plan and plan.resVersion,clientResVersionChecked=plan and false,
     seed=j.seed,clientVersion=j.clientVersion,missedTicks=j.missedTicks,
     life=j.life,kills=j.kills,leaks=j.leaks,verified=j.status=='replayed_match',operations=j.operations,
-    replayTick=j.replayTick,requestedSpeed=j.requestedSpeed,searchSpeed=j.searchSpeed,replaySpeed=j.replaySpeed,canVerify=j.status=='observed_finish' and j.nativeResult==1 and #j.operations>0,
+    replayTick=j.replayTick,requestedSpeed=j.requestedSpeed,searchSpeed=j.searchSpeed,replaySpeed=j.replaySpeed,canVerify=V.canVerify(j),
     presentation=j.presentation,storySkips=j.storySkips,nativeResult=j.nativeResult,nativeRank=j.nativeRank}
 end
-function M.start(stage,ticks,difficulty,skipStory,speed)
+function M.start(stage,ticks,difficulty,skipStory,speed,plan)
   assert(not M.active(),'a client-solver probe is already running')
   local ep,owner,uid=endpoint()
   assert(difficulty==1 or difficulty==2,'unknown difficulty')
   assert(not B.context(),'arm before entering the selected practice')
+  local version=get(CS.UnityEngine.Application,'version')
+  if plan then Q.validate(plan,stage,difficulty,version) end
   M.job={status='armed',stage=stage,difficulty=difficulty,endpoint=ep,owner=owner,uid=uid,maxTick=ticks,
     requestedSpeed=S.validate(speed),operations=B.array(),missedTicks=0,deadline=B.clock()+90,
     skipStory=skipStory==true,storySkips=0,nextStoryCheck=0,
-    clientVersion=get(CS.UnityEngine.Application,'version')}
+    clientVersion=version,plan=plan,account=uid}
   return M.state()
 end
 function M.active()
@@ -100,16 +115,22 @@ function M.active()
 end
 function M.verify()
   local j=assert(M.job,'no last solution')
-  assert(not M.active() and V,'a client task is still active or replay is unavailable')
-  local ep,owner,uid=endpoint()
-  local c,ui,level,id,_,_,current,host=context(j.stage,j.difficulty)
-  assert(ep==current and ep==j.endpoint,'local practice endpoint changed')
-  local v=V.prepare(j,c,ui,level,id,host)
-  j.status,j.verification,j.owner,j.uid,j.reason='rechecking',v,owner,uid,nil
-  j.presentation,j.storyId,j.storySince,j.storyAttempt,j.nextStoryCheck=nil,nil,nil,nil,0
-  j.replaySpeed,j.replayTick=nil,nil
-  local ok,err=pcall(V.restart,v)
-  if not ok then complete(j,'recheck_blocked',tostring(err):sub(1,320)) end
+  assert(V.canVerify(j),'no confirmed native win eligible for replay')
+  local ok,err=pcall(function()
+    local ep,owner,uid=endpoint()
+    local c,ui,level,id,_,_,current,host=context(j.stage,j.difficulty)
+    assert(ep==current and ep==j.endpoint and uid==j.account,'local practice endpoint or account changed')
+    if j.plan then Q.verify(j.plan,c,host,j.operations) end
+    local v=V.prepare(j,c,ui,level,id,host)
+    j.status,j.verification,j.owner,j.uid,j.reason='rechecking',v,owner,uid,nil
+    j.presentation,j.storyId,j.storySince,j.storyAttempt,j.nextStoryCheck=nil,nil,nil,nil,0
+    j.replaySpeed,j.replayTick=nil,nil
+    V.restart(v)
+  end)
+  if not ok then
+    j.status='rechecking'
+    complete(j,'recheck_blocked',tostring(err):sub(1,320))
+  end
   return M.state()
 end
 function M.stop()
@@ -118,22 +139,27 @@ function M.stop()
 end
 local function receive(j,n,tick)
   local p=j.pending
-  if not p then assert(n==#j.operations,'another source wrote a native battle operation'); return true end
+  assert(n>=#j.operations,'native operation journal was truncated')
   if n==#j.operations then
-    assert(tick-p.tick<30,'native operation not logged within 30 battle ticks')
+    if not p then return true end
+    if j.plan then
+      assert(B.time(j.controller)<=p.latestTime,'no native operation logged within plan window')
+    else
+      assert(tick-p.tick<30,'native operation not logged within 30 battle ticks')
+    end
     return false
   end
-  assert(n==#j.operations+1,'another source wrote a native battle operation')
-  local item=j.logs[n-1]
-  local sign,pos=get(item,'signiture'),get(item,'pos')
-  assert(integer(get(item,'op'))==p.op and integer(get(sign,'uniqueId'))==p.uid
-    and get(sign,'charId')==p.charId and integer(get(pos,'row'))==p.row and integer(get(pos,'col'))==p.col
-    and (p.op~=0 or integer(get(item,'direction'))==p.facing),'native operation journal diverged')
-  local timestamp=B.number(get(item,'timestamp'))
-  assert(timestamp,'native action timestamp unavailable')
-  p.observedTick,p.timestamp=tick,timestamp
-  j.operations[n],j.pending=p,nil
+  local actual=V.operation(j.logs[#j.operations])
+  j.observedOperation=actual
+  assert(p,'another source wrote a native battle operation')
+  assert(V.matches(actual,p),'native operation journal diverged')
+  p.observedTick,p.timestamp=tick,actual.timestamp
   j.policy.confirm(p)
+  j.operations[#j.operations+1],j.pending,j.observedOperation=p,nil,nil
+  if n>#j.operations then
+    j.observedOperation=V.operation(j.logs[#j.operations])
+    error('another source wrote a native battle operation',0)
+  end
   return true
 end
 local directions={[0]='UP',[1]='RIGHT',[2]='DOWN',[3]='LEFT'}
@@ -210,8 +236,9 @@ function M.frame()
       local observed,ui=B.context()
       if not observed or not ui then return end
     end
-    local c,ui,level,id,logs,tick,ep=context(j.stage,j.difficulty)
+    local c,ui,level,id,logs,tick,ep,host=context(j.stage,j.difficulty)
     if j.status=='armed' then
+      if j.plan and get(c,'haveGameLoaded')~=true then return end
       -- Shared controller discovery is rate-limited. An empty journal is mandatory;
       -- any ticks already elapsed are reported, not reconstructed.
       assert(tick<=30 and count(logs)==0 and get(c,'isFinished')==false,
@@ -220,8 +247,12 @@ function M.frame()
       local map=get(c,'map')
       local w,h=integer(get(map,'width')),integer(get(map,'height'))
       assert(w and h and w>=1 and w<=128 and h>=1 and h<=128,'native map outside supported bounds')
-      j.policy=P(c,level,nil,{tickUs=2500,work=2400,decisions=j.maxTick,actions=128},true)
       j.controller,j.id,j.logs=c,id,logs
+      if j.plan then
+        j.policy=Q.bind(j,c,host)
+      else
+        j.policy=P(c,level,nil,{tickUs=2500,work=2400,decisions=j.maxTick,actions=128},true)
+      end
       j.tick=-1; j.status='running'; j.deadline=B.clock()+600
     end
     assert(id==j.id and ep==j.endpoint and same(c,j.controller) and same(logs,j.logs)
@@ -231,11 +262,17 @@ function M.frame()
     j.missedTicks=j.missedTicks+math.max(0,tick-before-1)
     local confirmed=receive(j,count(logs),tick)
     if get(c,'isFinished')==true then
-      j.nativeResult=integer(get(c,'gameResult'))
-      j.nativeRank=integer(get(c,'battleRank'))
-      j.life=integer(c:GetLifePoint(c.playerSide))
-      j.kills=integer(get(get(c,'scheduler'),'killedEnemiesCnt'))
-      j.leaks=integer(get(get(c,'scheduler'),'validMissedEnemiesCnt'))
+      local result=V.outcome(c)
+      j.nativeResult,j.nativeRank,j.life,j.kills,j.leaks=result.result,result.rank,result.life,result.kills,result.leaks
+      if j.plan then
+        if not confirmed or #j.operations~=#j.plan.actions then
+          return complete(j,'unconfirmed','practice ended before all planned actions were logged')
+        end
+        V.checkJournal(j,logs)
+        assert(j.searchSpeed==j.requestedSpeed,'did not observe an active practice at the requested speed')
+        j.goalMet=j.nativeResult==1 and (j.plan.goal=='clear' or (j.life==j.plan.maxLife and j.leaks==0))
+        if not j.goalMet then return complete(j,'observed_finish','native result did not meet plan goal') end
+      end
       complete(j,confirmed and 'observed_finish' or 'unconfirmed',nil)
     elseif tick>=j.maxTick then complete(j,'budget_exhausted','native tick budget exhausted')
     else
