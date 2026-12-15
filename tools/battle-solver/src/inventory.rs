@@ -23,9 +23,9 @@ struct Args {
     /// 可选，逐条检查地图 JSON、LevelId 和文件摘要。
     #[arg(long)]
     levels: Option<PathBuf>,
-    /// 从该目录的各求解子目录核对本次发布的初战和复验。
+    /// 核对各求解子目录的初战和复验，可重复指定多个批次。
     #[arg(long, requires = "levels", conflicts_with = "package")]
-    runs: Option<PathBuf>,
+    runs: Vec<PathBuf>,
     /// 新建清单 JSON，未指定时写入标准输出。
     #[arg(long)]
     out: Option<PathBuf>,
@@ -204,8 +204,8 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<ExitCode> {
             json!({"id":current.release.id,"clientVersion":current.release.manifest.client_version,"resVersion":current.release.manifest.res_version}),
         )?
     };
-    if let Some(dir) = args.runs {
-        evidence::attach(&mut value, &dir)?;
+    if !args.runs.is_empty() {
+        evidence::attach(&mut value, &args.runs)?;
     }
     if let Some(path) = args.out {
         use std::io::Write;

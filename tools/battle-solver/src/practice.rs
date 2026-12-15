@@ -106,6 +106,15 @@ pub fn solve(args: Args) -> Result<ExitCode> {
     result
 }
 
+fn trial_report(report: &Value) -> bool {
+    report["status"] == "candidate"
+        && report["prediction"]["finished"] == true
+        && report["actions"].as_array().is_some_and(|a| !a.is_empty())
+        && (report["trialReason"] == "simulationMiss"
+            || (report["trialReason"] == "unmodeledDevices"
+                && report["trialDevices"].as_array().is_some_and(|v| !v.is_empty())))
+}
+
 impl Run {
     pub fn inputs(
         &self,
@@ -152,7 +161,7 @@ impl Run {
     fn seal(&self, args: &Args, pkg: &Package, report: &Value, account: bool) -> Result<String> {
         ensure!(
             report["status"] == "predicted"
-                || (args.native_trial && report["trialReason"] == "simulationMiss"),
+                || (args.native_trial && trial_report(report)),
             "仅封存轻量预测或显式选择的原生试跑方案"
         );
         ensure!(
@@ -273,7 +282,7 @@ pub fn read_for_release(dir: &Path, release_id: &str, content_hash: &str) -> Res
     let record: Value = serde_json::from_slice(&report)?;
     let trial = solution["status"] == "candidate" && record["status"] == "candidate"
         && record["actions"] == plan["actions"]
-        && ((args["nativeTrial"] == true && record["trialReason"] == "simulationMiss")
+        && ((args["nativeTrial"] == true && trial_report(&record))
             || (args["revision"]["parentPlanId"].is_string()
                 && args["revision"]["actions"] == plan["actions"]));
     ensure!(

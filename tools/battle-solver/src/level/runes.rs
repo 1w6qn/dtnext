@@ -302,9 +302,11 @@ pub(super) fn crate_rules(
 
 fn forbid_locations(board: &[Value], occupied: &mut BTreeSet<Cell>) -> Result<()> {
     let cells = text(board, "location")?;
-    // Some official levels terminate the coordinate list with one separator.
+    // 发布数据可能在末尾多一个分隔符，ACT12SIDE EX07 的最后一个坐标还多一个右括号。
     let cells = cells.trim();
-    for item in cells.strip_suffix('|').unwrap_or(cells).split('|') {
+    let cells = cells.strip_suffix('|').unwrap_or(cells);
+    let cells = if cells.ends_with("))") { &cells[..cells.len() - 1] } else { cells };
+    for item in cells.split('|') {
         let (row, col) = item
             .trim()
             .strip_prefix('(')

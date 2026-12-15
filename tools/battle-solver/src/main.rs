@@ -64,7 +64,7 @@ struct Args {
     /// 根据同一题面的失败演习重新搜索，可重复指定 attempt 目录。
     #[arg(long, requires = "run_dir", conflicts_with_all = ["draft_index", "custom_content"], value_name = "ATTEMPT")]
     feedback: Vec<PathBuf>,
-    /// 即使轻量模型漏怪也保留一份可供实机试跑的候选，不视为预测达标。
+    /// 保留轻量模型漏怪或未模拟预设装置效果的试跑候选，不视为预测达标。
     #[arg(long, requires = "run_dir", conflicts_with_all = ["draft_index", "custom_content"])]
     native_trial: bool,
     /// 方案操作允许的最大延迟（原生 tick）。
@@ -267,17 +267,25 @@ fn lightweight_report(
             &pkg.content_hash,
             result.evaluations,
         );
+        if !stage.trial_devices.is_empty() {
+            candidate["trialDevices"] = json!(stage.trial_devices);
+            candidate["status"] = json!("not-found");
+        }
         if args.native_trial && candidate["status"] == "not-found"
             && candidate["prediction"]["finished"] == true
             && candidate["actions"].as_array().is_some_and(|actions| !actions.is_empty())
         {
             candidate["status"] = json!("candidate");
-            candidate["trialReason"] = json!("simulationMiss");
+            candidate["trialReason"] = json!(if stage.trial_devices.is_empty() {
+                "simulationMiss"
+            } else {
+                "unmodeledDevices"
+            });
         }
         Ok(candidate)
     };
     let budget = usize::from(args.max_evaluations);
-    let mut layouts = if args.estimate_fragments && budget >= 96 {
+    let mut layouts = if args.estimate_fragments && budget >= 96 && stage.trial_devices.is_empty() {
         level::crate_variants(pkg, raw_level, info.difficulty)?
     } else {
         Vec::new()
@@ -302,7 +310,7 @@ fn lightweight_report(
         if best["status"] == "predicted" || used >= budget {
             break;
         }
-        let mut changed = level::load_stage(pkg, &layout.level, true, info, original)?;
+        let mut changed = level::load_stage(pkg, &layout.level, true, args.native_trial, info, original)?;
         changed.warnings.push("按开局障碍物全部生效后重新寻路，落地前的行进偏差和装置冷却须实机确认".into());
         let opening: Vec<_> = layout.cells.iter().enumerate().map(|(j, &cell)| {
             Action::Crate { cell, cost: layout.cost, at: 0.5 + j as f64 * spacing(layout) }
@@ -482,7 +490,7 @@ fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
     let static_stage = if exact_native || level::has_escorts(&raw_level) {
         None
     } else {
-        match level::load_stage(&pkg, &raw_level, args.estimate_fragments, &info, &roster) {
+        match level::load_stage(&pkg, &raw_level, args.estimate_fragments, args.native_trial, &info, &roster) {
             Ok(stage) => Some(stage),
             Err(error) if error.is::<level::NativeOnly>() => {
                 deferred = Some(format!(
@@ -507,8 +515,13 @@ fn solve(args: &Args, run: Option<&practice::Run>) -> Result<ExitCode> {
             .as_ref()
             .map_or(&[][..], |selection| selection.packed.as_slice());
         let mut map = level::native_geometry(&pkg, &raw_level, &info, &roster, packed_runes)?;
-        map.warnings.extend(deferred);
-        native_search::solve(&pkg, &info, &map, &skills, args)?
+        let reason = deferred.unwrap_or_else(|| {
+            if exact_native { "指定原生草案".into() } else { "关卡含护送目标".into() }
+        });
+        map.warnings.push(reason.clone());
+        let mut draft = native_search::solve(&pkg, &info, &map, &skills, args)?;
+        draft["draftReason"] = json!(reason);
+        draft
     };
     if let Some(run) = run {
         run.result(args, &pkg, &report, save.chars.is_some() && save.explicit.is_none())?;

@@ -21,6 +21,7 @@ pub struct Stage {
     pub max_dp: f32,
     pub dp_interval: f32,
     pub dp_per_kill: f32,
+    pub trial_devices: BTreeSet<String>,
     pub deploy_limit: usize,
     pub life_points: i32,
     pub excluded: BTreeSet<String>,
@@ -1055,6 +1056,7 @@ fn unavailable_tiles(
     level: &Value,
     usage: LevelUse,
     warnings: &mut BTreeSet<String>,
+    mut trial_devices: Option<&mut BTreeSet<String>>,
 ) -> Result<BTreeSet<Cell>> {
     let mut occupied = array(&level["tilesDisallowToLocate"])?
         .iter()
@@ -1064,8 +1066,15 @@ fn unavailable_tiles(
     if usage == LevelUse::StaticBattle {
         model_supports!(!nonempty(&pre["characterCards"]), "暂不支持预设干员卡");
         for card in array(&pre["tokenCards"])? {
-            model_supports!(card["inst"]["characterKey"] == "trap_001_crate", "预设装置卡需要原生推演");
-            warnings.insert("本次搜索不放置路障，按初始路径计算".into());
+            let id = card["inst"]["characterKey"].as_str().context("预设装置卡缺少 characterKey")?;
+            if id == "trap_001_crate" {
+                warnings.insert("本次搜索不放置路障，按初始路径计算".into());
+            } else if let Some(devices) = trial_devices.as_deref_mut().filter(|_| id.starts_with("trap_")) {
+                devices.insert(id.to_owned());
+                warnings.insert(format!("试跑方案不使用预设装置卡 {id}"));
+            } else {
+                bail!(NativeOnly("预设装置卡需要原生推演".into()));
+            }
         }
     }
     for field in ["characterInsts", "tokenInsts"] {
@@ -1081,8 +1090,14 @@ fn unavailable_tiles(
                 let id = instance["inst"]["characterKey"]
                     .as_str()
                     .context("预设单位缺少 characterKey")?;
-                model_supports!(matches!(id, "trap_002_emp" | "trap_346_msos"), "预设单位 {id} 需要原生推演");
-                warnings.insert(format!("预设装置 {id} 保留占格，不估算主动效果"));
+                if !matches!(id, "trap_002_emp" | "trap_346_msos") {
+                    let Some(devices) = trial_devices.as_deref_mut()
+                        .filter(|_| field == "tokenInsts" && id.starts_with("trap_")) else {
+                        bail!(NativeOnly(format!("预设单位 {id} 需要原生推演")));
+                    };
+                    devices.insert(id.to_owned());
+                }
+                warnings.insert(format!("预设装置 {id} 保留占格，不估算装置效果"));
             }
             occupied.insert(cell(&instance["position"])?);
         }
@@ -1403,7 +1418,7 @@ pub fn native_geometry(
         deployment.dp_interval = 0.0;
     }
     let mut warnings = BTreeSet::new();
-    let mut occupied = unavailable_tiles(level, LevelUse::NativeGeometry, &mut warnings)?;
+    let mut occupied = unavailable_tiles(level, LevelUse::NativeGeometry, &mut warnings, None)?;
     let rules = runes::restrictions(
         pkg,
         level,
@@ -1641,6 +1656,7 @@ pub fn load_stage(
     pkg: &Package,
     level: &Value,
     estimate_fragments: bool,
+    native_trial: bool,
     info: &crate::input::StageInfo,
     roster: &[Operator],
 ) -> Result<Stage> {
@@ -1676,7 +1692,9 @@ pub fn load_stage(
         "暂不支持关卡选项中的特殊机制 configBlackBoard"
     );
     let mut warnings = BTreeSet::new();
-    let mut occupied = unavailable_tiles(level, LevelUse::StaticBattle, &mut warnings)?;
+    let mut trial_devices = BTreeSet::new();
+    let mut occupied = unavailable_tiles(level, LevelUse::StaticBattle, &mut warnings,
+        native_trial.then_some(&mut trial_devices))?;
     let rules = runes::restrictions(pkg, level, info, roster, &mut deployment, &mut occupied, &[])?;
     for key in &rules.native_rules {
         match key.as_str() {
@@ -1752,6 +1770,7 @@ pub fn load_stage(
         max_dp: deployment.max_dp,
         dp_interval: deployment.dp_interval,
         dp_per_kill,
+        trial_devices,
         deploy_limit: deployment.deploy_limit,
         life_points: deployment.life_points,
         excluded: rules.excluded,

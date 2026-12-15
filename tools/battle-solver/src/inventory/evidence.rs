@@ -156,7 +156,7 @@ fn first_verified(rows: &mut [Value]) -> Option<Value> {
     None
 }
 
-pub(super) fn attach(inventory: &mut Value, root: &Path) -> Result<()> {
+pub(super) fn attach(inventory: &mut Value, roots: &[PathBuf]) -> Result<()> {
     let release = inventory["release"]["id"]
         .as_str()
         .context("缺少发布标识")?
@@ -179,7 +179,11 @@ pub(super) fn attach(inventory: &mut Value, root: &Path) -> Result<()> {
         .iter_mut()
         .map(|row| (row["stageId"].as_str().unwrap().to_owned(), row))
         .collect();
-    for run in folders(root)? {
+    let mut runs = BTreeSet::new();
+    for root in roots {
+        runs.extend(folders(root)?);
+    }
+    for run in runs {
         if !run.join("plan.json").try_exists()? {
             continue;
         }
@@ -209,7 +213,7 @@ pub(super) fn attach(inventory: &mut Value, root: &Path) -> Result<()> {
                     continue;
                 }
                 match attempt(&dir, &sealed) {
-                    Ok(row) if seen.insert(row["attemptId"].as_str().unwrap().to_owned()) => {
+                    Ok(mut row) if seen.insert(row["attemptId"].as_str().unwrap().to_owned()) => {
                         if row["checkOnly"] == false {
                             total += 1;
                             if row["withoutCrates"] == true {
@@ -222,7 +226,9 @@ pub(super) fn attach(inventory: &mut Value, root: &Path) -> Result<()> {
                         if row["verified"] == true {
                             verified += 1;
                         } else if row["checkOnly"] == false {
-                            *failures.entry(failure_kind(&row)).or_default() += 1;
+                            let kind = failure_kind(&row);
+                            row["failureKind"] = json!(kind);
+                            *failures.entry(kind).or_default() += 1;
                         }
                         if stage["attempts"].is_null() {
                             stage["attempts"] = json!([]);
