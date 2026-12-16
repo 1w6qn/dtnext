@@ -720,12 +720,11 @@ impl Guide {
                 }
                 let mut frame = Frame::new(model, node, pool, shifts[i], i + 1 == shifts.len())?;
                 frame.prefer(pool, actions);
-                let Some((plan, mode, floor)) = frame.next(pool, usize::MAX) else {
+                let Some(choice) = frame.next(pool, usize::MAX) else {
                     continue 'line;
                 };
-                model.delivery_floor = floor;
                 per_shift[i] += 1;
-                let Some(child) = model.evaluate(&frame.node, &plan, shifts[i], 0, true, mode)?
+                let Some(child) = frame.evaluate(model, choice, shifts[i], 0)?
                 else {
                     continue 'line;
                 };

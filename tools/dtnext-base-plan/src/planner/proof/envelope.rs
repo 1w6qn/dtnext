@@ -3,16 +3,46 @@ use super::*;
 
 pub(super) struct Envelope {
     lmd: i64,
-    exp: i64,
-    bars: i64,
+    factories: Vec<Factory>,
     premium: i64,
     imported: i64,
     price: i64,
     long_bonus: Option<i64>,
     pub(super) long_orders: Option<rules::trading::LongOrderBound>,
-    production: i128,
     weights: (i128, i128),
     pub(super) work: Option<work::Work>,
+}
+
+struct Factory {
+    id: String,
+    bars_per_visit: i64,
+    exp_per_visit: i64,
+    // With no recipe action, the existing queue is consumed before the first
+    // supplement. A later visit can add at most input_capacity batches.
+    fixed_batch: Option<(i64, i64)>,
+}
+
+impl Factory {
+    fn limit(&self, state: &mut PlayerState, visits: i64, input: i64) -> (i64, i64) {
+        let exp = self.exp_per_visit.saturating_mul(visits);
+        let bars = self.bars_per_visit.saturating_mul(visits);
+        let Some((bar_batch, exp_batch)) = self.fixed_batch else {
+            return (bars, exp);
+        };
+        let room = [
+            "building",
+            "rooms",
+            "MANUFACTURE",
+            self.id.as_str(),
+            "remainSolutionCnt",
+        ];
+        let queued = state.get_i64(&room).unwrap_or(0).max(0);
+        let batches = queued.saturating_add(input.max(0).saturating_mul(visits.saturating_sub(1)));
+        (
+            bars.min(bar_batch.saturating_mul(batches)),
+            exp.min(exp_batch.saturating_mul(batches)),
+        )
+    }
 }
 
 pub(super) struct Ceiling {
@@ -72,7 +102,6 @@ impl Envelope {
                 two_bar_special |= b.buff_id.starts_with("trade_ord_closure");
             }
         }
-        let mut alternatives = Vec::new();
         let weights = match opts.objective {
             Objective::Lmd => (1, 0),
             Objective::Experience => (0, 1),
@@ -80,8 +109,7 @@ impl Envelope {
         };
         let mut bounds = Self {
             lmd: 0,
-            exp: 0,
-            bars: 0,
+            factories: Vec::new(),
             premium: 0,
             imported: 0,
             price: rate,
@@ -90,7 +118,6 @@ impl Envelope {
                 && !two_bar_special
                 && rate >= rules::trading::DEFAULT_GOLD_RATE)
                 .then_some(0),
-            production: 0,
             weights,
             work: None,
         };
@@ -115,9 +142,10 @@ impl Envelope {
                     let input = model
                         .input_capacity
                         .max(room["remainSolutionCnt"].as_i64().unwrap_or(0));
+                    let current = current_formula(state, id);
                     let mut exp = 0;
                     let mut bars = 0;
-                    for recipe in current_formula(state, id)
+                    for recipe in current
                         .iter()
                         .chain(&r.production.options)
                         .chain(&r.production.mandatory)
@@ -144,9 +172,24 @@ impl Envelope {
                             bars = bars.max(count);
                         }
                     }
-                    bounds.exp = bounds.exp.saturating_add(exp);
-                    bounds.bars = bounds.bars.saturating_add(bars);
-                    alternatives.push((bars, exp));
+                    let fixed_batch = (r.production.options.is_empty()
+                        && r.production.mandatory.is_none())
+                    .then(|| current.as_ref().and_then(|id| model.formulas.get(id)))
+                    .flatten()
+                    .map(|f| {
+                        let n = f.count.max(0);
+                        let bar = if f.item_id == GOLD_BAR { n } else { 0 };
+                        (
+                            bar,
+                            n.saturating_mul(*model.exp_items.get(&f.item_id).unwrap_or(&0)),
+                        )
+                    });
+                    bounds.factories.push(Factory {
+                        id: id.to_owned(),
+                        bars_per_visit: bars,
+                        exp_per_visit: exp,
+                        fixed_batch,
+                    });
                 }
                 "TRADING" => {
                     let level = state.get_i64(&["building", "roomSlots", id, "level"])?;
@@ -199,11 +242,6 @@ impl Envelope {
                 }
                 _ => {}
             }
-        }
-        // 每班每站最多使用一种配方，赤金和经验不能各取一次最大值。
-        for (bars, exp) in alternatives {
-            bounds.production += (weights.0 * i128::from(bars.checked_mul(bounds.price)?))
-                .max(weights.1 * i128::from(exp));
         }
         bounds.work = work::Work::new(model, state);
         if bounds.work.is_some() && bounds.long_bonus.is_some_and(|b| b > 0) {
@@ -318,9 +356,19 @@ impl Envelope {
                 + i128::from(extra)
                 + i128::from(top.bars.saturating_sub(keep)) * i128::from(rate))
             + we * i128::from(top.exp);
-        let mut joint = opening + i128::from(visits) * self.production;
-        let mut exp = self.exp.saturating_mul(visits);
-        let mut bars = self.bars.saturating_mul(visits);
+        let mut joint = opening;
+        let mut exp: i64 = 0;
+        let mut bars: i64 = 0;
+        for production in &self.factories {
+            let (gold, xp) = production.limit(&mut top.state, visits, model.input_capacity);
+            // A visit can collect at most one recipe per factory. For a fixed
+            // recipe this also accounts for the exact remaining queue.
+            joint = joint.saturating_add(
+                (wl * i128::from(gold.saturating_mul(rate))).max(we * i128::from(xp)),
+            );
+            exp = exp.saturating_add(xp);
+            bars = bars.saturating_add(gold);
+        }
         let order_budget = self.long_orders.as_ref().map_or(i64::MAX, |bound| {
             let remaining = self
                 .remaining_premiums(model, &mut top.state, shifts)

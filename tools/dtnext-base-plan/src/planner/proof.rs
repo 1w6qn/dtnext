@@ -2,9 +2,14 @@
 use super::*;
 use std::collections::VecDeque;
 
+mod certificate;
 mod envelope;
 mod guide;
 mod work;
+
+pub(super) use certificate::Trace;
+pub(crate) use certificate::{binding, ReportInput, Request};
+use certificate::{rank_value, Choice};
 
 struct Roster {
     id: String,
@@ -134,7 +139,17 @@ impl Frame {
         self.done = true;
     }
 
-    fn next(&mut self, pool: &[i64], cap: usize) -> Option<(Vec<Action>, Option<bool>, i64)> {
+    fn remaining_ceiling(&self) -> Option<candidates::Rank> {
+        let mut rank = self.ceiling?;
+        // After the zero prefix, all remaining choices require at least one
+        // optional start action (not counting the mode and delivery floor).
+        if self.digits[..self.digits.len() - 2].iter().any(|&d| d != 0) {
+            rank.4 = rank.4.min(-(self.node.changes as i128) - 1);
+        }
+        Some(rank)
+    }
+
+    fn next(&mut self, pool: &[i64], cap: usize) -> Option<Choice> {
         'candidate: while !self.done {
             let mut used = BTreeSet::new();
             let mut staff = Vec::new();
@@ -176,7 +191,11 @@ impl Frame {
             let mode = self.modes[self.digits[index]];
             let floor = self.floors[self.digits[index + 1]];
             self.advance(index + 1);
-            return Some((plan, mode, floor));
+            return Some(Choice {
+                actions: plan,
+                orundum_active: mode,
+                delivery_floor: floor,
+            });
         }
         None
     }
@@ -241,8 +260,15 @@ pub(super) fn run(
     initial: Node,
     shifts: &[Shift],
     budget: i64,
-    limit: usize,
+    request: Request,
 ) -> Result<(search::SearchResult, Proof)> {
+    let Request {
+        limit,
+        unpruned,
+        binding,
+        verification,
+    } = request;
+    let checking = verification.is_some();
     let options = model.options;
     let cap = options.max_staff_rooms_per_shift.unwrap_or(usize::MAX);
     let rooms: Vec<_> = model
@@ -276,7 +302,9 @@ pub(super) fn run(
             seconds[i + 1] + s.end - s.start
         };
     }
-    let envelope = envelope::Envelope::new(model, &mut initial.state.fork(), shifts);
+    let envelope = (!unpruned)
+        .then(|| envelope::Envelope::new(model, &mut initial.state.fork(), shifts))
+        .flatten();
     let ceiling = envelope
         .as_ref()
         .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true));
@@ -297,6 +325,17 @@ pub(super) fn run(
     let mut merged = 0usize;
     let mut rejected = 0usize;
     let mut incumbent = Incumbent::default();
+    if let Some(report) = &verification {
+        incumbent.best =
+            Some(report.verify_witness(model, &opening, &pool, shifts, budget, cap, &binding)?);
+    }
+    let claimed_rank = incumbent.best.as_ref().map(|best| model.rank(best, true));
+    ensure!(
+        !claimed_rank
+            .zip(ceiling.as_ref().map(|bound| bound.rank))
+            .is_some_and(|(claim, bound)| claim > bound),
+        "verified feasible witness contradicts the model upper bound"
+    );
     let mut per_shift = vec![0usize; shifts.len()];
     let mut warm = None;
     let mut projections = 0;
@@ -308,14 +347,40 @@ pub(super) fn run(
     } else {
         (limit / 2).min(512)
     };
-    if permutations > limit.max(20_000)
+    let guide_eligible = !unpruned
+        && !checking
+        && permutations > limit.max(20_000)
         && allowance >= shifts.len()
         && cap == usize::MAX
         && shifts.iter().all(|s| s.can_plan())
         && budget == 0
         && options.orundum.is_none()
-        && options.end_gold_reserve.is_none()
-    {
+        && options.end_gold_reserve.is_none();
+    // If the basic schedule already saturates the resource cap, avoid
+    // building expensive heuristic station teams at all.
+    let mut first_witness_evaluations = 0;
+    if guide_eligible && ceiling.is_some() {
+        let mut state = Some(opening.fork());
+        for (i, &shift) in shifts.iter().enumerate() {
+            let Some(parent) = state.take() else { break };
+            let mut frame = Frame::new(model, parent, &pool, shift, terminal(i))?;
+            let Some(first) = frame.next(&pool, cap) else {
+                break;
+            };
+            per_shift[i] += 1;
+            first_witness_evaluations += 1;
+            state = frame.evaluate(model, first, shift, budget)?;
+        }
+        if let Some(complete) = state {
+            incumbent.consider(model, complete);
+        }
+    }
+    let allowance = allowance - first_witness_evaluations;
+    let closed_at_root = ceiling
+        .as_ref()
+        .zip(incumbent.best.as_ref())
+        .is_some_and(|(bound, best)| bound.rank <= model.rank(best, true));
+    if guide_eligible && !closed_at_root && allowance >= shifts.len() {
         let result = search::run(
             model,
             opening.fork(),
@@ -340,7 +405,8 @@ pub(super) fn run(
                 incumbent.consider(model, child);
             }
             if let Some(best) = &incumbent.best {
-                let remaining = allowance.saturating_sub(per_shift.iter().sum());
+                let remaining = allowance
+                    .saturating_sub(per_shift.iter().sum::<usize>() - first_witness_evaluations);
                 hints.refine(model, best, remaining / shifts.len())?;
                 while let Some(child) =
                     hints.next(model, &opening, &pool, shifts, &mut per_shift)?
@@ -351,9 +417,10 @@ pub(super) fn run(
         }
         warm = Some(result);
     }
-    let guided: usize = per_shift.iter().sum();
-    let mut evaluated = guided;
+    let mut evaluated: usize = per_shift.iter().sum();
+    let guided = evaluated - first_witness_evaluations;
     let mut stack = vec![Frame::new(model, initial, &pool, shifts[0], terminal(0))?];
+    let mut budget_ceiling = None;
     while !stack.is_empty() {
         let depth = stack.len() - 1;
         let frame = &mut stack[depth];
@@ -376,7 +443,7 @@ pub(super) fn run(
             }
             if frame.done
                 || frame
-                    .ceiling
+                    .remaining_ceiling()
                     .zip(incumbent.best.as_ref())
                     .is_some_and(|(top, old)| top <= model.rank(old, true))
             {
@@ -384,30 +451,39 @@ pub(super) fn run(
                 pruned += 1;
             }
         }
-        let Some((plan, mode, floor)) = frame.next(&pool, cap) else {
+        let remaining = frame.remaining_ceiling();
+        let Some(choice) = frame.next(&pool, cap) else {
             let completed = stack.pop().unwrap();
-            if cache.len() == 256 {
-                cache.pop_front();
+            if !unpruned {
+                if cache.len() == 256 {
+                    cache.pop_front();
+                }
+                cache.push_back(Completed {
+                    depth,
+                    node: completed.node,
+                });
             }
-            cache.push_back(Completed {
-                depth,
-                node: completed.node,
-            });
             continue;
         };
         if limit != 0 && evaluated >= limit {
+            budget_ceiling = remaining;
             break;
         }
         evaluated += 1;
         per_shift[depth] += 1;
-        model.delivery_floor = floor;
-        let Some(child) = model.evaluate(&frame.node, &plan, shifts[depth], budget, true, mode)?
-        else {
+        let Some(child) = frame.evaluate(model, choice, shifts[depth], budget)? else {
             rejected += 1;
             continue;
         };
         if depth + 1 == shifts.len() {
             incumbent.consider(model, child);
+            if let (Some(claim), Some(candidate)) = (claimed_rank, &incumbent.best) {
+                let actual = model.rank(candidate, true);
+                ensure!(
+                    actual <= claim,
+                    "counterexample to claimed optimal rank: {actual:?} > {claim:?}"
+                );
+            }
         } else if cache.iter().any(|done| done.covers(depth + 1, &child)) {
             merged += 1;
         } else {
@@ -421,6 +497,7 @@ pub(super) fn run(
         }
     }
     let complete = stack.is_empty();
+    ensure!(!checking || complete, "witness replayed, but optimality verification hit the evaluation limit after {evaluated} transitions");
     let Incumbent {
         mut best,
         leaves,
@@ -428,11 +505,27 @@ pub(super) fn run(
     } = incumbent;
     // 限额打断时，深搜可能只动过末班。常规搜索独立补解，动作顺序可能不同，
     // 所以只用于择优输出，不参与证明范围内的上下界或状态合并。
-    let bound = best.as_ref().map(|n| model.rank(n, true).0);
+    let lower_rank = best.as_ref().map(|n| model.rank(n, true));
+    let certificate = best.as_ref().map(|n| n.certificate(model, &binding));
+    let upper_rank = if complete {
+        lower_rank
+    } else {
+        // Include the decision intercepted by the limit, even if it was last
+        // in its frame. Closed ancestors need no further work.
+        budget_ceiling
+            .and_then(|start| {
+                stack
+                    .iter()
+                    .filter(|f| !f.done)
+                    .try_fold(start, |top, f| Some(top.max(f.remaining_ceiling()?)))
+            })
+            .map(|upper| lower_rank.map_or(upper, |lower| upper.max(lower)))
+    };
+    let bound = lower_rank.map(|r| r.0);
     let mut source = "enumeration";
     let mut fallback = None;
     let mut total = evaluated;
-    if !complete {
+    if !complete && !unpruned {
         let result = warm.unwrap_or_else(|| {
             search::run(model, opening, shifts, shifts.last().unwrap().end, budget)
         });
@@ -455,17 +548,24 @@ pub(super) fn run(
         total += seed.evaluated;
     }
     let best = best.ok_or_else(|| {
+        if !complete {
+            return anyhow::anyhow!(
+                "proof budget exhausted after {evaluated} evaluations without a feasible witness; feasibility unknown"
+            );
+        }
         anyhow::anyhow!(
         "no feasible joint schedule in the configured decision space after {evaluated} evaluations"
     )
     })?;
     let relaxed = ceiling.as_ref().map(|n| n.rank.0);
-    let upper = if complete { bound } else { relaxed };
+    let upper = upper_rank.map(|rank| rank.0);
     ensure!(
-        bound.zip(relaxed).is_none_or(|(lo, hi)| lo <= hi),
-        "proof bound contradicted by a feasible schedule"
+        lower_rank
+            .zip(ceiling.as_ref().map(|root| root.rank))
+            .is_none_or(|(lo, hi)| lo <= hi),
+        "proof rank bound contradicted by a feasible schedule"
     );
-    let report = json!({
+    let mut report = json!({
         "scope":"fixed_layout_joint_staffing_and_configured_production",
         "actionOrder":"mandatory_orundum_then_production_then_staff_by_slot",
         "endOperations":"configured_policy",
@@ -476,6 +576,7 @@ pub(super) fn run(
         "eligibleStaff":pool.len()-1, "staffRooms":room_ids, "seats":seat_count,
         "evaluationsByPeriod":per_shift, "rejected":rejected, "merged":merged,
         "visitedLeaves":leaves, "feasibleLeaves":feasible,
+        "firstWitnessEvaluations":first_witness_evaluations,
         "guidedEvaluations":guided,"speedProjections":projections,"prunedSubtrees":pruned,
         "capacityRelaxation":ceiling.as_ref().map(|n| n.capacity.clone().unwrap_or_else(||json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars}))),
         "workRelaxation":ceiling.as_ref().and_then(|n| {
@@ -494,6 +595,12 @@ pub(super) fn run(
         "lowerBound":bound, "upperBound":upper,
         "objectiveGap":upper.zip(bound).map(|(hi,lo)| hi-lo),
     });
+    report["certificate"] = json!(certificate);
+    report["certificateVerified"] = json!(checking && complete);
+    report["usesRelaxations"] = json!(envelope.is_some());
+    report["lowerRank"] = json!(lower_rank.map(rank_value));
+    report["upperRank"] = json!(upper_rank.map(rank_value));
+    report["primaryObjectiveProven"] = json!(bound.zip(upper).is_some_and(|(lo, hi)| lo == hi));
     Ok((
         search::SearchResult {
             baseline,
