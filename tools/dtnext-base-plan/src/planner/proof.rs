@@ -84,6 +84,26 @@ fn filter_joint_factory_batches(projections: &[Option<work::ImprovementPair>], m
     bits
 }
 
+
+fn combine_factory_floors(
+    previous: Option<Vec<Option<Vec<i64>>>>, actual: Option<&[Option<Vec<i64>>]>,
+) -> Option<Vec<Option<Vec<i64>>>> {
+    let Some(actual) = actual else { return previous; };
+    let Some(mut previous) = previous else { return Some(actual.to_vec()); };
+    if previous.len() != actual.len() { return Some(previous); }
+    for (left, right) in previous.iter_mut().zip(actual) {
+        let Some(right) = right else { continue; };
+        match left {
+            Some(left) if left.len() == right.len() => {
+                for (l, r) in left.iter_mut().zip(right) { *l = (*l).max(*r); }
+            }
+            None => *left = Some(right.clone()),
+            _ => {}, // Inconsistent dimensions cannot justify a stronger cut.
+        }
+    }
+    Some(previous)
+}
+
 fn changes_upper(mut upper: candidates::Rank, existing: usize, guaranteed: usize) -> candidates::Rank {
     upper.4 = upper.4.min(-(existing as i128) - guaranteed as i128);
     upper
@@ -1074,6 +1094,7 @@ pub(crate) struct FirstTurnBoundary {
     post_action_trade_cuts: usize,
     admitted_second_visits: usize,
     second_bound_cuts: usize,
+    second_frames_with_actual_factory_floors: usize,
     cuts_below_cash_floor: usize,
     greatest_cash_upper_at_cut: Option<i64>,
 }
@@ -2017,6 +2038,15 @@ pub(super) fn run(
                         }
                     }
                 }
+                if newly_checked_second && !frame.done && frame.final_factory_frame {
+                    let floors = top.recipe_cases.as_ref()
+                        .and_then(|c| c.minimum_opening_rates.as_deref());
+                    if floors.is_some_and(|rows| rows.iter().flatten().flatten().any(|&rate| rate > 0)) {
+                        first_boundary.second_frames_with_actual_factory_floors += 1;
+                        frame.opening_factory_minimums = combine_factory_floors(
+                            frame.opening_factory_minimums.take(), floors);
+                    }
+                }
                 frame.recipe_cases = top.recipe_cases;
                 if newly_checked_second && frame.done && top.top.lmd < model.options.min_lmd {
                     first_boundary.cuts_below_cash_floor += 1;
@@ -2565,6 +2595,15 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod role_cursor_tests {
+
+    #[test]
+    fn actual_terminal_floors_intersect_only_corresponding_recipe_and_room() {
+        let previous = Some(vec![Some(vec![3, 10]), None, Some(vec![7])]);
+        let actual = vec![Some(vec![6, 4]), Some(vec![8, 9]), Some(vec![11, 12])];
+        assert_eq!(super::combine_factory_floors(previous, Some(&actual)),
+            Some(vec![Some(vec![6, 10]), Some(vec![8, 9]), Some(vec![7])]));
+    }
+
     #[test]
     fn raw_staff_digits_keep_current_or_explicitly_vacate_it() {
         assert_eq!(super::Frame::roster_pick(5, 0), 5);

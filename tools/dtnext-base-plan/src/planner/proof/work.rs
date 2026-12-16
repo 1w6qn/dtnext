@@ -661,14 +661,15 @@ impl Work {
         let mut ranks = vec![None; width];
         let mut final_by_opening = second.filter(|s| opening_actions.is_none() && s.can_plan() && first.end == s.start)
             .map(|_| vec![vec![None; width]; width]);
-        let hard_needs = final_by_opening.as_ref().and(hard_target).and_then(|target| {
+        let has_batch_targets = levels == 1 || final_by_opening.is_some();
+        let hard_needs = hard_target.filter(|_| has_batch_targets).and_then(|target| {
             Some([ceil_batches(target.gold, self.gold)?, ceil_batches(target.experience, self.experience)?])
         });
         let compare = final_by_opening.as_ref().and(comparison);
         let infer_needs = hard_needs.is_some() || compare.is_some();
         let mut minimum_opening_rates = infer_needs.then(|| vec![None::<Vec<i64>>; width]);
-        let mut minimum_first_rates_by_pair = infer_needs.then(|| vec![vec![None::<Vec<i64>>; width]; width]);
-        let mut minimum_final_rates = infer_needs.then(|| vec![vec![None::<Vec<i64>>; width]; width]);
+        let mut minimum_first_rates_by_pair = (infer_needs && final_by_opening.is_some()).then(|| vec![vec![None::<Vec<i64>>; width]; width]);
+        let mut minimum_final_rates = (infer_needs && final_by_opening.is_some()).then(|| vec![vec![None::<Vec<i64>>; width]; width]);
         let mut improvement_pairs = compare.map(|_| vec![vec![None::<ImprovementPair>; width]; width]);
         let mut patterns = 0;
         let mut mixed_staff_tightened_patterns = 0;
