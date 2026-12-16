@@ -190,6 +190,22 @@ fn exact_paid_gold(node: &Node) -> Option<i64> {
     })
 }
 
+/// Room-stock payouts and materialized pending locks are visible at the
+/// terminal opening. A clock without an order and the outgoing holder
+/// allowance remain unknown and receive the maximum new-order bonus.
+fn terminal_old_surplus_upper(
+    count: i64, known: Option<(i64, i128)>, bonus: i128, imported: i64,
+) -> Option<i128> {
+    let previous = i128::from(count).checked_mul(bonus)?.checked_add(i128::from(imported.max(0)))?;
+    let exact = known.and_then(|(visible, surplus)| {
+        if visible < 0 || surplus < 0 { return None; }
+        let unknown = count.checked_sub(visible)?;
+        if unknown < 0 { return None; }
+        i128::from(unknown).checked_mul(bonus)?.checked_add(surplus)
+    });
+    Some(exact.map_or(previous, |upper| upper.min(previous)))
+}
+
 pub(super) struct Ceiling {
     pub(super) top: Node,
     pub(super) rank: candidates::Rank,
@@ -822,7 +838,8 @@ impl Envelope {
         // With anchoring disabled the common order envelope grants the
         // full last-visit limit plus all imported/pending and prior-holder
         // opening allowances, without assuming where the holder will go.
-        let old = self.remaining_premiums(model, &mut state, &[shift], false)?.checked_sub(full)?;
+        let (all, visible) = self.remaining_premiums(model, &mut state, &[shift], false)?;
+        let old = all.checked_sub(full)?;
         if old < 0 { return None; }
         let mut gold = i128::from(node.bars);
         for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
@@ -841,8 +858,7 @@ impl Envelope {
         let gold = maximum_gold.map_or(gold, |bound| gold.min(i128::from(bound)));
         let base = (gold - i128::from(keep)).max(0).checked_mul(unit)?
             .checked_add(i128::from(self.premium.max(0)))?
-            .checked_add(i128::from(self.imported_premium.max(0)))?
-            .checked_add(i128::from(old).checked_mul(bonus)?)?
+            .checked_add(terminal_old_surplus_upper(old, visible, bonus, self.imported_premium)?)?
             .checked_add(i128::from(node.lmd))?;
         terminal_new_premium_cash_floor(target, base, bonus)
     }
@@ -853,16 +869,17 @@ impl Envelope {
         state: &mut PlayerState,
         shifts: &[Shift],
         anchor_last_visit: bool,
-    ) -> Option<i64> {
+    ) -> Option<(i64, Option<(i64, i128)>)> {
         let bound = self.long_orders.as_ref()?;
         let periods = shifts.iter().rposition(|s| s.visit_at_end)? + 1;
         let first = bound.full_orders.len().checked_sub(periods)?;
         if first == 0 {
-            return Some(bound.max_orders);
+            return Some((bound.max_orders, None));
         }
         // 前面班次的工时不能转移。只保留已成单、锁单和可能尚在计时的导入单。
         let full = bound.full_orders[first..].iter().sum::<i64>() + periods as i64 - 1;
         let mut existing = 0;
+        let mut visible = (0_i64, 0_i128);
         let mut legacy = 0;
         let rate = model.tick.trading.gold_rate;
         // At the last visit the sole premium skill can work in only one
@@ -888,8 +905,13 @@ impl Envelope {
             }
             let pending = rules::ext::ext_get(state, &["building", "pendingTrade", &r.id]);
             for order in room["stock"].as_array()?.iter().chain(pending.iter()) {
-                if gold_order(&r.id, order).is_some_and(|o| o.lmd > o.cost.saturating_mul(rate)) {
-                    existing += 1;
+                if let Some(order) = gold_order(&r.id, order) {
+                    let excess = i128::from(order.lmd) - i128::from(order.cost) * i128::from(rate);
+                    if excess > 0 {
+                        existing += 1;
+                        visible.0 += 1;
+                        visible.1 = visible.1.checked_add(excess)?;
+                    }
                 }
             }
             let next = &room["next"];
@@ -905,7 +927,8 @@ impl Envelope {
                 existing += 1;
             }
         }
-        Some(anchored.unwrap_or(full).min(full) + existing + legacy.min(bound.imported_clocks))
+        let all = anchored.unwrap_or(full).min(full) + existing + legacy.min(bound.imported_clocks);
+        Some((all, Some(visible)))
     }
 
     pub(super) fn ceiling(
@@ -996,6 +1019,7 @@ impl Envelope {
         let mut order_budget = self.long_orders.as_ref().map_or(i64::MAX, |bound| {
             let remaining = self
                 .remaining_premiums(model, &mut top.state, shifts, opening_actions.is_none())
+                .map(|(count, _)| count)
                 .unwrap_or(bound.max_orders)
                 .min(bound.max_orders);
             // 导入收益另计，无法区分其来源时不扣次。没有明细的步骤同样放宽。
@@ -1037,8 +1061,9 @@ impl Envelope {
                 }).unwrap_or(&prior);
                 let vacant = desired.iter().all(|&w| w <= 0);
                 let exact_vacancy = vacant && opening_clock == Some(shifts[0].start);
-                let opening_lock_blocks = visits == 1 && (exact_vacancy || holder.is_some_and(|h| prior.contains(&h)))
+                let exact_lock = opening_clock == Some(shifts[0].start)
                     && rules::trading::has_blocking_opening_lock(&mut top.state, id, shifts[0].start);
+                let opening_lock_blocks = visits == 1 && exact_lock;
                 if let Some(person) = holder {
                     if desired.contains(&person) { final_holder_slot = Some(id.as_str()); }
                     prior_holder |= prior.contains(&person) && !opening_lock_blocks;
@@ -1072,7 +1097,9 @@ impl Envelope {
                     // same-timestamp assignment, before this room becomes empty.
                     not_due_at_opening.then_some(cash)
                 } else if let (Some(bound), Some(speed)) = (&self.long_orders, room.as_ref().and_then(|r| r["buff"]["speed"].as_f64())) {
-                    bound.pending_crew_cash_ceiling(&prior, desired, speed, shifts[0].end - shifts[0].start, model.tick.trading.gold_rate)
+                    let opening_lock_credited = exact_lock && payable_pending.and_then(|order| gold_order(id, order)).is_some();
+                    bound.pending_crew_cash_ceiling(&prior, desired, speed, shifts[0].end - shifts[0].start,
+                        model.tick.trading.gold_rate, opening_lock_credited)
                         .map(|from_work| from_work.saturating_add(cash))
                 } else { None };
                 if let Some(capped) = room_capped {
@@ -1298,7 +1325,18 @@ mod tests {
         assert_eq!(cash_floor_for_primary_tie(i128::MIN, 1, (1, 1)), None);
     }
 
-    #[test]    fn terminal_cash_floor_requires_complete_new_premiums_and_fails_open() {
+    #[test]    fn terminal_premium_credit_does_not_gift_imported_visible_orders_twice() {
+        // Four old openings include two exact orders. Their excesses
+        // differ from normal new orders and must be carried exactly.
+        assert_eq!(terminal_old_surplus_upper(4, Some((2, 700)), 250, 1_000), Some(1_200));
+        assert_eq!(terminal_old_surplus_upper(4, None, 250, 1_000), Some(2_000));
+        assert_eq!(terminal_old_surplus_upper(4, Some((5, 700)), 250, 1_000), Some(2_000));
+        assert_eq!(terminal_old_surplus_upper(4, Some((2, 700)), 250, 10), Some(1_010));
+        assert_eq!(terminal_old_surplus_upper(2, Some((2, 1_500)), 250, 1_000), Some(1_500));
+    }
+
+    #[test]
+    fn terminal_cash_floor_requires_complete_new_premiums_and_fails_open() {
         assert_eq!(terminal_new_premium_cash_floor(53_250, 53_000, 250), Some(1));
         assert_eq!(terminal_new_premium_cash_floor(53_251, 53_000, 250), Some(2));
         assert_eq!(terminal_new_premium_cash_floor(53_000, 53_000, 250), Some(0));
