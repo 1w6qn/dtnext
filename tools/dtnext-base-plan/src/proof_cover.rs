@@ -220,6 +220,8 @@ pub(crate) fn scan(
         "rootRecipeTrajectoryUpperRanks": preparation.recipe_diagnostics.borrow().as_ref().map(|v| &v["upperRanks"]),
         "rootRecipeMinimumOpeningRatesPer10000": preparation.recipe_diagnostics.borrow().as_ref()
             .map(|v| &v["minimumOpeningRatesPer10000"]),
+        "rootRecipeMinimumFinalRatesPer10000": preparation.recipe_diagnostics.borrow().as_ref()
+            .map(|v| &v["minimumFinalRatesPer10000"]),
         "results": results, "bestWitness": best.map(|(_, report)| report),
     }))
 }

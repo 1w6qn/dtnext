@@ -59,6 +59,7 @@ pub(super) struct RecipeCases {
     pub(super) ranks: Vec<Option<candidates::Rank>>,
     pub(super) final_by_opening: Option<Vec<Vec<Option<candidates::Rank>>>>,
     pub(super) minimum_opening_rates: Option<Vec<Option<Vec<i64>>>>,
+    pub(super) minimum_final_rates: Option<Vec<Vec<Option<Vec<i64>>>>>,
 }
 
 // Invert an optimistic integer batch bound. The other stations and the
@@ -136,8 +137,11 @@ impl Work {
     }
 
     pub(super) fn opening_crew_peak(
-        &self, state: &mut PlayerState, id: &str, chosen: &[i64],
+        &self, state: &mut PlayerState, id: &str, chosen: &[i64], start: i64,
     ) -> Option<i64> {
+        if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start {
+            return None;
+        }
         let station_clock = rules::manufacture::staffing_timeline_enabled(state);
         if station_clock && chosen.iter().all(|&id| id <= 0) { return Some(0); }
         let old = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
@@ -462,7 +466,7 @@ impl Work {
                     Action::Assign(slot, ids) if slot == &station.id => Some(ids.as_slice()),
                     _ => None,
                 }).unwrap_or(&initial);
-                cap = self.opening_crew_peak(state, &station.id, selected).unwrap_or(cap);
+                cap = self.opening_crew_peak(state, &station.id, selected, first.start).unwrap_or(cap);
             }
             opening.push(((progress * SCALE as f64).ceil() as i64, item == GOLD_BAR,
                 model.exp_items.contains_key(item), cap));
@@ -475,8 +479,8 @@ impl Work {
         let needs = final_by_opening.as_ref().and(hard_target).and_then(|target| {
             Some([ceil_batches(target.gold, self.gold)?, ceil_batches(target.experience, self.experience)?])
         });
-        let mut minimum_opening_rates = (needs.is_some() && final_by_opening.is_some())
-            .then(|| vec![None::<Vec<i64>>; width]);
+        let mut minimum_opening_rates = needs.map(|_| vec![None::<Vec<i64>>; width]);
+        let mut minimum_final_rates = needs.map(|_| vec![vec![None::<Vec<i64>>; width]; width]);
         let mut patterns = 0;
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
             let mut opening_mask = 0;
@@ -504,9 +508,10 @@ impl Work {
                 let same_credit = if a == b { two } else { 0 };
                 let first_batches = (one + same_credit) / SCALE / batch(a).points;
                 local[usize::from(!a)] += first_batches;
-                if a != b { local[usize::from(!b)] += two / SCALE / batch(b).points; }
+                let last_batches = if a == b { first_batches } else { two / SCALE / batch(b).points };
+                if a != b { local[usize::from(!b)] += last_batches; }
                 if minimum_opening_rates.is_some() {
-                    pieces.push((a, first_batches, carry, same_credit));
+                    pieces.push((a, b, first_batches, last_batches, carry, same_credit, if a == b { one } else { 0 }));
                 }
             }
             if mask.is_some_and(|chosen| opening_mask != chosen) { continue; }
@@ -534,7 +539,7 @@ impl Work {
             }
             if this_rank.is_some() {
                 if let Some((table, needs)) = minimum_opening_rates.as_mut().zip(needs) {
-                    let values = pieces.into_iter().map(|(gold, own, carry, last)| {
+                    let values = pieces.iter().map(|&(gold, _, own, _, carry, last, _)| {
                         let i = usize::from(!gold);
                         minimum_opening_rate(needs[i], local[i] - own, batch(gold).points, durations[0], carry, last)
                             .unwrap_or(0)
@@ -544,9 +549,20 @@ impl Work {
                         for (weakest, bound) in prior.iter_mut().zip(values) { *weakest = (*weakest).min(bound); }
                     } else { *row = Some(values); }
                 }
+                if let Some((table, needs)) = minimum_final_rates.as_mut().zip(needs) {
+                    let values = pieces.into_iter().map(|(_, gold, _, own, _, _, first)| {
+                        let i = usize::from(!gold);
+                        minimum_opening_rate(needs[i], local[i] - own, batch(gold).points, durations[1], 0, first)
+                            .unwrap_or(0)
+                    }).collect::<Vec<_>>();
+                    let cell = &mut table[opening_mask][final_mask];
+                    if let Some(prior) = cell {
+                        for (weakest, bound) in prior.iter_mut().zip(values) { *weakest = (*weakest).min(bound); }
+                    } else { *cell = Some(values); }
+                }
             }
         }
-        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening, minimum_opening_rates })
+        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening, minimum_opening_rates, minimum_final_rates })
     }
 
     pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {
