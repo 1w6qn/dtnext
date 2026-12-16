@@ -1,6 +1,6 @@
 # DoctorateNext
 
-Rust 编写的明日方舟（Arknights）私服服务端，含游戏 API、Web 管理面和 Windows 桌面控制台。版本覆盖和已知缺口见[审计记录](docs/audit/README.md)。
+DoctorateNext 是用 Rust 编写的明日方舟（Arknights）本机工具箱和私服服务端。桌面可以独立查看存档、浏览历史活动、规划战斗与基建，也可以启动游戏。只需要服务端时可直接用命令行。版本覆盖和已知缺口见[审计记录](docs/audit/README.md)。
 
 ## 快速开始
 
@@ -20,7 +20,14 @@ Rust 编写的明日方舟（Arknights）私服服务端，含游戏 API、Web �
 
 ## Windows 桌面与 PC 客户端
 
-[独立桌面包](docs/operations/github-release.md#windows-桌面版)需完整解压，双击 `start-gui.vbs` 后导入已有资源发布。从源码运行时双击仓库根目录的 [start-gui.vbs](start-gui.vbs)，在「开始游戏」选择本机私服或官服。详见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
+完整解压[独立桌面包](docs/operations/github-release.md#windows-桌面版)，或在源码仓库根目录双击 [start-gui.vbs](start-gui.vbs)。完整版先打开工具箱；管理版只提供管理功能。首次编译、游戏安装和资源准备见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
+
+| 想做什么 | 从工具箱进入 |
+| --- | --- |
+| 快速打开常用页面 | 按 `Ctrl+K`，搜「编队」「卫戍协议」或「插件」。可以固定到首页。 |
+| 启动游戏 | 打开「开始游戏」，选择服务器；本机私服再选存档。 |
+| 看一关怎么打 | 打开「战斗规划 → 离线规划」，选择已导入的资源，输入关卡并生成部署图。[模型边界和命令行示例](tools/battle-plan/README.md) |
+| 比较换班收益 | 选择已保存的本机档，打开「基建规划」。[规划手册](tools/dtnext-base-plan/usage.md) |
 
 ## 代码导航
 

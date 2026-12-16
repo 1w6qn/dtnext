@@ -62,7 +62,7 @@
 
 ### 3.4 证据文档
 
-完整证据链、编号公式的三个锚点、各分区官方档现状、LS 列表当期化建议见 [shop-monthly-rotation-notes.md](docs/research/shop-monthly-rotation-notes.md)（144 行，含 7 条未验证风险）。
+完整证据链、编号公式的三个锚点、各分区官方档现状、LS 列表当期化建议见 [shop-monthly-rotation-notes.md](shop-monthly-rotation-notes.md)（144 行，含 7 条未验证风险）。
 
 ## 四、根因 B：tower 奖励周期语义
 
@@ -93,7 +93,7 @@
 
 ### 4.4 证据文档
 
-[tower-period-semantics.md](docs/research/tower-period-semantics.md)（195 行）：客户端类 `TowerSeason.cs`/`TowerOuter.cs`/`ZoneHomeClimbTowerToDoModel.cs`、4 份官方样本统计、PRTS 保全派驻、内容包 12 季起止与 `detailConst`、参考实现 `tower.py` 逐行、anchor 公式对照表、7 条未验证风险。
+[tower-period-semantics.md](tower-period-semantics.md)（195 行）：客户端类 `TowerSeason.cs`/`TowerOuter.cs`/`ZoneHomeClimbTowerToDoModel.cs`、4 份官方样本统计、PRTS 保全派驻、内容包 12 季起止与 `detailConst`、参考实现 `tower.py` 逐行、anchor 公式对照表、7 条未验证风险。
 
 ## 五、验证与残留
 

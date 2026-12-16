@@ -90,11 +90,7 @@ cargo run -p data-package -- custom-content build --package $pkg --project $proj
 | `client/unity/DoctorateNextCustomBundles.cs` | Unity 编辑器脚本，用于将地图 JSON 和 AVG 文本制作成 Windows64 TextAsset bundle。 |
 | `client/check-native.lua` | 通过 PC Lua 桥只读核对新增表项是否已注册。记录多于 128 条时会增加后续脚本。 |
 
-战斗求解器可用工程中的自定义关卡地图与自备编队输入验证敌人路径和部署。原生场景与战斗资源另需配套。
-
-```powershell
-cargo run -p battle-solver -- --package $pkg --custom-content "$out/server/custom-content.json" --stage '<自定义关卡ID>' --levels "$project/levels" --roster "$project/roster.json" --max-evaluations 4 --json
-```
+上述校验针对工程和服务端内容，不能证明原生场景可加载或敌人路径可通行。[离线战斗规划](../../tools/battle-plan/README.md)读取资源发布和配套关卡，不会自动纳入工程里的自定义地图。
 
 ### Unity 打包与原生核对
 
