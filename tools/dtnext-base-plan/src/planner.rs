@@ -21,7 +21,7 @@ use history::History;
 mod model;
 mod operations;
 mod orundum;
-mod proof;
+pub(crate) mod proof;
 mod reference;
 mod replay;
 pub use orundum::OrundumPlan;
@@ -147,7 +147,8 @@ struct RoomProduction {
     enabled: bool,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Action {
     Assign(String, Vec<i64>),
     Formula(String, String, Option<i64>),
@@ -213,6 +214,7 @@ struct Node {
     drones: i64,
     recovered: i64,
     steps: History,
+    witness: proof::Trace,
 }
 
 impl Node {
@@ -229,6 +231,7 @@ impl Node {
             drones: self.drones,
             recovered: self.recovered,
             steps: self.steps.clone(),
+            witness: self.witness.clone(),
         }
     }
 }
@@ -1157,7 +1160,7 @@ impl Options {
 
 pub(crate) enum Check {
     None,
-    Proof(usize),
+    Proof(proof::Request),
     Exhaustive,
     Tree,
     Seat(String),
@@ -1247,6 +1250,7 @@ pub(crate) fn solve(
         drones: 0,
         recovered: 0,
         steps: History::default(),
+        witness: proof::Trace::default(),
     };
     let mut reference = match check {
         Check::None | Check::Seat(_) | Check::Proof(_) => None,
@@ -1254,13 +1258,13 @@ pub(crate) fn solve(
         Check::Tree => Some(reference::tree(&model, baseline.fork(), &shifts)?),
     };
     let seat_check = if let Check::Seat(seat) = &check {
-        Some((seat, baseline.fork()))
+        Some((seat.clone(), baseline.fork()))
     } else {
         None
     };
     let mut proof = None;
-    let search::SearchResult { baseline, best, evaluated } = if let Check::Proof(limit) = check {
-        let (result, report) = proof::run(&mut model, baseline, &shifts, budget, limit)?;
+    let search::SearchResult { baseline, best, evaluated } = if let Check::Proof(request) = check {
+        let (result, report) = proof::run(&mut model, baseline, &shifts, budget, request)?;
         proof = Some(report);
         result
     } else {
@@ -1278,7 +1282,7 @@ pub(crate) fn solve(
     let replay = model.verify(&opening, &best, true)
         .map_err(|e| anyhow::anyhow!("planned actions failed offline replay: {e:#}"))?;
     if let Some((seat, initial)) = seat_check {
-        reference = Some(reference::seat(&model, initial, &best, seat)?);
+        reference = Some(reference::seat(&model, initial, &best, &seat)?);
     }
     if with_details {
         model.verify(&opening, &baseline, false)

@@ -11,6 +11,7 @@ anyhow = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 dtnext-data = { path = "../../crates/dtnext-data" }
 dtnext-rules = { path = "../../crates/dtnext-rules" }
 dtnext-store = { path = "../../crates/dtnext-store" }

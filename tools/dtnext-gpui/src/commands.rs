@@ -5,6 +5,7 @@ use gpui::{App, Context};
 #[derive(Clone, Copy)]
 pub(crate) enum Tool {
     Plan,
+    ProvePlan,
     History,
     HistoryCheck,
     AssetAudit,
@@ -16,7 +17,7 @@ pub(crate) enum Tool {
 impl Desktop {
     pub(crate) fn prepare_tool(&mut self, tool: Tool, cx: &App) -> Result<TaskCommand> {
         match tool {
-            Tool::Plan => self.plan_command(),
+            Tool::Plan | Tool::ProvePlan => self.plan_command(matches!(tool, Tool::ProvePlan)),
             Tool::History => self.history_list_command(),
             Tool::HistoryCheck => self.history_check_command(cx),
             Tool::AssetAudit => self.asset_audit_command(cx),

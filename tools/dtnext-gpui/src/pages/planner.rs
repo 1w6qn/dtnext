@@ -79,6 +79,30 @@ pub(crate) fn result(report: &Value) -> Result<Vec<String>> {
     let best = &report["best"];
     let shifts = best["shifts"].as_array().context("缺少基建排班明细")?;
     let mut lines = Vec::new();
+    if let Some(proof) = report["optimalityProof"].as_object() {
+        let exact = report["provenOptimal"] == true;
+        anyhow::ensure!(!exact || (report["replay"]["verified"] == true
+            && proof.get("complete").is_some_and(|v| v == true)
+            && proof.get("certificate").is_some_and(Value::is_object)),
+            "此基建规划器未生成完整的证明凭据。请在「构建版本」切回当前构建后重试。");
+        let lower = proof.get("lowerBound").and_then(Value::as_i64);
+        let upper = proof.get("upperBound").and_then(Value::as_i64);
+        let gap = proof.get("objectiveGap").and_then(Value::as_i64);
+        let inspected = proof.get("evaluated").and_then(Value::as_u64).unwrap_or(0);
+        let finite = |number: Option<i64>| number.map_or("未知".into(), |value| value.to_string());
+        if exact {
+            lines.push(format!("配置内已证明最优 · 得分 {} · 复演一致", finite(lower)));
+        } else if proof.get("primaryObjectiveProven").is_some_and(|v| v == true) {
+            lines.push(format!("主目标 {} 已封顶 · 平手排名尚未证明", finite(lower)));
+        } else {
+            lines.push(format!("限额内未证明最优 · 下界 {} / 上界 {} · 尚可能提高 {}",
+                finite(lower), finite(upper), finite(gap)));
+        }
+        lines.push(format!("核对 {inspected} 次班次转移 · 固定布局、配置和收工策略，不是实机结果"));
+        if proof.get("selected").and_then(Value::as_str) == Some("beam") {
+            lines.push("显示的是另一路常规规划；未计入证明下界。".into());
+        }
+    }
     for (title, key) in [
         ("龙门币", "netLmd"),
         ("经验", "netExp"),
@@ -243,7 +267,7 @@ impl Desktop {
             .is_some_and(|service| service.work == slot.work_dir(&self.repo))
     }
 
-    pub(crate) fn plan_command(&self) -> Result<TaskCommand> {
+    pub(crate) fn plan_command(&self, prove: bool) -> Result<TaskCommand> {
         anyhow::ensure!(
             self.profile_error.is_none(),
             "无法读取存档列表，请在存档页检查后重试"
@@ -271,6 +295,9 @@ impl Desktop {
             .arg(&release.package)
             .arg("--config")
             .arg(config);
+        if prove {
+            cmd.args(["--prove-optimal", "--proof-budget", "2000"]);
+        }
         Ok(TaskCommand::json(cmd, dir, Report::Planner))
     }
 
@@ -365,6 +392,7 @@ impl Desktop {
                 .flex()
                 .items_center()
                 .gap_3()
+                .flex_wrap()
                 .child("规划存档")
                 .child(selector),
         )
@@ -464,10 +492,13 @@ impl Desktop {
             )
         })
         .child(
-            div().child(
-                button("plan", "运行规划", true, !busy && status.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Plan, cx))),
-            ),
+            div().flex().flex_wrap().items_center().gap_2()
+                .child(button("plan", "运行规划", true, !busy && status.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Plan, cx))))
+                .child(button("plan-prove", "证明最优", false, !busy && status.is_none()).outline()
+                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::ProvePlan, cx)))),
         )
+        .child(div().text_xs().text_color(self.appearance.palette().muted)
+            .child("证明固定布局和上线策略内的最优。最多核对 2,000 次班次转移；限额不足时显示上下界。"))
     }
 }

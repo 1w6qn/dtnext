@@ -1,8 +1,11 @@
 //! 从已有 JSON 存档只读规划固定布局的龙门币和经验产出。
-use std::path::{Path, PathBuf};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
 
-use crate::planner::Options;
-use anyhow::{Context, Result};
+use crate::planner::{proof, Options};
+use anyhow::{ensure, Context, Result};
 use clap::Parser;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -48,8 +51,18 @@ struct Args {
     #[arg(long, conflicts_with_all = ["compare", "check_quality", "check_tree", "check_seat"])]
     prove_optimal: bool,
     /// 精确模式最多评估多少次班次转移，默认 20000，0 表示不限。
-    #[arg(long, requires = "prove_optimal")]
+    #[arg(long)]
     proof_budget: Option<usize>,
+    /// 不使用收益松弛、状态合并或排班引导，直接穷举同一决策空间。
+    #[arg(long)]
+    proof_unpruned: bool,
+    /// 核对已完成证明的报告与原存档、内容包和班表，再搜索反例。
+    #[arg(long, conflicts_with_all = [
+        "prove_optimal", "compare", "check_quality", "check_tree", "check_seat",
+        "config", "start_ts", "hours", "shift_hours", "beam", "branches", "refine_rounds",
+        "gold_reserve", "max_drones", "boost_beam", "drain_natural_drones"
+    ])]
+    verify_optimal_proof: Option<PathBuf>,
     #[arg(long)]
     hours: Option<i64>,
     #[arg(long)]
@@ -78,8 +91,10 @@ struct Args {
 fn load_options(path: Option<&Path>) -> Result<Options> {
     if let Some(path) = path {
         let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-        dtnext_json::from_slice::<Options>(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
-            .with_context(|| format!("parse {}", path.display()))
+        dtnext_json::from_slice::<Options>(
+            bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes),
+        )
+        .with_context(|| format!("parse {}", path.display()))
     } else {
         Ok(Options::default())
     }
@@ -146,18 +161,50 @@ fn load_snapshot(args: &Args) -> Result<serde_json::Value> {
     })
 }
 
+fn read_proof(path: &Path) -> Result<proof::ReportInput> {
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    let file = std::fs::File::open(path)?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "proof report must be a local file"
+    );
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "proof report exceeds 16 MiB");
+    dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+        .context("parse proof report")
+}
+
 fn main_inner() -> Result<()> {
     let args = Args::parse();
+    let verifying = args.verify_optimal_proof.is_some();
+    ensure!(
+        verifying || args.prove_optimal || (!args.proof_unpruned && args.proof_budget.is_none()),
+        "--proof-budget and --proof-unpruned require --prove-optimal or --verify-optimal-proof"
+    );
+    let verification = args
+        .verify_optimal_proof
+        .as_deref()
+        .map(read_proof)
+        .transpose()?;
     let user = load_snapshot(&args)?;
-    let state =
-        PlayerState::from_save_json(&serde_json::to_vec(&user)?).context("load player state")?;
+    let bytes = serde_json::to_vec(&user)?;
+    let state = PlayerState::from_save_json(&bytes).context("load player state")?;
     let package =
         Package::open(&args.package).with_context(|| format!("open {}", args.package.display()))?;
     let report = if args.compare.is_empty() {
-        let mut options = load_options(args.config.as_deref())?;
+        let mut options = match &verification {
+            Some(report) => report.configuration.clone(),
+            None => load_options(args.config.as_deref())?,
+        };
         args.apply_overrides(&mut options);
-        let check = if args.prove_optimal {
-            planner::Check::Proof(args.proof_budget.unwrap_or(20_000))
+        let check = if args.prove_optimal || verifying {
+            planner::Check::Proof(proof::Request {
+                limit: args.proof_budget.unwrap_or(20_000),
+                unpruned: args.proof_unpruned,
+                binding: proof::binding(&bytes, &package, &options)?,
+                verification,
+            })
         } else if let Some(seat) = args.check_seat {
             planner::Check::Seat(seat)
         } else if args.check_tree {
