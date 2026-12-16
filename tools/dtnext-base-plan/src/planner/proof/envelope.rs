@@ -441,7 +441,10 @@ impl Envelope {
         let bars = maximum_gold.checked_sub(reserve)?.max(0);
         let other_order_credit = i128::from(self.imported_premium) + 2 * i128::from(self.premium);
         let need = period_whole_premiums_needed(goal, opening.lmd, bars, price, bonus,
-            long.max_orders, first_full, other_order_credit)?;
+            long.max_orders, first_full, other_order_credit).unwrap_or(0);
+        let final_new_required = period_whole_premiums_needed(goal, opening.lmd, bars, price, bonus,
+            long.max_orders, *long.full_orders.get(1)?, other_order_credit);
+        if need == 0 && final_new_required.is_none() { return None; }
         if pool.binary_search(&long.holder).is_err() { return None; }
         let mut state = opening.state.fork();
         let sites = model.rooms.iter().filter(|r| r.kind == "TRADING").collect::<Vec<_>>();
@@ -451,19 +454,17 @@ impl Envelope {
         // When old partial jobs are still intact at the exact first
         // anchor, a full new order cannot have been completed by a crew
         // that is displaced at this same timestamp.
-        super::trade_opening::TradeOpening::capture(&mut state, long.holder, need, *first)?;
+        super::trade_opening::TradeOpening::capture(&mut state, long.holder, need.max(1), *first)?;
         let seconds = first.end.checked_sub(first.start)?;
         long.crew_order_clock(&mut state, first.start, seconds)?;
         let mut permitted = BTreeSet::new();
-        if need <= first_full {
+        if need > 0 && need <= first_full {
             for site in sites {
                 if long.new_in_station(&mut state, &site.id, first.start, seconds).is_none_or(|cap| cap >= need) {
                     permitted.insert(site.id.clone());
                 }
             }
         }
-        let final_new_required = period_whole_premiums_needed(goal, opening.lmd, bars, price, bonus,
-            long.max_orders, *long.full_orders.get(1)?, other_order_credit);
         Some(super::gold_requirement::OpeningPremium {
             holder: long.holder,
             stations: permitted,
@@ -1320,6 +1321,8 @@ mod tests {
         assert_eq!(super::period_whole_premiums_needed(52_500, 0, 101, 500, 250, 12, 4, 0), None);
         assert_eq!(super::period_whole_premiums_needed(52_501, 0, 101, 500, 250, 12, 4, 0), Some(1));
         assert_eq!(super::period_whole_premiums_needed(52_501, 0, 101, 500, 250, 12, 6, 0), Some(3));
+        assert_eq!(super::period_whole_premiums_needed(52_251, 0, 101, 500, 250, 12, 4, 0), None);
+        assert_eq!(super::period_whole_premiums_needed(52_251, 0, 101, 500, 250, 12, 6, 0), Some(2));
         assert_eq!(super::period_whole_premiums_needed(53_251, 0, 101, 500, 250, 12, 4, 0), Some(4));
         assert_eq!(super::period_whole_premiums_needed(53_501, 0, 101, 500, 250, 12, 4, 0), Some(5));
         assert_eq!(super::period_whole_premiums_needed(52_501, 0, 101, 500, 250, 12, 4, 250), None);
