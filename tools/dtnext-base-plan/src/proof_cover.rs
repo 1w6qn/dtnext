@@ -6,6 +6,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -30,6 +31,45 @@ fn validate_cover(radices: &[usize], cells: &[proof::RootCell]) -> Result<()> {
     Ok(())
 }
 
+fn project_root_cover(cells: &[proof::RootCell]) -> Vec<proof::RootCell> {
+    let mut parents = BTreeSet::new();
+    cells.iter().filter_map(|cell| {
+        if cell.tail.is_none() { return Some(cell.clone()); }
+        parents.insert(cell.prefix.clone()).then(|| {
+            let mut root = cell.clone();
+            root.tail = None;
+            root
+        })
+    }).collect()
+}
+
+#[derive(Default)]
+struct VerifiedTails {
+    groups: BTreeMap<Vec<usize>, (Vec<usize>, Vec<proof::RootCell>)>,
+}
+
+impl VerifiedTails {
+    fn record(&mut self, scope: &proof::RootCell, child_radices: Option<Vec<usize>>) -> Result<()> {
+        if let Some(tail) = &scope.tail {
+            let shape = child_radices.context("the nested cell did not independently produce its terminal frame")?;
+            tail.compile(&shape)?;
+            let (known, cells) = self.groups.entry(scope.prefix.clone())
+                .or_insert_with(|| (shape.clone(), Vec::new()));
+            ensure!(known == &shape, "terminal frame changed under the same first vector");
+            cells.push(tail.as_ref().clone());
+        }
+        Ok(())
+    }
+
+    fn verify(self) -> Result<usize> {
+        let count = self.groups.len();
+        for (_, (radices, cells)) in self.groups {
+            validate_cover(&radices, &cells).context("incomplete or overlapping terminal frame cover")?;
+        }
+        Ok(count)
+    }
+}
+
 fn load_cells(path: &Path) -> Result<Vec<proof::RootCell>> {
     const MAX_BYTES: u64 = 1 << 20;
     const MAX_CELLS: usize = 4096;
@@ -43,7 +83,7 @@ fn load_cells(path: &Path) -> Result<Vec<proof::RootCell>> {
     let manifest: Manifest = serde_json::from_slice(&data).context("parse proof cell manifest")?;
     let cells = match (manifest.prefixes, manifest.cells) {
         (Some(prefixes), None) => prefixes.into_iter().map(|prefix| proof::RootCell {
-            prefix, next_digit: None,
+            prefix, next_digit: None, tail: None,
         }).collect(),
         (None, Some(cells)) => cells,
         _ => anyhow::bail!("proof cover requires exactly one of prefixes or cells"),
@@ -61,6 +101,8 @@ pub(crate) fn verify(
 ) -> Result<Value> {
     let cells = load_cells(path)?;
     let preparation = std::rc::Rc::new(proof::RootPreparation::default());
+    let parents = project_root_cover(&cells);
+    let mut tails = VerifiedTails::default();
     let mut global_rank = None;
     let mut global: Option<Value> = None;
     let mut checked_radices: Option<Vec<usize>> = None;
@@ -88,7 +130,8 @@ pub(crate) fn verify(
                             && cell.binding == request.binding,
                         "infeasible cell identity differs from its request"
                     );
-                    checked_frame(&mut checked_radices, cell.radices, &cells)?;
+                    checked_frame(&mut checked_radices, cell.radices, &parents)?;
+                    tails.record(scope, cell.tail_radices)?;
                     evaluations = evaluations
                         .checked_add(u64::try_from(cell.evaluated)?)
                         .context("proof evaluation count overflow")?;
@@ -113,13 +156,16 @@ pub(crate) fn verify(
                 && cell["version"] == 4
                 && cell["binding"] == request.binding
                 && cell["prefix"] == json!(scope.prefix)
-                && cell["nextDigit"] == json!(scope.next_digit),
+                && cell["nextDigit"] == json!(scope.next_digit)
+                && cell["tail"] == json!(scope.tail),
             "proof cell {} did not finish",
             index + 1
         );
         let radices: Vec<usize> =
             serde_json::from_value(cell["radices"].clone()).context("invalid frame radices")?;
-        checked_frame(&mut checked_radices, radices, &cells)?;
+        checked_frame(&mut checked_radices, radices, &parents)?;
+        let tail_radices = serde_json::from_value(cell["tailRadices"].clone()).context("invalid terminal radices")?;
+        tails.record(scope, tail_radices)?;
         let rank: [String; 6] =
             serde_json::from_value(proof["lowerRank"].clone()).context("missing feasible rank")?;
         ensure!(
@@ -142,11 +188,12 @@ pub(crate) fn verify(
             )
             .context("proof evaluation count overflow")?;
     }
+    let terminal_frames = tails.verify()?;
     Ok(json!({
         "kind": "independently_verified_root_cell_cover", "complete": true,
         "fullLexicographicRankProven": global.is_some(), "provenOptimal": global.is_some(),
         "infeasible": global.is_none(), "verifiedInfeasibleCells": empty,
-        "binding": request.binding, "verifiedCells": cells.len(),
+        "binding": request.binding, "verifiedCells": cells.len(), "verifiedTerminalFrames": terminal_frames,
         "evaluated": evaluations, "optimal": global,
         "preparedEnvelopeBuilds": preparation.builds.get(),
     }))
@@ -182,6 +229,7 @@ pub(crate) fn scan(
                 let cell = &p["rootCell"];
                 ensure!(cell["version"] == 4 && cell["binding"] == request.binding
                     && cell["prefix"] == json!(scope.prefix) && cell["nextDigit"] == json!(scope.next_digit)
+                    && cell["tail"] == json!(scope.tail)
                     && report["provenOptimal"] == false && report["replay"]["verified"] == true,
                     "cell scan returned a different or unverified cell");
                 let radices = serde_json::from_value(cell["radices"].clone()).context("invalid scan frame radices")?;
@@ -193,7 +241,8 @@ pub(crate) fn scan(
                 }
                 // A supplied replayed seed may bound the cell from outside it.
                 results.push(json!({"scope": scope, "status":"witness", "complete": cell["complete"],
-                    "evaluated": p["evaluated"], "lowerRank": rank, "upperRank": cell["upperRank"]}));
+                    "evaluated": p["evaluated"], "lowerRank": rank, "upperRank": cell["upperRank"],
+                    "tailRadices": cell["tailRadices"]}));
                 if best.as_ref().is_none_or(|(older, _)| numeric > *older) {
                     best = Some((numeric, report));
                 }
@@ -203,13 +252,23 @@ pub(crate) fn scan(
                     ensure!(cell.version == 4 && &cell.scope == scope && cell.binding == request.binding,
                         "cell scan returned a different infeasible cell");
                     remember(cell.radices, &mut shape, scope)?;
-                    results.push(json!({"scope": scope, "status":"infeasible", "complete": true, "evaluated": cell.evaluated}));
+                    results.push(json!({"scope": scope, "status":"infeasible", "complete": true,
+                        "evaluated": cell.evaluated, "tailRadices": cell.tail_radices}));
                 }
-                Err(error) => {
-                    let reason = error.to_string();
-                    ensure!(reason.contains("feasibility unknown") || reason.contains("soft time limit during baseline"),
-                        "scan cell {} failed: {error:#}", index + 1);
-                    results.push(json!({"scope": scope, "status":"unknown", "complete": false, "reason": reason}));
+                Err(error) => match error.downcast::<proof::UnfinishedCell>() {
+                    Ok(cell) => {
+                        ensure!(cell.version == 4 && &cell.scope == scope && cell.binding == request.binding,
+                            "open cell identity differs from its request");
+                        let reason = cell.to_string();
+                        remember(cell.radices, &mut shape, scope)?;
+                        results.push(json!({"scope":scope, "status":"unknown", "complete":false,
+                            "reason":reason, "evaluated":cell.evaluated, "tailRadices":cell.tail_radices}));
+                    }
+                    Err(error) => {
+                        let reason = error.to_string();
+                        ensure!(reason.contains("soft time limit during baseline"), "scan cell {} failed: {error:#}", index + 1);
+                        results.push(json!({"scope": scope, "status":"unknown", "complete": false, "reason": reason}));
+                    }
                 }
             },
         }
@@ -249,10 +308,42 @@ mod tests {
     use super::*;
 
     fn point(p: &[usize]) -> proof::RootCell {
-        proof::RootCell { prefix: p.to_vec(), next_digit: None }
+        proof::RootCell { prefix: p.to_vec(), next_digit: None, tail: None }
     }
     fn interval(p: &[usize], lo: usize, hi: usize) -> proof::RootCell {
-        proof::RootCell { prefix: p.to_vec(), next_digit: Some([lo, hi]) }
+        proof::RootCell { prefix: p.to_vec(), next_digit: Some([lo, hi]), tail: None }
+    }
+    fn nested(root: usize, tail: proof::RootCell) -> proof::RootCell {
+        proof::RootCell { prefix: vec![root], next_digit: None, tail: Some(Box::new(tail)) }
+    }
+
+    #[test]
+    fn nested_tiles_derive_a_separate_terminal_space_per_root_vector() {
+        let a0 = nested(0, interval(&[], 0, 1));
+        let a1 = nested(0, interval(&[], 1, 3));
+        let b = nested(1, interval(&[], 0, 2));
+        let scopes = [a0.clone(), a1.clone(), b.clone()];
+        validate_cover(&[2], &project_root_cover(&scopes)).unwrap();
+        let mut good = VerifiedTails::default();
+        good.record(&a0, Some(vec![3])).unwrap();
+        good.record(&a1, Some(vec![3])).unwrap();
+        good.record(&b, Some(vec![2])).unwrap();
+        assert_eq!(good.verify().unwrap(), 2);
+        let mut gap = VerifiedTails::default();
+        gap.record(&a0, Some(vec![3])).unwrap();
+        assert!(gap.verify().is_err());
+        let mut overlap = VerifiedTails::default();
+        overlap.record(&a0, Some(vec![3])).unwrap();
+        overlap.record(&a1, Some(vec![3])).unwrap();
+        overlap.record(&a1, Some(vec![3])).unwrap();
+        assert!(overlap.verify().is_err());
+        assert!(validate_cover(&[2], &project_root_cover(&[a0.clone(), point(&[0]), b.clone()])).is_err());
+        assert!(VerifiedTails::default().record(&a0, None).is_err());
+        let mut changed = VerifiedTails::default();
+        changed.record(&a0, Some(vec![3])).unwrap();
+        assert!(changed.record(&a1, Some(vec![4])).is_err());
+        assert!(a0.compile(&[2, 2]).is_err());
+        assert!(nested(0, b).compile(&[2]).is_err());
     }
 
     #[test]

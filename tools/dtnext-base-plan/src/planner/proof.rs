@@ -666,6 +666,7 @@ pub(crate) struct EmptyCell {
     pub(crate) binding: String,
     pub(crate) scope: RootCell,
     pub(crate) radices: Vec<usize>,
+    pub(crate) tail_radices: Option<Vec<usize>>,
     pub(crate) evaluated: usize,
     pub(crate) gold_role_prunes: usize,
     pub(crate) premium_role_prunes: usize,
@@ -699,10 +700,29 @@ impl EmptyCell {
                 "prunedOpeningFactoryWorkPrefixes": self.opening_factory_work_prunes,
                 "prunedFinalFactoryWorkPrefixes": self.final_factory_work_prunes,
                 "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.scope.prefix,
-                    "nextDigit": self.scope.next_digit,
-                    "radices": self.radices, "complete": true, "infeasible": true}}})
+                    "nextDigit": self.scope.next_digit, "tail": self.scope.tail,
+                    "radices": self.radices, "tailRadices": self.tail_radices,
+                    "complete": true, "infeasible": true}}})
     }
 }
+
+#[derive(Debug)]
+pub(crate) struct UnfinishedCell {
+    pub(crate) version: u32,
+    pub(crate) binding: String,
+    pub(crate) scope: RootCell,
+    pub(crate) radices: Vec<usize>,
+    pub(crate) tail_radices: Option<Vec<usize>>,
+    pub(crate) evaluated: usize,
+    pub(crate) cutoff: &'static str,
+}
+impl std::fmt::Display for UnfinishedCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "proof stopped at the {} limit after {} cell evaluations; feasibility unknown",
+            self.cutoff, self.evaluated)
+    }
+}
+impl std::error::Error for UnfinishedCell {}
 
 pub(super) struct Proof {
     pub(super) complete: bool,
@@ -734,6 +754,26 @@ impl Incumbent {
             }
         }
     }
+}
+
+fn validate_terminal_shape(
+    model: &mut Model<'_>, opening: &Node, pool: &[i64], scope: &RootCell,
+    shifts: &[Shift], terminal: [bool; 2], order: u32, budget: i64,
+    deadline: Option<Instant>,
+) -> Result<Vec<usize>> {
+    ensure!(!expired(deadline), "proof hit the soft time limit during baseline terminal-shape replay");
+    let mut root = Frame::with_order(model, opening.fork(), pool, shifts[0], terminal[0], order)?;
+    root.enter_cell(scope)?;
+    let cap = model.staff_limit(&root.node);
+    let choice = root.next(pool, cap)
+        .ok_or_else(|| anyhow::anyhow!("first vector is canonically illegal; submit its bare cell"))?;
+    let node = root.evaluate(model, choice, shifts[0], budget)?
+        .ok_or_else(|| anyhow::anyhow!("first vector has no terminal state; submit its bare cell"))?;
+    ensure!(!expired(deadline), "proof hit the soft time limit during baseline terminal-shape replay");
+    let child = Frame::with_order(model, node, pool, shifts[1], terminal[1], order)?;
+    scope.tail.as_deref().expect("shape validation is only for nested cells").compile(&child.radix)?;
+    ensure!(!expired(deadline), "proof hit the soft time limit during baseline terminal-shape validation");
+    Ok(child.radix)
 }
 
 fn expired(deadline: Option<Instant>) -> bool {
@@ -793,6 +833,8 @@ pub(super) fn run(
     let deadline = time_limit_ms.and_then(|ms| started.checked_add(Duration::from_millis(ms)));
     let checking = verification.is_some();
     let scoped = root_cell.is_some();
+    let tail_request = root_cell.as_ref().and_then(|r| r.tail.as_deref()).cloned();
+    ensure!(tail_request.is_none() || shifts.len() == 2, "a nested cell needs exactly two modeled decision frames");
     ensure!(preparation.is_none() || scoped, "shared preparation is only valid for fresh root cells");
     ensure!(!scoped || (!checking && !resume && journal.is_none()),
         "a root proof cell must start fresh");
@@ -898,8 +940,12 @@ pub(super) fn run(
             let mut frame = Frame::with_order(model, initial.fork(), &pool, shifts[0], terminal(0), order)?;
             let scope = root_cell.expect("scoped frame");
             frame.enter_cell(&scope)?;
+            let tail_radices = if tail_request.is_some() {
+                Some(validate_terminal_shape(model, &initial, &pool, &scope, shifts, [terminal(0), terminal(1)], order, budget, deadline)?)
+            } else { None };
             return Err(EmptyCell { version: order, binding, scope,
-                radices: frame.radix, evaluated: 0, gold_role_prunes: 0, premium_role_prunes: 0, premium_crew_work_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0, recipe_trajectory_prunes: 0, opening_factory_work_prunes: 0, final_factory_work_prunes: 0 }.into());
+                radices: frame.radix, evaluated: usize::from(tail_radices.is_some()), tail_radices,
+                gold_role_prunes: 0, premium_role_prunes: 0, premium_crew_work_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0, recipe_trajectory_prunes: 0, opening_factory_work_prunes: 0, final_factory_work_prunes: 0 }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -1167,6 +1213,9 @@ pub(super) fn run(
         stack[0].enter_cell(scope)?;
     }
     let cell_radices = scoped.then(|| stack[0].radix.clone());
+    let exact_first = root_cell.as_ref().zip(cell_radices.as_ref())
+        .is_some_and(|(scope, radices)| scope.is_fixed_vector(radices));
+    let mut tail_radices = None;
     if let Some(req) = &opening_gold {
         if let Some(witness) = &incumbent.best {
             let choices = witness.witness.choices();
@@ -1426,6 +1475,10 @@ pub(super) fn run(
             merged += 1;
         } else {
             let mut next = Frame::with_order(model, child, &pool, shifts[depth + 1], terminal(depth + 1), order)?;
+            if depth == 0 && exact_first && shifts.len() == 2 {
+                tail_radices = Some(next.radix.clone());
+                if let Some(scope) = &tail_request { next.enter_cell(scope)?; }
+            }
             next.final_recipe_ranks = next_recipe_ranks;
             next.opening_factory_minimums = next_factory_floors;
             next.final_factory_frame = true;
@@ -1449,6 +1502,20 @@ pub(super) fn run(
     final_factory_work_prunes = stack.iter().fold(final_factory_work_prunes, |sum, f| sum.saturating_add(f.final_factory_work_prunes));
     let complete = exhausted && !resume && !scoped;
     let cell_complete = scoped && exhausted;
+    if cell_complete && tail_request.is_some() && tail_radices.is_none() {
+        if limit != 0 && evaluated >= limit {
+            return Err(UnfinishedCell {
+                version: order, binding, scope: root_cell.expect("scoped frame"),
+                radices: cell_radices.expect("scoped frame has radices"), tail_radices,
+                evaluated, cutoff: "budget",
+            }.into());
+        }
+        tail_radices = Some(validate_terminal_shape(model, &opening, &pool,
+            root_cell.as_ref().expect("scoped frame"), shifts, [terminal(0), terminal(1)],
+            order, budget, deadline)?);
+        evaluated = evaluated.saturating_add(1);
+        per_shift[0] = per_shift[0].saturating_add(1);
+    }
     let frontier = stack.last().filter(|_| !scoped).map(|last| Frontier {
         version: order,
         binding: binding.clone(),
@@ -1524,7 +1591,13 @@ pub(super) fn run(
     }
     if cell_complete && best.is_none() {
         return Err(EmptyCell { version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes, premium_role_prunes, premium_crew_work_prunes, repeat_premium_prunes, gold_recipe_prunes, recipe_trajectory_prunes, opening_factory_work_prunes, final_factory_work_prunes }.into());
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, gold_role_prunes, premium_role_prunes, premium_crew_work_prunes, repeat_premium_prunes, gold_recipe_prunes, recipe_trajectory_prunes, opening_factory_work_prunes, final_factory_work_prunes }.into());
+    }
+    if scoped && best.is_none() {
+        return Err(UnfinishedCell {
+            version: order, binding, scope: root_cell.expect("scoped frame"),
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, cutoff,
+        }.into());
     }
     let best = best.ok_or_else(|| {
         if resume && exhausted {
@@ -1597,7 +1670,8 @@ pub(super) fn run(
     report["explorationFrontier"] = json!(frontier);
     if let Some((radices, scope)) = cell_radices.zip(root_cell) {
         report["rootCell"] = json!({
-            "version": order, "binding": binding, "prefix": scope.prefix, "nextDigit": scope.next_digit, "radices": radices,
+            "version": order, "binding": binding, "prefix": scope.prefix, "nextDigit": scope.next_digit, "tail": scope.tail,
+            "radices": radices, "tailRadices": tail_radices,
             "complete": cell_complete, "upperRank": cell_upper_rank.map(rank_value)
         });
     }
