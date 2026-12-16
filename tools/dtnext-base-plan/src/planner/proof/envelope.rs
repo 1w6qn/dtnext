@@ -112,6 +112,16 @@ fn cash_bands(
     Some(bands)
 }
 
+#[derive(Default)]
+struct PairEvidence {
+    work: BTreeMap<i64, i64>,
+    recipe_masks: BTreeMap<usize, BTreeMap<i64, i64>>,
+}
+
+fn keep_best_cash(lane: &mut BTreeMap<i64, i64>, xp: i64, lmd: i64) {
+    lane.entry(xp).and_modify(|v| *v = (*v).max(lmd)).or_insert(lmd);
+}
+
 pub(super) struct Ceiling {
     pub(super) top: Node,
     pub(super) rank: candidates::Rank,
@@ -586,7 +596,9 @@ impl Envelope {
             gain.saturating_add(extra)
                 .min(lmd_limit)
         };
-        let pairs = report.then(|| RefCell::new([BTreeMap::<i64, i64>::new(), BTreeMap::new()]));
+        // Unconditioned nodes are evaluated once per frame and can cache
+        // these tighter recipe ranks. Do not repeat the costing per staff suffix.
+        let pairs = (report || opening_actions.is_none()).then(|| RefCell::new(PairEvidence::default()));
         let value = |gold: i64, xp: i64, lane: work::PairLane| {
             let stock = top.bars.saturating_add(gold.min(bars));
             let lmd = top.lmd.saturating_add(cash(stock, true));
@@ -595,8 +607,12 @@ impl Envelope {
                 return None;
             }
             if let Some(pairs) = &pairs {
-                let bucket = match lane { work::PairLane::Work => 0, work::PairLane::Recipe => 1 };
-                pairs.borrow_mut()[bucket].entry(xp).and_modify(|v| *v = (*v).max(lmd)).or_insert(lmd);
+                let mut pairs = pairs.borrow_mut();
+                let bucket = match lane {
+                    work::PairLane::Work => &mut pairs.work,
+                    work::PairLane::Recipe(mask) => pairs.recipe_masks.entry(mask).or_default(),
+                };
+                keep_best_cash(bucket, xp, lmd);
             }
             // To tie the relaxed LMD value, a plan needs at least this much
             // gold spending. Existing-order premiums are allowed separately.
@@ -655,15 +671,36 @@ impl Envelope {
         if let Some(coupled) = coupled_rank {
             rank = rank.min(coupled);
         }
-        let cash_bands = applied.then_some(pairs).flatten().and_then(|pairs| {
-            let [work, recipes] = pairs.into_inner();
-            cash_bands(&work, recipe_cases.as_ref().map(|_| &recipes), model.options.min_exp)
-        });
-        if let Some(bands) = &cash_bands {
-            if let Some(banded) = bands.iter().map(|b| model.terminal_rank(
-                b.lmd_upper, b.max_exp, node.drones, node.changes, top.bars,
-            )).max() {
-                rank = rank.min(banded);
+        let best_band = |bands: &[CashBand]| bands.iter().map(|b| model.terminal_rank(
+            b.lmd_upper, b.max_exp, node.drones, node.changes, top.bars,
+        )).max();
+        let mut cash_bands_report = None;
+        if let Some(pairs) = applied.then_some(pairs).flatten() {
+            let PairEvidence { work, recipe_masks } = pairs.into_inner();
+            if let Some(cases) = recipe_cases.as_mut() {
+                for (&mask, lane) in &recipe_masks {
+                    if let Some((prior, tightened)) = cases.ranks.get(mask).copied().flatten()
+                        .zip(cash_bands(&work, Some(lane), model.options.min_exp)
+                            .and_then(|bands| best_band(&bands)))
+                    {
+                        cases.ranks[mask] = Some(prior.min(tightened));
+                    }
+                }
+                if let Some(tightened) = cases.ranks.iter().flatten().max().copied() {
+                    rank = rank.min(tightened);
+                }
+            }
+            if report {
+                let mut recipes = BTreeMap::new();
+                for lane in recipe_masks.into_values() {
+                    for (xp, lmd) in lane { keep_best_cash(&mut recipes, xp, lmd); }
+                }
+                cash_bands_report = cash_bands(
+                    &work, recipe_cases.as_ref().map(|_| &recipes), model.options.min_exp,
+                );
+                if let Some(banded) = cash_bands_report.as_deref().and_then(best_band) {
+                    rank = rank.min(banded);
+                }
             }
         }
         Ceiling {
@@ -674,7 +711,7 @@ impl Envelope {
             station_frontier,
             product_frontier_size,
             recipe_cases,
-            cash_bands,
+            cash_bands: cash_bands_report,
         }
     }
 }

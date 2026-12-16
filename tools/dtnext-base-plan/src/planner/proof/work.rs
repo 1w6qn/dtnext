@@ -28,7 +28,7 @@ pub(super) struct Work {
 #[derive(Clone, Copy)]
 pub(super) enum PairLane {
     Work,
-    Recipe,
+    Recipe(usize),
 }
 
 pub(super) struct Output {
@@ -425,7 +425,7 @@ impl Work {
                 let points = shared_points - n * self.experience.points;
                 if points < 0 { break; }
                 let g = bars.min(points / self.gold.points);
-                ranks[opening_mask] = ranks[opening_mask].max(value(g * self.gold.output, n * self.experience.output, PairLane::Recipe));
+                ranks[opening_mask] = ranks[opening_mask].max(value(g * self.gold.output, n * self.experience.output, PairLane::Recipe(opening_mask)));
             }
         }
         (patterns > 0).then_some(RecipeCases { patterns, ranks })
