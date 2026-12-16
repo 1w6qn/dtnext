@@ -37,6 +37,12 @@ impl ObjectRow<'_> {
         Some(row.len())
     }
 
+    /// 整对象写入会比较编码顺序，跳过写入前也要排除额外字段或不同键序。
+    pub fn has_ordered_fields(&self, fields: &[&str]) -> bool {
+        let Val::Obj(row) = self.0 else { return false };
+        row.len() == fields.len() && row.entries().map(|(key, _)| key).eq(fields.iter().copied())
+    }
+
     /// 仅展开选中的字段，其余成员保留在槽树中。
     pub fn get_value(&self, name: &str) -> Option<Value> {
         self.field(name).map(Val::to_value)
