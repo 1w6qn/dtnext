@@ -48,6 +48,31 @@ cargo run -q -p il2cpp-metadata -- api --dll $dll        # 35 个桥 API 是否�
 不提供 DLL 时导出纯元数据。指定 `--dll` 或设置 `IL2CPP_DLL` 后，文件还包含模块、异常槽位和逐条 `binding`，可查询类型尺寸、父类型、字段类型与偏移、返回值、参数及方法体状态。
 Windows 专用的 `runtime` 仅提供文本输出。
 
+## 镜像统计和成员查询
+
+下列命令默认只读取元数据。末行的类型名筛选还需要同一构建的 DLL。
+
+```powershell
+./dev.ps1 run il2cpp-metadata stats --limit 10
+./dev.ps1 run il2cpp-metadata stats --by namespace --image Assembly-CSharp.dll --namespace Torappu --json
+./dev.ps1 run il2cpp-metadata types --image mscorlib.dll --filter System.String
+./dev.ps1 run il2cpp-metadata properties --type System.String --filter Length --json
+./dev.ps1 run il2cpp-metadata events --image Assembly-CSharp.dll --filter transition
+./dev.ps1 run il2cpp-metadata parameters --type System.String --method Substring
+./dev.ps1 run il2cpp-metadata parameters --type System.String --contains int --dll $dll --limit 10 --json
+```
+
+`stats` 按镜像分组，`--by namespace` 则在每个镜像下按命名空间分组。组按类型数降序排列。`total` 是匹配组数，`totals` 汇总全部匹配组的类型、字段、方法、参数、属性和事件。`--offset` 和 `--limit` 只影响 `items`，`--limit 0` 只看总数。
+
+`types`、`type` 和各成员命令都可用 `--image` 精确指定镜像。类型全名匹配多个定义时，命令列出候选下标并退出。用 `type --index N` 或成员命令的 `--type-index N` 精确选择。N 取自当前文件 `types` 输出的 `index`，与成员数据类型的 `typeIndex` 含义不同。换构建后需重新查找。
+
+- `properties` 返回读写访问器名称，优先用读取方法的返回类型。只写属性取写入方法的最后一个参数。
+- `events` 返回 `add`、`remove` 和 `raise` 方法名。未声明的访问器为 `null`。
+- `parameters` 的 `--method` 精确匹配方法名并保留所有重载。同一类型内可按 `methodToken` 区分重载，`position` 从 0 开始。
+- 成员命令用 `--type` 限定声明类型，用 `--filter` 匹配成员名子串。以上三个新命令加 `--dll` 后显示数据类型名，`--contains` 按该名称筛选。`find-fields` 和 `find-returns` 同样支持组合筛选。子串匹配忽略 ASCII 大小写。
+
+2026-12-16 在下文的 PC v29 样本上，95 个镜像按命名空间拆分为 1,101 组。两种分组的六项合计均与 `info` 一致。52,014 个属性中有 710 个只写属性，全部属性均取得类型下标。
+
 ## 读懂覆盖率
 
 `coverage` 对镜像名称、类型名与尺寸、字段类型与偏移、方法返回值与本地方法体、参数类型分别计数。
