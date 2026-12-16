@@ -1582,10 +1582,24 @@ pub(super) fn run(
             let selection = work::OpeningConstraint { actions: &step.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
             let cap = env.ceiling(model, &state, visits[i], &shifts[i..], seconds[i], false, Some(selection));
             ensure!(cap.possible && rank <= cap.rank, "proof action-conditioned bound contradicted by a replayed witness at period {}", i + 1);
-            let final_premium = if i == 1 {
+            let mut final_premium = if i == 1 {
                 opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
                     .and_then(|prem| env.required_final_premium_stations(model, prem, &mut state, shifts[i], &pool))
             } else { None };
+            if i == 1 && shifts.len() == 2 {
+                if let Some((holder, need, stations)) = env.final_premium_stations_for_score(
+                    model, &mut state, shifts[i], &pool, cap.top.exp, rank,
+                ) {
+                    if let Some((old, old_need, prior)) = final_premium.as_mut() {
+                        if *old == holder {
+                            *old_need = (*old_need).max(need);
+                            prior.retain(|site| stations.contains(site));
+                        }
+                    } else {
+                        final_premium = Some((holder, need, stations));
+                    }
+                }
+            }
             let premium = if i == 0 {
                 opening_gold.as_ref().and_then(|req| req.first_premium.as_ref())
                     .map(|prem| (prem.holder, prem.first_new_required))
@@ -1922,6 +1936,24 @@ pub(super) fn run(
                         .targets(&top.top)
                         .iter()
                         .any(|(_, goal, got)| got < goal);
+                if newly_checked_second && shifts.len() == 2 && !frame.done && !expired(deadline) {
+                    if let Some(rank) = incumbent.best.as_ref().map(|old| model.rank(old, true)) {
+                        if top.rank > rank {
+                            if let Some((holder, need, stations)) = bound.final_premium_stations_for_score(
+                                model, &mut frame.node, shifts[depth], &pool, top.top.exp, rank,
+                            ) {
+                                if let Some((old, old_need, prior)) = frame.final_premium.as_mut() {
+                                    if *old == holder {
+                                        *old_need = (*old_need).max(need);
+                                        prior.retain(|site| stations.contains(site));
+                                    }
+                                } else {
+                                    frame.final_premium = Some((holder, need, stations));
+                                }
+                            }
+                        }
+                    }
+                }
                 if newly_checked_second && frame.done && top.top.lmd < model.options.min_lmd {
                     first_boundary.cuts_below_cash_floor += 1;
                     first_boundary.greatest_cash_upper_at_cut = first_boundary.greatest_cash_upper_at_cut.max(Some(top.top.lmd));

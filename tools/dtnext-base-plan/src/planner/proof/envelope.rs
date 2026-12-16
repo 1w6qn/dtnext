@@ -8,6 +8,17 @@ fn terminal_new_premium_cash_floor(target: i64, base: i128, bonus: i128) -> Opti
     let needed = lacking.checked_add(bonus - 1)?.checked_div(bonus)?;
     i64::try_from(needed).ok()
 }
+/// A score tie might improve on a secondary key, so do not require
+/// exceeding the incumbent. All experience receives its optimistic bound.
+fn cash_floor_for_primary_tie(
+    incumbent: i128, experience_upper: i64, weights: (i128, i128),
+) -> Option<i64> {
+    let (lmd_weight, exp_weight) = weights;
+    if lmd_weight <= 0 || exp_weight < 0 { return None; }
+    let left = incumbent.checked_sub(exp_weight.checked_mul(i128::from(experience_upper))?)?;
+    let rounded_up = left.div_euclid(lmd_weight).checked_add(i128::from(left.rem_euclid(lmd_weight) != 0))?;
+    i64::try_from(rounded_up.max(0)).ok()
+}
 fn round_experience_upper(value: i64, quantum: i64) -> i64 {
     if quantum <= 1 { return value; }
     value.checked_sub(value.rem_euclid(quantum)).unwrap_or(value)
@@ -580,20 +591,47 @@ impl Envelope {
         }
         Some(result)
     }
+    fn enumerates_terminal_traders(model: &Model<'_>, node: &Node, shift: Shift) -> bool {
+        shift.can_plan() && shift.visit_at_end && model.staff_limit(node) > 0
+            && model.rooms.iter().filter(|room| room.kind == "TRADING")
+                .all(|room| room.auto_assignment && room.seats > 0)
+    }
     pub(super) fn required_final_premium_stations(
         &self, model: &Model<'_>, opening: &super::gold_requirement::OpeningPremium,
         node: &mut Node, shift: Shift, pool: &[i64],
     ) -> Option<(i64, i64, BTreeSet<String>)> {
         let long = self.long_orders.as_ref()?;
-        if !shift.can_plan() || !shift.visit_at_end { return None; }
-        let duration = shift.end.checked_sub(shift.start)?;
+        if !Self::enumerates_terminal_traders(model, node, shift) { return None; }
         let need = opening.final_new_required.into_iter()
-            .chain(self.terminal_cash_requires_new_premiums(model, node, shift))
+            .chain(self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd))
             .max().filter(|&n| n > 0)?;
         let state = &mut node.state;
         let ban = opening.repeat_ban(state).map(|(_, id)| id);
+        self.final_premium_stations_for_count(model, state, shift, pool, long, need, ban.as_deref())
+    }
+
+    /// Applies to unconstrained optimization too, not just a hard cash
+    /// floor. This only adds a necessary condition that can preserve a tie.
+    pub(super) fn final_premium_stations_for_score(
+        &self, model: &Model<'_>, node: &mut Node, shift: Shift, pool: &[i64],
+        experience_upper: i64, incumbent: candidates::Rank,
+    ) -> Option<(i64, i64, BTreeSet<String>)> {
+        if !Self::enumerates_terminal_traders(model, node, shift) { return None; }
+        let long = self.long_orders.as_ref()?;
+        let wants = cash_floor_for_primary_tie(incumbent.0, experience_upper, self.weights)?;
+        if wants <= model.options.min_lmd { return None; }
+        let need = self.terminal_cash_requires_new_premiums(model, node, shift, wants)?;
+        if need <= 0 { return None; }
+        self.final_premium_stations_for_count(model, &mut node.state, shift, pool, long, need, None)
+    }
+
+    fn final_premium_stations_for_count(
+        &self, model: &Model<'_>, state: &mut PlayerState, shift: Shift, pool: &[i64],
+        long: &rules::trading::LongOrderBound, need: i64, excluded_station: Option<&str>,
+    ) -> Option<(i64, i64, BTreeSet<String>)> {
+        let duration = shift.end.checked_sub(shift.start)?;
         let mut stations: BTreeSet<_> = model.rooms.iter().filter(|r| r.kind == "TRADING").filter(|r| {
-            Some(&r.id) != ban.as_ref() && long.new_in_station(state, &r.id, shift.start, duration)
+            Some(r.id.as_str()) != excluded_station && long.new_in_station(state, &r.id, shift.start, duration)
                 .is_none_or(|cap| cap >= need)
         }).map(|r| r.id.clone()).collect();
         if need > 0 && !stations.is_empty() {
@@ -606,7 +644,7 @@ impl Envelope {
                     |id| pool.binary_search(&id).is_ok()).is_none_or(|want| want >= need));
             }
         }
-        Some((opening.holder, need, stations))
+        Some((long.holder, need, stations))
     }
 
     /// Subtract cash already earned, then give this last visit every
@@ -614,12 +652,12 @@ impl Envelope {
     /// minted by its assigned holder. This can demand new premiums even
     /// when the global two-visit extremes did not require all of them.
     fn terminal_cash_requires_new_premiums(
-        &self, model: &Model<'_>, node: &Node, shift: Shift,
+        &self, model: &Model<'_>, node: &Node, shift: Shift, target: i64,
     ) -> Option<i64> {
         let long = self.long_orders.as_ref()?;
         let bonus = i128::from(self.long_bonus?).max(0);
         let unit = i128::from(model.tick.trading.gold_rate);
-        if bonus == 0 || unit <= 0 || model.options.min_lmd <= 0 { return None; }
+        if bonus == 0 || unit <= 0 || target <= 0 { return None; }
         let mut state = node.state.fork();
         if long.full_orders.len() != 2 || rules::accrue::building_clock(&mut state) != Some(shift.start) {
             return None;
@@ -657,7 +695,7 @@ impl Envelope {
             .checked_add(i128::from(self.imported_premium.max(0)))?
             .checked_add(i128::from(old).checked_mul(bonus)?)?
             .checked_add(i128::from(node.lmd))?;
-        terminal_new_premium_cash_floor(model.options.min_lmd, base, bonus)
+        terminal_new_premium_cash_floor(target, base, bonus)
     }
 
     fn remaining_premiums(
@@ -1078,7 +1116,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_cash_floor_requires_complete_new_premiums_and_fails_open() {
+    fn rank_floor_keeps_all_primary_ties_and_uses_optimistic_experience() {
+        assert_eq!(cash_floor_for_primary_tie(46_000, 6_000, (1, 1)), Some(40_000));
+        assert_eq!(cash_floor_for_primary_tie(46_001, 6_000, (1, 1)), Some(40_001));
+        assert_eq!(cash_floor_for_primary_tie(46_001, 6_000, (3, 2)), Some(11_334));
+        assert_eq!(cash_floor_for_primary_tie(10, 99, (1, 1)), Some(0));
+        assert_eq!(cash_floor_for_primary_tie(10, 1, (0, 1)), None);
+        assert_eq!(cash_floor_for_primary_tie(i128::MIN, 1, (1, 1)), None);
+    }
+
+    #[test]    fn terminal_cash_floor_requires_complete_new_premiums_and_fails_open() {
         assert_eq!(terminal_new_premium_cash_floor(53_250, 53_000, 250), Some(1));
         assert_eq!(terminal_new_premium_cash_floor(53_251, 53_000, 250), Some(2));
         assert_eq!(terminal_new_premium_cash_floor(53_000, 53_000, 250), Some(0));
