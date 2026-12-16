@@ -340,6 +340,21 @@
               <dl id="systemMetrics" class="module-fields"></dl>
             </section>
           </div>
+          <section class="panel" aria-labelledby="bridgeTitle">
+            <div class="panel-head">
+              <div>
+                <h2 id="bridgeTitle">客户端桥 · 离线快照</h2>
+                <p class="muted panel-note">选择桥 CLI 的 info、plugins 或桌面 client-inspect 的 JSON 文件。仅在浏览器读取，不上传、不保存。</p>
+                <p class="panel-note" role="status" id="bridgeStatus"></p>
+              </div>
+              <div class="actions">
+                <input type="file" id="bridgeFiles" accept=".json,application/json" multiple hidden>
+                <button type="button" id="bridgeChoose">选择快照</button>
+                <button type="button" id="bridgeClear" hidden>清除</button>
+              </div>
+            </div>
+            <div id="bridgeSnapshots" class="system-grid"></div>
+          </section>
         </section>
 
       </main>
