@@ -23,7 +23,8 @@ members = [
     "crates/dtnext-rules",
     "crates/dtnext-manage",
     "tools/apk-build",
-    "tools/battle-solver",
+    "tools/battle-plan",
+    "tools/battle-plan/stream",
     "tools/contract-gen",
     "tools/data-package",
     "tools/il2cpp-bridge",
@@ -87,6 +88,13 @@ debug = 0
 # 几十万字段的命令会慢一个数量级。只给这个工具开优化，`cargo run -p il2cpp-metadata`
 # 不用加 `--release` 也够快；其它 crate 的 debug 构建不受影响。
 opt-level = 2
+
+[profile.dev.package.dtnext-planner]
+# 预算求解和复验的热点也在开发版优化，不影响其他服务。
+opt-level = 3
+
+[profile.dev.package.dtnext-plan-stream]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('list','archive','activate','default','resolve','stamp')][string]$Action,
-    [ValidateSet('server','data-package','base-plan','battle-solver','bridge-cli','bridge-dll','gui')][string]$Component,
+    [ValidateSet('server','data-package','base-plan','battle-plan','bridge-cli','bridge-dll','gui')][string]$Component,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$BuildId,
     [ValidatePattern('^(?:[a-f0-9]{64}|none)$')][string]$ExpectedActiveId,
     [string]$Artifact,
@@ -150,7 +150,7 @@ function Active-Build([string]$Group,$Stock) {
 }
 function Catalogue {
     $stock=@{};$active=@{};$archives=@{};$issues=@{};$selected=@{};$selectionId=@{}
-    foreach($g in 'server','base-plan','battle-solver') {
+    foreach($g in 'server','base-plan','battle-plan') {
         $stock[$g]=Default-Build $g
         try {
             $selected[$g]=[IO.File]::Exists((Assert-LocalPath (Join-Path $store "active/$g.json")))

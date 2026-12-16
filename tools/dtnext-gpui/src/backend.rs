@@ -123,11 +123,11 @@ pub(crate) fn tool_binary(repo: &Path, tool: &str) -> Result<PathBuf> {
             "target/debug/dtnext-base-plan.exe",
             &["dtnext-base-plan.exe"],
         ),
-        "battle-solver" => (
-            "battle-solver",
-            "battle-solver.exe",
-            "target/release/battle-solver.exe",
-            &["battle-solver.exe"],
+        "battle-plan" => (
+            "battle-plan",
+            "dtnext-planner.exe",
+            "target/debug/dtnext-planner.exe",
+            &["dtnext-planner.exe"],
         ),
         _ => anyhow::bail!("无法识别工具类型"),
     };
@@ -180,7 +180,8 @@ pub(crate) fn tool_binary(repo: &Path, tool: &str) -> Result<PathBuf> {
             "dtnext.exe" => "server",
             "data-package.exe" => "data-package",
             "dtnext-base-plan.exe" => "base-plan",
-            _ => "battle-solver",
+            "dtnext-planner.exe" => "battle-plan",
+            _ => anyhow::bail!("归档中存在未识别的工具"),
         };
         ensure!(item["id"] == component_id, "归档组件标识不匹配");
         let artifact = directory.join(file).canonicalize()?;

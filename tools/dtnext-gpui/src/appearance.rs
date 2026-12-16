@@ -182,12 +182,12 @@ impl Appearance {
             danger,
         ] = match self {
             Self::DeepSea => [
-                0x0b1119, 0x141e29, 0x1e2c3b, 0xf1f6fa, 0xacc0d1, 0x173b4d, 0x68ddff, 0x65dcff,
-                0x062534, 0x40556b, 0x73e6bd, 0xffcc79, 0xffa39c,
+                0x0d1019, 0x171d2a, 0x222b3c, 0xf1f5fb, 0xa8b7cf, 0x193c43, 0x75efd4, 0x6ee7ce,
+                0x082c31, 0x43546c, 0x8ce6b9, 0xffc776, 0xffa6b4,
             ],
             Self::Daylight => [
-                0xe8eef2, 0xffffff, 0xf0f5f8, 0x132635, 0x41596a, 0xd4edf7, 0x005e80, 0x00658c,
-                0xffffff, 0x8399a9, 0x086448, 0x834300, 0xa72a36,
+                0xf1f4f7, 0xffffff, 0xeaf0f4, 0x172332, 0x486075, 0xd7f3ee, 0x00655d, 0x006960,
+                0xffffff, 0x93a6b4, 0x116345, 0x844300, 0xa72a36,
             ],
             Self::HighContrast => [
                 0x000000, 0x101010, 0x222222, 0xffffff, 0xdadada, 0x333333, 0xffdf55, 0xffdf55,
@@ -281,7 +281,7 @@ pub(crate) fn save_custom(repo: &Path, colors: CustomColors) -> io::Result<()> {
     write_preference(repo.join("run/native-gpui/appearance-custom.json"), &colors)
 }
 
-fn read_preference<T: DeserializeOwned + 'static>(path: PathBuf) -> Option<T> {
+pub(crate) fn read_preference<T: DeserializeOwned + 'static>(path: PathBuf) -> Option<T> {
     let mut bytes = Vec::new();
     fs::File::open(path)
         .ok()?
@@ -294,7 +294,7 @@ fn read_preference<T: DeserializeOwned + 'static>(path: PathBuf) -> Option<T> {
     dtnext_json::from_slice(&bytes).ok()
 }
 
-fn write_preference(path: PathBuf, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_preference(path: PathBuf, value: &impl Serialize) -> io::Result<()> {
     fs::create_dir_all(path.parent().expect("appearance has parent"))?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

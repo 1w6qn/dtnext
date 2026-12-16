@@ -8,7 +8,7 @@ param(
 . (Join-Path $PSScriptRoot '../lib/tool-catalog.ps1')
 $catalog = Get-DtnextToolCatalog
 $service = @('server','data-package','base-plan')
-$desktop = $service + @('battle-solver','bridge-cli','bridge-dll','gui')
+$desktop = $service + @('battle-plan','bridge-cli','bridge-dll','gui')
 foreach ($id in $catalog.Keys) {
     if ($Platform -ceq 'windows-x64-service' -and $id -cnotin $service) { continue }
     if ($DesktopOnly -and $id -cnotin $desktop) { continue }

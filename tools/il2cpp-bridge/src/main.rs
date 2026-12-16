@@ -316,7 +316,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ClientSolverAction {
-    /// 由 battle-solver practice 调用。组队和布置时从标准输入读取封存方案。
+    /// 本机演习协议：组队和布置时从标准输入读取封存方案。
     Plan {
         #[arg(value_parser = ["apply", "check", "arm", "verify", "status", "stop"])]
         step: String,

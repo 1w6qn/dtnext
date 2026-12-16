@@ -343,7 +343,7 @@ impl Desktop {
         let mut view = card(
             cx,
             "服务器配置",
-            "选定后返回「开始游戏」即可启动。",
+            "选定后可从工作台启动。",
         )
         .child(list);
         if model.editing.is_some() {

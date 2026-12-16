@@ -208,6 +208,15 @@ impl Desktop {
             ))
     }
 
+    pub(crate) fn choose_client_panel(&mut self, panel: ClientPanel, cx: &mut Context<Self>) {
+        self.search_select.close();
+        self.client_panel = panel;
+        if panel == ClientPanel::Plugins {
+            self.read_plugin_settings(cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn render_client_workspace(&self, cx: &mut Context<Self>) -> Div {
         let panel = self.client_panel;
         let nav = page_tabs(
@@ -218,14 +227,7 @@ impl Desktop {
                 (ClientPanel::Connection, "client-nav-config", "连接配置"),
                 (ClientPanel::Plugins, "client-nav-plugins", "插件"),
             ],
-            panel, true, cx, |ui, page, cx| {
-                ui.search_select.close();
-                ui.client_panel = page;
-                if page == ClientPanel::Plugins {
-                    ui.read_plugin_settings(cx);
-                }
-                cx.notify();
-            },
+            panel, true, cx, Self::choose_client_panel,
         );
         div().flex().flex_col().gap_3().child(nav).child(match panel {
             ClientPanel::State => self.render_client_live(false, cx),

@@ -1,0 +1,782 @@
+//! DTNext planner: read-only, no live game or network dependency.
+#[path = "atlas.rs"]
+mod atlas;
+#[path = "batch.rs"]
+mod batch;
+use anyhow::{Context, Result, bail, ensure};
+use clap::{Args, Parser, Subcommand};
+use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, run, serve};
+use crate::{
+    Catalog, DISCLAIMER, Engine, Entry, FPS, Job, MODEL, Observation, Options, Plan, Prepared,
+    Settings, Stage, World, read_file,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const INPUT_LIMIT: u64 = 2 * 1024 * 1024;
+const DEFAULT_STAGE: &str = "H8-4";
+const PROTECTED: &str = "protected_or_unharmful_target";
+const PROTECTED_HINT: &str = "本关含需保护或不应作为敌人击杀的单位。当前模型不能验证其生存条件，因此不生成部署方案。";
+
+fn explain(err: anyhow::Error) -> anyhow::Error {
+    if err.to_string() == PROTECTED {
+        err.context(PROTECTED_HINT)
+    } else {
+        err
+    }
+}
+
+#[derive(Parser)]
+#[command(
+    name = "dtnext-planner",
+    version,
+    about = "DTNext 离线战斗规划。默认运行 solve --stage H8-4；仅在本地模型中复验，不连接客户端或服务器。"
+)]
+struct Cli {
+    /// 资源库（含 releases 目录）
+    #[arg(long, default_value = "data/resources", global = true)]
+    resources: PathBuf,
+    /// 指定精确资源发布 ID，默认当前版本
+    #[arg(long, global = true)]
+    release: Option<String>,
+    /// 仅使用匹配版本的本地关卡包
+    #[arg(long, default_value = "data/resource-cache/bundles", global = true)]
+    cache: PathBuf,
+    /// 可选：已安装 PC 游戏目录，仅补读与所选发布匹配的资源
+    #[arg(long, global = true)]
+    game: Option<PathBuf>,
+    /// 自有干员列表或已脱敏的 troop.chars 快照；不传则使用基础属性满级池
+    #[arg(long, global = true)]
+    roster: Option<PathBuf>,
+    /// 额外读取集成战略静态地图，不套用当局藏品、难度或主题加成
+    #[arg(long, global = true)]
+    rogue: bool,
+    #[command(subcommand)]
+    action: Option<Action>,
+}
+
+#[derive(Args, Clone, Copy)]
+struct Limits {
+    /// 每关候选上限，首个零漏敌解即停
+    #[arg(long,default_value_t=Options::default().attempts,value_parser=clap::value_parser!(u32).range(1..=100000))]
+    attempts: u32,
+    /// 固定种子保证相同输入和尝试上限下的可复现性
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
+}
+impl From<Limits> for Options {
+    fn from(v: Limits) -> Self {
+        Self {
+            attempts: v.attempts,
+            seed: v.seed,
+        }
+    }
+}
+
+#[derive(Args)]
+struct PlanSource {
+    /// 单份计划文件，也可以改用 --library 与 --stage
+    #[arg(long, required_unless_present="stage", conflicts_with_all=["stage","library"])]
+    plan: Option<PathBuf>,
+    /// sweep --out-dir 生成的方案库
+    #[arg(long, requires = "stage")]
+    library: Option<PathBuf>,
+    /// 关卡代码或精确 stageId；按当前发布及阵容取用
+    #[arg(long, requires = "library")]
+    stage: Option<String>,
+}
+impl PlanSource {
+    fn read(&self, c: &Catalog) -> Result<Plan> {
+        match (&self.plan, &self.library, &self.stage) {
+            (Some(path), None, None) => load_plan(path),
+            (None, Some(dir), Some(stage)) => batch::library_plan(c, c.stage(stage)?, dir),
+            _ => bail!("请指定 --plan，或同时指定 --library 和 --stage"),
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// 统计实际资源覆盖，按需列出关卡或支持的干员
+    Catalog {
+        #[arg(long)]
+        prefix: Option<String>,
+        #[arg(long)]
+        operators: bool,
+    },
+    /// 展示分支、权重和连带动作；不同片段里的同名组相互独立
+    Variants {
+        #[arg(long, default_value = DEFAULT_STAGE)]
+        stage: String,
+    },
+    /// 搜索一份固定时序，逐一复验全部假设分支，不能证实就不返回计划
+    Robust {
+        #[arg(long, default_value = DEFAULT_STAGE)]
+        stage: String,
+        #[arg(long,default_value_t=8,value_parser=clap::value_parser!(u32).range(1..=1024))]
+        rounds: u32,
+        /// 所有轮次与所有复验共享一个截止时间
+        #[arg(long)]
+        budget_ms: Option<u64>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[command(flatten)]
+        limits: Limits,
+    },
+    /// 查看地图、波次、警告及指定时刻的阵容和在场敌人
+    Inspect {
+        #[arg(long, default_value = DEFAULT_STAGE)]
+        stage: String,
+        /// 要固定的假设分支（从 0 开始；默认拒绝含随机组的关卡）
+        #[arg(long)]
+        variant: Option<u64>,
+        #[arg(long)]
+        observation: Option<PathBuf>,
+    },
+    /// 静态求解；传入时间预算切换为限时模式
+    Solve {
+        #[arg(long, default_value = DEFAULT_STAGE)]
+        stage: String,
+        /// 要固定的假设分支（从 0 开始；默认拒绝含随机组的关卡）
+        #[arg(long)]
+        variant: Option<u64>,
+        #[arg(long)]
+        observation: Option<PathBuf>,
+        #[arg(long)]
+        budget_ms: Option<u64>,
+        /// 首个零漏敌解通过后尝试删去多余部署与开技能，逐次重新复验
+        #[arg(long)]
+        compact: bool,
+        /// 输出到新 JSON；不覆盖已有文件
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// 在终端直接显示部署图与操作表，--out 仍保存完整 JSON
+        #[arg(long)]
+        sheet: bool,
+        #[command(flatten)]
+        limits: Limits,
+    },
+    /// 从本地资源重新加载关卡，按原时间戳严格复验单份结果
+    Verify {
+        #[command(flatten)]
+        plan: PlanSource,
+        /// 不信任原报告，在同一模型下重新枚举并验证每个分支
+        #[arg(long)]
+        all_variants: bool,
+    },
+    /// 严格复验并在终端显示部署图与按帧操作表
+    Show {
+        #[command(flatten)]
+        plan: PlanSource,
+    },
+    /// 测量完美解的迟按余量：全程延迟与单次停顿后再继续
+    Margin {
+        #[command(flatten)]
+        plan: PlanSource,
+        #[arg(long,default_value_t=6,value_parser=clap::value_parser!(u32).range(1..=180))]
+        frames: u32,
+    },
+    /// 将已复验解推进到指定帧，生成可继续流式规划的观测前缀
+    Checkpoint {
+        #[command(flatten)]
+        plan: PlanSource,
+        #[arg(long)]
+        tick: u32,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 按关卡 ID 前缀并行扫关；可保存每个完美解并断点复验
+    Sweep(batch::Sweep),
+    /// 重新复验方案库并删减冗余操作，输出到另一目录，不改动原方案
+    Polish(batch::Polish),
+    /// 常驻 NDJSON 会话；读入修订号、剩余预算和已执行前缀
+    Stream {
+        #[arg(long, default_value = DEFAULT_STAGE)]
+        stage: String,
+        #[arg(long)]
+        variant: Option<u64>,
+        #[command(flatten)]
+        limits: Limits,
+    },
+}
+
+fn micros(d: Duration) -> u64 {
+    d.as_micros().min(u64::MAX as u128) as u64
+}
+fn quality(v: Quality) -> &'static str {
+    match v {
+        Quality::Perfect => "perfect",
+        Quality::Complete => "cleared",
+        Quality::Partial => "partial",
+    }
+}
+fn stop(value: Stop) -> &'static str {
+    match value {
+        Stop::Perfect => "perfect",
+        Stop::Exhausted => "exhausted",
+        Stop::Infeasible => "infeasible",
+        Stop::Deadline => "deadline",
+        Stop::Cancelled => "cancelled",
+        Stop::Superseded => "superseded",
+    }
+}
+fn budget(start: Instant, ms: Option<u64>) -> Result<Budget> {
+    let Some(ms) = ms else {
+        return Ok(Budget::unlimited());
+    };
+    ensure!(
+        (1..=86_400_000).contains(&ms),
+        "budget_ms 必须在 1–86400000 范围内"
+    );
+    let d = Duration::from_millis(ms);
+    Ok(Budget::since(start, d).with_reserve((d / 8).min(Duration::from_micros(400))))
+}
+fn get_obs(path: Option<&Path>) -> Result<Observation> {
+    let Some(p) = path else {
+        return Ok(Observation::default());
+    };
+    let data = read_file(p, INPUT_LIMIT)?;
+    Ok(serde_json::from_slice(
+        data.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&data),
+    )?)
+}
+fn load_plan(path: &Path) -> Result<Plan> {
+    // Pretty-printed plans include the input plus the replay and guide.
+    let bytes = read_file(path, 16 * 1024 * 1024)?;
+    let mut v: Value =
+        dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))?;
+    if let Some(p) = v.get_mut("plan") {
+        ensure!(!p.is_null(), "该结果没有经复验的候选");
+        v = p.take()
+    }
+    Ok(serde_json::from_value(v)?)
+}
+fn write_new(path: &Path, data: &impl Serialize) -> Result<()> {
+    publish(path, |out| {
+        serde_json::to_writer_pretty(&mut *out, data)?;
+        out.write_all(b"\n")?;
+        Ok(())
+    })
+}
+fn publish(path: &Path, emit: impl FnOnce(&mut fs::File) -> Result<()>) -> Result<()> {
+    let file = path
+        .file_name()
+        .context("缺少输出文件名")?
+        .to_str()
+        .context("需要 UTF-8 文件名")?;
+    let temp = path.with_file_name(format!(".{file}.{}.part", std::process::id()));
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let result = (|| -> Result<()> {
+        emit(&mut out)?;
+        out.sync_all()?;
+        drop(out);
+        // Publish only complete results without racing another run or replacing
+        // a file supplied by the player.
+        fs::hard_link(&temp, path).context("输出路径已存在或文件系统不支持原子发布")?;
+        Ok(())
+    })();
+    let cleanup = fs::remove_file(&temp);
+    result?;
+    cleanup?;
+    Ok(())
+}
+fn print(v: &impl Serialize) -> Result<()> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, v)?;
+    writeln!(out)?;
+    out.flush()?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct Solved {
+    scope: &'static str,
+    client_verified: bool,
+    stage: String,
+    code: String,
+    name: String,
+    warnings: Vec<String>,
+    max_base: bool,
+    placements: usize,
+    preparation_us: u64,
+    elapsed_us: u64,
+    overrun_us: u64,
+    first_verified_us: Option<u64>,
+    first_clear_us: Option<u64>,
+    attempts: u64,
+    candidates: u64,
+    rejected: u64,
+    improvements: u64,
+    quality: Option<&'static str>,
+    model_clear: bool,
+    stop: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<&'static str>,
+    map: Vec<String>,
+    frames_per_second: u32,
+    guide: Vec<Value>,
+    plan: Option<Plan>,
+}
+impl Solved {
+    fn empty(e: &Entry) -> Self {
+        Self {
+            scope: DISCLAIMER,
+            client_verified: false,
+            stage: e.id.clone(),
+            code: e.code.clone(),
+            name: e.name.clone(),
+            warnings: vec![],
+            max_base: false,
+            placements: 0,
+            preparation_us: 0,
+            elapsed_us: 0,
+            overrun_us: 0,
+            first_verified_us: None,
+            first_clear_us: None,
+            attempts: 0,
+            candidates: 0,
+            rejected: 0,
+            improvements: 0,
+            quality: None,
+            model_clear: false,
+            stop: "unsupported",
+            reason: None,
+            hint: None,
+            map: vec![],
+            frames_per_second: FPS as u32,
+            guide: vec![],
+            plan: None,
+        }
+    }
+    fn finish(&mut self, r: Report<Plan, i64>, prep: &Prepared) {
+        self.map = board_map(&prep.stage.board);
+        self.elapsed_us = micros(r.elapsed);
+        self.overrun_us = micros(r.overrun);
+        self.first_verified_us = r.first_verified.map(micros);
+        self.first_clear_us = r.first_complete.map(micros);
+        self.candidates = r.candidates;
+        self.rejected = r.rejected;
+        self.improvements = r.improvements;
+        self.stop = stop(r.stop);
+        if let Some(v) = r.best {
+            self.quality = Some(quality(v.quality));
+            self.model_clear = v.quality.is_complete();
+            self.guide=v.plan.actions.iter().filter_map(|a|{
+                let op=prep.stage.ops.iter().find(|op|op.member.id==a.operator)?;
+                Some(json!({"tick":a.tick,"seconds":(a.tick as f64/FPS as f64*100.).round()/100.,
+                    "name":op.name,"id":op.member.id,"phase":op.member.phase,"level":op.member.level,
+                    "cost":op.cost,"row":a.row,"col":a.col,"facing":a.facing,"skill":op.member.skill_level.filter(|l|*l>0).map(|_|op.member.skill.unwrap_or(1)),"skill_level":op.member.skill_level,"income_skill":op.income,"combat_skill":op.skill.as_ref().map(|v|v.id())}))
+            }).collect();
+            self.plan = Some(v.plan);
+        }
+    }
+}
+
+fn solve(
+    c: &Catalog,
+    e: &Entry,
+    variant: Option<u64>,
+    limits: Limits,
+    ms: Option<u64>,
+    obs: Observation,
+    compact: bool,
+) -> Result<Solved> {
+    let start = Instant::now();
+    let b = budget(start, ms)?;
+    let mut out = Solved::empty(e);
+    out.max_base = c.roster().max_base;
+    let prepared = Stage::load_variant(c, e, &b, variant).and_then(|s| Prepared::new(s, &b));
+    let job = match prepared {
+        Ok(p) => {
+            out.warnings = p.stage.warnings.iter().cloned().collect();
+            out.placements = p.placements();
+            Job::new(Arc::new(p), obs, limits.into(), &b)
+        }
+        Err(err) => {
+            out.elapsed_us = micros(start.elapsed());
+            out.preparation_us = out.elapsed_us;
+            if b.should_stop() {
+                out.stop = "deadline";
+                out.overrun_us = b.deadline().map_or(0, |t| micros(t.elapsed()))
+            } else {
+                let reason = err.to_string();
+                if reason == PROTECTED {
+                    out.hint = Some(PROTECTED_HINT);
+                    // Preview raw terrain only. Never remove the protected units or
+                    // treat this board as a playable simulation or a validated plan.
+                    if let Ok((row, _, _)) = c.root(e)
+                        && let Ok(board) = crate::map::Board::load(row, &mut Default::default())
+                    {
+                        out.map = board_map(&board);
+                    }
+                    out.elapsed_us = micros(start.elapsed());
+                    out.preparation_us = out.elapsed_us;
+                    out.overrun_us = b.deadline().map_or(0, |t| micros(t.elapsed()));
+                }
+                out.reason = Some(reason);
+            }
+            return Ok(out);
+        }
+    };
+    let job = match job {
+        Ok(job) => job,
+        Err(_) if b.should_stop() => {
+            out.stop = "deadline";
+            out.elapsed_us = micros(start.elapsed());
+            out.preparation_us = out.elapsed_us;
+            out.overrun_us = b.deadline().map_or(0, |t| micros(t.elapsed()));
+            return Ok(out);
+        }
+        Err(err) => return Err(err),
+    };
+    let prep = Arc::clone(job.prepared());
+    out.preparation_us = micros(start.elapsed());
+    let mut engine = Engine::build(job, None, 0);
+    let mut r = run(&mut engine, &b, |_| {});
+    if compact
+        && r.stop == Stop::Perfect
+        && let Some(best) = &mut r.best
+    {
+        if let Err(err) = crate::compact(&prep.stage, &mut best.plan, &b)
+            && !b.should_stop()
+        {
+            return Err(err);
+        }
+        r.elapsed = b.elapsed();
+        r.overrun = b.deadline().map_or(Duration::ZERO, |d| d.elapsed());
+    }
+    out.finish(r, &prep);
+    out.attempts = u64::from(engine.attempts());
+    if let Some(err) = engine.last_error {
+        out.reason = Some(err)
+    }
+    Ok(out)
+}
+
+fn board_map(board: &crate::map::Board) -> Vec<String> {
+    board.tiles
+        .chunks(board.cols as usize)
+        .rev()
+        .map(|row| {
+            row.iter()
+                .map(|t| {
+                    if t.goal {
+                        'B'
+                    } else if t.origin {
+                        'R'
+                    } else {
+                        match t.deploy {
+                            1 => 'g',
+                            2 => 'h',
+                            3 => '+',
+                            _ if t.walk => '.',
+                            _ => '#',
+                        }
+                    }
+                })
+                .collect::<String>()
+        })
+        .collect()
+}
+
+fn inspect(s: &Stage, obs: &Observation) -> Result<Value> {
+    let world = World::observe(s, obs, &Budget::unlimited())?;
+    let map = board_map(&s.board);
+    let waves = s
+        .waves
+        .iter()
+        .map(|w| {
+            json!({
+                "spawns":w.spawns.len(),"earliest":w.earliest,"post":w.post,"max_wait":w.max_wait,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"identity":s.identity,"name":s.name,"code":s.code,"warnings":s.warnings,
+        "scope":DISCLAIMER,"client_verified":false,"frames_per_second":FPS,
+        "map":map,"legend":"从上到下显示，坐标原点在左下；R 入口 B 目标 g 近战 h 高台 + 两用 . 路 # 不可通行",
+        "initial_dp":s.rules.dp,"dp_cap":s.rules.cap,"dp_interval":s.rules.interval,"on_kill":s.rules.on_kill,
+        "squad":s.rules.squad,"slots":s.rules.limit,"lives":s.rules.hp,"operators":s.ops.len(),
+        "max_base":s.max_base,"expected":s.expected,"tracks":s.tracks.len(),"waves":waves,
+        "enemy_types":s.enemies,"observed":world.view(s)}),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Request {
+    Submit {
+        revision: u64,
+        budget_ms: u64,
+        #[serde(default)]
+        observation: Observation,
+    },
+    Cancel {
+        cancel: u64,
+    },
+    Quit {
+        quit: bool,
+    },
+}
+fn stream(prep: Arc<Prepared>, limits: Limits) -> Result<()> {
+    let s = &prep.stage;
+    print(
+        &json!({"event":"ready","identity":s.identity,"scope":DISCLAIMER,"client_verified":false,
+        "warnings":s.warnings,"expected":s.expected,"placements":prep.placements()}),
+    )?;
+    let mut cursor = crate::RollingInput::new(prep);
+    serve(
+        io::stdin().lock(),
+        io::stdout(),
+        |job: Job, _b: &Budget, prev: Option<&Verified<Plan, i64>>| {
+            Engine::build(job, prev.map(|p| &p.plan), _b.revision())
+        },
+        |line| -> Result<Command<Job>> {
+            let started = Instant::now();
+            match serde_json::from_str::<Request>(line.trim_start_matches('\u{feff}'))? {
+                Request::Quit { quit: true } => Ok(Command::Quit),
+                Request::Quit { quit: false } => bail!("quit 必须为 true"),
+                Request::Cancel { cancel } => Ok(Command::Cancel { revision: cancel }),
+                Request::Submit {
+                    revision,
+                    budget_ms,
+                    observation,
+                } => {
+                    let b = budget(started, Some(budget_ms))?.with_reserve(
+                        (Duration::from_millis(budget_ms) / 4).min(Duration::from_micros(400)),
+                    );
+                    match cursor.job(observation, limits.into(), &b) {
+                        Ok(input) => Ok(Command::Submit {
+                            revision,
+                            input,
+                            budget: b,
+                        }),
+                        Err(_) if b.should_stop() => Ok(Command::Expired {
+                            revision,
+                            budget: b,
+                        }),
+                        Err(err) => bail!("观测无效：{err:#}"),
+                    }
+                }
+            }
+        },
+        |event: Event<'_, Plan, i64>| -> Result<String> {
+            let item = match event {
+                Event::Accepted { revision } => json!({"event":"accepted","revision":revision}),
+                Event::Quit => json!({"event":"quit"}),
+                Event::Error {
+                    line,
+                    revision,
+                    kind,
+                    message,
+                } => {
+                    json!({"event":"error","line":line,"revision":revision,"kind":kind.as_str(),"message":message})
+                }
+                Event::Snapshot(v) => json!({"event":"result","revision":v.revision,
+                    "improvements":v.improvements,"stop":v.stop.map(stop),"elapsed_us":micros(v.elapsed),
+                    "quality":v.best.as_ref().map(|p|quality(p.quality)),
+                    "model_clear":v.best.as_ref().is_some_and(|p|p.quality.is_complete()),
+                    "verified_us":v.best.as_ref().map(|p|micros(p.elapsed)),
+                    "client_verified":false,"plan":v.best.as_ref().map(|p|&p.plan)}),
+            };
+            Ok(serde_json::to_string(&item)?)
+        },
+    )?;
+    Ok(())
+}
+pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
+    let cli = Cli::parse_from(args);
+    let started = Instant::now();
+    let c = Catalog::open(Settings {
+        resources: &cli.resources,
+        cache: &cli.cache,
+        release: cli.release.as_deref(),
+        game: cli.game.as_deref(),
+        roster: cli.roster.as_deref(),
+        rogue: cli.rogue,
+    })?;
+    let cold = micros(started.elapsed());
+    let action = cli.action.unwrap_or_else(|| Action::Solve {
+        stage: DEFAULT_STAGE.into(),
+        variant: None,
+        observation: None,
+        budget_ms: None,
+        compact: false,
+        out: None,
+        sheet: false,
+        limits: Limits { attempts: Options::default().attempts, seed: 0 },
+    });
+    match action {
+        Action::Catalog { prefix, operators } => {
+            let mut v = json!({"model":MODEL,"scope":DISCLAIMER,"catalog_us":cold,
+                "release":c.release,"version":c.version,"package":c.package_hash(),"coverage":c.inventory,
+                "roster_hash":c.roster().hash,"max_base":c.roster().max_base});
+            if let Some(prefix) = prefix {
+                v["stages"] = json!(
+                    c.entries
+                        .values()
+                        .filter(|e| e.id.starts_with(&prefix))
+                        .collect::<Vec<_>>()
+                )
+            }
+            if operators {
+                v["operators"] = json!(c.roster().ops);
+                v["omitted"] = json!(c.roster().omitted)
+            }
+            print(&v)?
+        }
+        Action::Variants { stage } => {
+            let (identity, deck) = c.variants(&stage, &Budget::unlimited())?;
+            print(
+                &json!({"identity":identity,"scope":DISCLAIMER,"client_verified":false,
+                "assumption":crate::variants::ASSUMPTION,
+                "max_exhaustive_cases":crate::variants::MAX_CASES,"deck":deck}),
+            )?
+        }
+        Action::Robust {
+            stage,
+            limits,
+            rounds,
+            budget_ms,
+            out,
+        } => {
+            let b = budget(Instant::now(), budget_ms)?;
+            let report = crate::variants::robust(&c, &stage, limits.into(), rounds, &b)?;
+            if let Some(path) = out {
+                write_new(&path, &report)?
+            }
+            print(&report)?
+        }
+        Action::Inspect {
+            stage,
+            variant,
+            observation,
+        } => {
+            let s = Stage::load_variant(&c, c.stage(&stage)?, &Budget::unlimited(), variant).map_err(explain)?;
+            print(&inspect(&s, &get_obs(observation.as_deref())?)?)?
+        }
+        Action::Solve {
+            stage,
+            variant,
+            observation,
+            budget_ms,
+            out,
+            limits,
+            compact,
+            sheet,
+        } => {
+            let solved = solve(
+                &c,
+                c.stage(&stage)?,
+                variant,
+                limits,
+                budget_ms,
+                get_obs(observation.as_deref())?,
+                compact,
+            )?;
+            if let Some(path) = out {
+                write_new(&path, &solved)?
+            }
+            if sheet {
+                if let Some(plan) = &solved.plan {
+                    let s = c.verify(plan, &Budget::unlimited())?;
+                    crate::sheet(&s, plan)?;
+                } else {
+                    writeln!(
+                        io::stdout().lock(),
+                        "{} [{}] · 未得到可复验方案：{}",
+                        solved.code,
+                        solved.stop,
+                        solved.hint.or(solved.reason.as_deref()).unwrap_or("限时内没有完成复验")
+                    )?;
+                }
+            } else {
+                let mut v = serde_json::to_value(solved)?;
+                v["catalog_us"] = json!(cold);
+                print(&v)?;
+            }
+        }
+        Action::Verify {
+            plan,
+            all_variants: true,
+        } => {
+            let p = plan.read(&c)?;
+            let cert = crate::variants::verify_all(&c, &p, &Budget::unlimited())?;
+            print(&json!({"scope":DISCLAIMER,"client_verified":false,
+                "verified":cert.all_model_perfect,"identity":p.identity,"certificate":cert}))?;
+            ensure!(cert.all_model_perfect, "not_all_variants_perfect");
+        }
+        Action::Verify {
+            plan,
+            all_variants: false,
+        } => {
+            let p = plan.read(&c)?;
+            let b = Budget::unlimited();
+            let s = c.verify(&p, &b)?;
+            print(
+                &json!({"verified":true,"client_verified":false,"scope":DISCLAIMER,
+                "identity":p.identity,"warnings":s.warnings,"actions":p.actions.len(),"skills":p.skills.len(),
+                "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())}),
+            )?
+        }
+        Action::Show { plan } => {
+            let p = plan.read(&c)?;
+            let b = Budget::unlimited();
+            let s = c.verify(&p, &b)?;
+            crate::sheet(&s, &p)?
+        }
+        Action::Margin { plan, frames } => {
+            let p = plan.read(&c)?;
+            let b = Budget::unlimited();
+            let s = Stage::load_variant(&c, c.stage(&p.identity.stage)?, &b, p.identity.variant)?;
+            print(&crate::margin(&s, &p, frames, &b)?)?
+        }
+        Action::Checkpoint { plan, tick, out } => {
+            let p = plan.read(&c)?;
+            let b = Budget::unlimited();
+            let s = Stage::load_variant(&c, c.stage(&p.identity.stage)?, &b, p.identity.variant)?;
+            let obs = p.checkpoint(&s, tick, &b)?;
+            if let Some(path) = out {
+                write_new(&path, &obs)?
+            }
+            print(&obs)?
+        }
+        Action::Stream {
+            stage,
+            variant,
+            limits,
+        } => {
+            let b = Budget::unlimited();
+            let p = c.prepare_variant(&stage, variant, &b).map_err(explain)?;
+            drop(c);
+            stream(p, limits)?
+        }
+        Action::Polish(config) => {
+            let mut summary = batch::polish(&c, config)?;
+            summary["catalog_us"] = json!(cold);
+            print(&summary)?;
+            ensure!(
+                summary["errors"].as_array().is_some_and(Vec::is_empty),
+                "部分方案复验或写出失败，详见 errors"
+            );
+        }
+        Action::Sweep(config) => {
+            let mut summary = batch::execute(&c, config)?;
+            summary["catalog_us"] = json!(cold);
+            print(&summary)?
+        }
+    }
+    Ok(())
+}

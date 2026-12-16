@@ -1,5 +1,5 @@
 use gpui::prelude::FluentBuilder;
-use gpui::{App, Div, ParentElement, Styled, div, px, relative};
+use gpui::{Context, Div, ParentElement, Styled, div, px, relative};
 use serde_json::Value;
 
 use crate::{appearance::Palette, window::card};
@@ -57,6 +57,7 @@ pub(crate) fn file_counts(phase: &str) -> Option<(usize, usize)> {
 
 #[derive(Clone)]
 pub(crate) enum Visual {
+    Battle(crate::pages::battle_plan::Sheet),
     Planner([(&'static str, i64, i64); 3]),
     Solver {
         counts: [usize; 12],
@@ -82,7 +83,7 @@ impl Visual {
         ]))
     }
 
-    pub fn solver(report: &Value) -> Option<Self> {
+    pub fn replay(report: &Value) -> Option<Self> {
         report["stageId"].as_str()?;
         let actions = report["actions"].as_array()?;
         let times = actions
@@ -112,8 +113,9 @@ impl Visual {
         })
     }
 
-    pub fn render(&self, p: Palette, cx: &App) -> Div {
+    pub fn render(&self, p: Palette, step: usize, width: f32, cx: &Context<crate::Desktop>) -> Div {
         match self {
+            Self::Battle(sheet) => sheet.render(p, step, width, cx),
             Self::Planner(values) => card(
                 cx,
                 "净收益对比",
@@ -137,7 +139,7 @@ impl Visual {
                     format!(
                         "{count} 个有时间戳的操作 · {} · 每列统计一个时段",
                         if *verified {
-                            "原生回放已验证"
+                            "报告记录：原生回放已验证"
                         } else {
                             "报告中的候选，不代表通关"
                         }

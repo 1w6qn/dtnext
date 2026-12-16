@@ -9,17 +9,34 @@ use gpui::{
 };
 use gpui_component::button::Button;
 
-use crate::{Desktop, Page, appearance::Palette};
+use crate::{Desktop, appearance::Palette};
 
 pub(crate) struct GameAssets;
 
 impl AssetSource for GameAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let art = match path {
-            "game-ui/ridge.svg" => return Ok(Some(Cow::Borrowed(include_bytes!("../resources/ridge.svg")))),
+            "game-ui/orbit.svg" => return Ok(Some(Cow::Borrowed(include_bytes!("../resources/orbit.svg")))),
+            "game-ui/client.svg" => "<rect x='4' y='6' width='32' height='23' rx='4'/><path d='M20 29v6m-8 0h16M5 23h30'/>",
+            "game-ui/server.svg" => "<rect x='5' y='6' width='30' height='11' rx='3'/><rect x='5' y='23' width='30' height='11' rx='3'/><path d='M11 11h1m-1 17h1m10-17h6m-6 17h6'/>",
+            "game-ui/backup.svg" => "<path d='M4 19a16 16 0 1 1 3 11M4 7v12h11M20 11v10l7 4'/>",
+            "game-ui/layers.svg" => "<path d='M3 13 20 4l17 9-17 9zM3 20l17 9 17-9M3 27l17 9 17-9'/>",
+            "game-ui/package.svg" => "<path d='m4 11 16-7 16 7v18l-16 7-16-7zM4 11l16 8 16-8M20 19v17M12 8l16 7v6'/>",
+            "game-ui/sun.svg" => "<circle cx='20' cy='20' r='8'/><path d='M20 3v4m0 26v4M3 20h4m26 0h4M8 8l3 3m18 18 3 3M8 32l3-3m18-18 3-3'/>",
+            "game-ui/moon.svg" => "<path d='M33 25A15 15 0 0 1 15 6a15 15 0 1 0 18 19Z'/>",
+            "game-ui/pin.svg" => "<path d='M11 5h18m-3 0v12l6 6v2H8v-2l6-6V5m6 20v11'/>",
+            "game-ui/pinned.svg" => "<path fill='currentColor' d='M11 5h18l-3 3v9l6 6v2H8v-2l6-6V8Z'/><path d='M20 25v11'/>",
+            "icons/search.svg" => "<circle cx='17' cy='17' r='12'/><path d='M26 26l9 9'/>",
+            "icons/chevron-down.svg" => "<path d='m8 14 12 12 12-12'/>",
+            "icons/chevron-right.svg" => "<path d='m15 8 12 12-12 12'/>",
+            "icons/circle-x.svg" | "icons/circle-x-fill.svg" => "<circle cx='20' cy='20' r='15'/><path d='M14 14l12 12m0-12L14 26'/>",
+            "icons/close.svg" | "icons/x.svg" => "<path d='m10 10 20 20m0-20L10 30'/>",
+            "icons/eye.svg" => "<path d='M3 20Q20-5 37 20Q20 45 3 20Z'/><circle cx='20' cy='20' r='6'/>",
+            "icons/eye-off.svg" => "<path d='M4 4l32 32M3 20q4-6 7-7m7-4q11-3 20 11l-6 7M3 20q10 15 23 10'/>",
+            "icons/loader.svg" | "icons/loader-circle.svg" => "<path d='M34 20a14 14 0 1 1-14-14'/>",
             "game-ui/forward.svg" => "<path d='M6 20h28M22 8l12 12-12 12'/>",
             "icons/check.svg" => "<path d='m7 20 8 8 18-18'/>",
-            "game-ui/brand.svg" => "<path d='M5 25V10l8-5h13l9 9v12l-8 9H14M5 32l10-10 7 6 12-12'/>",
+            "game-ui/brand.svg" => "<path d='M7 7h12a13 13 0 0 1 0 26H7V7Zm8 7h5a6 6 0 0 1 0 12h-5z'/><path d='M7 20h8'/>",
             "game-ui/back.svg" => "<path d='m18 8-12 12 12 12M6 20h28'/>",
             "game-ui/play.svg" => "<path fill='currentColor' d='M11 6v28l25-14z'/>",
             "game-ui/save.svg" => "<path d='M7 9h20l6 6v17H7zM13 9v9h14V9M13 32V23h14v9'/>",
@@ -98,49 +115,25 @@ pub(crate) fn artwork_tile(cover: Option<ImageSource>, icon: &'static str, p: Pa
 }
 
 impl Desktop {
-    pub(crate) fn game_tile(
+    pub(crate) fn shortcut_tile(
         &self,
-        id: &'static str,
+        id: impl Into<gpui::ElementId>,
         label: &'static str,
         hint: &'static str,
         icon: &'static str,
-        target: Page,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
+        open: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
     ) -> Button {
         let p = self.appearance.palette();
-        Button::new(id)
-            .w_full()
-            .min_h(px(82.))
-            .h_auto()
-            .py_3()
-            .px_3()
-            .justify_start()
-            .bg(p.panel)
-            .border_1()
-            .border_color(p.border.opacity(0.55))
-            .rounded_sm()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .min_w_0().w_full()
-                    .gap_3()
-                    .child(
-                        div()
-                            .size(px(38.))
-                            .flex_none()
-                            .rounded_sm()
-                            .bg(p.selected)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(glyph(icon, p.accent, 24.)),
-                    )
-                    .child(div().min_w_0().flex_1().flex().flex_col().items_start().gap_1()
-                        .child(div().text_base().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(label))
-                        .child(div().text_sm().text_color(p.muted).child(hint)))
-                    .child(glyph("game-ui/forward.svg", p.muted, 16.)),
-            )
-            .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(target, cx)))
+        Button::new(id).compact().w_full().min_w_0().h(px(68.)).px_3().justify_start()
+            .bg(p.panel).border_1().border_color(p.border.opacity(0.3)).rounded_lg()
+            .tooltip(format!("{label} · {hint}"))
+            .child(div().flex().items_center().min_w_0().gap_2()
+                .child(div().size(px(36.)).flex_none().rounded_lg().bg(p.selected)
+                    .flex().items_center().justify_center().child(glyph(icon, p.accent, 23.)))
+                .child(div().min_w_0().flex().flex_col().items_start().gap_1()
+                    .child(div().text_sm().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(label))
+                    .child(div().w_full().truncate().text_xs().text_color(p.muted).child(hint))))
+            .on_click(cx.listener(move |ui, _, _, cx| open(ui, cx)))
     }
 }

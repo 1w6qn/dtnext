@@ -184,6 +184,7 @@ impl Desktop {
                 executor.timer(Duration::from_secs(2)).await;
                 let Ok(true) = weak.update(cx, |ui, cx| {
                     ui.client_solver.revision == revision && ui.page == Page::Solve
+                        && ui.battle.tab == super::battle_plan::Tab::Practice
                         && ui.inspected_running_client(cx).is_some_and(|(id, _)| id == pid)
                 }) else { break; };
                 args = vec!["status".into()];

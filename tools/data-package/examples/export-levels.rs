@@ -1,4 +1,4 @@
-//! 从当前发布引用的本地资源提取 LevelData，供 battle-solver --levels 使用。
+//! 从当前发布引用的本地资源提取 LevelData，供离线查看关卡结构。
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use dtnext_data::{Record, Schema, fbo, resources};
