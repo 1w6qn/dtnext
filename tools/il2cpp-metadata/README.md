@@ -71,38 +71,24 @@ Windows 专用的 `runtime` 仅提供文本输出。
 
 ## 性能
 
-三个热路径都做过专门优化（2026-11-14，官方 2.7.91、51,811 类型 / 380,278 字段 /
-326,501 方法、223 MB `GameAssembly.dll`，release 构建）：
+2026-12-16 在同一台 Windows 机器上，用上述 v29 文件对比提交 `25a2ad9f` 和本次优化的开发构建。两版均用 `cargo build -p il2cpp-metadata --offline` 构建，预热后交替运行两个可执行文件。下表为 `--json` 输出的进程耗时中位数，包含读取输入和写出结果，不含编译或事后比对。`coverage` 使用[桥的成员清单](../il2cpp-bridge/model-members.json)，各测 3 次，其余各测 5 次。
 
-| 命令 | 优化前 | 优化后 |
-|---|---|---|
-| `find-fields --contains PlayerData --dll` | 225.6 s | **0.22 s** |
-| `find-returns --contains PlayerData --dll` | 83.6 s | **0.18 s** |
-| `type Torappu.PlayerData --dll` | 0.25 s | **0.18 s** |
-| `dump`（全部 51,811 类型） | 慢/内存高 | **0.53 s**，JSON 64.7 MB，内存基本恒定 |
-| `registrations --dll` / `api --dll` 等 | — | 0.08–0.18 s |
+| 命令 | 优化前（ms） | 优化后（ms） | 加速倍数 |
+|---|---:|---:|---:|
+| `info` | 122.9 | 70.2 | 1.75× |
+| `type Torappu.PlayerData --dll` | 326.1 | 281.7 | 1.16× |
+| `find-fields --contains PlayerData --dll` | 437.4 | 305.7 | 1.43× |
+| `find-returns --contains PlayerData --dll` | 382.2 | 270.9 | 1.41× |
+| `find-fields --contains i --offset 420 --limit 5 --dll` | 465.5 | 289.5 | 1.61× |
+| `coverage --profile … --dll` | 6646.5 | 468.0 | 14.20× |
+| `dump --dll` | 1587.6 | 1370.7 | 1.16× |
+| `dump` | 520.6 | 453.2 | 1.15× |
 
-做了什么：
+上述命令的标准输出和两份完整导出文件在新旧版本间哈希一致。耗时受文件缓存、磁盘和机器负载影响。发布构建未参与本次对照。
 
-1. **Il2CppType RVA 反查从线性扫描改成哈希表。** `types` 在 v29 是指针数组，
-   原来 `type_index_at_rva` 每次反查都线性扫 133,233 个指针；数组/指针/泛型实参
-   每展开一层就扫一遍，`find-fields` 因此要跑几分钟。现在 `RuntimeView::open`
-   一次建 `rva -> index` 的 `HashMap`，解析类型名变成 O(1)。
-2. **`type_name` 结果缓存。** 同一个 `type_index`（`System.Int32`/`String`/
-   `List1` …）会被几十万个字段重复解析；现在按 `type_index` 缓存解析后的字符串，
-   `find-fields`/`find-returns` 只对不同的十几万个下标各算一次。
-3. **过滤不再逐项分配字符串。** `resolved.to_ascii_lowercase().contains(needle)`
-   原来对每个字段分配一个 `String`；改成无分配的
-   `contains_ignore_ascii_case`（needle 只小写一次）。
-4. **`dump` 流式写出。** 原来先构造完整的 `serde_json::Value` 再
-   `to_string_pretty`（112 MB 文本 + 数倍峰值内存）；现在逐类型
-   `serde_json::to_writer` 写 `BufWriter`，内存恒定，输出是紧凑 JSON。
-5. **`[profile.dev.package.il2cpp-metadata] opt-level = 2`**：`cargo run` 不带
-   `--release` 时 `find-fields` 也从「分钟级」降到 **0.77 s**，不影响工作区
-   其它 crate 的 debug 构建。
-
-建议：批量脚本/反复查询用 `cargo run --release -p il2cpp-metadata`（或直接跑
-`target\release\il2cpp-metadata.exe`）；单次随手查询 debug 版已经够快。
+- `Metadata` 首次按全名精确查询时才建立全名索引。批量筛选按类型下标缓存匹配结果，统计所有命中，只保留当前页。
+- `RuntimeView` 按类型下标缓存解析结果。导出直接借用类型名，按顺序写出字段、方法和参数，无需为每个方法收集参数数组。
+- `coverage` 并行计算输入文件指纹和覆盖率。工作区开发构建为共享依赖 `sha2` 启用 `opt-level = 3`，发布构建配置不变。
 
 ## 实测布局（版本 29）
 

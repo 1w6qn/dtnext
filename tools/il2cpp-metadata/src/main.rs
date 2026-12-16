@@ -986,9 +986,23 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
         bail!("可以用 `types --filter <子串>` 进一步确认");
     };
 
+    if dll.is_some() {
+        with_runtime(dll, md, |view| display_type(md, ty, json, Some(view)))?;
+        Ok(())
+    } else {
+        display_type(md, ty, json, None)
+    }
+}
+
+fn display_type(
+    md: &Metadata,
+    ty: &TypeDef,
+    json: bool,
+    view: Option<&RuntimeView<'_>>,
+) -> Result<()> {
     let type_index = index_of(md, ty);
     // 提供了 DLL 就顺带解析：实例大小、字段偏移、字段/参数的类型名。
-    let runtime = with_runtime(dll, md, |view| {
+    let runtime = view.map(|view| {
         let sizes = view.type_sizes(type_index);
         let fields: Vec<_> = md
             .fields_of(ty)
@@ -1004,101 +1018,102 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
                 MethodBinding::resolve(view, md, method, ty.method_start as usize + i)
             })
             .collect();
-        Ok((
+        (
             sizes,
             fields,
             methods,
             TypeBinding::resolve(view, md, ty, sizes),
-        ))
-    })?;
-
-    let fields: Vec<_> = md
-        .fields_of(ty)
-        .iter()
-        .enumerate()
-        .map(|(j, f)| {
-            let extra = runtime.as_ref().map(|(_, fields, _, _)| &fields[j]);
-            let mut doc = serde_json::json!({
-                "name": md.field_name(f),
-                "typeIndex": f.type_index,
-                "token": format!("{:#010x}", f.token),
-            });
-            if let Some(binding) = extra {
-                doc["offset"] = serde_json::json!(binding.offset);
-                doc["type"] = serde_json::json!(binding.name.type_name);
-                doc["layout"] = serde_json::json!(binding.layout);
-                if let Some(reason) = binding.name.type_error {
-                    doc["typeError"] = serde_json::json!(reason);
-                }
-            }
-            doc
-        })
-        .collect();
-    let methods: Vec<_> = md
-        .methods_of(ty)
-        .iter()
-        .enumerate()
-        .map(|(mi, m)| {
-            let params: Vec<_> = md
-                .parameters_of(m)
-                .iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "name": md.parameter_name(p),
-                        "typeIndex": p.type_index,
-                    })
-                })
-                .collect();
-            let mut doc = serde_json::json!({
-                "name": md.method_name(m),
-                "returnTypeIndex": m.return_type,
-                "parameterCount": m.parameter_count,
-                "parameters": params,
-                "token": format!("{:#010x}", m.token),
-                "flags": format!("{:#06x}", m.flags),
-                "slot": m.slot,
-            });
-            if let Some((_, _, methods, _)) = runtime.as_ref() {
-                let binding = &methods[mi];
-                doc["signature"] = serde_json::json!(binding.signature(md.method_name(m)));
-                doc["methodRva"] = serde_json::json!(binding.rva);
-                doc["unavailable"] = serde_json::json!(binding.unavailable);
-                doc["returnType"] = serde_json::json!(binding.return_type);
-                doc["parameters"] = serde_json::json!(binding.parameters);
-                if let Some(reason) = binding.return_type_error {
-                    doc["returnTypeError"] = serde_json::json!(reason);
-                }
-            }
-            doc
-        })
-        .collect();
-    let properties: Vec<_> = md
-        .properties_of(ty)
-        .iter()
-        .map(|p| {
-            serde_json::json!({
-                "name": md.property_name(p),
-                "get": p.get,
-                "set": p.set,
-                "token": format!("{:#010x}", p.token),
-            })
-        })
-        .collect();
-    let events: Vec<_> = md
-        .events_of(ty)
-        .iter()
-        .map(|e| {
-            serde_json::json!({
-                "name": md.event_name(e),
-                "typeIndex": e.type_index,
-                "add": e.add,
-                "remove": e.remove,
-                "token": format!("{:#010x}", e.token),
-            })
-        })
-        .collect();
+        )
+    });
 
     if json {
+        let fields: Vec<_> = md
+            .fields_of(ty)
+            .iter()
+            .enumerate()
+            .map(|(j, f)| {
+                let extra = runtime.as_ref().map(|(_, fields, _, _)| &fields[j]);
+                let mut doc = serde_json::json!({
+                    "name": md.field_name(f),
+                    "typeIndex": f.type_index,
+                    "token": format!("{:#010x}", f.token),
+                });
+                if let Some(binding) = extra {
+                    doc["offset"] = serde_json::json!(binding.offset);
+                    doc["type"] = serde_json::json!(binding.name.type_name);
+                    doc["layout"] = serde_json::json!(binding.layout);
+                    if let Some(reason) = binding.name.type_error {
+                        doc["typeError"] = serde_json::json!(reason);
+                    }
+                }
+                doc
+            })
+            .collect();
+        let methods: Vec<_> = md
+            .methods_of(ty)
+            .iter()
+            .enumerate()
+            .map(|(mi, m)| {
+                let mut doc = serde_json::json!({
+                    "name": md.method_name(m),
+                    "returnTypeIndex": m.return_type,
+                    "parameterCount": m.parameter_count,
+                    "token": format!("{:#010x}", m.token),
+                    "flags": format!("{:#06x}", m.flags),
+                    "slot": m.slot,
+                });
+                if let Some((_, _, methods, _)) = runtime.as_ref() {
+                    let binding = &methods[mi];
+                    doc["signature"] = serde_json::json!(binding.signature(md.method_name(m)));
+                    doc["methodRva"] = serde_json::json!(binding.rva);
+                    doc["unavailable"] = serde_json::json!(binding.unavailable);
+                    doc["returnType"] = serde_json::json!(binding.return_type);
+                    doc["parameters"] = serde_json::json!(binding.parameters);
+                    if let Some(reason) = binding.return_type_error {
+                        doc["returnTypeError"] = serde_json::json!(reason);
+                    }
+                } else {
+                    let params: Vec<_> = md
+                        .parameters_of(m)
+                        .iter()
+                        .map(|p| {
+                            serde_json::json!({
+                                "name": md.parameter_name(p),
+                                "typeIndex": p.type_index,
+                            })
+                        })
+                        .collect();
+                    doc["parameters"] = serde_json::Value::Array(params);
+                }
+                doc
+            })
+            .collect();
+        let properties: Vec<_> = md
+            .properties_of(ty)
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "name": md.property_name(p),
+                    "get": p.get,
+                    "set": p.set,
+                    "token": format!("{:#010x}", p.token),
+                })
+            })
+            .collect();
+        let events: Vec<_> = md
+            .events_of(ty)
+            .iter()
+            .map(|e| {
+                serde_json::json!({
+                    "name": md.event_name(e),
+                    "typeIndex": e.type_index,
+                    "add": e.add,
+                    "remove": e.remove,
+                    "token": format!("{:#010x}", e.token),
+                })
+            })
+            .collect();
+
         let mut doc = serde_json::json!({
             "index": type_index,
             "fullName": type_full_name(md, ty),
@@ -1140,7 +1155,7 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
     );
     match runtime
         .as_ref()
-        .and_then(|(_, _, _, binding)| binding.parent.as_deref())
+        .and_then(|(_, _, _, binding)| binding.parent)
     {
         Some(parent) if !parent.is_empty() => {
             println!("parent    {} → {}", ty.parent_type_index, parent)
@@ -1168,14 +1183,9 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
                     .offset
                     .map(|o| format!("{o:#06x}"))
                     .unwrap_or_else(|| "?".to_string()),
-                fields[j]
-                    .name
-                    .type_name
-                    .as_deref()
-                    .unwrap_or("<unresolved>")
-                    .to_owned(),
+                fields[j].name.type_name.unwrap_or("<unresolved>"),
             ),
-            None => ("?".to_string(), "?".to_string()),
+            None => ("?".to_string(), "?"),
         };
         let layout = runtime
             .as_ref()
@@ -1396,6 +1406,39 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     })
 }
 
+// 一个类型可能出现在大量成员上。每个下标只匹配一次，只有当前页需要持有类型名。
+type TypeHit = (usize, usize, String);
+
+fn matching_page(
+    md: &Metadata,
+    view: &RuntimeView<'_>,
+    members: impl Iterator<Item = (usize, usize, i32)>,
+    contains: &str,
+    offset: usize,
+    limit: usize,
+) -> (Vec<TypeHit>, usize) {
+    let needle = contains.to_ascii_lowercase();
+    let mut matches = vec![None; view.registration().types_count as usize];
+    let name = |index| view.resolved_name_ref(md, index).unwrap_or("<unresolved>");
+    let hits = members.filter(|&(_, _, index)| {
+        if needle.is_empty() {
+            return true;
+        }
+        match matches.get_mut(index as usize) {
+            Some(slot) => {
+                *slot.get_or_insert_with(|| contains_ignore_ascii_case(name(index), &needle))
+            }
+            None => contains_ignore_ascii_case("<unresolved>", &needle),
+        }
+    });
+    let (page, total) = page_with_total(hits, offset, limit);
+    let page = page
+        .into_iter()
+        .map(|(ti, mi, index)| (ti, mi, name(index).to_owned()))
+        .collect();
+    (page, total)
+}
+
 fn find_fields(
     md: &Metadata,
     contains: &str,
@@ -1404,24 +1447,16 @@ fn find_fields(
     json: bool,
     dll: Option<&Path>,
 ) -> Result<()> {
-    if dll.is_none() {
-        bail!("find-fields 需要 --dll 才能解析字段类型名");
-    }
-    let needle = contains.to_ascii_lowercase();
-    let mut hits: Vec<(usize, usize, String)> = Vec::new();
-    with_runtime(dll, md, |view| {
-        for (ti, ty) in md.types().iter().enumerate() {
-            for (fi, f) in md.fields_of(ty).iter().enumerate() {
-                let resolved = view.type_name(md, f.type_index);
-                if contains_ignore_ascii_case(&resolved, &needle) {
-                    hits.push((ti, fi, resolved));
-                }
-            }
-        }
-        Ok(())
-    })?;
-    let total = hits.len();
-    let page: Vec<_> = hits.into_iter().skip(offset).take(limit).collect();
+    let (page, total) = with_runtime(dll, md, |view| {
+        let members = md.types().iter().enumerate().flat_map(|(ti, ty)| {
+            md.fields_of(ty)
+                .iter()
+                .enumerate()
+                .map(move |(mi, m)| (ti, mi, m.type_index))
+        });
+        Ok(matching_page(md, view, members, contains, offset, limit))
+    })?
+    .context("find-fields 需要 --dll 才能解析字段类型名")?;
 
     if json {
         let rows: Vec<_> = page
@@ -1467,24 +1502,16 @@ fn find_returns(
     json: bool,
     dll: Option<&Path>,
 ) -> Result<()> {
-    if dll.is_none() {
-        bail!("find-returns 需要 --dll 才能解析方法返回类型名");
-    }
-    let needle = contains.to_ascii_lowercase();
-    let mut hits: Vec<(usize, usize, String)> = Vec::new();
-    with_runtime(dll, md, |view| {
-        for (ti, ty) in md.types().iter().enumerate() {
-            for (mi, m) in md.methods_of(ty).iter().enumerate() {
-                let resolved = view.type_name(md, m.return_type);
-                if contains_ignore_ascii_case(&resolved, &needle) {
-                    hits.push((ti, mi, resolved));
-                }
-            }
-        }
-        Ok(())
-    })?;
-    let total = hits.len();
-    let page: Vec<_> = hits.into_iter().skip(offset).take(limit).collect();
+    let (page, total) = with_runtime(dll, md, |view| {
+        let members = md.types().iter().enumerate().flat_map(|(ti, ty)| {
+            md.methods_of(ty)
+                .iter()
+                .enumerate()
+                .map(move |(mi, m)| (ti, mi, m.return_type))
+        });
+        Ok(matching_page(md, view, members, contains, offset, limit))
+    })?
+    .context("find-returns 需要 --dll 才能解析方法返回类型名")?;
 
     if json {
         let rows: Vec<_> = page
@@ -1564,21 +1591,21 @@ struct DumpField<'a> {
     token: u32,
     type_index: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    binding: Option<FieldBinding>,
+    binding: Option<FieldBinding<'a>>,
 }
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct FieldBinding {
+struct FieldBinding<'a> {
     #[serde(flatten)]
-    name: ResolvedName,
+    name: ResolvedName<'a>,
     offset: Option<i32>,
     layout: il2cpp_metadata::layout::FieldLayout,
 }
 
-impl FieldBinding {
+impl<'a> FieldBinding<'a> {
     fn resolve(
-        view: &RuntimeView<'_>,
+        view: &'a RuntimeView<'_>,
         md: &Metadata,
         owner: &TypeDef,
         sizes: Option<il2cpp_metadata::TypeDefinitionSizes>,
@@ -1597,15 +1624,15 @@ impl FieldBinding {
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ResolvedName {
-    type_name: Option<String>,
+struct ResolvedName<'a> {
+    type_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     type_error: Option<&'static str>,
 }
 
-impl ResolvedName {
-    fn new(view: &RuntimeView<'_>, md: &Metadata, index: i32) -> Self {
-        match view.resolved_name(md, index) {
+impl<'a> ResolvedName<'a> {
+    fn new(view: &'a RuntimeView<'_>, md: &Metadata, index: i32) -> Self {
+        match view.resolved_name_ref(md, index) {
             Ok(name) => Self {
                 type_name: Some(name),
                 type_error: None,
@@ -1632,10 +1659,10 @@ struct DumpMethod<'a> {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MethodBinding<'a> {
-    return_type: Option<String>,
+    return_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     return_type_error: Option<&'static str>,
-    parameters: Vec<DumpParameter<'a>>,
+    parameters: Parameters<'a>,
     rva: Option<u32>,
     unavailable: Option<&'static str>,
 }
@@ -1646,42 +1673,76 @@ struct DumpParameter<'a> {
     name: &'a str,
     type_index: i32,
     #[serde(flatten)]
-    resolved: ResolvedName,
+    resolved: ResolvedName<'a>,
+}
+
+struct Parameters<'a> {
+    md: &'a Metadata,
+    view: &'a RuntimeView<'a>,
+    items: &'a [il2cpp_metadata::ParameterDef],
+}
+
+impl Parameters<'_> {
+    fn iter(&self) -> impl Iterator<Item = DumpParameter<'_>> {
+        self.items.iter().map(|p| DumpParameter {
+            name: self.md.parameter_name(p),
+            type_index: p.type_index,
+            resolved: ResolvedName::new(self.view, self.md, p.type_index),
+        })
+    }
+}
+
+impl serde::Serialize for Parameters<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+// 序列化时遍历原始表，避免先为大类型收集整批字段和方法绑定。
+struct Rows<I>(I);
+
+impl<I: Iterator + Clone> serde::Serialize for Rows<I>
+where
+    I::Item: serde::Serialize,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.clone())
+    }
 }
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DumpType<'a> {
+struct DumpType<'a, F, M> {
     field_start: i32,
-    fields: &'a [DumpField<'a>],
+    fields: F,
     flags: u32,
     full_name: &'a str,
     index: usize,
     method_start: i32,
-    methods: &'a [DumpMethod<'a>],
+    methods: M,
     name: &'a str,
     namespace: &'a str,
     token: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    binding: Option<TypeBinding>,
+    binding: Option<TypeBinding<'a>>,
 }
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct TypeBinding {
+struct TypeBinding<'a> {
     sizes: Option<il2cpp_metadata::TypeDefinitionSizes>,
-    parent: Option<String>,
+    parent: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_error: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     size_error: Option<&'static str>,
     #[serde(flatten)]
-    resolved: ResolvedName,
+    resolved: ResolvedName<'a>,
 }
 
-impl TypeBinding {
+impl<'a> TypeBinding<'a> {
     fn resolve(
-        view: &RuntimeView<'_>,
+        view: &'a RuntimeView<'_>,
         md: &Metadata,
         ty: &TypeDef,
         sizes: Option<il2cpp_metadata::TypeDefinitionSizes>,
@@ -1700,7 +1761,7 @@ impl TypeBinding {
 
 impl<'a> MethodBinding<'a> {
     fn resolve(
-        view: &RuntimeView<'_>,
+        view: &'a RuntimeView<'_>,
         md: &'a Metadata,
         method: &il2cpp_metadata::MethodDef,
         index: usize,
@@ -1710,37 +1771,28 @@ impl<'a> MethodBinding<'a> {
         Self {
             return_type: ret.type_name,
             return_type_error: ret.type_error,
-            parameters: md
-                .parameters_of(method)
-                .iter()
-                .map(|p| DumpParameter {
-                    name: md.parameter_name(p),
-                    type_index: p.type_index,
-                    resolved: ResolvedName::new(view, md, p.type_index),
-                })
-                .collect(),
+            parameters: Parameters {
+                md,
+                view,
+                items: md.parameters_of(method),
+            },
             rva: body.ok(),
             unavailable: body.err(),
         }
     }
 
     fn signature(&self, name: &str) -> String {
-        let params = self
-            .parameters
-            .iter()
-            .map(|p| {
-                format!(
-                    "{} {}",
-                    p.resolved.type_name.as_deref().unwrap_or("<unresolved>"),
-                    p.name
-                )
-            })
-            .collect::<Vec<_>>();
-        format!(
-            "{} {name}({})",
-            self.return_type.as_deref().unwrap_or("<unresolved>"),
-            params.join(", ")
-        )
+        let mut text = format!("{} {name}(", self.return_type.unwrap_or("<unresolved>"));
+        for (i, p) in self.parameters.iter().enumerate() {
+            if i != 0 {
+                text.push_str(", ");
+            }
+            text.push_str(p.resolved.type_name.unwrap_or("<unresolved>"));
+            text.push(' ');
+            text.push_str(p.name);
+        }
+        text.push(')');
+        text
     }
 }
 
@@ -1788,8 +1840,6 @@ fn dump(
         take
     )?;
 
-    let mut fields = Vec::new();
-    let mut methods = Vec::new();
     let mut full_name = String::new();
     let pool = md.strings();
     for (idx, ty) in md.types().iter().enumerate().take(take) {
@@ -1797,15 +1847,13 @@ fn dump(
             writer.write_all(b",\n")?;
         }
         let sizes = view.and_then(|v| v.type_sizes(idx));
-        fields.clear();
-        fields.extend(md.fields_of(ty).iter().enumerate().map(|(j, f)| DumpField {
+        let fields = Rows(md.fields_of(ty).iter().enumerate().map(|(j, f)| DumpField {
             binding: view.map(|v| FieldBinding::resolve(v, md, ty, sizes, f, idx, j)),
             name: md.field_name(f),
             token: f.token,
             type_index: f.type_index,
         }));
-        methods.clear();
-        methods.extend(
+        let methods = Rows(
             md.methods_of(ty)
                 .iter()
                 .enumerate()
@@ -1827,12 +1875,12 @@ fn dump(
         let doc = DumpType {
             binding: view.map(|v| TypeBinding::resolve(v, md, ty, sizes)),
             field_start: ty.field_start,
-            fields: &fields,
+            fields,
             flags: ty.flags,
             full_name: &full_name,
             index: idx,
             method_start: ty.method_start,
-            methods: &methods,
+            methods,
             name: md.type_name(ty),
             namespace: &namespace,
             token: ty.token,

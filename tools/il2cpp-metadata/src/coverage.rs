@@ -24,20 +24,17 @@ impl Metric {
     }
 }
 
-pub fn report(
-    md: &Metadata,
-    view: &RuntimeView<'_>,
-    json: bool,
-    baseline: Option<&Path>,
-    profile: Option<&Path>,
-) -> Result<()> {
-    let members = profile
-        .map(|path| check_members(path, md, view))
-        .transpose()?;
-    let build = Build {
-        metadata_sha256: format!("{:x}", Sha256::digest(md.data())),
-        dll_sha256: format!("{:x}", Sha256::digest(view.pe().data())),
-    };
+struct Coverage {
+    metrics: BTreeMap<&'static str, Metric>,
+    images: Vec<ImageStatus>,
+    storage: BTreeMap<Storage, usize>,
+    layout: BTreeMap<Status, usize>,
+    layout_reasons: BTreeMap<&'static str, usize>,
+    examples: BTreeMap<&'static str, Vec<Value>>,
+    validation: Vec<String>,
+}
+
+fn collect(md: &Metadata, view: &RuntimeView<'_>) -> Coverage {
     let mut matched = Metric::default();
     let mut images = Vec::new();
     for (index, image) in md.images().iter().enumerate() {
@@ -63,7 +60,7 @@ pub fn report(
     let mut runtime_names = Metric::default();
     let names: Vec<_> = (0..view.registration().types_count)
         .map(|i| {
-            let result = view.resolved_name(md, i as i32).map(|_| ());
+            let result = view.resolved_name_ref(md, i as i32).map(|_| ());
             runtime_names.record(result);
             result
         })
@@ -132,6 +129,54 @@ pub fn report(
         ("parameterTypes", parameters),
     ]);
     let validation = md.validate();
+    Coverage {
+        metrics,
+        images,
+        storage,
+        layout,
+        layout_reasons,
+        examples,
+        validation,
+    }
+}
+
+pub fn report(
+    md: &Metadata,
+    view: &RuntimeView<'_>,
+    json: bool,
+    baseline: Option<&Path>,
+    profile: Option<&Path>,
+) -> Result<()> {
+    let members = profile
+        .map(|path| check_members(path, md, view))
+        .transpose()?;
+    // 两个指纹都取自正在解析的原始字节，计算时可以并行统计绑定结果。
+    let metadata = md.data();
+    let dll = view.pe().data();
+    let fingerprints = || Build {
+        metadata_sha256: format!("{:x}", Sha256::digest(metadata)),
+        dll_sha256: format!("{:x}", Sha256::digest(dll)),
+    };
+    let (build, coverage) = std::thread::scope(|scope| -> Result<_> {
+        let worker = std::thread::Builder::new().spawn_scoped(scope, fingerprints);
+        let coverage = collect(md, view);
+        let build = match worker {
+            Ok(task) => task
+                .join()
+                .map_err(|_| anyhow::anyhow!("计算文件指纹失败"))?,
+            Err(_) => fingerprints(),
+        };
+        Ok((build, coverage))
+    })?;
+    let Coverage {
+        metrics,
+        images,
+        storage,
+        layout,
+        layout_reasons,
+        examples,
+        validation,
+    } = coverage;
     let comparison = baseline
         .map(|path| compare(path, md.version(), &build, &metrics, &images, &layout))
         .transpose()?;

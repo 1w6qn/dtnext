@@ -6,7 +6,7 @@
 
 use crate::error::{Error, Result};
 use crate::header::Header;
-use crate::index::Lookup;
+use crate::index::{full_names, NameIndex};
 use crate::model::{
     Assembly, AssemblyName, EventDef, FieldDef, GenericContainer, GenericParameter, Image,
     MethodDef, ParameterDef, PropertyDef, TypeDef,
@@ -14,6 +14,7 @@ use crate::model::{
 use crate::strings::StringPool;
 use serde::Serialize;
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// 版本 29 的 `Il2CppImageDefinition` 字节数。
 pub const IMAGE_SIZE: usize = 40;
@@ -82,7 +83,7 @@ pub struct Metadata {
     generic_parameters: Vec<GenericParameter>,
     string_literals: Vec<StringLiteral>,
     literal_data_range: (usize, usize),
-    lookup: Lookup,
+    by_full_name: OnceLock<NameIndex>,
 }
 
 impl std::fmt::Debug for Metadata {
@@ -324,8 +325,6 @@ impl Metadata {
             }
         }
 
-        let lookup = Lookup::build(&data, &header, &types)?;
-
         Ok(Metadata {
             data,
             header,
@@ -341,7 +340,7 @@ impl Metadata {
             generic_parameters,
             string_literals,
             literal_data_range,
-            lookup,
+            by_full_name: OnceLock::new(),
         })
     }
 
@@ -523,25 +522,27 @@ impl Metadata {
         &self.events[start.min(self.events.len())..end.min(self.events.len())]
     }
 
+    fn full_name_index(&self) -> &NameIndex {
+        self.by_full_name
+            .get_or_init(|| full_names(self.strings(), &self.types, None))
+    }
+
     /// 按全名精确查类型（重复时返回第一个）。
     pub fn find_type(&self, full_name: &str) -> Option<&TypeDef> {
-        self.lookup
-            .type_by_full_name(full_name)
-            .and_then(|idxs| idxs.first())
-            .map(|&i| &self.types[i])
+        self.find_type_index(full_name).map(|i| &self.types[i])
     }
 
     /// 按全名精确查类型的下标（`types()` 里的位置，供 `RuntimeView` 按下标取大小/偏移）。
     pub fn find_type_index(&self, full_name: &str) -> Option<usize> {
-        self.lookup
-            .type_by_full_name(full_name)
+        self.full_name_index()
+            .get(full_name)
             .and_then(|idxs| idxs.first().copied())
     }
 
     /// 按全名精确查所有重名类型（跨镜像）。
     pub fn find_types_exact(&self, full_name: &str) -> Vec<&TypeDef> {
-        self.lookup
-            .type_by_full_name(full_name)
+        self.full_name_index()
+            .get(full_name)
             .map(|idxs| idxs.iter().map(|&i| &self.types[i]).collect())
             .unwrap_or_default()
     }
