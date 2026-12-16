@@ -733,7 +733,13 @@ pub(super) fn run(
             }
         }
         if (depth == 0 && ceiling.as_ref().is_some_and(|n| n.recipe_cases.is_some())) || frame.recipe_cases.is_some() {
-            if let (Some(env), Some(old)) = (&envelope, &incumbent.best) {
+            if let Some(env) = &envelope {
+                let incumbent_rank = incumbent.best.as_ref().map(|old| model.rank(old, true));
+                // Failure to meet a configured target is independent of the
+                // incumbent. A search looking for its first feasible policy
+                // can still discard every such production prefix.
+                let dominated = |cap: Option<candidates::Rank>|
+                    cap.is_none_or(|rank| incumbent_rank.is_some_and(|old| rank <= old));
                 if let Some(before) = ticket.as_ref() {
                     let mut fixed = Vec::new();
                     let mut empty = false;
@@ -754,7 +760,7 @@ pub(super) fn run(
                         if frame.choices_first && cached.is_none() {
                             frame.factory_limits.insert(*end, (key.to_vec(), cap));
                         }
-                        if cap.is_none_or(|rank| rank <= model.rank(old, true)) {
+                        if dominated(cap) {
                             partial_factory_pruned += usize::from(fixed.len() < factory_prefix.len());
                             cut = Some(*end);
                             break;
@@ -786,7 +792,7 @@ pub(super) fn run(
                         // and frame state, and does not use the incumbent.
                         frame.production_limit = Some((key.to_vec(), cap));
                     }
-                    if cap.is_none_or(|rank| rank <= model.rank(old, true)) {
+                    if dominated(cap) {
                         frame.digits = before;
                         frame.done = false;
                         frame.advance(end);
@@ -798,7 +804,7 @@ pub(super) fn run(
                 if !exact_group_checked {
                     let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
                     let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
-                    if !conditional.possible || conditional.rank <= model.rank(old, true) {
+                    if dominated(conditional.possible.then_some(conditional.rank)) {
                         opening_staff_pruned += 1;
                         continue;
                     }
