@@ -353,6 +353,10 @@ impl Frame {
             .any(|upper| changes_upper(upper, self.node.changes, guaranteed) <= reference))
     }
 
+    fn roster_pick(old: usize, digit: usize) -> usize {
+        if digit == 0 { old } else if digit == old { 0 } else { digit }
+    }
+
     fn required_seat_digit(pool: &[i64], used: &BTreeSet<usize>, id: i64, old: usize, cursor: usize) -> Option<usize> {
         let member = pool.binary_search(&id).ok()?;
         if member == 0 || used.contains(&member) { return None; }
@@ -601,6 +605,21 @@ impl Frame {
                 let mut forced_room_change = false;
                 for (seat, &old) in room.current.iter().enumerate() {
                     let digit = self.digits[index];
+                    let candidate_pick = |d| Self::roster_pick(old, d);
+                    if room.manufacturing {
+                        if let Some(domain) = self.opening_gold.as_ref().and_then(|r| r.station_roles.as_ref()?.get(&room.id)) {
+                            if !domain.contains(&pool[candidate_pick(digit)]) {
+                                let next = ((digit + 1)..self.radix[index]).find(|&d| {
+                                    let pick = candidate_pick(d);
+                                    (pick == 0 || !used.contains(&pick)) && domain.contains(&pool[pick])
+                                });
+                                self.gold_packing_prunes += 1;
+                                self.gold_role_prunes += 1;
+                                self.seek_required_seat(index, next);
+                                continue 'candidate;
+                            }
+                        }
+                    }
                     let deadline = gold.as_ref().zip(self.opening_gold.as_ref()).and_then(|(
                         &(needed, factory_left, control_left, controller_found, premium_left, premium_found), req)| {
                         let pick = |id| Self::required_seat_digit(pool, &used, id, old, digit);
@@ -633,13 +652,7 @@ impl Frame {
                             }
                         }
                     }
-                    let pick = if digit == 0 {
-                        old
-                    } else if digit == old {
-                        0
-                    } else {
-                        digit
-                    };
+                    let pick = Self::roster_pick(old, digit);
                     changed |= old != pick;
                     if (pick != 0 && !used.insert(pick)) || (changed && staff.len() >= cap) {
                         self.advance(index);
@@ -1331,7 +1344,11 @@ pub(super) fn run(
         else { build().map(Rc::new) }
     };
     let opening_gold = envelope.as_ref().filter(|_| order == 4).and_then(|env| {
-        let compute = || env.gold_opening_requirement(model, &initial, shifts, &pool);
+        let compute = || {
+            let mut required = env.gold_opening_requirement(model, &initial, shifts, &pool)?;
+            required.station_roles = required.build_station_roles(&pool, deadline);
+            Some(required)
+        };
         let Some(cache) = preparation.as_ref() else { return compute(); };
         if let Some(prev) = cache.gold_requirement.borrow().as_ref() { return prev.clone(); }
         let result = compute();
@@ -1340,6 +1357,7 @@ pub(super) fn run(
     });
     let opening_gold_diagnostic = json!(opening_gold.as_ref().map(|req| json!({
         "paidTradeWorkScaledLowerAndUpper": req.paid_trade_work,
+        "eligibleRoleCountsByStation": req.station_roles.as_ref().map(|items| items.values().map(BTreeSet::len).collect::<Vec<_>>()),
         "paidTradeWorkUnavailable": req.paid_trade_work_unavailable,
         "bothVisitsRequireGoldRecipes": true,
         "goldBatchesRequired": req.production.as_ref().map(|p| p.bars),
@@ -1454,7 +1472,7 @@ pub(super) fn run(
         } else {
             seed_seat::last_seats(model, &opening, selected, shifts, &pool, &refine_seed_seats, deadline)?
         };
-        seed_seat_stats = Some((refined.evaluated, refined.improved_seats, refined.all_requested_seats_checked));
+        seed_seat_stats = Some((refined.evaluated, refined.terminal_alternatives_evaluated, refined.improved_seats, refined.all_requested_seats_checked));
         incumbent.best = Some(refined.node);
     }
     let opening_rank = incumbent.best.as_ref().map(|best| model.rank(best, true));
@@ -2212,7 +2230,7 @@ pub(super) fn run(
     let bound = lower_rank.map(|r| r.0);
     let mut source = "enumeration";
     let mut fallback = None;
-    let mut total = evaluated.saturating_add(seed_seat_stats.map_or(0, |(evaluated, _, _)| evaluated));
+    let mut total = evaluated.saturating_add(seed_seat_stats.map_or(0, |(evaluated, _, _, _)| evaluated));
     if !complete && !scoped && !unpruned && !resume && deadline.is_none() {
         let result = warm.unwrap_or_else(|| {
             search::run(model, opening, shifts, shifts.last().unwrap().end, budget)
@@ -2286,6 +2304,7 @@ pub(super) fn run(
         "evaluationLimit":(limit != 0).then_some(limit),
         "evaluated":evaluated, "selected":source, "fallback":fallback,
         "eligibleStaff":pool.len()-1, "staffRooms":room_ids, "seats":seat_count,
+        "experienceCreditQuantum":model.experience_quantum(),
         "evaluationsByPeriod":per_shift, "rejected":rejected, "merged":merged,
         "visitedLeaves":leaves, "feasibleLeaves":feasible,
         "firstWitnessEvaluations":first_witness_evaluations,
@@ -2355,8 +2374,8 @@ pub(super) fn run(
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
     report["reusedScopedReferenceReplay"] = json!(shared_seed_replay);
     report["policyCandidateReplayed"] = json!(candidate.is_some());
-    if let Some((checked, improved, complete)) = seed_seat_stats {
-        report["seedSeatRefinement"] = json!({"evaluated": checked, "improvedSeats": improved,
+    if let Some((checked, terminal, improved, complete)) = seed_seat_stats {
+        report["seedSeatRefinement"] = json!({"evaluated": checked, "terminalAlternativesEvaluated": terminal, "improvedSeats": improved,
             "allRequestedSeatsChecked": complete, "isGlobalProof": false});
     }
     report["usesRelaxations"] = json!(envelope.is_some());
@@ -2384,6 +2403,14 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod role_cursor_tests {
+    #[test]
+    fn raw_staff_digits_keep_current_or_explicitly_vacate_it() {
+        assert_eq!(super::Frame::roster_pick(5, 0), 5);
+        assert_eq!(super::Frame::roster_pick(5, 5), 0);
+        assert_eq!(super::Frame::roster_pick(5, 8), 8);
+        assert_eq!(super::Frame::roster_pick(0, 0), 0);
+        assert_eq!(super::Frame::roster_pick(0, 5), 5);
+    }
     #[test]
     fn action_lower_bound_can_cut_a_tie_but_not_better_output() {
         let upper = (100, 60, 40, 0, -1, 777, 0);

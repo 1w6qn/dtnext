@@ -280,6 +280,20 @@ fn free_formula(f: &rules::ManufactFormula) -> bool {
 }
 
 impl Model<'_> {
+    fn experience_quantum(&self) -> i64 {
+        self.exp_items.values().fold(0_i64, |mut gcd, &value| {
+            let mut remaining = value;
+            while remaining != 0 { (gcd, remaining) = (remaining, gcd % remaining); }
+            gcd
+        })
+    }
+
+    fn exact_experience(&self, state: &mut PlayerState) -> Result<i64> {
+        self.exp_items.iter().try_fold(0_i64, |sum, (id, value)| {
+            sum.checked_add(state.inventory_count(id).checked_mul(*value)?)
+        }).ok_or_else(|| anyhow::anyhow!("经验库存超出精确验证的数值范围"))
+    }
+
     fn experience(&self, state: &mut PlayerState) -> i64 {
         self.exp_items
             .iter()
@@ -783,7 +797,7 @@ impl Model<'_> {
         let mut next = parent.fork();
         let state = &mut next.state;
         let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
-        let exp_before = self.experience(state);
+        let exp_before = self.exact_experience(state)?;
         let orundum_before = orundum::balance(state);
         let orundum_inputs = self
             .options
@@ -942,8 +956,10 @@ impl Model<'_> {
             .unwrap_or_default()
             .saturating_sub(before);
         next.lmd = next.lmd.saturating_add(delta);
-        let exp_delta = self.experience(state).saturating_sub(exp_before);
-        next.exp = next.exp.saturating_add(exp_delta);
+        let exp_delta = self.exact_experience(state)?.checked_sub(exp_before)
+            .ok_or_else(|| anyhow::anyhow!("班次经验差额超出精确验证的数值范围"))?;
+        next.exp = next.exp.checked_add(exp_delta)
+            .ok_or_else(|| anyhow::anyhow!("累计经验差额超出精确验证的数值范围"))?;
         let orundum_delta = orundum::balance(state).saturating_sub(orundum_before);
         next.orundum = next.orundum.saturating_add(orundum_delta);
         let orundum_materials_spent: BTreeMap<_, _> = orundum_inputs
