@@ -217,7 +217,9 @@ pub(crate) fn scan(
     Ok(json!({
         "kind":"independently_evaluated_root_cells", "provenOptimal": false,
         "binding": request.binding, "radices": shape, "preparedEnvelopeBuilds": preparation.builds.get(),
-        "rootRecipeTrajectoryUpperRanks": preparation.recipe_diagnostics.borrow().as_ref(),
+        "rootRecipeTrajectoryUpperRanks": preparation.recipe_diagnostics.borrow().as_ref().map(|v| &v["upperRanks"]),
+        "rootRecipeMinimumOpeningRatesPer10000": preparation.recipe_diagnostics.borrow().as_ref()
+            .map(|v| &v["minimumOpeningRatesPer10000"]),
         "results": results, "bestWitness": best.map(|(_, report)| report),
     }))
 }

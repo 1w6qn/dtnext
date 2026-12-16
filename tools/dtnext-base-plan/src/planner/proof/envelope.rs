@@ -749,6 +749,26 @@ impl Envelope {
                 stock.saturating_sub(least),
             ))
         };
+        let hard_target = if report && opening_actions.is_none() && shifts.len() == 2 &&
+            (model.options.min_lmd > top.lmd || model.options.min_exp > top.exp || keep > top.bars)
+        {
+            let gold_ok = |extra: i64| {
+                let stock = top.bars.saturating_add(extra);
+                stock >= keep && top.lmd.saturating_add(cash(stock, true)) >= model.options.min_lmd
+            };
+            let mut last = bars.max(0);
+            if gold_ok(last) {
+                let mut first = 0;
+                while first < last {
+                    let mid = first + (last - first) / 2;
+                    if gold_ok(mid) { last = mid; } else { first = mid + 1; }
+                }
+                Some(work::ProductionTarget {
+                    gold: first,
+                    experience: model.options.min_exp.saturating_sub(top.exp).max(0),
+                })
+            } else { None }
+        } else { None };
         let mut capacity = None;
         let mut possible = true;
         let mut station_frontier = false;
@@ -759,7 +779,7 @@ impl Envelope {
         if let Some(output) = self
             .work
             .as_ref()
-            .and_then(|w| w.output(model, &mut top.state, shifts, seconds, opening_actions, value))
+            .and_then(|w| w.output(model, &mut top.state, shifts, seconds, opening_actions, hard_target, value))
         {
             applied = true;
             if report {

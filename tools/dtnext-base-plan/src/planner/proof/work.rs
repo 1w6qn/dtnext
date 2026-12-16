@@ -48,10 +48,36 @@ pub(super) struct OpeningConstraint<'a> {
     pub(super) fixed_factory_prefix: Option<&'a [String]>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ProductionTarget {
+    pub(super) gold: i64,
+    pub(super) experience: i64,
+}
+
 pub(super) struct RecipeCases {
     pub(super) patterns: usize,
     pub(super) ranks: Vec<Option<candidates::Rank>>,
     pub(super) final_by_opening: Option<Vec<Vec<Option<candidates::Rank>>>>,
+    pub(super) minimum_opening_rates: Option<Vec<Option<Vec<i64>>>>,
+}
+
+// Invert an optimistic integer batch bound. The other stations and the
+// same-product second phase are already granted their full capacity.
+fn minimum_opening_rate(
+    batches: i64, elsewhere: i64, batch_work: i64, duration: i64, carry: i64, second: i64,
+) -> Option<i64> {
+    if batch_work <= 0 || duration <= 0 || elsewhere < 0 || carry < 0 || second < 0 { return None; }
+    let room = i128::from(batches).saturating_sub(i128::from(elsewhere)).max(0);
+    let need = room.checked_mul(i128::from(batch_work))?.checked_mul(i128::from(SCALE))?
+        .saturating_sub(i128::from(carry) + i128::from(second) + i128::from(duration)).max(0);
+    let duration = i128::from(duration);
+    i64::try_from(need.checked_add(duration - 1)? / duration).ok()
+}
+
+fn ceil_batches(output: i64, batch: Batch) -> Option<i64> {
+    if output <= 0 { return Some(0); }
+    if batch.output <= 0 { return None; }
+    Some(output / batch.output + i64::from(output % batch.output != 0))
 }
 
 /// Cached by suffix: at each factory count, at most the remaining factories
@@ -105,6 +131,28 @@ fn product_work(
 }
 
 impl Work {
+    pub(super) fn factory_index(&self, id: &str) -> Option<usize> {
+        self.stations.iter().position(|room| room.id == id)
+    }
+
+    pub(super) fn opening_crew_peak(
+        &self, state: &mut PlayerState, id: &str, chosen: &[i64],
+    ) -> Option<i64> {
+        let station_clock = rules::manufacture::staffing_timeline_enabled(state);
+        if station_clock && chosen.iter().all(|&id| id <= 0) { return Some(0); }
+        let old = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
+        if !old.is_finite() { return None; }
+        let initial = room_ids(state, id);
+        let crew = |team: &[i64]| team.iter().copied().filter(|&id| id > 0)
+            .try_fold(self.speed.opening_team_base, |sum, id| {
+                sum.checked_add(self.speed.opening_member_rates.get(&id).copied().flatten()?)
+            });
+        // One same-time complete assignment. Other room assignments can
+        // only remove members, so keep either peak and any older projection.
+        let old_ceiling = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
+        Some(crew(&initial)?.max(crew(chosen)?).max(old_ceiling).min(self.speed.single_rate))
+    }
+
     /// Necessary rate for each first roster if the target requires almost
     /// every producible bar. Prior ready output is accounted by Envelope.
     pub(super) fn gold_opening_min_rate(
@@ -384,6 +432,7 @@ impl Work {
         shifts: &[Shift],
         shared_points: i64,
         opening_actions: Option<OpeningConstraint<'_>>,
+        hard_target: Option<ProductionTarget>,
         value: &impl Fn(i64, i64, PairLane) -> Option<candidates::Rank>,
     ) -> Option<RecipeCases> {
         let (first, second) = match shifts {
@@ -397,7 +446,6 @@ impl Work {
         let durations = [first.end.checked_sub(first.start)?, second.map_or(Some(0), |s| s.end.checked_sub(s.start))?];
         let levels = shifts.len();
         let mask = opening_actions.filter(|s| s.exact_recipes).and_then(|s| self.opening_mask(model, state, s.actions));
-        let staff_clock = rules::manufacture::staffing_timeline_enabled(state);
         let mut opening = Vec::new();
         for station in &self.stations {
             let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
@@ -414,26 +462,7 @@ impl Work {
                     Action::Assign(slot, ids) if slot == &station.id => Some(ids.as_slice()),
                     _ => None,
                 }).unwrap_or(&initial);
-                if staff_clock && selected.iter().all(|&id| id <= 0) {
-                    // No labor is accrued while the selected station is empty,
-                    // even if a legacy speed projection is still stored.
-                    opening.push(((progress * SCALE as f64).ceil() as i64, item == GOLD_BAR,
-                        model.exp_items.contains_key(item), 0));
-                    continue;
-                }
-                let crew_cap = |team: &[i64]| team.iter().copied().filter(|&id| id > 0)
-                    .try_fold(self.speed.opening_team_base, |sum, id| {
-                        sum.checked_add(self.speed.opening_member_rates.get(&id).copied().flatten()?)
-                    });
-                // A same-timestamp projection can subsequently be retained.
-                // Between assignments the crew is a subset of the initial or
-                // selected roster: other room moves only remove people, and
-                // a factory's one assignment replaces its whole roster.
-                let positive = crew_cap(&initial).zip(crew_cap(selected)).map(|(a, b)| a.max(b));
-                if let (Some(rate), Some(old)) = (positive, state.get_f64(&["building", "rooms", "MANUFACTURE", &station.id, "buff", "speed"])) {
-                    let old_ceiling = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
-                    cap = cap.min(rate.max(old_ceiling));
-                }
+                cap = self.opening_crew_peak(state, &station.id, selected).unwrap_or(cap);
             }
             opening.push(((progress * SCALE as f64).ceil() as i64, item == GOLD_BAR,
                 model.exp_items.contains_key(item), cap));
@@ -443,12 +472,18 @@ impl Work {
         let mut ranks = vec![None; width];
         let mut final_by_opening = second.filter(|s| opening_actions.is_none() && s.can_plan() && first.end == s.start)
             .map(|_| vec![vec![None; width]; width]);
+        let needs = final_by_opening.as_ref().and(hard_target).and_then(|target| {
+            Some([ceil_batches(target.gold, self.gold)?, ceil_batches(target.experience, self.experience)?])
+        });
+        let mut minimum_opening_rates = (needs.is_some() && final_by_opening.is_some())
+            .then(|| vec![None::<Vec<i64>>; width]);
         let mut patterns = 0;
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
             let mut opening_mask = 0;
             let mut final_mask = 0;
             let mut gold_counts = [0; 2];
             let mut local = [0_i64; 2];
+            let mut pieces = Vec::new();
             let mut credits = [0_i64; 2];
             for (i, station) in self.stations.iter().enumerate() {
                 let a = code & (1 << (levels * i)) != 0;
@@ -466,11 +501,12 @@ impl Work {
                 credits[usize::from(!b)] += durations[1];
                 let one = durations[0] * opening_rate + durations[0] + carry;
                 let two = durations[1] * self.speed.single_rate + durations[1];
-                if a == b {
-                    local[usize::from(!a)] += (one + two) / SCALE / batch(a).points;
-                } else {
-                    local[usize::from(!a)] += one / SCALE / batch(a).points;
-                    local[usize::from(!b)] += two / SCALE / batch(b).points;
+                let same_credit = if a == b { two } else { 0 };
+                let first_batches = (one + same_credit) / SCALE / batch(a).points;
+                local[usize::from(!a)] += first_batches;
+                if a != b { local[usize::from(!b)] += two / SCALE / batch(b).points; }
+                if minimum_opening_rates.is_some() {
+                    pieces.push((a, first_batches, carry, same_credit));
                 }
             }
             if mask.is_some_and(|chosen| opening_mask != chosen) { continue; }
@@ -483,19 +519,34 @@ impl Work {
             let bars = local[0].min(credits[0] / SCALE / self.gold.points);
             let records = local[1].min(credits[1] / SCALE / self.experience.points);
             if records > 10_000 { return None; }
+            let mut this_rank = None;
             for n in 0..=records {
                 let points = shared_points - n * self.experience.points;
                 if points < 0 { break; }
                 let g = bars.min(points / self.gold.points);
                 let rank = value(g * self.gold.output, n * self.experience.output, PairLane::Recipe(opening_mask));
-                ranks[opening_mask] = ranks[opening_mask].max(rank);
-                if let Some(table) = &mut final_by_opening {
-                    let cell = &mut table[opening_mask][final_mask];
-                    *cell = (*cell).max(rank);
+                this_rank = this_rank.max(rank);
+            }
+            ranks[opening_mask] = ranks[opening_mask].max(this_rank);
+            if let Some(table) = &mut final_by_opening {
+                let cell = &mut table[opening_mask][final_mask];
+                *cell = (*cell).max(this_rank);
+            }
+            if this_rank.is_some() {
+                if let Some((table, needs)) = minimum_opening_rates.as_mut().zip(needs) {
+                    let values = pieces.into_iter().map(|(gold, own, carry, last)| {
+                        let i = usize::from(!gold);
+                        minimum_opening_rate(needs[i], local[i] - own, batch(gold).points, durations[0], carry, last)
+                            .unwrap_or(0)
+                    }).collect::<Vec<_>>();
+                    let row = &mut table[opening_mask];
+                    if let Some(prior) = row {
+                        for (weakest, bound) in prior.iter_mut().zip(values) { *weakest = (*weakest).min(bound); }
+                    } else { *row = Some(values); }
                 }
             }
         }
-        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening })
+        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening, minimum_opening_rates })
     }
 
     pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {
@@ -527,6 +578,7 @@ impl Work {
         shifts: &[Shift],
         seconds: i64,
         opening_actions: Option<OpeningConstraint<'_>>,
+        hard_target: Option<ProductionTarget>,
         value: impl Fn(i64, i64, PairLane) -> Option<candidates::Rank>,
     ) -> Option<Output> {
         let start = shifts[0].start;
@@ -644,7 +696,7 @@ impl Work {
                 value(gold * self.gold.output, n * self.experience.output, PairLane::Work)
             })
             .max();
-        let recipe_cases = self.recipe_cases(model, state, shifts, points, opening_actions, &value);
+        let recipe_cases = self.recipe_cases(model, state, shifts, points, opening_actions, hard_target, &value);
         let rank = if let Some(cases) = &recipe_cases {
             rank.zip(cases.ranks.iter().flatten().max().copied()).map(|(a, b)| a.min(b))
         } else { rank };
@@ -656,5 +708,30 @@ impl Work {
             product_frontier_size: products.map(Vec::len),
             station_frontier: frontier.is_some(),
         })
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+
+    #[test]
+    fn minimum_first_rate_inverts_integer_work_with_and_without_carry() {
+        for other in 0..=4 {
+            for carry in [0, 19_999, 20_000] {
+                for final_work in [0, 19_999, 20_000, 80_000] {
+                    let duration = 3000;
+                    let need = minimum_opening_rate(4, other, 2, duration, carry, final_work).unwrap();
+                    let at = |rate| other + (duration * rate + carry + final_work + duration) / (2*SCALE);
+                    assert!(at(need) >= 4);
+                    if need > 0 { assert!(at(need-1) < 4); }
+                }
+            }
+        }
+        assert_eq!(minimum_opening_rate(4, 0, 1, 0, 0, 0), None);
+        assert_eq!(minimum_opening_rate(i64::MAX, 0, i64::MAX, 1, 0, 0), None);
+        let absent = Batch { points: 1, output: 0 };
+        assert_eq!(ceil_batches(0, absent), Some(0));
+        assert_eq!(ceil_batches(1, absent), None);
     }
 }
