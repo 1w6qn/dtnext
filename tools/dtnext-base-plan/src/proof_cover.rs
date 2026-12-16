@@ -78,17 +78,36 @@ impl VerifiedTails {
     }
 }
 
-fn load_cells(path: &Path, cursor_version: u32) -> Result<Vec<proof::RootCell>> {
-    const MAX_BYTES: u64 = 1 << 20;
-    const MAX_CELLS: usize = 4096;
+#[derive(Clone, Copy)]
+enum ManifestUse {
+    Worklist,
+    FullCover,
+}
+
+impl ManifestUse {
+    fn limits(self) -> (u64, usize) {
+        match self {
+            Self::Worklist => (1 << 20, 4096),
+            Self::FullCover => (16 << 20, 65_536),
+        }
+    }
+}
+
+fn load_cells(path: &Path, cursor_version: u32, use_for: ManifestUse) -> Result<Vec<proof::RootCell>> {
+    let (max_bytes, _) = use_for.limits();
     let mut bytes = std::io::Read::take(
         std::fs::File::open(path).context("open proof cover")?,
-        MAX_BYTES + 1,
+        max_bytes + 1,
     );
     let mut data = Vec::new();
     std::io::Read::read_to_end(&mut bytes, &mut data)?;
-    ensure!(data.len() as u64 <= MAX_BYTES, "proof cover exceeds 1 MiB");
-    let manifest: Manifest = serde_json::from_slice(&data).context("parse proof cell manifest")?;
+    parse_cells(&data, cursor_version, use_for)
+}
+
+fn parse_cells(data: &[u8], cursor_version: u32, use_for: ManifestUse) -> Result<Vec<proof::RootCell>> {
+    let (max_bytes, max_cells) = use_for.limits();
+    ensure!(data.len() as u64 <= max_bytes, "proof manifest exceeds {max_bytes} bytes");
+    let manifest: Manifest = serde_json::from_slice(data).context("parse proof cell manifest")?;
     ensure!(manifest.matches_cursor(cursor_version),
         "proof manifest cursorVersion does not match the requested staffing order");
     let cells = match (manifest.prefixes, manifest.cells) {
@@ -98,7 +117,7 @@ fn load_cells(path: &Path, cursor_version: u32) -> Result<Vec<proof::RootCell>> 
         (None, Some(cells)) => cells,
         _ => anyhow::bail!("proof cover requires exactly one of prefixes or cells"),
     };
-    ensure!((1..=MAX_CELLS).contains(&cells.len()), "proof cover has an invalid cell count");
+    ensure!((1..=max_cells).contains(&cells.len()), "proof manifest must contain 1..={max_cells} cells");
     Ok(cells)
 }
 
@@ -109,7 +128,7 @@ pub(crate) fn verify(
     options: Options,
     request: proof::Request,
 ) -> Result<Value> {
-    let cells = load_cells(path, request.cursor_version)?;
+    let cells = load_cells(path, request.cursor_version, ManifestUse::FullCover)?;
     let preparation = std::rc::Rc::new(proof::RootPreparation::default());
     let parents = project_root_cover(&cells);
     let mut tails = VerifiedTails::default();
@@ -220,7 +239,7 @@ pub(crate) fn verify(
 pub(crate) fn scan(
     path: &Path, state: &PlayerState, package: &Package, options: Options, request: proof::Request,
 ) -> Result<Value> {
-    let cells = load_cells(path, request.cursor_version)?;
+    let cells = load_cells(path, request.cursor_version, ManifestUse::Worklist)?;
     let preparation = std::rc::Rc::new(proof::RootPreparation::default());
     let mut results = Vec::with_capacity(cells.len());
     let mut shape: Option<Vec<usize>> = None;
@@ -413,6 +432,19 @@ mod tests {
             overlap.push(bad);
             assert!(validate_cover(&r, &overlap).is_err());
         }
+    }
+
+    #[test]
+    fn full_cover_accepts_more_cells_than_an_interactive_worklist() {
+        let count = 4097;
+        let data = serde_json::to_vec(&json!({
+            "cursorVersion":5, "prefixes":(0..count).map(|i| vec![i]).collect::<Vec<_>>()
+        })).unwrap();
+        assert!(parse_cells(&data, 5, ManifestUse::Worklist).is_err());
+        let cells = parse_cells(&data, 5, ManifestUse::FullCover).unwrap();
+        assert_eq!(cells.len(), count);
+        assert!(validate_cover(&[count], &cells).is_ok());
+        assert!(validate_cover(&[count + 1], &cells).is_err());
     }
 
     #[test]
