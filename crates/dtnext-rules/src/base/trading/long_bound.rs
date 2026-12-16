@@ -244,9 +244,31 @@ impl LongOrderBound {
     /// Number of full new long jobs affordable by the entire crew work budget.
     /// Incoming work, warmup and ordinary orders are waived in this relaxation.
     pub fn crew_new_long_cap(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64) -> Option<i64> {
+        self.crew_new_long_cap_after_incoming(initial, chosen, old, seconds, 0)
+    }
+
+    /// A uniquely matched partially worked lock cannot be replaced while
+    /// positively remaining. Bounds apply only within the anchored visit.
+    pub fn required_locked_opening_work(&self, state: &mut PlayerState, slot: &str, start: i64) -> i64 {
+        if crate::accrue::building_clock(state) != Some(start) || !has_blocking_opening_lock(state, slot, start) {
+            return 0;
+        }
+        let Some(room) = state.get(&["building", "rooms", "TRADING", slot]) else { return 0; };
+        let Some(max) = room["next"]["maxPoint"].as_i64() else { return 0; };
+        room["next"]["processPoint"].as_f64().filter(|point| *point < max as f64)
+            .map(|point| point.floor() as i64).unwrap_or(0)
+    }
+
+    /// Charge only proven work on the incoming job, rounded in the plan's
+    /// favor, and still give every other second to full new long jobs.
+    pub fn crew_new_long_cap_after_incoming(
+        &self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64, incoming: i64,
+    ) -> Option<i64> {
         let cap = self.crew_peak(initial, chosen, old)?.checked_add(1)?;
-        if seconds < 0 || cap <= 0 || self.long <= 0 { return None; }
-        seconds.checked_div(self.long.checked_div(cap)?)
+        if seconds < 0 || cap <= 0 || self.long <= 0 || incoming < 0 { return None; }
+        let paid = (i128::from(incoming) * i128::from(SCALE) / i128::from(cap)).min(i128::from(seconds));
+        let remaining = seconds - i64::try_from(paid).ok()?;
+        remaining.checked_div(self.long.checked_div(cap)?)
     }
 
     /// 分数上界，不改排单。进口和开场锁单由调用者另计；额外放宽一次免费完成。
@@ -592,7 +614,15 @@ mod tests {
         crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":21})).unwrap();
         assert_eq!(bound.new_in_station(&mut state, "station", 10, 200), Some(1));
         assert_eq!(bound.new_in_station(&mut state, "station", 10, 210), Some(2));
-        crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":22})).unwrap();
+        enable_fixed_orders(&mut state, 10).unwrap();
+        crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":21,"type":"O_GOLD"})).unwrap();
+        assert_eq!(bound.required_locked_opening_work(&mut state, "station", 10), 10);
+        assert_eq!(bound.required_locked_opening_work(&mut state, "station", 9), 0);
+        state.set_i64(&["building","rooms","TRADING","station","next","processPoint"], 20).unwrap();
+        assert_eq!(bound.required_locked_opening_work(&mut state, "station", 10), 0);
+        state.set_i64(&["building","rooms","TRADING","station","next","processPoint"], 10).unwrap();
+        crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":22,"type":"O_GOLD"})).unwrap();
+        assert_eq!(bound.required_locked_opening_work(&mut state, "station", 10), 0);
         assert_eq!(bound.new_in_station(&mut state, "station", 10, 200), None);
         let mut bound = bound;
         bound.speed.members = [(1, 0), (2, SCALE), (3, 0)].into();
@@ -601,6 +631,9 @@ mod tests {
         assert_eq!(bound.crew_new_long_cap(&[1], &[1, 2], 0.0, 150), Some(3));
         assert_eq!(bound.crew_new_long_cap(&[1], &[1, 3], 1.0, 150), Some(3));
         assert_eq!(bound.crew_new_long_cap(&[1], &[99], 0.0, 150), None);
+        assert_eq!(bound.crew_new_long_cap_after_incoming(&[1], &[1, 3], 0.0, 150, 60), Some(0));
+        assert_eq!(bound.crew_new_long_cap_after_incoming(&[1], &[1, 3], 0.0, 150, 10), Some(1));
+        assert_eq!(bound.crew_new_long_cap_after_incoming(&[1, 2], &[1, 3], 0.0, 150, 60), Some(2));
         assert_eq!(bound.strongest_relaxed_holder_crew([1, 2, 2, 3]), Some(vec![1,2,3]));
         assert_eq!(bound.strongest_relaxed_holder_crew([1, 3]), Some(vec![1,3]));
         assert_eq!(bound.strongest_relaxed_holder_crew([2, 3]), None);
