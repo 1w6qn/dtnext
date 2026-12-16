@@ -10,19 +10,34 @@ pub(crate) fn trade_control_ceiling(
     if !control_trade_threshold_enabled(state) {
         return None;
     }
-    let mut groups = BTreeMap::<String, f64>::new();
-    let mut local = 0.0;
+    let slots = crate::room_speed::room_slots_of(state);
+    let mut seats = 0;
+    let mut fixed = HashSet::new();
+    for (_, room, level, members) in &slots {
+        if room == "CONTROL" {
+            let cap = usize::try_from(crate::room_capacity(package, room, *level)?).ok()?;
+            seats += cap.max(members.len());
+        } else if !matches!(room.as_str(), "MANUFACTURE" | "TRADING" | "DORMITORY") {
+            fixed.extend(members.iter().copied());
+        }
+    }
+    let mut roster = Vec::new();
     for key in state.object_keys(&["troop", "chars"])? {
+        if fixed.contains(&key.parse::<i64>().ok()?) {
+            continue;
+        }
         let path = |field| ["troop", "chars", key.as_str(), field];
         let id = state.get_str(&path("charId"))?;
         let level = state.get_i64(&path("level")).unwrap_or(1);
         let phase = state.get_i64(&path("evolvePhase")).unwrap_or(0);
+        let mut local = 0.0;
+        let mut gain = [0.0_f64; 3];
         for buff in
             active_buffs_with_slot_selection(package, &id, level, phase, "CONTROL", false, true)
         {
             let family = buff_group_key(&buff.buff_id);
             let desc = &buff.description;
-            let speed = match family {
+            let (index, speed) = match family {
                 "control_tra_limit&spd3" => {
                     local += parse_percent_values(desc).first()?.max(0.0);
                     continue;
@@ -31,18 +46,42 @@ pub(crate) fn trade_control_ceiling(
                     local += 3.0 * parse_percent_values(desc).first()?.max(0.0);
                     continue;
                 }
-                "control_tra_spd" | "control_prod_tra_spd" => {
-                    *parse_percent_values(desc).first()?
-                }
-                "control_mp_bd&trade" => resource_scaled_control_value(desc, pool)?.1,
+                "control_tra_spd" => (0, *parse_percent_values(desc).first()?),
+                "control_prod_tra_spd" => (1, *parse_percent_values(desc).first()?),
+                "control_mp_bd&trade" => (2, resource_scaled_control_value(desc, pool)?.1),
                 _ if control_target_room(&buff.buff_id) == Some("TRADING") => return None,
                 _ => continue,
             };
-            let best = groups.entry(family.to_owned()).or_default();
-            *best = best.max(speed);
+            gain[index] = gain[index].max(speed);
+        }
+        if local > 0.0 || gain.iter().any(|&x| x > 0.0) {
+            roster.push((local, gain));
         }
     }
-    Some(local + groups.values().sum::<f64>())
+    // Each occupant consumes one seat. Charge a global family to at most one
+    // occupant, while allowing all positive local effects from those selected.
+    let seats = seats.min(roster.len());
+    let mut best = vec![[f64::NEG_INFINITY; 8]; seats + 1];
+    best[0][0] = 0.0;
+    for (local, gain) in roster {
+        for count in (0..seats).rev() {
+            for used in 0..8 {
+                let free = 7 ^ used;
+                let mut take = free;
+                loop {
+                    let extra = gain.iter().enumerate().filter(|(i, _)| take & (1 << i) != 0)
+                        .map(|(_, value)| value).sum::<f64>();
+                    best[count + 1][used | take] =
+                        best[count + 1][used | take].max(best[count][used] + local + extra);
+                    if take == 0 {
+                        break;
+                    }
+                    take = (take - 1) & free;
+                }
+            }
+        }
+    }
+    Some(best.into_iter().flatten().fold(0.0, f64::max))
 }
 
 struct Gain {

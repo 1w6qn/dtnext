@@ -175,6 +175,14 @@ impl LongOrderBound {
             if duration <= 0 {
                 return None;
             }
+            // The optimistic shortest-order clock is carried between periods.
+            // A delivery can only lower stock. Allow another free incoming
+            // completion before fitting the newly started premium orders.
+            let opening_max = if i == 0 {
+                stock
+            } else {
+                stock.saturating_add(1).min(limit as usize)
+            };
             let mut remaining = duration;
             let mut work = 0_i64;
             while remaining > 0 {
@@ -188,16 +196,9 @@ impl LongOrderBound {
                 }
             }
             rates.push((work - 1) / duration + 1);
-            // Subsequent shifts can start with any stock level; deliveries
-            // might have taken some or all of the preceding shift's orders.
-            let opening_max = if i == 0 {
-                (initial + 1).min(limit)
-            } else {
-                limit
-            };
             let continuous = work / long;
             let full = continuous.min(
-                fit_long_orders(&curve, opening_max as usize, duration, shortest, long)
+                fit_long_orders(&curve, opening_max, duration, shortest, long)
                     .unwrap_or(continuous),
             );
             full_orders.push(full);
