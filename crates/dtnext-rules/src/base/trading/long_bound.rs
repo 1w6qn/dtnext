@@ -391,6 +391,24 @@ fn synchronized_mint_times(first: &[i64], cycle: i64, seconds: i64) -> Option<Ve
     Some(schedule)
 }
 
+/// Each station contributes a separate lower envelope. Sorting only
+/// their union bounds the global order numbers; it gives no station
+/// ownership or reorders events at the same second.
+fn fixed_staff_mint_times(lanes: &[(i64, i64)], seconds: i64, prior: &[i64]) -> Option<Vec<i64>> {
+    if lanes.is_empty() || seconds <= 0 || prior.len() > 512 { return None; }
+    let mut candidates = Vec::new();
+    for &(first, cycle) in lanes {
+        if first < 0 || cycle <= 0 { return None; }
+        let mut at = first;
+        for _ in 0..prior.len() {
+            if at > seconds { break; }
+            candidates.push(at);
+            at = at.checked_add(cycle)?;
+        }
+    }
+    candidates.sort_unstable();
+    Some(prior.iter().zip(candidates).map(|(&old, crew)| old.max(crew)).collect())
+}
 fn apply_mint_barriers(uid: i64, opening_max: i64, times: &[i64], mint_cap: usize,
     alpha: [i64; 2], beta: i64,
 ) -> Option<Vec<i64>> {
@@ -824,6 +842,32 @@ impl LongOrderBound {
                 premiums, cap).unwrap_or(cap))
         })();
         if let Some(cap) = tightened { clock.mint_cap = clock.mint_cap.min(cap); }
+        Some(clock)
+    }
+    /// Only call once all same-time roster actions are done. If synchronized
+    /// minting was already proved, per-room actual final crews may tighten
+    /// or shorten that conservative global mint sequence.
+    pub fn crew_order_clock_for_fixed_current_staff(
+        &self, state: &mut PlayerState, start: i64, seconds: i64,
+    ) -> Option<CrewOrderClock> {
+        let mut clock = self.crew_order_clock(state, start, seconds)?;
+        let better = (|| {
+            let prior = clock.synchronized.as_ref()?;
+            if clock.stations.len() != self.total_trade_rooms { return None; }
+            let mut lanes = Vec::new();
+            for (slot, &(_, incoming)) in &clock.stations {
+                let ids = state.get(&["building","roomSlots",slot,"charInstIds"])?;
+                let crew = ids.as_array()?.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?;
+                let raw = state.get_f64(&["building","rooms","TRADING",slot,"buff","speed"])?;
+                let rate = self.crew_peak(&crew, &crew, raw)?.checked_add(1)?;
+                if rate <= 0 { return None; }
+                let first = incoming.min(self.shortest).checked_div(rate)?.saturating_sub(1).max(0);
+                let cycle = self.shortest.checked_sub(1)?.checked_div(rate)?.saturating_sub(1);
+                lanes.push((first, cycle));
+            }
+            fixed_staff_mint_times(&lanes, seconds, prior)
+        })();
+        if let Some(times) = better { clock.synchronized = Some(times); }
         Some(clock)
     }
     /// Use only this fixed trade crew's warmup skills. Keep saved warmup
@@ -1525,7 +1569,14 @@ mod tests {
     }
 
     #[test]
-    fn synchronized_mint_bounds_preserve_equal_time_permutations() {
+    fn fixed_staff_mint_bounds_keep_ties_and_the_last_exact_second() {
+        let prior = [1,1,3,3,6,6,9,9];
+        assert_eq!(fixed_staff_mint_times(&[(4,5),(4,5)],9,&prior), Some(vec![4,4,9,9]));
+        assert_eq!(fixed_staff_mint_times(&[(4,5),(10,8)],10,&prior), Some(vec![4,9,10]));
+        assert!(fixed_staff_mint_times(&[(4,0)],10,&prior).is_none());
+    }
+
+    #[test]    fn synchronized_mint_bounds_preserve_equal_time_permutations() {
         let schedule = synchronized_mint_times(&[3, 3, 7], 4, 9).unwrap();
         assert_eq!(schedule, [3, 3, 7, 7, 7]);
         let uid = 15;
