@@ -109,6 +109,8 @@ struct Frame {
     final_recipe_ranks: Option<Vec<Option<candidates::Rank>>>,
     recipe_mask_key: Option<(Vec<usize>, Option<usize>)>,
     opening_factory_minimums: Option<Vec<Option<Vec<i64>>>>,
+    first_factory_pairs: Option<Vec<Vec<Option<Vec<i64>>>>>,
+    joint_factory_recipe_prunes: usize,
     opening_factory_peaks: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     opening_factory_work_prunes: usize,
     final_factory_work_prunes: usize,
@@ -250,6 +252,8 @@ impl Frame {
             final_recipe_ranks: None,
             recipe_mask_key: None,
             opening_factory_minimums: None,
+            first_factory_pairs: None,
+            joint_factory_recipe_prunes: 0,
             opening_factory_peaks: BTreeMap::new(),
             opening_factory_work_prunes: 0,
             final_factory_work_prunes: 0,
@@ -462,9 +466,16 @@ impl Frame {
             });
             let factory_limits = active_mask.and_then(|mask| self.opening_factory_minimums.as_ref()?.get(mask)?.as_deref())
                 .zip(trajectory.map(|(_, work, _)| work));
+            let pairs = active_mask.and_then(|mask| self.first_factory_pairs.as_ref()?.get(mask))
+                .filter(|rows| rows.len() <= u32::BITS as usize);
+            let mut compatible_pairs = pairs.map(|rows| rows.iter().enumerate()
+                .fold(0_u32, |bits, (i, row)| bits | if row.is_some() { 1_u32 << i } else { 0 }));
             for room in &self.rooms {
                 let floor = if room.manufacturing {
-                    factory_limits.and_then(|(row, work)| Some((*row.get(work.factory_index(&room.id)?)?, work)))
+                    factory_limits.and_then(|(row, work)| {
+                        let index = work.factory_index(&room.id)?;
+                        Some((*row.get(index)?, index, work))
+                    })
                 } else { None };
                 let mut team = Vec::with_capacity(room.current.len());
                 let mut changed = false;
@@ -566,7 +577,7 @@ impl Frame {
                     }
                     team.push(id);
                     if seat + 1 == room.current.len() {
-                        if let Some((need, work)) = floor.filter(|(need, _)| *need > 0) {
+                        if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || compatible_pairs.is_some()) {
                             // A support-room suffix does not change this
                             // conservative old/new/opening projection ceiling.
                             let peak = match self.opening_factory_peaks.get(&room.id) {
@@ -577,7 +588,14 @@ impl Frame {
                                     peak
                                 }
                             };
-                            if peak.is_some_and(|cap| cap < need) {
+                            if let Some((cap, (bits, rows))) = peak.zip(compatible_pairs.as_mut().zip(pairs)) {
+                                *bits = work::filter_factory_pairs(rows, *bits, station, cap);
+                            }
+                            let independently_too_slow = peak.is_some_and(|cap| cap < need);
+                            if independently_too_slow || compatible_pairs == Some(0) {
+                                if !independently_too_slow {
+                                    self.joint_factory_recipe_prunes = self.joint_factory_recipe_prunes.saturating_add(1);
+                                }
                                 let count = if self.final_factory_frame { &mut self.final_factory_work_prunes }
                                     else { &mut self.opening_factory_work_prunes };
                                 *count = count.saturating_add(1);
@@ -677,6 +695,8 @@ pub(crate) struct EmptyCell {
     pub(crate) recipe_trajectory_prunes: usize,
     pub(crate) opening_factory_work_prunes: usize,
     pub(crate) final_factory_work_prunes: usize,
+    pub(crate) post_action_factory_prunes: usize,
+    pub(crate) joint_factory_recipe_prunes: usize,
 }
 
 impl std::fmt::Display for EmptyCell {
@@ -700,6 +720,8 @@ impl EmptyCell {
                 "prunedRecipeTrajectoryPrefixes": self.recipe_trajectory_prunes,
                 "prunedOpeningFactoryWorkPrefixes": self.opening_factory_work_prunes,
                 "prunedFinalFactoryWorkPrefixes": self.final_factory_work_prunes,
+                "prunedPostActionFactoryChoices": self.post_action_factory_prunes,
+                "prunedJointFactoryRecipePrefixes": self.joint_factory_recipe_prunes,
                 "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.scope.prefix,
                     "nextDigit": self.scope.next_digit, "tail": self.scope.tail,
                     "radices": self.radices, "tailRadices": self.tail_radices,
@@ -716,6 +738,8 @@ pub(crate) struct UnfinishedCell {
     pub(crate) tail_radices: Option<Vec<usize>>,
     pub(crate) evaluated: usize,
     pub(crate) cutoff: &'static str,
+    pub(crate) post_action_factory_prunes: usize,
+    pub(crate) joint_factory_recipe_prunes: usize,
 }
 impl std::fmt::Display for UnfinishedCell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -930,6 +954,8 @@ pub(super) fn run(
                     "upperRanks": values,
                     "minimumOpeningRatesPer10000": ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref())
                         .and_then(|cases| cases.minimum_opening_rates.as_ref()),
+                    "minimumFirstRatesByPairPer10000": ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref())
+                        .and_then(|cases| cases.minimum_first_rates_by_pair.as_ref()),
                     "minimumFinalRatesPer10000": ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref())
                         .and_then(|cases| cases.minimum_final_rates.as_ref()),
                 }));
@@ -946,7 +972,7 @@ pub(super) fn run(
             } else { None };
             return Err(EmptyCell { version: order, binding, scope,
                 radices: frame.radix, evaluated: usize::from(tail_radices.is_some()), tail_radices,
-                gold_role_prunes: 0, premium_role_prunes: 0, premium_crew_work_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0, recipe_trajectory_prunes: 0, opening_factory_work_prunes: 0, final_factory_work_prunes: 0 }.into());
+                gold_role_prunes: 0, premium_role_prunes: 0, premium_crew_work_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0, recipe_trajectory_prunes: 0, opening_factory_work_prunes: 0, final_factory_work_prunes: 0, post_action_factory_prunes: 0, joint_factory_recipe_prunes: 0 }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -998,6 +1024,7 @@ pub(super) fn run(
         let mut state = opening.fork();
         let mut repeat_ban = None;
         let mut witness_first_mask = None;
+        let mut witness_terminal_masks = None;
         for (i, step) in best.witness.choices().into_iter().enumerate() {
             if expired(deadline) { break; }
             if opening_gold.is_some() {
@@ -1006,6 +1033,7 @@ pub(super) fn run(
                         "verified witness contradicts the required Gold recipes");
                 }
             }
+            let mut observed_probe = None;
             if let Some((cases, work)) = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref()).zip(env.work.as_ref()) {
                 if let Some(mask) = work.opening_mask(model, &mut state.state, &step.actions) {
                     let rates = match i {
@@ -1014,6 +1042,8 @@ pub(super) fn run(
                             cases.minimum_opening_rates.as_ref().and_then(|rows| rows.get(mask)?.as_ref())
                         }
                         1 => {
+                            ensure!(witness_terminal_masks.is_none_or(|bits| mask >= u32::BITS as usize || bits & (1_u32 << mask) != 0),
+                                "verified witness uses a terminal recipe excluded by observed opening work");
                             if let Some(upper) = witness_first_mask.and_then(|first| cases.final_by_opening.as_ref()?.get(first)?.get(mask)) {
                                 ensure!(upper.is_some_and(|hi| rank <= hi), "verified witness exceeds the recipe trajectory bound");
                             }
@@ -1022,6 +1052,10 @@ pub(super) fn run(
                         _ => None,
                     };
                     if let Some(rates) = rates {
+                        let pairs = if i == 0 {
+                            cases.minimum_first_rates_by_pair.as_ref().and_then(|rows| rows.get(mask)).map(Vec::as_slice)
+                        } else { None };
+                        observed_probe = Some((work, mask, rates.as_slice(), pairs));
                         for room in model.rooms.iter().filter(|room| room.kind == "MANUFACTURE") {
                             let Some(need) = work.factory_index(&room.id).and_then(|index| rates.get(index)) else { continue; };
                             if *need <= 0 { continue; }
@@ -1044,8 +1078,18 @@ pub(super) fn run(
                     .and_then(|prem| env.required_final_premium_stations(model, prem, &mut state.state, shifts[i]))
             } else { None };
             let frame = Frame::new(model, state, &pool, shifts[i], terminal(i))?;
-            state = frame.evaluate(model, step.clone(), shifts[i], budget)?
-                .ok_or_else(|| anyhow::anyhow!("witness failed repeated prefix evaluation"))?;
+            let mut would_cut = false;
+            let child = if let Some((work, mask, rates, pairs)) = observed_probe {
+                let mut observer = |state: &mut PlayerState| {
+                    let observed = work.observed_factory_caps(state, mask, shifts[i].start, rates, pairs);
+                    would_cut = !observed.viable;
+                    if i == 0 { witness_terminal_masks = observed.terminal_masks; }
+                    true
+                };
+                frame.evaluate_with_opening(model, step.clone(), shifts[i], budget, Some(&mut observer))?
+            } else { frame.evaluate(model, step.clone(), shifts[i], budget)? };
+            state = child.ok_or_else(|| anyhow::anyhow!("witness failed repeated prefix evaluation"))?;
+            ensure!(!would_cut, "verified witness contradicts the measured opening factory limit in period {}", i + 1);
             if let Some((holder, _, stations)) = final_premium {
                 ensure!(stations.iter().any(|id| super::room_ids(&mut state.state, id).contains(&holder)),
                     "verified witness contradicts the required final premium station");
@@ -1227,8 +1271,9 @@ pub(super) fn run(
         stack[0].require_gold_recipes(model);
     }
     if order == 4 && !resume {
-        stack[0].opening_factory_minimums = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref())
-            .and_then(|cases| cases.minimum_opening_rates.clone());
+        let cases = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref());
+        stack[0].opening_factory_minimums = cases.and_then(|cases| cases.minimum_opening_rates.clone());
+        stack[0].first_factory_pairs = cases.and_then(|cases| cases.minimum_first_rates_by_pair.clone());
     }
     if let Some(progress) = retained {
         for (i, choice) in progress.path.iter().enumerate() {
@@ -1261,6 +1306,8 @@ pub(super) fn run(
     let mut recipe_trajectory_prunes = 0_usize;
     let mut opening_factory_work_prunes = 0_usize;
     let mut final_factory_work_prunes = 0_usize;
+    let mut post_action_factory_prunes = 0_usize;
+    let mut joint_factory_recipe_prunes = 0_usize;
     let root_recipes = (order == 4 && !resume).then(|| {
         ceiling.as_ref()?.recipe_cases.as_ref()?.final_by_opening.as_ref()
             .zip(envelope.as_ref()?.work.as_ref())
@@ -1324,6 +1371,7 @@ pub(super) fn run(
             recipe_trajectory_prunes = recipe_trajectory_prunes.saturating_add(completed.recipe_trajectory_prunes);
             opening_factory_work_prunes = opening_factory_work_prunes.saturating_add(completed.opening_factory_work_prunes);
             final_factory_work_prunes = final_factory_work_prunes.saturating_add(completed.final_factory_work_prunes);
+            joint_factory_recipe_prunes = joint_factory_recipe_prunes.saturating_add(completed.joint_factory_recipe_prunes);
             if !unpruned {
                 if cache.len() == 256 {
                     cache.pop_front();
@@ -1450,11 +1498,34 @@ pub(super) fn run(
         let first_mask = if depth == 0 {
             root_recipes.and_then(|(_, work)| work.opening_mask(model, &mut frame.node.state, &choice.actions))
         } else { None };
-        let next_recipe_ranks = first_mask.and_then(|mask| root_recipes?.0.get(mask)).cloned();
+        let mut next_recipe_ranks = first_mask.and_then(|mask| root_recipes?.0.get(mask)).cloned();
         let next_factory_floors = first_mask.and_then(|mask| ceiling.as_ref()?.recipe_cases.as_ref()?
             .minimum_final_rates.as_ref()?.get(mask)).cloned();
-        let Some(child) = frame.evaluate(model, choice, shifts[depth], budget)? else {
-            rejected += 1;
+        let rate_probe = root_recipes.and_then(|(_, work)| {
+            let masks = frame.opening_factory_minimums.as_ref()?;
+            let mask = work.opening_mask(model, &mut frame.node.state, &choice.actions)?;
+            let rates = masks.get(mask)?.as_deref()?;
+            let pairs = frame.first_factory_pairs.as_ref().and_then(|rows| rows.get(mask)).map(Vec::as_slice);
+            (pairs.is_some() || rates.iter().any(|need| *need > 0)).then_some((work, mask, rates, pairs))
+        });
+        let mut opening_cut = false;
+        let mut observed_terminal_masks = None;
+        let child = if let Some((work, mask, rates, pairs)) = rate_probe {
+            let mut observer = |state: &mut PlayerState| {
+                let observed = work.observed_factory_caps(state, mask, shifts[depth].start, rates, pairs);
+                opening_cut = !observed.viable;
+                observed_terminal_masks = observed.terminal_masks;
+                !opening_cut
+            };
+            frame.evaluate_with_opening(model, choice, shifts[depth], budget, Some(&mut observer))?
+        } else {
+            frame.evaluate(model, choice, shifts[depth], budget)?
+        };
+        let Some(child) = child else {
+            if opening_cut {
+                post_action_factory_prunes = post_action_factory_prunes.saturating_add(1);
+                pruned += 1;
+            } else { rejected += 1; }
             continue;
         };
         if depth + 1 == shifts.len() {
@@ -1480,6 +1551,13 @@ pub(super) fn run(
                 tail_radices = Some(next.radix.clone());
                 if let Some(scope) = &tail_request { next.enter_cell(scope)?; }
             }
+            if let Some((ranks, allowed)) = next_recipe_ranks.as_mut().zip(observed_terminal_masks) {
+                if ranks.len() <= u32::BITS as usize {
+                    for (i, rank) in ranks.iter_mut().enumerate() {
+                        if allowed & (1_u32 << i) == 0 { *rank = None; }
+                    }
+                }
+            }
             next.final_recipe_ranks = next_recipe_ranks;
             next.opening_factory_minimums = next_factory_floors;
             next.final_factory_frame = true;
@@ -1501,6 +1579,7 @@ pub(super) fn run(
     recipe_trajectory_prunes = stack.iter().fold(recipe_trajectory_prunes, |sum, f| sum.saturating_add(f.recipe_trajectory_prunes));
     opening_factory_work_prunes = stack.iter().fold(opening_factory_work_prunes, |sum, f| sum.saturating_add(f.opening_factory_work_prunes));
     final_factory_work_prunes = stack.iter().fold(final_factory_work_prunes, |sum, f| sum.saturating_add(f.final_factory_work_prunes));
+    joint_factory_recipe_prunes = stack.iter().fold(joint_factory_recipe_prunes, |sum, f| sum.saturating_add(f.joint_factory_recipe_prunes));
     let complete = exhausted && !resume && !scoped;
     let cell_complete = scoped && exhausted;
     if cell_complete && tail_request.is_some() && tail_radices.is_none() {
@@ -1508,7 +1587,7 @@ pub(super) fn run(
             return Err(UnfinishedCell {
                 version: order, binding, scope: root_cell.expect("scoped frame"),
                 radices: cell_radices.expect("scoped frame has radices"), tail_radices,
-                evaluated, cutoff: "budget",
+                evaluated, cutoff: "budget", post_action_factory_prunes, joint_factory_recipe_prunes,
             }.into());
         }
         tail_radices = Some(validate_terminal_shape(model, &opening, &pool,
@@ -1592,12 +1671,12 @@ pub(super) fn run(
     }
     if cell_complete && best.is_none() {
         return Err(EmptyCell { version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, gold_role_prunes, premium_role_prunes, premium_crew_work_prunes, repeat_premium_prunes, gold_recipe_prunes, recipe_trajectory_prunes, opening_factory_work_prunes, final_factory_work_prunes }.into());
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, gold_role_prunes, premium_role_prunes, premium_crew_work_prunes, repeat_premium_prunes, gold_recipe_prunes, recipe_trajectory_prunes, opening_factory_work_prunes, final_factory_work_prunes, post_action_factory_prunes, joint_factory_recipe_prunes }.into());
     }
     if scoped && best.is_none() {
         return Err(UnfinishedCell {
             version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, cutoff,
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, cutoff, post_action_factory_prunes, joint_factory_recipe_prunes,
         }.into());
     }
     let best = best.ok_or_else(|| {
@@ -1691,6 +1770,8 @@ pub(super) fn run(
     report["prunedRecipeTrajectoryPrefixes"] = json!(recipe_trajectory_prunes);
     report["prunedOpeningFactoryWorkPrefixes"] = json!(opening_factory_work_prunes);
     report["prunedFinalFactoryWorkPrefixes"] = json!(final_factory_work_prunes);
+    report["prunedPostActionFactoryChoices"] = json!(post_action_factory_prunes);
+    report["prunedJointFactoryRecipePrefixes"] = json!(joint_factory_recipe_prunes);
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
