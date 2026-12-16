@@ -513,9 +513,14 @@ impl Envelope {
             long.crew_order_clock_after_paying_premiums(
                 &mut state, first.start, seconds, need, None, allowed)
         } else { None };
+        let force_legacy_here = (requires_fresh_boundary_lock && model.options.max_drones == 0
+            && !model.options.drain_natural_drones && model.options.orundum.is_none())
+            .then(|| long.legacy_premium_terminal_cap.as_ref()).flatten()
+            .filter(|(_, cap)| *cap < final_full).map(|(slot, _)| slot.as_str());
         let mut permitted = BTreeSet::new();
         if need > 0 && need <= first_full {
             for site in sites {
+                if force_legacy_here.is_some_and(|slot| slot != site.id) { continue; }
                 if long.new_in_station(&mut state, &site.id, first.start, seconds).is_some_and(|cap| cap < need) {
                     continue;
                 }
@@ -665,8 +670,25 @@ impl Envelope {
             let synthetic = long.strongest_relaxed_holder_crew(pool.iter().copied().filter(|id| permits_trade(id)));
             let clock = long.crew_order_clock(&mut state, first.start, duration);
             let needed_premiums = i64::try_from(covers).ok()?;
+            // If every premium allowance is essential and the one legacy
+            // premium cannot coexist with all full terminal premiums, its
+            // holder must already work at that legacy station in visit one.
+            // This concerns the crew that earns the bonus, not when that
+            // order is paid: a first-generated order can be sold later.
+            // A legacy clock surviving until visit two prevents that room
+            // from increasing its stock before the boundary, as captured by
+            // legacy_premium_terminal_cap independently of the lineup.
+            let all_premiums_required = covers == i128::from(first_full)
+                && model.options.max_drones == 0 && !model.options.drain_natural_drones
+                && model.options.orundum.is_none() && long.first_synchronized_ids.is_some()
+                && i128::from(model.options.min_lmd)
+                    > i128::from(opening.lmd) + max_spend * price + premium - long_bonus;
+            let force_legacy_here = all_premiums_required.then(|| long.legacy_premium_terminal_cap.as_ref()).flatten()
+                .filter(|(_, cap)| long.full_orders.get(1).is_some_and(|final_full| cap < final_full))
+                .map(|(slot, _)| slot.as_str());
             let mut stations = BTreeSet::new();
             for room in model.rooms.iter().filter(|r| r.kind == "TRADING") {
+                if force_legacy_here.is_some_and(|slot| slot != room.id) { continue; }
                 let queues_fit = long.new_in_station(&mut state, &room.id, first.start, duration)
                     .is_none_or(|n| i128::from(n) >= covers);
                 let crew_fits = synthetic.as_ref().is_none_or(|chosen| {
