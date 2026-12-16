@@ -83,7 +83,7 @@ pub(crate) struct TradeRates {
 /// Retain old and new complete control rosters independently. Later
 /// assignments to other rooms may only remove occupants from the center.
 pub fn conditioned_trade_opening_base(
-    package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64],
+    package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64], frozen: &[(String, Vec<i64>)],
 ) -> Option<i64> {
     if !multi_resource_speed_enabled(state) || !crate::trading::production_idle_enabled(state) { return None; }
     let slots = room_slots_of(state);
@@ -92,7 +92,7 @@ pub fn conditioned_trade_opening_base(
     if id != slot || centers.next().is_some() { return None; }
     let limit = usize::try_from(crate::room_capacity(package, "CONTROL", *level)?).ok()?;
     if chosen.len() > limit || old.len() > limit { return None; }
-    let pool = crate::resource_points::production_pool_ceiling(package, state)?;
+    let (pool, _) = crate::resource_points::production_pool_with_frozen_crew(package, state, frozen)?;
     let before = crate::mood::trade_control_ceiling(package, state, &pool, Some(old))?;
     let after = crate::mood::trade_control_ceiling(package, state, &pool, Some(chosen))?;
     let basic = basic_speed_buff(package, "TRADING").unwrap_or(ROOM_SPEEDS[1].3).max(0.0);

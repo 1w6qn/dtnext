@@ -134,8 +134,8 @@ struct Frame {
     improvement_factory_pairs: Option<Vec<Vec<Option<work::ImprovementPair>>>>,
     joint_factory_recipe_prunes: usize,
     opening_factory_peaks: BTreeMap<String, (Vec<i64>, Option<i64>)>,
-    fixed_control_bases: BTreeMap<Vec<i64>, Option<i64>>,
-    fixed_trade_control_bases: BTreeMap<Vec<i64>, Option<i64>>,
+    fixed_control_bases: BTreeMap<Vec<Vec<i64>>, Option<i64>>,
+    fixed_trade_control_bases: BTreeMap<Vec<Vec<i64>>, Option<i64>>,
     opening_factory_work_prunes: usize,
     unprofiled_factory_pool: Option<Vec<i64>>,
     final_factory_work_prunes: usize,
@@ -585,6 +585,7 @@ impl Frame {
                 .filter(|rows| rows.len() <= u32::BITS as usize);
             let mut factory_caps: [Option<i64>; 3] = [None; 3];
             let mut fixed_makers = Vec::<(String, usize, Vec<i64>)>::new();
+            let mut fixed_production = Vec::<(String, Vec<i64>)>::new();
             let mut fixed_premium_crew: Option<(String, Vec<i64>, Vec<i64>, i64, f64)> = None;
             let mut compatible_pairs = pairs.map(|rows| rows.iter().enumerate()
                 .fold(0_u32, |bits, (i, row)| bits | if row.is_some() { 1_u32 << i } else { 0 }));
@@ -843,17 +844,19 @@ impl Frame {
                         if let Some((_, station, _)) = floor {
                             fixed_makers.push((room.id.clone(), station, team.clone()));
                         }
+                        if room.production || room.control { fixed_production.push((room.id.clone(), team.clone())); }
+                        let frozen_key = || fixed_production.iter().map(|(_, crew)| crew.clone()).collect::<Vec<_>>();
                         if room.control {
                             if let (Some((slot, initial, final_crew, need, old)), Some((bound, start, seconds)), Some((model, _, _))) =
                                 (fixed_premium_crew.as_ref(), trade_work, trajectory)
                             {
                                 if *need > 0 && rules::accrue::building_clock(&mut self.node.state) == Some(start) {
-                                    let base = if let Some(&known) = self.fixed_trade_control_bases.get(&team) { known }
+                                    let base = if let Some(&known) = self.fixed_trade_control_bases.get(&frozen_key()) { known }
                                     else {
                                         let base = rules::room_speed::conditioned_trade_opening_base(
-                                            model.package, &mut self.node.state, &room.id, &team);
+                                            model.package, &mut self.node.state, &room.id, &team, &fixed_production);
                                         if self.fixed_trade_control_bases.len() >= 64 { self.fixed_trade_control_bases.clear(); }
-                                        self.fixed_trade_control_bases.insert(team.clone(), base);
+                                        self.fixed_trade_control_bases.insert(frozen_key(), base);
                                         base
                                     };
                                     if let Some(base) = base {
@@ -877,12 +880,12 @@ impl Frame {
                         {
                             if let Some(((model, work, _), (row, _))) = trajectory.zip(factory_limits) {
                                 if row.len() == 3 && row.iter().any(|&need| need > 0) {
-                                    let base = if let Some(&known) = self.fixed_control_bases.get(&team) { known }
+                                    let base = if let Some(&known) = self.fixed_control_bases.get(&frozen_key()) { known }
                                     else {
                                         let base = rules::room_speed::conditioned_manufacture_opening_base(
-                                            model.package, &mut self.node.state, &room.id, &team, 3);
+                                            model.package, &mut self.node.state, &room.id, &team, 3, &fixed_production);
                                         if self.fixed_control_bases.len() >= 64 { self.fixed_control_bases.clear(); }
-                                        self.fixed_control_bases.insert(team.clone(), base);
+                                        self.fixed_control_bases.insert(frozen_key(), base);
                                         base
                                     };
                                     if let Some(base) = base {
@@ -1037,6 +1040,17 @@ impl Completed {
     }
 }
 
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FirstTurnBoundary {
+    simulated_openings: usize,
+    rejected_openings: usize,
+    admitted_second_visits: usize,
+    second_bound_cuts: usize,
+    cuts_below_cash_floor: usize,
+    greatest_cash_upper_at_cut: Option<i64>,
+}
+
 /// This typed outcome is only constructed after a freshly visited cell has
 /// ruled out every feasible terminal. A timeout or resume never returns it.
 #[derive(Debug)]
@@ -1047,6 +1061,7 @@ pub(crate) struct EmptyCell {
     pub(crate) radices: Vec<usize>,
     pub(crate) tail_radices: Option<Vec<usize>>,
     pub(crate) evaluated: usize,
+    pub(crate) first_boundary: FirstTurnBoundary,
     pub(crate) gold_role_prunes: usize,
     pub(crate) gold_packing_prunes: usize,
     pub(crate) premium_role_prunes: usize,
@@ -1073,7 +1088,7 @@ impl EmptyCell {
     pub(crate) fn report(&self) -> Value {
         json!({"kind": "infeasible_root_proof_cell", "provenOptimal": false,
             "optimalityProof": {"complete": false, "primaryObjectiveProven": false,
-                "termination": "cell_exhausted", "evaluated": self.evaluated,
+                "termination": "cell_exhausted", "evaluated": self.evaluated, "firstTurnBoundary":self.first_boundary,
                 "prunedGoldRolePrefixes": self.gold_role_prunes,
                 "prunedGoldPackingPrefixes": self.gold_packing_prunes,
                 "prunedOpeningPremiumPrefixes": self.premium_role_prunes,
@@ -1101,7 +1116,7 @@ pub(crate) struct UnfinishedCell {
     pub(crate) radices: Vec<usize>,
     pub(crate) tail_radices: Option<Vec<usize>>,
     pub(crate) evaluated: usize,
-    pub(crate) first_boundary: [usize; 4],
+    pub(crate) first_boundary: FirstTurnBoundary,
     pub(crate) cutoff: &'static str,
     pub(crate) gold_packing_prunes: usize,
     pub(crate) premium_crew_order_prunes: usize,
@@ -1371,7 +1386,7 @@ pub(super) fn run(
                 Some(validate_terminal_shape(model, &initial, &pool, &scope, shifts, [terminal(0), terminal(1)], order, budget, deadline)?)
             } else { None };
             return Err(EmptyCell { version: order, binding, scope,
-                radices: frame.radix, evaluated: usize::from(tail_radices.is_some()), tail_radices,
+                radices: frame.radix, evaluated: usize::from(tail_radices.is_some()), tail_radices, first_boundary: FirstTurnBoundary::default(),
                 gold_role_prunes: 0, gold_packing_prunes: 0, premium_role_prunes: 0, premium_crew_work_prunes: 0, premium_crew_order_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0, recipe_trajectory_prunes: 0, opening_factory_work_prunes: 0, final_factory_work_prunes: 0, post_action_factory_prunes: 0, joint_factory_recipe_prunes: 0 }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
@@ -1830,7 +1845,7 @@ pub(super) fn run(
     let mut opening_factory_work_prunes = 0_usize;
     let mut final_factory_work_prunes = 0_usize;
     let mut post_action_factory_prunes = 0_usize;
-    let mut first_boundary = [0_usize; 4]; // simulated, opening/legality reject, entered second, rejected by second bound
+    let mut first_boundary = FirstTurnBoundary::default();
     let mut joint_factory_recipe_prunes = 0_usize;
     let root_recipes = (order == 4 && !resume).then(|| {
         ceiling.as_ref()?.recipe_cases.as_ref()?.final_by_opening.as_ref()
@@ -1865,6 +1880,10 @@ pub(super) fn run(
                         .targets(&top.top)
                         .iter()
                         .any(|(_, goal, got)| got < goal);
+                if newly_checked_second && frame.done && top.top.lmd < model.options.min_lmd {
+                    first_boundary.cuts_below_cash_floor += 1;
+                    first_boundary.greatest_cash_upper_at_cut = first_boundary.greatest_cash_upper_at_cut.max(Some(top.top.lmd));
+                }
             }
             if frame.done
                 || frame
@@ -1873,7 +1892,7 @@ pub(super) fn run(
                     .is_some_and(|(top, old)| top <= model.rank(old, true))
             {
                 frame.done = true;
-                if newly_checked_second { first_boundary[3] += 1; }
+                if newly_checked_second { first_boundary.second_bound_cuts += 1; }
                 pruned += 1;
             }
         }
@@ -2033,7 +2052,7 @@ pub(super) fn run(
         }
         evaluated += 1;
         per_shift[depth] += 1;
-        if depth == 0 { first_boundary[0] += 1; }
+        if depth == 0 { first_boundary.simulated_openings += 1; }
         let first_mask = if depth == 0 {
             root_recipes.and_then(|(_, work)| work.opening_mask(model, &mut frame.node.state, &choice.actions))
         } else { None };
@@ -2061,7 +2080,7 @@ pub(super) fn run(
             frame.evaluate(model, choice, shifts[depth], budget)?
         };
         let Some(child) = child else {
-            if depth == 0 { first_boundary[1] += 1; }
+            if depth == 0 { first_boundary.rejected_openings += 1; }
             if opening_cut {
                 post_action_factory_prunes = post_action_factory_prunes.saturating_add(1);
                 pruned += 1;
@@ -2107,7 +2126,7 @@ pub(super) fn run(
                 next.final_premium = envelope.as_ref().zip(opening_gold.as_ref().and_then(|g| g.first_premium.as_ref()))
                     .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node.state, shifts[depth + 1], &pool));
             }
-            if depth == 0 { first_boundary[2] += 1; }
+            if depth == 0 { first_boundary.admitted_second_visits += 1; }
             stack.push(next);
         }
     }
@@ -2218,7 +2237,7 @@ pub(super) fn run(
     }
     if cell_complete && best.is_none() {
         return Err(EmptyCell { version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, gold_role_prunes, gold_packing_prunes, premium_role_prunes, premium_crew_work_prunes, premium_crew_order_prunes, repeat_premium_prunes, gold_recipe_prunes, recipe_trajectory_prunes, opening_factory_work_prunes, final_factory_work_prunes, post_action_factory_prunes, joint_factory_recipe_prunes }.into());
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, first_boundary, gold_role_prunes, gold_packing_prunes, premium_role_prunes, premium_crew_work_prunes, premium_crew_order_prunes, repeat_premium_prunes, gold_recipe_prunes, recipe_trajectory_prunes, opening_factory_work_prunes, final_factory_work_prunes, post_action_factory_prunes, joint_factory_recipe_prunes }.into());
     }
     if scoped && best.is_none() {
         return Err(UnfinishedCell {
