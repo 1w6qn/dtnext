@@ -746,6 +746,13 @@ impl LongOrderBound {
             .chain(best.into_iter().map(|(_, id)| id).filter(|id| *id > 0)).collect())
     }
 
+    /// A search ordering for a replayed incumbent only, never a restriction
+    /// on proof candidates or an equivalence of operator identities.
+    pub fn incumbent_candidate_key(&self, id: i64) -> (bool, bool, i64) {
+        (id == self.holder, self.warmup_roles.get(&id).is_some_and(|&r| r != 0),
+            self.speed.members.get(&id).copied().unwrap_or_default())
+    }
+
     pub fn trade_candidates_known(&self, pool: &[i64]) -> bool {
         pool.iter().all(|id| *id <= 0 || self.speed.members.get(id).is_some_and(|g| *g >= 0))
     }
