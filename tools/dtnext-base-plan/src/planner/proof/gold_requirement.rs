@@ -58,6 +58,8 @@ pub(super) struct GoldRequirement {
     pub(super) first_premium: Option<OpeningPremium>,
     pub(super) production: Option<GoldBatchNeed>,
     pub(super) production_impossible: bool,
+    pub(super) paid_trade_work: Option<[i64; 2]>,
+    pub(super) paid_trade_work_unavailable: Option<&'static str>,
     workers: BTreeMap<i64, (i64, bool)>,
     ranked: [Vec<(i64, i64)>; 2],
     base: i64,
@@ -383,7 +385,7 @@ pub(super) fn necessary(
         first_rate: rate,
         first_premium: None,
         production: None,
-        production_impossible: false,
+        production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None,
         workers: rates,
         ranked,
         base: bound.base,
@@ -424,7 +426,7 @@ mod tests {
             .into_iter().collect();
         let req = GoldRequirement {
             controller: 99, hunters: [30].into_iter().collect(), min_hunters: 0, first_rate: 6,
-            first_premium: None, production: None, production_impossible: false, workers,
+            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, workers,
             ranked: [vec![(10, 4), (20, 4), (40, 3), (50, 3), (60, 3)], vec![(30, 4)]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 1, hunt_cap: 10,
         };
@@ -447,7 +449,7 @@ mod tests {
         ranked.sort_unstable_by_key(|&(_, rate)| std::cmp::Reverse(rate));
         let mut req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 9,
-            first_premium: None, production: None, production_impossible: false, workers, ranked: [ranked, vec![]],
+            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, workers, ranked: [ranked, vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert!(req.factory_can_reach([], 3, |id| id > 3));
@@ -464,7 +466,7 @@ mod tests {
         let workers: BTreeMap<_, _> = (1..=12).map(|id| (id, (20 - id, false))).collect();
         let req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 36,
-            first_premium: None, production: None, production_impossible: false, workers, ranked: [(1..=9).map(|id| (id, 20 - id)).collect(), vec![]],
+            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, workers, ranked: [(1..=9).map(|id| (id, 20 - id)).collect(), vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert!(req.factory_prefixes_can_pack(&[vec![1, 2, 3], vec![4, 5, 6], vec![7, 8]]));
@@ -513,7 +515,7 @@ mod tests {
         let ranked = workers.iter().map(|(&id, &(rate, _))| (id, rate)).collect::<Vec<_>>();
         let mut req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 9,
-            first_premium: None, production: None, production_impossible: false, workers, ranked: [ranked, vec![]],
+            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, workers, ranked: [ranked, vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert_eq!(req.indispensable_workers(), [1, 2, 3].into_iter().collect());
