@@ -4,6 +4,14 @@ use std::collections::BTreeSet;
 
 const SCALE: i64 = 10_000;
 
+// Staffing, stock limits and projection refreshes do not reset a positive
+// partial job. A fully unworked next order and a due clock are different.
+fn committed_opening_work(clock: Option<i64>, last: Option<i64>, start: i64, remaining: f64, max: i64) -> bool {
+    // A future room anchor only postpones its work; staffing never moves
+    // that anchor earlier. A pre-opening anchor is not covered here.
+    clock == Some(start) && last.is_some_and(|last| last >= start) && remaining > 0.0 && remaining < max as f64
+}
+
 /// Earliest warmup eligibility of each potentially minted premium ID.
 /// Calendar completion bounds only the total mint count over the visit.
 /// Inside a segment, a later-iterated station may use IDs written by an
@@ -157,7 +165,9 @@ impl LongOrderBound {
         // a nonempty queue can be relocked at the staffing boundary.
         let highest = if pending.is_some() || remaining < max as f64 {
             let next = (stock + 1).min(self.speed.curve.len() - 1);
-            if stock == 0 {
+            if stock == 0 || committed_opening_work(crate::accrue::building_clock(state),
+                room["lastUpdateTime"].as_i64(), start, remaining, max)
+            {
                 opening[next] = (remaining.floor() as i64).checked_mul(SCALE)?.checked_div(self.speed.curve.first()?.0)?;
             } else {
                 *opening.get_mut(stock)? = 0;
@@ -169,6 +179,34 @@ impl LongOrderBound {
             stock
         };
         fit_long_orders(&self.speed.curve, highest, Some(&opening), duration, self.shortest, self.long, None)
+    }
+
+    /// If all first/second full premiums and one boundary carry are
+    /// required, can the same station pay that entire work plus its
+    /// already-started order? All other potential gains are separate.
+    pub fn cannot_keep_first_premium_station(
+        &self, state: &mut PlayerState, slot: &str, start: i64, durations: [i64; 2],
+    ) -> bool {
+        let [a, b] = durations;
+        let ([first_rate, last_rate], [first_orders, last_orders]) =
+            (self.rates.as_slice(), self.full_orders.as_slice()) else { return false; };
+        if a <= 0 || b <= 0 { return false; }
+        let Some(room) = state.get(&["building", "rooms", "TRADING", slot]) else { return false; };
+        if room["strategy"].as_str() != Some("O_GOLD") { return false; }
+        let Some(max) = room["next"]["maxPoint"].as_i64().filter(|&m| m > 0) else { return false; };
+        let Some(remaining) = room["next"]["processPoint"].as_f64() else { return false; };
+        if !committed_opening_work(crate::accrue::building_clock(state),
+            room["lastUpdateTime"].as_i64(), start, remaining, max)
+        {
+            return false;
+        }
+        let count = i128::from(*first_orders) + i128::from(*last_orders) + 1;
+        let need = count * i128::from(self.long) + i128::from(remaining.floor() as i64) * i128::from(SCALE);
+        // Give a whole scaled unit per second for numeric error, in
+        // addition to granting both periods their full independent peaks.
+        let available = i128::from(a) * (i128::from(*first_rate) + 1)
+            + i128::from(b) * (i128::from(*last_rate) + 1);
+        need > available
     }
 
     /// 分数上界，不改排单。进口和开场锁单由调用者另计；额外放宽一次免费完成。
@@ -218,7 +256,7 @@ impl LongOrderBound {
         {
             return None;
         }
-        crate::accrue::building_clock(state)?;
+        let opening_clock = crate::accrue::building_clock(state)?;
         let mut holder = None;
         let mut beta = false;
         let mut traits = std::collections::BTreeMap::new();
@@ -285,11 +323,13 @@ impl LongOrderBound {
             let remaining = stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max);
             let order = crate::ext::ext_get(state, &pending_path(slot));
             first_mint_work.push(remaining);
-            // An opening reassignment can temporarily fill a nonempty room
-            // by lowering its stock limit, so keep its incoming completion free.
-            let cannot_fill_at_opening = stock.is_empty();
+            // A due or unworked opening clock may be reset when a
+            // nonempty queue becomes temporarily full. Already consumed
+            // work at the exact boundary instead keeps its positive remainder.
+            let must_pay_incoming = stock.is_empty() || committed_opening_work(Some(opening_clock),
+                room["lastUpdateTime"].as_i64(), start, remaining, max);
             first_orders.push((stock.len(), order.is_some() || remaining < max as f64,
-                if cannot_fill_at_opening { remaining } else { 0.0 }));
+                if must_pay_incoming { remaining } else { 0.0 }));
             if let Some(order) = order {
                 if order["instId"].as_i64() != Some(pending) {
                     return None;
@@ -462,6 +502,39 @@ mod tests {
         assert_eq!(release, vec![0, 0]);
         assert_eq!(fit_long_orders(&[(1, 1); 2], 0, None, 9, 2, 5, Some(&release)), Some(1));
         assert_eq!(fit_long_orders(&[(1, 1); 2], 0, None, 9, 2, 5, Some(&[0, 6])), Some(0));
+    }
+
+    #[test]
+    fn only_positive_partial_work_at_the_anchored_opening_is_committed() {
+        assert!(committed_opening_work(Some(12), Some(12), 12, 3.5, 8));
+        assert!(committed_opening_work(Some(12), Some(17), 12, 3.5, 8));
+        assert!(!committed_opening_work(Some(12), Some(12), 12, 0.0, 8));
+        assert!(!committed_opening_work(Some(12), Some(12), 12, 8.0, 8));
+        assert!(!committed_opening_work(Some(11), Some(12), 12, 3.5, 8));
+        assert!(!committed_opening_work(Some(12), Some(11), 12, 3.5, 8));
+    }
+
+    #[test]
+    fn two_visits_cannot_share_a_holder_if_the_opening_job_uses_the_slack() {
+        let mut state = PlayerState::from_save_str(r#"{"building":{"rooms":{"TRADING":{"station":{
+            "strategy":"O_GOLD","lastUpdateTime":10,"next":{"maxPoint":16560,"processPoint":7958.05}
+        }}}}}"#).unwrap();
+        crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 10).unwrap();
+        let bound = LongOrderBound {
+            holder: 1,
+            rates: vec![33302, 37597],
+            full_orders: vec![5, 6],
+            imported_clocks: 1,
+            first_mint_candidates: None,
+            max_orders: 13,
+            speed: crate::room_speed::TradeRates { curve: vec![], base: 0, members: Default::default() },
+            traits: Default::default(),
+            shortest: 8640 * SCALE,
+            long: 16560 * SCALE,
+        };
+        assert!(bound.cannot_keep_first_premium_station(&mut state, "station", 10, [28800; 2]));
+        state.set_f64(&["building", "rooms", "TRADING", "station", "next", "processPoint"], 2779.25).unwrap();
+        assert!(!bound.cannot_keep_first_premium_station(&mut state, "station", 10, [28800; 2]));
     }
 
     #[test]

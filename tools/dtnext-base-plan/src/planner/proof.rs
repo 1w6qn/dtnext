@@ -54,6 +54,8 @@ struct Frame {
     opening_gold: Option<gold_requirement::GoldRequirement>,
     gold_role_prunes: usize,
     premium_role_prunes: usize,
+    no_repeat_premium: Option<(i64, String)>,
+    repeat_premium_prunes: usize,
     digits: Vec<usize>,
     radix: Vec<usize>,
     floors: Vec<i64>,
@@ -180,6 +182,8 @@ impl Frame {
             opening_gold: None,
             gold_role_prunes: 0,
             premium_role_prunes: 0,
+            no_repeat_premium: None,
+            repeat_premium_prunes: 0,
             digits: vec![0; radix.len()],
             radix,
             floors,
@@ -278,6 +282,12 @@ impl Frame {
         last
     }
 
+    fn repeat_premium_ban(
+        req: Option<&gold_requirement::GoldRequirement>, state: &mut PlayerState,
+    ) -> Option<(i64, String)> {
+        req?.first_premium.as_ref()?.repeat_ban(state)
+    }
+
     fn witness_meets_gold_roles(&self, choice: &Choice, pool: &[i64], gold: &gold_requirement::GoldRequirement) -> bool {
         let mut controller = false;
         let mut hunters = 0;
@@ -288,8 +298,8 @@ impl Frame {
                 _ => None,
             }).unwrap_or_else(|| room.current.iter().map(|&i| pool[i]).collect());
             controller |= room.control && chosen.contains(&gold.controller);
-            premium_found |= gold.first_premium.as_ref().is_some_and(|(holder, stations)| {
-                stations.contains(&room.id) && chosen.contains(holder)
+            premium_found |= gold.first_premium.as_ref().is_some_and(|req| {
+                req.stations.contains(&room.id) && chosen.contains(&req.holder)
             });
             if room.manufacturing {
                 if !gold.factory_can_reach(chosen.iter().copied(), 0, |_| false) { return false; }
@@ -308,8 +318,8 @@ impl Frame {
             let mut gold = self.opening_gold.as_ref().map(|req| {
                 let across = |kind: fn(&Roster) -> bool|
                     self.rooms.iter().filter(|r| kind(r)).map(|r| r.current.len()).sum::<usize>();
-                let premium_seats = req.first_premium.as_ref().map_or(0, |(_, stations)| {
-                    self.rooms.iter().filter(|r| stations.contains(&r.id)).map(|r| r.current.len()).sum()
+                let premium_seats = req.first_premium.as_ref().map_or(0, |prem| {
+                    self.rooms.iter().filter(|r| prem.stations.contains(&r.id)).map(|r| r.current.len()).sum()
                 });
                 (req.min_hunters, across(|r| r.manufacturing), across(|r| r.control), false,
                     premium_seats, req.first_premium.is_none())
@@ -327,8 +337,8 @@ impl Frame {
                         } else if room.control && control_left == 1 && !controller_found {
                             Some((pick(req.controller), false))
                         } else if premium_left == 1 && !premium_found {
-                            req.first_premium.as_ref().filter(|(_, stations)| stations.contains(&room.id))
-                                .map(|(holder, _)| (pick(*holder), true))
+                            req.first_premium.as_ref().filter(|prem| prem.stations.contains(&room.id))
+                                .map(|prem| (pick(prem.holder), true))
                         } else {
                             None
                         }
@@ -354,6 +364,11 @@ impl Frame {
                         continue 'candidate;
                     }
                     let id = pool[pick];
+                    if self.no_repeat_premium.as_ref().is_some_and(|(holder, slot)| *holder == id && slot == &room.id) {
+                        self.repeat_premium_prunes = self.repeat_premium_prunes.saturating_add(1);
+                        self.advance(index);
+                        continue 'candidate;
+                    }
                     let mut premium_impossible = false;
                     let impossible = gold.as_mut().zip(self.opening_gold.as_ref())
                         .is_some_and(|((need, manufacturing_left, control_left, controller_found, premium_left, premium_found), req)| {
@@ -365,13 +380,13 @@ impl Frame {
                                 *control_left -= 1;
                                 *controller_found |= id == req.controller;
                             }
-                            let wrong_premium = req.first_premium.as_ref().is_some_and(|(holder, stations)| {
-                                let allowed = stations.contains(&room.id);
+                            let wrong_premium = req.first_premium.as_ref().is_some_and(|prem| {
+                                let allowed = prem.stations.contains(&room.id);
                                 if allowed {
                                     *premium_left -= 1;
-                                    *premium_found |= id == *holder;
+                                    *premium_found |= id == prem.holder;
                                 }
-                                !allowed && id == *holder
+                                !allowed && id == prem.holder
                             });
                             premium_impossible = wrong_premium || (!*premium_found && *premium_left == 0);
                             *need > *manufacturing_left || (!*controller_found && *control_left == 0) ||
@@ -455,6 +470,7 @@ pub(crate) struct EmptyCell {
     pub(crate) evaluated: usize,
     pub(crate) gold_role_prunes: usize,
     pub(crate) premium_role_prunes: usize,
+    pub(crate) repeat_premium_prunes: usize,
 }
 
 impl std::fmt::Display for EmptyCell {
@@ -472,6 +488,7 @@ impl EmptyCell {
                 "termination": "cell_exhausted", "evaluated": self.evaluated,
                 "prunedGoldRolePrefixes": self.gold_role_prunes,
                 "prunedOpeningPremiumPrefixes": self.premium_role_prunes,
+                "prunedRepeatedPremiumPrefixes": self.repeat_premium_prunes,
                 "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.scope.prefix,
                     "nextDigit": self.scope.next_digit,
                     "radices": self.radices, "complete": true, "infeasible": true}}})
@@ -619,7 +636,7 @@ pub(super) fn run(
             let scope = root_cell.expect("scoped frame");
             frame.enter_cell(&scope)?;
             return Err(EmptyCell { version: order, binding, scope,
-                radices: frame.radix, evaluated: 0, gold_role_prunes: 0, premium_role_prunes: 0 }.into());
+                radices: frame.radix, evaluated: 0, gold_role_prunes: 0, premium_role_prunes: 0, repeat_premium_prunes: 0 }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -669,6 +686,7 @@ pub(super) fn run(
     if let Some((env, best)) = envelope.as_ref().zip(incumbent.best.as_ref()) {
         let rank = model.rank(best, true);
         let mut state = opening.fork();
+        let mut repeat_ban = None;
         for (i, step) in best.witness.choices().into_iter().enumerate() {
             if expired(deadline) { break; }
             let selection = work::OpeningConstraint { actions: &step.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
@@ -677,6 +695,13 @@ pub(super) fn run(
             let frame = Frame::new(model, state, &pool, shifts[i], terminal(i))?;
             state = frame.evaluate(model, step.clone(), shifts[i], budget)?
                 .ok_or_else(|| anyhow::anyhow!("witness failed repeated prefix evaluation"))?;
+            if i == 0 {
+                repeat_ban = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut state.state);
+            } else if i == 1 {
+                if let Some((holder, slot)) = &repeat_ban {
+                    ensure!(!super::room_ids(&mut state.state, slot).contains(holder), "verified witness contradicts the two-visit premium work bound");
+                }
+            }
         }
     }
     let mut per_shift = vec![0usize; shifts.len()];
@@ -848,7 +873,9 @@ pub(super) fn run(
             ensure!(parent.accepts(choice, &pool, model.staff_limit(&parent.node)), "前沿路径第 {} 班不是合法选择", i + 1);
             let child = parent.evaluate(model, choice.clone(), shifts[i], budget)?
                 .ok_or_else(|| anyhow::anyhow!("无法重放搜索前沿"))?;
-            stack.push(Frame::with_order(model, child, &pool, shifts[i + 1], terminal(i + 1), order)?);
+            let mut next = Frame::with_order(model, child, &pool, shifts[i + 1], terminal(i + 1), order)?;
+            if i == 0 { next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state); }
+            stack.push(next);
         }
         for (frame, cursor) in stack.iter_mut().zip(&progress.cursors) {
             ensure!(frame.radix.len() == cursor.digits.len() &&
@@ -860,6 +887,7 @@ pub(super) fn run(
     let mut budget_ceiling = None;
     let mut gold_role_prunes = 0_usize;
     let mut premium_role_prunes = 0_usize;
+    let mut repeat_premium_prunes = 0_usize;
     let mut cutoff = "budget";
     while !stack.is_empty() {
         let depth = stack.len() - 1;
@@ -910,6 +938,7 @@ pub(super) fn run(
             let completed = stack.pop().unwrap();
             gold_role_prunes = gold_role_prunes.saturating_add(completed.gold_role_prunes);
             premium_role_prunes = premium_role_prunes.saturating_add(completed.premium_role_prunes);
+            repeat_premium_prunes = repeat_premium_prunes.saturating_add(completed.repeat_premium_prunes);
             if !unpruned {
                 if cache.len() == 256 {
                     cache.pop_front();
@@ -1055,19 +1084,15 @@ pub(super) fn run(
         }) {
             merged += 1;
         } else {
-            stack.push(Frame::with_order(
-                model,
-                child,
-                &pool,
-                shifts[depth + 1],
-                terminal(depth + 1),
-                order,
-            )?);
+            let mut next = Frame::with_order(model, child, &pool, shifts[depth + 1], terminal(depth + 1), order)?;
+            if depth == 0 { next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state); }
+            stack.push(next);
         }
     }
     let exhausted = stack.is_empty();
     gold_role_prunes = gold_role_prunes.saturating_add(stack.first().map_or(0, |f| f.gold_role_prunes));
     premium_role_prunes = premium_role_prunes.saturating_add(stack.first().map_or(0, |f| f.premium_role_prunes));
+    repeat_premium_prunes = stack.iter().fold(repeat_premium_prunes, |sum, f| sum.saturating_add(f.repeat_premium_prunes));
     let complete = exhausted && !resume && !scoped;
     let cell_complete = scoped && exhausted;
     let frontier = stack.last().filter(|_| !scoped).map(|last| Frontier {
@@ -1145,7 +1170,7 @@ pub(super) fn run(
     }
     if cell_complete && best.is_none() {
         return Err(EmptyCell { version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes, premium_role_prunes }.into());
+            radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes, premium_role_prunes, repeat_premium_prunes }.into());
     }
     let best = best.ok_or_else(|| {
         if resume && exhausted {
@@ -1224,6 +1249,7 @@ pub(super) fn run(
     report["prunedProductionPrefixes"] = json!(production_cohort_pruned);
     report["prunedGoldRolePrefixes"] = json!(gold_role_prunes);
     report["prunedOpeningPremiumPrefixes"] = json!(premium_role_prunes);
+    report["prunedRepeatedPremiumPrefixes"] = json!(repeat_premium_prunes);
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
@@ -1238,7 +1264,8 @@ pub(super) fn run(
     report["openingGoldRequirement"] = json!(opening_gold.as_ref().map(|req| json!({
         "firstRatePer10000": req.first_rate, "minimumHunters": req.min_hunters,
         "candidateHunters": req.hunters.len(), "huntControllerRequired": true,
-        "firstPremiumTradeStations": req.first_premium.as_ref().map(|(_, slots)| slots.len())
+        "firstPremiumTradeStations": req.first_premium.as_ref().map(|p| p.stations.len()),
+        "firstPremiumCannotKeepSecond": req.first_premium.as_ref().map(|p| p.cannot_keep_second.len())
     })));
     report["proofElapsedMs"] = json!(started.elapsed().as_millis() as u64);
     if let Some(bounds) = &envelope {

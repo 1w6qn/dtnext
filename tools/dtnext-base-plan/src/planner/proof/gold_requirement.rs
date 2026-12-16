@@ -8,7 +8,7 @@ pub(super) struct GoldRequirement {
     pub(super) hunters: BTreeSet<i64>,
     pub(super) min_hunters: usize,
     pub(super) first_rate: i64,
-    pub(super) first_premium: Option<(i64, BTreeSet<String>)>,
+    pub(super) first_premium: Option<OpeningPremium>,
     workers: BTreeMap<i64, (i64, bool)>,
     ranked: [Vec<(i64, i64)>; 2],
     base: i64,
@@ -17,6 +17,21 @@ pub(super) struct GoldRequirement {
     hunt_per: i64,
     hunt_cap: i64,
 }
+
+#[derive(Clone)]
+pub(super) struct OpeningPremium {
+    pub(super) holder: i64,
+    pub(super) stations: BTreeSet<String>,
+    pub(super) cannot_keep_second: BTreeSet<String>,
+}
+
+impl OpeningPremium {
+    pub(super) fn repeat_ban(&self, state: &mut PlayerState) -> Option<(i64, String)> {
+        self.cannot_keep_second.iter().find(|slot| room_ids(state, slot).contains(&self.holder))
+            .map(|slot| (self.holder, slot.clone()))
+    }
+}
+
 
 impl GoldRequirement {
     /// Can any completion of these actual prefix seats attain the required
@@ -228,6 +243,22 @@ pub(super) fn necessary(
 #[cfg(test)]
 mod tests {
     use super::{necessary, rules};
+
+    #[test]
+    fn only_the_actual_first_trade_station_can_forbid_a_repeat() {
+        let prem = super::OpeningPremium {
+            holder: 11,
+            stations: ["late".into(), "fast".into()].into(),
+            cannot_keep_second: ["late".into()].into(),
+        };
+        let mut state = super::PlayerState::from_save_str(r#"{"building":{"roomSlots":{
+            "late":{"charInstIds":[5,11]},"fast":{"charInstIds":[]}
+        }}}"#).unwrap();
+        assert_eq!(prem.repeat_ban(&mut state), Some((11, "late".into())));
+        state.set_value(&["building","roomSlots","late","charInstIds"], serde_json::json!([5])).unwrap();
+        state.set_value(&["building","roomSlots","fast","charInstIds"], serde_json::json!([11])).unwrap();
+        assert_eq!(prem.repeat_ban(&mut state), None);
+    }
 
     #[test]
     fn distinct_gold_crews_require_the_controller_and_four_hunters() {
