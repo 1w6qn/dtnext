@@ -1104,6 +1104,8 @@ pub(crate) struct FirstTurnBoundary {
     second_frames_with_actual_trade_floors: usize,
     second_frames_with_gross_cash_caps: usize,
     greatest_gross_cash_cap_reduction: i64,
+    coupled_opening_trade_frames: usize,
+    greatest_opening_premium_reduction: i64,
     cuts_below_cash_floor: usize,
     greatest_cash_upper_at_cut: Option<i64>,
 }
@@ -2243,6 +2245,11 @@ pub(super) fn run(
                     let cap = cached.unwrap_or_else(|| {
                         let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: frame.choices_first, fixed_traders: true, fixed_factory_prefix: None };
                         let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
+                        if depth == 0 && group.opening_trade_premium_reduction > 0 {
+                            first_boundary.coupled_opening_trade_frames += 1;
+                            first_boundary.greatest_opening_premium_reduction = first_boundary.greatest_opening_premium_reduction
+                                .max(group.opening_trade_premium_reduction);
+                        }
                         group.possible.then_some(group.rank)
                     });
                     if frame.choices_first && cached.is_none() {
@@ -2262,6 +2269,11 @@ pub(super) fn run(
                 if !exact_group_checked {
                     let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
                     let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
+                    if depth == 0 && conditional.opening_trade_premium_reduction > 0 {
+                        first_boundary.coupled_opening_trade_frames += 1;
+                        first_boundary.greatest_opening_premium_reduction = first_boundary.greatest_opening_premium_reduction
+                            .max(conditional.opening_trade_premium_reduction);
+                    }
                     if dominated(conditional.possible.then_some(conditional.rank)) {
                         opening_staff_pruned += 1;
                         continue;
