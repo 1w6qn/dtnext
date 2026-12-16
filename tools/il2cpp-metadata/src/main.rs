@@ -5,6 +5,8 @@
 //! 指定范围导出成 JSON 供后续运行时桥使用。
 
 mod coverage;
+mod members;
+mod stats;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -56,8 +58,13 @@ enum Command {
     Sections,
     /// 列出镜像与所属程序集。
     Images,
+    /// 汇总镜像或命名空间中的类型与成员数量。
+    Stats(stats::Args),
     /// 列出类型定义。
     Types {
+        /// 只列出指定镜像中的类型（含 .dll 后缀）。
+        #[arg(long)]
+        image: Option<String>,
         /// 只保留该命名空间下的类型（精确匹配）。
         #[arg(long)]
         namespace: Option<String>,
@@ -71,56 +78,49 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         offset: usize,
     },
-    /// 展开单个类型：字段、方法、属性、事件、泛型容器。
+    /// 按全名或定义下标展开单个类型。
     Type {
-        /// 类型全名（`Namespace.Name`，无命名空间时只写 `Name`）。
-        name: String,
+        /// 类型全名，无命名空间时只写名称。
+        #[arg(required_unless_present = "index", conflicts_with = "index")]
+        name: Option<String>,
+        /// types 输出中的全局类型定义下标。
+        #[arg(long)]
+        index: Option<usize>,
+        /// 精确匹配镜像名（含 .dll 后缀）。
+        #[arg(long)]
+        image: Option<String>,
     },
     /// 列出方法定义。
-    Methods {
-        /// 只列出该类型的方法（全名）。
-        #[arg(long = "type")]
-        of_type: Option<String>,
-        /// 按方法名子串过滤（大小写不敏感）。
-        #[arg(long)]
-        filter: Option<String>,
-        #[arg(long, default_value_t = 50)]
-        limit: usize,
-        #[arg(long, default_value_t = 0)]
-        offset: usize,
-    },
+    Methods(members::Query),
     /// 列出字段定义。
-    Fields {
-        /// 只列出该类型的字段（全名）。
-        #[arg(long = "type")]
-        of_type: Option<String>,
-        /// 按字段名子串过滤（大小写不敏感）。
+    Fields(members::Query),
+    /// 查询属性的读写访问器和声明类型。
+    Properties(members::TypedQuery),
+    /// 查询事件及其订阅、移除和触发方法。
+    Events(members::TypedQuery),
+    /// 按名称、方法或数据类型查询方法参数。
+    Parameters {
+        #[command(flatten)]
+        query: members::TypedQuery,
+        /// 精确匹配方法名，保留所有同名重载。
         #[arg(long)]
-        filter: Option<String>,
-        #[arg(long, default_value_t = 50)]
-        limit: usize,
-        #[arg(long, default_value_t = 0)]
-        offset: usize,
+        method: Option<String>,
     },
-    /// 按「解析后的字段类型名」搜字段（需要 --dll）。
+    /// 按解析后的字段类型名搜索字段（需要 --dll）。
     FindFields {
-        /// 字段类型名子串（大小写不敏感），如 `PlayerData`。
+        #[command(flatten)]
+        query: members::Query,
+        /// 字段类型名子串，忽略 ASCII 大小写。
         #[arg(long)]
         contains: String,
-        #[arg(long, default_value_t = 50)]
-        limit: usize,
-        #[arg(long, default_value_t = 0)]
-        offset: usize,
     },
-    /// 按「解析后的方法返回类型名」搜方法（需要 --dll）。
+    /// 按解析后的返回类型名搜索方法（需要 --dll）。
     FindReturns {
-        /// 返回类型名子串（大小写不敏感），如 `PlayerData`。
+        #[command(flatten)]
+        query: members::Query,
+        /// 返回类型名子串，忽略 ASCII 大小写。
         #[arg(long)]
         contains: String,
-        #[arg(long, default_value_t = 50)]
-        limit: usize,
-        #[arg(long, default_value_t = 0)]
-        offset: usize,
     },
     /// 搜索字符串池。
     Strings {
@@ -236,56 +236,47 @@ fn run(cli: Cli, md: &Metadata) -> Result<()> {
         Command::Registrations => registrations(md, dll.as_deref(), json),
         Command::Sections => sections(md, json),
         Command::Images => images(md, json),
+        Command::Stats(args) => stats::report(md, &args, json),
         Command::Types {
+            image,
             namespace,
             filter,
             limit,
             offset,
         } => types(
             md,
+            members::image_types(md, image.as_deref())?,
             namespace.as_deref(),
             filter.as_deref(),
             limit,
             offset,
             json,
         ),
-        Command::Type { name } => type_detail(md, &name, json, dll.as_deref()),
-        Command::Methods {
-            of_type,
-            filter,
-            limit,
-            offset,
-        } => methods(
+        Command::Type { name, index, image } => {
+            let ty = members::select_type(md, image.as_deref(), name.as_deref(), index)?;
+            type_detail(md, ty, json, dll.as_deref())
+        }
+        Command::Methods(args) => methods(md, &args, json),
+        Command::Fields(args) => fields(md, &args, json),
+        Command::Properties(args) => {
+            members::list(md, &args, members::Kind::Properties, json, dll.as_deref())
+        }
+        Command::Events(args) => {
+            members::list(md, &args, members::Kind::Events, json, dll.as_deref())
+        }
+        Command::Parameters { query, method } => members::list(
             md,
-            of_type.as_deref(),
-            filter.as_deref(),
-            limit,
-            offset,
+            &query,
+            members::Kind::Parameters(method.as_deref()),
             json,
+            dll.as_deref(),
         ),
-        Command::Fields {
-            of_type,
-            filter,
-            limit,
-            offset,
-        } => fields(
-            md,
-            of_type.as_deref(),
-            filter.as_deref(),
-            limit,
-            offset,
-            json,
-        ),
-        Command::FindFields {
-            contains,
-            limit,
-            offset,
-        } => find_fields(md, &contains, limit, offset, json, dll.as_deref()),
-        Command::FindReturns {
-            contains,
-            limit,
-            offset,
-        } => find_returns(md, &contains, limit, offset, json, dll.as_deref()),
+        Command::FindFields { query, contains } => {
+            find_fields(md, &query, &contains, json, dll.as_deref())
+        }
+        Command::FindReturns { query, contains } => {
+            find_returns(md, &query, &contains, json, dll.as_deref())
+        }
         Command::Strings {
             filter,
             limit,
@@ -901,6 +892,7 @@ fn page_with_total<T>(
 
 fn types(
     md: &Metadata,
+    candidates: &[TypeDef],
     namespace: Option<&str>,
     filter: Option<&str>,
     limit: usize,
@@ -910,7 +902,7 @@ fn types(
     let filter_lower = filter.map(|f| f.to_ascii_lowercase());
     let pool = md.strings();
     let mut full_name = String::new();
-    let selected = md.types().iter().filter(|ty| {
+    let selected = candidates.iter().filter(|ty| {
         if namespace.is_none() && filter_lower.is_none() {
             return true;
         }
@@ -973,19 +965,7 @@ fn index_of(md: &Metadata, ty: &TypeDef) -> usize {
     (cur - base) / std::mem::size_of::<TypeDef>()
 }
 
-fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Result<()> {
-    let Some(ty) = md.find_type(name) else {
-        let candidates = md.find_types(name);
-        if candidates.is_empty() {
-            bail!("找不到类型 {name}（按全名精确匹配）");
-        }
-        dtnext_log::diagnostic!("找不到类型 {name}，相近候选：");
-        for cand in candidates.iter().take(10) {
-            dtnext_log::diagnostic!("  {}", type_full_name(md, cand));
-        }
-        bail!("可以用 `types --filter <子串>` 进一步确认");
-    };
-
+fn type_detail(md: &Metadata, ty: &TypeDef, json: bool, dll: Option<&Path>) -> Result<()> {
     if dll.is_some() {
         with_runtime(dll, md, |view| display_type(md, ty, json, Some(view)))?;
         Ok(())
@@ -1283,39 +1263,26 @@ fn with_runtime<T>(
     }
 }
 
-fn resolve_type<'a>(md: &'a Metadata, name: &str) -> Result<&'a TypeDef> {
-    match md.find_type(name) {
-        Some(ty) => Ok(ty),
-        None => bail!("找不到类型 {name}（按全名精确匹配）"),
-    }
-}
-
-fn methods(
-    md: &Metadata,
-    of_type: Option<&str>,
-    filter: Option<&str>,
-    limit: usize,
-    offset: usize,
-    json: bool,
-) -> Result<()> {
-    let ty = match of_type {
-        Some(name) => Some(resolve_type(md, name)?),
-        None => None,
-    };
-    let found = md.find_methods(filter.unwrap_or(""), ty);
-    let total = found.len();
-    let page: Vec<_> = found.into_iter().skip(offset).take(limit).collect();
+fn methods(md: &Metadata, args: &members::Query, json: bool) -> Result<()> {
+    let (offset, limit) = (args.offset, args.limit);
+    let needle = args.needle();
+    let selected = args
+        .types(md)?
+        .iter()
+        .flat_map(|ty| md.methods_of(ty).iter().map(move |item| (ty, item)))
+        .filter(|(_, item)| contains_ignore_ascii_case(md.method_name(item), &needle));
+    let (page, total) = page_with_total(selected, offset, limit);
 
     if json {
         let rows: Vec<_> = page
             .iter()
-            .map(|r| {
+            .map(|&(ty, method)| {
                 serde_json::json!({
-                    "declaringType": type_full_name(md, r.declaring_type),
-                    "name": md.method_name(r.method),
-                    "token": format!("{:#010x}", r.method.token),
-                    "parameterCount": r.method.parameter_count,
-                    "returnTypeIndex": r.method.return_type,
+                    "declaringType": type_full_name(md, ty),
+                    "name": md.method_name(method),
+                    "token": format!("{:#010x}", method.token),
+                    "parameterCount": method.parameter_count,
+                    "returnTypeIndex": method.return_type,
                 })
             })
             .collect();
@@ -1325,44 +1292,38 @@ fn methods(
         );
         return Ok(());
     }
-    for r in page {
+    for (ty, method) in page {
         println!(
             "{:<52} {:<36} params={:<3} token={:#010x}",
-            type_full_name(md, r.declaring_type),
-            md.method_name(r.method),
-            r.method.parameter_count,
-            r.method.token
+            type_full_name(md, ty),
+            md.method_name(method),
+            method.parameter_count,
+            method.token
         );
     }
     println!("-- 共 {total} 个匹配，显示 offset={offset} limit={limit}");
     Ok(())
 }
 
-fn fields(
-    md: &Metadata,
-    of_type: Option<&str>,
-    filter: Option<&str>,
-    limit: usize,
-    offset: usize,
-    json: bool,
-) -> Result<()> {
-    let ty = match of_type {
-        Some(name) => Some(resolve_type(md, name)?),
-        None => None,
-    };
-    let found = md.find_fields(filter.unwrap_or(""), ty);
-    let total = found.len();
-    let page: Vec<_> = found.into_iter().skip(offset).take(limit).collect();
+fn fields(md: &Metadata, args: &members::Query, json: bool) -> Result<()> {
+    let (offset, limit) = (args.offset, args.limit);
+    let needle = args.needle();
+    let selected = args
+        .types(md)?
+        .iter()
+        .flat_map(|ty| md.fields_of(ty).iter().map(move |item| (ty, item)))
+        .filter(|(_, item)| contains_ignore_ascii_case(md.field_name(item), &needle));
+    let (page, total) = page_with_total(selected, offset, limit);
 
     if json {
         let rows: Vec<_> = page
             .iter()
-            .map(|r| {
+            .map(|&(ty, field)| {
                 serde_json::json!({
-                    "declaringType": type_full_name(md, r.declaring_type),
-                    "name": md.field_name(r.field),
-                    "typeIndex": r.field.type_index,
-                    "token": format!("{:#010x}", r.field.token),
+                    "declaringType": type_full_name(md, ty),
+                    "name": md.field_name(field),
+                    "typeIndex": field.type_index,
+                    "token": format!("{:#010x}", field.token),
                 })
             })
             .collect();
@@ -1372,13 +1333,13 @@ fn fields(
         );
         return Ok(());
     }
-    for r in page {
+    for (ty, field) in page {
         println!(
             "{:<52} {:<36} type_index={:<8} token={:#010x}",
-            type_full_name(md, r.declaring_type),
-            md.field_name(r.field),
-            r.field.type_index,
-            r.field.token
+            type_full_name(md, ty),
+            md.field_name(field),
+            field.type_index,
+            field.token
         );
     }
     println!("-- 共 {total} 个匹配，显示 offset={offset} limit={limit}");
@@ -1441,17 +1402,23 @@ fn matching_page(
 
 fn find_fields(
     md: &Metadata,
+    args: &members::Query,
     contains: &str,
-    limit: usize,
-    offset: usize,
     json: bool,
     dll: Option<&Path>,
 ) -> Result<()> {
+    let types = args.types(md)?;
+    let (offset, limit) = (args.offset, args.limit);
+    let needle = args.needle();
     let (page, total) = with_runtime(dll, md, |view| {
-        let members = md.types().iter().enumerate().flat_map(|(ti, ty)| {
+        let members = types.iter().flat_map(|ty| {
+            let ti = index_of(md, ty);
             md.fields_of(ty)
                 .iter()
                 .enumerate()
+                .filter(|(_, m)| {
+                    needle.is_empty() || contains_ignore_ascii_case(md.field_name(m), &needle)
+                })
                 .map(move |(mi, m)| (ti, mi, m.type_index))
         });
         Ok(matching_page(md, view, members, contains, offset, limit))
@@ -1496,17 +1463,23 @@ fn find_fields(
 
 fn find_returns(
     md: &Metadata,
+    args: &members::Query,
     contains: &str,
-    limit: usize,
-    offset: usize,
     json: bool,
     dll: Option<&Path>,
 ) -> Result<()> {
+    let types = args.types(md)?;
+    let (offset, limit) = (args.offset, args.limit);
+    let needle = args.needle();
     let (page, total) = with_runtime(dll, md, |view| {
-        let members = md.types().iter().enumerate().flat_map(|(ti, ty)| {
+        let members = types.iter().flat_map(|ty| {
+            let ti = index_of(md, ty);
             md.methods_of(ty)
                 .iter()
                 .enumerate()
+                .filter(|(_, m)| {
+                    needle.is_empty() || contains_ignore_ascii_case(md.method_name(m), &needle)
+                })
                 .map(move |(mi, m)| (ti, mi, m.return_type))
         });
         Ok(matching_page(md, view, members, contains, offset, limit))
