@@ -1402,6 +1402,9 @@ pub(super) fn run(
         if let Some(cache) = preparation.as_ref() { cache.get_or_build(&binding, build)? }
         else { build().map(Rc::new) }
     };
+    if let Some(env) = envelope.as_ref().filter(|_| order == 4) {
+        env.certify_role_free_root_premium_upper(model, &initial, shifts, &pool, deadline);
+    }
     let opening_gold = envelope.as_ref().filter(|_| order == 4).and_then(|env| {
         let compute = || {
             let mut required = env.gold_opening_requirement(model, &initial, shifts, &pool)?;
@@ -1474,6 +1477,7 @@ pub(super) fn run(
             }
         } else { compute() }
     } else { None };
+
     if let Some(prem) = &independent_opening_trade {
         if opening_gold_diagnostic.is_null() {
             opening_gold_diagnostic = json!({"huntControllerRequired":false});
@@ -2565,6 +2569,7 @@ pub(super) fn run(
         "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders,
         "deferredLegacyStationFullPremiumUpper":bound.legacy_premium_terminal_cap.as_ref().map(|(_, upper, _)| upper),
         "legacyPremiumModeMask":bound.legacy_premium_terminal_cap.as_ref().map(|(_, _, modes)| modes),
+        "roleFreeRootPremiumUpper":envelope.as_ref().and_then(|e| e.role_free_root_premium_upper.get()),
         "firstMintCandidates":bound.first_mint_candidates,
         "firstVisitMintCapsAtUncoupledPremiumLimit":bound.first_joint_mint_caps, "firstVisitCrewPremiumLimit":bound.first_crew_premium_cap, "firstVisitSynchronizedMintCount":bound.first_synchronized_ids
     }));
