@@ -263,6 +263,8 @@ impl Frame {
         match order {
             1 => rooms.sort_by_key(|r| r.production),
             2 => rooms.sort_by_key(|r| !r.manufacturing),
+            5 => rooms.sort_by_key(|r| if r.production && !r.manufacturing { 0 } else if r.control { 1 }
+                else if r.manufacturing { 2 } else { 3 }),
             _ => rooms.sort_by_key(|r| if r.manufacturing { 0 } else if r.production { 1 } else { 2 }),
         }
         // 配方和贸易策略的第零项为不操作。强制配方由 evaluate 统一应用。
@@ -1307,6 +1309,7 @@ pub(super) fn run(
     request: Request,
 ) -> Result<(search::SearchResult, Proof)> {
     let Request {
+        cursor_version,
         limit,
         time_limit_ms,
         unpruned,
@@ -1358,7 +1361,7 @@ pub(super) fn run(
     }
     let resume = retained.is_some();
     let options = model.options;
-    let order = retained.map_or(4, |p| p.version);
+    let order = retained.map_or(cursor_version, |p| p.version);
     let cap = model.staff_limit(&initial);
     let rooms: Vec<_> = model
         .rooms
@@ -1402,10 +1405,10 @@ pub(super) fn run(
         if let Some(cache) = preparation.as_ref() { cache.get_or_build(&binding, build)? }
         else { build().map(Rc::new) }
     };
-    if let Some(env) = envelope.as_ref().filter(|_| order == 4) {
+    if let Some(env) = envelope.as_ref().filter(|_| order >= 4) {
         env.certify_role_free_root_premium_upper(model, &initial, shifts, &pool, deadline);
     }
-    let opening_gold = envelope.as_ref().filter(|_| order == 4).and_then(|env| {
+    let opening_gold = envelope.as_ref().filter(|_| order >= 4).and_then(|env| {
         let compute = || {
             let mut required = env.gold_opening_requirement(model, &initial, shifts, &pool)?;
             required.station_roles = required.build_station_roles(&pool, deadline);
@@ -1462,7 +1465,7 @@ pub(super) fn run(
             }
         }
     }
-    let independent_opening_trade = if order == 4 && !resume && model.options.min_lmd > 0
+    let independent_opening_trade = if order >= 4 && !resume && model.options.min_lmd > 0
         && opening_gold.as_ref().is_none_or(|g| g.first_premium.is_none())
     {
         let compute = || envelope.as_ref()?.independent_visit_premiums(
@@ -1988,7 +1991,7 @@ pub(super) fn run(
         stack[0].final_premium = Some((requirement.holder, requirement.first_new_required, requirement.stations.clone()));
         stack[0].requires_fresh_boundary_lock = requirement.requires_fresh_boundary_lock;
     }
-    if order == 4 && !resume {
+    if order >= 4 && !resume {
         let cases = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref());
         stack[0].opening_factory_minimums = cases.and_then(|cases| cases.minimum_opening_rates.clone());
         stack[0].first_factory_pairs = cases.and_then(|cases| cases.minimum_first_rates_by_pair.clone());
@@ -2030,7 +2033,7 @@ pub(super) fn run(
     let mut post_action_factory_prunes = 0_usize;
     let mut first_boundary = FirstTurnBoundary::default();
     let mut joint_factory_recipe_prunes = 0_usize;
-    let root_recipes = (order == 4 && !resume).then(|| {
+    let root_recipes = (order >= 4 && !resume).then(|| {
         ceiling.as_ref()?.recipe_cases.as_ref()?.final_by_opening.as_ref()
             .zip(envelope.as_ref()?.work.as_ref())
     }).flatten();

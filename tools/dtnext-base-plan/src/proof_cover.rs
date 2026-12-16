@@ -12,8 +12,16 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(rename = "cursorVersion")]
+    cursor_version: Option<u32>,
     prefixes: Option<Vec<Vec<usize>>>,
     cells: Option<Vec<proof::RootCell>>,
+}
+
+impl Manifest {
+    fn matches_cursor(&self, cursor_version: u32) -> bool {
+        self.cursor_version.unwrap_or(4) == cursor_version
+    }
 }
 
 fn validate_cover(radices: &[usize], cells: &[proof::RootCell]) -> Result<()> {
@@ -70,7 +78,7 @@ impl VerifiedTails {
     }
 }
 
-fn load_cells(path: &Path) -> Result<Vec<proof::RootCell>> {
+fn load_cells(path: &Path, cursor_version: u32) -> Result<Vec<proof::RootCell>> {
     const MAX_BYTES: u64 = 1 << 20;
     const MAX_CELLS: usize = 4096;
     let mut bytes = std::io::Read::take(
@@ -81,6 +89,8 @@ fn load_cells(path: &Path) -> Result<Vec<proof::RootCell>> {
     std::io::Read::read_to_end(&mut bytes, &mut data)?;
     ensure!(data.len() as u64 <= MAX_BYTES, "proof cover exceeds 1 MiB");
     let manifest: Manifest = serde_json::from_slice(&data).context("parse proof cell manifest")?;
+    ensure!(manifest.matches_cursor(cursor_version),
+        "proof manifest cursorVersion does not match the requested staffing order");
     let cells = match (manifest.prefixes, manifest.cells) {
         (Some(prefixes), None) => prefixes.into_iter().map(|prefix| proof::RootCell {
             prefix, next_digit: None, tail: None,
@@ -99,7 +109,7 @@ pub(crate) fn verify(
     options: Options,
     request: proof::Request,
 ) -> Result<Value> {
-    let cells = load_cells(path)?;
+    let cells = load_cells(path, request.cursor_version)?;
     let preparation = std::rc::Rc::new(proof::RootPreparation::default());
     let parents = project_root_cover(&cells);
     let mut tails = VerifiedTails::default();
@@ -126,7 +136,7 @@ pub(crate) fn verify(
             Err(error) => match error.downcast::<proof::EmptyCell>() {
                 Ok(cell) => {
                     ensure!(
-                        cell.version == 4
+                        cell.version == request.cursor_version
                             && &cell.scope == scope
                             && cell.binding == request.binding,
                         "infeasible cell identity differs from its request"
@@ -154,7 +164,7 @@ pub(crate) fn verify(
         );
         ensure!(
             cell["complete"] == true
-                && cell["version"] == 4
+                && cell["version"] == request.cursor_version
                 && cell["binding"] == request.binding
                 && cell["prefix"] == json!(scope.prefix)
                 && cell["nextDigit"] == json!(scope.next_digit)
@@ -196,7 +206,7 @@ pub(crate) fn verify(
     }
     let terminal_frames = tails.verify()?;
     Ok(json!({
-        "kind": "independently_verified_root_cell_cover", "complete": true,
+        "kind": "independently_verified_root_cell_cover","cursorVersion":request.cursor_version, "complete": true,
         "fullLexicographicRankProven": global.is_some(), "provenOptimal": global.is_some(),
         "infeasible": global.is_none(), "verifiedInfeasibleCells": empty, "verifiedDominatedCells": dominated,
         "binding": request.binding, "verifiedCells": cells.len(), "verifiedTerminalFrames": terminal_frames,
@@ -210,7 +220,7 @@ pub(crate) fn verify(
 pub(crate) fn scan(
     path: &Path, state: &PlayerState, package: &Package, options: Options, request: proof::Request,
 ) -> Result<Value> {
-    let cells = load_cells(path)?;
+    let cells = load_cells(path, request.cursor_version)?;
     let preparation = std::rc::Rc::new(proof::RootPreparation::default());
     let mut results = Vec::with_capacity(cells.len());
     let mut shape: Option<Vec<usize>> = None;
@@ -235,7 +245,7 @@ pub(crate) fn scan(
                 let report = plan.details.context("missing cell scan report")?;
                 let p = &report["optimalityProof"];
                 let cell = &p["rootCell"];
-                ensure!(cell["version"] == 4 && cell["binding"] == request.binding
+                ensure!(cell["version"] == request.cursor_version && cell["binding"] == request.binding
                     && cell["prefix"] == json!(scope.prefix) && cell["nextDigit"] == json!(scope.next_digit)
                     && cell["tail"] == json!(scope.tail)
                     && report["provenOptimal"] == false && report["replay"]["verified"] == true,
@@ -275,7 +285,7 @@ pub(crate) fn scan(
             }
             Err(error) => match error.downcast::<proof::EmptyCell>() {
                 Ok(cell) => {
-                    ensure!(cell.version == 4 && &cell.scope == scope && cell.binding == request.binding,
+                    ensure!(cell.version == request.cursor_version && &cell.scope == scope && cell.binding == request.binding,
                         "cell scan returned a different infeasible cell");
                     remember(cell.radices, &mut shape, scope)?;
                     results.push(json!({"scope": scope, "status":"infeasible", "complete": true,
@@ -286,7 +296,7 @@ pub(crate) fn scan(
                 }
                 Err(error) => match error.downcast::<proof::UnfinishedCell>() {
                     Ok(cell) => {
-                        ensure!(cell.version == 4 && &cell.scope == scope && cell.binding == request.binding,
+                        ensure!(cell.version == request.cursor_version && &cell.scope == scope && cell.binding == request.binding,
                             "open cell identity differs from its request");
                         let reason = cell.to_string();
                         remember(cell.radices, &mut shape, scope)?;
@@ -307,7 +317,7 @@ pub(crate) fn scan(
         }
     }
     Ok(json!({
-        "kind":"independently_evaluated_root_cells", "provenOptimal": false,
+        "kind":"independently_evaluated_root_cells","cursorVersion":request.cursor_version, "provenOptimal": false,
         "binding": request.binding, "radices": shape, "preparedEnvelopeBuilds": preparation.builds.get(),
         "openingGoldRequirement": preparation.opening_gold_diagnostics.borrow().as_ref(),
         "comparisonProductionWork": preparation.compared_recipe_diagnostics.borrow().as_ref(),
@@ -403,6 +413,16 @@ mod tests {
             overlap.push(bad);
             assert!(validate_cover(&r, &overlap).is_err());
         }
+    }
+
+    #[test]
+    fn a_manifest_cannot_reinterpret_a_different_staffing_order() {
+        let old: Manifest = serde_json::from_str(r#"{"prefixes":[[]]}"#).unwrap();
+        let trade: Manifest = serde_json::from_str(r#"{"cursorVersion":5,"prefixes":[[]]}"#).unwrap();
+        assert!(old.matches_cursor(4));
+        assert!(!old.matches_cursor(5));
+        assert!(trade.matches_cursor(5));
+        assert!(!trade.matches_cursor(4));
     }
 
     #[test]
