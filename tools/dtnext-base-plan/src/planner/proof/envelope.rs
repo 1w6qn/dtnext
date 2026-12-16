@@ -550,6 +550,14 @@ impl Envelope {
         report: bool,
         opening_actions: Option<work::OpeningConstraint<'_>>,
     ) -> Ceiling {
+        self.ceiling_against(model, node, visits, shifts, seconds, report, opening_actions, None)
+    }
+
+    pub(super) fn ceiling_against(
+        &self, model: &Model<'_>, node: &Node, visits: i64, shifts: &[Shift],
+        seconds: i64, report: bool, opening_actions: Option<work::OpeningConstraint<'_>>,
+        comparison: Option<candidates::Rank>,
+    ) -> Ceiling {
         let mut top = node.fork();
         if visits == 0 {
             return Ceiling {
@@ -805,7 +813,7 @@ impl Envelope {
         if let Some(output) = self
             .work
             .as_ref()
-            .and_then(|w| w.output(model, &mut top.state, shifts, seconds, opening_actions, hard_target, value))
+            .and_then(|w| w.output(model, &mut top.state, shifts, seconds, opening_actions, hard_target, comparison, value))
         {
             applied = true;
             if report {
