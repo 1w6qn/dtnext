@@ -243,6 +243,7 @@ pub(crate) fn scan(
                 results.push(json!({"scope": scope, "status":"witness", "complete": cell["complete"],
                     "evaluated": p["evaluated"], "lowerRank": rank, "upperRank": cell["upperRank"],
                     "tailRadices": cell["tailRadices"],
+                    "prunedGoldPackingPrefixes": p["prunedGoldPackingPrefixes"], "prunedPremiumCrewOrderPrefixes": p["prunedPremiumCrewOrderPrefixes"],
                     "prunedPostActionFactoryChoices": p["prunedPostActionFactoryChoices"],
                     "prunedJointFactoryRecipePrefixes": p["prunedJointFactoryRecipePrefixes"]}));
                 if best.as_ref().is_none_or(|(older, _)| numeric > *older) {
@@ -256,6 +257,7 @@ pub(crate) fn scan(
                     remember(cell.radices, &mut shape, scope)?;
                     results.push(json!({"scope": scope, "status":"infeasible", "complete": true,
                         "evaluated": cell.evaluated, "tailRadices": cell.tail_radices,
+                        "prunedGoldPackingPrefixes": cell.gold_packing_prunes, "prunedPremiumCrewOrderPrefixes": cell.premium_crew_order_prunes,
                         "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
                         "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));
                 }
@@ -267,7 +269,8 @@ pub(crate) fn scan(
                         remember(cell.radices, &mut shape, scope)?;
                         results.push(json!({"scope":scope, "status":"unknown", "complete":false,
                             "reason":reason, "evaluated":cell.evaluated, "tailRadices":cell.tail_radices,
-                            "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
+                            "prunedGoldPackingPrefixes": cell.gold_packing_prunes, "prunedPremiumCrewOrderPrefixes": cell.premium_crew_order_prunes,
+                        "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
                         "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));
                     }
                     Err(error) => {
@@ -282,6 +285,7 @@ pub(crate) fn scan(
     Ok(json!({
         "kind":"independently_evaluated_root_cells", "provenOptimal": false,
         "binding": request.binding, "radices": shape, "preparedEnvelopeBuilds": preparation.builds.get(),
+        "openingGoldRequirement": preparation.opening_gold_diagnostics.borrow().as_ref(),
         "rootRecipeTrajectoryUpperRanks": preparation.recipe_diagnostics.borrow().as_ref().map(|v| &v["upperRanks"]),
         "rootRecipeMinimumOpeningRatesPer10000": preparation.recipe_diagnostics.borrow().as_ref()
             .map(|v| &v["minimumOpeningRatesPer10000"]),

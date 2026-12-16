@@ -25,6 +25,7 @@ pub(super) struct OpeningPremium {
     pub(super) cannot_keep_second: BTreeSet<String>,
     pub(super) final_new_required: Option<i64>,
     pub(super) first_new_required: i64,
+    pub(super) busy_manufacturers: usize,
 }
 
 impl OpeningPremium {
@@ -36,6 +37,76 @@ impl OpeningPremium {
 
 
 impl GoldRequirement {
+    /// Joint feasibility of all fixed manufacturing prefixes. This is only
+    /// a necessary envelope, not identity equivalence in the real solver.
+    /// A suffix still has to distribute distinct workers and agree on a
+    /// single total hunter count across the three factories.
+    pub(super) fn factory_prefixes_can_pack(&self, fixed: &[Vec<i64>; 3]) -> bool {
+        self.factory_prefixes_excluding(fixed, None)
+    }
+
+    pub(super) fn indispensable_workers(&self) -> BTreeSet<i64> {
+        // For this manufacturing-only relaxation anyone outside each
+        // category's top nine can be replaced by a distinct, no-slower
+        // candidate of the same kind. Only top candidates can be forced.
+        let empty: [Vec<i64>; 3] = Default::default();
+        self.ranked.iter().flat_map(|group| group.iter().take(9)).filter_map(|&(id, _)| {
+            (!self.factory_prefixes_excluding(&empty, Some(id))).then_some(id)
+        }).collect()
+    }
+
+    fn factory_prefixes_excluding(&self, fixed: &[Vec<i64>; 3], forbid: Option<i64>) -> bool {
+        let mut room_base = [(0_i64, 0_usize); 3];
+        let mut left = [0_usize; 3];
+        let mut fixed_hunters = 0;
+        for (i, current) in fixed.iter().enumerate() {
+            let Some(space) = 3_usize.checked_sub(current.len()) else { return true; };
+            left[i] = space;
+            for person in current.iter().filter(|&&id| id > 0) {
+                let Some(&(gain, hunter)) = self.workers.get(person) else { return true; };
+                room_base[i].0 = room_base[i].0.saturating_add(gain);
+                room_base[i].1 += usize::from(hunter);
+            }
+            fixed_hunters += room_base[i].1;
+        }
+        let seats: usize = left.iter().sum();
+        let fixed_ids: BTreeSet<_> = fixed.iter().flat_map(|row| row.iter().copied()).filter(|&id| id > 0).collect();
+        let mut workers = Vec::new();
+        for (kind, ranked) in self.ranked.iter().enumerate() {
+            workers.extend(ranked.iter().filter(|&&(id, _)| Some(id) != forbid && !fixed_ids.contains(&id)).take(seats)
+                .map(|&(_, gain)| (gain, kind != 0)));
+        }
+        if workers.len() > u32::BITS as usize { return true; }
+        let teams: [Vec<Team>; 3] = left.map(|n| teams_with_capacity(&workers, n));
+        for total in fixed_hunters.max(self.min_hunters)..=(fixed_hunters + seats).min(self.hunters.len()) {
+            let qualified: [Vec<Team>; 3] = std::array::from_fn(|room| {
+                let (gain, hunters) = room_base[room];
+                teams[room].iter().copied().filter(|t| {
+                    let room_hunters = (hunters + t.hunters) as i64;
+                    let hunt = self.hunt_per.saturating_mul(total as i64).saturating_mul(room_hunters).min(self.hunt_cap);
+                    let control = self.ordinary.max(self.hunt.saturating_add(hunt));
+                    self.base.saturating_add(control).saturating_add(gain).saturating_add(t.gain) >= self.first_rate
+                }).collect()
+            });
+            let mut order = [0, 1, 2];
+            order.sort_unstable_by_key(|&room| qualified[room].len());
+            let [q0, q1, q2] = order.map(|room| qualified[room].as_slice());
+            let need = total - fixed_hunters;
+            for a in q0 {
+                for b in q1 {
+                    let hunters = a.hunters + b.hunters;
+                    if hunters > need || a.used & b.used != 0 { continue; }
+                    let used = a.used | b.used;
+                    if q2.iter().any(|c| c.hunters == need - hunters && used & c.used == 0) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+
     /// Can any completion of these actual prefix seats attain the required
     /// first rate? The unused seats receive the strongest distinct people
     /// available for each possible hunter count, ignoring all other roles.
@@ -95,6 +166,10 @@ struct Team {
 }
 
 fn teams(workers: &[(i64, bool)]) -> Vec<Team> {
+    teams_with_capacity(workers, 3)
+}
+
+fn teams_with_capacity(workers: &[(i64, bool)], seats: usize) -> Vec<Team> {
     fn expand(workers: &[(i64, bool)], i: usize, left: usize, team: Team, out: &mut Vec<Team>) {
         out.push(team);
         if left == 0 {
@@ -119,7 +194,7 @@ fn teams(workers: &[(i64, bool)]) -> Vec<Team> {
     expand(
         workers,
         0,
-        3,
+        seats,
         Team {
             used: 0,
             hunters: 0,
@@ -224,7 +299,8 @@ pub(super) fn necessary(
     }
     for list in &mut ranked {
         list.sort_unstable_by_key(|&(id, value)| (std::cmp::Reverse(value), id));
-        list.truncate(9);
+        // Keep the tail; testing a worker reserved for another role must
+        // admit a same-category replacement below the unfiltered top nine.
     }
     Some(GoldRequirement {
         controller: bound.hunt_holder,
@@ -252,7 +328,7 @@ mod tests {
             holder: 11,
             stations: ["late".into(), "fast".into()].into(),
             final_new_required: None,
-            first_new_required: 0,
+            first_new_required: 0, busy_manufacturers: 0,
             cannot_keep_second: ["late".into()].into(),
         };
         let mut state = super::PlayerState::from_save_str(r#"{"building":{"roomSlots":{
@@ -263,6 +339,60 @@ mod tests {
         state.set_value(&["building","roomSlots","fast","charInstIds"], serde_json::json!([11])).unwrap();
         assert_eq!(prem.repeat_ban(&mut state), None);
     }
+
+    #[test]
+    fn jointly_reachable_factories_cannot_borrow_the_same_free_worker() {
+        use super::{GoldRequirement, BTreeMap};
+        let workers: BTreeMap<_, _> = [(1, 3), (2, 3), (3, 3), (4, 9), (5, 1), (6, 1), (7, 1), (8, 1)]
+            .into_iter().map(|(id, v)| (id, (v, false))).collect();
+        let mut ranked: Vec<_> = workers.iter().map(|(&id, &(rate, _))| (id, rate)).collect();
+        ranked.sort_unstable_by_key(|&(_, rate)| std::cmp::Reverse(rate));
+        let mut req = GoldRequirement {
+            controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 9,
+            first_premium: None, workers, ranked: [ranked, vec![]],
+            base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
+        };
+        assert!(req.factory_can_reach([], 3, |id| id > 3));
+        assert!(!req.factory_prefixes_can_pack(&[vec![1, 2, 3], vec![], vec![]]));
+        req.workers.insert(9, (9, false));
+        req.ranked[0].insert(0, (9, 9));
+        assert!(req.factory_prefixes_can_pack(&[vec![1, 2, 3], vec![], vec![]]));
+        assert!(!req.factory_prefixes_can_pack(&[vec![-1, 2, 3], vec![], vec![]]));
+    }
+
+    #[test]
+    fn joint_prefix_keeps_ninth_rank_when_eight_better_people_are_fixed() {
+        use super::{GoldRequirement, BTreeMap};
+        let workers: BTreeMap<_, _> = (1..=12).map(|id| (id, (20 - id, false))).collect();
+        let req = GoldRequirement {
+            controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 36,
+            first_premium: None, workers, ranked: [(1..=9).map(|id| (id, 20 - id)).collect(), vec![]],
+            base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
+        };
+        assert!(req.factory_prefixes_can_pack(&[vec![1, 2, 3], vec![4, 5, 6], vec![7, 8]]));
+        let mut stricter = req;
+        stricter.first_rate = 37;
+        assert!(!stricter.factory_prefixes_can_pack(&[vec![1, 2, 3], vec![4, 5, 6], vec![7, 8]]));
+    }
+
+
+    #[test]
+    fn only_unreplaceable_makers_are_reserved_from_trade() {
+        use super::{GoldRequirement, BTreeMap};
+        let workers: BTreeMap<_, _> = (1..=12).map(|id| (id, (if id <= 3 { 9 } else { 1 }, false))).collect();
+        let ranked = workers.iter().map(|(&id, &(rate, _))| (id, rate)).collect::<Vec<_>>();
+        let mut req = GoldRequirement {
+            controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 9,
+            first_premium: None, workers, ranked: [ranked, vec![]],
+            base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
+        };
+        assert_eq!(req.indispensable_workers(), [1, 2, 3].into_iter().collect());
+        req.workers.insert(12, (9, false));
+        req.ranked[0].retain(|&(id, _)| id != 12);
+        req.ranked[0].insert(0, (12, 9));
+        assert!(req.indispensable_workers().is_empty());
+    }
+
 
     #[test]
     fn distinct_gold_crews_require_the_controller_and_four_hunters() {
