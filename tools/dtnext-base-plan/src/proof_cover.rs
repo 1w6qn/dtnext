@@ -107,6 +107,7 @@ pub(crate) fn verify(
     let mut global: Option<Value> = None;
     let mut checked_radices: Option<Vec<usize>> = None;
     let mut empty = 0;
+    let mut dominated = 0;
     let mut evaluations = 0_u64;
     // Limit is per independently replayed cell, not aggregate coverage.
     for (index, scope) in cells.iter().enumerate() {
@@ -168,6 +169,11 @@ pub(crate) fn verify(
         tails.record(scope, tail_radices)?;
         let rank: [String; 6] =
             serde_json::from_value(proof["lowerRank"].clone()).context("missing feasible rank")?;
+        if cell["referenceOnly"] == true {
+            ensure!(request.seed.is_some() && cell["referenceRank"] == json!(rank) && cell["localLowerRank"].is_null(),
+                "cell reference is not an independently replayed global seed");
+            dominated += 1;
+        }
         ensure!(
             cell["upperRank"] == json!(rank),
             "root cell upper rank differs from its replayed lower rank"
@@ -192,7 +198,7 @@ pub(crate) fn verify(
     Ok(json!({
         "kind": "independently_verified_root_cell_cover", "complete": true,
         "fullLexicographicRankProven": global.is_some(), "provenOptimal": global.is_some(),
-        "infeasible": global.is_none(), "verifiedInfeasibleCells": empty,
+        "infeasible": global.is_none(), "verifiedInfeasibleCells": empty, "verifiedDominatedCells": dominated,
         "binding": request.binding, "verifiedCells": cells.len(), "verifiedTerminalFrames": terminal_frames,
         "evaluated": evaluations, "optimal": global,
         "preparedEnvelopeBuilds": preparation.builds.get(),
@@ -209,6 +215,8 @@ pub(crate) fn scan(
     let mut results = Vec::with_capacity(cells.len());
     let mut shape: Option<Vec<usize>> = None;
     let mut best: Option<([i128; 6], Value)> = None;
+    let mut reference: Option<[String; 6]> = None;
+    let mut reused_reference = 0;
     let remember = |cell_radices: Vec<usize>, shape: &mut Option<Vec<usize>>, scope: &proof::RootCell| -> Result<()> {
         scope.compile(&cell_radices)?;
         if let Some(expected) = shape {
@@ -239,14 +247,29 @@ pub(crate) fn scan(
                 for (rank, numeric) in rank.iter().zip(&mut numeric) {
                     *numeric = rank.parse().context("invalid scan witness rank")?;
                 }
-                // A supplied replayed seed may bound the cell from outside it.
-                results.push(json!({"scope": scope, "status":"witness", "complete": cell["complete"],
-                    "evaluated": p["evaluated"], "lowerRank": rank, "upperRank": cell["upperRank"],
+                reused_reference += usize::from(p["reusedScopedReferenceReplay"] == true);
+                let reference_only = cell["referenceOnly"] == true;
+                if !cell["referenceRank"].is_null() {
+                    let seen: [String; 6] = serde_json::from_value(cell["referenceRank"].clone())
+                        .context("invalid scoped reference rank")?;
+                    ensure!(request.seed.is_some() && p["initialWitnessReplayed"] == true,
+                        "unverified external reference in cell scan");
+                    ensure!(reference.as_ref().is_none_or(|old| old == &seen), "proof reference rank changed");
+                    if reference_only {
+                        ensure!(seen == rank && cell["localLowerRank"].is_null(), "external reference was reported as a local witness");
+                    }
+                    reference = Some(seen);
+                } else { ensure!(!reference_only, "missing reference for scope-only result"); }
+                let status = if !reference_only { "witness" }
+                    else if cell["complete"] == true { "dominated" } else { "unknown" };
+                results.push(json!({"scope": scope, "status":status, "complete": cell["complete"],
+                    "evaluated": p["evaluated"], "lowerRank": cell["localLowerRank"], "upperRank": cell["upperRank"],
+                    "referenceRank": cell["referenceRank"],
                     "tailRadices": cell["tailRadices"],
                     "prunedGoldPackingPrefixes": p["prunedGoldPackingPrefixes"], "prunedPremiumCrewOrderPrefixes": p["prunedPremiumCrewOrderPrefixes"],
                     "prunedPostActionFactoryChoices": p["prunedPostActionFactoryChoices"],
                     "prunedJointFactoryRecipePrefixes": p["prunedJointFactoryRecipePrefixes"]}));
-                if best.as_ref().is_none_or(|(older, _)| numeric > *older) {
+                if !reference_only && best.as_ref().is_none_or(|(older, _)| numeric > *older) {
                     best = Some((numeric, report));
                 }
             }
@@ -275,7 +298,8 @@ pub(crate) fn scan(
                     }
                     Err(error) => {
                         let reason = error.to_string();
-                        ensure!(reason.contains("soft time limit during baseline"), "scan cell {} failed: {error:#}", index + 1);
+                        ensure!(reason.contains("soft time limit during baseline")
+                            || reason.contains("proof witness replay hit the soft time limit"), "scan cell {} failed: {error:#}", index + 1);
                         results.push(json!({"scope": scope, "status":"unknown", "complete": false, "reason": reason}));
                     }
                 }
@@ -293,7 +317,7 @@ pub(crate) fn scan(
             .map(|v| &v["minimumFirstRatesByPairPer10000"]),
         "rootRecipeMinimumFinalRatesPer10000": preparation.recipe_diagnostics.borrow().as_ref()
             .map(|v| &v["minimumFinalRatesPer10000"]),
-        "results": results, "bestWitness": best.map(|(_, report)| report),
+        "results": results, "bestWitness": best.map(|(_, report)| report), "replayedReferenceRank": reference, "reusedReferenceProofs": reused_reference,
     }))
 }
 
