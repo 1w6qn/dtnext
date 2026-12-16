@@ -709,6 +709,13 @@ pub fn refresh_status(
     Ok(())
 }
 
+struct LoginWindow {
+    index: usize,
+    start: i64,
+    end: i64,
+    reward_end: i64,
+}
+
 /// 登录推进当前玩家的活动，领奖独立提交。
 pub fn refresh(
     state: &mut PlayerState,
@@ -724,20 +731,24 @@ pub fn refresh(
     let Some(rows) = root.list("BasicInfo") else {
         return Ok(());
     };
-    for index in 0..rows.len() {
+    // 保留内容包顺序和重复行，时间判定仍使用本次请求的业务时间。
+    let windows = package.cached_projection(|| {
+        (0..rows.len()).filter_map(|index| {
+            let row = rows.table(index)?.table("Value")?;
+            let start = row.i64("StartTime").filter(|&start| start > 0)?;
+            let end = row.i64("EndTime").unwrap_or(0);
+            let reward_end = row.i64("RewardEndTime").unwrap_or(end).max(end);
+            Some(LoginWindow { index, start, end, reward_end })
+        }).collect::<Vec<_>>()
+    });
+    for &LoginWindow { index, start, end, reward_end } in windows.iter() {
+        if now < start || now > reward_end {
+            continue;
+        }
         let Some(row) = rows.table(index).and_then(|row| row.table("Value")) else {
             continue;
         };
         let Some(id) = row.str("Id") else { continue };
-        let start = row.i64("StartTime").unwrap_or(0);
-        let end = row.i64("EndTime").unwrap_or(0);
-        let reward_end = row
-            .i64("RewardEndTime")
-            .filter(|value| *value >= end)
-            .unwrap_or(end);
-        if start <= 0 || now < start || now > reward_end {
-            continue;
-        }
         let result = match activity_row_type(package, row) {
             Some("LOGIN_ONLY") => {
                 let path = ["activity", "LOGIN_ONLY", id, "reward"];
