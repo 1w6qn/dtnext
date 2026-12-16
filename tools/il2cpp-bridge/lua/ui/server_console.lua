@@ -273,7 +273,7 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
   pages:register('server-console',{
     name='Lua 控制台',
     full=true,available=poll,description='当前服务器支持原生插件诊断。输入 help 查看命令。',
-    fields={'consoleOutput','consoleInputBg','consoleRun','consoleHistory'},
+    fields={'consoleOutput','consoleInputBg','consoleInput','consoleRun','consoleHistory'},
     build=function(X,CW,W,A)
       M.consoleOutput=U.label('ServerConsoleOutput',X,208,CW,264,15,'text',A.UpperLeft)
       M.consoleOutput.supportRichText=false

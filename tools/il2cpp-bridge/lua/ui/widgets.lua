@@ -81,18 +81,21 @@ local function bind(M)
     local show=not not value
     if target.activeSelf~=show then target:SetActive(show) end
   end
-  local PALETTE={bg={.075,.086,.098,.98},header={.060,.071,.082,1},sidebar={.088,.101,.115,1},
-    surface={.118,.135,.151,1},terminal={.068,.080,.092,1},control={.185,.209,.23,1},tab={.131,.149,.166,1},
-    selection={.21,.24,.26,1},line={.20,.23,.25,1},edge={.31,.35,.38,1},white={.98,.99,1,1},
-    text={.88,.91,.93,1},muted={.66,.71,.75,1},dim={.51,.56,.60,1},black={.05,.06,.07,1},
-    yellow={1,.835,.18,1},blue={.40,.79,.98,1},blueFill={.09,.37,.52,1},blueEdge={.48,.8,.95,1},
+  local PALETTE={bg={.061,.078,.098,.965},header={.035,.048,.067,.99},sidebar={.073,.091,.115,.99},
+    surface={.105,.138,.168,.96},terminal={.042,.061,.082,.95},control={.166,.216,.26,1},tab={.11,.14,.175,1},
+    selection={.16,.23,.28,1},line={.18,.24,.29,1},edge={.30,.41,.47,1},white={.98,.99,1,1},
+    text={.88,.92,.95,1},muted={.64,.72,.78,1},dim={.50,.585,.65,1},black={.04,.055,.07,1},
+    paper={.88,.92,.94,1},ink={.13,.285,.35,1},ember={1,.58,.20,1},mint={.31,.93,.82,1},
+    yellow={1,.815,.24,1},blue={.36,.81,1,1},blueFill={.08,.35,.49,1},blueEdge={.42,.85,1,1},
     red={1,.46,.41,1},clear={0,0,0,0}}
   local function tint(token)
     local c=PALETTE[token]; return color(c[1],c[2],c[3],c[4])
   end
   local STYLES={normal={'control','text','edge'},primary={'blueFill','white','blueEdge'},light={'white','black','yellow'},
     off={'tab','muted','clear'},warn={'yellow','black','black'},tab={'tab','text','clear'},tabOn={'selection','white','yellow'},
-    nav={'clear','text','clear'},navOn={'selection','white','clear'}}
+    nav={'clear','text','clear'},navOn={'paper','black','clear'},
+    relay={'surface','white','clear'},recent={'selection','white','mint'},focus={'control','white','ember'},
+    core={'paper','black','ember'},coreOn={'white','black','mint'}}
   local function restyle(b,style)
     if b.style==style then return end
     local s=STYLES[style]; b.style=style

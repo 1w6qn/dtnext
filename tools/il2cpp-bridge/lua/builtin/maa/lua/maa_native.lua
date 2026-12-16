@@ -238,11 +238,7 @@ local function requirements(card,oper)
       if actual==nil or actual<needed then return false,'无法满足／核实'..field[1]..'要求' end
     end
   end
-  -- SkillData.level and equipped-module numbering have not yet been verified
-  -- against this client's mastery/module structures. Never silently pass them.
-  if (r.skill_level or 0)>0 then return false,'技能练度要求尚未适配，无法核实' end
-  if r.module~=nil and r.module>=0 then return false,'模组编号要求尚未适配，无法核实' end
-  return true
+  return DTNEXT_MAA_NAVIGATION.checkTraining(r,card.data,get(card.data,'mainSkill'),nil,true)
 end
 local function normalSpeed(controller)
   local speeds=CS.Torappu.Battle.SpeedLevel

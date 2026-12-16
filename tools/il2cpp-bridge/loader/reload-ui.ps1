@@ -13,11 +13,14 @@ if ($Pipe) { $transport += @('--pipe', $Pipe) }
 $tag = [guid]::NewGuid().ToString('N')
 $owned = Join-Path ([IO.Path]::GetTempPath()) "dtnext-ui-reload-$tag.lua"
 $names = @(
-    'ui/widgets.lua', 'ui/pages.lua', 'ui/overview.lua',
+    'builtin/stronghold-helper/lua/stronghold_dashboard.lua',
+    'ui/widgets.lua', 'ui/pages.lua', 'ui/shortcuts.lua', 'ui/hud_layout.lua', 'ui/inline_hud.lua', 'ui/overview.lua',
     'builtin/network-monitor/lua/ui_network.lua', 'builtin/battle/lua/ui_rng.lua',
-    'builtin/battle/lua/ui_combat_stats.lua', 'builtin/battle/lua/ui_battle_buffs.lua',
-    'builtin/battle/lua/ui_battle_timeline.lua', 'builtin/maa/lua/ui_maa.lua',
-    'builtin/stronghold-helper/lua/stronghold_dashboard.lua', 'builtin/stronghold-helper/lua/ui_stronghold.lua', 'ui/local_panels.lua', 'ui/server_console.lua', 'ui/window.lua', 'ui/overlay.lua'
+    'builtin/battle/presentation/stats.lua', 'builtin/battle/lua/ui_battle_buffs.lua',
+    'builtin/battle/presentation/timeline.lua', 'builtin/battle/presentation/video.lua',
+    'builtin/maa/lua/ui_maa.lua',
+    'builtin/stronghold-helper/lua/ui_stronghold.lua', 'ui/local_panels.lua', 'ui/server_console.lua',
+    'ui/window.lua', 'ui/overlay.lua'
 )
 function ConvertTo-LuaBlock([string]$Value) {
     $eq = ''
@@ -32,9 +35,11 @@ foreach ($name in $names) {
     [void]$source.AppendLine(('  { "' + $name + '", ' + (ConvertTo-LuaBlock $body) + ' },'))
 }
 [void]$source.AppendLine(('}, "' + $tag + '")'))
-if ([Text.Encoding]::UTF8.GetByteCount($source.ToString()) -gt 250kb) { throw 'Local UI bundle exceeds 250 KiB.' }
+# Lua treats CRLF and LF alike. Avoid extra bytes on Windows checkouts.
+$payload = $source.ToString().Replace("`r`n", "`n")
+if ([Text.Encoding]::UTF8.GetByteCount($payload) -gt 250kb) { throw 'Local UI bundle exceeds 250 KiB.' }
 try {
-    [IO.File]::WriteAllText($owned, $source.ToString())
+    [IO.File]::WriteAllText($owned, $payload)
     $before = & $BridgeExe @transport lua-status
     if ($LASTEXITCODE -ne 0) { throw 'The client bridge is not reachable.' }
     $baseline = $before | ConvertFrom-Json

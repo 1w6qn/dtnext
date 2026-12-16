@@ -1,6 +1,6 @@
 -- Read-only opening snapshot. All values come from the running battle, not a simulator.
 local B=DTNEXT_BATTLE
-local M={name='battle-buffs',enabled=false,intervalMs=100,panel=B.panel('BattleOpeningBuffs',24,-74,430,80)}
+local M={name='battle-buffs',enabled=false,intervalMs=100}
 local get,num=B.get,B.number
 local MAX_SCAN,MAX_ROWS=512,768
 local function str(v) return type(v)=='string' and v~='' and v or nil end
@@ -125,34 +125,24 @@ end
 function M:enable() self.enabled=true;self.error=nil end
 function M:disable()
   self.enabled=false;self.controller=nil;self.data=nil;self.untilTime=nil
-  B.destroy(self.panel)
 end
 function M:update()
   local c=B.context()
   if self.controller~=c then
-    self.controller=c;self.lastTick=nil;self.untilTime=nil;self.captured=false
-    B.destroy(self.panel)
+    self.controller=c;self.data=nil;self.untilTime=nil;self.captured=false
   end
   local finished=c and get(c,'isFinished')==true
-  if finished then self.captured=false end
+  if finished then self.captured=false;self.data=nil end
   if not c or finished or get(c,'isPlaying')~=true then
-    if self.untilTime then B.destroy(self.panel); self.untilTime=nil end
+    self.untilTime=nil
     return
   end
   if not self.captured then
     self.captured=true;self.data=nil;self.error=nil
     local ok,value=pcall(function() prepare();return snapshot(c) end)
-    if not ok then self.error='未能读取当前客户端的原生增益';B.destroy(self.panel);return end
+    if not ok then self.error='未能读取当前客户端的原生增益';return end
     self.data=value
     self.untilTime=B.clock()+7
   end
-  if self.untilTime and B.clock()<self.untilTime then
-    local s=self.data
-    if s then
-      local caption=s.late and '战斗效果（较晚采样）' or '入场效果'
-      local scope=string.format('全局／词条 %d  ·  编队 %d  ·  在场 %d',s.counts.global,s.counts.card,s.counts.unit)
-      B.show(self.panel,caption..(#s.issues>0 and ' · 部分数据未读取' or '')..'\n'..scope..(s.preview and '\n'..s.preview or ''))
-    end
-  elseif self.untilTime then B.destroy(self.panel); self.untilTime=nil end
 end
 return B.register(M)

@@ -1,0 +1,807 @@
+-- The UI driver runs these bounded, contextual widgets on the Unity main thread.
+-- Scene data is read-only. Full management pages borrow one native settings pane on demand.
+local B=DTNEXT_BATTLE
+local get=B.get
+local H={}
+H.__index=H
+local combat={quickBattle=true,quickStats=true,quickBuffs=true,quickTimeline=true,quickVideo=true}
+local routes={quickMaa='home',quickDaily='home',quickJournal='journal',quickStronghold='stronghold'}
+local function plugin(id) return (DTNEXT_PLUGINS or {})[id] end
+local function method(o,k,...)
+  local f=get(o,k)
+  if type(f)=='function' then
+    local ok,value=pcall(f,o,...)
+    if ok then return value end
+  end
+end
+local function num(n) return tonumber(n) or 0 end
+local function metric(n)
+  n=tonumber(n)
+  if not n or n~=n or math.abs(n)>=math.huge then return '—' end
+  if n>=1e6 then return string.format('%.2fM',n/1e6) end
+  if n>=1e4 then return string.format('%.1fk',n/1000) end
+  return string.format(n>=100 and '%.0f' or '%.1f',n)
+end
+local function value(n) return n==nil and '—' or tostring(n) end
+local function clean(text,limit)
+  text=tostring(text or ''):gsub('[%c]',' ')
+  if #text<=limit then return text end
+  while limit>0 and text:byte(limit+1)>=128 and text:byte(limit+1)<192 do limit=limit-1 end
+  return text:sub(1,limit)..'…'
+end
+local function add(array,...)
+  for i=1,select('#',...) do local v=select(i,...); if v then array[#array+1]=v end end
+  return array
+end
+local function typeAt(path)
+  local o=CS.Torappu
+  for k in path:gmatch('[^.]+') do o=get(o,k) end
+  return o
+end
+local function stateLive(o,requireResume)
+  return B.alive(o) and get(get(o,'gameObject'),'activeInHierarchy')==true
+    and (not requireResume or get(o,'isResumed')==true)
+end
+local function playing(c,ui)
+  return B.alive(c) and get(c,'isFinished')==false and (get(c,'isPlaying')==true or get(c,'isPaused')==true or get(ui,'isPaused')==true)
+end
+local function blockingBattle(ui)
+  local menu=get(ui,'_systemMenuPanel')
+  return stateLive(menu) or get(get(ui,'_characterInfo'),'isOpen')==true
+end
+function H.new(M,U,C)
+  return setmetatable({M=M,C=C,layout=DTNEXT_UI_HUD_LAYOUT.new(M,U),enabled=true,
+    wanted={},native={},next=0,statsSkill=false,view={}},H)
+end
+function H:find(path,resumed,force)
+  local stamp=B.clock()
+  local old=self.native[path]
+  if old and stateLive(old.value,resumed) then return old.value end
+  if not force and old and stamp<old.next then return end
+  local entry={next=stamp+1};self.native[path]=entry
+  local kind=typeAt(path)
+  if not kind then return end
+  local ok,result=pcall(function()
+    if resumed then B.privateAccess(CS.Torappu.UI.State) end
+    B.privateAccess(kind)
+    local all=CS.UnityEngine.Object.FindObjectsOfType(typeof(kind))
+    local n=tonumber(get(all,'Length'))
+    if not n or n>32 then return end
+    local found
+    for i=0,n-1 do
+      if stateLive(all[i],resumed) then if found then return end;found=all[i] end
+    end
+    return found
+  end)
+  if ok then entry.value=result;return result end
+end
+local function homeReady()
+  local p=get(CS.Torappu.UI,'UIPageController')
+  local name=get(p,'activePageName')
+  return get(p,'isTransiting')~=true and (not name or name=='home')
+end
+function H:findHome(force)
+  if homeReady() then return self:find('UI.Home.HomeMainState',true,force) end
+end
+function H:findSettings() return self:find('UI.Setting.SettingState',true) end
+function H:selectContext()
+  local c,ui=B.context()
+  if c then
+    if stateLive(ui) then
+      local auto=get(c,'isAutoChessMode')==true
+      if auto then
+        local countdown=self:find('UI.AutoChess.Battle.AutoChessBattleUICountdownPanel')
+        local hud=self:find('UI.AutoChess.Battle.AutoChessBattleUIHUDInfoPanel')
+        return {kind='stronghold',id=c,c=c,ui=ui,round=get(countdown,'_viewContainer'),info=get(hud,'_playerInfoView')}
+      end
+      if playing(c,ui) then return {kind='battle',id=c,c=c,ui=ui} end
+    end
+    -- A transitioning battle must not fall through to a stale menu instance.
+    return
+  end
+  local home=self:findHome()
+  if home then return {kind='home',id=home,home=home} end
+  local journal=self.M.runCurrent and not self.M.runStale and self:find('UI.Roguelike.RoguelikeStatusBar')
+  if journal and self.M.runCurrent and not self.M.runStale and self.layout:visibility(journal.transform) then
+    return {kind='journal',id=journal,map=journal}
+  end
+end
+function H:valid(ctx)
+  return ctx and self.scope==ctx.id and not self.M.visible and self:validScene(ctx)
+end
+function H:validScene(ctx)
+  if ctx.c then
+    local c,ui=B.context()
+    return ctx.c==c and ctx.ui==ui and stateLive(ui) and not blockingBattle(ui)
+      and ((ctx.kind=='stronghold')==(get(c,'isAutoChessMode')==true))
+      and get(c,'isFinished')~=true and (ctx.kind=='stronghold' or playing(c,ui))
+  end
+  if B.context() or get(get(CS.Torappu.UI,'UIPageController'),'isTransiting')==true then return false end
+  if ctx.kind=='home' then return homeReady() and stateLive(ctx.home,true) end
+  return stateLive(ctx.map) and self.M.runCurrent~=nil and not self.M.runStale
+end
+function H:status()
+  return {enabled=self.enabled,context=self.kind,active=self.view,error=self.error or self.M.inputError,
+    settingsPending=self.waitSettings~=nil or (self.settingsOpen~=nil and not self.M.visible)}
+end
+function H:flash(message)
+  self.feedback=clean(message,140); self.feedbackUntil=B.clock()+3
+end
+function H:inputReady()
+  if get(get(CS.Torappu.UI,'UIPageController'),'isTransiting')==true then return false end
+  local blocked=get(DTNEXT_MAA_MALL,'blocked')
+  if blocked then
+    local ok,showing=pcall(blocked)
+    if ok and showing then return false end
+  end
+  return true
+end
+function H:action(run)
+  return function()
+    if not self:inputReady() then return end
+    local ok,reason=pcall(run)
+    if not ok then self:flash(reason) elseif type(reason)=='string' then self:flash(reason) end
+    self.next=0
+  end
+end
+function H:dock(ctx,id,anchor,rows,buttons,opt)
+  local t=self.layout.transform(anchor)
+  if not t then return end
+  opt=opt or {}
+  local targets={}
+  for i,row in ipairs(rows) do targets[i]=clean(row,i==1 and 160 or 190) end
+  local b={}
+  for i,action in ipairs(buttons or {}) do
+    local callback=action[2]
+    b[i]={action[1],type(callback)=='function' and self:action(callback) or nil}
+  end
+  local mounted=self.layout:dock(id,{anchor=t,rows=targets,buttons=b,state=opt.state,
+    w=opt.w,where=opt.where,preview=opt.preview,version=opt.version,
+    valid=opt.valid or function() return self:valid(ctx) end},self.avoid)
+  if mounted then self.view[id]=true end
+  return mounted
+end
+function H:key(id)
+  local mgr=self.C.manager()
+  if self.M.touchEnabled or not mgr or not mgr.HotkeyLabel then return '' end
+  return '  '..mgr:HotkeyLabel(id,true)
+end
+function H:enableChild(flag)
+  local mgr=assert(self.C.manager(),'插件未就绪')
+  local cfg=mgr:Get('battle')
+  if not cfg.enabled then assert(mgr:SetEnabled('battle',true)) end
+  if flag then assert(mgr:SetOption('battle',flag,true)) end
+end
+function H:toggle(key)
+  self.wanted[key]=not self.wanted[key]
+  if self.wanted[key] and combat[key] and key~='quickStats' and key~='quickBuffs' then
+    -- Use the same native control lane, not overlapping subwindows.
+    for _,id in ipairs({'quickBattle','quickTimeline','quickVideo'}) do if id~=key then self.wanted[id]=false end end
+  end
+  self.deleteFrame=nil;self.feedback=nil;self.feedbackUntil=nil
+  self.layout:cancel(self.layout.down);self.next=0
+end
+function H:open(key)
+  if key=='overlayToggle' then
+    if self.settingsOpen or self.waitSettings or self.M.visible then self:closeSettings();return true end
+    self.enabled=not self.enabled;self.layout:destroy();self.view={};self.next=0;return true
+  end
+  if not self:inputReady() then return false end
+  if key=='quickBindings' then
+    if self.M.touchEnabled then return false end
+    if self.settingsOpen or self.waitSettings then self:closeSettings();return true end
+    return self:requestSettings('hotkeys')
+  end
+  if self.settingsOpen or self.waitSettings then return false end
+  local ctx=self:selectContext()
+  if not ctx or (combat[key] and ctx.kind~='battle' and ctx.kind~='stronghold')
+    or (combat[key] and not playing(ctx.c,ctx.ui))
+    or (not combat[key] and routes[key]~=ctx.kind) or not self:validScene(ctx) then return false end
+  self.enabled=true
+  if self.scope~=ctx.id or self.kind~=ctx.kind then self:changeScope(ctx) end
+  self:toggle(key)
+  return true
+end
+function H:changeScope(ctx)
+  self.layout:destroy()
+  self.lastRound=nil;self.scope=ctx and ctx.id
+  self.kind=ctx and ctx.kind
+  self.wanted={};self.frameSession=nil;self.framePoint=nil;self.statsSkill=false;self.controlDeck=nil
+  self.buffOffset=0;self.buffFilter=1;self.statOffset=0;self.statOrder='damage';self.deleteFrame=nil;self.waveGroup=nil;self.feedback=nil;self.feedbackUntil=nil;self.alertAt=nil;self.alert=nil;self.enemyBar=nil;self.enemyUid=nil
+end
+local function battleAnchors(self,ctx)
+  local top=get(ctx.ui,'_topBar')
+  local status=get(top,'m_currentBasicStatus')
+  local x=self.layout.transform
+  local bar=x(get(status,'container'))
+  local speed=x(get(top,'_speedSwitcher')) or x(get(top,'speedSwitcher'))
+  local pause=x(get(top,'_pauseUIButton')) or x(get(top,'pauseUIButton'))
+  local costs=x(get(ctx.ui,'_costPanel'))
+  add(self.avoid,bar,speed,pause,costs,x(get(ctx.ui,'_enemyBossInfo')),x(get(ctx.ui,'m_enemyBossInfo')),
+    x(get(status,'goBossCountDownNormal')),x(get(status,'goBossCountDownRed')),x(get(status,'practiceHint')))
+  return bar,speed,pause
+end
+function H:clearEnemy()
+  self.enemyBar=nil;self.enemyUid=nil;self.nextEnemyScan=nil;self.view.inspect=nil
+  self.layout:release('inspect')
+end
+function H:healthAnchor(enemy,uid)
+  local slider=self.enemyBar
+  if self.enemyUid==uid and stateLive(slider) and get(slider,'m_enemy')==enemy then
+    return self.layout.transform(slider)
+  end
+  local now=B.clock()
+  if self.enemyUid==uid and now<(self.nextEnemyScan or 0) then return end
+  self.enemyUid=uid;self.enemyBar=nil;self.nextEnemyScan=now+.5
+  local ok,result=pcall(function()
+    local kind=CS.Torappu.Battle.UI.UIHudEnemyHpSlider
+    B.privateAccess(kind)
+    local all=CS.UnityEngine.Object.FindObjectsOfType(typeof(kind))
+    local found
+    if all.Length>2048 then return end
+    for i=0,all.Length-1 do
+      local item=all[i]
+      if stateLive(item) and get(item,'m_enemy')==enemy then
+        if found then return end
+        found=item
+      end
+    end
+    return found
+  end)
+  if ok and result then self.enemyBar=result;return self.layout.transform(result) end
+end
+function H:inspect(ctx,bar)
+  local p=plugin('enemy-inspector')
+  local d=get(p,'info')
+  local target=get(p,'enemy')
+  if not d or not p.enabled or p.controller~=ctx.c or not target or get(target,'instanceUid')~=p.uid
+    or get(target,'isAlive')~=true then return end
+  local hp=self:healthAnchor(target,p.uid)
+  local rows={clean(d.name,38)..'   '..metric(d.hp)..' / '..metric(d.maxHp),
+    '攻击 '..metric(d.atk)..'   防御 '..metric(d.def)..'   法抗 '..value(d.res),
+    '移速 '..value(d.move)..'   重量 '..value(d.weight)..'   阻挡 '..value(d.block)}
+  local left=d.position=='left-top' or d.position=='left-middle'
+  local side=left and 'left' or 'right'
+  local pos=d.position=='left-middle' or d.position=='right-middle' or get(plugin('enemy-hp'),'enabled')
+  if hp then
+    B.privateAccess(typeAt('UI.UITextSlider'))
+    add(self.avoid,self.layout.transform(get(self.enemyBar,'_text')))
+  end
+  if hp and self:dock(ctx,'inspect',hp,rows,nil,{w=284,state='warn',
+    where=pos and {side,'above','below'} or {'above',side,'below'}}) then return end
+  -- Some enemies intentionally have no visible HP bar. In that case their
+  -- identity belongs in the native enemy counter rather than a detached card.
+  self:dock(ctx,'inspect',bar,rows,nil,{w=302,state='warn',where={left and 'left-below' or 'right-below',side,'below'}})
+end
+function H:clock(ctx,bar)
+  local p=plugin('battle-tools')
+  if not get(p,'enabled') or p.controller~=ctx.c or not get(p.options,'showTime') then return end
+  if B.alive(get(get(p,'panel'),'root')) then return end
+  local current=get(get(ctx.ui,'_topBar'),'m_currentBasicStatus')
+  if stateLive(get(current,'remainingTimeText')) then return end
+  local t=p.hud and p.hud.time
+  if t and bar then
+    self:dock(ctx,'clock',bar,{DTNEXT_BATTLE_UI.clock(t)},nil,{w=78,where={'right','left','below'}})
+  end
+end
+function H:stats(ctx,bar)
+  local meter=plugin('battle-stats')
+  local wanted=self.wanted.quickStats
+  if not wanted and not get(meter,'enabled') then return end
+  local bound=self:key('quickStats')
+  local s=meter and get(meter,'battle')
+  local same=s and get(s,'controller')==ctx.c and get(meter,'enabled')==true
+  local d
+  if same then
+    if wanted then d=method(meter,'view',self.statOrder or 'damage',self.statsSkill and 0 or self.statOffset,3)
+    else
+      -- Avoid sorting and allocating the entire operator roster on every tick.
+      d={status='running',damage=s.damage,healing=s.heal,partial=s.partial or num(s.omitted)>0
+        or num(s.callbackDrops)>0 or num(s.decodeErrors)>0 or num(s.missingTiming)>0}
+    end
+  end
+  local rows,state={},'normal'
+  local actions={}
+  if d and d.status=='running' then
+    local total=metric(d.damage); local heal=metric(d.healing)
+    rows[1]='总伤 '..total..'  /  总治疗 '..heal..(d.partial and '  ·  部分' or '')
+    state=d.partial and 'warn' or 'live'
+    if wanted then
+      local page=d
+      if self.statsSkill then
+        local skill=method(meter,'skillView',self.statOffset,3) or {}
+        page=skill
+        if skill.partial and not d.partial then rows[1]=rows[1]..'  ·  部分';state='warn' end
+        for _,r in ipairs(skill.rows or {}) do
+          rows[#rows+1]=clean(r.name,24)..' · '..clean(r.skillName,24)..'  '..metric(r.damage)..'  杀 '..value(r.kills)
+              ..'  DPS '..metric(r.avgDps)..'  HPS '..metric(r.avgHps)
+        end
+        if #rows==1 then rows[2]='等待原生技能记录' end
+      else
+        for _,r in ipairs(d.rows or {}) do
+          rows[#rows+1]=clean(r.name,26)..'   DPS '..metric(r.avgDps)..'   HPS '..metric(r.avgHps)
+              ..'   峰值 '..metric(r.peakDps)..'/'..metric(r.peakHps)
+        end
+        if #rows==1 then rows[2]='等待原生伤害／治疗事件' end
+      end
+      actions[1]={self.statsSkill and '整场' or '技能',function()
+        self.statsSkill=not self.statsSkill;self.statOffset=0
+      end}
+      if not self.statsSkill then
+        actions[#actions+1]={self.statOrder=='damage' and '按治疗' or '按伤害',function()
+          self.statOrder=self.statOrder=='damage' and 'healing' or 'damage'; self.statOffset=0
+        end}
+      end
+      if page.nextOffset or self.statOffset>0 then
+        actions[#actions+1]={page.nextOffset and '下一组' or '首组',function() self.statOffset=page.nextOffset or 0 end}
+      end
+    end
+  else
+    rows[1]=get(meter,'error') and '输出统计不可用' or (get(meter,'enabled') and '等待本场统计' or '输出统计未启用')
+    if wanted and not get(meter,'enabled') and meter then
+      actions[1]={'启用',function() self:enableChild('statsEnabled') end}
+    end
+  end
+  if wanted or self.M.touchEnabled then
+    actions[#actions+1]={wanted and '收起' or '统计',function() self:toggle('quickStats') end}
+  else rows[1]=rows[1]..bound end
+  self:dock(ctx,'combat-stats',bar,rows,actions,{w=wanted and 406 or 290,where={'left-below','left','below'},state=state})
+end
+function H:buffs(ctx,bar)
+  local p=plugin('battle-buffs')
+  local data=get(p,'enabled') and get(p,'controller')==ctx.c and get(p,'data') or nil
+  local wanted=self.wanted.quickBuffs
+  if not wanted and not (data and num(get(p,'untilTime',0))>B.clock()) then return end
+  local rows,actions={},{}
+  if data then
+    local n=data.counts or {}
+    rows[1]=string.format('%s  词条 %d  ·  编队 %d  ·  在场 %d',data.late and '增益（较晚采样）' or '入场增益',
+      num(n.global),num(n.card),num(n.unit))
+    if #(data.issues or {})>0 then rows[1]=rows[1]..' · 部分' end
+    local effects=data.rows or {}
+    if wanted then
+      local groups={'all','global','card','unit'}
+      local names={'全部','词条','编队','在场'}
+      local filter=self.buffFilter or 1
+      if filter>1 then
+        local keep={}
+        for _,row in ipairs(effects) do if row.group==groups[filter] then keep[#keep+1]=row end end
+        effects=keep
+      end
+      local count=#effects
+      if count==0 then rows[2]='此组暂无已读取的效果' end
+      actions[1]={names[filter],function() self.buffFilter=filter%4+1;self.buffOffset=0 end}
+      local offset=math.min(self.buffOffset or 0,math.max(0,math.floor((count-1)/3)*3))
+      for i=offset+1,math.min(count,offset+3) do
+        local row=effects[i]
+        rows[#rows+1]=clean(row.target and (row.target..'  /  ') or '',23)..clean(row.key or '无标识',65)
+          ..(row.stacks and (' ×'..row.stacks) or '')..(row.remaining and string.format(' %.1fs',row.remaining) or '')
+      end
+      if count>3 then actions[2]={'下一组',function() self.buffOffset=(offset+3)% (math.ceil(count/3)*3) end} end
+    elseif data.preview then rows[2]=data.preview end
+  else
+    rows[1]=get(p,'error') and '入场增益不可用' or (get(p,'enabled') and '等待下次入场采样' or '入场增益未启用')
+    if wanted and p and not get(p,'enabled') then actions[1]={'启用',function() self:enableChild('buffsEnabled') end} end
+  end
+  if not wanted then rows[1]=rows[1]..self:key('quickBuffs') end
+  if wanted or self.M.touchEnabled then
+    actions[#actions+1]={wanted and '收起' or '增益',function() self:toggle('quickBuffs') end}
+  end
+  self:dock(ctx,'combat-buffs',bar,rows,actions,{w=wanted and 370 or 318,where={'right-below','right','above'},state=data and 'live' or 'normal'})
+end
+function H:controls(ctx,speed,pause)
+  local actions={}
+  local key=self.wanted.quickBattle
+  local target=speed or pause
+  if key then
+    local tool=plugin('battle-tools')
+    local enabled=get(tool,'enabled')==true and get(tool,'controller')==ctx.c and playing(ctx.c,ctx.ui)
+    if enabled then
+      local view=self.controlDeck or 1
+      local lists={{{'常规','normal'},{'单帧','single'},{'双帧','double'},{'推进','step'}},
+        {{'按住','hold'},{'松开','release'},{'血量','hp'},{'选敌','inspect'}},
+        {{'还原','speed-reset'},{'3×','speed3','allow3x'},{'16×','speed16','allow16x'}}}
+      for _,a in ipairs(lists[view]) do
+        actions[#actions+1]={a[1],(not a[3] or get(tool.options,a[3])==true) and function()
+          if get(tool,'controller')==ctx.c and get(tool,'enabled')==true then tool:action(a[2]) end
+        end or nil}
+      end
+      actions[#actions+1]={'更多',function() self.controlDeck=view%#lists+1 end}
+    elseif tool and not tool.enabled then
+      actions[1]={'启用',function() self:enableChild(self.C.manager().battleEnableKeys['battle-tools']) end}
+    end
+    actions[#actions+1]={'收起',function() self:toggle('quickBattle') end}
+    local rows={'战斗辅助  /  '..(enabled and ({normal='常规',single='单帧',double='双帧',hold='按住运行',release='松开运行'})[tool.mode] or '未启用'),
+      get(tool,'hud') and tool.hud.time and ('作战时间 '..DTNEXT_BATTLE_UI.clock(tool.hud.time,true)..'   逻辑帧 '..value(tool.hud.tick))
+        or '战斗中可调速或按帧推进'}
+    self:dock(ctx,'battle',target,rows,actions,{w=340,where={'right-below','below','left'},state='focus',version=tostring(self.controlDeck)})
+  elseif self.M.touchEnabled and not (self.wanted.quickTimeline or self.wanted.quickVideo) then
+    self:dock(ctx,'battle-entry',target,{},{
+      {'辅助',function() self:toggle('quickBattle') end},
+      {'统计',function() self:toggle('quickStats') end},
+      {'增益',function() self:toggle('quickBuffs') end},
+      {'存档',function() self:toggle('quickTimeline') end},
+      {'录制',function() self:toggle('quickVideo') end},
+    },{w=340,where={'right-below','below','left'}})
+  end
+end
+function H:timeline(ctx,pause)
+  if not self.wanted.quickTimeline then return end
+  local p=plugin('battle-timeline')
+  local d=get(p,'enabled') and method(p,'view') or {}
+  local points=d.points or {}
+  if d.sessionId~=self.frameSession then self.frameSession=d.sessionId;self.framePoint=nil;self.deleteFrame=nil end
+  local selected,index
+  for i,point in ipairs(points) do if point.id==self.framePoint then selected,index=point,i end end
+  if not selected and #points>0 then index=#points; selected=points[index]; self.framePoint=selected.id end
+  if #points==0 then self.framePoint=nil end
+  local rows={string.format('帧存档  /  %s 帧    %d / %d',value(d.tick),#points,d.limit or 24)}
+  if selected then rows[#rows+1]=string.format('%d/%d  ·  第 %d 帧  ·  分支 %s',index,#points,selected.tick,value(selected.branchId)) end
+  local name=self.feedbackUntil and self.feedbackUntil>B.clock() and self.feedback or d.message
+  if not name then name=not get(p,'enabled') and '仅本机单人演习。请先启用帧存档。'
+    or (d.capturing and '正在获取画面') or (d.canPause and '先暂停，再保存或读取') end
+  if name and name~='' then rows[#rows+1]=name end
+  local active=get(p,'enabled') and not d.busy and not d.capturing
+  local function perform(kind,id)
+    local fresh=assert(method(p,'view'),'帧存档状态已变化')
+    assert(get(p,'enabled') and d.sessionId==fresh.sessionId and not fresh.busy and not fresh.capturing,'帧存档状态已变化')
+    if id then
+      local matched=false
+      for _,point in ipairs(fresh.points or {}) do
+        if point.id==id and point.tick==selected.tick then matched=true;break end
+      end
+      assert(matched and self.framePoint==id,'帧存档已变化')
+    end
+    assert((kind=='pause' and fresh.canPause) or (kind=='save' and fresh.canSave)
+      or (id and fresh.canAct),'当前不可执行')
+    local ok,reason=p:action(kind,id); assert(ok,reason)
+    if kind=='save' or kind=='delete' then self.framePoint=nil end
+    self.deleteFrame=nil
+    return reason
+  end
+  local buttons={}
+  if not get(p,'enabled') and p then buttons[#buttons+1]={'启用',function() self:enableChild('timelineEnabled') end} end
+  if get(p,'enabled') then
+    buttons[#buttons+1]={d.canPause and '暂停' or '保存',active and (d.canPause or d.canSave)
+      and function() return perform(d.canPause and 'pause' or 'save') end or nil}
+    buttons[#buttons+1]={'切换帧',#points>=2 and active and function()
+      self.framePoint=points[index%#points+1].id;self.deleteFrame=nil;self.feedbackUntil=nil
+    end or nil}
+    if selected and active and d.canAct then
+      buttons[#buttons+1]={'读取',function() return perform('jump',selected.id) end}
+      buttons[#buttons+1]={'分支',function() return perform('fork',selected.id) end}
+      local armed=self.deleteFrame==selected.id and self.deleteSession==d.sessionId and B.clock()<self.deleteUntil
+      buttons[#buttons+1]={armed and '确认删' or '删除',function()
+        if armed and B.clock()<self.deleteUntil then return perform('delete',selected.id) end
+        self.deleteFrame=selected.id;self.deleteSession=d.sessionId;self.deleteUntil=B.clock()+3
+        return '再次点「确认删」删除第 '..selected.tick..' 帧'
+      end}
+    end
+  end
+  buttons[#buttons+1]={'收起',function() self:toggle('quickTimeline') end}
+  local preview
+  if selected and p and d.canAct and not d.busy then
+    local ok,texture,width,height=pcall(p.thumbnail,p,selected.id)
+    if ok and texture then preview={texture=texture,width=width,height=height} end
+  end
+  local opt={w=340,where={'right-below','below','left'},state=d.busy and 'warn' or 'focus',preview=preview,
+    version=table.concat({value(d.sessionId),value(self.framePoint),tostring(d.canPause)},':')}
+  if not self:dock(ctx,'combat-timeline',pause,rows,buttons,opt) and preview then
+    opt.preview=nil;self:dock(ctx,'combat-timeline',pause,rows,buttons,opt)
+  end
+end
+function H:video(ctx,speed)
+  local p=DTNEXT_BATTLE_VIDEO
+  if not self.wanted.quickVideo and not get(p,'session') then return end
+  local d=method(p,'status') or {}
+  local rows={}
+  local buttons={}
+  if d.recording then
+    local seconds=math.max(0,math.floor(B.clock()-num(get(get(p,'session'),'start',B.clock()))))
+    rows[1]=string.format('●  录制   %02d:%02d',math.floor(seconds/60),seconds%60)
+  else rows[1]=d.active and '正在保存作战视频' or (d.path and '作战视频已导出' or '作战视频') end
+  if self.wanted.quickVideo then
+    rows[2]=(self.feedbackUntil and self.feedbackUntil>B.clock() and self.feedback) or d.error
+      or (d.recording and '离开本场时自动保存' or (d.canStart and '仅录制此战 · 不录制声音'
+      or (d.path and 'AVI · 可复制保存路径' or '进入本机单人战斗后可录制')))
+    buttons[1]={d.recording and '停止并保存' or '录制', (d.recording or d.canStart) and function()
+      local s=assert(method(p,'status'),'录制状态不可用')
+      if d.recording and s.recording then p:stop('已停止录制')
+      elseif not d.recording and s.canStart then p:start(); self.wanted.quickVideo=false
+      else error('录制状态已变化',0) end
+    end or nil}
+    local cfg=self.C.manager():Get('battle')
+    if cfg and not cfg.enabled and not d.active then
+      buttons[1]={'启用战斗插件',function() self:enableChild() end}
+    end
+    if d.path then buttons[#buttons+1]={'复制路径',function()
+      local s=method(p,'status')
+      if s and s.path and s.path==d.path then CS.UnityEngine.GUIUtility.systemCopyBuffer=s.path;return '路径已复制' end
+    end} end
+    buttons[#buttons+1]={'收起',function() self:toggle('quickVideo') end}
+  end
+  self:dock(ctx,'combat-video',speed,rows,buttons,{w=self.wanted.quickVideo and 336 or 128,
+    where=self.wanted.quickVideo and {'right-below','below','left'} or {'left','below','right','above'},
+    state=d.recording and 'record' or 'focus',version=tostring(d.recording)})
+end
+function H:battle(ctx)
+  local bar,speed,pause=battleAnchors(self,ctx)
+  self:inspect(ctx,bar);self:clock(ctx,bar)
+  self:timeline(ctx,pause or speed);self:controls(ctx,speed,pause);self:video(ctx,speed or pause)
+  local camera=plugin('battle-camera')
+  if get(camera,'enabled') and camera.showStatus and get(camera.session,'controller')==ctx.c then
+    self:dock(ctx,'battle-camera',pause or speed,{self.M.touchEnabled and '自由相机' or '自由相机  ·  F10 退出  /  Home 复位'},nil,
+      {w=self.M.touchEnabled and 102 or 254,where={'below','left-below','right-below','left','right'},state='focus'})
+  end
+  if self.wanted.quickBuffs and not self.wanted.quickStats then
+    self:buffs(ctx,bar);self:stats(ctx,bar)
+  else self:stats(ctx,bar);self:buffs(ctx,bar) end
+end
+local function maaLine(p,key,title)
+  local s=method(p,key)
+  if not s then return title..'  未启动',false end
+  local status=s.status or s.phase
+  local names={idle='待命',running='进行中',paused='已暂停',stopping='正在停止',stopped='已停止',queued='等待',
+    done='完成',finished='完成',completed='完成',failed='失败',error='异常'}
+  local progress=(s.total and s.completed) and ('  '..s.completed..'/'..s.total) or ''
+  return title..'  '..(names[status] or (status and clean(status,16) or '待命'))..progress
+    ..(type(s.message)=='string' and s.message~='' and (' · '..clean(s.message,46)) or ''),
+    status=='running' or status=='queued' or status=='paused' or status=='stopping'
+end
+function H:home(ctx)
+  local rect=self.layout.transform
+  local function entry(field)
+    local view=get(ctx.home,field)
+    local t=get(view,'transform')
+    if B.alive(t) then
+      local ok,button=pcall(function() return t:GetComponentInParent(typeof(CS.UnityEngine.UI.Button)) end)
+      if ok and rect(button) then return rect(button) end
+    end
+    return rect(view)
+  end
+  local building=rect(get(ctx.home,'_buildingEntry')) or rect(get(ctx.home,'_buildingTrackPoint'))
+  local mission=rect(get(ctx.home,'_missionEntry')) or rect(get(ctx.home,'_missionTrackPoint'))
+  local setting=entry('_settingTrackPoint') or rect(get(ctx.home,'_versionLabel'))
+  local recruitSlot=entry('_recruitTrackPoint')
+  local checkIn=entry('_checkInTrackPoint')
+  local energy=rect(get(ctx.home,'_apFloat')) or entry('_apItemTrackPoint')
+  self.avoid=add({},building,mission,setting,rect(get(ctx.home,'_shopEntry')),rect(get(ctx.home,'_friendEntry')),
+    recruitSlot,checkIn,energy,rect(get(ctx.home,'_nickname')),rect(get(ctx.home,'_handbookEntry')),
+    entry('_mailTrackPoint'),entry('_characterRepoTrackPoint'))
+  if self.enabled or self.M.touchEnabled then
+    local controls={{'工具箱',function() self:requestSettings() end}}
+    if self.M.touchEnabled then
+      controls[2]={self.enabled and '隐藏' or '显示',function() self:open('overlayToggle') end}
+    end
+    self:dock(ctx,'hud-entry',setting,{},controls,{w=self.M.touchEnabled and 178 or 102,where={'below','right','above','left'}})
+  end
+  if not self.enabled then return end
+  local maa=plugin('maa')
+  local infra,infraLive=maaLine(maa,'infrastStatus','基建')
+  local fight,fightLive=maaLine(maa,'fightView','作战')
+  local recruit,recruitLive=maaLine(maa,'recruitStatus','公招')
+  local wanted=self.wanted.quickMaa
+  if wanted or infraLive or fightLive or recruitLive then
+    local rows={get(maa,'enabled') and 'MAA · 作业进度' or 'MAA 集成未启用'}
+    if get(maa,'enabled') then
+      if wanted or infraLive then rows[#rows+1]=infra end
+      if wanted or fightLive then rows[#rows+1]=fight end
+      if wanted or recruitLive then rows[#rows+1]=recruit end
+    end
+    local buttons={}
+    if wanted or self.M.touchEnabled then buttons[1]={wanted and '收起' or '作业进度',function() self:toggle('quickMaa') end} end
+    if wanted then buttons[#buttons+1]={'管理',function() self:requestSettings('maa') end} end
+    local where=self.wanted.quickDaily and {'left','below','above'} or {'below','above','left'}
+    self:dock(ctx,'maa',building,rows,buttons,{w=wanted and 330 or 276,where=where,state='live'})
+  elseif self.M.touchEnabled then
+    self:dock(ctx,'maa',building,{'基建辅助'},{{'作业进度',function() self:toggle('quickMaa') end}},{w=164,where={'below','above','left'}})
+  end
+  local now=B.clock()
+  if not self.alertAt or now>=self.alertAt then
+    self.alertAt=now+1;self.alert=self.C.automation('alert_state',{})
+  end
+  local d=self.alert or {}
+  local r=d.recruit or {}
+  local text={}
+  local daily=self.wanted.quickDaily
+  local function remind(id,anchor,label,w)
+    if daily or not self:dock(ctx,id,anchor,{label},nil,{w=w,where={'right','below','left','above'},state='warn'}) then
+      text[#text+1]=label
+    end
+  end
+  if d.canCheckIn then remind('sign-in',checkIn,'可签到',62) end
+  if d.apFull then remind('ap',energy,'理智已满',80) end
+  if num(r.ready)>0 then remind('recruit',recruitSlot,'公招可收 '..r.ready,112) end
+  if daily or #text>0 or self.M.touchEnabled then
+    local rows={}
+    if daily or #text>0 then
+      rows[1]='今日  /  '..(#text>0 and table.concat(text,' · ') or d.available and '暂无提醒' or '等待游戏数据')
+    end
+    if daily then rows[2]=string.format('理智 %s/%s  ·  公招进行中 %d',value(d.ap),value(d.maxAp),num(r.busy)) end
+    local buttons={}
+    if daily or self.M.touchEnabled then buttons[1]={daily and '收起' or '速览',function() self:toggle('quickDaily') end} end
+    if daily then buttons[#buttons+1]={'速办',function() self:requestSettings('home') end} end
+    self:dock(ctx,'home',mission,rows,buttons,{w=daily and 336 or (#text>0 and 278 or 138),where={'below','above','left'},state=#text>0 and 'warn' or 'normal'})
+  end
+end
+function H:stronghold(ctx)
+  local rect=self.layout.transform
+  local round,info=rect(ctx.round),rect(ctx.info)
+  add(self.avoid,round,info)
+  local p=plugin('stronghold-helper')
+  local expanded=self.wanted.quickStronghold
+  if (round or info) and (expanded or get(p,'enabled') or self.M.touchEnabled) then
+    local d=get(p,'enabled') and method(p,'view') or {}
+    local s=d.snapshot
+    local rows,buttons={},{}
+    if not get(p,'enabled') then
+      rows[1]='卫戍辅助未启用'
+      if expanded and p then
+        buttons[1]={'启用',function() assert(self.C.manager():SetEnabled('stronghold-helper',true)) end}
+      end
+    elseif not d.available or not s then rows[1]='卫戍协议  /  '..clean(d.reason or '等待回合数据',70)
+    else
+      local e=s.economy or {}
+      rows[1]=string.format('回合 %s   ·   金币 %s   ·   生命 %s%s',value(s.round),value(e.coins),value(e.hp),d.stale and '   上次' or '')
+      if self.lastRound~=s.round then self.waveGroup=1;self.lastRound=s.round end
+      if expanded then
+        local waves=d.waves or {};local list=waves.rounds or {}
+        local index=math.min(self.waveGroup or 1,#list)
+        local wave=list[index]
+        if waves.available and wave then
+          rows[2]=string.format('第 %d 回合敌波  ·  %d 敌人',wave.round,wave.total)
+          for i=1,math.min(2,#(wave.actions or {})) do
+            local row=wave.actions[i]
+            rows[#rows+1]=clean(row.name or row.enemyKey,46)..'  ×'..value(row.count)
+          end
+          if #list>1 then buttons[1]={'下一回合',function() self.waveGroup=index%#list+1 end} end
+        else rows[2]=waves.reason or '暂无本局敌波数据' end
+        if info and round then
+          local t=method(p,'teammates',false)
+          local names={}
+          if t and t.round==s.round then
+            for _,player in ipairs(t.players or {}) do
+              names[#names+1]=string.format('%s 号  %s · %s',value(player.seat),value(player.state),value(player.connection))
+            end
+          end
+          if #names>0 then self:dock(ctx,'team',info,names,nil,{w=232,where={'below','left','above'}}) end
+        end
+      end
+    end
+    if expanded or self.M.touchEnabled then
+      buttons[#buttons+1]={expanded and '收起' or '回合信息',function() self:toggle('quickStronghold') end}
+    end
+    local opts={w=expanded and 340 or 266,where={'below','right','left'},state=d.available and 'live' or 'normal'}
+    if not self:dock(ctx,'stronghold-helper',round,rows,buttons,opts) then
+      self:dock(ctx,'stronghold-helper',info,rows,buttons,opts)
+    end
+  end
+  if playing(ctx.c,ctx.ui) then self:battle(ctx) end
+end
+function H:journal(ctx)
+  local s=self.M.runCurrent
+  if not s then return end
+  local rows={string.format('局内记录  金币 %s  ·  藏品 %s  ·  %s',
+    value(s.gold),value(s.inventory and s.inventory.relics),value(s.zone and s.zone.key))}
+  if self.wanted.quickJournal then
+    rows[2]=string.format('生命 %s/%s  ·  节点 %s',value(s.hp and s.hp.current),value(s.hp and s.hp.max),value(s.map and s.map.nodes))
+    rows[3]=string.format('本次记录 %d 条',self.M.runLog and #self.M.runLog or 0)
+  end
+  local buttons={}
+  if self.wanted.quickJournal or self.M.touchEnabled then buttons[1]={self.wanted.quickJournal and '收起' or '展开',function() self:toggle('quickJournal') end} end
+  self:dock(ctx,'runjournal',ctx.map,rows,buttons,{w=336,where={'right-below','below','above'},state='live'})
+end
+-- Reuse the native category content, not a separate screen-space canvas.
+function H:beginSettings(state)
+  local keys=typeAt('UI.Setting.SettingCategory')
+  local panel=get(state,'_settingPanel')
+  local wanted=get(keys,self.M.touchEnabled and 'OTHERS' or 'PC_KEY')
+  if not panel or not wanted then return false end
+  local ok=pcall(function() panel:SelectCategory(wanted) end)
+  if not ok then return false end
+  self.settingsOpen=state; self.settingDeadline=B.clock()+1.5
+  self.waitSettings=nil;self.next=0
+  return true
+end
+function H:requestSettings(page)
+  if self.settingsOpen or self.waitSettings then return false end
+  local settings=self:find('UI.Setting.SettingState',true,true)
+  self.requestedPage=page
+  if settings then return self:beginSettings(settings) end
+  local home=self:findHome(true)
+  if not home or B.context() then return false end
+  local ok=pcall(function() home:EventOnSettingClick() end)
+  if ok then self.waitSettings=B.clock()+3;self.next=0 end
+  return ok
+end
+function H:settingsLive()
+  local l=self.lease
+  return l and stateLive(self.settingsOpen,true) and self.layout.live(l.host)
+     and get(self.settingsOpen,l.field)==l.owner and B.alive(self.M.root)
+     and self.M.root.transform.parent==l.host and self.M.root.activeInHierarchy
+end
+function H:closeSettings()
+  local old=self.lease; self.lease=nil
+  self.settingsOpen=nil;self.waitSettings=nil;self.settingDeadline=nil;self.requestedPage=nil
+  self.next=0
+  if self.M.root or self.M.visible then self.M:Unmount() end
+  if old then
+    for _,go in ipairs(old.hidden) do
+      if B.alive(go) and get(go,'activeSelf')==false then pcall(function() go:SetActive(true) end) end
+    end
+  end
+end
+function H:settings()
+  local now=B.clock()
+  if self.waitSettings then
+    if now>self.waitSettings then self:closeSettings();return false end
+    local s=self:findSettings()
+    if not s or not self:beginSettings(s) then return true end
+  end
+  local state=self.settingsOpen
+  if not state then return false end
+  if self.lease then
+    if not self:settingsLive() or not self.M:FitSettings(self.lease.host) then self:closeSettings() end
+    return true
+  end
+  local field=self.M.touchEnabled and '_panelOthers' or '_panelPCKey'
+  local owner=get(state,field)
+  local host=self.layout.transform(owner)
+  if not host or not stateLive(state,true) or not self.layout:visibility(host,true) then
+    if now>self.settingDeadline or not B.alive(state) then self:closeSettings() end
+    return true
+  end
+  local contents={}
+  if self.M.touchEnabled then
+    local size=num(host.childCount)
+    if size>48 then self:closeSettings();return true end
+    for i=0,size-1 do
+      local go=host:GetChild(i).gameObject
+      if go.activeSelf then contents[#contents+1]=go end
+    end
+  else
+    local kind=typeAt('UI.Setting.PCKeySettingView')
+    local view=kind and host.gameObject:GetComponentInChildren(typeof(kind),true)
+    local go=get(view,'gameObject')
+    if B.alive(go) and go~=host.gameObject and go.activeSelf then contents[1]=go end
+  end
+  if #contents==0 then
+    if now>self.settingDeadline then self:closeSettings() end
+    return true
+  end
+  -- Commit only after all toolkit controls were constructed in the exact tab.
+  self.M:Mount(host,self.requestedPage)
+  self.lease={hidden={},host=host,owner=owner,field=field}
+  for _,go in ipairs(contents) do
+    self.lease.hidden[#self.lease.hidden+1]=go;go:SetActive(false)
+  end
+  return true
+end
+function H:update(stamp)
+  if stamp<self.next or not B.alive(self.M.font) then return end
+  self.next=stamp+.18;self.error=nil
+  self.layout:begin();self.view={};self.avoid={}
+  if self:settings() then
+    self.kind='settings';self.scope=nil
+    if self.M.visible then self.view[self.M.selected]=true end
+  else
+    local ctx=self:selectContext()
+    if self.scope~=(ctx and ctx.id) or self.kind~=(ctx and ctx.kind) then self:changeScope(ctx) end
+    if ctx and self:valid(ctx) and (self.enabled or ctx.kind=='home' and self.M.touchEnabled) then
+      self[ctx.kind](self,ctx)
+    end
+  end
+  self.layout:finish()
+end
+function H:destroy()
+  self:closeSettings();self.layout:destroy();self.view={}
+end
+function H:cancel(down) self.layout:cancel(down) end
+function H:pointer(x,y,down) return self.layout:pointer(x,y,down) end
+function H:block(input)
+  if not input.focused or not input.width or not input.height or input.width<=0 or input.height<=0 then return false end
+  local screen=CS.UnityEngine.Screen
+  return self.layout:hit(input.x*screen.width/input.width,(input.height-input.y)*screen.height/input.height)~=nil
+end
+DTNEXT_UI_INLINE_HUD=H
+return H

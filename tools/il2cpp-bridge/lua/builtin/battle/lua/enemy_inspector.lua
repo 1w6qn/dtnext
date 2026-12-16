@@ -1,6 +1,5 @@
 local B=DTNEXT_BATTLE
-local M={name='enemy-inspector',enabled=false,needsInput=true,options={},nextRefresh=0,expires=0,
-  panel=B.panel('EnemyInspector',24,-160,360,310)}
+local M={name='enemy-inspector',enabled=false,needsInput=true,options={},nextRefresh=0,expires=0}
 local function sameColor(a,b)
   return a and b and a.r==b.r and a.g==b.g and a.b==b.b and a.a==b.a
 end
@@ -20,23 +19,24 @@ function M:stopRoute()
 end
 function M:clear()
   self:unhighlight(); self:stopRoute(); self.enemy,self.uid=nil,nil; self.expires=0
-  if self.panel.view then self.panel.view:updateCard(nil,nil) else B.show(self.panel,nil) end
+  self.info=nil;self.nextRefresh=0
+  local hud=DTNEXT_OVERLAY and DTNEXT_OVERLAY.inline
+  if hud and hud.enemyUid then hud:clearEnemy() end
 end
 function M:summary(enemy)
   local value=self.summaryModel or {}; self.summaryModel=value
-  value.position=self.panel.placement
+  value.position=self.options.inspectorPosition
   value.name=B.get(B.get(enemy,'data'),'name','敌方单位')
   for target,key in pairs({hp='hp',maxHp='maxHp',atk='atk',def='def',res='magicResistance',move='moveSpeed',weight='massLevel',block='blockVolume'}) do value[target]=B.number(B.get(enemy,key)) end
   return value
 end
 function M:configure(options)
   self.options=options
-  self.panel.placement=options.inspectorPosition or 'right-top'
   if not options.highlight then self:unhighlight() end
   if not options.showRoute then self:stopRoute() end
 end
 function M:enable() self.enabled=true; self.error=nil end
-function M:disable() self.enabled=false; self:clear(); B.destroy(self.panel) end
+function M:disable() self.enabled=false; self:clear() end
 function M:select(controller,input)
   if not input.width or input.width<=0 or input.height<=0 then return end
   local U=CS.UnityEngine; local camera=U.Camera.main; if not B.alive(camera) then return end
@@ -72,28 +72,6 @@ function M:select(controller,input)
     self.routeError=not ok and tostring(err) or nil
   end
 end
-function M:description(enemy)
-  local data=B.get(enemy,'data'); local lines={}
-  local function add(label,value) lines[#lines+1]=label..tostring(value or '—') end
-  add('',B.get(data,'name','敌人')); add('ID  ',B.get(data,'key'))
-  local function stat(key) local n=B.number(B.get(enemy,key)); return n and string.format('%.2f',n) or '—' end
-  add('生命  ',stat('hp')..' / '..stat('maxHp'))
-  add('攻击 / 防御 / 法抗  ',stat('atk')..' / '..stat('def')..' / '..stat('magicResistance'))
-  local speed=B.number(B.get(enemy,'attackSpeed')); local attack=B.number(B.get(enemy,'baseAttackTime'))
-  add('移动 / 攻击间隔  ',stat('moveSpeed')..' / '..(speed and speed>0 and attack and string.format('%.3f s',attack*100/speed) or '—'))
-  add('阻挡体积 / 距离出口  ',stat('blockVolume')..' / '..stat('distToExit'))
-  add('重量 / 目标生命扣减  ',stat('massLevel')..' / '..stat('lifePointReduce'))
-  local pos=B.get(enemy,'footMapPosition'); add('位置  ',pos and tostring(pos) or '—')
-  local blocker=B.get(enemy,'blocker'); add('阻挡者  ',blocker and B.get(B.get(blocker,'data'),'charId',B.get(blocker,'instanceUid')) or '无')
-  local ability=B.get(enemy,'attackAbilityCasted'); add('当前攻击  ',B.get(ability,'searchName','无'))
-  local targets={}; B.each(B.get(ability,'castTargets'),16,function(target) targets[#targets+1]=tostring(B.get(target,'instanceUid','?')) end)
-  if #targets>0 then add('目标  ',table.concat(targets,', ')) end
-  add('',B.get(data,'description',''))
-  if self.routeError then add('路线不可用  ',self.routeError) end
-  local mgr=DTNEXT_MANAGER
-  add('','松开 '..(mgr and mgr.HotkeyLabel and mgr:HotkeyLabel('enemyInspect') or 'Z')..' 隐藏')
-  return table.concat(lines,'\n')
-end
 function M:frame(input)
   if not self.enabled then return end
   local c=B.context()
@@ -108,7 +86,7 @@ function M:frame(input)
     if B.get(self.enemy,'instanceUid')~=self.uid or not B.get(self.enemy,'isAlive',false) or B.clock()>self.expires then self:clear(); return end
     if B.clock()>=self.nextRefresh then
       self.nextRefresh=B.clock()+(self.options.refreshMs or 100)/1000
-      B.presentInspector(self.panel,self:summary(self.enemy),not DTNEXT_BATTLE_UI and self:description(self.enemy) or nil)
+      self.info=self:summary(self.enemy)
     end
   end
 end

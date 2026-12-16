@@ -46,6 +46,12 @@ function Session:wantsFrame()
     or (DTNEXT_BATTLE_VIDEO and DTNEXT_BATTLE_VIDEO.session~=nil) or false
 end
 function Session:frame(input)
+  B.pointerBlocked=false
+  local hud=DTNEXT_OVERLAY and DTNEXT_OVERLAY.inline
+  if hud and input.focused and (input.left or input.Z) then
+    local ok,blocked=pcall(hud.block,hud,input)
+    B.pointerBlocked=ok and blocked==true
+  end
   if DTNEXT_BATTLE_VIDEO then DTNEXT_BATTLE_VIDEO:frame() end
   if DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active() then
     DTNEXT_CLIENT_SOLVER.frame()

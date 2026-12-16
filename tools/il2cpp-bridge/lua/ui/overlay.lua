@@ -1,19 +1,11 @@
--- Native UGUI plugin manager, styled after the game's PRTS terminal. Input runs on the Unity main thread.
+-- The detailed toolkit is built only inside a native settings content slot.
 local preparing=DTNEXT_UI_RELOAD_PREPARE==true
 local old=not preparing and DTNEXT_OVERLAY or nil
-if old then
-  pcall(function() if old.CancelHotkey then old:CancelHotkey() end end)
-  pcall(function() if old.CloseMaaImport then old:CloseMaaImport() end end)
-  pcall(function() if old.CloseBattleEdit then old:CloseBattleEdit() end end)
-end
-if old and old.root then
-  pcall(function() old.root:SetActive(false); CS.UnityEngine.Object.Destroy(old.root) end)
-end
 local TOUCH=DTNEXT_PLATFORM=='android'
 local WINDOW=not TOUCH and DTNEXT_UI_WINDOW
 local NAV_ROWS,OPTION_ROWS,LOG_ROWS,NETWORK_ROWS=7,5,15,5
-local M={VERSION='3.5',wide=false,maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
-  panelWidth=1000,panelHeight=620,panelX=24,panelY=-160,fed=0,tick=0,textWrites=0,
+local M={VERSION='5.0',maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
+  panelWidth=1000,panelHeight=620,fed=0,tick=0,textWrites=0,
   selected='home',windowSession={},logOffset=0,navPage=0,nextProbe=0,nextRefresh=0,nextStatus=0,
   touchEnabled=TOUCH,
   category='home',feedback=nil,feedbackKind='status',feedbackUntil=0,nextHome=0,storyQuick=false,
@@ -54,23 +46,29 @@ for _,category in ipairs(CATEGORIES) do
   for _,id in ipairs(category.pages) do categoryForPage[id]=category.id end
 end
 
-local UI_FIELDS = { "root", "canvas", "scaler", "panel", "panelRect", "group",
-  "titleRect", "titleText", "hintText", "bodyText", "footerText", "footerMetrics",
+local UI_FIELDS = { "root", "panel", "panelRect", "group",
+  "titleText", "hintText", "bodyText", "footerText", "footerMetrics",
+  "sweepTail", "sweepCore", "navPageText", "optionPageText",
   "statusBox", "statusMark", "sidebarCaption", "detailTitle", "detailDescription", "detailStatus" }
+local UI_BUTTONS = { "prevNav", "nextNav", "enableButton", "resetButton", "prevOption", "nextOption" }
 
 local function built()
   for _, key in ipairs(UI_FIELDS) do
     if not alive(M[key]) then return false end
   end
+  for _, key in ipairs(UI_BUTTONS) do
+    if not M[key] or not alive(M[key].go) then return false end
+  end
   if #(M.categoryButtons or {})~=#CATEGORIES then return false end
   for _, b in ipairs(M.categoryButtons) do if not alive(b.go) then return false end end
   if #(M.nav or {})<NAV_ROWS then return false end
-  for _, nav in ipairs(M.nav) do if not alive(nav.go) or not alive(nav.status) then return false end end
+  for _,nav in ipairs(M.nav) do
+    if not alive(nav.go) or not alive(nav.status) or not alive(nav.binding) or not alive(nav.marker) then return false end
+  end
+  if not (M.dock and alive(M.dock.go) and alive(M.dock.binding)) then return false end
   if not pages:built() then return false end
   if M.editor and (not alive(M.editor.root) or not alive(M.editor.field) or not alive(M.editor.text)) then return false end
-  if TOUCH and (not alive(M.launcher) or not alive(M.launcherRect)) then return false end
-  if not TOUCH and not (M.widthButton and alive(M.widthButton.go)) then return false end
-  if not (M.sweepTail and alive(M.sweepTail.gameObject) and M.sweepCore and alive(M.sweepCore.gameObject)) then return false end
+  if M.battleEditor and (not alive(M.battleEditor.root) or not alive(M.battleEditor.field)) then return false end
   return alive(M.font) and alive(M.numberFont)
 end
 
@@ -87,22 +85,24 @@ local function discard(root,checked)
     cleanup(function() root:SetActive(false) end)
     cleanup(function() CS.UnityEngine.Object.Destroy(root) end)
   end
-  M.editor=nil; M.battleEditor=nil
+  M.editor=nil; M.battleEditor=nil; M.dock=nil
   for _, key in ipairs(UI_FIELDS) do M[key] = nil end
+  for _, key in ipairs(UI_BUTTONS) do M[key] = nil end
   pages:clear()
-  M.categoryButtons={}
-  M.desktopBounds=nil; M.desktopMultiplier=nil
-  M.widthButton=nil; M.sweepTail=nil; M.sweepCore=nil; M.sweep=nil
-  M.descriptionColor=nil; M.paintedStatus=nil
-  M.drag = nil
-  M.launcher=nil; M.launcherRect=nil; M.touchFinger=nil; M.touchGesture=nil; M.touchWait=true; M.touchBounds=nil; M.touchScale=nil
+  M.categoryButtons,M.controls,M.nav,M.rows,M.nodes={},{},{},{},{}
+  M.boundCamera=nil;M.embeddedBounds=nil
+  M.sweep=nil; M.descriptionColor=nil; M.paintedStatus=nil; M.paintedPage=nil
+  M.drag=nil; M.touchFinger=nil; M.touchWait=true
   M.alpha = 0
 end
 
+function M:Unmount()
+  M.visible=false;M.pendingRecruit=nil
+  if M.ClearServerConsoleProbe then pcall(M.ClearServerConsoleProbe,M) end
+  discard()
+end
 function M:Destroy()
-  if M.ClearServerConsoleProbe then M:ClearServerConsoleProbe() end
-  discard(nil,true)
-  M.visible=false
+  M.inline:destroy()
 end
 
 local function find_font(fonts, prefer)
@@ -191,54 +191,37 @@ function M:PaintSweep(now)
   streak(M.sweepTail,scan.opening and 260 or 148,1,.75,.12,.62)
   streak(M.sweepCore,scan.opening and 64 or 38,.57,.88,1,1)
 end
-function M:SetWide(value)
-  if TOUCH then return end
-  M.wide=value==true
-  if M.widthButton then
-    text(M.widthButton.label,M.wide and '缩小面板' or '放大面板')
-  end
-  M:FitDesktopOverlay(M.appliedScale)
-  M:StartSweep(false)
-end
-function M:Build()
-  if built() then return end
-  discard(); M.controls,M.nav,M.rows,M.nodes={},{},{},{}; M.appliedScale=nil; M.paintedStatus=nil
+function M:Prepare()
   if not (alive(M.font) and alive(M.numberFont)) then M.font,M.numberFont=resolve_fonts() end
-  if not alive(M.font) then error('找不到可用中文字体') end
+  if not alive(M.font) then error('找不到可用中文字体',0) end
+end
+function M:Mount(host,page)
+  discard()
+  M:Prepare()
+  M.visible=true
+  M.nextRefresh=0;M.nextNetwork=0;M.nextRng=0;M.nextMaa=0;M.nextHome=0;M.nextBlackstream=0
   local A=CS.UnityEngine.TextAnchor
   local W,H=M.panelWidth,M.panelHeight
   local root
   local ok,err=pcall(function()
-    local rootRect; root,rootRect=make_go('DTNextOverlayRoot',nil)
-    rootRect.anchorMin=CS.UnityEngine.Vector2(0,0); rootRect.anchorMax=CS.UnityEngine.Vector2(1,1)
-    rootRect.offsetMin=CS.UnityEngine.Vector2(0,0); rootRect.offsetMax=CS.UnityEngine.Vector2(0,0)
-    M.root=root; M.canvas=root:AddComponent(typeof(CS.UnityEngine.Canvas))
-    M.canvas.renderMode=CS.UnityEngine.RenderMode.ScreenSpaceOverlay; M.canvas.sortingOrder=30000
-    root:AddComponent(typeof(CS.UnityEngine.UI.GraphicRaycaster))
-    M.scaler=root:AddComponent(typeof(CS.UnityEngine.UI.CanvasScaler))
-    M.scaler.uiScaleMode=CS.UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize
-    M.scaler.referenceResolution=CS.UnityEngine.Vector2(1920,1080)
-    M.scaler.screenMatchMode=CS.UnityEngine.UI.CanvasScaler.ScreenMatchMode.MatchWidthOrHeight; M.scaler.matchWidthOrHeight=.5
-    if TOUCH then
-      M.scaler.uiScaleMode=CS.UnityEngine.UI.CanvasScaler.ScaleMode.ConstantPixelSize or 0
-      local launcher; launcher,M.launcherRect=make_image('TouchLauncher',root.transform,0,1,16,-16,72,72,tint('header'))
-      M.launcher=launcher.gameObject; launcher.raycastTarget=true
-      local caption=make_text('TouchLauncherText',M.launcher.transform,0,1,0,0,72,72,23,tint('yellow'),A.MiddleCenter)
-      text(caption,'DT')
-    end
-    M.panel,M.panelRect=make_go('DTNextOverlayPanel',root.transform)
-    place(M.panelRect,0,1,M.panelX,M.panelY,W,H)
+    local rootRect;root,rootRect=make_go('DTNext-SettingsPage',nil)
+    root:SetActive(false)
+    root:AddComponent(typeof(CS.UnityEngine.UI.LayoutElement)).ignoreLayout=true
+    rootRect:SetParent(host,false);root.layer=host.gameObject.layer
+    M.root=root
+    M.panel,M.panelRect=make_go('PluginSettings',rootRect)
+    place(M.panelRect,0,1,0,0,W,H)
     M.group=M.panel:AddComponent(typeof(CS.UnityEngine.CanvasGroup))
     M.group.blocksRaycasts=true; M.group.interactable=true; M.group.alpha=1
     local bg=box('Background',0,0,W,H,'bg'); bg.raycastTarget=true
-    box('Header',0,0,W,72,'header'); box('HeaderMark',20,23,4,26,'yellow')
-    local _,titleRect=box('DragArea',0,0,W,72,'clear'); M.titleRect=titleRect
-    M.titleText=label('Title',36,12,178,48,24,'white',A.MiddleLeft)
-    text(M.titleText,'插件面板')
-    if not TOUCH then
-      M.widthButton=button('WidthMode',W-210,16,84,40,M.wide and '缩小面板' or '放大面板',
-        function() M:SetWide(not M.wide) end,{style='tab',size=14,pad=6})
-    end
+    box('Header',0,0,W,72,'header')
+    box('Spine',20,20,6,32,'ember')
+    box('Notch',29,20,6,14,'mint')
+    box('Bead',29,37,6,6,'white')
+    M.titleText=label('Title',48,8,175,35,23,'white',A.MiddleLeft)
+    text(M.titleText,'插件工具箱')
+    local signature=label('TerminalSeries',49,42,166,18,12,'muted',A.MiddleLeft,M.numberFont)
+    text(signature,'DTNEXT   /   TOOLKIT')
     local hide=button('Hide',W-118,16,102,40,'收起',function() M:Toggle() end,{size=15,pad=4})
     M.hintText=hide.label
     M.hintText.resizeTextForBestFit=true; M.hintText.resizeTextMinSize=10; M.hintText.resizeTextMaxSize=15
@@ -248,7 +231,7 @@ function M:Build()
     M:StopSweep()
     M.categoryButtons={}
     local tabX,tabGap=240,4
-    local tabEnd=W-(TOUCH and 134 or 226)
+    local tabEnd=W-134
     local available=tabEnd-tabX-(#CATEGORIES-1)*tabGap
     for _,category in ipairs(CATEGORIES) do available=available-(category.extraWidth or 0) end
     local tabWidth=math.floor(available/#CATEGORIES)
@@ -261,15 +244,23 @@ function M:Build()
     end
     box('Sidebar',0,73,240,H-109,'sidebar'); box('SidebarRule',240,73,1,H-109,'line')
     M.sidebarCaption=label('SidebarCaption',24,90,192,28,15,'muted',A.MiddleLeft)
+    box('SidebarRail',218,99,6,6,'mint')
     for i=1,NAV_ROWS do
       local nav=button('Nav'..i,12,128+(i-1)*50,216,44,'',
         function() local id=M.nav[i].id; if id and id~=M.selected then M:Select(id) end end,
         {style='nav',align=A.MiddleLeft,pad=12,size=16})
       nav.label.resizeTextForBestFit=true; nav.label.resizeTextMinSize=11; nav.label.resizeTextMaxSize=16
-      nav.status=make_text('Nav'..i..'Status',nav.go.transform,0,1,146,0,60,44,13,tint('muted'),A.MiddleRight)
-      nav.marker=make_image('Nav'..i..'Marker',nav.go.transform,0,1,0,-9,3,26,tint('yellow'))
+      nav.status=make_text('Nav'..i..'Status',nav.go.transform,0,1,12,-23,80,19,12,tint('muted'),A.MiddleLeft)
+      nav.binding=make_text('Nav'..i..'Key',nav.go.transform,0,1,92,-22,112,20,13,tint('yellow'),A.MiddleRight)
+      nav.binding.resizeTextForBestFit=true; nav.binding.resizeTextMinSize=9; nav.binding.resizeTextMaxSize=13
+      nav.marker=make_image('Nav'..i..'Marker',nav.go.transform,0,1,0,0,4,44,tint('ember'))
       active(nav.marker.gameObject,false); M.nav[i]=nav
     end
+    M.dock=button('BindingsDock',12,522,216,48,TOUCH and '界面设置' or '快捷键设置',
+      function() if TOUCH then M:Select('ui') else M:ShowBindings() end end,{style='tab',align=A.MiddleLeft,size=15})
+    place(M.dock.label.rectTransform,0,1,12,0,86,48)
+    M.dock.binding=make_text('BindingsDockKey',M.dock.go.transform,0,1,100,0,104,48,14,tint('yellow'),A.MiddleRight)
+    M.dock.binding.resizeTextForBestFit=true; M.dock.binding.resizeTextMinSize=9; M.dock.binding.resizeTextMaxSize=14
     M.prevNav=button('PreviousPlugins',12,492,104,30,'‹  上一页',function() M.navPage=math.max(0,M.navPage-1); M.dirty=true; M.nextRefresh=0 end,{size=14})
     M.nextNav=button('NextPlugins',124,492,104,30,'下一页  ›',function() M.navPage=math.min((M.navPages or 1)-1,M.navPage+1); M.dirty=true; M.nextRefresh=0 end,{size=14})
     M.navPageText=label('PluginPage',12,528,216,22,13,'muted',A.MiddleCenter)
@@ -302,26 +293,31 @@ function M:Build()
       row.plus=button('Plus'..i,right-44,y+4,44,38,'+',function() M:Adjust(i,1,'plus') end,{pad=0,size=20}); M.rows[i]=row
     end
     M.resetButton=button('Reset',X,532,168,38,'恢复默认配置',function() M:CancelHotkey(); if manager() then manager():Reset(M.selected); M.dirty=true end end,{size=15})
-    M.prevOption=button('PreviousOptions',X+CW-342,532,86,38,'上一页',function() M.optionPage=math.max(0,M.optionPage-1); M.dirty=true; M.nextRefresh=0 end,{size=15})
+    M.prevOption=button('PreviousOptions',X+CW-342,532,86,38,'上一页',function() M:CancelHotkey(); M.optionPage=math.max(0,M.optionPage-1); M.dirty=true; M.nextRefresh=0 end,{size=15})
     M.optionPageText=label('OptionPage',X+CW-252,532,162,38,14,'muted',A.MiddleCenter)
-    M.nextOption=button('NextOptions',X+CW-86,532,86,38,'下一页',function() M.optionPage=math.min((M.optionPages or 1)-1,M.optionPage+1); M.dirty=true; M.nextRefresh=0 end,{size=15})
+    M.nextOption=button('NextOptions',X+CW-86,532,86,38,'下一页',function() M:CancelHotkey(); M.optionPage=math.min((M.optionPages or 1)-1,M.optionPage+1); M.dirty=true; M.nextRefresh=0 end,{size=15})
     pages:build(X,CW,W,A)
     box('Footer',0,H-36,W,36,'header'); box('FooterRule',0,H-36,W,1,'line')
     M.footerText=label('Footer',24,H-36,W-250,36,13,'muted',A.MiddleLeft)
     M.footerText.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
     M.footerMetrics=label('FooterMetrics',W-216,H-36,192,36,13,'muted',A.MiddleRight)
-    CS.UnityEngine.Object.DontDestroyOnLoad(root)
-    M:ApplyOpacity(); active(root,M.visible or TOUCH)
-    if TOUCH then M:ClampToSafeArea(); active(M.panel,M.visible); active(M.launcher,not M.visible) end
-    M.dirty=true; M.error=nil; M:Refresh(true)
+    local mgr=manager()
+    local landing=not mgr or not mgr.config or not mgr.config.ui or mgr.config.ui.openHome~=false
+    M:Select(page or (landing and M.landingPage or M.selected))
+    if M.selected=='hotkeys' then M.optionPage=M.directKeyPage or 0 end
+    M.error=nil;M:Refresh(true)
+    assert(M:FitSettings(host),'原生设置区域不足')
+    active(root,true)
+    M:StartSweep(true)
   end)
-  if not ok then discard(root); error(err,0) end
+  if not ok then M.visible=false;discard(root);error(err,0) end
 end
 function M:Select(id)
-  if not categoryForPage[id] then id='home' end
+  if not categoryForPage[id] then id=M.landingPage end
   local changed=M.selected~=id
   if changed and M.selected=='stronghold-helper' then M:ResetStrongholdView() end
   M:CancelHotkey(); M:CloseMaaImport(); M:CloseBattleEdit()
+  if changed and id=='hotkeys' then M.hotkeyFeedback=nil end
   M.category=categoryForPage[id]
   M.categorySelection[M.category]=id
   M.navPage=0
@@ -331,7 +327,7 @@ function M:Select(id)
   M.selected=id; M.logOffset=0; M.optionPage=0; M.dirty=true; M.nextRefresh=0; M.nextHome=0; M.nextBlackstream=0; M.nextRunRecord=0
   M.pendingRecruit=nil
   pages:resetSelection()
-  if changed then M:StartSweep(false) end
+  if changed then M.paintedPage=nil; M.drag=nil; M:StartSweep(false) end
 end
 local function compact(value,limit)
   value=tostring(value or ''):gsub('%c',' ')
@@ -350,7 +346,7 @@ local function fmtNumber(value)
 end
 function M:SetCategory(category)
   if not categoryById[category] then return end
-  if category=='home' then M:Select('home'); return end
+  if category=='home' then M:Select(M.landingPage); return end
   if M.category==category then return end
   local entries=entriesFor(category)
   local recent=M.categorySelection[category]
@@ -364,7 +360,9 @@ function M:Notify(message,kind)
   M.feedbackUntil=clock()+8; M.dirty=true; M.nextRefresh=0
 end
 function M:CancelHotkey()
-  if M.capture then hotkeyAPI('cancel',{id=M.capture.id}); M.capture=nil; M.dirty=true end
+  if M.capture then
+    hotkeyAPI('cancel',{id=M.capture.id}); M.capture=nil; M.dirty=true
+  end
 end
 function M:PollHotkey()
   if not M.capture or clock()<(M.nextCapturePoll or 0) then return end
@@ -387,7 +385,7 @@ function M:PollHotkey()
 end
 local function bindingLabel(key)
   local mgr=manager()
-  if mgr and mgr.HotkeyLabel then return mgr:HotkeyLabel(key) end
+  if mgr and mgr.HotkeyLabel then return mgr:HotkeyLabel(key,true) end
   return key=='overlayToggle' and 'F8' or key
 end
 function M:CloseBattleEdit()
@@ -484,7 +482,7 @@ function M:Adjust(index,direction,control)
       end
     else
       local result,err=hotkeyAPI('capture',{key=setting.key})
-      if result then M.capture={id=result.id,key=setting.key}; M.nextCapturePoll=0; M.hotkeyFeedback='按下新快捷键，可带 Ctrl / Alt / Shift；Esc 取消'
+      if result then M.capture={id=result.id,key=setting.key}; M.nextCapturePoll=0; M.hotkeyFeedback=nil
       else M.hotkeyFeedback=tostring(err or '无法开始录制') end
     end
     M.dirty=true; M.nextRefresh=0; return
@@ -503,7 +501,10 @@ function M:Adjust(index,direction,control)
   mgr:SetOption(M.selected,setting.key,value); M.dirty=true
 end
 local context={automation=automation,compact=compact,fmtNumber=fmtNumber,logRows=LOG_ROWS,
-  networkRows=NETWORK_ROWS,manager=manager,hotkeyAPI=hotkeyAPI,discard=discard}
+  networkRows=NETWORK_ROWS,optionRows=OPTION_ROWS,manager=manager,hotkeyAPI=hotkeyAPI,discard=discard}
+assert(DTNEXT_BATTLE_UI and DTNEXT_BATTLE_UI.inlineHud,'请先更新客户端桥，再重载原位界面')
+DTNEXT_UI_SHORTCUTS(M,U,context)
+M.inline=DTNEXT_UI_INLINE_HUD.new(M,DTNEXT_UI_WIDGETS({textWrites=0}),context)
 DTNEXT_UI_OVERVIEW(M,U,context,pages)
 DTNEXT_UI_NETWORK(M,U,context,pages)
 DTNEXT_UI_BATTLE(M,U,context,pages)
@@ -516,11 +517,12 @@ DTNEXT_UI_STRONGHOLD(M,U,context,pages)
 DTNEXT_UI_LOCAL(M,U,context,pages)
 DTNEXT_UI_SERVER_CONSOLE(M,U,context,pages)
 pages:register('ui',{name='界面设置',
-  description='调整面板的显示比例、不透明度、刷新间隔和打开时的页面。'})
+  description='调整工具箱在游戏设置页内的比例、不透明度、刷新间隔和入口页。'})
 if WINDOW then pages:register('window',{name='游戏窗口',
   description='仅调整当前游戏。无需重启；全屏时请先在游戏设置切换到窗口模式。'}) end
 if not TOUCH then pages:register('hotkeys',{name='快捷键设置',
-  description='点击中间键位录制新组合；左侧“禁用”、右侧“默认”。支持 Ctrl / Alt / Shift，Esc 取消；冲突时保留原绑定。'}) end
+  optionCaption=function() return M.optionPage>=(M.directKeyPage or math.huge) and '插件直达' or '通用与战斗' end,
+  description='点击键位录制新组合，支持 Ctrl / Alt / Shift。Esc 取消，冲突时保留原绑定。'}) end
 local function value_style(setting,value)
   if setting.type=='bool' then return value and 'primary' or 'off' end
   return 'normal'
@@ -580,14 +582,23 @@ function M:Refresh(force)
       active(nav.marker.gameObject,selected); nav.selected=selected
     end
     local status,statusColor=navigationStatus(entry and plugins[entry.id],snapshot and snapshot.serverSwitch)
-    text(nav.status,status)
-    local hasStatus=status~=nil and status~=''
-    if nav.hasStatus~=hasStatus then
-      nav.label.rectTransform.sizeDelta=CS.UnityEngine.Vector2(hasStatus and 130 or 192,44)
-      nav.hasStatus=hasStatus
+    if entry and not plugins[entry.id] and M.QuickStatus then
+      status,statusColor=M:QuickStatus(entry.id,plugins)
     end
+    text(nav.status,status)
+    local key=M:PageBinding(nav.id)
+    text(nav.binding,key)
+    local subline=(status~=nil and status~='') or key~=''
+    if nav.subline~=subline then
+      place(nav.label.rectTransform,0,1,12,subline and -1 or 0,192,subline and 25 or 44)
+      nav.subline=subline
+    end
+    if selected then statusColor=statusColor=='red' and 'black' or 'ink' end
     if nav.statusColor~=statusColor then
       nav.status.color=tint(statusColor); nav.statusColor=statusColor
+    end
+    if nav.keySelected~=selected then
+      nav.binding.color=tint(selected and 'ink' or 'yellow'); nav.keySelected=selected
     end
   end
   for _,b in ipairs(M.categoryButtons) do
@@ -597,23 +608,26 @@ function M:Refresh(force)
   active(M.prevNav.go,M.navPages>1); active(M.nextNav.go,M.navPages>1)
   restyle(M.prevNav,M.navPage>0 and 'normal' or 'off')
   restyle(M.nextNav,M.navPage+1<M.navPages and 'normal' or 'off')
-  text(M.sidebarCaption,categoryById[M.category].name..'模块')
+  text(M.sidebarCaption,string.format('%s    /    %02d',categoryById[M.category].name,#entries))
+  active(M.dock.go,M.navPages==1 and M.category~='system')
+  text(M.dock.binding,M:PageBinding('hotkeys'))
   text(M.navPageText,M.navPages>1 and string.format('%d / %d',M.navPage+1,M.navPages) or '')
   text(M.detailTitle,page and (page.title or page.name) or (plugin and plugin.name or '插件管理'))
   active(M.detailDescription.gameObject,not homePage)
   local description=page and page.description
   if page and page.descriptionFor then description=page.descriptionFor() or description end
-  if custom and page.modeDescription then description=page.modeDescription end
+  if (custom or fullPage) and page.modeDescription then description=page.modeDescription end
   local feedback=not homePage and M.feedback or nil
   if feedback and clock()>(M.feedbackUntil or 0) then feedback=nil end
   text(M.detailDescription,feedback or description or (plugin and plugin.description or '等待插件管理器加载…'))
   local descriptionColor=feedback and (M.feedbackKind=='error' and 'red' or M.feedbackKind=='warn' and 'yellow' or 'blue') or 'muted'
   if M.descriptionColor~=descriptionColor then M.detailDescription.color=tint(descriptionColor); M.descriptionColor=descriptionColor end
-  text(M.hintText,TOUCH and '收起' or ('收起  '..bindingLabel('overlayToggle')))
+  text(M.hintText,TOUCH and '返回设置' or ('返回  '..bindingLabel('overlayToggle')))
   active(M.enableButton.go,plugin~=nil and not fullPage)
   for _,go in ipairs({M.detailStatus.gameObject,M.statusBox.gameObject,M.statusMark.gameObject}) do active(go,not fullPage) end
   if windowPage then text(M.detailStatus,WINDOW.status(M.windowSession))
-  elseif keyPage then text(M.detailStatus,M.hotkeyFeedback or '统一设置插件现有快捷键；战斗功能仍需分别启用')
+  elseif keyPage then text(M.detailStatus,M.capture and '按下新快捷键，可带 Ctrl / Alt / Shift；Esc 取消' or M.hotkeyFeedback or
+    (M.optionPage>=(M.directKeyPage or math.huge) and '直达键只展开或收起工具，不执行任务、录像或读档。' or '战斗快捷键需要先开启对应功能。'))
   elseif not custom and not fullPage then text(M.detailStatus,plugin and plugin.status or (uiPage and '设置即时生效' or '')) end
   local switching=M.selected=='local-service' and snapshot and snapshot.serverSwitch
   local state=plugin and (plugin.error and 'red' or ((switching and switching.working) and 'yellow' or (plugin.enabled and 'blue' or 'dim'))) or 'yellow'
@@ -651,14 +665,11 @@ function M:Refresh(force)
   end
   active(M.resetButton.go,not fullPage and not custom and (plugin~=nil or uiPage or keyPage)
     and (not page or not page.allowReset or page.allowReset()))
-  pages:paint(M.selected,cfg)
+  pages:paint(M.selected,cfg,plugins)
   if snapshot then
     M:ApplyOpacity(snapshot.ui)
     M.maxLines=snapshot.ui.logLimit
     while #M.lines>M.maxLines do table.remove(M.lines,1) end
-    local scale=snapshot.ui.scalePercent
-    if TOUCH then M:ClampToSafeArea()
-    else M:FitDesktopOverlay(scale) end
     local metrics=snapshot.metrics or {}
     local footer=windowPage and M.windowSession.message or (plugin and plugin.error and ('错误：'..plugin.error) or snapshot.message)
     if custom and page.plainFooter then footer=tostring(footer or ''):gsub('<','‹'):gsub('>','›') end
@@ -669,6 +680,7 @@ function M:Refresh(force)
     text(M.footerText,M.statusText or '等待插件运行时…')
     text(M.footerMetrics,'')
   end
+  M.paintedPage=M.selected
   M.dirty=false
 end
 local COLORS={warning='#FFD500',error='#EB453D',status='#3FB5EE',lua='#C3B0E8',log='#D8D8D8'}
@@ -694,128 +706,74 @@ function M:Recent(n)
   for i=math.max(1,#M.lines-(n or #M.lines)+1),#M.lines do result[#result+1]=M.lines[i] end
   return table.concat(result,string.char(10))
 end
-function M:CancelPointer(down) M.drag=nil; M.pointerDown=down~=false end
+function M:CancelPointer(down)
+  M.drag=nil; M.pointerDown=down~=false
+  if M.inline then M.inline:cancel(down) end
+end
 function M:SetVisible(value)
-  if not value then
-    M:CancelHotkey(); M:CloseMaaImport(); M:CloseBattleEdit(); M.pendingRecruit=nil
-    if M.ClearServerConsoleProbe then M:ClearServerConsoleProbe() end
-  end
-  local opening=value and not M.visible
-  M.visible=value; M.drag=nil; M.dirty=true; M.nextRefresh=0; M.nextNetwork=0; M.nextRng=0; M.nextMaa=0; M.nextHome=0; M.nextBlackstream=0
-  if opening then
-    local mgr=manager()
-    if not mgr or not mgr.config or not mgr.config.ui or mgr.config.ui.openHome~=false then M:Select('home') end
-  end
-  if M.root then pcall(function()
-    active(M.root,M.visible or TOUCH)
-    if TOUCH then active(M.panel,M.visible); active(M.launcher,not M.visible) end
-    M:ApplyOpacity()
-    if opening then M:StartSweep(true) elseif not M.visible then M:StopSweep() end
-  end) end
+  if not value then self.inline:closeSettings(); return true end
+  if self.visible then return true end
+  return self.inline:requestSettings()
 end
-local function cursorCanvas()
-  -- The PC software cursor has its own camera above the menu HUD. Reuse that
-  -- render context while keeping our own canvas immediately below the cursor.
-  -- Cache the manager, and retry discovery slowly while loading or after loss.
-  if not alive(M.mouseManager) then
-    if clock()<(M.nextMouseProbe or 0) then return end
-    M.nextMouseProbe=clock()+1
-    local ok,value=pcall(function()
-      local kind=CS.Torappu.UI.PCMouseMgr
-      if DTNEXT_BATTLE and DTNEXT_BATTLE.privateAccess then DTNEXT_BATTLE.privateAccess(kind)
-      else pcall(function() xlua.private_accessible(kind) end) end
-      return CS.UnityEngine.Object.FindObjectOfType(typeof(kind))
-    end)
-    M.mouseManager=ok and value or nil
+function M:Toggle() return M.inline:open('overlayToggle') end
+function M:FitSettings(host)
+  -- Clip in native canvas coordinates. A resized game window can shrink the
+  -- pane, but cannot move its contents over the game's category selectors.
+  local L=M.inline.layout
+  local arr=L:arrange(host)
+  if not arr then return false end
+  local anchor=L:bounds(host,arr.root)
+  local area=anchor and L:viewport(host,arr,anchor)
+  if not area then return false end
+  local a,b,c,d=area[1],area[2],area[3],area[4]
+  local factor=math.max(.65,math.min(1,tonumber((manager():Get('ui') or {}).scalePercent or 100)/100))
+  local fit=math.min((c-a)/M.panelWidth,(d-b)/M.panelHeight)
+  if fit*arr.pixelScale<.36 then return false end
+  local k=math.max(fit*factor,math.min(.45/arr.pixelScale,fit))
+  local w,h=M.panelWidth*k,M.panelHeight*k
+  local x,y=a+(c-a-w)*.5,d-(d-b-h)*.5
+  local geometry=string.format('%.3f:%.3f:%.3f:%.3f:%.6f',x-anchor[1],y-anchor[4],anchor[3]-anchor[1],anchor[4]-anchor[2],k)
+  if M.embeddedBounds~=geometry or M.boundCamera~=arr.camera then
+    if M.embeddedBounds then M:CancelPointer() end
+    M.embeddedBounds=geometry;M.boundCamera=arr.camera
+    L:position(M.root.transform,host,anchor,{x,y-h,x+w,y},k)
   end
-  local ok,canvas,camera=pcall(function()
-    local mouse=M.mouseManager
-    if not mouse or mouse.m_showSoftCursor~=true then return end
-    return mouse._canvasUI,mouse._cameraUI
-  end)
-  if ok and alive(canvas) and alive(camera) and camera.enabled~=false then return canvas,camera end
-end
-function M:SyncScene()
-  local c,ui
-  if DTNEXT_BATTLE then c,ui=DTNEXT_BATTLE.context() end
-  if c~=M.lastBattle then
-    M:CloseBattleEdit(); M:ResetStrongholdView()
-    if c then M:SetVisible(false) end
-    M.lastBattle=c
-  end
-  if TOUCH then
-    -- Mobile has no PC software cursor: keep the owned ScreenSpaceOverlay canvas.
-    local overlay=CS.UnityEngine.RenderMode.ScreenSpaceOverlay
-    if M.canvas.renderMode~=overlay then M.canvas.renderMode=overlay end
-    if alive(M.canvas.worldCamera) then M.canvas.worldCamera=nil end
-    if M.canvas.sortingLayerID~=0 then M.canvas.sortingLayerID=0 end
-    if M.canvas.sortingOrder~=30000 then M.canvas.sortingOrder=30000 end
-    M.boundCanvas=nil; M.boundCamera=nil; M.boundOrder=nil; M.boundLayer=nil
-    return
-  end
-  -- Keep the existing battle render context. Outside battle, an Overlay would
-  -- hide the native camera-rendered software cursor regardless of sort order.
-  local source=DTNEXT_BATTLE and DTNEXT_BATTLE.get(ui,'_rootCanvas')
-  local camera=source and alive(source) and source.worldCamera
-  local order=6100
-  if not alive(camera) then
-    source,camera=cursorCanvas()
-    if source then order=(tonumber(source.sortingOrder) or 0)-1 end
-  end
-  if source and alive(source) and alive(camera) then
-    if M.boundCanvas~=source or M.boundCamera~=camera or M.boundOrder~=order or M.boundLayer~=source.sortingLayerID then
-      M.canvas.renderMode=CS.UnityEngine.RenderMode.ScreenSpaceCamera
-      M.canvas.worldCamera=camera
-      -- PC strips the planeDistance getter; nil would silently set zero and clip the canvas.
-      local distance=100
-      pcall(function()
-        local origin=camera.transform.position; local position=source.transform.position
-        local forward=camera.transform.forward
-        distance=(position.x-origin.x)*forward.x+(position.y-origin.y)*forward.y+(position.z-origin.z)*forward.z
-      end)
-      M.canvas.planeDistance=math.max(camera.nearClipPlane+1,math.min(camera.farClipPlane-1,distance))
-      M.canvas.sortingLayerID=source.sortingLayerID; M.canvas.sortingOrder=order
-      for _,go in ipairs(M.nodes) do go.layer=source.gameObject.layer end
-      M.boundCanvas=source; M.boundCamera=camera; M.boundOrder=order; M.boundLayer=source.sortingLayerID
-    end
-  elseif M.boundCanvas then
-    M.canvas.renderMode=CS.UnityEngine.RenderMode.ScreenSpaceOverlay
-    M.canvas.worldCamera=nil; M.canvas.sortingLayerID=0; M.canvas.sortingOrder=30000
-    for _,go in ipairs(M.nodes) do go.layer=0 end
-    M.boundCanvas=nil; M.boundCamera=nil; M.boundOrder=nil; M.boundLayer=nil
-  end
-end
-function M:Toggle()
-  M:SyncScene(); M:SetVisible(not M.visible)
-  if M.visible then pcall(function() CS.Torappu.UI.PCCursorHelper.RefreshCursor() end) end
+  return true
 end
 function M:Pointer(sx,sy,down,cw,ch)
   local wasDown=M.pointerDown; M.pointerDown=down
-  if not M.visible or not M.root then M.drag=nil; return end
+  if not M.visible then
+    local ok,err=pcall(function()
+      if cw and ch and cw>0 and ch>0 then sx=sx*CS.UnityEngine.Screen.width/cw; sy=(ch-sy)*CS.UnityEngine.Screen.height/ch end
+      M.inline:pointer(sx,sy,down)
+    end)
+    if not ok then M.inputError=tostring(err);M:CancelPointer(down) else M.inputError=nil end
+    return
+  end
+  -- A hotkey and a click can arrive in the same queue drain. Never invoke
+  -- an old page's action while the new controls have not been painted yet.
+  if not M.inline:settingsLive() or M.paintedPage~=M.selected then M.drag=nil; return end
   local ok=pcall(function()
     if cw and ch and cw>0 and ch>0 then sx=sx*CS.UnityEngine.Screen.width/cw; sy=(ch-sy)*CS.UnityEngine.Screen.height/ch end
     local point=CS.UnityEngine.Vector2(sx,sy)
     local function hit(rect) return CS.UnityEngine.RectTransformUtility.RectangleContainsScreenPoint(rect,point,M.boundCamera) end
+    local function hitControl(b)
+      return (M.importOpen==true)==(b.modal==true) and (M.battleEdit~=nil)==(b.battleModal==true)
+        and b.go.activeSelf and b.go.activeInHierarchy and hit(b.rect)
+    end
     local drag=M.drag
     if down and not wasDown and not drag then
       local control
       for _,b in ipairs(M.controls) do
-        if (M.importOpen==true)==(b.modal==true) and (M.battleEdit~=nil)==(b.battleModal==true)
-          and b.go.activeSelf and hit(b.rect) then control=b; break end
+        if hitControl(b) then control=b; break end
       end
-      local title=not M.importOpen and not M.battleEdit and not control and hit(M.titleRect)
-      if control or title then M.drag={startX=sx,startY=sy,baseX=M.panelX,baseY=M.panelY,control=control,title=title,moved=false} end
+      if control then M.drag={startX=sx,startY=sy,control=control,moved=false} end
     elseif drag then
       local dx,dy=sx-drag.startX,sy-drag.startY
       if dx*dx+dy*dy>100 then drag.moved=true end
-      if down and drag.title and drag.moved then
-        local scale=M.touchScale or M.canvas.scaleFactor or 1
-        M.panelX=math.max(-M.panelWidth+120,math.min(CS.UnityEngine.Screen.width/scale-120,drag.baseX+dx/scale))
-        M.panelY=math.max(-CS.UnityEngine.Screen.height/scale+60,math.min(0,drag.baseY+dy/scale))
-        if TOUCH then M:ClampToSafeArea(true) else M.panelRect.anchoredPosition=CS.UnityEngine.Vector2(M.panelX,M.panelY) end
-      elseif not down then
+      if not down then
         M.drag=nil
-        if not drag.moved and drag.control and hit(drag.control.rect) then drag.control.callback() end
+        if not drag.moved and drag.control and hitControl(drag.control) and M.inline:inputReady() then drag.control.callback() end
       end
     end
   end)
@@ -829,80 +787,21 @@ local function finite(value,fallback)
   return value
 end
 function M:CancelTouch(wait)
-  M.touchFinger=nil; M.touchGesture=nil; M.touchWait=wait==true
+  M.touchFinger=nil; M.touchWait=wait==true
   M:CancelPointer(false)
-end
-function M:FitDesktopOverlay(requested)
-  if TOUCH or not M.panelRect then return end
-  local screen=CS.UnityEngine.Screen
-  if not screen then return end
-  local w,h=tonumber(screen.width),tonumber(screen.height)
-  if not w or not h or w<=0 or h<=0 then return end
-  local pref=math.max(1,tonumber(requested) or 100)
-  local old=M.desktopBounds
-  if old and old.w==w and old.h==h and old.pref==pref and old.wide==M.wide then return end
-  M.desktopBounds={w=w,h=h,pref=pref,wide=M.wide}
-  M.appliedScale=pref
-  -- MatchWidthOrHeight=.5 uses the geometric mean of the two axis scales.
-  local native=math.sqrt(w/1920*h/1080)
-  local fit=math.min(w/(M.panelWidth+32),h/(M.panelHeight+32))
-  -- Keep small-window text readable. Use the full compact factor at 1080p;
-  -- taper it towards 1 on screens with less vertical space.
-  local density=M.wide and 1 or (1-.16*math.max(0,math.min(1,(h-540)/540)))
-  local scale=math.min(native*pref/100*density,fit)
-  local multiplier=native/scale
-  if M.desktopMultiplier~=multiplier then
-    M.scaler.referenceResolution=CS.UnityEngine.Vector2(1920*multiplier,1080*multiplier)
-    M.desktopMultiplier=multiplier
-  end
-  if old and (old.w~=w or old.h~=h) then M:CancelPointer() end
-  M.panelX=math.max(0,math.min(w/scale-M.panelWidth,M.panelX))
-  M.panelY=math.min(0,math.max(M.panelHeight-h/scale,M.panelY))
-  M.panelRect.anchoredPosition=CS.UnityEngine.Vector2(M.panelX,M.panelY)
-end
-function M:ClampToSafeArea(moving)
-  if not TOUCH or not M.root then return end
-  local screen=CS.UnityEngine.Screen
-  local w,h=finite(screen.width,0),finite(screen.height,0)
-  if w<=0 or h<=0 then return end
-  local area
-  pcall(function() area=screen.safeArea end)
-  local x,y,sw,sh=0,0,w,h
-  if area then
-    x=math.max(0,math.min(w,finite(area.x,0))); y=math.max(0,math.min(h,finite(area.y,0)))
-    sw=math.max(0,math.min(w-x,finite(area.width,w))); sh=math.max(0,math.min(h-y,finite(area.height,h)))
-    if sw<=0 or sh<=0 then x,y,sw,sh=0,0,w,h end
-  end
-  local mgr=manager()
-  local preference=finite(mgr and mgr.config and mgr.config.ui and mgr.config.ui.scalePercent,100)
-  local fit=math.min(sw/(M.panelWidth+32),sh/(M.panelHeight+32))
-  local scale=math.max(.00001,fit*math.max(.5,math.min(1,preference/100)))
-  local signature=table.concat({w,h,x,y,sw,sh,scale},':')
-  if not moving and signature==M.touchBounds then return end
-  if signature~=M.touchBounds then
-    if M.touchBounds then M:CancelTouch(true) end
-    M.touchBounds=signature; M.touchScale=scale; M.scaler.scaleFactor=scale
-  end
-  local left,right=x/scale,(x+sw)/scale
-  local bottom,top=(y-h)/scale,(y+sh-h)/scale
-  M.panelX=math.max(left,math.min(right-M.panelWidth,M.panelX))
-  M.panelY=math.max(bottom+M.panelHeight,math.min(top,M.panelY))
-  M.panelRect.anchoredPosition=CS.UnityEngine.Vector2(M.panelX,M.panelY)
-  M.launcherX=math.max(left,math.min(right-72,M.launcherX or left+16))
-  M.launcherY=math.max(bottom+72,math.min(top,M.launcherY or top-16))
-  M.launcherRect.anchoredPosition=CS.UnityEngine.Vector2(M.launcherX,M.launcherY)
 end
 local function touch_phase(t,name,number)
   local kinds=CS.UnityEngine.TouchPhase
   return t.phase==(kinds and kinds[name] or number)
 end
 function M:PollTouch()
-  if not TOUCH or not M.root then return end
+  if not TOUCH then return end
   local ok,errorText=pcall(function()
     local U=CS.UnityEngine
     if U.Application and U.Application.isFocused==false then M:CancelTouch(true); return end
     local count=math.max(0,math.min(32,finite(U.Input.touchCount,0)))
     if count==0 then M:CancelTouch(false); return end
+    if count~=1 then M:CancelTouch(true);return end
     if M.touchWait then return end
     local touch
     for i=0,count-1 do
@@ -921,19 +820,7 @@ function M:PollTouch()
     if M.touchFinger==nil then
       if ended then return end
       M.touchFinger=touch.fingerId
-      local launcher=not M.visible and U.RectTransformUtility.RectangleContainsScreenPoint(M.launcherRect,U.Vector2(sx,sy),nil)
-      if launcher then
-        M.touchGesture={startX=sx,startY=sy,baseX=M.launcherX,baseY=M.launcherY,moved=false}
-      else M:Pointer(sx,sy,true) end
-    elseif M.touchGesture then
-      local drag=M.touchGesture; local dx,dy=sx-drag.startX,sy-drag.startY
-      if dx*dx+dy*dy>100 then drag.moved=true end
-      if drag.moved and not ended then
-        M.launcherX=drag.baseX+dx/M.touchScale; M.launcherY=drag.baseY+dy/M.touchScale
-        M:ClampToSafeArea(true)
-      elseif ended and not drag.moved and U.RectTransformUtility.RectangleContainsScreenPoint(M.launcherRect,U.Vector2(sx,sy),nil) then
-        M:Toggle()
-      end
+      M:Pointer(sx,sy,true)
     else M:Pointer(sx,sy,not ended) end
     if ended then M:CancelTouch(true) end
   end)
@@ -942,17 +829,20 @@ end
 function M:Pulse()
   M.tick=M.tick+1; local stamp=clock()
   local ok,err=pcall(function()
-    if not M.root or stamp>=M.nextProbe then
+    if stamp>=M.nextProbe then
       M.nextProbe=stamp+.5
-      if not built() then M.boundCanvas=nil; M.boundCamera=nil; M:Build() end
-      M:SyncScene()
+      M:Prepare()
+      if M.visible and not built() then M:SetVisible(false) end
     end
-    if TOUCH then M:ClampToSafeArea(); M:PollTouch()
-    else
-      M:FitDesktopOverlay(M.appliedScale)
-      if WINDOW and WINDOW.update(M.windowSession,stamp) then M.dirty=true; M.nextRefresh=0 end
-    end
+    if M.visible and not M.inline:settingsLive() then M:SetVisible(false) end
+    if TOUCH then M:PollTouch()
+    elseif WINDOW and WINDOW.update(M.windowSession,stamp) then M.dirty=true; M.nextRefresh=0 end
     M:SampleRun()
+    local passed,reason=pcall(M.inline.update,M.inline,stamp)
+    if not passed then
+      pcall(M.inline.destroy,M.inline)
+      M.inline.next=stamp+1;M.inline.error=tostring(reason)
+    end
     if not M.visible then return end
     M:PaintSweep(stamp)
     M:PollHotkey()
@@ -964,14 +854,22 @@ function M:Pulse()
   if not ok then
     M.error=tostring(err)
     -- 数据刷新出错时保留已建好的面板；只有控件本身不可用才整页重建。
-    if not built() then discard() end
+    if not built() then M:SetVisible(false) end
   end
 end
-local ok,err=pcall(M.Build,M)
+local ok,err=pcall(M.Prepare,M)
 if not ok then M.error=tostring(err) end
 if preparing then
   if not ok then error(M.error,0) end
   return M
+end
+if old then
+  if not ok then error(M.error,0) end
+  local disposed,reason=pcall(old.Destroy,old)
+  if not disposed then
+    M:Destroy()
+    error(reason,0)
+  end
 end
 DTNEXT_OVERLAY=M
 return 'overlay v'..M.VERSION..(ok and ' ready' or (' error='..tostring(err)))
