@@ -108,7 +108,7 @@ impl Work {
     /// every producible bar. Prior ready output is accounted by Envelope.
     pub(super) fn gold_opening_min_rate(
         &self, model: &Model<'_>, state: &mut PlayerState, shifts: &[Shift], required: i64,
-    ) -> Option<i64> {
+    ) -> Option<(i64, i64)> {
         let [first, second] = shifts else { return None; };
         if required <= 0 || !first.can_plan() || !second.can_plan() || !first.visit_at_end
             || !second.visit_at_end || first.end != second.start || self.stations.len() != 3
@@ -157,7 +157,7 @@ impl Work {
             let rate = (missing + i128::from(d0) - 1) / i128::from(d0);
             minimum = minimum.min(i64::try_from(rate).ok()?);
         }
-        Some(minimum)
+        Some((minimum, i64::try_from(total).ok()?))
     }
 
     // 每班每站只用一种配方。给定作战记录批数，保留最多能同时生产的赤金批数。

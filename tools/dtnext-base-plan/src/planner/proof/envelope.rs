@@ -363,8 +363,10 @@ impl Envelope {
         }
         let work = self.work.as_ref()?;
         let profile = work.speed.opening_gold_crews.as_ref()?;
+        let long = self.long_orders.as_ref()?;
+        let long_bonus = i128::from(self.long_bonus?);
         let premium = i128::from(self.imported_premium) + i128::from(self.premium) * (shifts.len() as i128)
-            + i128::from(self.long_orders.as_ref()?.max_orders) * i128::from(self.long_bonus?);
+            + i128::from(long.max_orders) * long_bonus;
         let shortfall = i128::from(model.options.min_lmd) - i128::from(opening.lmd) - premium;
         if shortfall <= 0 { return None; }
         // With supported fixed gold orders, new ordinary orders pay the
@@ -387,8 +389,32 @@ impl Envelope {
         }
         let keep = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
         let needed = i64::try_from(spend + i128::from(keep) - i128::from(opening.bars) - ready).ok()?;
-        let rate = work.gold_opening_min_rate(model, &mut state, shifts, needed)?;
-        super::gold_requirement::necessary(profile, pool, rate)
+        let (rate, total_new_gold) = work.gold_opening_min_rate(model, &mut state, shifts, needed)?;
+        let mut required = super::gold_requirement::necessary(profile, pool, rate)?;
+        // Grant every gold bar and every possible premium of a source
+        // other than the first-visit holder crew. If that is not enough,
+        // that crew must itself produce the remaining new premiums.
+        // Already locked, imported, and transition locks stay charged.
+        let first_full = long.full_orders.first().copied().unwrap_or(0);
+        let all_trade_auto = model.rooms.iter().filter(|r| r.kind == "TRADING")
+            .all(|r| r.auto_assignment);
+        let max_spend = (i128::from(opening.bars) + ready + i128::from(total_new_gold) - i128::from(keep)).max(0);
+        let remaining_cash = i128::from(model.options.min_lmd) - (
+            i128::from(opening.lmd) + max_spend * price + premium - i128::from(first_full) * long_bonus);
+        if long_bonus > 0 && first_full > 0 && remaining_cash > 0 && all_trade_auto {
+            let covers = (remaining_cash + long_bonus - 1) / long_bonus;
+            let first = &shifts[0];
+            let mut stations = BTreeSet::new();
+            for room in model.rooms.iter().filter(|r| r.kind == "TRADING") {
+                if long.new_in_station(&mut state, &room.id, first.start, first.end - first.start)
+                    .is_none_or(|n| i128::from(n) >= covers)
+                {
+                    stations.insert(room.id.clone());
+                }
+            }
+            required.first_premium = Some((long.holder, stations));
+        }
+        Some(required)
     }
 
     fn remaining_premiums(
