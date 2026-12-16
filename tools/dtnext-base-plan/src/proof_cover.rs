@@ -265,7 +265,7 @@ pub(crate) fn scan(
                 results.push(json!({"scope": scope, "status":status, "complete": cell["complete"],
                     "evaluated": p["evaluated"], "firstTurnBoundary":p["firstTurnBoundary"], "lowerRank": cell["localLowerRank"], "upperRank": cell["upperRank"],
                     "referenceRank": cell["referenceRank"],
-                    "tailRadices": cell["tailRadices"],
+                    "tailRadices": cell["tailRadices"], "nextUnresolved": cell["nextUnresolved"],
                     "prunedGoldPackingPrefixes": p["prunedGoldPackingPrefixes"], "prunedPremiumCrewOrderPrefixes": p["prunedPremiumCrewOrderPrefixes"],
                     "prunedPostActionFactoryChoices": p["prunedPostActionFactoryChoices"],
                     "prunedJointFactoryRecipePrefixes": p["prunedJointFactoryRecipePrefixes"]}));
@@ -291,7 +291,7 @@ pub(crate) fn scan(
                         let reason = cell.to_string();
                         remember(cell.radices, &mut shape, scope)?;
                         results.push(json!({"scope":scope, "status":"unknown", "complete":false,
-                            "reason":reason, "evaluated":cell.evaluated, "firstTurnBoundary":cell.first_boundary, "tailRadices":cell.tail_radices,
+                            "reason":reason, "evaluated":cell.evaluated, "firstTurnBoundary":cell.first_boundary, "tailRadices":cell.tail_radices, "nextUnresolved":cell.next_unresolved,
                             "prunedGoldPackingPrefixes": cell.gold_packing_prunes, "prunedPremiumCrewOrderPrefixes": cell.premium_crew_order_prunes,
                         "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
                         "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));
