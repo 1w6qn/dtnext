@@ -16,7 +16,7 @@ pub(super) struct Refined {
 /// the actual changes relative to each newly reached middle state.
 pub(super) fn first_seats(
     model: &mut Model<'_>, opening: &Node, mut best: Node, shifts: &[Shift], pool: &[i64],
-    requested: &[String], deadline: Option<Instant>,
+    requested: &[String], deadline: Option<Instant>, guide: Option<&envelope::Envelope>,
 ) -> Result<Refined> {
     let [first, second] = *shifts else { anyhow::bail!("first-seat refinement requires exactly two visits"); };
     ensure!(first.can_plan() && second.can_plan() && first.visit_at_end && second.visit_at_end
@@ -35,7 +35,12 @@ pub(super) fn first_seats(
     let mut evaluated = 0;
     let mut improved_seats = 0;
     let mut all_requested_seats_checked = true;
-    'seats: for (target, seat) in specs {
+    let slots = specs.len();
+    for (number, (target, seat)) in specs.into_iter().enumerate() {
+        let local_deadline = deadline.map(|end| {
+            let now = Instant::now();
+            now + end.saturating_duration_since(now) / (slots - number) as u32
+        });
         if expired(deadline) {
             all_requested_seats_checked = false;
             break;
@@ -49,11 +54,28 @@ pub(super) fn first_seats(
         let keep = old_teams[target][seat];
         let mut before = model.rank(&best, true);
         let mut improved = false;
-        for &id in pool.iter().filter(|&&id| id != keep) {
-            if expired(deadline) {
-                improved_seats += usize::from(improved);
+        let mut priority = pool.iter().copied().filter(|&id| id != keep).collect::<Vec<_>>();
+        let target_room = &frame.rooms[target];
+        if let Some(env) = guide {
+            priority.sort_by_cached_key(|&id| {
+                let candidate = if target_room.manufacturing {
+                    let rate = env.work.as_ref().and_then(|w| w.speed.opening_member_rates.get(&id))
+                        .copied().flatten().unwrap_or_default();
+                    (false, false, rate)
+                } else if target_room.control {
+                    let gold = env.work.as_ref().is_some_and(|w| w.speed.control_gold.contains(&id));
+                    let any = env.work.as_ref().is_some_and(|w| w.speed.control.contains(&id));
+                    (gold, any, 0)
+                } else if target_room.production {
+                    env.long_orders.as_ref().map_or((false, false, 0), |long| long.incumbent_candidate_key(id))
+                } else { (false, false, 0) };
+                std::cmp::Reverse(candidate)
+            });
+        }
+        for id in priority {
+            if expired(local_deadline) {
                 all_requested_seats_checked = false;
-                break 'seats;
+                break;
             }
             let mut desired = old_teams.clone();
             if id > 0 {

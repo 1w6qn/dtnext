@@ -1387,7 +1387,7 @@ pub(super) fn run(
         let first = refine_seed_seats.iter().filter(|s| s.starts_with("1/")).count();
         ensure!(first == 0 || first == refine_seed_seats.len(), "choose either first-visit or last-visit refinement");
         let refined = if first != 0 {
-            seed_seat::first_seats(model, &opening, selected, shifts, &pool, &refine_seed_seats, deadline)?
+            seed_seat::first_seats(model, &opening, selected, shifts, &pool, &refine_seed_seats, deadline, envelope.as_deref())?
         } else {
             seed_seat::last_seats(model, &opening, selected, shifts, &pool, &refine_seed_seats, deadline)?
         };
