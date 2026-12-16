@@ -867,6 +867,58 @@ impl Envelope {
         terminal_new_premium_cash_floor(target, base, bonus)
     }
 
+    /// An independent limit on non-base payouts at the final visit.
+    /// Count current paid-order candidates by their actual amounts;
+    /// grant every unknown clock and every full new premium its full
+    /// allowance, without assuming a holder station or a projected speed.
+    fn terminal_payout_bonus_upper(&self, model: &Model<'_>, state: &mut PlayerState, shift: Shift) -> Option<i128> {
+        let long = self.long_orders.as_ref()?;
+        let bonus = i128::from(self.long_bonus?);
+        let unit = model.tick.trading.gold_rate;
+        if bonus <= 0 || unit <= 0 || long.full_orders.len() != 2 || model.options.orundum.is_some()
+            || model.options.max_drones > 0 || model.options.drain_natural_drones || !shift.visit_at_end
+            || !rules::trading::fixed_orders_enabled(state)
+            || rules::accrue::building_clock(state) != Some(shift.start) { return None; }
+        let actual = state.object_keys(&["building","rooms","TRADING"])?;
+        let modeled = model.rooms.iter().filter(|r| r.kind == "TRADING").map(|r| r.id.as_str()).collect::<BTreeSet<_>>();
+        if actual.iter().map(String::as_str).collect::<BTreeSet<_>>() != modeled
+            || actual.iter().any(|slot| state.get_str(&["building","rooms","TRADING",slot,"strategy"]).as_deref() != Some("O_GOLD"))
+        { return None; }
+        let full = *long.full_orders.last()?;
+        let (all, visible) = self.remaining_premiums(model, state, &[shift], false)?;
+        let old = all.checked_sub(full)?;
+        if old < 0 || full < 0 || visible.is_none() { return None; }
+        i128::from(full).checked_mul(bonus)?
+            .checked_add(terminal_old_surplus_upper(old, visible, bonus, self.imported_premium)?)?
+            .checked_add(i128::from(self.premium.max(0)))
+    }
+
+    pub(super) fn tighten_terminal_cash_after_receipts(
+        &self, model: &Model<'_>, node: &Node, shift: Shift, root: &Ceiling, terminal: &mut Ceiling,
+    ) -> Option<i64> {
+        // This is the genuine second frame of the same two-visit hard
+        // problem. Never use a projected candidate's receipts or a
+        // tighter rank-conditional root stock as an inventory supply.
+        if node.steps.iter().take(2).count() != 1 { return None; }
+        let Some(paid) = exact_paid_gold(node) else { return None; };
+        let Some(left) = root.qualified_gold_upper.checked_sub(paid).filter(|&v| v >= 0) else { return None; };
+        let spendable = left.min(terminal.qualified_gold_upper)
+            .saturating_sub(model.reserve.max(model.options.end_gold_reserve.unwrap_or(0))).max(0);
+        let Some(extra) = self.terminal_payout_bonus_upper(model, &mut node.state.fork(), shift) else { return None; };
+        let projected = i128::from(spendable).checked_mul(i128::from(model.tick.trading.gold_rate))
+            .and_then(|base| base.checked_add(extra))
+            .and_then(|total| total.checked_add(i128::from(node.lmd)))
+            .and_then(|cap| i64::try_from(cap).ok());
+        let Some(cap) = projected.filter(|&v| v < terminal.top.lmd) else { return None; };
+        let decrease = terminal.top.lmd.saturating_sub(cap);
+        terminal.top.lmd = cap;
+        terminal.rank = terminal.rank.min(model.rank(&terminal.top, true));
+        if let Some(bands) = terminal.cash_bands.as_mut() {
+            for band in bands { band.lmd_upper = band.lmd_upper.min(cap); }
+        }
+        Some(decrease)
+    }
+
     fn remaining_premiums(
         &self,
         model: &Model<'_>,
