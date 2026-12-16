@@ -58,6 +58,7 @@ pub(super) struct ProductionTarget {
 
 #[derive(Clone)]
 pub(super) struct RecipeCases {
+    pub(super) mixed_staff_tightened_patterns: usize,
     pub(super) patterns: usize,
     pub(super) ranks: Vec<Option<candidates::Rank>>,
     pub(super) final_by_opening: Option<Vec<Vec<Option<candidates::Rank>>>>,
@@ -622,6 +623,8 @@ impl Work {
         let levels = shifts.len();
         let mask = opening_actions.filter(|s| s.exact_recipes).and_then(|s| self.opening_mask(model, state, s.actions));
         let mut opening = Vec::new();
+        let mut first_history = Vec::new();
+        let anchored = rules::accrue::building_clock(state) == Some(first.start);
         for station in &self.stations {
             let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
             if state.get_i64(&path("lastUpdateTime"))? < first.start { return None; }
@@ -639,6 +642,15 @@ impl Work {
                 }).unwrap_or(&initial);
                 cap = self.opening_crew_peak(state, &station.id, selected, first.start).unwrap_or(cap);
             }
+            let older = anchored.then(|| {
+                let old_speed = state.get_f64(&["building","rooms","MANUFACTURE",&station.id,"buff","speed"])?;
+                if !old_speed.is_finite() { return None; }
+                let raw = ((1.0 + old_speed.max(0.0)) * SCALE as f64).ceil() as i64;
+                let prior = room_ids(state, &station.id);
+                self.opening_crew_peak_inner(state, &station.id, self.fresh_crew_peak(&prior)?, first.start)
+                    .map(|peak| peak.max(raw))
+            }).flatten().unwrap_or(self.speed.single_rate);
+            first_history.push(older);
             opening.push(((progress * SCALE as f64).ceil() as i64, item == GOLD_BAR,
                 model.exp_items.contains_key(item), cap));
         }
@@ -657,6 +669,7 @@ impl Work {
         let mut minimum_final_rates = infer_needs.then(|| vec![vec![None::<Vec<i64>>; width]; width]);
         let mut improvement_pairs = compare.map(|_| vec![vec![None::<ImprovementPair>; width]; width]);
         let mut patterns = 0;
+        let mut mixed_staff_tightened_patterns = 0;
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
             let mut opening_mask = 0;
             let mut final_mask = 0;
@@ -700,6 +713,24 @@ impl Work {
             }
             if mask.is_some_and(|chosen| opening_mask != chosen) { continue; }
             patterns += 1;
+            let mixed_work = self.speed.mixed_supports.iter()
+                .filter(|_| opening_mask != 0 && opening_mask + 1 != width)
+                .filter_map(|support| {
+                let [g,e] = support.weights.map(i128::from);
+                let independent = |j: usize| {
+                    let gold = gold_counts[j];
+                    let exp = self.stations.len() - gold;
+                    g.checked_mul(i128::from(self.speed.gold_rates[gold]))?
+                        .checked_add(e.checked_mul(i128::from(self.speed.experience_rates[exp]))?)
+                };
+                let first = i128::from(support.at(opening_mask, &first_history)?).min(independent(0)?)
+                    .checked_mul(i128::from(durations[0]))?;
+                // The future shift's opening projection is not known here.
+                let second = independent(1)?.checked_mul(i128::from(durations[1]))?;
+                let credit = g.checked_mul(i128::from(credits[0]))?
+                    .checked_add(e.checked_mul(i128::from(credits[1]))?)?;
+                Some((g,e,first.checked_add(second)?.checked_add(credit)?))
+            }).collect::<Vec<_>>();
             for (j, gold) in gold_counts.into_iter().enumerate() {
                 let exp = self.stations.len() - gold;
                 credits[0] += durations[j] * self.speed.gold_rates[gold];
@@ -709,11 +740,21 @@ impl Work {
             let records = local[1].min(credits[1] / SCALE / self.experience.points);
             if records > 10_000 { return None; }
             let mut this_rank = None;
+            let mut mixed_tightened = false;
             let mut improving_products: Option<[i64; 2]> = None;
-            for n in 0..=records {
+            'outputs: for n in 0..=records {
                 let points = shared_points - n * self.experience.points;
                 if points < 0 { break; }
-                let g = bars.min(points / self.gold.points);
+                let independent_gold = bars.min(points / self.gold.points);
+                let mut g = independent_gold;
+                for &(wg, we, work) in &mixed_work {
+                    let uses = we * i128::from(n) * i128::from(self.experience.points) * i128::from(SCALE);
+                    let remaining = work - uses;
+                    if remaining < 0 { mixed_tightened = true; continue 'outputs; }
+                    let unit = wg * i128::from(self.gold.points) * i128::from(SCALE);
+                    g = g.min(i64::try_from(remaining / unit).unwrap_or(i64::MAX));
+                }
+                mixed_tightened |= g < independent_gold;
                 let xp = n * self.experience.output;
                 let lane = PairLane::Recipe(opening_mask);
                 let rank = value(g * self.gold.output, xp, lane);
@@ -726,6 +767,7 @@ impl Work {
                 }
                 this_rank = this_rank.max(rank);
             }
+            mixed_staff_tightened_patterns += usize::from(mixed_tightened);
             if let Some(table) = &mut improvement_pairs {
                 // n increases. Ignore a point only if a prior point needs no
                 // more Gold and no more EXP. Each two-period binary mask pair
@@ -783,7 +825,7 @@ impl Work {
                 }
             }
         }
-        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates, improvement_pairs })
+        (patterns > 0).then_some(RecipeCases { patterns, mixed_staff_tightened_patterns, ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates, improvement_pairs })
     }
 
     pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {

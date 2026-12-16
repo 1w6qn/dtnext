@@ -40,6 +40,7 @@ pub struct ManufactureSpeedCeiling {
     pub gold_rates: Vec<i64>,
     /// 下标为同时生产作战记录的站数，使用对应配方实际认可的技能。
     pub experience_rates: Vec<i64>,
+    pub mixed_supports: Vec<super::MixedManufactureRate>,
     pub retained_rooms: usize,
     pub occupancy_bound_sources: usize,
     pub opening_team_base: i64,
@@ -623,19 +624,22 @@ pub fn manufacture_speed_ceiling(
     let total_rate = joint(&fresh, rooms);
     // A retained rate need not match its current recipe. For fresh rates,
     // use only the actual formula types for the product being bounded.
-    let product_rates = |recipes: &BTreeSet<String>| -> Result<(Vec<i64>, BTreeMap<i64, i64>), String> {
+    let product_rates = |recipes: &BTreeSet<String>| -> Result<(Vec<i64>, BTreeMap<i64, i64>, i64), String> {
         if recipes.is_empty() {
-            return Ok((vec![0; rooms + 1], BTreeMap::new()));
+            return Ok((vec![0; rooms + 1], BTreeMap::new(), 0));
         }
         let product_types = types(recipes)?;
         if product_types == all_types {
-            return Ok(((0..=rooms).map(|n| joint(&fresh, n)).collect(), fresh_caps.clone()));
+            return Ok(((0..=rooms).map(|n| joint(&fresh, n)).collect(), fresh_caps.clone(), opening_team_base));
         }
-        let (rates, _, _, _, _, _, members) = profile(product_types)?;
-        Ok(((0..=rooms).map(|n| joint(&rates, n)).collect(), members))
+        let (rates, _, _, _, product_base, _, members) = profile(product_types)?;
+        Ok(((0..=rooms).map(|n| joint(&rates, n)).collect(), members, product_base))
     };
-    let (gold_rates, gold_caps) = product_rates(gold_recipes)?;
-    let (experience_rates, _) = product_rates(experience_recipes)?;
+    let (gold_rates, gold_caps, gold_base) = product_rates(gold_recipes)?;
+    let (experience_rates, exp_caps, exp_base) = product_rates(experience_recipes)?;
+    let mixed_supports = [[1,1],[1,2],[2,1],[1,3],[3,1]].into_iter().filter_map(|weights| {
+        super::mixed_manufacture::build(&gold_caps, &exp_caps, [gold_base, exp_base], rooms, seats, weights)
+    }).collect();
     let opening_gold_crews = (|| {
         let hunt = control.hunt.as_ref()?;
         let group = term_member_names(package, "cc.g.abyssal");
@@ -676,6 +680,7 @@ pub fn manufacture_speed_ceiling(
         single_rate,
         gold_rates,
         experience_rates,
+        mixed_supports,
         retained_rooms,
         occupancy_bound_sources: control.occupancy_bound_sources,
         opening_team_base,

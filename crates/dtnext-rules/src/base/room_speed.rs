@@ -26,6 +26,8 @@ use crate::mood::{
 use crate::RuleError;
 
 mod ceiling;
+mod mixed_manufacture;
+pub use mixed_manufacture::MixedManufactureRate;
 mod trade_ceiling;
 pub use trade_ceiling::{conditioned_trade_opening_base, trade_opening_base_with_required_center};
 pub(crate) use trade_ceiling::{long_order_rate_bound, TradeRates};
