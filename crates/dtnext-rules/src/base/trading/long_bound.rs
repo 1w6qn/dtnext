@@ -319,9 +319,15 @@ struct WarmSeat {
 /// actual eligible staff or proof cursor. Every profile retains its IDs
 /// so prefix occupancy can invalidate that profile.
 pub struct CrewSeatCatalog {
+    slot: String,
+    clock: CrewOrderClock,
     saved_rate: i64,
+    historical_rate: Option<i64>,
     by_profile: [BTreeMap<WarmSeat, Vec<i64>>; 3],
     by_staff: [BTreeMap<i64, WarmSeat>; 3],
+    // Memoize only this station's fixed nominal rate/warmup theorem,
+    // never a search state or proof about operators' identities.
+    job_caps: std::cell::RefCell<BTreeMap<(i64, [i64; 2], i64), Option<i64>>>,
 }
 
 impl WarmSeat {
@@ -339,7 +345,7 @@ impl WarmSeat {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CrewOrderClock {
     uid: i64,
     opening_max: i64,
@@ -428,6 +434,12 @@ impl LongOrderBound {
     fn orders_for_windows(&self, clock: &CrewOrderClock, slot: &str, rate: i64,
         warmup: ([i64; 2], i64)) -> Option<i64>
     {
+        self.orders_for_stock_windows(clock, slot, rate, None, warmup)
+    }
+
+    fn orders_for_stock_windows(&self, clock: &CrewOrderClock, slot: &str, rate: i64,
+        saved: Option<i64>, warmup: ([i64; 2], i64)) -> Option<i64>
+    {
         let &(stock, incoming) = clock.stations.get(slot)?;
         if rate <= 0 { return None; }
         if stock >= clock.limit { return Some(0); }
@@ -437,7 +449,19 @@ impl LongOrderBound {
         } else { crew_eligibility(clock.uid, clock.opening_max, clock.mint_cap, alpha, beta)? };
         let mut times = vec![i64::MAX; clock.limit + 1];
         times[stock + 1] = incoming.checked_div(rate)?;
-        let rates = vec![(rate, rate); clock.limit + 1];
+        // Stock only increases before the next delivery. A retained earlier
+        // same-visit projection therefore used no greater stock. The rate
+        // saved before this visit can have been written at high stock, so
+        // allow that room-specific value at every index (not the root's
+        // global saved projection alone). Incoming work still gets the full
+        // crew peak to keep its estimate conservative.
+        let rates = if let Some(saved) = saved {
+            if self.speed.curve.len() != clock.limit + 1 { return None; }
+            self.speed.curve.iter().map(|&(any, _)| {
+                let bounded = rate.min(any.max(saved).saturating_add(1));
+                (bounded, bounded)
+            }).collect()
+        } else { vec![(rate, rate); clock.limit + 1] };
         fit_long_orders(&rates, stock + 1, Some(&times), clock.seconds,
             self.shortest.checked_sub(1)?, self.long.checked_sub(1)?, Some(&ready))
     }
@@ -446,8 +470,9 @@ impl LongOrderBound {
         clock.stations.get(slot)?;
         let assigned = state.get(&["building","roomSlots",slot,"charInstIds"])?;
         let initial = assigned.as_array()?.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?;
-        let old = state.get_f64(&["building","rooms","TRADING",slot,"buff","speed"]).unwrap_or_default();
-        let saved_rate = self.crew_peak(&initial, &[], old)?;
+        let old = state.get_f64(&["building","rooms","TRADING",slot,"buff","speed"]);
+        let saved_rate = self.crew_peak(&initial, &[], old.unwrap_or_default())?;
+        let historical_rate = old.filter(|v| v.is_finite()).map(|v| ((1.0 + v.max(0.0)) * SCALE as f64).ceil() as i64);
         let mut by_staff: [BTreeMap<i64, WarmSeat>; 3] = Default::default();
         let mut by_profile: [BTreeMap<WarmSeat, Vec<i64>>; 3] = Default::default();
         for &id in self.speed.members.keys().filter(|&&id| id > 0) {
@@ -457,14 +482,14 @@ impl LongOrderBound {
                 if id != self.holder { by_profile[seat].entry(profile).or_default().push(id); }
             }
         }
-        Some(CrewSeatCatalog { saved_rate, by_profile, by_staff })
+        Some(CrewSeatCatalog { slot: slot.to_owned(), clock: clock.clone(), saved_rate, historical_rate, by_profile, by_staff, job_caps: Default::default() })
     }
 
     pub fn partial_warm_holder_cap(
         &self, clock: &CrewOrderClock, slot: &str, catalog: &CrewSeatCatalog,
         chosen: &[i64], need: i64, available: impl Fn(i64) -> bool,
     ) -> Option<i64> {
-        if chosen.len() > 3 { return None; }
+        if chosen.len() > 3 || catalog.slot != slot || &catalog.clock != clock { return None; }
         let fixed_holder = chosen.iter().position(|&id| id == self.holder);
         if fixed_holder.is_none() && !available(self.holder) { return Some(0); }
         let profiles = |seat: usize| -> Option<Vec<WarmSeat>> {
@@ -495,7 +520,17 @@ impl LongOrderBound {
                 for &y in &b {
                     let rate = self.speed.base.checked_add(holder.gain)?.checked_add(x.gain)?
                         .checked_add(y.gain)?.max(catalog.saved_rate).checked_add(1)?;
-                    best = best.max(self.orders_for_windows(clock, slot, rate, WarmSeat::windows([holder, x, y]))?);
+                    let (alpha, beta) = WarmSeat::windows([holder, x, y]);
+                    let key = (rate, alpha, beta);
+                    let cached = catalog.job_caps.borrow().get(&key).copied();
+                    let cap = if let Some(known) = cached { known } else {
+                        let cap = self.orders_for_stock_windows(clock, slot, rate, catalog.historical_rate, (alpha, beta));
+                        let mut memo = catalog.job_caps.borrow_mut();
+                        if memo.len() >= 2048 { memo.clear(); }
+                        memo.insert(key, cap);
+                        cap
+                    };
+                    best = best.max(cap?);
                     if best >= need { return Some(need); }
                 }
             }
@@ -510,6 +545,14 @@ impl LongOrderBound {
         slot: &str, old_cap: i64, permitted: impl Fn(i64) -> bool,
     ) -> Option<i64> {
         if !permitted(self.holder) { return Some(0); }
+        // The catalogue variant intersects the same roster/warmup
+        // relaxation with the globally valid per-stock capacity. Keep the
+        // previous calculation if some optional profile cannot be proven.
+        if let Some(catalog) = self.crew_seat_catalog(clock, state, slot) {
+            if let Some(cap) = self.partial_warm_holder_cap(clock, slot, &catalog, &[], old_cap, &permitted) {
+                return Some(cap);
+            }
+        }
         if !clock.stations.contains_key(slot) { return None; }
         let assigned = state.get(&["building","roomSlots",slot,"charInstIds"])?;
         let initial = assigned.as_array()?.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?;
@@ -649,7 +692,8 @@ impl LongOrderBound {
         for (seat, &id) in chosen.iter().enumerate() {
             *team.get_mut(seat)? = self.ready_for_seat(state, slot, seat, initial, id, clock.start)?;
         }
-        self.orders_for_windows(clock, slot, rate, WarmSeat::windows(team))
+        let saved = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
+        self.orders_for_stock_windows(clock, slot, rate, Some(saved), WarmSeat::windows(team))
     }
 
     /// Upper bound for new premiums on the known last-shift holder station.
@@ -1242,6 +1286,20 @@ mod tests {
         assert_eq!(boxed_visit_mint_cap(&speed, &[(6, 10, 1), (11, 10, 1), (40, 0, 0)], 1, 9, 13, 0, 8), Some(2));
     }
 
+
+    #[test]
+    fn low_stock_work_rates_can_cut_but_a_saved_high_rate_keeps_the_witness() {
+        let fast = vec![(30_000, 30_000); 5];
+        let mut stock = fast.clone();
+        stock[1] = (10_000, 10_000);
+        let opening = [i64::MAX, 0, i64::MAX, i64::MAX, i64::MAX];
+        let fit = |rates: &[(i64, i64)]| fit_long_orders(rates, 1, Some(&opening), 11_000, 8640 * SCALE, 16560 * SCALE, None);
+        assert_eq!(fit(&fast), Some(1));
+        assert_eq!(fit(&stock), Some(0));
+        stock[1].0 = stock[1].0.max(30_000);
+        stock[1].1 = stock[1].1.max(30_000);
+        assert_eq!(fit(&stock), Some(1));
+    }
 
     #[test]
     fn exact_paid_work_respects_indivisible_orders_and_one_time_old_stock() {
