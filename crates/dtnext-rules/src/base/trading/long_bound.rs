@@ -209,13 +209,29 @@ impl LongOrderBound {
         need > available
     }
 
-    /// 分数上界，不改排单。进口和开场锁单由调用者另计；额外放宽一次免费完成。
-    pub fn pending_crew_cash_ceiling(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64, price: i64) -> Option<i64> {
-        if !old.is_finite() || seconds < 0 || price <= 0 { return None; }
+    fn crew_peak(&self, initial: &[i64], chosen: &[i64], old: f64) -> Option<i64> {
+        if !old.is_finite() || initial.len() > 3 || chosen.len() > 3 { return None; }
         let speed = |ids: &[i64]| ids.iter().copied().filter(|&id| id > 0).try_fold(self.speed.base, |sum, id| {
             sum.checked_add(*self.speed.members.get(&id)?)
         });
-        let cap = speed(initial)?.max(speed(chosen)?).max(((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64);
+        // At a planning timestamp a complete station assignment changes its
+        // team once. Earlier writes may be retained, so grant the peak for
+        // either roster, and any already stored speed, throughout the visit.
+        Some(speed(initial)?.max(speed(chosen)?).max(((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64))
+    }
+
+    /// Number of full new long jobs affordable by the entire crew work budget.
+    /// Incoming work, warmup and ordinary orders are waived in this relaxation.
+    pub fn crew_new_long_cap(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64) -> Option<i64> {
+        let cap = self.crew_peak(initial, chosen, old)?.checked_add(1)?;
+        if seconds < 0 || cap <= 0 || self.long <= 0 { return None; }
+        seconds.checked_div(self.long.checked_div(cap)?)
+    }
+
+    /// 分数上界，不改排单。进口和开场锁单由调用者另计；额外放宽一次免费完成。
+    pub fn pending_crew_cash_ceiling(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64, price: i64) -> Option<i64> {
+        if seconds < 0 || price <= 0 { return None; }
+        let cap = self.crew_peak(initial, chosen, old)?;
         let mut law = false;
         let (mut extra, mut long) = (0_i64, 0_i64);
         for &id in chosen.iter().filter(|&&id| id > 0) {
@@ -557,6 +573,13 @@ mod tests {
         assert_eq!(bound.new_in_station(&mut state, "station", 10, 210), Some(2));
         crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":22})).unwrap();
         assert_eq!(bound.new_in_station(&mut state, "station", 10, 200), None);
+        let mut bound = bound;
+        bound.speed.members = [(1, 0), (2, SCALE), (3, 0)].into();
+        assert_eq!(bound.crew_new_long_cap(&[1], &[1, 3], 0.0, 150), Some(1));
+        assert_eq!(bound.crew_new_long_cap(&[1, 2], &[1, 3], 0.0, 150), Some(3));
+        assert_eq!(bound.crew_new_long_cap(&[1], &[1, 2], 0.0, 150), Some(3));
+        assert_eq!(bound.crew_new_long_cap(&[1], &[1, 3], 1.0, 150), Some(3));
+        assert_eq!(bound.crew_new_long_cap(&[1], &[99], 0.0, 150), None);
     }
 
     #[test]
