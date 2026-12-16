@@ -7,8 +7,8 @@
 
 实现方式刻意避开复刻 `Il2CppClass` 内存布局：`GameAssembly.dll` 自己导出了
 241 个 `il2cpp_*` C API，注入本 crate 编译出的 DLL 后按名字 `GetProcAddress`
-调用它们即可。桥对外只有一条命名管道，一行一个 JSON 请求/响应，因此客户端可以
-是命令行、脚本或以后接进管理控制台。
+调用它们即可。Windows 使用命名管道，Android 使用本机回环连接。
+[Web 控制台](../../docs/gui-design.md)可在浏览器内读取诊断快照，显示平台、能力与插件摘要。
 
 ```text
                      离线（il2cpp-metadata）                 进程内（本 crate）
@@ -272,7 +272,7 @@ UIFollowSlider → Torappu.UI.UITextSlider`，所以 `UIUnitHUD` 上已经没有
 导入和启用不会自行开战。
 
 当前适配普通单人战斗及已开放的常规关卡自动流程，不支持独立玩法或任意屏幕点击／滑动脚本。
-不支持的动作、技能练度／模组要求会明确拒绝；关卡、难度、编队及技能在开始前检查。
+普通作业会检查关卡、难度、编队、技能等级、潜能和实际携带的模组。详见 [MAA 作业条件](docs/maa-copilot-2026-11-15.md#练度与模组)。
 沿用现有管理器与战斗帧驱动，离开工具箱后继续执行，不新增常驻窗口。
 原生代理、公招、信用商店、奖励与导出的用法，以及上游功能覆盖见 [MAA 集成说明](docs/maa-copilot-2026-11-15.md)，
 
@@ -651,48 +651,13 @@ Lua 的 hook 各自独立登记、互不影响，可以同时存在于同一个�
 无论哪种方式，都只应在**自己的测试环境**里对**自己的客户端**做，不要把桥
 DLL 和注入脚本分发出去。
 
-## 路线图
+## 能力与验证范围
 
-- [x] 平台无关核心：metadata 解析、类型/方法/字段查询（`tools/il2cpp-metadata`）
-- [x] 离线二进制绑定：注册表、字段偏移、方法 RVA、导出表
-- [x] 进程外读写：`OpenProcess` + `Read/WriteProcessMemory`
-- [x] 进程内桥：DLL + 命名管道 + 14 个 op + 真实 DLL 宿主验证
-- [x] 真实运行时读写与调用：独立宿主 `il2cpp_init`（不注入、不登录）里验证读/写/
-  建对象/`invoke` 托管方法
-- [x] `hook_method`：把 0 参数、返回引用类型的方法换成固定返回的桩，可 unhook 恢复
-- [x] hook 的原函数跳板：`--call-original` 搬移入口指令到 <2 GiB 的可执行内存，桩先调
-  原方法、返回非空就透传（真实运行时实测：`orig-value` 保持不变）
-- [x] 带参数方法的替换 hook：`argc>0` 也能把入口换成固定返回的桩（`GetCharInstById`
-  实测：托管异常 → `"hooked"` → 异常）
-- [x] 插件系统：内置/动态插件、有界事件环、`plugins`/`events` 操作
-- [x] 监控 Unity 日志：`unity-log` 插件 hook `UnityEngine.Application.CallLogCallback`
-  实时出事件（真实游戏进程实测，`Player.log` 仅作退路）
-- [x] 值类型：`invoke` 返回值类型时 unbox 解码（标量→文本、结构→hex）、值类型字段
-  按整块字节读写（大小来自 `il2cpp_class_value_size`）
-- [x] 真实游戏进程内验证：代理 DLL 注入官方 `Arknights.exe`，实测读写/调用/hook
-  （`loader/`，装完用 `uninstall.ps1` 还原）
-- [x] 读活体 `PlayerData`：`hook_capture` 捕获实例 `this` + `read_object` 整对象读出
-  （真实客户端实测：昵称/等级/理智/龙门币/干员表等，见上一节）
-- [x] 带参数方法的替换 hook（`argc>0` 可替换返回值；跳板仍限 0 参数）
-- [ ] 静态方法跳板（目前跳板只覆盖「实例/静态、0 参数、返回引用类型」）
-- [x] 战斗内敌方血量：扫描原生滑块，临时失败可恢复，居中跟随原生血条已实机验收
-- [x] 动态注入 Lua：hook `XLua.LuaEnv.Tick` + `xlua.dll` 的 `luaL_loadbufferx`/`lua_pcallk`，主线程执行队列（真实客户端实测 `2.7.91 | Lua 5.3`、`Debug.Log` 落 `Player.log`、错误路径不打断游戏）
-- [x] 原位 HUD：在各场景的原生控件内显示插件信息，工具箱仅在游戏设置中创建。桌面与触屏路径经离线验证，尚未实机验收。
-- [x] 战斗训练扩展：自动技能、干员无敌、攻击力/攻速倍率走原生属性账本，
-  可逐项还原（待真实战斗验收）
-- [x] 自动公招：`recruit_auto` 读取原生公招模型，dry-run 规划、标签/时长回读校验后
-  才调用原生开始入口（待真实客户端验收）
-- [x] 剧情快速播放：`story_skip` 切换原生 `AVGController` 的 `QUICK_PLAY` 模式并可恢复
-- [x] 日常原生命令：`mission_claim` 提交任务自动确认请求；`mail_action` 在邮件界面
-  执行全部领取/删除；`checkin_claim` 在签到界面打开时提交原生签到请求（私有入口，版本敏感）
-- [x] 账户总览：`player_state`/`alert_state` 只读博士状态、仓库摘要与可操作提醒，
-  主页提醒与「账户总览」页展示
-- [x] 黑流树海：`blackstream_map` 按官方构造模板签名识别当前 `rogue_6` 层，
-  工具箱网格标记节点类型、当前坐标与距起点步数（待真实客户端验收）
-- [x] 局内记录：`run_state` 采样当前集成战略局的资源/地图/模块状态，
-  每 10 秒采样一次，在局内状态栏展开摘要（历史仅内存）
-- [x] 插件工具箱：首页速办、分类导航、插件状态和公招两步确认
-- [ ] 接进管理控制台（把 `read_field`/`invoke` 变成 admin 端点）
+- [静态绑定与覆盖率](../il2cpp-metadata/README.md#读懂覆盖率)按文件版本评估。Windows 的早期实测只覆盖当时列出的操作。
+- [游戏内界面](docs/overlay-ux-2026-11-18.md)使用原生设置内容区。F8 切换场景信息。热重载需要先结束编辑、指针操作并退出工具箱。
+- [Android 接入](docs/android-client-bridge-2026-11-16.md#验证与未完成验收)单独记录 ARM64 的能力差异和设备验收范围。
+- [自动公招](docs/recruit-auto-2026-11-18.md)、[战斗训练](docs/battle-training-expansion-2026-11-18.md)、[黑流树海](docs/blackstream-map-2026-11-18.md)及[局内记录](docs/run-state-2026-11-18.md)的客户端验证状态见各专题。
+- Web 控制台「服务诊断」只展示本地文件快照。运行时读写和方法调用不通过管理 API 暴露。
 
 ## 插件生命周期与服务端下发
 

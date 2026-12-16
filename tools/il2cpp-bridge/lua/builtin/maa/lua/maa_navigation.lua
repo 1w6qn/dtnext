@@ -153,6 +153,13 @@ function A:batchBounds()
 end
 -- MAA 的编号按模组类型排列，同一干员的开放顺序和 ID 后缀都不能替代类型。
 local moduleCodes={X=1,Y=2,A=3,D=4,B=5}
+-- 区分确实未佩戴和客户端属性读取失败，后者不能匹配 module=0。
+local missingEquip={}
+local function readEquipId(owner)
+  local ok,id=pcall(function() return owner.equipId end)
+  if not ok or (id~=nil and type(id)~='string') then return missingEquip end
+  return id
+end
 local function equipped(model,equipId,battle)
   local id,level=equipId,nil
   if battle then
@@ -163,6 +170,7 @@ local function equipped(model,equipId,battle)
     local item=queries[0]
     id,level=text(get(item,'key')),integer(get(item,'level'),1,3)
   else
+    if not model or id==missingEquip then return nil end
     if id==nil or id=='' then return 0,0 end
     local found,item=get(model,'equips'):TryGetValue(id)
     if not found or get(item,'locked')~=false or get(item,'hide')~=false then return nil end
@@ -270,9 +278,9 @@ function A:resolveRoster(plan,data)
     for _,row in ipairs(cards) do
       local card=row.card
       if get(card,'name')==oper.name or get(card,'charId')==oper.name or get(card,'tmplId')==oper.name or row.alias==oper.name then
-        local equipId=get(card,'equipId')
+        local equipId=readEquipId(card)
         local valid,index,id=checkRequirements(card,oper,equipId)
-        if valid then out[#out+1]={key=row.key,card=card,player=row.player,skillIndex=index,skillId=id,equipId=equipId,config=oper} end
+        if valid and equipId~=missingEquip then out[#out+1]={key=row.key,card=card,player=row.player,skillIndex=index,skillId=id,equipId=equipId,config=oper} end
       end
     end
     return out
@@ -458,7 +466,7 @@ function A:verifyMembers(selection,members,length,exact)
     elseif row.config and row.config.requirements then
       local card=get(member,'cardModel')
       local skill=get(get(card,'skills'),row.skillIndex)
-      local valid,reason=N.checkTraining(row.config.requirements,card,skill,get(member,'equipId'),false)
+      local valid,reason=N.checkTraining(row.config.requirements,card,skill,readEquipId(member),false)
       if not valid then fail(reason) end
     end
   end

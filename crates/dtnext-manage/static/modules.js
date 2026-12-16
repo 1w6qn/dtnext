@@ -80,9 +80,12 @@ function bridgeSnapshot(json) {
       count(data.requests) && count(data.uptimeMs) && typeof caps?.platform === "string") {
     const platform = ["windows", "android", "linux", "macos"].includes(caps.platform) ? caps.platform : "未知";
     const arch = ["x86", "x86_64", "aarch64", "arm"].includes(caps.architecture) ? caps.architecture : "未知";
+    const available = (flag) => typeof flag === "boolean" ? (flag ? "支持" : "不支持") : "未知";
     return {source: "桥运行状态 · info", fields: [
       ["平台 / 架构", platform + " / " + arch],
       ["运行域", data.domainReady ? "已就绪" : "未就绪"], ["API 数量", data.apiCount],
+      ["Lua 插件", available(caps.luaPlugins)], ["触屏输入", available(caps.touchOverlay)],
+      ["键盘快捷键", available(caps.keyboardShortcuts)], ["MAA 在线导入", available(caps.maaOnlineImport)],
       ["累计请求", data.requests], ["运行时间", formatUptime(data.uptimeMs / 1000)],
     ]};
   }

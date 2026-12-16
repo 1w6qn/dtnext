@@ -102,9 +102,8 @@ JSON 请求/响应及 MCP 工具保持现有格式。TCP 客户端自动注入�
 Android 通过 `libxlua.so` 的 Lua 5.3 C API 执行源码，缺少模块/API 时明确报错并等待，不猜测地址。
 `DTNEXT_PLATFORM` 与 `dtnext.capabilities()` 提供平台和能力；RPC `info.capabilities` 提供同样信息。
 
-触屏模式有常驻 DT 浮动入口。点击打开面板，拖动入口或标题栏移动；手势按 `fingerId` 跟踪，
-取消、失焦、触点丢失和旋转会取消旧手势，多指重排不会接管旧拖动。
-布局按屏幕安全区限制，继续使用自有 ScreenSpaceOverlay，不替换游戏逐帧 Update。
+触屏入口和工具箱沿用[游戏原生界面](overlay-ux-2026-11-18.md)，工具箱使用原生设置的「其他」内容区。
+触摸以单个手指的一次按下和松开为准。取消、失焦、触点丢失、手指标识变化、多指或屏幕尺寸变化均取消本次手势。
 
 ARM64 hook 由预加载的 Dobby 负责原始指令重定位。生成的观察桩保存 x0–x8、q0–q7、LR、NZCV 和
 原始栈参数。卸载采用永久 gateway 的逻辑切换，已发布代码、原始跳板和动态插件模块保留到进程结束；
@@ -115,7 +114,7 @@ ARM64 hook 由预加载的 Dobby 负责原始指令重定位。生成的观察�
 | 功能 | Android 状态 |
 | --- | --- |
 | 字段读写、托管方法调用、对象/字符串创建 | 共享 Host；使用运行时类型和字符串 API，实例字段写入经过运行时 |
-| Lua 插件、配置、事件、结构化自动化、触屏浮窗 | 已接入共同执行路径，具体客户端类/方法仍需设备验证 |
+| Lua 插件、配置、事件、结构化自动化、触屏工具箱 | 已接入共同执行路径，具体客户端类/方法仍需设备验证 |
 | Lua 层 HTTP 监控 | 复用现有插件 |
 | Windows 原生 TCP/HGSDK Qt 采集 | `supported:false`，不会输出假采集结果 |
 | Windows 快捷键录制、MAA 在线下载 | 不支持；本地作业 JSON 导入继续走共用逻辑 |
@@ -126,21 +125,6 @@ ARM64 hook 由预加载的 Dobby 负责原始指令重定位。生成的观察�
 
 ## 验证与未完成验收
 
-本轮验证覆盖 NDK r27d / API 28 的 ARM64 release 构建与严格链接、Android Rust 全目标交叉检查、
-Windows 协议/插件/MCP 回归和真实独立 IL2CPP/xLua 宿主。两份原生库均检查了真实导出与 16 KiB PT_LOAD 对齐。
-Rust 完整测试集 197 项通过，构建器 fixture 11 项通过，ARM64 指令执行验证 3 项通过。
-触屏测试在真实 xLua 解释器中使用模拟 Unity 对象；不是 Android 设备输入证据。
-`android/tests/arm64_stubs.py` 通过 Unicorn 执行仓库实际 Rust encoder 产出的 ARM64 指令，
-检查寄存器/栈恢复、原函数尾调和 gateway 发布；不是 Dobby 在真实游戏上的安装证据。
+2026-11-16 的记录覆盖 NDK r27d / API 28 的 ARM64 构建、严格链接与宿主验证。历史触屏检查使用模拟 Unity 对象，早期测试入口已移除。
 
-```powershell
-. ./scripts/env.ps1
-cargo check -p il2cpp-bridge --all-targets --target aarch64-linux-android
-cargo test -p il2cpp-bridge
-python tools/il2cpp-bridge/android/build_test.py
-# 可选开发依赖：unicorn==2.1.4
-python tools/il2cpp-bridge/android/tests/arm64_stubs.py
-```
-
-Android 真机/模拟器上的 `.so` 加载、客户端实际导出、Lua 主线程帧泵、浮窗可见/触摸、进战斗及场景重建
-尚需逐项验收。不能由编译、API ping 或模拟输入推出插件已经在真实 Android 客户端工作。
+工具箱 v5 的触屏检查使用离线模拟控件。设备上仍需单独确认库加载、Lua 帧更新、原生设置页进入与退出、触摸命中、场景重建和战斗界面。

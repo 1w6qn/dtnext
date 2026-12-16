@@ -5,9 +5,8 @@
 再叠加 `GameAssembly.dll` 的 PE 解析与注册表定位，**离线**得到字段偏移、字段/参数
 的类型名与方法代码 RVA。
 
-这是「独立实现 il2cpp-bridge（动态读写游戏数据、函数）」的前两个里程碑：
-离线可验证的类型表 + 二进制绑定层。真正的 `read_field` / `write_field` /
-`runtime_invoke` 还需要进程内注入，见路线图。
+进程内功能由 [il2cpp-bridge](../il2cpp-bridge/README.md) 维护。离线查询和导出不需要启动游戏。
+示例在仓库根目录的 PowerShell 7 中执行，直接调用 Cargo 前先运行 `. ./scripts/env.ps1`。
 
 当前支持的元数据版本：**29**（Unity 2021.2–2022.3 一系）。明日方舟 PC 客户端实测为 29。
 
@@ -37,27 +36,28 @@ cargo run -q -p il2cpp-metadata -- type Torappu.PlayerData --dll $dll
 cargo run -q -p il2cpp-metadata -- exports --dll $dll --filter il2cpp_ --limit 10
 cargo run -q -p il2cpp-metadata -- api --dll $dll        # 35 个桥 API 是否齐全
 
-# 运行时（进程外）：列模块 / 按 RVA 或绝对地址读内存 / 按字段偏移读
-$pid = (Get-Process Arknights).Id
-cargo run -q -p il2cpp-metadata -- runtime --pid $pid                       # 列模块
-cargo run -q -p il2cpp-metadata -- runtime --pid $pid --module GameAssembly.dll --rva 0x7ee0630 --len 64
-cargo run -q -p il2cpp-metadata -- runtime --pid $pid --address 0x7ff6abcdef00 --len 32
-cargo run -q -p il2cpp-metadata -- runtime --pid $pid --dll $dll \
-    --field-class Torappu.PlayerData --field m_data --object 0x... --len 8      # 读字段
-cargo run -q -p il2cpp-metadata -- runtime --pid $pid --dll $dll --writable \
-    --field-class Torappu.PlayerData --field m_logToken --object 0x... --write 0011223344556677
+# 用同一构建的元数据与 DLL 核对覆盖率、导出和查询结果
+./dev.ps1 run il2cpp-metadata coverage --dll $dll --json
+./dev.ps1 run il2cpp-metadata dump --dll $dll --out tmp/bound.json
+./dev.ps1 run il2cpp-metadata find-fields --contains UITextSlider --dll $dll
+./dev.ps1 run il2cpp-metadata find-returns --contains PlayerData --dll $dll --json
 ```
 
-所有子命令都支持 `--json`（`dump` 直接输出 JSON 文件）。
+离线命令接受 `--json`。使用 `dump` 时文档写入指定文件，标准输出为导出摘要。
+不提供 DLL 时导出纯元数据。指定 `--dll` 或设置 `IL2CPP_DLL` 后，文件还包含模块、异常槽位和逐条 `binding`，可查询类型尺寸、父类型、字段类型与偏移、返回值、参数及方法体状态。
+Windows 专用的 `runtime` 仅提供文本输出。
 
-按「字段/返回值的解析后类型名」反查（需要 `--dll`）：
+## 读懂覆盖率
 
-`powershell
-cargo run -q -p il2cpp-metadata -- find-fields  --contains UITextSlider --dll $dll
-cargo run -q -p il2cpp-metadata -- find-fields  --contains PlayerData   --dll $dll --limit 100
-cargo run -q -p il2cpp-metadata -- find-returns --contains PlayerData   --dll $dll
-cargo run -q -p il2cpp-metadata -- find-returns --contains UITextSlider --dll $dll --json
-`
+`coverage` 对镜像名称、类型名与尺寸、字段类型与偏移、方法返回值与本地方法体、参数类型分别计数。
+`resolved` 与 `reasons` 各项之和应等于 `total`。用 `validationIssues` 核对元数据结构。
+`images` 按元数据顺序列出，`slot` 是注册表的原始槽位。模块名称必须双向唯一，排序后的序号不能当作镜像号。
+`moduleIssues` 记录原始槽位及原因。镜像名匹配成功时，方法表仍可能缺少磁盘数据。
+
+2026-12-16 对[这组 Windows x64 文件](../../docs/research/airl-bridge.md)按 SHA-256 核对后离线复查，元数据版本 29。
+95 个镜像全部匹配，52,271 个类型、384,209 个字段、329,662 个返回值和 288,244 个参数解析成功。
+309,048 个方法有可用本地地址。20,612 项为 `no_native_body`（空指针），另有 2 项属于 `enum2int.dll`，其方法表位于没有文件数据的区域（`method_table_not_file_backed`）。
+后两类的 `rva` 为 `null`，具体原因见 `unavailable`。这些数字仅适用于该构建。
 
 ## 性能
 
@@ -154,8 +154,8 @@ types/methodSpecs/fieldOffsets/typeDefinitionSizes/metadataUsages。定位办法
 
 - 类型大小：`Il2CppTypeDefinitionSizes`（16 字节：instance/native/static/thread_static），
   实测 `Torappu.PlayerData` 为 instance=80、static=160、native=0xFFFFFFFF。
-- 字段偏移：注册表的 `fieldOffsets` 是「按类型展平的 `i32` 数组」，第 i 个类型的
-  第 j 个字段偏移 = `fieldOffsets[type.field_start + j]`。实例字段实测
+- 字段偏移：注册表的 `fieldOffsets` 是按类型索引的偏移数组指针表，第 i 个类型的
+  第 j 个字段偏移 = `fieldOffsets[i][j]`。实例字段实测
   `m_data=0x20`、`m_charIdInstMap=0x30`、`m_rawData=0x28`；静态/HybridCLR
   `__Hotfix0_*` 字段给的是静态存储偏移（0x0..0x98），落在 `static_fields_size` 内。
 - `Il2CppType`（16 字节）：`data: usize` + `bits: u32`（低 16 位 attrs、高 8 位 type）
@@ -170,85 +170,18 @@ types/methodSpecs/fieldOffsets/typeDefinitionSizes/metadataUsages。定位办法
 （只有一个指针，没有计数）→ invokerPointers → unresolvedVirtualCalls →
 interopData → windowsRuntimeFactory → codeGenModules。定位办法：扫 8 字节对齐
 位置，要求 `u32@+104 == 镜像数`、`codeGenModules@+112` 是合法指针数组，
-且数组里大半能解析出 `.dll` 名字的模块。
-
-明日方舟实测：代码注册表 `file+0x731e910` / rva `0x7320710`，
-`codeGenModulesCount=94`、`invokerPointersCount=41749`、
-`genericMethodPointersCount=223573`、`reversePInvokeWrapperCount=3812`；
-能解析出 93 个模块（1 个模块的元数据落在未映射/加密区间）。
+且至少一半的名称可与元数据镜像唯一匹配。编译器生成的 `__Generated` 等镜像名无需文件扩展名。
 
 模块结构（x64）：`moduleName@0`、`methodPointerCount@8`、`methodPointers@16`、
 `adjustorThunks@24/32`、`invokerIndices@40`、`rgctxRanges@64/72`、`rgctxs@80/88`、
 `debuggerMetadata@96`、`moduleInitializer@104`、`staticConstructorTypeIndices@112`、
 `metadataRegistration@120`、`codeRegistration@128`（本客户端后两项为 0，按可选处理）。
 
-方法指针索引规则（与 Il2CppDumper 一致）：`methodPointers[method.token & 0xFFFFFF - 1]`，
-按方法声明类型所属镜像选模块；invoker 同理走模块 `invokerIndices` → 代码注册表
-`invokerPointers`。实测 `Torappu.PlayerData::.ctor` → rva `0x226bc20`（`.text` 邻接的
-`il2cpp` 可执行段）。
-
-### 导出表与进程内桥 API（`exports` / `api`）
-
-`GameAssembly.dll` 的导出表就是 IL2CPP 的 C API：实测 393 个导出，其中
-**241 个 `il2cpp_*`**。进程内桥不需要复刻 `Il2CppClass` 等结构体布局，注入后
-`GetModuleHandleW("GameAssembly.dll")` + `GetProcAddress("il2cpp_...")` 直接调用即可。
-
-- `exports` 列出导出（名字、序号、RVA、转发器），`--filter` 过滤。
-- `api` 检查桥要用的 35 个 API 是否都在（当前 35/35，含 `il2cpp_class_from_type`、
-  `il2cpp_class_value_size`、`il2cpp_class_is_valuetype`、`il2cpp_object_unbox`
-  这四个值类型支持用的 API）
-  `il2cpp_domain_get` / `il2cpp_class_from_name` / `il2cpp_class_get_field_from_name` /
-  `il2cpp_field_get_offset` / `il2cpp_field_get_value` / `il2cpp_field_set_value` /
-  `il2cpp_field_static_get_value` / `il2cpp_runtime_invoke` / `il2cpp_thread_attach`）。
-
-实测把 `GameAssembly.dll` `LoadLibrary` 进普通进程后，`GetProcAddress` 返回的偏移与
-离线导出表逐个一致（例如 `il2cpp_domain_get` 的 rva `0x4ad3c0`）；有 40 组导出共享
-同一个 thunk 地址（链接器 ICF 折叠，如 `il2cpp_image_get_name` 与
-`il2cpp_field_get_name` 都是 `0x48d470`），按名字取地址仍然正确。
-
-活体验证（`tests/live_load.rs`）：把 DLL 载入测试进程后，用 `memory::ProcessMemory`
-从外部读回同一份结构——模块基址、四个 API 的导出偏移、元数据注册表的
-`typesCount=133233` / `fieldOffsetsCount=51811`、`fieldOffsets[3342]` 指针指向的
-偏移数组 `[0, 0x10, 0x20, ...]`、`typeDefinitionSizes[3342] = 80/-1/160`——全部与
-离线结果一致。这覆盖了「注入后」除「调用 il2cpp API」以外的整条链路；剩下的是
-在真实游戏进程里跑通它。
-
-**还没做**：真正注入。`runtime_invoke` / `hook_method` 需要把代码带进目标进程；
-官方客户端有 ACE，实测 frida attach 到任何进程都被拒（`VirtualAllocEx` 返回
-`0x5`），但 d3dcompiler_47 代理 DLL 这条注入路线有先例（能启动游戏、ACE 未拦），
-下一步按「代理 DLL + 命名管道 JSON-RPC」实现。注意把未初始化的 `GameAssembly.dll`
-加载进普通进程只能验证导出解析，不能调用 il2cpp API（需要 `il2cpp_init` 已跑完）。
-
-### 进程外读写（`memory.rs`，Windows）
-
-不注入目标进程，用 `OpenProcess` + `ReadProcessMemory` / `WriteProcessMemory`：
-
-- `ProcessMemory::open(pid, writable)`：按需申请 `PROCESS_VM_READ` / `PROCESS_VM_WRITE`，
-  `CreateToolhelp32Snapshot` 枚举模块（名字、基址、大小）。
-- `module_like("gameassembly.dll")` 拿运行时基址；运行时地址 = 模块基址 + 文件 RVA
-  （模块未重定位时成立，重定位后的数据指针按内存里的实际值读）。
-- `read_at / read_u32 / read_u64 / read_c_string / write_at`，
-  以及 `read_field(object, field_offset, size)` / `write_field`：对象地址 + 离线算出
-  的字段偏移，就是「动态读游戏数据」的最小闭环。
-- `runtime` 子命令把上面这些暴露成 CLI（见「用法」）；`--write` 走十六进制字节串。
-
-已验证：对测试进程自身，模块枚举、`MZ`/PE 签名、DOS 头与磁盘文件逐字节一致、
-只读句柄拒绝写入，4 项集成测试全绿。对**官方客户端**实测 `OpenProcess` 与模块枚举
-可行（启动后能看到 77 个模块：`Arknights.exe`、`ArknightsBase.dll`、
-`unityplayer.dll` 等），但直接启动 `Arknights.exe`（不经启动器）进程会在十几秒内
-退出，`GameAssembly.dll` 加载前就没了，所以**尚未在真实客户端上演示读字段**。
-
-- 方法指针数组允许部分为 0（被裁剪或运行时才注册的方法），因此「有方法定义」
-  不等于「有本地代码」；`type --dll` 对这类方法显示 `rva=-`。
-- 本客户端的模块头 `metadataRegistration`/`codeRegistration` 字段为 0，所以模块
-  与镜像的对应按**模块名 == 镜像名**建立，而不是走那两个指针。
-- 还有 4 个镜像的模块结构落在文件里不可映射的区域（加密/裁剪），`modules()` 会少
-  于 94；索引对齐用 `CodeGenModule::image_index`，而不是数组下标。
-- 这一层仍是**只读离线**：没有进程内存访问，也没有 hook。
+每个类型按声明镜像关联模块。方法 token 必须属于 MethodDef 表，低 24 位是从 1 开始的行号。方法表无法读取、方法标记无效、指针为空和目标地址无效分别记录。
 
 ## 结构不变量（`Metadata::validate`）
 
-加载时强制、`info` 命令会报告的问题：
+加载时检查前两项，`info` 和 `coverage` 另行报告后两项。
 
 1. 每个区段长度必须能整除其记录大小，且整段落在文件内；
 2. 每个类型的 `field_start/count`、`method_start/count` 区间必须落在对应数组内；
@@ -260,54 +193,7 @@ interopData → windowsRuntimeFactory → codeGenModules。定位办法：扫 8 
 实测有约 8,000 处 token 逆序（HybridCLR/hotfix 与混淆的产物），所以不能用
 `type_start + index` 反推 token，也不能反过来用 token 排序当数组下标。
 
-## 边界（这一层不做什么）
+## 适用范围
 
-- **不做进程内读写**：字段偏移与方法 RVA 是离线算出来的，真正读/写字段、调用
-  方法需要把本 crate 编译进目标进程（或独立进程读远端内存），属于路线图第 3 步。
-- **不做 hook**：这个 crate 不碰运行时代码，也没有 `libil2cpp` 的 `Il2CppClass*`
-  布局（不同版本字段会变，需要注入后现场校验）。
-- **不做签名/混淆还原**：名字与命名空间原样输出（HybridCLR 的 `__Hotfix0_*`
-  字段/方法的含义要在运行时看解释器注册表）。
-- **不做多版本适配**：只支持 metadata 29 + 本客户端的 x64 布局；版本不是 29 时
-  直接报错，不做猜测。
-- Windows 上的 `GameAssembly.dll` 用文件偏移解析；没有处理加壳后运行时才解密的
-  内存布局，遇到加密区段会跳过而不是猜。
-
-## 测试
-
-```powershell
-. .\scripts\env.ps1
-cargo test -p il2cpp-metadata
-```
-
-- 单元测试（合成最小 metadata）：sanity/version/区段对齐、字符串池、空表。
-- 集成测试 `tests/real_metadata.rs`：默认读官方客户端路径，文件不存在时**跳过**；
-  校验规模、镜像区间连续、`Torappu.PlayerData` 的字段/方法名、子串查询、
-  参数数量与 `parameter_count` 一致、字面量可读率 ≥90%。
-- 集成测试 `tests/live_load.rs`：把 `GameAssembly.dll` `LoadLibrary` 进测试进程，再用
-  `ProcessMemory` 从**进程外视角**读回模块基址、导出偏移、`typesCount`、
-  `fieldOffsets` 指针与偏移数组、`typeDefinitionSizes`，与离线解析逐项对照
-  （见下面「活体验证」）。
-- 集成测试 `tests/real_binary.rs`（同样缺文件跳过，可用 `IL2CPP_DLL` 指定）：
-  校验 PE 头、元数据注册表 rva/计数、代码注册表计数、模块数（≥90）、
-  `PlayerData` 的 instance/static 大小与 `m_data`/`m_charIdInstMap` 偏移、
-  `.ctor` 方法指针落在可执行区段、`byval_type_index` 能解析回类型全名、`type_rva` 与
-  `type_index_at_rva` 能往返（RVA 哈希表与类型名缓存的回归测试）。
-
-当前共 27 项测试（8 单元 + 5 `real_metadata` + 7 `real_binary` + 4 `real_memory`
-+ 1 `live_load` + 2 doc-test），本机全绿。
-
-## 路线图
-
-1. ✅ 平台无关核心：`global-metadata.dat` 解析、类型/方法/字段查询（本 crate）。
-2. ✅ 离线二进制绑定：PE 解析、两张注册表定位、字段偏移、`Il2CppType` 类型名、
-   方法 RVA（本 crate 的 `pe.rs` / `registry.rs`）。
-3. ✅ 进程外读写：Windows `OpenProcess` + `Read/WriteProcessMemory`，按
-   「模块基址 + RVA」或「对象地址 + 字段偏移」读写（本 crate 的 `memory.rs`）。
-4. **下一步**：进程内桥。注入 DLL 后按 `GetProcAddress` 解析已核对的 241 个
-   `il2cpp_*` 导出（`exports` / `api` 子命令已能离线核对），提供命名管道
-   JSON-RPC：`find_class` / `class_fields` / `read_field` / `write_field` /
-   `runtime_invoke` / `hook_method`。注入方式走代理 DLL 路线（d3dcompiler_47
-   转发，Stronghold-Protocol 与之前的抓包代理都验证过 ACE 容忍），ACE 风险待实测。
-5. 在明日方舟 PC 客户端上验证读写真实字段（官方客户端有 ACE，注入方式届时再评估；
-   不经启动器直接启动的客户端会在十几秒内退出，`GameAssembly.dll` 来不及加载）。
+二进制绑定按当前 PC 客户端 x64 布局解析，只使用文件中实际存在的数据。名称和命名空间保留原值。
+热更新后的行为和进程运行时状态须单独验证。其他版本的元数据不在支持范围内。
