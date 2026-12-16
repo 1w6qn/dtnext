@@ -389,8 +389,14 @@ impl Envelope {
         }
         let keep = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
         let needed = i64::try_from(spend + i128::from(keep) - i128::from(opening.bars) - ready).ok()?;
-        let (rate, total_new_gold) = work.gold_opening_min_rate(model, &mut state, shifts, needed)?;
+        let (rate, total_new_gold, production) = work.gold_opening_min_rate(model, &mut state, shifts, needed)?;
         let mut required = super::gold_requirement::necessary(profile, pool, rate)?;
+        required.production = Some(production);
+        let factory_prefix: [Vec<i64>; 3] = Default::default();
+        if !required.factory_prefixes_can_pack(&factory_prefix) {
+            required.production_impossible = true;
+            return Some(required);
+        }
         // Grant every gold bar and every possible premium of a source
         // other than the first-visit holder crew. If that is not enough,
         // that crew must itself produce the remaining new premiums.

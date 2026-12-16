@@ -2,6 +2,53 @@
 //! optimistic packing problem, not a production or staffing simulation.
 use super::*;
 
+/// The residual second-visit work required by a first crew tuple. This
+/// is an optimistic integer production cover, not a staffed second plan.
+#[derive(Clone)]
+pub(super) struct GoldBatchNeed {
+    pub(super) rooms: [String; 3],
+    pub(super) min_rate: [i64; 3],
+    pub(super) credit: [i128; 3],
+    pub(super) bars: i64,
+    pub(super) first_seconds: i64,
+    pub(super) unit: i128,
+    pub(super) second_room_work: i128,
+    pub(super) second_layout_work: i128,
+}
+
+impl GoldBatchNeed {
+    fn possible(&self, rates: [i64; 3]) -> bool {
+        if self.unit <= 0 || self.bars <= 0 || self.first_seconds <= 0 || self.second_room_work < 0
+            || self.second_layout_work < 0 || rates.iter().any(|&rate| rate < 0)
+        { return true; }
+        let mut free = 0;
+        let mut seats = 0;
+        let mut marginal = Vec::new();
+        for (i, rate) in rates.into_iter().enumerate() {
+            let first = (i128::from(rate) + 1) * i128::from(self.first_seconds) + self.credit[i];
+            if first < 0 { return true; }
+            let affordable = first / self.unit;
+            let limit = (first + self.second_room_work) / self.unit;
+            free += affordable;
+            seats += limit;
+            if limit > affordable { marginal.push(self.unit - first % self.unit); }
+        }
+        let required = i128::from(self.bars);
+        if seats < required { return false; }
+        let mut left = (required - free).max(0);
+        marginal.sort_unstable();
+        let mut paid = 0;
+        for rate in marginal {
+            if left == 0 { break; }
+            paid += rate;
+            left -= 1;
+        }
+        // After the first partial batch of each station, all remaining
+        // units cost the same. The total station cap already lets them fit.
+        paid + left * self.unit <= self.second_layout_work
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct GoldRequirement {
     pub(super) controller: i64,
@@ -9,6 +56,8 @@ pub(super) struct GoldRequirement {
     pub(super) min_hunters: usize,
     pub(super) first_rate: i64,
     pub(super) first_premium: Option<OpeningPremium>,
+    pub(super) production: Option<GoldBatchNeed>,
+    pub(super) production_impossible: bool,
     workers: BTreeMap<i64, (i64, bool)>,
     ranked: [Vec<(i64, i64)>; 2],
     base: i64,
@@ -79,27 +128,32 @@ impl GoldRequirement {
         if workers.len() > u32::BITS as usize { return true; }
         let teams: [Vec<Team>; 3] = left.map(|n| teams_with_capacity(&workers, n));
         for total in fixed_hunters.max(self.min_hunters)..=(fixed_hunters + seats).min(self.hunters.len()) {
-            let qualified: [Vec<Team>; 3] = std::array::from_fn(|room| {
+            let qualified: [Vec<(Team, i64)>; 3] = std::array::from_fn(|room| {
                 let (gain, hunters) = room_base[room];
-                teams[room].iter().copied().filter(|t| {
+                teams[room].iter().copied().filter_map(|t| {
                     let room_hunters = (hunters + t.hunters) as i64;
                     let hunt = self.hunt_per.saturating_mul(total as i64).saturating_mul(room_hunters).min(self.hunt_cap);
                     let control = self.ordinary.max(self.hunt.saturating_add(hunt));
-                    self.base.saturating_add(control).saturating_add(gain).saturating_add(t.gain) >= self.first_rate
+                    let rate = self.base.saturating_add(control).saturating_add(gain).saturating_add(t.gain);
+                    let needed = self.production.as_ref().map_or(self.first_rate, |p| p.min_rate[room]);
+                    (rate >= needed).then_some((t, rate))
                 }).collect()
             });
             let mut order = [0, 1, 2];
             order.sort_unstable_by_key(|&room| qualified[room].len());
             let [q0, q1, q2] = order.map(|room| qualified[room].as_slice());
             let need = total - fixed_hunters;
-            for a in q0 {
-                for b in q1 {
+            for &(a, rate_a) in q0 {
+                for &(b, rate_b) in q1 {
                     let hunters = a.hunters + b.hunters;
                     if hunters > need || a.used & b.used != 0 { continue; }
                     let used = a.used | b.used;
-                    if q2.iter().any(|c| c.hunters == need - hunters && used & c.used == 0) {
-                        return true;
-                    }
+                    if q2.iter().any(|&(c, rate_c)| {
+                        if c.hunters != need - hunters || used & c.used != 0 { return false; }
+                        let mut rates = [0; 3];
+                        [rates[order[0]], rates[order[1]], rates[order[2]]] = [rate_a, rate_b, rate_c];
+                        self.production.as_ref().is_none_or(|need| need.possible(rates))
+                    }) { return true; }
                 }
             }
         }
@@ -308,6 +362,8 @@ pub(super) fn necessary(
         min_hunters: viable,
         first_rate: rate,
         first_premium: None,
+        production: None,
+        production_impossible: false,
         workers: rates,
         ranked,
         base: bound.base,
@@ -349,7 +405,7 @@ mod tests {
         ranked.sort_unstable_by_key(|&(_, rate)| std::cmp::Reverse(rate));
         let mut req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 9,
-            first_premium: None, workers, ranked: [ranked, vec![]],
+            first_premium: None, production: None, production_impossible: false, workers, ranked: [ranked, vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert!(req.factory_can_reach([], 3, |id| id > 3));
@@ -366,7 +422,7 @@ mod tests {
         let workers: BTreeMap<_, _> = (1..=12).map(|id| (id, (20 - id, false))).collect();
         let req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 36,
-            first_premium: None, workers, ranked: [(1..=9).map(|id| (id, 20 - id)).collect(), vec![]],
+            first_premium: None, production: None, production_impossible: false, workers, ranked: [(1..=9).map(|id| (id, 20 - id)).collect(), vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert!(req.factory_prefixes_can_pack(&[vec![1, 2, 3], vec![4, 5, 6], vec![7, 8]]));
@@ -377,13 +433,45 @@ mod tests {
 
 
     #[test]
+    fn fractional_first_work_must_fit_the_second_visit_shared_capacity() {
+        use super::GoldBatchNeed;
+        let mut need = GoldBatchNeed {
+            rooms: ["a".into(), "b".into(), "c".into()], min_rate: [0; 3],
+            credit: [0; 3], bars: 4, first_seconds: 1, unit: 10,
+            second_room_work: 11, second_layout_work: 12,
+        };
+        assert!(!need.possible([8; 3]));
+        need.second_layout_work = 13;
+        assert!(need.possible([8; 3]));
+        for rate_a in 0..=9 {
+            for rate_b in 0..=9 {
+                for rate_c in 0..=9 {
+                    for total in 0..=25 {
+                        need.second_layout_work = total;
+                        let rates = [rate_a, rate_b, rate_c];
+                        let brute = (0..=4).any(|a| (0..=4-a).any(|b| {
+                            let job = [a, b, 4 - a - b];
+                            let cost = std::array::from_fn::<_, 3, _>(|i|
+                                (i128::from(job[i]) * need.unit - i128::from(rates[i] + 1)).max(0));
+                            cost.iter().all(|&work| work <= need.second_room_work)
+                                && cost.iter().sum::<i128>() <= total
+                        }));
+                        assert_eq!(need.possible(rates), brute);
+                    }
+                }
+            }
+        }
+    }
+
+
+    #[test]
     fn only_unreplaceable_makers_are_reserved_from_trade() {
         use super::{GoldRequirement, BTreeMap};
         let workers: BTreeMap<_, _> = (1..=12).map(|id| (id, (if id <= 3 { 9 } else { 1 }, false))).collect();
         let ranked = workers.iter().map(|(&id, &(rate, _))| (id, rate)).collect::<Vec<_>>();
         let mut req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 9,
-            first_premium: None, workers, ranked: [ranked, vec![]],
+            first_premium: None, production: None, production_impossible: false, workers, ranked: [ranked, vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert_eq!(req.indispensable_workers(), [1, 2, 3].into_iter().collect());
