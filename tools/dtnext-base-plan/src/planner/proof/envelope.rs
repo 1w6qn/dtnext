@@ -1118,7 +1118,7 @@ impl Envelope {
                 stock.saturating_sub(least),
             ))
         };
-        let hard_target = if report && opening_actions.is_none() && shifts.len() == 2 &&
+        let hard_target = if opening_actions.is_none() && (shifts.len() == 1 || (report && shifts.len() == 2)) &&
             (model.options.min_lmd > top.lmd || model.options.min_exp > top.exp || keep > top.bars)
         {
             let gold_ok = |extra: i64| {
