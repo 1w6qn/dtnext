@@ -222,6 +222,15 @@ fn fit_long_orders(
     long: i64,
     release_times: Option<&[i64]>,
 ) -> Option<i64> {
+    fit_long_orders_with_tail(curve, opening_stock_max, opening_times, seconds, shortest, long, release_times, false)
+}
+
+/// A freshly minted carry need not be completed in this visit. Give
+/// it zero work and allow locking even at the branch's highest stock.
+fn fit_long_orders_with_tail(
+    curve: &[(i64, i64)], opening_stock_max: usize, opening_times: Option<&[i64]>,
+    seconds: i64, shortest: i64, long: i64, release_times: Option<&[i64]>, carry: bool,
+) -> Option<i64> {
     let width = curve.len();
     if width == 0 || width > 257 || opening_stock_max >= width {
         return None;
@@ -246,7 +255,10 @@ fn fit_long_orders(
             if long_start <= seconds {
                 let long_end = long_start.checked_add(long_seconds)?;
                 earliest[stock + 1][added + 1] = earliest[stock + 1][added + 1].min(long_end);
-                if long_end <= seconds { best = best.max(added + 1); }
+                let extra_ready = release_times.map_or(0, |times| *times.get(added + 2).unwrap_or(&i64::MAX));
+                if long_end <= seconds && (!carry || extra_ready <= seconds) {
+                    best = best.max(added + 1);
+                }
             }
         }
     }
@@ -329,7 +341,7 @@ pub struct CrewSeatCatalog {
     by_staff: [BTreeMap<i64, WarmSeat>; 3],
     // Memoize only this station's fixed nominal rate/warmup theorem,
     // never a search state or proof about operators' identities.
-    job_caps: std::cell::RefCell<BTreeMap<(i64, i64, [i64; 2], i64, [i64; 2]), Option<i64>>>,
+    job_caps: std::cell::RefCell<BTreeMap<(i64, i64, [i64; 2], i64, [i64; 2], bool), Option<i64>>>,
 }
 
 impl WarmSeat {
@@ -438,11 +450,11 @@ impl LongOrderBound {
     fn orders_for_windows(&self, clock: &CrewOrderClock, slot: &str, rate: i64,
         warmup: ([i64; 2], i64)) -> Option<i64>
     {
-        self.orders_for_stock_windows(clock, slot, rate, None, None, warmup)
+        self.orders_for_stock_windows(clock, slot, rate, None, None, warmup, false)
     }
 
     fn orders_for_stock_windows(&self, clock: &CrewOrderClock, slot: &str, rate: i64,
-        saved: Option<i64>, stock_teams: Option<(i64, [i64; 2], [i64; 2])>, warmup: ([i64; 2], i64)) -> Option<i64>
+        saved: Option<i64>, stock_teams: Option<(i64, [i64; 2], [i64; 2])>, warmup: ([i64; 2], i64), carry: bool) -> Option<i64>
     {
         let &(stock, incoming) = clock.stations.get(slot)?;
         if rate <= 0 { return None; }
@@ -477,8 +489,8 @@ impl LongOrderBound {
                 Some((bounded, bounded))
             }).collect::<Option<Vec<_>>>()?
         } else { vec![(rate, rate); clock.limit + 1] };
-        fit_long_orders(&rates, stock + 1, Some(&times), clock.seconds,
-            self.shortest.checked_sub(1)?, self.long.checked_sub(1)?, Some(&ready))
+        fit_long_orders_with_tail(&rates, stock + 1, Some(&times), clock.seconds,
+            self.shortest.checked_sub(1)?, self.long.checked_sub(1)?, Some(&ready), carry)
     }
 
     pub fn crew_seat_catalog(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str) -> Option<CrewSeatCatalog> {
@@ -505,12 +517,12 @@ impl LongOrderBound {
         &self, clock: &CrewOrderClock, slot: &str, catalog: &CrewSeatCatalog,
         chosen: &[i64], need: i64, available: impl Fn(i64) -> bool,
     ) -> Option<i64> {
-        self.partial_warm_holder_cap_using(clock, slot, catalog, chosen, need, available, self.speed.base)
+        self.partial_warm_holder_cap_using(clock, slot, catalog, chosen, need, available, self.speed.base, false)
     }
 
     fn partial_warm_holder_cap_using(
         &self, clock: &CrewOrderClock, slot: &str, catalog: &CrewSeatCatalog,
-        chosen: &[i64], need: i64, available: impl Fn(i64) -> bool, base: i64,
+        chosen: &[i64], need: i64, available: impl Fn(i64) -> bool, base: i64, carry: bool,
     ) -> Option<i64> {
         if chosen.len() > 3 || catalog.slot != slot || &catalog.clock != clock { return None; }
         let base = base.min(self.speed.base);
@@ -547,11 +559,11 @@ impl LongOrderBound {
                     let (alpha, beta) = WarmSeat::windows([holder, x, y]);
                     let stock_gain = [holder, x, y].iter().try_fold([0_i64; 2], |s, seat|
                         Some([s[0].checked_add(seat.stock_gain[0])?, s[1].checked_add(seat.stock_gain[1])?]))?;
-                    let key = (base, rate, alpha, beta, stock_gain);
+                    let key = (base, rate, alpha, beta, stock_gain, carry);
                     let cached = catalog.job_caps.borrow().get(&key).copied();
                     let cap = if let Some(known) = cached { known } else {
                         let cap = self.orders_for_stock_windows(clock, slot, rate, catalog.historical_rate,
-                            Some((base, catalog.initial_stock_gain, stock_gain)), (alpha, beta));
+                            Some((base, catalog.initial_stock_gain, stock_gain)), (alpha, beta), carry);
                         let mut memo = catalog.job_caps.borrow_mut();
                         if memo.len() >= 2048 { memo.clear(); }
                         memo.insert(key, cap);
@@ -565,6 +577,65 @@ impl LongOrderBound {
         Some(best)
     }
 
+    /// Enumerate manufacturing-relevant identities that one sufficiently
+    /// fast holder team would occupy. Preserve actual IDs for every
+    /// overlapping worker; only workers irrelevant to all manufacturing
+    /// domains may share a skyline. Unknown clocks, profiles or budget
+    /// leave the join unapplied rather than removing any real team.
+    pub fn opening_trade_factory_footprints(
+        &self, clock: &CrewOrderClock, slot: &str, catalog: &CrewSeatCatalog,
+        need: i64, carry: bool, control_base: Option<i64>, mut deadline_spent: impl FnMut() -> bool,
+        available: impl Fn(i64) -> bool, relevant: impl Fn(i64) -> bool,
+    ) -> Option<BTreeSet<Vec<i64>>> {
+        if need <= 0 || catalog.slot != slot || &catalog.clock != clock { return None; }
+        if !available(self.holder) { return Some(BTreeSet::new()); }
+        let choices = |seat: usize| -> Vec<(i64, WarmSeat)> {
+            let mut exact = Vec::new();
+            let mut others = vec![(0, WarmSeat::default())];
+            for (&id, &profile) in &catalog.by_staff[seat] {
+                if id == self.holder || !available(id) { continue; }
+                if relevant(id) {
+                    exact.push((id, profile));
+                } else {
+                    if others.iter().any(|&(_, known)| known.coverage(profile)) { continue; }
+                    others.retain(|&(_, known)| !profile.coverage(known));
+                    others.push((id, profile));
+                }
+            }
+            exact.extend(others);
+            exact
+        };
+        let seats = [choices(0), choices(1), choices(2)];
+        let mut footprints = BTreeSet::new();
+        let mut trials = 0_usize;
+        for holder_seat in 0..3 {
+            let a = (holder_seat + 1) % 3;
+            let b = (holder_seat + 2) % 3;
+            for &(one, _) in &seats[a] {
+                for &(two, _) in &seats[b] {
+                    if one > 0 && one == two && relevant(one) { continue; }
+                    let mut reserved = [self.holder, one, two].into_iter()
+                        .filter(|&id| id > 0 && relevant(id)).collect::<Vec<_>>();
+                    reserved.sort_unstable();
+                    if footprints.contains(&reserved) { continue; }
+                    trials += 1;
+                    if trials > 20_000 || deadline_spent() { return None; }
+                    let mut team = [self.holder; 3];
+                    team[a] = one;
+                    team[b] = two;
+                    if self.partial_warm_holder_cap_using(clock, slot, catalog, &team, need, &available, control_base.unwrap_or(self.speed.base), carry)? >= need {
+                        if reserved.is_empty() {
+                            // No manufacturing identity is needed. Other
+                            // footprints cannot strengthen this relaxation.
+                            return Some([reserved].into_iter().collect());
+                        }
+                        footprints.insert(reserved);
+                    }
+                }
+            }
+        }
+        Some(footprints)
+    }
     /// Additional necessary center-seat restriction, with complete retained
     /// site speed and pre-assignment control base already in the bound.
     pub fn station_new_premiums_with_required_center(
@@ -572,7 +643,7 @@ impl LongOrderBound {
         need: i64, permitted: impl Fn(i64) -> bool, base: i64,
     ) -> Option<i64> {
         let catalog = self.crew_seat_catalog(clock, state, slot)?;
-        self.partial_warm_holder_cap_using(clock, slot, &catalog, &[], need, permitted, base)
+        self.partial_warm_holder_cap_using(clock, slot, &catalog, &[], need, permitted, base, false)
     }
 
     /// Optimistic maximum for one station and a proved set of possible
@@ -711,6 +782,50 @@ impl LongOrderBound {
         Some(CrewOrderClock { uid, opening_max, mint_cap, limit, start, seconds, stations, synchronized })
     }
 
+    /// Condition the range of possible fresh IDs on the minimum number
+    /// of already *completed* premiums. This reduces the number minted,
+    /// never sets a wall-clock or a station for any global minted ID.
+    pub fn crew_order_clock_after_paying_premiums(
+        &self, state: &mut PlayerState, start: i64, seconds: i64, premiums: i64,
+        control_base: Option<i64>, can_use_fresh: impl Fn(i64) -> bool,
+    ) -> Option<CrewOrderClock> {
+        let mut clock = self.crew_order_clock(state, start, seconds)?;
+        if premiums <= 0 { return Some(clock); }
+        let tightened = (|| {
+            let slots = state.object_keys(&["building", "rooms", "TRADING"])?;
+            if slots.len() != self.total_trade_rooms || slots.len() != clock.stations.len() {
+                return None;
+            }
+            let mut boxes = Vec::with_capacity(slots.len());
+            let mut historical = Vec::with_capacity(slots.len());
+            for slot in &slots {
+                let &(stock, incoming) = clock.stations.get(slot)?;
+                let ids = state.get(&["building", "roomSlots", slot, "charInstIds"])?;
+                let initial = ids.as_array()?.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?;
+                let saved = state.get_f64(&["building","rooms","TRADING",slot,"buff","speed"])?;
+                let retained = self.crew_peak(&initial, &[], saved)?;
+                historical.push(retained);
+                boxes.push((retained, incoming.min(self.shortest.saturating_sub(1)), clock.limit.saturating_sub(stock)));
+            }
+            // Give full historical projections even for now unavailable
+            // workers. Only the simultaneous fresh crews compete for the
+            // identities left after mandatory center and factory seats.
+            let fresh = crate::room_speed::TradeRates {
+                curve: self.speed.curve.clone(),
+                base: control_base.unwrap_or(self.speed.base).min(self.speed.base),
+                members: self.speed.members.iter().filter(|&(&id, _)| can_use_fresh(id))
+                    .map(|(&id, &gain)| (id, gain)).collect(),
+                member_stock: Default::default(), fresh_team_caps: self.speed.fresh_team_caps,
+            };
+            let rate = joint_trade_rate(&fresh, &historical)?;
+            let cap = max_mints_with_premiums(seconds, rate, slots.len(), self.shortest, self.long,
+                premiums, clock.mint_cap)?;
+            Some(boxed_visit_mint_cap(&fresh, &boxes, seconds, self.shortest, self.long,
+                premiums, cap).unwrap_or(cap))
+        })();
+        if let Some(cap) = tightened { clock.mint_cap = clock.mint_cap.min(cap); }
+        Some(clock)
+    }
     /// Use only this fixed trade crew's warmup skills. Keep saved warmup
     /// even after a move unless the timestamp and previous room/seat prove
     /// the reset. Existing pending work is charged separately, so all jobs
@@ -732,7 +847,7 @@ impl LongOrderBound {
         let saved = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
         let stock_teams = self.stock_gains(initial).zip(self.stock_gains(chosen))
             .map(|(before, after)| (base.min(self.speed.base), before, after));
-        self.orders_for_stock_windows(clock, slot, rate, Some(saved), stock_teams, WarmSeat::windows(team))
+        self.orders_for_stock_windows(clock, slot, rate, Some(saved), stock_teams, WarmSeat::windows(team), false)
     }
 
     /// Upper bound for new premiums on the known last-shift holder station.
@@ -771,6 +886,15 @@ impl LongOrderBound {
         fit_long_orders(&self.speed.curve, highest, Some(&opening), duration, self.shortest, self.long, None)
     }
 
+    /// The general last-visit cap gives the opening job separately.
+    /// To force a first-visit carry, also exclude earning that extra
+    /// premium on a wholly new opening job in the terminal visit.
+    pub fn last_whole_work_cannot_replace_carry(&self, seconds: i64) -> bool {
+        let ([_, rate], [_, full]) = (self.rates.as_slice(), self.full_orders.as_slice()) else { return false; };
+        if seconds <= 0 || *rate <= 0 || *full < 0 || self.long <= 1 { return false; }
+        i128::from(seconds) * (i128::from(*rate) + 1)
+            < (i128::from(*full) + 1) * (i128::from(self.long) - 1)
+    }
     /// If all first/second full premiums and one boundary carry are
     /// required, can the same station pay that entire work plus its
     /// already-started order? All other potential gains are separate.
@@ -1450,6 +1574,20 @@ mod tests {
         state.set_value(&["building","roomSlots"], json!({"trade":{"roomId":"TRADING","charInstIds":[1]}})).unwrap();
         let catalog = bound.crew_seat_catalog(&clock, &mut state, "trade").unwrap();
         let exact = bound.crew_orders_at_most(&clock, &mut state, "trade", &[1], &[1, 2, -1], 0.0);
+        let choices = [[1,-1,-1], [1,2,-1], [1,-1,2], [-1,1,-1], [2,1,-1],
+            [-1,1,2], [-1,-1,1], [2,-1,1], [-1,2,1]];
+        let expected = choices.into_iter().filter_map(|team| {
+            let cap = bound.partial_warm_holder_cap(&clock, "trade", &catalog, &team, 1, |_| true)?;
+            (cap >= 1).then(|| team.contains(&2).then_some(vec![2]).unwrap_or_default())
+        }).collect::<BTreeSet<_>>();
+        assert!(!expected.is_empty());
+        let expected = if expected.contains(&vec![]) { [vec![]].into_iter().collect() } else { expected };
+        assert_eq!(bound.opening_trade_factory_footprints(&clock, "trade", &catalog, 1, false, None, || false,
+            |_| true, |id| id == 2), Some(expected));
+        assert_eq!(bound.opening_trade_factory_footprints(&clock, "trade", &catalog, 1, false, None, || true,
+            |_| true, |_| true), None);
+        assert_eq!(bound.opening_trade_factory_footprints(&clock, "trade", &catalog, 1, false, None, || false,
+            |id| id != 1, |_| true), Some(BTreeSet::new()));
         assert_eq!(bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[1, 2, -1], 13, |_| false), exact);
         let available = bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[1], 13, |id| id == 2).unwrap();
         let removed = bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[1], 13, |_| false).unwrap();
@@ -1502,7 +1640,15 @@ mod tests {
 
 
     #[test]
-    fn a_new_premium_waits_for_an_eligible_warmup() {
+    fn last_lock_can_be_free_and_exactly_at_the_visit_boundary() {
+        let curve = [(1, 1); 3];
+        assert_eq!(fit_long_orders(&curve, 0, None, 6, 2, 3, Some(&[0, 0, 0, 7])), Some(2));
+        assert_eq!(fit_long_orders_with_tail(&curve, 0, None, 6, 2, 3, Some(&[0, 0, 0, 7]), true), Some(1));
+        assert_eq!(fit_long_orders_with_tail(&curve, 0, None, 6, 2, 3, Some(&[0, 0, 0, 6]), true), Some(2));
+        assert_eq!(fit_long_orders_with_tail(&curve, 0, None, 6, 2, 3, None, true), Some(2));
+    }
+
+    #[test]    fn a_new_premium_waits_for_an_eligible_warmup() {
         let curve = [(1, 1); 3];
         assert_eq!(fit_long_orders(&curve, 0, None, 6, 2, 3, None), Some(2));
         assert_eq!(fit_long_orders(&curve, 0, None, 6, 2, 3, Some(&[0, 4, 8])), Some(0));
@@ -1563,6 +1709,9 @@ mod tests {
             long: 16560 * SCALE,
         };
         assert!(bound.cannot_keep_first_premium_station(&mut state, "station", 10, [28800; 2]));
+        assert!(bound.last_whole_work_cannot_replace_carry(28_800));
+        assert!(!bound.last_whole_work_cannot_replace_carry(32_000));
+        assert!(!bound.last_whole_work_cannot_replace_carry(0));
         state.set_f64(&["building", "rooms", "TRADING", "station", "next", "processPoint"], 2779.25).unwrap();
         assert!(!bound.cannot_keep_first_premium_station(&mut state, "station", 10, [28800; 2]));
     }

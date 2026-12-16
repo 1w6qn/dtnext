@@ -362,7 +362,14 @@ impl Work {
             min_rate, credit: first_credit, bars: i64::try_from(required).ok()?, first_seconds: d0, unit,
             second_room_work, second_layout_work: (i128::from(d1) * i128::from(second_total_rate)).min(3 * second_room_work),
         };
-        Some((minimum, i64::try_from(total).ok()?, interval))
+        // Individual rooms may each reach their peak, but not all at once.
+        // For the cash-to-premium implication use both independent caps:
+        // all physical station maxima, and all Gold work in the joint
+        // layout after gifting every already stored Gold point.
+        let peak_gold = self.speed.gold_rates.iter().take(4).copied().max()?.checked_add(3)?;
+        let joint_work = i128::from(d0.checked_add(d1)?).checked_mul(i128::from(peak_gold))?
+            .checked_add(first_credit.into_iter().sum())?;
+        Some((minimum, i64::try_from(total.min(joint_work / unit)).ok()?, interval))
     }
 
     // 每班每站只用一种配方。给定作战记录批数，保留最多能同时生产的赤金批数。

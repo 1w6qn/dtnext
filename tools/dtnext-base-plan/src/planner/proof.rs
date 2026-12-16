@@ -505,6 +505,7 @@ impl Frame {
             && self.opening_gold.as_ref().is_some_and(|req| req.production.as_ref().is_none_or(|plan|
                 self.rooms.iter().filter(|r| r.manufacturing).all(|r| plan.rooms.contains(&r.id))));
         if self.opening_gold.as_ref().is_some_and(|req| req.production_impossible
+            || req.first_trade_factory_footprints.as_ref().is_some_and(Vec::is_empty)
             || req.first_premium.as_ref().is_some_and(|premium| premium.stations.is_empty()))
         {
             self.premium_role_prunes += 1;
@@ -722,13 +723,23 @@ impl Frame {
                         let known_index = req.production.as_ref().and_then(|plan| plan.rooms.iter().position(|name| name == &room.id));
                         let pos = known_index.unwrap_or(complete_factories);
                         factories[pos] = team.clone();
-                        let possible = req.packing_key(&factories).is_none_or(|key| {
+                        let mut cached_pack = |key| {
                             if let Some(known) = self.gold_packing_cache.get(&key) { return *known; }
                             let possible = req.packing_can_finish(&key);
                             if self.gold_packing_cache.len() >= 2048 { self.gold_packing_cache.clear(); }
                             self.gold_packing_cache.insert(key, possible);
                             possible
-                        });
+                        };
+                        let mut possible = req.packing_key(&factories).is_none_or(&mut cached_pack);
+                        if let Some(rows) = req.first_trade_factory_footprints.as_ref().filter(|_| possible) {
+                            possible = rows.iter().any(|reserved| {
+                                // This join only sees manufacturers; not
+                                // requiring a full Trade plan is deliberate.
+                                if factories.iter().flatten().any(|id| reserved.contains(id)) { return false; }
+                                rows.len() > 32 || reserved.is_empty()
+                                    || req.packing_key_excluding(&factories, reserved).is_none_or(&mut cached_pack)
+                            });
+                        }
                         if !possible {
                             self.gold_packing_prunes += 1;
                             self.gold_role_prunes += 1;
@@ -1347,6 +1358,8 @@ pub(super) fn run(
         let compute = || {
             let mut required = env.gold_opening_requirement(model, &initial, shifts, &pool)?;
             required.station_roles = required.build_station_roles(&pool, deadline);
+            required.first_trade_factory_footprints =
+                env.joint_first_trade_factory_footprints(model, &initial, shifts, &pool, &required, deadline);
             Some(required)
         };
         let Some(cache) = preparation.as_ref() else { return compute(); };
@@ -1359,12 +1372,17 @@ pub(super) fn run(
         "paidTradeWorkScaledLowerAndUpper": req.paid_trade_work,
         "eligibleRoleCountsByStation": req.station_roles.as_ref().map(|items| items.values().map(BTreeSet::len).collect::<Vec<_>>()),
         "paidTradeWorkUnavailable": req.paid_trade_work_unavailable,
+        "compatibleTradeFactoryFootprints": req.first_trade_factory_footprints.as_ref().map(Vec::len),
         "bothVisitsRequireGoldRecipes": true,
         "goldBatchesRequired": req.production.as_ref().map(|p| p.bars),
         "secondSharedWorkMakesOpeningImpossible": req.production_impossible,
         "firstRatePer10000": req.first_rate, "minimumHunters": req.min_hunters,
         "candidateHunters": req.hunters.len(), "huntControllerRequired": true,
         "firstPremiumTradeStations": req.first_premium.as_ref().map(|p| p.stations.len()),
+        "firstNewPremiumsRequired": req.first_premium.as_ref().map(|p| p.first_new_required),
+        "finalNewPremiumsRequired": req.first_premium.as_ref().and_then(|p| p.final_new_required),
+        "minimumManufacturingIdentitiesNeededByTrade": req.first_trade_factory_footprints.as_ref()
+            .and_then(|rows| rows.iter().map(Vec::len).min()),
         "workersRequiredAtFactories": req.first_premium.as_ref().map(|p| p.busy_manufacturers),
         "firstPremiumCannotKeepSecond": req.first_premium.as_ref().map(|p| p.cannot_keep_second.len())
     })));
@@ -1516,6 +1534,12 @@ pub(super) fn run(
                         team
                     });
                     ensure!(req.factory_prefixes_can_pack(&fixed), "verified witness contradicts joint two-visit Gold work");
+                    if let Some(rows) = req.first_trade_factory_footprints.as_ref() {
+                        ensure!(rows.iter().any(|reserved| {
+                            !fixed.iter().flatten().any(|id| reserved.contains(id))
+                                && req.packing_key_excluding(&fixed, reserved).is_none_or(|key| req.packing_can_finish(&key))
+                        }), "verified witness contradicts joint opening Trade and Gold staffing");
+                    }
                 }
             }
             let mut observed_probe = None;
@@ -1560,7 +1584,7 @@ pub(super) fn run(
             ensure!(cap.possible && rank <= cap.rank, "proof action-conditioned bound contradicted by a replayed witness at period {}", i + 1);
             let final_premium = if i == 1 {
                 opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
-                    .and_then(|prem| env.required_final_premium_stations(model, prem, &mut state.state, shifts[i], &pool))
+                    .and_then(|prem| env.required_final_premium_stations(model, prem, &mut state, shifts[i], &pool))
             } else { None };
             let premium = if i == 0 {
                 opening_gold.as_ref().and_then(|req| req.first_premium.as_ref())
@@ -1840,7 +1864,7 @@ pub(super) fn run(
                 next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
                 next.require_gold_recipes(model);
                 next.final_premium = envelope.as_ref().zip(opening_gold.as_ref().and_then(|g| g.first_premium.as_ref()))
-                    .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node.state, shifts[i + 1], &pool));
+                    .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node, shifts[i + 1], &pool));
             }
             stack.push(next);
         }
@@ -2142,7 +2166,7 @@ pub(super) fn run(
                 next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
                 next.require_gold_recipes(model);
                 next.final_premium = envelope.as_ref().zip(opening_gold.as_ref().and_then(|g| g.first_premium.as_ref()))
-                    .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node.state, shifts[depth + 1], &pool));
+                    .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node, shifts[depth + 1], &pool));
             }
             if depth == 0 { first_boundary.admitted_second_visits += 1; }
             stack.push(next);

@@ -59,6 +59,7 @@ pub(super) struct GoldRequirement {
     pub(super) production: Option<GoldBatchNeed>,
     pub(super) production_impossible: bool,
     pub(super) paid_trade_work: Option<[i64; 2]>,
+    pub(super) first_trade_factory_footprints: Option<Vec<Vec<i64>>>,
     pub(super) station_roles: Option<BTreeMap<String, BTreeSet<i64>>>,
     pub(super) paid_trade_work_unavailable: Option<&'static str>,
     workers: BTreeMap<i64, (i64, bool)>,
@@ -115,7 +116,7 @@ impl GoldRequirement {
     }
 
     fn factory_prefixes_excluding(&self, fixed: &[Vec<i64>; 3], forbid: Option<i64>) -> bool {
-        self.packing_key_excluding(fixed, forbid).as_ref().is_none_or(|key| self.packing_can_finish(key))
+        self.packing_key_excluding(fixed, forbid.as_slice()).as_ref().is_none_or(|key| self.packing_can_finish(key))
     }
 
     /// These necessary ID domains condition the integer shared factory
@@ -149,10 +150,10 @@ impl GoldRequirement {
     /// The memo key describes only this relaxed assignment theorem. It
     /// neither equates live operator identities nor changes canonical seats.
     pub(super) fn packing_key(&self, fixed: &[Vec<i64>; 3]) -> Option<GoldPackingKey> {
-        self.packing_key_excluding(fixed, None)
+        self.packing_key_excluding(fixed, &[])
     }
 
-    fn packing_key_excluding(&self, fixed: &[Vec<i64>; 3], forbid: Option<i64>) -> Option<GoldPackingKey> {
+    pub(super) fn packing_key_excluding(&self, fixed: &[Vec<i64>; 3], forbid: &[i64]) -> Option<GoldPackingKey> {
         let mut room_base = [(0_i64, 0_usize); 3];
         let mut left = [0_usize; 3];
         for (i, current) in fixed.iter().enumerate() {
@@ -167,7 +168,7 @@ impl GoldRequirement {
         let fixed_ids: BTreeSet<_> = fixed.iter().flat_map(|row| row.iter().copied()).filter(|&id| id > 0).collect();
         let mut workers = Vec::new();
         for (kind, ranked) in self.ranked.iter().enumerate() {
-            workers.extend(ranked.iter().filter(|&&(id, _)| Some(id) != forbid && !fixed_ids.contains(&id)).take(seats)
+            workers.extend(ranked.iter().filter(|&&(id, _)| !forbid.contains(&id) && !fixed_ids.contains(&id)).take(seats)
                 .map(|&(_, gain)| (gain, kind != 0)));
         }
         (workers.len() <= u32::BITS as usize).then_some(GoldPackingKey { room_base, left, workers })
@@ -194,17 +195,26 @@ impl GoldRequirement {
             order.sort_unstable_by_key(|&room| qualified[room].len());
             let [q0, q1, q2] = order.map(|room| qualified[room].as_slice());
             let need = total - fixed_hunters;
+            let mut last: [Vec<(Team, i64)>; 4] = Default::default();
+            for &(team, rate) in q2 {
+                last[team.hunters].push((team, rate));
+            }
+            for row in &mut last {
+                row.sort_unstable_by_key(|&(_, rate)| std::cmp::Reverse(rate));
+            }
             for &(a, rate_a) in q0 {
                 for &(b, rate_b) in q1 {
                     let hunters = a.hunters + b.hunters;
                     if hunters > need || a.used & b.used != 0 { continue; }
                     let used = a.used | b.used;
-                    if q2.iter().any(|&(c, rate_c)| {
-                        if c.hunters != need - hunters || used & c.used != 0 { return false; }
-                        let mut rates = [0; 3];
-                        [rates[order[0]], rates[order[1]], rates[order[2]]] = [rate_a, rate_b, rate_c];
-                        self.production.as_ref().is_none_or(|need| need.possible(rates))
-                    }) { return true; }
+                    let Some(row) = last.get(need - hunters) else { continue; };
+                    // Once the identities in both other factories and the
+                    // hunter count are fixed, more work at this factory can
+                    // only lower (never raise) the residual second work.
+                    let Some(&(_, rate_c)) = row.iter().find(|&&(c, _)| used & c.used == 0) else { continue; };
+                    let mut rates = [0; 3];
+                    [rates[order[0]], rates[order[1]], rates[order[2]]] = [rate_a, rate_b, rate_c];
+                    if self.production.as_ref().is_none_or(|need| need.possible(rates)) { return true; }
                 }
             }
         }
@@ -414,7 +424,7 @@ pub(super) fn necessary(
         first_rate: rate,
         first_premium: None,
         production: None,
-        production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, station_roles: None,
+        production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, first_trade_factory_footprints: None, station_roles: None,
         workers: rates,
         ranked,
         base: bound.base,
@@ -448,7 +458,39 @@ mod tests {
     }
 
     #[test]
-    fn necessary_factory_id_domains_fail_open_for_unknown_profiles() {
+    fn integer_gold_residual_is_exact_and_monotone_in_the_last_rate() {
+        for unit in 2_i128..=5 {
+            for station in 0_i128..=4 {
+                for budget in 0_i128..=3 * station {
+                    for bars in 1_i64..=9 {
+                        let need = super::GoldBatchNeed { rooms: ["a".into(),"b".into(),"c".into()],
+                            min_rate: [0;3], credit: [1,0,2], bars, first_seconds: 1, unit,
+                            second_room_work: station, second_layout_work: budget };
+                        for a in 0_i64..=5 {
+                            for b in 0_i64..=5 {
+                                let mut before = false;
+                                for c in 0_i64..=5 {
+                                    let first = [a,b,c].map(|r| i128::from(r + 1));
+                                    let work = [first[0] + 1, first[1], first[2] + 2];
+                                    let brute = (0..=i128::from(bars)).any(|i| (0..=i128::from(bars)-i).any(|j| {
+                                        let jobs = [i, j, i128::from(bars)-i-j];
+                                        let required = std::array::from_fn::<_,3,_>(|k| (jobs[k]*unit-work[k]).max(0));
+                                        required.iter().all(|&left| left <= station) && required.iter().sum::<i128>() <= budget
+                                    }));
+                                    let result = need.possible([a,b,c]);
+                                    assert_eq!(result, brute);
+                                    assert!(!before || result);
+                                    before = result;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]    fn necessary_factory_id_domains_fail_open_for_unknown_profiles() {
         use super::{GoldRequirement, GoldBatchNeed, BTreeMap, BTreeSet};
         let workers: BTreeMap<_, _> = (1..=10).map(|i| (i, (if i == 10 { 0 } else { 3 }, false))).collect();
         let ranked: Vec<_> = workers.iter().map(|(&i, &(gain, _))| (i, gain)).collect();
@@ -458,7 +500,7 @@ mod tests {
                 min_rate: [9; 3], credit: [0; 3], bars: 1, first_seconds: 1, unit: 1,
                 second_room_work: 0, second_layout_work: 0 }),
             production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None,
-            station_roles: None, workers, ranked: [ranked, vec![]],
+            first_trade_factory_footprints: None, station_roles: None, workers, ranked: [ranked, vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         let mut pool: Vec<_> = std::iter::once(-1).chain(1..=10).collect();
@@ -466,6 +508,9 @@ mod tests {
         let all_but_weak: BTreeSet<_> = (1..=9).collect();
         assert_eq!(allowed.len(), 3);
         assert!(allowed.values().all(|domain| domain == &all_but_weak));
+        let empty: [Vec<i64>;3] = Default::default();
+        assert!(req.packing_can_finish(&req.packing_key_excluding(&empty, &[10]).unwrap()));
+        assert!(!req.packing_can_finish(&req.packing_key_excluding(&empty, &[1, 2]).unwrap()));
         assert!(req.build_station_roles(&pool, Some(std::time::Instant::now())).is_none());
         pool.push(77);
         assert!(req.build_station_roles(&pool, None).is_none());
@@ -479,7 +524,7 @@ mod tests {
             .into_iter().collect();
         let req = GoldRequirement {
             controller: 99, hunters: [30].into_iter().collect(), min_hunters: 0, first_rate: 6,
-            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, station_roles: None, workers,
+            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, first_trade_factory_footprints: None, station_roles: None, workers,
             ranked: [vec![(10, 4), (20, 4), (40, 3), (50, 3), (60, 3)], vec![(30, 4)]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 1, hunt_cap: 10,
         };
@@ -502,7 +547,7 @@ mod tests {
         ranked.sort_unstable_by_key(|&(_, rate)| std::cmp::Reverse(rate));
         let mut req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 9,
-            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, station_roles: None, workers, ranked: [ranked, vec![]],
+            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, first_trade_factory_footprints: None, station_roles: None, workers, ranked: [ranked, vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert!(req.factory_can_reach([], 3, |id| id > 3));
@@ -519,7 +564,7 @@ mod tests {
         let workers: BTreeMap<_, _> = (1..=12).map(|id| (id, (20 - id, false))).collect();
         let req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 36,
-            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, station_roles: None, workers, ranked: [(1..=9).map(|id| (id, 20 - id)).collect(), vec![]],
+            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, first_trade_factory_footprints: None, station_roles: None, workers, ranked: [(1..=9).map(|id| (id, 20 - id)).collect(), vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert!(req.factory_prefixes_can_pack(&[vec![1, 2, 3], vec![4, 5, 6], vec![7, 8]]));
@@ -568,7 +613,7 @@ mod tests {
         let ranked = workers.iter().map(|(&id, &(rate, _))| (id, rate)).collect::<Vec<_>>();
         let mut req = GoldRequirement {
             controller: 99, hunters: Default::default(), min_hunters: 0, first_rate: 9,
-            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, station_roles: None, workers, ranked: [ranked, vec![]],
+            first_premium: None, production: None, production_impossible: false, paid_trade_work: None, paid_trade_work_unavailable: None, first_trade_factory_footprints: None, station_roles: None, workers, ranked: [ranked, vec![]],
             base: 0, ordinary: 0, hunt: 0, hunt_per: 0, hunt_cap: 0,
         };
         assert_eq!(req.indispensable_workers(), [1, 2, 3].into_iter().collect());
