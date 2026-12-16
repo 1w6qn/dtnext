@@ -938,6 +938,7 @@ pub(super) fn run(
             let speed = &envelope.as_ref()?.work.as_ref()?.speed;
             Some(json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars,
                 "stationFrontier":n.station_frontier,
+                "lmdUpperByExperience":n.cash_bands,
                 "jointProductWorkPairs":n.product_frontier_size,
                 "recipePatternCount":n.recipe_cases.as_ref().map(|x| x.patterns),
                 "openingRecipeUpperRanks":n.recipe_cases.as_ref().map(|x| x.ranks.iter().map(|r| r.map(rank_value)).collect::<Vec<_>>()),

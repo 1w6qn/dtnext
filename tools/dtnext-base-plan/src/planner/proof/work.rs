@@ -25,6 +25,12 @@ pub(super) struct Work {
     product_work_suffixes: Vec<Option<Vec<(i64, i64)>>>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum PairLane {
+    Work,
+    Recipe,
+}
+
 pub(super) struct Output {
     pub(super) bars: i64,
     pub(super) exp: i64,
@@ -321,7 +327,7 @@ impl Work {
         shifts: &[Shift],
         shared_points: i64,
         opening_actions: Option<OpeningConstraint<'_>>,
-        value: &impl Fn(i64, i64) -> Option<candidates::Rank>,
+        value: &impl Fn(i64, i64, PairLane) -> Option<candidates::Rank>,
     ) -> Option<RecipeCases> {
         let (first, second) = match shifts {
             [first] => (first, None),
@@ -419,7 +425,7 @@ impl Work {
                 let points = shared_points - n * self.experience.points;
                 if points < 0 { break; }
                 let g = bars.min(points / self.gold.points);
-                ranks[opening_mask] = ranks[opening_mask].max(value(g * self.gold.output, n * self.experience.output));
+                ranks[opening_mask] = ranks[opening_mask].max(value(g * self.gold.output, n * self.experience.output, PairLane::Recipe));
             }
         }
         (patterns > 0).then_some(RecipeCases { patterns, ranks })
@@ -454,7 +460,7 @@ impl Work {
         shifts: &[Shift],
         seconds: i64,
         opening_actions: Option<OpeningConstraint<'_>>,
-        value: impl Fn(i64, i64) -> Option<candidates::Rank>,
+        value: impl Fn(i64, i64, PairLane) -> Option<candidates::Rank>,
     ) -> Option<Output> {
         let start = shifts[0].start;
         let mut shared = self.speed.total_rate.checked_mul(seconds)?;
@@ -568,7 +574,7 @@ impl Work {
                 let local = local.min(simultaneous(n).unwrap_or(local));
                 let local = local.min(product_bars(n).unwrap_or(local));
                 let gold = local.min((points - n * self.experience.points) / self.gold.points);
-                value(gold * self.gold.output, n * self.experience.output)
+                value(gold * self.gold.output, n * self.experience.output, PairLane::Work)
             })
             .max();
         let recipe_cases = self.recipe_cases(model, state, shifts, points, opening_actions, &value);
