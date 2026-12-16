@@ -64,6 +64,34 @@ pub(super) struct RecipeCases {
     pub(super) minimum_opening_rates: Option<Vec<Option<Vec<i64>>>>,
     pub(super) minimum_first_rates_by_pair: Option<Vec<Vec<Option<Vec<i64>>>>>,
     pub(super) minimum_final_rates: Option<Vec<Vec<Option<Vec<i64>>>>>,
+    pub(super) improvement_pairs: Option<Vec<Vec<Option<ImprovementPair>>>>,
+}
+
+#[derive(Clone)]
+pub(super) struct ImprovementPair {
+    // Room i: first product, fixed imported/same-product second work, divisor.
+    first: Vec<(usize, i64, i64)>,
+    max_rate: Vec<i64>,
+    first_seconds: i64,
+    separate_final: [i64; 2],
+    // Only achievable relaxation points that can strictly improve.
+    // Requirement coordinates are counts of each product's integer batches.
+    requirements: Vec<[i64; 2]>,
+}
+
+impl ImprovementPair {
+    pub(super) fn fits(&self, caps: &[Option<i64>]) -> bool {
+        if caps.len() != self.first.len() { return true; }
+        let mut products = self.separate_final;
+        for (i, &(kind, credit, denom)) in self.first.iter().enumerate() {
+            let rate = caps[i].map_or(self.max_rate[i], |r| r.min(self.max_rate[i]));
+            let work = i128::from(rate) * i128::from(self.first_seconds) + i128::from(credit);
+            let batches = work / i128::from(SCALE) / i128::from(denom);
+            let Some(total) = i64::try_from(batches).ok().and_then(|n| products[kind].checked_add(n)) else { return true; };
+            products[kind] = total;
+        }
+        self.requirements.iter().any(|[g, x]| products[0] >= *g && products[1] >= *x)
+    }
 }
 
 // Invert an optimistic integer batch bound. The other stations and the
@@ -601,6 +629,7 @@ impl Work {
         let mut minimum_opening_rates = infer_needs.then(|| vec![None::<Vec<i64>>; width]);
         let mut minimum_first_rates_by_pair = infer_needs.then(|| vec![vec![None::<Vec<i64>>; width]; width]);
         let mut minimum_final_rates = infer_needs.then(|| vec![vec![None::<Vec<i64>>; width]; width]);
+        let mut improvement_pairs = compare.map(|_| vec![vec![None::<ImprovementPair>; width]; width]);
         let mut patterns = 0;
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
             let mut opening_mask = 0;
@@ -609,6 +638,10 @@ impl Work {
             let mut local = [0_i64; 2];
             let mut pieces = Vec::new();
             let mut credits = [0_i64; 2];
+            let mut first_projection = Vec::new();
+            let mut first_rates = Vec::new();
+            let mut separate_final = [0_i64; 2];
+            let mut improving_frontier = Vec::new();
             for (i, station) in self.stations.iter().enumerate() {
                 let a = code & (1 << (levels * i)) != 0;
                 let b = if levels == 1 { a } else { code & (1 << (levels * i + 1)) != 0 };
@@ -630,6 +663,11 @@ impl Work {
                 local[usize::from(!a)] += first_batches;
                 let last_batches = if a == b { first_batches } else { two / SCALE / batch(b).points };
                 if a != b { local[usize::from(!b)] += last_batches; }
+                if improvement_pairs.is_some() {
+                    first_projection.push((usize::from(!a), carry + durations[0] + same_credit, batch(a).points));
+                    first_rates.push(opening_rate);
+                    if a != b { separate_final[usize::from(!b)] += last_batches; }
+                }
                 if minimum_opening_rates.is_some() {
                     pieces.push((a, b, first_batches, last_batches, carry, same_credit, if a == b { one } else { 0 }));
                 }
@@ -656,10 +694,24 @@ impl Work {
                 if let Some(reference) = compare.filter(|&floor| rank.is_some_and(|bound| bound > floor)) {
                     let minimum = first_potential_gold(g, |bars| value(bars * self.gold.output, xp, lane)
                         .is_some_and(|upper| upper > reference));
+                    improving_frontier.push([minimum, n]);
                     improving_products = Some(improving_products.map_or([minimum, n], |old|
                         [old[0].min(minimum), old[1].min(n)]));
                 }
                 this_rank = this_rank.max(rank);
+            }
+            if let Some(table) = &mut improvement_pairs {
+                // n increases. Ignore a point only if a prior point needs no
+                // more Gold and no more EXP. Each two-period binary mask pair
+                // corresponds to just one enumerated pattern.
+                let mut smallest = i64::MAX;
+                improving_frontier.retain(|&[g, _]| {
+                    if g >= smallest { false } else { smallest = g; true }
+                });
+                table[opening_mask][final_mask] = Some(ImprovementPair {
+                    first: first_projection, max_rate: first_rates, first_seconds: durations[0],
+                    separate_final, requirements: improving_frontier,
+                });
             }
             ranks[opening_mask] = ranks[opening_mask].max(this_rank);
             if let Some(table) = &mut final_by_opening {
@@ -705,7 +757,7 @@ impl Work {
                 }
             }
         }
-        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates })
+        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates, improvement_pairs })
     }
 
     pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {
@@ -873,6 +925,23 @@ impl Work {
 
 #[cfg(test)]
 mod rate_tests {
+    #[test]
+    fn paired_factory_work_requires_one_joint_integer_point() {
+        let pair = super::ImprovementPair {
+            first: vec![(0, 0, 10), (1, 0, 10), (0, 10000, 10)],
+            max_rate: vec![10_000, 10_000, 10_000],
+            first_seconds: 100,
+            separate_final: [0, 2],
+            requirements: vec![[18, 3], [6, 12]],
+        };
+        assert!(pair.fits(&[None, None, None]));
+        assert!(pair.fits(&[Some(4_000), Some(10_000), Some(2_000)]));
+        // This reaches each product's individual minimum, but neither
+        // admissible strict-improvement point.
+        assert!(!pair.fits(&[Some(4_000), Some(9_000), Some(2_000)]));
+        assert!(pair.fits(&[Some(4_000)])); // unsupported alignment fails open
+    }
+
     use super::*;
 
     #[test]

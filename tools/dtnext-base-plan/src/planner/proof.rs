@@ -76,6 +76,13 @@ fn gold_recipe_digits(default: bool, choices: impl IntoIterator<Item = bool>) ->
         .filter_map(|(digit, gold)| gold.then_some(digit)).collect()
 }
 
+fn filter_joint_factory_batches(projections: &[Option<work::ImprovementPair>], mut bits: u32, caps: &[Option<i64>]) -> u32 {
+    for (i, row) in projections.iter().enumerate().take(u32::BITS as usize) {
+        if bits & (1_u32 << i) != 0 && row.as_ref().is_some_and(|pair| !pair.fits(caps)) { bits &= !(1_u32 << i); }
+    }
+    bits
+}
+
 fn changes_upper(mut upper: candidates::Rank, existing: usize, guaranteed: usize) -> candidates::Rank {
     upper.4 = upper.4.min(-(existing as i128) - guaranteed as i128);
     upper
@@ -121,6 +128,7 @@ struct Frame {
     recipe_mask_key: Option<(Vec<usize>, Option<usize>)>,
     opening_factory_minimums: Option<Vec<Option<Vec<i64>>>>,
     first_factory_pairs: Option<Vec<Vec<Option<Vec<i64>>>>>,
+    improvement_factory_pairs: Option<Vec<Vec<Option<work::ImprovementPair>>>>,
     joint_factory_recipe_prunes: usize,
     opening_factory_peaks: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     opening_factory_work_prunes: usize,
@@ -270,6 +278,7 @@ impl Frame {
             recipe_mask_key: None,
             opening_factory_minimums: None,
             first_factory_pairs: None,
+            improvement_factory_pairs: None,
             joint_factory_recipe_prunes: 0,
             opening_factory_peaks: BTreeMap::new(),
             opening_factory_work_prunes: 0,
@@ -560,6 +569,9 @@ impl Frame {
                 .zip(trajectory.map(|(_, work, _)| work));
             let pairs = active_mask.and_then(|mask| self.first_factory_pairs.as_ref()?.get(mask))
                 .filter(|rows| rows.len() <= u32::BITS as usize);
+            let improvement = active_mask.and_then(|mask| self.improvement_factory_pairs.as_ref()?.get(mask))
+                .filter(|rows| rows.len() <= u32::BITS as usize);
+            let mut factory_caps: [Option<i64>; 3] = [None; 3];
             let mut compatible_pairs = pairs.map(|rows| rows.iter().enumerate()
                 .fold(0_u32, |bits, (i, row)| bits | if row.is_some() { 1_u32 << i } else { 0 }));
             for room in &self.rooms {
@@ -708,6 +720,12 @@ impl Frame {
                             )).flatten() {
                                 if let Some((bits, rows)) = compatible_pairs.as_mut().zip(pairs) {
                                     *bits = work::filter_factory_pairs(rows, *bits, station, cap);
+                                    if let Some(out) = factory_caps.get_mut(station) {
+                                        *out = Some(out.map_or(cap, |prior| prior.min(cap)));
+                                        if let Some(projections) = improvement {
+                                            *bits = filter_joint_factory_batches(projections, *bits, &factory_caps);
+                                        }
+                                    }
                                 }
                                 if cap < need || compatible_pairs == Some(0) {
                                     if cap >= need { self.joint_factory_recipe_prunes += 1; }
@@ -733,6 +751,12 @@ impl Frame {
                             };
                             if let Some((cap, (bits, rows))) = peak.zip(compatible_pairs.as_mut().zip(pairs)) {
                                 *bits = work::filter_factory_pairs(rows, *bits, station, cap);
+                                if let Some(out) = factory_caps.get_mut(station) {
+                                    *out = Some(out.map_or(cap, |prior| prior.min(cap)));
+                                    if let Some(projections) = improvement {
+                                        *bits = filter_joint_factory_batches(projections, *bits, &factory_caps);
+                                    }
+                                }
                             }
                             let independently_too_slow = peak.is_some_and(|cap| cap < need);
                             if independently_too_slow || compatible_pairs == Some(0) {
@@ -1402,6 +1426,7 @@ pub(super) fn run(
             if let Some(unconditional) = ceiling.as_mut().and_then(|root| root.recipe_cases.as_mut()) {
                 unconditional.minimum_opening_rates = compared.minimum_opening_rates;
                 unconditional.minimum_first_rates_by_pair = compared.minimum_first_rates_by_pair;
+                unconditional.improvement_pairs = compared.improvement_pairs;
                 unconditional.minimum_final_rates = compared.minimum_final_rates;
                 used_comparison_work = true;
             }
@@ -1583,6 +1608,7 @@ pub(super) fn run(
         let cases = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref());
         stack[0].opening_factory_minimums = cases.and_then(|cases| cases.minimum_opening_rates.clone());
         stack[0].first_factory_pairs = cases.and_then(|cases| cases.minimum_first_rates_by_pair.clone());
+        stack[0].improvement_factory_pairs = cases.and_then(|cases| cases.improvement_pairs.clone());
     }
     if let Some(progress) = retained {
         for (i, choice) in progress.path.iter().enumerate() {
