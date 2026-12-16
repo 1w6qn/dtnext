@@ -41,7 +41,7 @@ impl Trace {
         }));
     }
 
-    fn choices(&self) -> Vec<&Choice> {
+    pub(super) fn choices(&self) -> Vec<&Choice> {
         let mut result = Vec::new();
         let mut link = self.0.as_deref();
         while let Some(p) = link {
@@ -60,6 +60,8 @@ pub(crate) struct Request {
     pub(crate) binding: String,
     pub(crate) verification: Option<ReportInput>,
     pub(crate) seed: Option<ReportInput>,
+    pub(crate) resume: bool,
+    pub(crate) candidate: Option<ReportInput>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +82,7 @@ pub(crate) struct ReportInput {
 pub(crate) struct ProofInput {
     pub(crate) complete: bool,
     certificate: Seed,
+    pub(super) exploration_frontier: Option<super::Frontier>,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +139,7 @@ impl Frame {
 
     // Membership is checked directly; the earlier seat permutations need not
     // be enumerated again just to reconstruct a feasible incumbent.
-    fn accepts(&self, choice: &Choice, pool: &[i64], cap: usize) -> bool {
+    pub(super) fn accepts(&self, choice: &Choice, pool: &[i64], cap: usize) -> bool {
         if !self.modes.contains(&choice.orundum_active)
             || !self.floors.contains(&choice.delivery_floor)
         {
@@ -196,11 +199,11 @@ impl Seed {
         shifts: &[Shift],
         budget: i64,
         cap: usize,
-        binding: &str,
+        binding: Option<&str>,
         deadline: Option<Instant>,
     ) -> Result<Node> {
         ensure!(
-            self.schema == SCHEMA && self.binding == binding,
+            self.schema == SCHEMA && binding.is_none_or(|key| self.binding == key),
             "proof input binding or schema mismatch"
         );
         ensure!(
@@ -232,7 +235,7 @@ impl Seed {
             "proof witness violates terminal targets"
         );
         ensure!(
-            self.terminal_rank == rank_value(model.rank(&node, true)),
+            binding.is_none() || self.terminal_rank == rank_value(model.rank(&node, true)),
             "proof terminal rank mismatch"
         );
         Ok(node)
@@ -264,9 +267,24 @@ impl ReportInput {
             shifts,
             budget,
             cap,
-            binding,
+            Some(binding),
             deadline,
         )
+    }
+
+    pub(super) fn replay_candidate(
+        &self,
+        model: &mut Model<'_>,
+        opening: &Node,
+        pool: &[i64],
+        shifts: &[Shift],
+        budget: i64,
+        cap: usize,
+        deadline: Option<Instant>,
+    ) -> Result<Node> {
+        ensure!(self.content_hash == model.package.content_hash && self.start_ts == shifts[0].start
+            && self.end_ts == shifts.last().unwrap().end, "候选班表的内容包或时段不一致");
+        self.optimality_proof.certificate.replay(model, opening.fork(), pool, shifts, budget, cap, None, deadline)
     }
 
     pub(super) fn verify_witness(

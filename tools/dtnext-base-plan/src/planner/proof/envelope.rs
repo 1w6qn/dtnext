@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) struct Envelope {
     lmd: i64,
+    trade_capacity: Vec<(String, i64)>,
     factories: Vec<Factory>,
     premium: i64,
     imported_premium: i64,
@@ -54,6 +55,7 @@ pub(super) struct Ceiling {
     pub(super) possible: bool,
     pub(super) station_frontier: bool,
     pub(super) product_frontier_size: Option<usize>,
+    pub(super) recipe_cases: Option<work::RecipeCases>,
 }
 
 impl Envelope {
@@ -112,6 +114,7 @@ impl Envelope {
         };
         let mut bounds = Self {
             lmd: 0,
+            trade_capacity: Vec::new(),
             factories: Vec::new(),
             premium: 0,
             imported_premium: 0,
@@ -233,7 +236,9 @@ impl Envelope {
                         .max(room["stockLimit"].as_i64().unwrap_or(0))
                         .max(stock.len() as i64);
                     stock_limit = stock_limit.max(slots);
-                    bounds.lmd = bounds.lmd.saturating_add(slots.saturating_mul(peak));
+                    let cash_capacity = slots.saturating_mul(peak);
+                    bounds.lmd = bounds.lmd.saturating_add(cash_capacity);
+                    bounds.trade_capacity.push((id.to_owned(), cash_capacity));
                     // 普通/违约订单按实耗赤金计价，长单至少耗四根。两根赤金的
                     // 特殊单至多支付三根的价值。低汇率下固定收益可能更高，放弃折价。
                     let premium = if rate < rules::trading::DEFAULT_GOLD_RATE {
@@ -319,6 +324,7 @@ impl Envelope {
         shifts: &[Shift],
         seconds: i64,
         report: bool,
+        opening_actions: Option<(&[Action], bool)>,
     ) -> Ceiling {
         let mut top = node.fork();
         if visits == 0 {
@@ -328,6 +334,7 @@ impl Envelope {
                 possible: true,
                 station_frontier: false,
                 product_frontier_size: None,
+                recipe_cases: None,
                 top,
             };
         }
@@ -383,7 +390,8 @@ impl Envelope {
             exp = exp.saturating_add(xp);
             bars = bars.saturating_add(gold);
         }
-        let order_budget = self.long_orders.as_ref().map_or(i64::MAX, |bound| {
+        let mut lmd_limit = self.lmd.saturating_mul(visits);
+        let mut order_budget = self.long_orders.as_ref().map_or(i64::MAX, |bound| {
             let remaining = self
                 .remaining_premiums(model, &mut top.state, shifts)
                 .unwrap_or(bound.max_orders)
@@ -406,6 +414,41 @@ impl Envelope {
                 .count();
             remaining.min((bound.max_orders - used as i64).max(0))
         });
+        if let Some((actions, true)) = opening_actions.filter(|_| rules::trading::production_idle_enabled(&mut top.state)) {
+            let mut no_holder = self.long_orders.is_some();
+            let mut prior_holder = false;
+            let mut premium_on_hand = 0_i64;
+            let holder = self.long_orders.as_ref().map(|b| b.holder);
+            for (id, capacity) in &self.trade_capacity {
+                let prior = room_ids(&mut top.state, id);
+                let desired = actions.iter().find_map(|a| match a {
+                    Action::Assign(slot, crew) if slot == id => Some(crew.as_slice()),
+                    _ => None,
+                }).unwrap_or(&prior);
+                if let Some(person) = holder {
+                    no_holder &= !desired.contains(&person);
+                    prior_holder |= prior.contains(&person);
+                }
+                let room = top.state.get(&["building", "rooms", "TRADING", id]);
+                let stock = room.as_ref().and_then(|r| r["stock"].as_array());
+                let on_time = room.as_ref().and_then(|r| r["lastUpdateTime"].as_i64()).is_some_and(|x| x >= shifts[0].start);
+                if !on_time || stock.is_none() { no_holder = false; continue; }
+                let pending = rules::ext::ext_get(&mut top.state, &["building", "pendingTrade", id]);
+                let (mut cash, mut premiums) = (0_i64, 0_i64);
+                for order in stock.unwrap().iter().chain(pending.iter()).filter_map(|o| gold_order(id, o)) {
+                    cash = cash.saturating_add(order.lmd.max(0));
+                    premiums += i64::from(order.lmd > model.tick.trading.gold_rate.saturating_mul(order.cost));
+                }
+                premium_on_hand = premium_on_hand.saturating_add(premiums);
+                if desired.iter().all(|&w| w <= 0) {
+                    lmd_limit = lmd_limit.saturating_sub(capacity.saturating_sub(cash).max(0));
+                }
+            }
+            if visits == 1 && no_holder {
+                let legacy = self.long_orders.as_ref().map_or(0, |b| b.imported_clocks);
+                order_budget = order_budget.min(premium_on_hand.saturating_add(legacy).saturating_add(i64::from(prior_holder)));
+            }
+        }
         let cash = |bars: i64, batches: bool| {
             let available = bars.saturating_sub(keep).max(0);
             // 只有长单能溢价时，每领取一次加成至少需要四根。
@@ -428,7 +471,7 @@ impl Envelope {
                 _ => available.saturating_mul(rate),
             };
             gain.saturating_add(extra)
-                .min(self.lmd.saturating_mul(visits))
+                .min(lmd_limit)
         };
         let value = |gold: i64, xp: i64| {
             let stock = top.bars.saturating_add(gold.min(bars));
@@ -462,12 +505,13 @@ impl Envelope {
         let mut possible = true;
         let mut station_frontier = false;
         let mut product_frontier_size = None;
+        let mut recipe_cases = None;
         let mut coupled_rank = None;
         let mut applied = false;
         if let Some(output) = self
             .work
             .as_ref()
-            .and_then(|w| w.output(model, &mut top.state, shifts, seconds, value))
+            .and_then(|w| w.output(model, &mut top.state, shifts, seconds, opening_actions, value))
         {
             applied = true;
             if report {
@@ -481,6 +525,7 @@ impl Envelope {
             bars = bars.min(output.bars);
             station_frontier = output.station_frontier;
             product_frontier_size = output.product_frontier_size;
+            recipe_cases = output.recipe_cases;
             coupled_rank = output.rank;
             possible = coupled_rank.is_some();
         }
@@ -499,6 +544,7 @@ impl Envelope {
             possible,
             station_frontier,
             product_frontier_size,
+            recipe_cases,
         }
     }
 }

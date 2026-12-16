@@ -31,6 +31,12 @@ pub(super) struct Output {
     pub(super) rank: Option<candidates::Rank>,
     pub(super) product_frontier_size: Option<usize>,
     pub(super) station_frontier: bool,
+    pub(super) recipe_cases: Option<RecipeCases>,
+}
+
+pub(super) struct RecipeCases {
+    pub(super) patterns: usize,
+    pub(super) ranks: Vec<Option<candidates::Rank>>,
 }
 
 /// Cached by suffix: at each factory count, at most the remaining factories
@@ -297,12 +303,148 @@ impl Work {
         Some((unit, dp))
     }
 
+    // Combine per-station batch floors and per-period product budgets BEFORE
+    // maximizing over recipe choices. Separate frontiers can otherwise use
+    // different recipe trajectories to justify one pair of outputs.
+    fn recipe_cases(
+        &self,
+        model: &Model<'_>,
+        state: &mut PlayerState,
+        shifts: &[Shift],
+        shared_points: i64,
+        opening_actions: Option<(&[Action], bool)>,
+        value: &impl Fn(i64, i64) -> Option<candidates::Rank>,
+    ) -> Option<RecipeCases> {
+        let (first, second) = match shifts {
+            [first] => (first, None),
+            [first, second] => (first, Some(second)),
+            _ => return None,
+        };
+        if !first.can_plan() || !first.visit_at_end || second.is_some_and(|s| !s.visit_at_end) || self.stations.len() > 4 {
+            return None;
+        }
+        let durations = [first.end.checked_sub(first.start)?, second.map_or(Some(0), |s| s.end.checked_sub(s.start))?];
+        let levels = shifts.len();
+        let mask = opening_actions.and_then(|(actions, fixed)| if fixed { self.opening_mask(model, state, actions) } else { None });
+        let staff_clock = rules::manufacture::staffing_timeline_enabled(state);
+        let mut opening = Vec::new();
+        for station in &self.stations {
+            let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
+            if state.get_i64(&path("lastUpdateTime"))? < first.start { return None; }
+            let progress = state.get_f64(&path("processPoint"))?;
+            if !progress.is_finite() || progress < 0.0 || progress > 1e9 { return None; }
+            let id = current_formula(state, &station.id)?;
+            let item = &model.formulas.get(&id)?.item_id;
+            let mut cap = self.speed.single_rate;
+            if let Some((actions, _)) = opening_actions {
+                let initial = room_ids(state, &station.id);
+                let selected = actions.iter().find_map(|action| match action {
+                    Action::Assign(slot, ids) if slot == &station.id => Some(ids.as_slice()),
+                    _ => None,
+                }).unwrap_or(&initial);
+                if staff_clock && selected.iter().all(|&id| id <= 0) {
+                    // No labor is accrued while the selected station is empty,
+                    // even if a legacy speed projection is still stored.
+                    opening.push(((progress * SCALE as f64).ceil() as i64, item == GOLD_BAR,
+                        model.exp_items.contains_key(item), 0));
+                    continue;
+                }
+                let crew_cap = |team: &[i64]| team.iter().copied().filter(|&id| id > 0)
+                    .try_fold(self.speed.opening_team_base, |sum, id| {
+                        sum.checked_add(self.speed.opening_member_rates.get(&id).copied().flatten()?)
+                    });
+                // A same-timestamp projection can subsequently be retained.
+                // Between assignments the crew is a subset of the initial or
+                // selected roster: other room moves only remove people, and
+                // a factory's one assignment replaces its whole roster.
+                let positive = crew_cap(&initial).zip(crew_cap(selected)).map(|(a, b)| a.max(b));
+                if let (Some(rate), Some(old)) = (positive, state.get_f64(&["building", "rooms", "MANUFACTURE", &station.id, "buff", "speed"])) {
+                    let old_ceiling = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
+                    cap = cap.min(rate.max(old_ceiling));
+                }
+            }
+            opening.push(((progress * SCALE as f64).ceil() as i64, item == GOLD_BAR,
+                model.exp_items.contains_key(item), cap));
+        }
+        let batch = |gold: bool| if gold { self.gold } else { self.experience };
+        let mut ranks = vec![None; 1 << self.stations.len()];
+        let mut patterns = 0;
+        'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
+            let mut opening_mask = 0;
+            let mut gold_counts = [0; 2];
+            let mut local = [0_i64; 2];
+            let mut credits = [0_i64; 2];
+            for (i, station) in self.stations.iter().enumerate() {
+                let a = code & (1 << (levels * i)) != 0;
+                let b = if levels == 1 { a } else { code & (1 << (levels * i + 1)) != 0 };
+                if ((a || b) && !station.gold) || ((!a || !b) && !station.experience) {
+                    continue 'pattern;
+                }
+                opening_mask |= usize::from(a) << i;
+                gold_counts[0] += usize::from(a);
+                gold_counts[1] += usize::from(b);
+                let (progress, old_gold, old_exp, opening_rate) = opening[i];
+                let carry = if (a && old_gold) || (!a && old_exp) { progress } else { 0 };
+                credits[usize::from(!a)] += carry + durations[0];
+                credits[usize::from(!b)] += durations[1];
+                let one = durations[0] * opening_rate + durations[0] + carry;
+                let two = durations[1] * self.speed.single_rate + durations[1];
+                if a == b {
+                    local[usize::from(!a)] += (one + two) / SCALE / batch(a).points;
+                } else {
+                    local[usize::from(!a)] += one / SCALE / batch(a).points;
+                    local[usize::from(!b)] += two / SCALE / batch(b).points;
+                }
+            }
+            if mask.is_some_and(|chosen| opening_mask != chosen) { continue; }
+            patterns += 1;
+            for (j, gold) in gold_counts.into_iter().enumerate() {
+                let exp = self.stations.len() - gold;
+                credits[0] += durations[j] * self.speed.gold_rates[gold];
+                credits[1] += durations[j] * self.speed.experience_rates[exp];
+            }
+            let bars = local[0].min(credits[0] / SCALE / self.gold.points);
+            let records = local[1].min(credits[1] / SCALE / self.experience.points);
+            if records > 10_000 { return None; }
+            for n in 0..=records {
+                let points = shared_points - n * self.experience.points;
+                if points < 0 { break; }
+                let g = bars.min(points / self.gold.points);
+                ranks[opening_mask] = ranks[opening_mask].max(value(g * self.gold.output, n * self.experience.output));
+            }
+        }
+        (patterns > 0).then_some(RecipeCases { patterns, ranks })
+    }
+
+    pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {
+        self.stations.iter().enumerate().try_fold(0, |mask, (i, station)| {
+            let override_id = actions.iter().rev().find_map(|action| match action {
+                Action::Formula(slot, id, _) if slot == &station.id => Some(id.as_str()),
+                _ => None,
+            });
+            let mandatory = model.rooms.iter().find(|room| room.id == station.id)?.production.mandatory.as_deref();
+            let stored;
+            let recipe = match override_id.or(mandatory) {
+                Some(id) => id,
+                None => {
+                    stored = current_formula(state, &station.id)?;
+                    stored.as_str()
+                }
+            };
+            let item = &model.formulas.get(recipe)?.item_id;
+            if item == GOLD_BAR { Some(mask | (1 << i)) }
+            else if model.exp_items.contains_key(item) { Some(mask) }
+            else { None }
+        })
+    }
+
     pub(super) fn output(
         &self,
         model: &Model<'_>,
         state: &mut PlayerState,
         shifts: &[Shift],
         seconds: i64,
+        opening_actions: Option<(&[Action], bool)>,
         value: impl Fn(i64, i64) -> Option<candidates::Rank>,
     ) -> Option<Output> {
         let start = shifts[0].start;
@@ -420,7 +562,12 @@ impl Work {
                 value(gold * self.gold.output, n * self.experience.output)
             })
             .max();
+        let recipe_cases = self.recipe_cases(model, state, shifts, points, opening_actions, &value);
+        let rank = if let Some(cases) = &recipe_cases {
+            rank.zip(cases.ranks.iter().flatten().max().copied()).map(|(a, b)| a.min(b))
+        } else { rank };
         Some(Output {
+            recipe_cases,
             bars: bars * self.gold.output,
             exp: records * self.experience.output,
             rank,

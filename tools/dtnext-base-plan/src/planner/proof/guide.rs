@@ -295,6 +295,104 @@ fn production_teams(
 }
 
 impl Guide {
+    pub(super) fn local_witness_search(
+        model: &Model<'_>, opening: &Node, best: &Node, first: Shift, profile: Option<&rules::room_speed::ManufactureSpeedCeiling>, limit: usize,
+    ) -> Result<Self> {
+        let base = best.steps.iter().map(replay::start_actions).collect::<Result<Line>>()?;
+        let mut lines = VecDeque::new();
+        // Compare complete all-gold and mixed routes near the verified incumbent.
+        // Keep non-factory workers available to the incumbent's trade/control teams.
+        if let Some((profile, gold)) = profile.zip(model.gold_formula.as_ref()).filter(|_| limit > 3) {
+            let mut sample = opening.state.fork();
+            if model.apply_actions(&mut sample, &base[0], first.start)?.is_some() {
+                let factories: Vec<_> = model.rooms.iter().filter(|r| r.kind == "MANUFACTURE" && r.auto_assignment && r.production.options.contains(gold)).collect();
+                let mut reserved: BTreeSet<_> = model.rooms.iter().filter(|r| !factories.iter().any(|f| f.id == r.id))
+                    .flat_map(|r| room_ids(&mut sample, &r.id)).collect();
+                let mut ranked: Vec<_> = profile.opening_member_rates.iter().filter_map(|(&id, &rate)| rate.map(|r| (std::cmp::Reverse(r), id))).collect();
+                ranked.sort_unstable();
+                let mut crews = Vec::new();
+                for room in &factories {
+                    let crew: Vec<_> = ranked.iter().map(|&(_, id)| id).filter(|id| !reserved.contains(id)).take(room.seats).collect();
+                    reserved.extend(crew.iter().copied());
+                    if crew.len() == room.seats { crews.push(Action::Assign(room.id.clone(), crew)); }
+                }
+                for (all_gold, adjust) in [(true, false), (true, true), (false, true)] {
+                    if factories.is_empty() || (adjust && crews.is_empty()) { continue; }
+                    let mut candidate = base.clone();
+                    if all_gold {
+                        for actions in &mut candidate {
+                            actions.retain(|a| !matches!(a, Action::Formula(slot, _, _) if factories.iter().any(|r| r.id == *slot)));
+                            actions.extend(factories.iter().map(|r| Action::Formula(r.id.clone(), gold.clone(), None)));
+                        }
+                    }
+                    if adjust { candidate[0].extend(crews.iter().cloned()); }
+                    if candidate != base { lines.push_back((candidate, false)); }
+                }
+                if let Some(control) = model.rooms.iter().find(|r| r.kind == "CONTROL" && r.auto_assignment) {
+                    let mut centers = profile.control_gold.clone();
+                    if !centers.is_empty() && centers.len() <= control.seats && !factories.is_empty() {
+                        let mut fixed: BTreeSet<_> = centers.iter().copied().collect();
+                        for old in room_ids(&mut sample, &control.id) {
+                            if old > 0 && centers.len() < control.seats && fixed.insert(old) { centers.push(old); }
+                        }
+                        centers.resize(control.seats, -1);
+                        fixed.extend(model.rooms.iter().filter(|r| r.kind != "CONTROL" && !factories.iter().any(|f| f.id == r.id))
+                            .flat_map(|r| room_ids(&mut sample, &r.id)));
+                        let mut candidate = base.clone();
+                        for actions in &mut candidate {
+                            actions.retain(|a| !matches!(a, Action::Formula(slot, _, _) if factories.iter().any(|r| r.id == *slot)));
+                            actions.extend(factories.iter().map(|r| Action::Formula(r.id.clone(), gold.clone(), None)));
+                            actions.push(Action::Assign(control.id.clone(), centers.clone()));
+                        }
+                        for room in &factories {
+                            let crew: Vec<_> = ranked.iter().map(|&(_, id)| id).filter(|id| !fixed.contains(id)).take(room.seats).collect();
+                            fixed.extend(crew.iter().copied());
+                            if crew.len() == room.seats {
+                                for actions in &mut candidate { actions.push(Action::Assign(room.id.clone(), crew.clone())); }
+                            }
+                        }
+                        lines.push_back((candidate, false));
+                    }
+                }
+            }
+        }
+        // Order queues and partial batches belong to slots, not to workers.
+        // Exchange complete crews to test those timing differences without
+        // inventing orders or altering the configured settlement policy.
+        if base.len() == 2 && limit >= 12 {
+            let floors = lines.len() + (limit / 3).min(12);
+            let mut sample = opening.state.fork();
+            if model.apply_actions(&mut sample, &base[0], first.start)?.is_some() {
+                for (period, state) in [(1, &mut best.state.fork()), (0, &mut sample)] {
+                    for kind in ["TRADING", "MANUFACTURE"] {
+                        let rooms: Vec<_> = model.rooms.iter().filter(|r| r.auto_assignment && r.kind == kind).collect();
+                        for (i, a) in rooms.iter().enumerate() {
+                            for b in &rooms[i + 1..] {
+                                if lines.len() >= floors || a.seats != b.seats { continue; }
+                                let x = room_ids(state, &a.id);
+                                let y = room_ids(state, &b.id);
+                                if x == y { continue; }
+                                let mut candidate = base.clone();
+                                candidate[period].push(Action::Assign(a.id.clone(), y));
+                                candidate[period].push(Action::Assign(b.id.clone(), x));
+                                lines.push_back((candidate, false));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        'shifts: for (i, actions) in base.iter().enumerate().rev() {
+            for j in 0..actions.len() {
+                if lines.len() == limit { break 'shifts; }
+                let mut candidate = base.clone();
+                candidate[i].remove(j);
+                lines.push_back((candidate, false));
+            }
+        }
+        Ok(Self { lines, first: VecDeque::new(), projections: 0 })
+    }
+
     pub(super) fn new(
         model: &Model<'_>,
         opening: &Node,
@@ -736,10 +834,13 @@ impl Guide {
         pool: &[i64],
         shifts: &[Shift],
         per_shift: &mut [usize],
+        deadline: Option<Instant>,
     ) -> Result<Option<Node>> {
         'line: while let Some((mut line, rotate)) = self.lines.pop_front() {
+            if expired(deadline) { return Ok(None); }
             let mut node = opening.fork();
             for (i, actions) in line.iter_mut().enumerate() {
+                if expired(deadline) { return Ok(None); }
                 if rotate && i > 0 {
                     relieve(model, &mut node.state, shifts[i], actions);
                 }

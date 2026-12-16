@@ -281,7 +281,8 @@ pub(crate) fn next_stop(
 /// 返回累计结果；房间未运行/配方未知/数据非法时返回默认值且不改状态。
 const STAFFING_TIMELINE: &[&str] = &["building", "manufactureStaffingSince"];
 
-pub(crate) fn staffing_timeline_enabled(state: &mut PlayerState) -> bool {
+/// Whether an unstaffed factory accrues no work, even with a running queue.
+pub fn staffing_timeline_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, STAFFING_TIMELINE).is_some()
 }
 
