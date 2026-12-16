@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 /// Each key lists the Gold, EXP, and all-recipe coefficients for a room that
 /// may draw on its first-visit roster. Order of those rooms is immaterial.
 pub(super) struct TimedProfiles {
+    ids: Vec<i64>,
     rates: Vec<[i64; 3]>,
     base: [i64; 3],
     matched: Mutex<BTreeMap<(usize, Vec<[i128; 3]>), i128>>,
@@ -33,6 +34,7 @@ pub(super) fn timed_profiles(
         rates.push(row);
     }
     Some(Arc::new(TimedProfiles {
+        ids: gold.keys().copied().collect(),
         rates,
         base,
         matched: Mutex::new(BTreeMap::new()),
@@ -113,6 +115,23 @@ pub struct MixedManufactureRate {
 impl MixedManufactureRate {
     pub(super) fn set_timed_profiles(&mut self, profiles: Option<Arc<TimedProfiles>>) {
         self.timed = profiles;
+    }
+
+    /// Fresh work upper for a fixed member set in the already selected
+    /// recipe product, including optimistic control and cross-room effects.
+    pub fn product_roster_peak(&self, gold: bool, members: &[i64]) -> Option<i64> {
+        let profile = self.timed.as_ref()?;
+        let kind = usize::from(!gold);
+        if members.len() > self.seats {
+            return None;
+        }
+        members
+            .iter()
+            .filter(|&&id| id > 0)
+            .try_fold(profile.base[kind], |sum, id| {
+                let rank = profile.ids.binary_search(id).ok()?;
+                sum.checked_add(profile.rates.get(rank)?[kind])
+            })
     }
 
     /// A necessary simultaneous first-visit condition. Ignore any room

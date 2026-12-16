@@ -60,6 +60,7 @@ pub(super) struct ProductionTarget {
 pub(super) struct RecipeCases {
     pub(super) mixed_staff_tightened_patterns: usize,
     pub(super) opening_staff_floor_cuts: usize,
+    pub(super) replayed_recipe_history_masks: usize,
     pub(super) patterns: usize,
     pub(super) ranks: Vec<Option<candidates::Rank>>,
     pub(super) final_by_opening: Option<Vec<Vec<Option<candidates::Rank>>>>,
@@ -672,6 +673,7 @@ impl Work {
         let mut patterns = 0;
         let mut mixed_staff_tightened_patterns = 0;
         let mut opening_staff_floor_cuts = 0;
+        let mut staged_history: BTreeMap<usize, Option<Vec<i64>>> = BTreeMap::new();
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
             let mut opening_mask = 0;
             let mut final_mask = 0;
@@ -717,6 +719,12 @@ impl Work {
             patterns += 1;
             let stable_two_visits = anchored && opening_actions.is_none() && self.stations.len() <= 3
                 && second.is_some_and(|s| s.can_plan() && first.end == s.start);
+            let history = if stable_two_visits {
+                staged_history.entry(opening_mask).or_insert_with(|| {
+                    self.history_after_recipe_prefix(model, state, first.start, opening_mask)
+                        .map(|raw| raw.into_iter().zip(&first_history).map(|(new, old)| new.min(*old)).collect())
+                }).as_deref().unwrap_or(&first_history)
+            } else { &first_history };
             let mixed_work = self.speed.mixed_supports.iter()
                 .filter(|_| stable_two_visits || (opening_mask != 0 && opening_mask + 1 != width))
                 .filter_map(|support| {
@@ -727,12 +735,12 @@ impl Work {
                     g.checked_mul(i128::from(self.speed.gold_rates[gold]))?
                         .checked_add(e.checked_mul(i128::from(self.speed.experience_rates[exp]))?)
                 };
-                let first = i128::from(support.at(opening_mask, &first_history)?).min(independent(0)?)
+                let first = i128::from(support.at(opening_mask, history)?).min(independent(0)?)
                     .checked_mul(i128::from(durations[0]))?;
                 let second = independent(1)?.checked_mul(i128::from(durations[1]))?;
                 let mut work = first.checked_add(second)?;
                 if stable_two_visits {
-                    if let Some(joint) = support.paired_work(opening_mask, final_mask, &first_history, durations) {
+                    if let Some(joint) = support.paired_work(opening_mask, final_mask, history, durations) {
                         work = work.min(joint);
                     }
                 }
@@ -797,7 +805,7 @@ impl Work {
             } else { None };
             if stable_two_visits && first_values.as_ref().is_some_and(|floors| {
                 self.speed.mixed_supports.first().and_then(|support|
-                    support.opening_floors_possible(opening_mask, &first_history, floors)) == Some(false)
+                    support.opening_floors_possible(opening_mask, history, floors)) == Some(false)
             }) {
                 opening_staff_floor_cuts += 1;
                 let Some(reference) = compare else { continue 'pattern; };
@@ -849,7 +857,74 @@ impl Work {
                 }
             }
         }
-        (patterns > 0).then_some(RecipeCases { patterns, mixed_staff_tightened_patterns, opening_staff_floor_cuts, ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates, improvement_pairs })
+        (patterns > 0).then_some(RecipeCases { patterns, mixed_staff_tightened_patterns, opening_staff_floor_cuts, replayed_recipe_history_masks: staged_history.values().filter(|h| h.is_some()).count(), ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates, improvement_pairs })
+    }
+
+
+    /// Replay exactly the prefix that precedes every staffing action for
+    /// this canonical product mask. Changes are made on a scratch fork,
+    /// at the true planning clock and without any extra collection.
+    fn history_after_recipe_prefix(
+        &self, model: &Model<'_>, state: &mut PlayerState, start: i64, mask: usize,
+    ) -> Option<Vec<i64>> {
+        if rules::accrue::building_clock(state) != Some(start)
+            || model.options.orundum.is_some() || model.options.max_drones != 0
+            || model.options.drain_natural_drones
+            || model.rooms.iter().filter(|r| r.kind == "TRADING").any(|r|
+                state.get_str(&["building", "rooms", "TRADING", &r.id, "strategy"]).as_deref() != Some("O_GOLD"))
+        { return None; }
+        let support = self.speed.mixed_supports.first()?;
+        let mut staged = state.fork();
+        let mut prefix = Vec::new();
+        let mut wanted = BTreeMap::new();
+        // Frame::with_order appends all formula choices in model-room
+        // order, ahead of the sorted staffing changes.
+        for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+            if !room.production.enabled || room.production.mandatory.is_some() { return None; }
+            let index = self.stations.iter().position(|s| s.id == room.id)?;
+            let gold = mask & (1 << index) != 0;
+            let path = ["building", "rooms", "MANUFACTURE", &room.id];
+            if staged.get_i64(&[path[0],path[1],path[2],path[3],"state"]) != Some(1)
+                || staged.get_i64(&[path[0],path[1],path[2],path[3],"lastUpdateTime"]).is_none_or(|t| t < start) {
+                return None;
+            }
+            let current = current_formula(&mut staged, &room.id)?;
+            let mut candidates = std::iter::once(&current).chain(room.production.options.iter())
+                .filter(|f| self.observed_recipe_types.get(f.as_str()) == Some(&gold))
+                .collect::<BTreeSet<_>>();
+            if candidates.len() != 1 { return None; }
+            let chosen = candidates.pop_first()?.as_str().to_owned();
+            if chosen != current { prefix.push(Action::Formula(room.id.clone(), chosen.clone(), None)); }
+            wanted.insert(room.id.clone(), (chosen, gold));
+        }
+        if wanted.len() != self.stations.len() { return None; }
+        // A future room anchor only withholds work. Recipe changes may
+        // set it to this actual planning time, never earlier; do not
+        // advance the building or spend any time before the first action.
+        let (applied, moves) = model.apply_actions(&mut staged, &prefix, start).ok()??;
+        // apply_actions has no per-call tick/finalize; splitting before
+        // staffing does not affect staff counting or the underlying state.
+        if moves != 0 || applied.len() != prefix.len()
+            || rules::accrue::building_clock(&mut staged) != Some(start) { return None; }
+        self.stations.iter().map(|station| {
+            let (chosen, gold) = wanted.get(&station.id)?;
+            let slot = &station.id;
+            if current_formula(&mut staged, slot).as_ref() != Some(chosen)
+                || staged.get_i64(&["building","rooms","MANUFACTURE",slot,"lastUpdateTime"]).is_none_or(|t| t < start) {
+                return None;
+            }
+            let speed = staged.get_f64(&["building","rooms","MANUFACTURE",slot,"buff","speed"])?;
+            if !speed.is_finite() { return None; }
+            let raw = ((1.0 + speed.max(0.0)) * SCALE as f64).ceil() as i64;
+            let initial = room_ids(state, slot);
+            let at_prefix = room_ids(&mut staged, slot);
+            if at_prefix != initial { return None; }
+            // The original/retained crew can subsequently lose people,
+            // never fill a vacant seat before this room's own assignment.
+            // After that assignment, any successful projection belongs
+            // to the fresh case. A failed refresh keeps an earlier value.
+            support.product_roster_peak(*gold, &at_prefix).map(|fresh| fresh.max(raw))
+        }).collect()
     }
 
     pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {
