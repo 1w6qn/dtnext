@@ -1,12 +1,8 @@
 //! `global-metadata.dat` 头部。
 //!
-//! 头部开头固定是 `sanity: u32`（`0xFAB11BAF`）与 `version: i32`，之后是一串
-//! `(offset: u32, size: u32)` 区段表。区段表的**字段顺序随版本变化**；本模块只实现
-//! 版本 29（对应 Unity 2021.2+ 的 IL2CPP 元数据），顺序与 Unity 的
-//! `Il2CppGlobalMetadataHeader` 一致。
-//!
-//! 版本 29 头部长度 = 8 + 31 × 8 = 256 字节；实测该客户端的 31 个区段首尾相接、
-//! 全部落在文件内（见 `Metadata::open` 的校验）。
+//! v29 和 v31 共有 31 对字节偏移与长度，使用小端序。两版的方法记录宽度不同。
+//! 布局参照 Perfare/Il2CppDumper 的 Il2CppDumper/Il2Cpp/MetadataClass.cs，
+//! v29 本地样本在头部与首段间另有填充，解析时以表中实际偏移为准。
 
 use crate::error::{Error, Result};
 
@@ -14,7 +10,7 @@ use crate::error::{Error, Result};
 pub const SANITY: u32 = 0xFAB1_1BAF;
 
 /// 已实现的元数据版本。
-pub const SUPPORTED_VERSION: i32 = 29;
+pub const SUPPORTED_VERSIONS: [i32; 2] = [29, 31];
 
 /// 版本 29 的头部字节数。
 pub const HEADER_LEN_V29: usize = 256;
@@ -92,7 +88,7 @@ impl Header {
             return Err(Error::BadSanity { actual: sanity });
         }
         let version = i32::from_le_bytes(data[4..8].try_into().expect("4 bytes"));
-        if version != SUPPORTED_VERSION {
+        if !SUPPORTED_VERSIONS.contains(&version) {
             return Err(Error::UnsupportedVersion { version });
         }
 
@@ -117,9 +113,10 @@ impl Header {
                     .expect("header slice"),
             ) as usize;
             cursor += 8;
-            if offset
-                .checked_add(size)
-                .map_or(true, |end| end > data.len())
+            if (size > 0 && offset < header_len)
+                || offset
+                    .checked_add(size)
+                    .map_or(true, |end| end > data.len())
             {
                 return Err(Error::SectionOutOfBounds {
                     name,

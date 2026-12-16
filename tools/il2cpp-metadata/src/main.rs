@@ -4,9 +4,15 @@
 //! 镜像/程序集、按名字或子串查类型、展开某个类型的字段/方法/属性/事件，以及把
 //! 指定范围导出成 JSON 供后续运行时桥使用。
 
+mod compare;
 mod coverage;
+mod diagnostics;
+mod export;
 mod members;
+mod relations;
+mod session;
 mod stats;
+mod values;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -20,7 +26,7 @@ const DEFAULT_METADATA: &str = r"D:\Game\Hypergryph Launcher\games\Arknights\Ark
 #[command(
     name = "il2cpp-metadata",
     version,
-    about = "解析并查询 Unity IL2CPP global-metadata.dat（目前支持版本 29）"
+    about = "解析并查询 Unity IL2CPP global-metadata.dat（支持元数据版本 29 和 31）"
 )]
 struct Cli {
     /// global-metadata.dat 路径；缺省依次取该参数、`IL2CPP_METADATA` 环境变量、官方客户端默认路径。
@@ -34,6 +40,10 @@ struct Cli {
     /// `GameAssembly.dll` 路径；提供后会额外解析字段偏移与字段/参数类型。
     #[arg(long, global = true)]
     dll: Option<PathBuf>,
+
+    /// 持久化全名索引目录。默认仅使用进程内索引。
+    #[arg(long, global = true)]
+    cache_dir: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -54,6 +64,49 @@ enum Command {
         #[arg(long)]
         profile: Option<PathBuf>,
     },
+    /// 比较两份元数据中的类型与成员声明。
+    Diff(compare::Args),
+    /// 查询泛型类型、方法、参数及约束。
+    Generics(relations::Args),
+    /// 展开父类链及派生类型。
+    Inheritance(relations::Args),
+    /// 查看接口声明和实现关系。
+    Interfaces(relations::Args),
+    /// 查看嵌套类型与外部类型。
+    Nested(relations::Args),
+    /// 查找成员声明中引用该类型的位置。
+    References(relations::Args),
+    /// 查看枚举成员和常量值。
+    Enums(values::Args),
+    /// 按方法签名和有序参数精确筛选重载。
+    Signature(compare::SignatureArgs),
+    /// 列出自定义特性的声明与构造器。
+    Attributes(values::Args),
+    /// 查看字段及参数默认值。
+    Defaults(values::Args),
+    /// 查看程序集引用和反向依赖。
+    Dependencies(relations::Args),
+    /// 对比数据模型的字段、属性及兼容性变化。
+    SchemaDiff(compare::Args),
+    /// 构建或核对全名索引，需 --cache-dir。
+    Cache,
+    /// 按区段和记录下标定位数据完整性问题。
+    Diagnose {
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// 导出类型与成员目录（CSV、Markdown、JSONL 或独立 HTML）。
+    Export(export::Args),
+    /// 复用同一份元数据执行只读查询。每行一条命令或 JSON 参数数组。
+    Batch {
+        /// 命令文件，省略时读取标准输入。
+        #[arg(long)]
+        input: Option<PathBuf>,
+    },
+    /// 交互式离线查询，支持补全、history 和 !编号。
+    Shell,
     /// 列出头部的 31 个区段及其偏移/大小。
     Sections,
     /// 列出镜像与所属程序集。
@@ -140,6 +193,9 @@ enum Command {
         /// 最多导出多少个类型（缺省全部）。
         #[arg(long)]
         limit: Option<usize>,
+        /// 在标准错误输出进度和当前进程内存用量。
+        #[arg(long)]
+        progress: bool,
     },
     /// 列出 `GameAssembly.dll` 的导出表（`il2cpp_*` C API 从这里取地址）。
     Exports {
@@ -189,7 +245,14 @@ enum Command {
 }
 
 fn main_inner() -> Result<()> {
-    let mut cli = Cli::parse();
+    let mut cli = match Cli::try_parse() {
+        Ok(opts) => opts,
+        Err(e) if !e.use_stderr() => {
+            e.print()?;
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
     if cli.dll.is_none() && !matches!(cli.command, Command::Runtime { .. }) {
         cli.dll = std::env::var_os("IL2CPP_DLL")
             .filter(|value| !value.is_empty())
@@ -201,8 +264,42 @@ fn main_inner() -> Result<()> {
         _ => {}
     }
     let path = resolve_metadata_path(cli.metadata.clone())?;
-    let metadata = Metadata::open(&path).with_context(|| format!("解析 {}", path.display()))?;
-    run(cli, &metadata)
+    let output = match &cli.command {
+        Command::Export(args) => Some(&args.out),
+        Command::Dump { out, .. } => Some(out),
+        _ => None,
+    };
+    if let Some(out) = output.filter(|file| file.exists()) {
+        let target = out.canonicalize()?;
+        for source in std::iter::once(&path).chain(cli.dll.iter()) {
+            if source.canonicalize().is_ok_and(|p| p == target) {
+                bail!("输出文件不能与输入文件相同");
+            }
+        }
+    }
+    let mut metadata = Metadata::open(&path).with_context(|| format!("解析 {}", path.display()))?;
+    if let Some(dir) = &cli.cache_dir {
+        let hit = metadata.use_cache(dir)?;
+        if matches!(cli.command, Command::Cache) {
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::json!({"hit":hit,"directory":dir,"types":metadata.types().len()})
+                );
+            } else {
+                println!(
+                    "{} · {} 个类型 · {}",
+                    if hit { "已命中" } else { "已生成" },
+                    metadata.types().len(),
+                    dir.display()
+                );
+            }
+            return Ok(());
+        }
+    }
+    let pe = std::cell::OnceCell::new();
+    let session = session::Session::new(&metadata, cli.dll.as_deref(), &pe);
+    run(cli.command, cli.json, &session)
 }
 
 fn resolve_metadata_path(explicit: Option<PathBuf>) -> Result<PathBuf> {
@@ -224,16 +321,69 @@ fn resolve_metadata_path(explicit: Option<PathBuf>) -> Result<PathBuf> {
     )
 }
 
-fn run(cli: Cli, md: &Metadata) -> Result<()> {
-    let json = cli.json;
-    let dll = cli.dll.clone();
-    match cli.command {
+fn run(command: Command, json: bool, session: &session::Session<'_>) -> Result<()> {
+    let md = session.md;
+    match command {
+        Command::Cache => bail!("cache 需要 --cache-dir <目录>"),
+        Command::Diagnose { limit, offset } => diagnostics::report(md, limit, offset, json),
+        Command::Batch { input } => session::batch(session, input.as_deref(), json),
+        Command::Shell => session::shell(session, json),
+        Command::Export(args) => export::write(md, &args, json),
+        Command::Diff(args) => compare::report(md, session.view()?, &args, false, json),
+        Command::Generics(args) => {
+            relations::report(md, session.view()?, &args, relations::Kind::Generics, json)
+        }
+        Command::Inheritance(args) => relations::report(
+            md,
+            session.view()?,
+            &args,
+            relations::Kind::Inheritance,
+            json,
+        ),
+        Command::Interfaces(args) => relations::report(
+            md,
+            session.view()?,
+            &args,
+            relations::Kind::Interfaces,
+            json,
+        ),
+        Command::Nested(args) => {
+            relations::report(md, session.view()?, &args, relations::Kind::Nested, json)
+        }
+        Command::References(args) => relations::report(
+            md,
+            session.view()?,
+            &args,
+            relations::Kind::References,
+            json,
+        ),
+        Command::Enums(args) => {
+            values::report(md, session.view()?, &args, values::Kind::Enums, json)
+        }
+        Command::Signature(args) => compare::signature(md, session.view()?, &args, json),
+        Command::Attributes(args) => {
+            values::report(md, session.view()?, &args, values::Kind::Attributes, json)
+        }
+        Command::Defaults(args) => {
+            values::report(md, session.view()?, &args, values::Kind::Defaults, json)
+        }
+        Command::Dependencies(args) => relations::report(
+            md,
+            session.view()?,
+            &args,
+            relations::Kind::Dependencies,
+            json,
+        ),
+        Command::SchemaDiff(args) => compare::report(md, session.view()?, &args, true, json),
         Command::Info => info(md, json),
-        Command::Coverage { baseline, profile } => with_runtime(dll.as_deref(), md, |view| {
-            coverage::report(md, view, json, baseline.as_deref(), profile.as_deref())
-        })?
-        .context("coverage 需要 --dll"),
-        Command::Registrations => registrations(md, dll.as_deref(), json),
+        Command::Coverage { baseline, profile } => coverage::report(
+            md,
+            session.view()?.context("coverage 需要 --dll")?,
+            json,
+            baseline.as_deref(),
+            profile.as_deref(),
+        ),
+        Command::Registrations => registrations(session, json),
         Command::Sections => sections(md, json),
         Command::Images => images(md, json),
         Command::Stats(args) => stats::report(md, &args, json),
@@ -254,40 +404,40 @@ fn run(cli: Cli, md: &Metadata) -> Result<()> {
         ),
         Command::Type { name, index, image } => {
             let ty = members::select_type(md, image.as_deref(), name.as_deref(), index)?;
-            type_detail(md, ty, json, dll.as_deref())
+            display_type(md, ty, json, session.view()?)
         }
         Command::Methods(args) => methods(md, &args, json),
         Command::Fields(args) => fields(md, &args, json),
         Command::Properties(args) => {
-            members::list(md, &args, members::Kind::Properties, json, dll.as_deref())
+            members::list(md, &args, members::Kind::Properties, json, session.view()?)
         }
         Command::Events(args) => {
-            members::list(md, &args, members::Kind::Events, json, dll.as_deref())
+            members::list(md, &args, members::Kind::Events, json, session.view()?)
         }
         Command::Parameters { query, method } => members::list(
             md,
             &query,
             members::Kind::Parameters(method.as_deref()),
             json,
-            dll.as_deref(),
+            session.view()?,
         ),
         Command::FindFields { query, contains } => {
-            find_fields(md, &query, &contains, json, dll.as_deref())
+            find_fields(md, &query, &contains, json, session.view()?)
         }
         Command::FindReturns { query, contains } => {
-            find_returns(md, &query, &contains, json, dll.as_deref())
+            find_returns(md, &query, &contains, json, session.view()?)
         }
         Command::Strings {
             filter,
             limit,
             offset,
         } => strings(md, filter.as_deref(), limit, offset, json),
-        Command::Dump { out, limit } => {
-            if let Some(path) = dll {
-                with_runtime(Some(&path), md, |view| dump(md, &out, limit, Some(view)))?;
-            } else {
-                dump(md, &out, limit, None)?;
-            }
+        Command::Dump {
+            out,
+            limit,
+            progress,
+        } => {
+            dump(md, &out, limit, session.view()?, progress)?;
             if json {
                 println!(
                     "{}",
@@ -632,13 +782,12 @@ fn runtime_command(_cli: Cli) -> Result<()> {
     bail!("runtime requires Windows; offline metadata and PE commands remain available")
 }
 
-fn registrations(md: &Metadata, dll: Option<&Path>, json: bool) -> Result<()> {
-    let Some(dll) = dll else {
-        bail!("registrations 需要 --dll <GameAssembly.dll>");
-    };
-    let pe = PeFile::open(dll).with_context(|| format!("解析 {}", dll.display()))?;
-    let view =
-        RuntimeView::open(&pe, md).with_context(|| format!("在 {} 里定位注册表", dll.display()))?;
+fn registrations(session: &session::Session<'_>, json: bool) -> Result<()> {
+    let dll = session
+        .dll
+        .context("registrations 需要 --dll <GameAssembly.dll>")?;
+    let view = session.view()?.context("缺少 DLL")?;
+    let pe = view.pe();
     let reg = view.registration();
 
     if json {
@@ -965,15 +1114,6 @@ fn index_of(md: &Metadata, ty: &TypeDef) -> usize {
     (cur - base) / std::mem::size_of::<TypeDef>()
 }
 
-fn type_detail(md: &Metadata, ty: &TypeDef, json: bool, dll: Option<&Path>) -> Result<()> {
-    if dll.is_some() {
-        with_runtime(dll, md, |view| display_type(md, ty, json, Some(view)))?;
-        Ok(())
-    } else {
-        display_type(md, ty, json, None)
-    }
-}
-
 fn display_type(
     md: &Metadata,
     ty: &TypeDef,
@@ -1042,6 +1182,9 @@ fn display_type(
                     "flags": format!("{:#06x}", m.flags),
                     "slot": m.slot,
                 });
+                if let Some(token) = m.return_parameter_token {
+                    doc["returnParameterToken"] = serde_json::json!(format!("{token:#010x}"));
+                }
                 if let Some((_, _, methods, _)) = runtime.as_ref() {
                     let binding = &methods[mi];
                     doc["signature"] = serde_json::json!(binding.signature(md.method_name(m)));
@@ -1243,26 +1386,6 @@ fn display_type(
     Ok(())
 }
 
-/// 临时打开 DLL 并在闭包里使用 [`RuntimeView`]；没有 `--dll` 时返回 `None`。
-///
-/// 这样避免把 `PeFile` 和借用它的 `RuntimeView` 放进同一个自引用结构体。
-fn with_runtime<T>(
-    dll: Option<&Path>,
-    md: &Metadata,
-    f: impl FnOnce(&RuntimeView<'_>) -> Result<T>,
-) -> Result<Option<T>> {
-    match dll {
-        Some(path) => {
-            let pe = PeFile::open(path).with_context(|| format!("解析 {}", path.display()))?;
-            let view = RuntimeView::open(&pe, md).with_context(|| {
-                format!("在 {} 里定位 Il2CppMetadataRegistration", path.display())
-            })?;
-            Ok(Some(f(&view)?))
-        }
-        None => Ok(None),
-    }
-}
-
 fn methods(md: &Metadata, args: &members::Query, json: bool) -> Result<()> {
     let (offset, limit) = (args.offset, args.limit);
     let needle = args.needle();
@@ -1405,25 +1528,23 @@ fn find_fields(
     args: &members::Query,
     contains: &str,
     json: bool,
-    dll: Option<&Path>,
+    view: Option<&RuntimeView<'_>>,
 ) -> Result<()> {
     let types = args.types(md)?;
     let (offset, limit) = (args.offset, args.limit);
     let needle = args.needle();
-    let (page, total) = with_runtime(dll, md, |view| {
-        let members = types.iter().flat_map(|ty| {
-            let ti = index_of(md, ty);
-            md.fields_of(ty)
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| {
-                    needle.is_empty() || contains_ignore_ascii_case(md.field_name(m), &needle)
-                })
-                .map(move |(mi, m)| (ti, mi, m.type_index))
-        });
-        Ok(matching_page(md, view, members, contains, offset, limit))
-    })?
-    .context("find-fields 需要 --dll 才能解析字段类型名")?;
+    let view = view.context("find-fields 需要 --dll 才能解析字段类型名")?;
+    let members = types.iter().flat_map(|ty| {
+        let ti = index_of(md, ty);
+        md.fields_of(ty)
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                needle.is_empty() || contains_ignore_ascii_case(md.field_name(m), &needle)
+            })
+            .map(move |(mi, m)| (ti, mi, m.type_index))
+    });
+    let (page, total) = matching_page(md, view, members, contains, offset, limit);
 
     if json {
         let rows: Vec<_> = page
@@ -1466,25 +1587,23 @@ fn find_returns(
     args: &members::Query,
     contains: &str,
     json: bool,
-    dll: Option<&Path>,
+    view: Option<&RuntimeView<'_>>,
 ) -> Result<()> {
     let types = args.types(md)?;
     let (offset, limit) = (args.offset, args.limit);
     let needle = args.needle();
-    let (page, total) = with_runtime(dll, md, |view| {
-        let members = types.iter().flat_map(|ty| {
-            let ti = index_of(md, ty);
-            md.methods_of(ty)
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| {
-                    needle.is_empty() || contains_ignore_ascii_case(md.method_name(m), &needle)
-                })
-                .map(move |(mi, m)| (ti, mi, m.return_type))
-        });
-        Ok(matching_page(md, view, members, contains, offset, limit))
-    })?
-    .context("find-returns 需要 --dll 才能解析方法返回类型名")?;
+    let view = view.context("find-returns 需要 --dll 才能解析方法返回类型名")?;
+    let members = types.iter().flat_map(|ty| {
+        let ti = index_of(md, ty);
+        md.methods_of(ty)
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                needle.is_empty() || contains_ignore_ascii_case(md.method_name(m), &needle)
+            })
+            .map(move |(mi, m)| (ti, mi, m.return_type))
+    });
+    let (page, total) = matching_page(md, view, members, contains, offset, limit);
 
     if json {
         let rows: Vec<_> = page
@@ -1624,6 +1743,8 @@ struct DumpMethod<'a> {
     name: &'a str,
     parameter_count: u16,
     return_type_index: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    return_parameter_token: Option<u32>,
     token: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     binding: Option<MethodBinding<'a>>,
@@ -1774,6 +1895,7 @@ fn dump(
     out: &Path,
     limit: Option<usize>,
     view: Option<&RuntimeView<'_>>,
+    progress: bool,
 ) -> Result<()> {
     use std::io::{BufWriter, Write};
 
@@ -1816,6 +1938,7 @@ fn dump(
     let mut full_name = String::new();
     let pool = md.strings();
     for (idx, ty) in md.types().iter().enumerate().take(take) {
+        export::progress(progress, idx, take, idx);
         if idx > 0 {
             writer.write_all(b",\n")?;
         }
@@ -1836,6 +1959,7 @@ fn dump(
                     name: md.method_name(m),
                     parameter_count: m.parameter_count,
                     return_type_index: m.return_type,
+                    return_parameter_token: m.return_parameter_token,
                     token: m.token,
                 }),
         );
@@ -1862,10 +1986,27 @@ fn dump(
     }
     writer.write_all(b"\n  ]\n}\n")?;
     writer.flush()?;
+    export::progress(progress, take, take, take);
     dtnext_log::diagnostic!("已导出 {take} 个类型到 {}", out.display());
     Ok(())
 }
 
 fn main() -> std::process::ExitCode {
-    dtnext_log::cli("il2cpp-metadata", main_inner)
+    let machine = std::env::args_os().any(|arg| arg == "--json");
+    let mut failed = false;
+    let status = dtnext_log::cli("il2cpp-metadata", || -> Result<()> {
+        match main_inner() {
+            Err(err) if machine => {
+                eprintln!("{}", diagnostics::error(&err));
+                failed = true;
+                Ok(())
+            }
+            result => result,
+        }
+    });
+    if failed {
+        std::process::ExitCode::FAILURE
+    } else {
+        status
+    }
 }

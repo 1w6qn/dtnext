@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>IL2CPP 元数据索引</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f4f7f8; color:#192f3c; font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif }
+main { width:min(1500px,96%); margin:32px auto }
+header,nav,.actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+h1 { font-size:25px; margin:0; letter-spacing:.02em }
+header { border-left:5px solid #08796f; padding-left:16px; margin-bottom:24px }
+#summary,#count { color:#455f70; font-variant-numeric:tabular-nums }
+header span,nav span { margin-right:auto }
+section { background:white; border:1px solid #d4dfe3; border-radius:12px; overflow:hidden }
+.filters { display:grid; grid-template-columns:2fr 1.1fr 1.2fr .7fr auto; align-items:end; gap:12px; padding:18px }
+label { min-width:0; font-size:13px; font-weight:600 }
+input,select,button { font:inherit; color:inherit; background:white; padding:8px 12px; border:1px solid #a3b8c2; border-radius:6px }
+input,select { display:block; margin-top:5px; width:100%; height:40px; font-size:14px; font-weight:400 }
+button { cursor:pointer; font-size:14px }
+button:hover:enabled { background:#ecf7f5; color:#00645d }
+button:disabled { cursor:default; opacity:.48 }
+:focus-visible { outline:3px solid #09847b; outline-offset:2px }
+#focus { margin:0 18px 14px; background:#eaf6f3; padding:10px; color:#0a574e; border-radius:6px; overflow-wrap:anywhere }
+#focus button { margin-right:12px }
+nav { padding:12px 18px; border-top:1px solid #e0e8eb }
+table { width:100%; border-collapse:collapse; table-layout:fixed; text-align:left }
+th,td { border-bottom:1px solid #e0e8eb; padding:12px 16px; overflow-wrap:anywhere; vertical-align:top }
+th { background:#eaf0f3; font-size:13px }
+th:first-child { width:92px }
+th:nth-child(4) { width:138px }
+td { font:14px/1.55 Consolas,monospace; white-space:pre-wrap }
+tr:hover td { background:#f8fbfc }
+small { margin-top:4px; display:block; color:#506774; font-size:12px }
+.kind { font:600 13px system-ui; color:#364e73; background:#edf2ff; border-radius:4px; padding:4px 8px; display:inline-block }
+.owner { color:#00665f; text-align:left; font:inherit; font-weight:bold; padding:0; border:none; overflow-wrap:anywhere; max-width:100% }
+.owner:hover { text-decoration:underline }
+#empty { text-align:center; padding:42px 12px; color:#465d6a }
+@media(max-width:940px) {
+  .filters { grid-template-columns:1fr 1fr }
+  .filters label:first-child { grid-column:1/-1 }
+  th,td { padding:10px }
+}
+@media(max-width:720px) {
+  main { margin:16px auto }
+  thead { display:none }
+  table,tbody,tr,td { display:block }
+  tr { padding:12px 16px; border-top:1px solid #cedde3 }
+  td { border:none; padding:3px 0 }
+  td:nth-child(3)::before { content:"所属类型  "; color:#506774 }
+  td:nth-child(4)::before { content:"Token  "; color:#506774 }
+  nav span { width:100% }
+}
+</style>
+<main>
+  <header><h1>IL2CPP 元数据索引</h1><span id="summary"></span></header>
+  <section aria-label="元数据查询">
+    <div class="filters">
+      <label>搜索<input type="search" id="search" placeholder="名称、类型、Token 或详情" autocomplete="off"></label>
+      <label>镜像<select id="image"><option value="">全部镜像</option></select></label>
+      <label>命名空间<select id="namespace"><option value="">全部命名空间</option></select></label>
+      <label>种类<select id="kind"><option value="">全部种类</option></select></label>
+      <button id="clear">清除筛选</button>
+    </div>
+    <div id="focus" hidden><button id="back">← 返回列表</button><strong id="selected"></strong></div>
+    <nav aria-label="结果分页">
+      <span id="count" role="status"></span>
+      <button id="prev">上一页</button><b id="page"></b><button id="next">下一页</button>
+    </nav>
+    <table>
+      <thead><tr><th>种类</th><th>名称 / 镜像</th><th>所属类型</th><th>Token</th><th>详情</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" hidden></div>
+  </section>
+</main>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const data = JSON.parse(el("data").textContent);
+el("data").remove();
+const labels = new Map(Object.entries({
+  type:"类型", field:"字段", method:"方法", property:"属性", event:"事件", parameter:"参数"
+}));
+const facets = ["image", "namespace", "kind"];
+const fields = ["search", ...facets];
+const sets = new Map(facets.map(k => [k, new Set()]));
+for (const row of data) {
+  for (const [key, values] of sets) values.add(row[key]);
+}
+function add(parent, tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  parent.append(node);
+  return node;
+}
+for (const [key, values] of sets) {
+  for (const value of [...values].sort()) {
+    const label = key === "kind" ? labels.get(value) ?? value : value;
+    add(el(key), "option", label || (key === "namespace" ? "全局命名空间" : "未命名")).value = "=" + value;
+  }
+}
+const number = n => n.toLocaleString("zh-CN");
+el("summary").textContent = number(sets.get("image").size) + " 个镜像 · " + number(data.length) + " 条记录";
+const size = 50;
+let matches = data, page = 0, owner = null, previous = null, timer;
+function render() {
+  const start = page * size;
+  const end = Math.min(start + size, matches.length);
+  const pages = Math.ceil(matches.length / size);
+  el("count").textContent = number(matches.length) + " 条匹配" +
+    (matches.length ? " · 正在显示 " + number(start + 1) + "–" + number(end) : "");
+  el("page").textContent = (pages ? page + 1 : 0) + " / " + pages;
+  el("prev").disabled = !page;
+  el("next").disabled = end >= matches.length;
+  el("empty").hidden = matches.length > 0;
+  el("empty").textContent = data.length ? "没有匹配记录，请调整筛选条件。" : "此报告没有导出记录。";
+  el("focus").hidden = owner === null;
+  const fragment = document.createDocumentFragment();
+  for (let i = start; i < end; i++) {
+    const r = matches[i];
+    const tr = add(fragment, "tr", "");
+    add(add(tr, "td", ""), "span", labels.get(r.kind) ?? r.kind, "kind");
+    const td = add(tr, "td", r.name);
+    add(td, "small", r.image);
+    const cell = add(tr, "td", "");
+    const title = r.owner + " [" + r.ownerIndex + "]";
+    if (owner === null) {
+      const button = add(cell, "button", title, "owner");
+      button.title = "查看此类型的全部导出记录";
+      button.onclick = () => {
+        previous = { page, values:fields.map(k => el(k).value) };
+        owner = r.ownerIndex;
+        el("selected").textContent = title;
+        reset();
+        el("back").focus();
+      };
+    } else cell.textContent = title;
+    add(tr, "td", r.token);
+    add(tr, "td", r.detail);
+  }
+  el("rows").replaceChildren(fragment);
+}
+function apply(requested = 0) {
+  clearTimeout(timer);
+  const q = el("search").value.trim().toLowerCase();
+  const selected = facets.filter(k => el(k).value).map(k => [k, el(k).value.slice(1)]);
+  matches = !q && !selected.length && owner === null ? data : data.filter(r => {
+    if (owner !== null && r.ownerIndex !== owner) return false;
+    for (const [k, v] of selected) if (r[k] !== v) return false;
+    return !q || [r.name, r.owner, r.token, r.detail].some(s => s.toLowerCase().includes(q));
+  });
+  page = Math.min(requested, Math.max(0, Math.ceil(matches.length / size) - 1));
+  render();
+}
+function reset() {
+  for (const k of fields) el(k).value = "";
+  apply();
+}
+el("back").onclick = () => {
+  owner = null;
+  fields.forEach((k, i) => { el(k).value = previous.values[i]; });
+  apply(previous.page);
+  el("search").focus();
+};
+el("clear").onclick = () => { owner = null; reset(); };
+el("search").oninput = () => { clearTimeout(timer); timer = setTimeout(apply, 200); };
+for (const k of facets) el(k).onchange = () => apply();
+el("prev").onclick = () => { page--; render(); };
+el("next").onclick = () => { page++; render(); };
+render();
+</script>
+</html>

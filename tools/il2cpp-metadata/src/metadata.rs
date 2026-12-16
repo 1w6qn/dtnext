@@ -84,6 +84,7 @@ pub struct Metadata {
     string_literals: Vec<StringLiteral>,
     literal_data_range: (usize, usize),
     by_full_name: OnceLock<NameIndex>,
+    pub(crate) persistent: Option<crate::cache::PersistentIndex>,
 }
 
 impl std::fmt::Debug for Metadata {
@@ -157,56 +158,74 @@ impl Metadata {
             },
         )?;
 
-        let types = parse_records(
-            "typeDefinitions",
-            header.bytes(&data, "typeDefinitions").unwrap_or(&[]),
-            TYPE_DEF_SIZE,
-            |b| TypeDef {
-                name_index: u32_at(b, 0),
-                namespace_index: u32_at(b, 4),
-                byval_type_index: i32_at(b, 8),
-                declaring_type_index: i32_at(b, 12),
-                parent_type_index: i32_at(b, 16),
-                element_type_index: i32_at(b, 20),
-                generic_container_index: i32_at(b, 24),
-                flags: u32_at(b, 28),
-                field_start: i32_at(b, 32),
-                method_start: i32_at(b, 36),
-                event_start: i32_at(b, 40),
-                property_start: i32_at(b, 44),
-                nested_types_start: i32_at(b, 48),
-                interfaces_start: i32_at(b, 52),
-                vtable_start: i32_at(b, 56),
-                interface_offsets_start: i32_at(b, 60),
-                reserved: u32_at(b, 64),
-                method_count: u16_at(b, 68),
-                property_count: u16_at(b, 70),
-                field_count: u16_at(b, 72),
-                event_count: u16_at(b, 74),
-                nested_type_count: u16_at(b, 76),
-                vtable_count: u16_at(b, 78),
-                interfaces_count: u16_at(b, 80),
-                interface_offsets_count: u16_at(b, 82),
-                bitfield: u32_at(b, 84),
-                token: u32_at(b, 88),
-            },
-        )?;
+        // 标准 v29/v31 定义宽 88 字节。PC v29 样本在计数前额外存放一个字。
+        // 以镜像声明的类型总数消歧，不对能被两个宽度整除的表猜测布局。
+        let type_table = header.bytes(&data, "typeDefinitions").unwrap_or_default();
+        let declared = images
+            .iter()
+            .try_fold(0usize, |n, img| n.checked_add(img.type_count as usize))
+            .unwrap_or(usize::MAX);
+        let type_size = if declared.checked_mul(88) == Some(type_table.len()) {
+            88
+        } else if header.version == 29
+            && declared.checked_mul(TYPE_DEF_SIZE) == Some(type_table.len())
+        {
+            TYPE_DEF_SIZE
+        } else {
+            return Err(Error::TypeTableSize {
+                version: header.version,
+                bytes: type_table.len(),
+                types: declared,
+            });
+        };
+        let extra = type_size - 88;
+        let types = parse_records("typeDefinitions", type_table, type_size, |b| TypeDef {
+            name_index: u32_at(b, 0),
+            namespace_index: u32_at(b, 4),
+            byval_type_index: i32_at(b, 8),
+            declaring_type_index: i32_at(b, 12),
+            parent_type_index: i32_at(b, 16),
+            element_type_index: i32_at(b, 20),
+            generic_container_index: i32_at(b, 24),
+            flags: u32_at(b, 28),
+            field_start: i32_at(b, 32),
+            method_start: i32_at(b, 36),
+            event_start: i32_at(b, 40),
+            property_start: i32_at(b, 44),
+            nested_types_start: i32_at(b, 48),
+            interfaces_start: i32_at(b, 52),
+            vtable_start: i32_at(b, 56),
+            interface_offsets_start: i32_at(b, 60),
+            reserved: if extra == 0 { 0 } else { u32_at(b, 64) },
+            method_count: u16_at(b, 64 + extra),
+            property_count: u16_at(b, 66 + extra),
+            field_count: u16_at(b, 68 + extra),
+            event_count: u16_at(b, 70 + extra),
+            nested_type_count: u16_at(b, 72 + extra),
+            vtable_count: u16_at(b, 74 + extra),
+            interfaces_count: u16_at(b, 76 + extra),
+            interface_offsets_count: u16_at(b, 78 + extra),
+            bitfield: u32_at(b, 80 + extra),
+            token: u32_at(b, 84 + extra),
+        })?;
 
+        let token_size = if header.version == 31 { 4 } else { 0 };
         let methods = parse_records(
             "methods",
             header.bytes(&data, "methods").unwrap_or(&[]),
-            METHOD_DEF_SIZE,
+            METHOD_DEF_SIZE + token_size,
             |b| MethodDef {
                 name_index: u32_at(b, 0),
                 declaring_type: i32_at(b, 4),
                 return_type: i32_at(b, 8),
-                parameter_start: i32_at(b, 12),
-                generic_container: i32_at(b, 16),
-                token: u32_at(b, 20),
-                flags: u16_at(b, 24),
-                iflags: u16_at(b, 26),
-                slot: u16_at(b, 28),
-                parameter_count: u16_at(b, 30),
+                return_parameter_token: (token_size != 0).then(|| u32_at(b, 12)),
+                parameter_start: i32_at(b, 12 + token_size),
+                generic_container: i32_at(b, 16 + token_size),
+                token: u32_at(b, 20 + token_size),
+                flags: u16_at(b, 24 + token_size),
+                iflags: u16_at(b, 26 + token_size),
+                slot: u16_at(b, 28 + token_size),
+                parameter_count: u16_at(b, 30 + token_size),
             },
         )?;
 
@@ -341,6 +360,7 @@ impl Metadata {
             string_literals,
             literal_data_range,
             by_full_name: OnceLock::new(),
+            persistent: None,
         })
     }
 
@@ -349,7 +369,19 @@ impl Metadata {
         self.header.version
     }
 
-    /// 头部区段表。
+    /// 装入可选的全名索引，返回已有缓存是否有效。
+    pub fn use_cache(&mut self, dir: &Path) -> anyhow::Result<bool> {
+        let (index, hit) = crate::cache::load(self, dir)?;
+        self.persistent = Some(index);
+        Ok(hit)
+    }
+
+    /// 按区段名返回已校验范围的原始字节。
+    pub fn section_bytes(&self, name: &str) -> Option<&[u8]> {
+        self.header.bytes(&self.data, name)
+    }
+
+    /// 按文件头顺序返回各区段。
     pub fn sections(&self) -> &[crate::header::Section] {
         &self.header.sections
     }
@@ -455,9 +487,11 @@ impl Metadata {
     /// 按类型名取所属镜像。
     pub fn image_of_type_index(&self, type_index: usize) -> Option<&Image> {
         let idx = i32::try_from(type_index).ok()?;
-        self.images
-            .iter()
-            .find(|img| idx >= img.type_start && (idx - img.type_start) < img.type_count as i32)
+        self.images.iter().find(|img| {
+            img.type_start >= 0
+                && idx >= img.type_start
+                && ((idx - img.type_start) as u32) < img.type_count
+        })
     }
 
     /// 按镜像名取镜像。
@@ -534,6 +568,9 @@ impl Metadata {
 
     /// 按全名精确查类型的下标（`types()` 里的位置，供 `RuntimeView` 按下标取大小/偏移）。
     pub fn find_type_index(&self, full_name: &str) -> Option<usize> {
+        if let Some(cache) = &self.persistent {
+            return cache.lookup(self, full_name).into_iter().next();
+        }
         self.full_name_index()
             .get(full_name)
             .and_then(|idxs| idxs.first().copied())
@@ -541,6 +578,13 @@ impl Metadata {
 
     /// 按全名精确查所有重名类型（跨镜像）。
     pub fn find_types_exact(&self, full_name: &str) -> Vec<&TypeDef> {
+        if let Some(cache) = &self.persistent {
+            return cache
+                .lookup(self, full_name)
+                .into_iter()
+                .map(|i| &self.types[i])
+                .collect();
+        }
         self.full_name_index()
             .get(full_name)
             .map(|idxs| idxs.iter().map(|&i| &self.types[i]).collect())
@@ -686,20 +730,20 @@ impl Metadata {
                 ty.parent_type_index,
                 ty.element_type_index,
             ] {
-                max = max.max(idx + 1);
+                max = max.max(idx.saturating_add(1));
             }
         }
         for field in &self.fields {
-            max = max.max(field.type_index + 1);
+            max = max.max(field.type_index.saturating_add(1));
         }
         for method in &self.methods {
-            max = max.max(method.return_type + 1);
+            max = max.max(method.return_type.saturating_add(1));
         }
         for param in &self.parameters {
-            max = max.max(param.type_index + 1);
+            max = max.max(param.type_index.saturating_add(1));
         }
         for event in &self.events {
-            max = max.max(event.type_index + 1);
+            max = max.max(event.type_index.saturating_add(1));
         }
         max
     }
@@ -759,8 +803,9 @@ impl Metadata {
                 continue;
             }
             let Some(img_pos) = self.images.iter().position(|img| {
-                idx as i32 >= img.type_start
-                    && (idx as i32 - img.type_start) < img.type_count as i32
+                img.type_start >= 0
+                    && idx as i32 >= img.type_start
+                    && ((idx as i32 - img.type_start) as u32) < img.type_count
             }) else {
                 continue;
             };

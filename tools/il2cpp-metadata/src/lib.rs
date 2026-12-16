@@ -8,7 +8,7 @@
 //!
 //! # 当前支持
 //!
-//! * 元数据版本 **29**（Unity 2021.2–2022.3 一系；本仓对应的明日方舟 PC 客户端实测为 29）。
+//! * 元数据版本 **29、31**。本地 PC 文件和 DLL 离线绑定仅实测过 v29。
 //! * 字符串池、string literal、镜像、程序集（含 assembly name）、类型定义、
 //!   方法定义、字段定义、参数定义、属性定义、事件定义、泛型容器/泛型参数。
 //! * 名字解析：类型全名（`Namespace.Name`）、按名字/子串查类型、查方法、查字段。
@@ -47,6 +47,7 @@
 //! # Ok::<(), il2cpp_metadata::Error>(())
 //! ```
 
+pub mod cache;
 pub mod error;
 pub mod header;
 pub mod index;

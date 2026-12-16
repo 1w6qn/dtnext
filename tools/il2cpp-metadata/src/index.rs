@@ -85,6 +85,13 @@ impl Lookup {
     }
 }
 
+// 内存和磁盘索引共用同一规则。短名非法时跳过该记录，命名空间非法时按全局类型处理。
+pub(crate) fn name_parts<'a>(pool: StringPool<'a>, ty: &TypeDef) -> Option<(&'a str, &'a str)> {
+    let name = pool.get_opt(ty.name_index)?;
+    let namespace = pool.get_opt(ty.namespace_index).unwrap_or("");
+    Some((namespace, name))
+}
+
 // Metadata 只按全名精确查询。独立构造 Lookup 时顺便收集短名，避免重复扫描。
 pub(crate) fn full_names(
     pool: StringPool<'_>,
@@ -93,12 +100,9 @@ pub(crate) fn full_names(
 ) -> NameIndex {
     let mut by_full_name = NameIndex::with_capacity(types.len());
     for (idx, ty) in types.iter().enumerate() {
-        // 名字不可解析（越界/非法 UTF-8）时跳过索引而不是让整个加载失败：
-        // 元数据来自不受信输入，查询层应尽量可用。
-        let Some(name) = pool.get_opt(ty.name_index) else {
+        let Some((namespace, name)) = name_parts(pool, ty) else {
             continue;
         };
-        let namespace = pool.get_opt(ty.namespace_index).unwrap_or("");
         let full = if namespace.is_empty() {
             name.to_string()
         } else {
