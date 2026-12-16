@@ -2,6 +2,22 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Combine independently permissible opening, stale and fresh rooms. An
+/// opening projection can coexist with a successful fresh projection; the
+/// maximum of "all opening" and "all fresh" does not bound that mixture.
+fn mixed_opening_rate(fresh: &[i64], opening: &[i64], stale: usize, single: i64, rooms: usize) -> i64 {
+    let mut best = 0_i64;
+    let mut opening_sum = 0_i64;
+    for old in 0..=rooms {
+        for kept in 0..=stale.min(rooms - old) {
+            best = best.max(opening_sum.saturating_add(fresh[rooms - old - kept])
+                .saturating_add(single.saturating_mul(kept as i64)));
+        }
+        if old < rooms { opening_sum = opening_sum.saturating_add(opening[old]); }
+    }
+    best.min(single.saturating_mul(rooms as i64))
+}
+
 pub struct ManufactureSpeedCeiling {
     /// 包含基础工时，按万分之一生产点/秒向上取整。
     pub total_rate: i64,
@@ -534,14 +550,7 @@ pub fn manufacture_speed_ceiling(
     let (fresh, retained_rooms, automation, normal, opening_team_base, opening_member_rates) =
         profile(all_types.clone())?;
     let single_rate = fresh[1].max(opening[0]);
-    let joint = |rates: &[i64], n: usize| {
-        (0..=retained_rooms.min(n))
-            .map(|k| rates[n - k] + k as i64 * single_rate)
-            .max()
-            .unwrap_or_default()
-            .max(opening[..n].iter().sum::<i64>())
-            .min(single_rate * n as i64)
-    };
+    let joint = |rates: &[i64], n: usize| mixed_opening_rate(rates, &opening, retained_rooms, single_rate, n);
     let total_rate = joint(&fresh, rooms);
     // A retained rate need not match its current recipe. For fresh rates,
     // use only the actual formula types for the product being bounded.
@@ -575,4 +584,16 @@ pub fn manufacture_speed_ceiling(
             .map(|p| p.0)
             .collect(),
     })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_opening_speed_can_coexist_with_one_fresh_speed() {
+        assert_eq!(mixed_opening_rate(&[0, 2, 4], &[3, 1], 0, 3, 2), 5);
+        assert_eq!(mixed_opening_rate(&[0, 2, 4], &[3, 1], 1, 3, 2), 6);
+    }
 }
