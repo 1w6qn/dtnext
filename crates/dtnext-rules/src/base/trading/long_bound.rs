@@ -46,6 +46,36 @@ fn fit_long_orders(
     Some(best as i64)
 }
 
+/// Maximize gross payout under relaxed work, but keep orders indivisible.
+/// Starting/inherited orders are accounted outside this budget.
+fn packed_order_cash(work: i128, jobs: &[(i128, i128); 3]) -> Option<i128> {
+    let [(unit, base), (middle, middle_pay), (large, large_pay)] = *jobs;
+    if work < 0 || jobs.iter().any(|&(cost, pay)| cost <= 0 || pay < 0) {
+        return None;
+    }
+    let mut linear = 0_i128;
+    for &(cost, pay) in jobs {
+        linear = linear.max(work.checked_mul(pay)?.checked_div(cost)?);
+    }
+    // Beyond the small station domain, retain the continuous envelope.
+    // The product also caps work for caller-supplied very long shifts.
+    if (work / middle).checked_add(1)?.checked_mul((work / large).checked_add(1)?)? > 4096 {
+        return Some(linear);
+    }
+    let mut packed = 0_i128;
+    for n in 0..=work / large {
+        let after_large = work - n * large;
+        for m in 0..=after_large / middle {
+            let rem = after_large - m * middle;
+            let cash = n.checked_mul(large_pay)?
+                .checked_add(m.checked_mul(middle_pay)?)?
+                .checked_add((rem / unit).checked_mul(base)?)?;
+            packed = packed.max(cash);
+        }
+    }
+    Some(packed.min(linear))
+}
+
 pub struct LongOrderBound {
     pub holder: i64,
     /// 每班持有人所在站的平均速度上界，含基础速度，单位为万分之一。
@@ -111,12 +141,14 @@ impl LongOrderBound {
             long = long.max(traits.long_bonus);
         }
         let available = i128::from(seconds) * i128::from(cap.checked_add(1)?);
-        let mut cash = 0_i128;
-        for &(gold, work) in &ORDER_SECONDS {
+        let mut jobs = [(0_i128, 0_i128); 3];
+        let order_types: &[(i64, i64); 3] = &ORDER_SECONDS;
+        for (job, &(gold, work)) in jobs.iter_mut().zip(order_types) {
             let pay = if gold == 4 { gold.checked_mul(price)?.checked_add(long)? }
                 else { gold.checked_add(if law { extra } else { 0 })?.checked_mul(price)? };
-            cash = cash.max(available.checked_mul(i128::from(pay))? / i128::from(work * SCALE));
+            *job = (i128::from(work * SCALE), i128::from(pay));
         }
+        let cash = packed_order_cash(available, &jobs)?;
         let mut startup = 4_i64.checked_mul(price)?;
         for t in self.traits.values() {
             startup = startup.max(3_i64.checked_add(t.against_extra)?.checked_mul(price)?)
@@ -315,5 +347,32 @@ impl LongOrderBound {
             shortest,
             long,
         })
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gross_trade_work_keeps_whole_jobs() {
+        let jobs = [(8, 1000), (12, 2000), (16, 2250)];
+        for work in 0..180 {
+            let mut reference = 0;
+            for a in 0..=work/8 {
+                for b in 0..=work/12 {
+                    for c in 0..=work/16 {
+                        if a*8+b*12+c*16 <= work {
+                            reference = reference.max(a*1000+b*2000+c*2250);
+                        }
+                    }
+                }
+            }
+            assert_eq!(packed_order_cash(work, &jobs), Some(reference), "work={work}");
+        }
+        assert_eq!(packed_order_cash(11, &jobs), Some(1000)); // fractional bound: 1833
+        assert_eq!(packed_order_cash(1_200_000, &jobs), Some(200_000_000));
+        assert_eq!(packed_order_cash(-1, &jobs), None);
     }
 }

@@ -414,7 +414,12 @@ impl Envelope {
                 .count();
             remaining.min((bound.max_orders - used as i64).max(0))
         });
-        if let Some(selection) = opening_actions.filter(|c| c.fixed_traders && rules::trading::production_idle_enabled(&mut top.state)) {
+        // A room-specific payout cap can replace one visit's capacity only
+        // when this crew actually reaches that visit before another shift.
+        if let Some(selection) = opening_actions.filter(|c| {
+            c.fixed_traders && shifts[0].can_plan() && shifts[0].visit_at_end
+                && rules::trading::production_idle_enabled(&mut top.state)
+        }) {
             let actions = selection.actions;
             let opening_clock = rules::accrue::building_clock(&mut top.state);
             let mut anchored = self.long_orders.is_some();
