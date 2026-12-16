@@ -460,6 +460,7 @@ impl Envelope {
     /// later premiums, are granted before requiring work from the holder.
     pub(super) fn independent_visit_premiums(
         &self, model: &Model<'_>, opening: &Node, shifts: &[Shift], pool: &[i64], maximum_gold: i64,
+        deadline: Option<std::time::Instant>,
     ) -> Option<super::gold_requirement::OpeningPremium> {
         let [first, second] = shifts else { return None; };
         let goal = model.options.min_lmd;
@@ -479,8 +480,15 @@ impl Envelope {
         let other_order_credit = i128::from(self.imported_premium) + 2 * i128::from(self.premium);
         let need = period_whole_premiums_needed(goal, opening.lmd, bars, price, bonus,
             long.max_orders, first_full, other_order_credit).unwrap_or(0);
+        let final_full = *long.full_orders.get(1)?;
         let final_new_required = period_whole_premiums_needed(goal, opening.lmd, bars, price, bonus,
-            long.max_orders, *long.full_orders.get(1)?, other_order_credit);
+            long.max_orders, final_full, other_order_credit);
+        let without_boundary_credit = i128::from(opening.lmd)
+            .checked_add(i128::from(bars).checked_mul(i128::from(price))?)?
+            .checked_add(other_order_credit)?
+            .checked_add(i128::from(long.max_orders.checked_sub(1)?).checked_mul(i128::from(bonus))?)?;
+        let requires_fresh_boundary_lock = first_full > 0 && need == first_full
+            && final_new_required == Some(final_full) && i128::from(goal) > without_boundary_credit;
         if need == 0 && final_new_required.is_none() { return None; }
         if pool.binary_search(&long.holder).is_err() { return None; }
         let mut state = opening.state.fork();
@@ -494,10 +502,28 @@ impl Envelope {
         super::trade_opening::TradeOpening::capture(&mut state, long.holder, need.max(1), *first)?;
         let seconds = first.end.checked_sub(first.start)?;
         long.crew_order_clock(&mut state, first.start, seconds)?;
+        let allowed = |id| pool.binary_search(&id).is_ok();
+        let boundary_clock = if requires_fresh_boundary_lock && !super::expired(deadline) {
+            // The one extra credit may lock at the boundary with zero
+            // work, on the outgoing station even if the holder moves.
+            // Grant that event freely; require only a fresh eligible ID
+            // in time. The full first orders consumed the old current ID.
+            long.crew_order_clock_after_paying_premiums(
+                &mut state, first.start, seconds, need, None, allowed)
+        } else { None };
         let mut permitted = BTreeSet::new();
         if need > 0 && need <= first_full {
             for site in sites {
-                if long.new_in_station(&mut state, &site.id, first.start, seconds).is_none_or(|cap| cap >= need) {
+                if long.new_in_station(&mut state, &site.id, first.start, seconds).is_some_and(|cap| cap < need) {
+                    continue;
+                }
+                let boundary = boundary_clock.as_ref().filter(|_| !super::expired(deadline))
+                    .and_then(|clock| {
+                        let catalog = long.crew_seat_catalog(clock, &mut state, &site.id)?;
+                        long.opening_trade_factory_footprints(clock, &site.id, &catalog,
+                            need, true, None, || super::expired(deadline), allowed, |_| false)
+                    });
+                if boundary.is_none_or(|rows| !rows.is_empty()) {
                     permitted.insert(site.id.clone());
                 }
             }
@@ -508,6 +534,7 @@ impl Envelope {
             cannot_keep_second: BTreeSet::new(),
             first_new_required: need,
             final_new_required,
+            requires_fresh_boundary_lock,
             busy_manufacturers: 0,
         })
     }
@@ -671,6 +698,7 @@ impl Envelope {
             required.first_premium = Some(super::gold_requirement::OpeningPremium {
                 holder: long.holder, stations, cannot_keep_second,
                 first_new_required: i64::try_from(covers).ok()?,
+                requires_fresh_boundary_lock: covers == i128::from(first_full) && long.first_synchronized_ids.is_some(),
                 busy_manufacturers: manufacturers.len(),
                 // If losing even one first-visit premium misses the target, losing
                 // an equally priced second-visit full premium misses it too.
@@ -696,8 +724,9 @@ impl Envelope {
         let long = self.long_orders.as_ref()?;
         if !shift.can_plan() || !shift.visit_at_end || !long.trade_candidates_known(pool) { return None; }
         let mut state = node.state.fork();
-        let force_carry = opening.final_new_required.is_some() &&
-            long.last_whole_work_cannot_replace_carry(terminal.end.checked_sub(terminal.start)?);
+        let force_carry = opening.requires_fresh_boundary_lock
+            || (opening.final_new_required.is_some()
+                && long.last_whole_work_cannot_replace_carry(terminal.end.checked_sub(terminal.start)?));
         let mut required_makers = gold.indispensable_workers();
         if gold.min_hunters == gold.hunters.len() { required_makers.extend(&gold.hunters); }
         let center_candidates = pool.iter().copied().filter(|id| *id != opening.holder && !required_makers.contains(id))

@@ -137,6 +137,7 @@ struct Frame {
     trade_order_team_cap: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     no_repeat_premium: Option<(i64, String)>,
     final_premium: Option<(i64, i64, BTreeSet<String>)>,
+    requires_fresh_boundary_lock: bool,
     repeat_premium_prunes: usize,
     gold_recipes: Option<GoldRecipeFilter>,
     gold_recipe_prunes: usize,
@@ -292,6 +293,7 @@ impl Frame {
             trade_order_team_cap: BTreeMap::new(),
             no_repeat_premium: None,
             final_premium: None,
+            requires_fresh_boundary_lock: false,
             repeat_premium_prunes: 0,
             gold_recipes: None,
             gold_recipe_prunes: 0,
@@ -519,6 +521,9 @@ impl Frame {
         recipe_ranks: Option<&[Option<candidates::Rank>]>,
         deadline: Option<Instant>,
     ) -> Option<(Choice, Option<Vec<usize>>)> {
+        let requires_fresh_boundary_lock = self.requires_fresh_boundary_lock
+            || self.opening_gold.as_ref().and_then(|g| g.first_premium.as_ref())
+                .is_some_and(|premium| premium.requires_fresh_boundary_lock);
         let factories_before_other_rooms = self.rooms.iter().take_while(|r| r.manufacturing).count();
         let joint_factory_count = self.rooms.iter().take_while(|r| r.manufacturing && r.current.len() == 3).count();
         let joint_factory_pack = joint_factory_count == 3
@@ -910,7 +915,7 @@ impl Frame {
                                         }
                                         if self.trade_opening_clock.as_ref().and_then(Option::as_ref).and_then(|clock|
                                             bound.crew_orders_with_control_base(clock, &mut self.node.state, slot,
-                                                initial, final_crew, *old, base)).is_some_and(|cap| cap < *need)
+                                                initial, final_crew, *old, base, requires_fresh_boundary_lock)).is_some_and(|cap| cap < *need)
                                         {
                                             self.premium_crew_order_prunes += 1;
                                             self.advance(index);
@@ -1012,7 +1017,8 @@ impl Frame {
                                         Some((fixed, cap)) if fixed == &team => *cap,
                                         _ => {
                                             let cap = self.trade_opening_clock.as_ref().and_then(Option::as_ref).and_then(|clock|
-                                                bound.crew_orders_at_most(clock, &mut self.node.state, &room.id, &prior, &team, speed));
+                                                bound.crew_orders_at_most_with_boundary(clock, &mut self.node.state, &room.id,
+                                                    &prior, &team, speed, requires_fresh_boundary_lock));
                                             self.trade_order_team_cap.insert(room.id.clone(), (team.clone(), cap));
                                             cap
                                         }
@@ -1410,6 +1416,7 @@ pub(super) fn run(
         "firstPremiumTradeStations": req.first_premium.as_ref().map(|p| p.stations.len()),
         "firstNewPremiumsRequired": req.first_premium.as_ref().map(|p| p.first_new_required),
         "finalNewPremiumsRequired": req.first_premium.as_ref().and_then(|p| p.final_new_required),
+        "freshBoundaryLockRequired": req.first_premium.as_ref().is_some_and(|p| p.requires_fresh_boundary_lock),
         "minimumManufacturingIdentitiesNeededByTrade": req.first_trade_factory_footprints.as_ref()
             .and_then(|rows| rows.iter().map(Vec::len).min()),
         "workersRequiredAtFactories": req.first_premium.as_ref().map(|p| p.busy_manufacturers),
@@ -1443,7 +1450,7 @@ pub(super) fn run(
         && opening_gold.as_ref().is_none_or(|g| g.first_premium.is_none())
     {
         let compute = || envelope.as_ref()?.independent_visit_premiums(
-            model, &initial, shifts, &pool, ceiling.as_ref()?.qualified_gold_upper,
+            model, &initial, shifts, &pool, ceiling.as_ref()?.qualified_gold_upper, deadline,
         );
         if let Some(prep) = preparation.as_ref() {
             let previous = prep.independent_opening_trade.borrow().clone();
@@ -1461,6 +1468,7 @@ pub(super) fn run(
         opening_gold_diagnostic["independentFirstNewPremiumsRequired"] = json!(prem.first_new_required);
         opening_gold_diagnostic["independentFirstPremiumTradeStations"] = json!(prem.stations.len());
         opening_gold_diagnostic["independentFinalNewPremiumsRequired"] = json!(prem.final_new_required);
+        opening_gold_diagnostic["independentFreshBoundaryLockRequired"] = json!(prem.requires_fresh_boundary_lock);
     }
     if let Some(root) = &ceiling {
         opening_gold_diagnostic["grossGoldUpper"] = json!(root.top.bars);
@@ -1961,6 +1969,7 @@ pub(super) fn run(
                 })), "verified witness contradicts the first new premium floor");
         }
         stack[0].final_premium = Some((requirement.holder, requirement.first_new_required, requirement.stations.clone()));
+        stack[0].requires_fresh_boundary_lock = requirement.requires_fresh_boundary_lock;
     }
     if order == 4 && !resume {
         let cases = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref());

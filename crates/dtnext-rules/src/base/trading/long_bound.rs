@@ -937,11 +937,17 @@ impl LongOrderBound {
     pub fn crew_orders_at_most(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
         initial: &[i64], chosen: &[i64], old: f64) -> Option<i64>
     {
-        self.crew_orders_with_control_base(clock, state, slot, initial, chosen, old, self.speed.base)
+        self.crew_orders_at_most_with_boundary(clock, state, slot, initial, chosen, old, false)
+    }
+
+    pub fn crew_orders_at_most_with_boundary(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
+        initial: &[i64], chosen: &[i64], old: f64, needs_boundary_lock: bool) -> Option<i64>
+    {
+        self.crew_orders_with_control_base(clock, state, slot, initial, chosen, old, self.speed.base, needs_boundary_lock)
     }
 
     pub fn crew_orders_with_control_base(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
-        initial: &[i64], chosen: &[i64], old: f64, base: i64) -> Option<i64>
+        initial: &[i64], chosen: &[i64], old: f64, base: i64, needs_boundary_lock: bool) -> Option<i64>
     {
         let rate = self.crew_peak_using(initial, chosen, old, base.min(self.speed.base))?.checked_add(1)?;
         let mut team = [WarmSeat::default(); 3];
@@ -951,7 +957,7 @@ impl LongOrderBound {
         let saved = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
         let stock_teams = self.stock_gains(initial).zip(self.stock_gains(chosen))
             .map(|(before, after)| (base.min(self.speed.base), before, after));
-        self.orders_for_stock_windows(clock, slot, rate, Some(saved), stock_teams, WarmSeat::windows(team), false)
+        self.orders_for_stock_windows(clock, slot, rate, Some(saved), stock_teams, WarmSeat::windows(team), needs_boundary_lock)
     }
 
     /// Upper bound for new premiums on the known last-shift holder station.
