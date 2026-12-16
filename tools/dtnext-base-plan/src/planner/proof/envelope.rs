@@ -225,6 +225,11 @@ fn terminal_old_surplus_upper(
     Some(exact.map_or(previous, |upper| upper.min(previous)))
 }
 
+struct TerminalPremiumFloor {
+    with_legacy: i64,
+    outside_legacy_room: Option<(String, i64)>,
+}
+
 pub(super) struct Ceiling {
     pub(super) top: Node,
     pub(super) rank: candidates::Rank,
@@ -857,12 +862,12 @@ impl Envelope {
     ) -> Option<(i64, i64, BTreeSet<String>)> {
         let long = self.long_orders.as_ref()?;
         if !Self::enumerates_terminal_traders(model, node, shift) { return None; }
+        let floor = self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd, None);
         let need = opening.final_new_required.into_iter()
-            .chain(self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd, None))
-            .max().filter(|&n| n > 0)?;
+            .chain(floor.as_ref().map(|f| f.with_legacy)).max().filter(|&n| n > 0)?;
         let state = &mut node.state;
         let ban = opening.repeat_ban(state).map(|(_, id)| id);
-        self.final_premium_stations_for_count(model, state, shift, pool, long, need, ban.as_deref())
+        self.final_premium_stations_for_count(model, state, shift, pool, long, need, ban.as_deref(), floor.and_then(|f| f.outside_legacy_room))
     }
 
 
@@ -878,9 +883,12 @@ impl Envelope {
         // the nominal price of a candidate order. Missing details merely
         // leave the independent terminal production ceiling unchanged.
         let gold = remaining_gold_stock_upper(root_bars, exact_paid_gold(node), terminal_bars);
-        let need = self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd, Some(gold))?;
-        if need <= already_required { return None; }
-        self.final_premium_stations_for_count(model, &mut node.state, shift, pool, long, need, None)
+        let floor = self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd, Some(gold))?;
+        if floor.with_legacy <= 0 || (floor.with_legacy <= already_required
+            && floor.outside_legacy_room.as_ref().is_none_or(|(_, outside)| *outside <= already_required))
+        { return None; }
+        self.final_premium_stations_for_count(model, &mut node.state, shift, pool, long,
+            floor.with_legacy.max(already_required), None, floor.outside_legacy_room)
     }
 
     /// Applies to unconstrained optimization too, not just a hard cash
@@ -896,19 +904,27 @@ impl Envelope {
         }).map_or(ceiling.top.exp, |xp| xp.min(ceiling.top.exp));
         let wants = cash_floor_for_primary_tie(incumbent.0, experience_upper, self.weights)?;
         if wants <= model.options.min_lmd { return None; }
-        let need = self.terminal_cash_requires_new_premiums(model, node, shift, wants, Some(ceiling.qualified_gold_upper))?;
-        if need <= 0 { return None; }
-        self.final_premium_stations_for_count(model, &mut node.state, shift, pool, long, need, None)
+        let floor = self.terminal_cash_requires_new_premiums(model, node, shift, wants, Some(ceiling.qualified_gold_upper))?;
+        if floor.with_legacy <= 0 { return None; }
+        self.final_premium_stations_for_count(model, &mut node.state, shift, pool, long,
+            floor.with_legacy, None, floor.outside_legacy_room)
     }
 
     fn final_premium_stations_for_count(
         &self, model: &Model<'_>, state: &mut PlayerState, shift: Shift, pool: &[i64],
         long: &rules::trading::LongOrderBound, need: i64, excluded_station: Option<&str>,
+        outside_legacy: Option<(String, i64)>,
     ) -> Option<(i64, i64, BTreeSet<String>)> {
         let duration = shift.end.checked_sub(shift.start)?;
+        let site_need = |slot: &str| outside_legacy.as_ref().filter(|(owner, _)| owner != slot)
+            .map_or(need, |(_, outside)| need.max(*outside));
+        let legacy_cap = outside_legacy.as_ref().and_then(|_| long.surviving_legacy_premium_room(state, shift.start, shift.end));
         let mut stations: BTreeSet<_> = model.rooms.iter().filter(|r| r.kind == "TRADING").filter(|r| {
-            Some(r.id.as_str()) != excluded_station && long.new_in_station(state, &r.id, shift.start, duration)
-                .is_none_or(|cap| cap >= need)
+            let want = site_need(&r.id);
+            Some(r.id.as_str()) != excluded_station
+                && long.full_orders.last().is_none_or(|&global| want <= global)
+                && legacy_cap.is_none_or(|(slot, cap)| slot != r.id || cap >= want)
+                && long.new_in_station(state, &r.id, shift.start, duration).is_none_or(|cap| cap >= want)
         }).map(|r| r.id.clone()).collect();
         if need > 0 && !stations.is_empty() {
             if let Some(clock) = long.crew_order_clock(state, shift.start, duration) {
@@ -916,8 +932,11 @@ impl Envelope {
                 // Unknown clocks/rate profiles must leave that site open.
                 // The relaxed roles may still use the same member twice;
                 // never equate two normal eligible roster identities.
-                stations.retain(|slot| long.possible_station_new_premiums(&clock, state, slot, need,
-                    |id| pool.binary_search(&id).is_ok()).is_none_or(|want| want >= need));
+                stations.retain(|slot| {
+                    let want = site_need(slot);
+                    long.possible_station_new_premiums(&clock, state, slot, want,
+                        |id| pool.binary_search(&id).is_ok()).is_none_or(|cap| cap >= want)
+                });
             }
         }
         Some((long.holder, need, stations))
@@ -929,7 +948,7 @@ impl Envelope {
     /// when the global two-visit extremes did not require all of them.
     fn terminal_cash_requires_new_premiums(
         &self, model: &Model<'_>, node: &Node, shift: Shift, target: i64, maximum_gold: Option<i64>,
-    ) -> Option<i64> {
+    ) -> Option<TerminalPremiumFloor> {
         let long = self.long_orders.as_ref()?;
         let bonus = i128::from(self.long_bonus?).max(0);
         let unit = i128::from(model.tick.trading.gold_rate);
@@ -968,11 +987,24 @@ impl Envelope {
         }
         let keep = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
         let gold = maximum_gold.map_or(gold, |bound| gold.min(i128::from(bound)));
-        let base = (gold - i128::from(keep)).max(0).checked_mul(unit)?
+        let regular = (gold - i128::from(keep)).max(0).checked_mul(unit)?
             .checked_add(i128::from(self.premium.max(0)))?
-            .checked_add(terminal_old_surplus_upper(old, visible, bonus, self.imported_premium)?)?
             .checked_add(i128::from(node.lmd))?;
-        terminal_new_premium_cash_floor(target, base, bonus)
+        let base = regular.checked_add(terminal_old_surplus_upper(old, visible, bonus, self.imported_premium)?)?;
+        let with_legacy = terminal_new_premium_cash_floor(target, base, bonus)?;
+        let outside_legacy_room = (|| {
+            if model.options.max_drones != 0 || model.options.drain_natural_drones || model.options.orundum.is_some()
+                || old <= visible.map_or(0, |(count, _)| count)
+            { return None; }
+            let (site, _) = long.surviving_legacy_premium_room(&mut state, shift.start, shift.end)?;
+            // This source can still be earned, but only by assigning the
+            // holder here. Remove its single unknown credit elsewhere.
+            let outside_base = regular.checked_add(terminal_old_surplus_upper(
+                old.checked_sub(1)?, visible, bonus, self.imported_premium)?)?;
+            let outside = terminal_new_premium_cash_floor(target, outside_base, bonus)?;
+            (outside > with_legacy).then(|| (site.to_owned(), outside))
+        })();
+        Some(TerminalPremiumFloor { with_legacy, outside_legacy_room })
     }
 
     /// An independent limit on non-base payouts at the final visit.
