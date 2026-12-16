@@ -275,6 +275,7 @@ impl<'a> Staffing<'a> {
             .iter()
             .filter(|r| {
                 can_plan && r.auto_assignment && model.options.max_staff_rooms_per_shift != Some(0)
+                    && model.options.max_total_staff_room_changes != Some(0)
             })
             .collect();
         let eligible = eligible_staff(&rooms, state)?;

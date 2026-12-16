@@ -10,6 +10,7 @@ const DAY: i128 = 24 * HOUR as i128;
 pub enum VisitSchedule {
     Interval(VisitInterval),
     Weekly(WeeklyVisits),
+    Explicit(ExplicitVisits),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -22,8 +23,17 @@ pub struct VisitInterval {
 #[serde(deny_unknown_fields)]
 pub struct WeeklyVisits {
     pub weekdays: BTreeSet<Weekday>,
-    pub time: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub times: Vec<String>,
     pub utc_offset_minutes: i16,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExplicitVisits {
+    pub timestamps: Vec<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -39,7 +49,7 @@ pub enum Weekday {
 }
 
 impl WeeklyVisits {
-    fn timestamps(&self, start: i64, finish: i64) -> Result<Vec<i64>> {
+    fn timepoints(&self) -> Result<BTreeSet<i128>> {
         ensure!(
             !self.weekdays.is_empty(),
             "visit_schedule.weekdays cannot be empty"
@@ -53,14 +63,35 @@ impl WeeklyVisits {
                 .then(|| unit.parse::<u32>().ok())
                 .flatten()
         };
-        let time = self
-            .time
-            .split_once(':')
-            .and_then(|(h, m)| {
-                let (h, m) = (parse(h)?, parse(m)?);
-                (h < 24 && m < 60).then_some(i128::from(h) * 3600 + i128::from(m) * 60)
-            })
-            .ok_or_else(|| anyhow::anyhow!("visit_schedule.time must be HH:MM (00:00 to 23:59)"))?;
+        ensure!(
+            self.time.is_some() == self.times.is_empty(),
+            "visit_schedule needs exactly one of time or times"
+        );
+        ensure!(
+            self.times.len() <= 8,
+            "visit_schedule supports at most 8 times on a selected day"
+        );
+        let mut times = BTreeSet::new();
+        for text in self.time.iter().chain(&self.times) {
+            let second = text
+                .split_once(':')
+                .and_then(|(h, m)| {
+                    let (h, m) = (parse(h)?, parse(m)?);
+                    (h < 24 && m < 60).then_some(i128::from(h) * 3600 + i128::from(m) * 60)
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!("visit_schedule time {text:?} must be HH:MM (00:00 to 23:59)")
+                })?;
+            ensure!(
+                times.insert(second),
+                "duplicate visit_schedule time: {text}"
+            );
+        }
+        Ok(times)
+    }
+
+    fn timestamps(&self, start: i64, finish: i64) -> Result<Vec<i64>> {
+        let times = self.timepoints()?;
         let offset = i128::from(self.utc_offset_minutes) * 60;
         let (first, last) = (i128::from(start), i128::from(finish));
         let first_day = (first + offset).div_euclid(DAY);
@@ -72,7 +103,7 @@ impl WeeklyVisits {
                     .iter()
                     .any(|&w| (d + 3).rem_euclid(7) == w as i128)
             })
-            .map(|d| d * DAY + time - offset)
+            .flat_map(|d| times.iter().map(move |&time| d * DAY + time - offset))
             .filter(|t| (first..=last).contains(t))
             .map(|t| t as i64)
             .collect())
@@ -95,6 +126,37 @@ impl Shift {
         // 最后一次上线之后只观察自然推进，不为了区间外的生产重新排班。
         self.visit_at_start && self.visit_at_end
     }
+}
+
+pub(super) fn validate(options: &Options) -> Result<()> {
+    let Some(calendar) = options.visit_schedule.as_ref() else {
+        return Ok(());
+    };
+    ensure!(
+        options.shift_pattern.is_empty(),
+        "visit_schedule cannot be combined with shift_pattern"
+    );
+    match calendar {
+        VisitSchedule::Interval(interval) => ensure!(
+            (1..=168).contains(&interval.interval_hours),
+            "visit_schedule.interval_hours must be 1..=168"
+        ),
+        VisitSchedule::Weekly(weekly) => {
+            weekly.timepoints()?;
+        }
+        VisitSchedule::Explicit(explicit) => {
+            let dates = &explicit.timestamps;
+            ensure!(
+                !dates.is_empty() && dates.len() <= 168,
+                "visit_schedule.timestamps needs 1..=168 explicit visits"
+            );
+            ensure!(
+                dates.iter().all(|&t| t > 0) && dates.windows(2).all(|a| a[0] < a[1]),
+                "visit_schedule.timestamps must be sorted, positive and distinct"
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn shifts(options: &Options, start: i64, finish: i64) -> Result<Vec<Shift>> {
@@ -134,6 +196,19 @@ pub(super) fn shifts(options: &Options, start: i64, finish: i64) -> Result<Vec<S
                 .collect()
         }
         VisitSchedule::Weekly(weekly) => weekly.timestamps(start, finish)?,
+        VisitSchedule::Explicit(explicit) => {
+            let dates = &explicit.timestamps;
+            ensure!(
+                !dates.is_empty() && dates.len() <= 168,
+                "visit_schedule.timestamps needs 1..=168 explicit visits"
+            );
+            ensure!(
+                dates.iter().all(|time| (start..=finish).contains(time))
+                    && dates.windows(2).all(|a| a[0] < a[1]),
+                "visit_schedule.timestamps must be sorted, distinct and within the planning period"
+            );
+            dates.clone()
+        }
     };
     let mut points = BTreeMap::from([(start, false), (finish, false)]);
     points.extend(visits.into_iter().map(|t| (t, true)));

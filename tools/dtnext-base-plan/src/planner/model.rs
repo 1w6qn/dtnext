@@ -97,9 +97,9 @@ impl<'a> Model<'a> {
                         None => {
                             if let Some(gold) = &gold_formula {
                                 production.options.push(gold.clone());
-                                if let Some(original) = current_formula(state, &id).filter(|f| {
-                                    f != gold && unlocked.contains_key(f.as_str())
-                                }) {
+                                if let Some(original) = current_formula(state, &id)
+                                    .filter(|f| f != gold && unlocked.contains_key(f.as_str()))
+                                {
                                     production.options.push(original);
                                 }
                             }
@@ -130,6 +130,26 @@ impl<'a> Model<'a> {
                                 f.formula
                             );
                             production.mandatory = Some(f.formula.clone());
+                        }
+                        Some(Production::Formulas(choices)) => {
+                            ensure!(
+                                (1..=8).contains(&choices.formulas.len()),
+                                "room {id}: formulas must contain 1..=8 unlocked free formulas"
+                            );
+                            for f in &choices.formulas {
+                                let recipe = formulas.get(f).ok_or_else(|| {
+                                    anyhow::anyhow!("room {id}: unknown formula {f}")
+                                })?;
+                                ensure!(
+                                    free_formula(recipe),
+                                    "room {id}: formula {f} requires materials"
+                                );
+                                ensure!(
+                                    unlocked.contains_key(f.as_str()),
+                                    "room {id}: formula {f} is not unlocked"
+                                );
+                            }
+                            production.options = choices.formulas.clone();
                         }
                     }
                 }
@@ -165,7 +185,9 @@ impl<'a> Model<'a> {
         }
         rooms.sort_by(|a, b| a.id.cmp(&b.id));
         ensure!(
-            rooms.iter().any(|r| matches!(r.kind.as_str(), "TRADING" | "MANUFACTURE")),
+            rooms
+                .iter()
+                .any(|r| matches!(r.kind.as_str(), "TRADING" | "MANUFACTURE")),
             "no eligible finished trade/manufacturing rooms"
         );
         let mut shortlist = BTreeMap::<String, Vec<(i64, usize)>>::new();

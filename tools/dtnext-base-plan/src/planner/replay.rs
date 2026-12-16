@@ -201,6 +201,7 @@ impl Model<'_> {
     ) -> Result<Verified> {
         let mut state = opening.fork();
         let mut stats = Verified::default();
+        let mut staff_rooms = 0;
         let mut materials = BTreeMap::<String, i64>::new();
         let balances = |s: &mut PlayerState| {
             [
@@ -248,6 +249,7 @@ impl Model<'_> {
                         .is_none_or(|limit| changed.len() <= limit),
                 "shift {index}: staff count mismatch"
             );
+            staff_rooms += changed.len();
             if enforce && shift.can_plan() {
                 for room in &self.rooms {
                     if let Some(recipe) = &room.production.mandatory {
@@ -316,7 +318,10 @@ impl Model<'_> {
                 && materials == plan.orundum_materials_spent,
             "plan totals mismatch"
         );
+        ensure!(staff_rooms == plan.staff_room_changes, "staff-change total mismatch");
         if enforce {
+            ensure!(self.options.max_total_staff_room_changes.is_none_or(|limit| staff_rooms <= limit),
+                "total staff-change limit exceeded");
             ensure!(
                 self.targets(plan)
                     .iter()

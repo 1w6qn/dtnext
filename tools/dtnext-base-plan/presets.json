@@ -1,0 +1,111 @@
+[
+  {
+    "id": "balanced",
+    "name": "均衡常用",
+    "description": "48 小时，每 8 小时上线，龙门币和经验等权。",
+    "options": {
+      "hours": 48,
+      "shift_hours": 8,
+      "objective": "balanced",
+      "default_production": "auto"
+    }
+  },
+  {
+    "id": "lmd",
+    "name": "龙门币日常",
+    "description": "24 小时，每 8 小时上线，优先净龙门币，保留期初赤金。",
+    "options": {
+      "hours": 24,
+      "shift_hours": 8,
+      "objective": "lmd",
+      "default_production": "auto"
+    }
+  },
+  {
+    "id": "experience",
+    "name": "作战记录",
+    "description": "24 小时，每 8 小时上线，优先经验和制造加速。",
+    "options": {
+      "hours": 24,
+      "shift_hours": 8,
+      "objective": "experience",
+      "default_production": "auto",
+      "drone_priority": "experience_only"
+    }
+  },
+  {
+    "id": "lazy",
+    "name": "每天一次",
+    "description": "规划 7 天，每 24 小时上线，每班最多调一间房，全程最多调四间次。",
+    "options": {
+      "hours": 168,
+      "shift_hours": 24,
+      "objective": "lmd",
+      "default_production": "auto",
+      "max_staff_rooms_per_shift": 1,
+      "max_total_staff_room_changes": 4
+    }
+  },
+  {
+    "id": "natural",
+    "name": "只用自然无人机",
+    "description": "24 小时，每 8 小时上线，只消耗规划时段实际恢复的无人机。",
+    "options": {
+      "hours": 24,
+      "shift_hours": 8,
+      "objective": "balanced",
+      "default_production": "auto",
+      "drain_natural_drones": true
+    }
+  },
+  {
+    "id": "keep",
+    "name": "沿用当前排班",
+    "description": "24 小时，每 12 小时收货和交单，不换人、不改配方。",
+    "options": {
+      "hours": 24,
+      "shift_hours": 12,
+      "objective": "lmd",
+      "default_production": "keep",
+      "change_staff": false
+    }
+  },
+  {
+    "id": "liquidate",
+    "name": "赤金变现",
+    "description": "24 小时，每 8 小时上线，允许消耗期初赤金以换取龙门币。",
+    "options": {
+      "hours": 24,
+      "shift_hours": 8,
+      "objective": "lmd",
+      "default_production": "auto",
+      "gold_reserve": 0
+    }
+  },
+  {
+    "id": "morning-evening",
+    "name": "早晚固定上线",
+    "description": "48 小时，按 UTC+08:00 的每天 07:30 和 20:30 上线。",
+    "options": {
+      "hours": 48,
+      "objective": "balanced",
+      "default_production": "auto",
+      "visit_schedule": {
+        "weekdays": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri",
+          "sat",
+          "sun"
+        ],
+        "times": [
+          "07:30",
+          "20:30"
+        ],
+        "utc_offset_minutes": 480
+      }
+    }
+  }
+]

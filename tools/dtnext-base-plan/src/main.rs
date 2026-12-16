@@ -18,20 +18,29 @@ mod planner;
 struct Args {
     #[arg(
         long,
-        required_unless_present = "snapshot_db",
+        required_unless_present_any = ["snapshot_db", "list_presets", "show_config"],
         conflicts_with = "snapshot_db"
     )]
     save: Option<PathBuf>,
     /// Read committed player data directly from a stopped local server's redb snapshot.
     #[arg(long)]
     snapshot_db: Option<PathBuf>,
-    #[arg(long)]
-    package: PathBuf,
+    #[arg(long, required_unless_present_any = ["list_presets", "show_config"])]
+    package: Option<PathBuf>,
     #[arg(long)]
     start_ts: Option<i64>,
     /// JSON 规划配置（可省略字段）；显式传入的旧 CLI 参数覆盖配置。
     #[arg(long)]
     config: Option<PathBuf>,
+    /// 从常用玩法加载起点；配置文件和显式参数仍可覆盖。
+    #[arg(long)]
+    preset: Option<String>,
+    /// 列出预设的稳定 ID、用途和参数，不读取存档。
+    #[arg(long, conflicts_with_all = ["show_config", "prove_optimal", "compare"])]
+    list_presets: bool,
+    /// 打印合并后的生效配置，不读存档或内容包。
+    #[arg(long, conflicts_with_all = ["prove_optimal", "compare", "check_quality", "check_tree", "check_seat"])]
+    show_config: bool,
     /// 与 --config 对比的另一份 JSON 配置；可重复传入。
     #[arg(long, requires = "config")]
     compare: Vec<PathBuf>,
@@ -53,13 +62,16 @@ struct Args {
     /// 精确模式最多评估多少次班次转移，默认 20000，0 表示不限。
     #[arg(long)]
     proof_budget: Option<usize>,
+    /// 证明计算的软时限（毫秒）；载入资源和最终重放不计入。
+    #[arg(long, value_parser = clap::value_parser!(u64).range(10..=600_000))]
+    proof_time_ms: Option<u64>,
     /// 不使用收益松弛、状态合并或排班引导，直接穷举同一决策空间。
     #[arg(long)]
     proof_unpruned: bool,
     /// 核对已完成证明的报告与原存档、内容包和班表，再搜索反例。
     #[arg(long, conflicts_with_all = [
         "prove_optimal", "compare", "check_quality", "check_tree", "check_seat",
-        "config", "start_ts", "hours", "shift_hours", "beam", "branches", "refine_rounds",
+        "config", "preset", "list_presets", "show_config", "start_ts", "hours", "shift_hours", "beam", "branches", "refine_rounds",
         "gold_reserve", "max_drones", "boost_beam", "drain_natural_drones"
     ])]
     verify_optimal_proof: Option<PathBuf>,
@@ -88,16 +100,58 @@ struct Args {
     drain_natural_drones: bool,
 }
 
-fn load_options(path: Option<&Path>) -> Result<Options> {
+const PRESETS: &str = include_str!("../presets.json");
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Preset {
+    id: String,
+    name: String,
+    description: String,
+    options: serde_json::Map<String, serde_json::Value>,
+}
+
+fn presets() -> Result<Vec<Preset>> {
+    serde_json::from_str(PRESETS).context("invalid built-in base presets")
+}
+
+fn load_options(path: Option<&Path>, preset: Option<&str>) -> Result<Options> {
+    let mut options = match preset {
+        Some(id) => {
+            presets()?
+                .into_iter()
+                .find(|row| row.id == id)
+                .with_context(|| format!("unknown base preset {id:?}; use --list-presets"))?
+                .options
+        }
+        None => serde_json::Map::new(),
+    };
     if let Some(path) = path {
-        let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-        dtnext_json::from_slice::<Options>(
-            bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes),
-        )
-        .with_context(|| format!("parse {}", path.display()))
-    } else {
-        Ok(Options::default())
+        const LIMIT: u64 = 1024 * 1024;
+        let file = std::fs::File::open(path).with_context(|| format!("read {}", path.display()))?;
+        ensure!(file.metadata()?.is_file(), "planning config must be a file");
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= LIMIT, "planning config exceeds 1 MiB");
+        let patch: serde_json::Map<String, serde_json::Value> =
+            dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+                .with_context(|| format!("parse {}", path.display()))?;
+        // A different explicit schedule replaces the inherited schedule. An
+        // explicitly conflicting pair is not silently resolved by merging.
+        if patch.contains_key("shift_hours")
+            || patch.contains_key("visit_schedule")
+            || patch.contains_key("shift_pattern")
+        {
+            options.remove("shift_pattern");
+            options.remove("visit_schedule");
+        }
+        if patch.contains_key("max_drones") && !patch.contains_key("drain_natural_drones") {
+            options.remove("drain_natural_drones");
+        }
+        options.extend(patch);
     }
+    serde_json::from_value(serde_json::Value::Object(options))
+        .context("invalid effective planning config")
 }
 
 impl Args {
@@ -113,7 +167,10 @@ impl Args {
         options.branches = self.branches.unwrap_or(options.branches);
         options.refine_rounds = self.refine_rounds.unwrap_or(options.refine_rounds);
         options.gold_reserve = self.gold_reserve.or(options.gold_reserve);
-        options.max_drones = self.max_drones.unwrap_or(options.max_drones);
+        if let Some(drones) = self.max_drones {
+            options.max_drones = drones;
+            options.drain_natural_drones = false;
+        }
         options.boost_beam = self.boost_beam.unwrap_or(options.boost_beam);
         options.drain_natural_drones |= self.drain_natural_drones;
     }
@@ -177,10 +234,27 @@ fn read_proof(path: &Path) -> Result<proof::ReportInput> {
 
 fn main_inner() -> Result<()> {
     let args = Args::parse();
+    if args.list_presets {
+        serde_json::to_writer_pretty(std::io::stdout().lock(), &presets()?)?;
+        println!();
+        return Ok(());
+    }
+    if args.show_config {
+        let mut options = load_options(args.config.as_deref(), args.preset.as_deref())?;
+        args.apply_overrides(&mut options);
+        options.validate()?;
+        serde_json::to_writer_pretty(std::io::stdout().lock(), &options)?;
+        println!();
+        return Ok(());
+    }
     let verifying = args.verify_optimal_proof.is_some();
     ensure!(
-        verifying || args.prove_optimal || (!args.proof_unpruned && args.proof_budget.is_none()),
-        "--proof-budget and --proof-unpruned require --prove-optimal or --verify-optimal-proof"
+        verifying
+            || args.prove_optimal
+            || (!args.proof_unpruned
+                && args.proof_budget.is_none()
+                && args.proof_time_ms.is_none()),
+        "proof limit options require --prove-optimal or --verify-optimal-proof"
     );
     let verification = args
         .verify_optimal_proof
@@ -190,17 +264,21 @@ fn main_inner() -> Result<()> {
     let user = load_snapshot(&args)?;
     let bytes = serde_json::to_vec(&user)?;
     let state = PlayerState::from_save_json(&bytes).context("load player state")?;
-    let package =
-        Package::open(&args.package).with_context(|| format!("open {}", args.package.display()))?;
+    let dir = args
+        .package
+        .as_deref()
+        .context("planning requires --package")?;
+    let package = Package::open(dir).with_context(|| format!("open {}", dir.display()))?;
     let report = if args.compare.is_empty() {
         let mut options = match &verification {
             Some(report) => report.configuration.clone(),
-            None => load_options(args.config.as_deref())?,
+            None => load_options(args.config.as_deref(), args.preset.as_deref())?,
         };
         args.apply_overrides(&mut options);
         let check = if args.prove_optimal || verifying {
             planner::Check::Proof(proof::Request {
                 limit: args.proof_budget.unwrap_or(20_000),
+                time_limit_ms: args.proof_time_ms,
                 unpruned: args.proof_unpruned,
                 binding: proof::binding(&bytes, &package, &options)?,
                 verification,

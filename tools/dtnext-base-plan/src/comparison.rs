@@ -19,7 +19,7 @@ pub(super) fn run(
         args.compare.len() <= 7,
         "compare at most 8 configurations including --config"
     );
-    let mut reference_options = load_options(Some(reference_path))?;
+    let mut reference_options = load_options(Some(reference_path), args.preset.as_deref())?;
     args.apply_overrides(&mut reference_options);
     let mut reference = None;
     let mut rows = Vec::new();
@@ -34,7 +34,7 @@ pub(super) fn run(
             let options = if index == 0 {
                 reference_options.clone()
             } else {
-                let mut options = load_options(Some(path))?;
+                let mut options = load_options(Some(path), args.preset.as_deref())?;
                 args.apply_overrides(&mut options);
                 // 比较各自的日程时共用基准起点和时长。
                 options.start = reference_options.start;
