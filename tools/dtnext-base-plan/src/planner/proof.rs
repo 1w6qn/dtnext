@@ -1,7 +1,9 @@
 //! 固定布局的联合排班证明。迭代遍历决策树，不预先展开人员排列或跨班笛卡尔积。
 use super::*;
 use std::{
+    cell::{Cell, RefCell},
     collections::VecDeque,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -15,7 +17,7 @@ mod work;
 
 pub(super) use certificate::Trace;
 pub(crate) use cell::RootCell;
-use cell::CellBounds;
+use self::cell::CellBounds;
 pub(crate) use certificate::{binding, ReportInput, Request};
 use certificate::{rank_value, Choice};
 
@@ -531,6 +533,34 @@ fn expired(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|end| Instant::now() >= end)
 }
 
+/// Immutable root-only preparation, shared by one scan or cover over the
+/// same actual input objects. No frame, incumbent or result enters it.
+#[derive(Default)]
+pub(crate) struct RootPreparation {
+    data: RefCell<Option<PreparedEnvelope>>,
+    pub(crate) builds: Cell<usize>,
+}
+struct PreparedEnvelope {
+    binding: String,
+    envelope: Option<Rc<envelope::Envelope>>,
+}
+impl RootPreparation {
+    fn get_or_build(
+        &self, binding: &str, build: impl FnOnce() -> Option<envelope::Envelope>,
+    ) -> Result<Option<Rc<envelope::Envelope>>> {
+        if let Some(known) = self.data.borrow().as_ref() {
+            ensure!(known.binding == binding, "proof preparation binding differs");
+            return Ok(known.envelope.clone());
+        }
+        let envelope = build().map(Rc::new);
+        self.builds.set(self.builds.get().saturating_add(1));
+        *self.data.borrow_mut() = Some(PreparedEnvelope {
+            binding: binding.to_owned(), envelope: envelope.clone(),
+        });
+        Ok(envelope)
+    }
+}
+
 pub(super) fn run(
     model: &mut Model<'_>,
     initial: Node,
@@ -549,11 +579,13 @@ pub(super) fn run(
         journal,
         candidate,
         root_cell,
+        preparation,
     } = request;
     let started = Instant::now();
     let deadline = time_limit_ms.and_then(|ms| started.checked_add(Duration::from_millis(ms)));
     let checking = verification.is_some();
     let scoped = root_cell.is_some();
+    ensure!(preparation.is_none() || scoped, "shared preparation is only valid for fresh root cells");
     ensure!(!scoped || (!checking && !resume && journal.is_none()),
         "a root proof cell must start fresh");
     ensure!(journal.is_none() || (!checking && !resume), "an exploration journal cannot be combined with proof verification or report resume");
@@ -622,9 +654,13 @@ pub(super) fn run(
             seconds[i + 1] + s.end - s.start
         };
     }
-    let envelope = (!unpruned)
-        .then(|| envelope::Envelope::new(model, &mut initial.state.fork(), shifts))
-        .flatten();
+    let envelope = if unpruned {
+        None
+    } else {
+        let build = || envelope::Envelope::new(model, &mut initial.state.fork(), shifts);
+        if let Some(cache) = preparation { cache.get_or_build(&binding, build)? }
+        else { build().map(Rc::new) }
+    };
     let opening_gold = envelope.as_ref().filter(|_| order == 4)
         .and_then(|env| env.gold_opening_requirement(model, &initial, shifts, &pool));
     let mut ceiling = envelope
@@ -1284,6 +1320,15 @@ pub(super) fn run(
 #[cfg(test)]
 mod role_cursor_tests {
     use super::*;
+
+    #[test]
+    fn root_preparation_reuses_even_an_unsupported_envelope_only_for_same_binding() {
+        let pool = RootPreparation::default();
+        assert!(pool.get_or_build("one", || None).unwrap().is_none());
+        assert!(pool.get_or_build("one", || panic!("repeat build")).unwrap().is_none());
+        assert!(pool.get_or_build("other", || panic!("built after mismatch")).is_err());
+        assert_eq!(pool.builds.get(), 1);
+    }
 
     #[test]
     fn mandatory_staff_digit_agrees_with_exhaustive_scan() {

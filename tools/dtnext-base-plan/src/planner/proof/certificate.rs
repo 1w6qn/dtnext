@@ -65,6 +65,7 @@ pub(crate) struct Request {
     pub(crate) journal: Option<std::path::PathBuf>,
     pub(crate) candidate: Option<ReportInput>,
     pub(crate) root_cell: Option<super::RootCell>,
+    pub(crate) preparation: Option<std::rc::Rc<super::RootPreparation>>,
 }
 
 #[derive(Clone, Deserialize)]

@@ -91,6 +91,9 @@ struct Args {
     #[arg(long, requires = "prove_optimal",
         conflicts_with_all = ["proof_root_cell", "proof_root_range", "resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
     proof_root_cover: Option<PathBuf>,
+    /// Independently evaluate a worklist; do not require or certify global coverage.
+    #[arg(long, requires = "prove_optimal", conflicts_with_all = ["proof_root_cell", "proof_root_range", "proof_root_cover", "resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
+    proof_root_cells: Option<PathBuf>,
     /// 接着探索见证报告中的待查分支；不把导入的进度视为独立证明。
     #[arg(long, requires = "proof_witness")]
     resume_exploration: bool,
@@ -324,6 +327,7 @@ fn main_inner() -> Result<()> {
                 root_cell: (!args.proof_root_cell.is_empty() || args.proof_root_range.is_some()).then(|| proof::RootCell {
                     prefix: args.proof_root_cell, next_digit: args.proof_root_range,
                 }),
+                preparation: None,
             })
         } else if let Some(seat) = args.check_seat {
             planner::Check::Seat(seat)
@@ -334,11 +338,14 @@ fn main_inner() -> Result<()> {
         } else {
             planner::Check::None
         };
-        match (&args.proof_root_cover, check) {
-            (Some(path), planner::Check::Proof(request)) => {
+        match (&args.proof_root_cover, &args.proof_root_cells, check) {
+            (Some(path), None, planner::Check::Proof(request)) => {
                 proof_cover::verify(path, &state, &package, options, request)?
             }
-            (None, check) => match planner::solve(&state, &package, options, true, check) {
+            (None, Some(path), planner::Check::Proof(request)) => {
+                proof_cover::scan(path, &state, &package, options, request)?
+            }
+            (None, None, check) => match planner::solve(&state, &package, options, true, check) {
                 Ok(result) => result.details.expect("requested a full plan"),
                 Err(error) => match error.downcast::<proof::EmptyCell>() {
                     Ok(cell) => cell.report(),
