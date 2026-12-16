@@ -1,6 +1,6 @@
 //! 固定设施和养成的瞬时生产上界。资源池限定已核对的内容包，遇到未覆盖的技能退回仓容界。
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ManufactureSpeedCeiling {
     /// 包含基础工时，按万分之一生产点/秒向上取整。
@@ -11,7 +11,10 @@ pub struct ManufactureSpeedCeiling {
     /// 下标为同时生产作战记录的站数，使用对应配方实际认可的技能。
     pub experience_rates: Vec<i64>,
     pub retained_rooms: usize,
+    pub opening_team_base: i64,
+    pub opening_member_rates: BTreeMap<i64, Option<i64>>,
     pub control: Vec<i64>,
+    pub control_gold: Vec<i64>,
     pub production: Vec<i64>,
     pub automation: Vec<i64>,
 }
@@ -432,6 +435,7 @@ pub fn manufacture_speed_ceiling(
         let mut abyss = Vec::new();
         let mut automation = Vec::new();
         let mut retained = 0;
+        let mut team_caps = BTreeMap::new();
         for (&inst, buffs) in ids.iter().zip(&workers) {
             let (mut value, stale) = ctx.member(buffs).ok_or_else(|| {
                 buffs
@@ -450,6 +454,7 @@ pub fn manufacture_speed_ceiling(
                 .copied()
                 .unwrap_or_default()
                 .max(0.0);
+            team_caps.insert(inst, (!stale).then_some((value.max(0.0) * 10000.0 + 0.5).ceil() as i64));
             let hunter = name.is_some_and(|name| names.iter().any(|n| n == name));
             if links.manufacture_speed.is_empty()
                 && buffs.iter().any(|b| facility_family(&b.buff_id))
@@ -513,7 +518,9 @@ pub fn manufacture_speed_ceiling(
             ((base * n as f64 + best) * 10000.0 + n as f64 * 0.5).ceil() as i64
         };
         let rates = (0..=rooms).map(fresh).collect::<Vec<_>>();
-        Ok((rates, retained.min(rooms), automation, normal))
+        let center_peak = control.hunt.as_ref().map_or(control.speed, |h| control.speed.max(h.control_speed + h.cap));
+        let team_base = ((base + center_peak) * 10000.0 + 0.5).ceil() as i64;
+        Ok((rates, retained.min(rooms), automation, normal, team_base, team_caps))
     };
     let types = |recipes: &BTreeSet<String>| {
         recipes
@@ -524,7 +531,8 @@ pub fn manufacture_speed_ceiling(
             .ok_or("缺少配方关联的技能类型")
     };
     let all_types = types(recipes)?;
-    let (fresh, retained_rooms, automation, normal) = profile(all_types.clone())?;
+    let (fresh, retained_rooms, automation, normal, opening_team_base, opening_member_rates) =
+        profile(all_types.clone())?;
     let single_rate = fresh[1].max(opening[0]);
     let joint = |rates: &[i64], n: usize| {
         (0..=retained_rooms.min(n))
@@ -556,7 +564,10 @@ pub fn manufacture_speed_ceiling(
         gold_rates,
         experience_rates,
         retained_rooms,
+        opening_team_base,
+        opening_member_rates,
         control: control.team,
+        control_gold: control.gold_team,
         automation: automation.into_iter().map(|p| p.0).collect(),
         production: normal
             .into_iter()

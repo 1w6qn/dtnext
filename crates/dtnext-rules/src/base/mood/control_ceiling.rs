@@ -100,26 +100,29 @@ struct Passion {
 }
 
 impl Passion {
-    fn speed(&self, seats: usize, used: &HashSet<i64>) -> f64 {
+    fn speed_and_suppliers(&self, seats: usize, used: &HashSet<i64>) -> (f64, Vec<i64>) {
         // 已在队内的供给者不再占位，其余按产出降序填满空位。
         let mut free = seats - used.len();
         let mut points = self.outside;
+        let mut added = Vec::new();
         for &(id, value) in &self.suppliers {
             if !used.contains(&id) {
                 if free == 0 {
                     continue;
                 }
                 free -= 1;
+                added.push(id);
             }
             points += value;
         }
-        self.base + (points as f64 / self.step).floor() * self.per
+        (self.base + (points as f64 / self.step).floor() * self.per, added)
     }
 }
 
 #[derive(Default)]
 struct Best {
     gold: f64,
+    gold_team: Vec<i64>,
     // 推荐队伍仍按放宽资源池后的分数排序，避免改变启发式选人。
     relaxed: f64,
     team: Vec<i64>,
@@ -135,8 +138,13 @@ fn best_speed(
     let Some((first, rest)) = groups.split_first() else {
         let mut team: Vec<_> = used.iter().copied().collect();
         team.sort_unstable();
+        let (gold, added) = passion.map_or_else(|| (0.0, Vec::new()), |skill| skill.speed_and_suppliers(seats, used));
+        let mut gold_team = team.clone();
+        gold_team.extend(added);
+        gold_team.sort_unstable();
         return Best {
-            gold: passion.map_or(0.0, |skill| skill.speed(seats, used)),
+            gold,
+            gold_team,
             team,
             ..Best::default()
         };
@@ -152,7 +160,11 @@ fn best_speed(
             } else {
                 gain.speed
             };
-            best.gold = best.gold.max(next.gold + fixed);
+            let actual = next.gold + fixed;
+            if actual > best.gold || (actual == best.gold && next.gold_team.len() < best.gold_team.len()) {
+                best.gold = actual;
+                best.gold_team = next.gold_team;
+            }
             let relaxed = next.relaxed + gain.speed;
             if relaxed > best.relaxed
                 || (relaxed == best.relaxed && next.team.len() < best.team.len())
@@ -175,6 +187,7 @@ fn best_speed(
 pub(crate) struct ControlBound {
     pub speed: f64,
     pub team: Vec<i64>,
+    pub gold_team: Vec<i64>,
     pub power: i64,
     pub hunt: Option<Hunt>,
 }
@@ -343,6 +356,7 @@ pub(crate) fn manufacture_control_ceiling(
     Some(ControlBound {
         speed: best.gold,
         team: best.team,
+        gold_team: best.gold_team,
         power: projection.extra_power_facilities,
         hunt,
     })

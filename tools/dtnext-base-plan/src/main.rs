@@ -78,6 +78,12 @@ struct Args {
     /// 从上次报告重放可行班表作为搜索起点，不采信报告的最优标记或上界。
     #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
     proof_witness: Option<PathBuf>,
+    /// 接着探索见证报告中的待查分支；不把导入的进度视为独立证明。
+    #[arg(long, requires = "proof_witness")]
+    resume_exploration: bool,
+    /// 仅试跑另一份报告里的决策，按当前配置重新算收益，不继承其分数或证明。
+    #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
+    proof_policy_candidate: Option<PathBuf>,
     #[arg(long)]
     hours: Option<i64>,
     #[arg(long)]
@@ -265,6 +271,7 @@ fn main_inner() -> Result<()> {
         .map(read_proof)
         .transpose()?;
     let seed = args.proof_witness.as_deref().map(read_proof).transpose()?;
+    let candidate = args.proof_policy_candidate.as_deref().map(read_proof).transpose()?;
     let user = load_snapshot(&args)?;
     let bytes = serde_json::to_vec(&user)?;
     let state = PlayerState::from_save_json(&bytes).context("load player state")?;
@@ -287,6 +294,8 @@ fn main_inner() -> Result<()> {
                 binding: proof::binding(&bytes, &package, &options)?,
                 verification,
                 seed,
+                resume: args.resume_exploration,
+                candidate,
             })
         } else if let Some(seat) = args.check_seat {
             planner::Check::Seat(seat)

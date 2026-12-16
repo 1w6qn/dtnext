@@ -17,8 +17,26 @@ use certificate::{rank_value, Choice};
 struct Roster {
     id: String,
     production: bool,
+    manufacturing: bool,
     // 每个座位记录原干员在人员池中的位置。枚举时先尝试原班表。
     current: Vec<usize>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Cursor {
+    digits: Vec<usize>,
+    done: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Frontier {
+    version: u32,
+    binding: String,
+    unpruned: bool,
+    path: Vec<Choice>,
+    cursors: Vec<Cursor>,
 }
 
 struct Frame {
@@ -31,15 +49,27 @@ struct Frame {
     modes: Vec<Option<bool>>,
     done: bool,
     ceiling: Option<candidates::Rank>,
+    recipe_cases: Option<work::RecipeCases>,
 }
 
 impl Frame {
     fn new(
         model: &Model<'_>,
+        node: Node,
+        pool: &[i64],
+        shift: Shift,
+        terminal: bool,
+    ) -> Result<Self> {
+        Self::with_order(model, node, pool, shift, terminal, false)
+    }
+
+    fn with_order(
+        model: &Model<'_>,
         mut node: Node,
         pool: &[i64],
         shift: Shift,
         terminal: bool,
+        legacy: bool,
     ) -> Result<Self> {
         let mut rooms = Vec::new();
         let mut choices = Vec::new();
@@ -70,6 +100,7 @@ impl Frame {
                     rooms.push(Roster {
                         id: r.id.clone(),
                         production: matches!(r.kind.as_str(), "MANUFACTURE" | "TRADING"),
+                        manufacturing: r.kind == "MANUFACTURE",
                         current,
                     });
                     radix.extend(std::iter::repeat_n(pool.len(), r.seats));
@@ -111,8 +142,10 @@ impl Frame {
                 }
             }
         }
-        // 低位更频繁进位，避免深搜长期只枚举最末宿舍。派驻仍按槽位顺序执行。
-        rooms.sort_by_key(|r| r.production);
+        // Fix factory seats before support-room digits so a factory prefix can
+        // rule out all later staff choices. Keep old cursors in their own order.
+        if legacy { rooms.sort_by_key(|r| r.production); }
+        else { rooms.sort_by_key(|r| !r.manufacturing); }
         // 配方和贸易策略的第零项为不操作。强制配方由 evaluate 统一应用。
         radix.extend(choices.iter().map(|row| row.len() + 1));
         radix.extend([modes.len(), floors.len()]);
@@ -126,6 +159,7 @@ impl Frame {
             modes,
             done: false,
             ceiling: None,
+            recipe_cases: None,
         })
     }
 
@@ -153,6 +187,20 @@ impl Frame {
     }
 
     fn next(&mut self, pool: &[i64], cap: usize) -> Option<Choice> {
+        self.next_with_cursor(pool, cap, false).map(|(choice, _)| choice)
+    }
+
+    fn last_factory_digit(&self) -> Option<usize> {
+        let mut end = 0;
+        let mut last = None;
+        for room in &self.rooms {
+            end += room.current.len();
+            if room.manufacturing && end > 0 { last = Some(end - 1); }
+        }
+        last
+    }
+
+    fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool) -> Option<(Choice, Option<Vec<usize>>)> {
         'candidate: while !self.done {
             let mut used = BTreeSet::new();
             let mut staff = Vec::new();
@@ -193,12 +241,13 @@ impl Frame {
             plan.extend(staff);
             let mode = self.modes[self.digits[index]];
             let floor = self.floors[self.digits[index + 1]];
+            let before = capture.then(|| self.digits.clone());
             self.advance(index + 1);
-            return Some(Choice {
+            return Some((Choice {
                 actions: plan,
                 orundum_active: mode,
                 delivery_floor: floor,
-            });
+            }, before));
         }
         None
     }
@@ -277,11 +326,23 @@ pub(super) fn run(
         binding,
         verification,
         seed,
+        resume,
+        candidate,
     } = request;
     let started = Instant::now();
     let deadline = time_limit_ms.and_then(|ms| started.checked_add(Duration::from_millis(ms)));
     let checking = verification.is_some();
+    let retained = if resume {
+        let progress = seed.as_ref().and_then(|r| r.optimality_proof.exploration_frontier.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("报告没有待续查的搜索前沿"))?;
+        ensure!(matches!(progress.version, 1 | 2) && progress.binding == binding && progress.unpruned == unpruned,
+            "搜索前沿与当前输入或枚举模式不一致");
+        ensure!(!checking && progress.path.len() + 1 == progress.cursors.len()
+            && progress.cursors.len() <= shifts.len(), "搜索前沿深度无效");
+        Some(progress)
+    } else { None };
     let options = model.options;
+    let legacy_order = retained.is_some_and(|p| p.version == 1);
     let cap = model.staff_limit(&initial);
     let rooms: Vec<_> = model
         .rooms
@@ -323,7 +384,7 @@ pub(super) fn run(
         .flatten();
     let mut ceiling = envelope
         .as_ref()
-        .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true));
+        .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true, None));
     if let Some(top) = &ceiling {
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -340,6 +401,9 @@ pub(super) fn run(
     let mut cache = VecDeque::<Completed>::new();
     let mut merged = 0usize;
     let mut rejected = 0usize;
+    let mut recipe_pruned = 0usize;
+    let mut opening_staff_pruned = 0usize;
+    let mut opening_cohort_pruned = 0usize;
     let mut incumbent = Incumbent::default();
     if let Some(report) = &verification {
         incumbent.best = Some(report.verify_witness(
@@ -349,6 +413,10 @@ pub(super) fn run(
         incumbent.best = Some(report.replay_seed(
             model, &opening, &pool, shifts, budget, cap, &binding, deadline,
         )?);
+    }
+    if let Some(report) = &candidate {
+        let node = report.replay_candidate(model, &opening, &pool, shifts, budget, cap, deadline)?;
+        incumbent.consider(model, node);
     }
     let opening_rank = incumbent.best.as_ref().map(|best| model.rank(best, true));
     let claimed_rank = if checking { opening_rank } else { None };
@@ -373,7 +441,7 @@ pub(super) fn run(
     let unique_zero_actions = budget == 0
         && options.orundum.is_none()
         && options.end_gold_reserve.is_none_or(|r| r <= model.reserve);
-    let guide_eligible = deadline.is_none()
+    let guide_eligible = !resume && deadline.is_none()
         && !unpruned
         && !checking
         && large
@@ -388,7 +456,7 @@ pub(super) fn run(
     // building expensive heuristic station teams at all.
     let mut first_witness_evaluations = 0;
     let mut zero_action_split = false;
-    if (large || checking)
+    if !resume && (large || checking)
         && !seed_closes
         && unique_zero_actions
         && allowance >= shifts.len()
@@ -448,6 +516,20 @@ pub(super) fn run(
         .as_ref()
         .zip(incumbent.best.as_ref())
         .is_some_and(|(bound, best)| bound.rank <= model.rank(best, true));
+    let mut deletion_trials = 0;
+    if !resume && !checking && !unpruned && time_limit_ms.is_some() && seed.is_some()
+        && unique_zero_actions && cap == usize::MAX && shifts.iter().all(|s| s.visit_at_end && s.can_plan())
+        && shifts.len() <= 4 && !closed_at_root {
+        if let Some(best) = &incumbent.best {
+            let profile = envelope.as_ref().and_then(|e| e.work.as_ref()).map(|w| &w.speed);
+            let mut tweaks = guide::Guide::local_witness_search(model, &opening, best, shifts[0], profile, (allowance / shifts.len()).min(32))?;
+            while !expired(deadline) {
+                let Some(child) = tweaks.next(model, &opening, &pool, shifts, &mut per_shift, deadline)? else { break };
+                deletion_trials += 1;
+                incumbent.consider(model, child);
+            }
+        }
+    }
     if guide_eligible && !closed_at_root && allowance >= shifts.len() {
         let result = search::run(
             model,
@@ -474,7 +556,7 @@ pub(super) fn run(
                     .map(|w| &w.speed),
             )?;
             projections = hints.projections;
-            while let Some(child) = hints.next(model, &opening, &pool, shifts, &mut per_shift)? {
+            while let Some(child) = hints.next(model, &opening, &pool, shifts, &mut per_shift, None)? {
                 incumbent.consider(model, child);
             }
             if let Some(best) = &incumbent.best {
@@ -482,7 +564,7 @@ pub(super) fn run(
                     .saturating_sub(per_shift.iter().sum::<usize>() - first_witness_evaluations);
                 hints.refine(model, best, remaining / shifts.len())?;
                 while let Some(child) =
-                    hints.next(model, &opening, &pool, shifts, &mut per_shift)?
+                    hints.next(model, &opening, &pool, shifts, &mut per_shift, None)?
                 {
                     incumbent.consider(model, child);
                 }
@@ -492,7 +574,22 @@ pub(super) fn run(
     }
     let mut evaluated: usize = per_shift.iter().sum();
     let guided = evaluated - first_witness_evaluations;
-    let mut stack = vec![Frame::new(model, initial, &pool, shifts[0], terminal(0))?];
+    let mut stack = vec![Frame::with_order(model, initial, &pool, shifts[0], terminal(0), legacy_order)?];
+    if let Some(progress) = retained {
+        for (i, choice) in progress.path.iter().enumerate() {
+            let parent = stack.last().unwrap();
+            ensure!(parent.accepts(choice, &pool, model.staff_limit(&parent.node)), "前沿路径第 {} 班不是合法选择", i + 1);
+            let child = parent.evaluate(model, choice.clone(), shifts[i], budget)?
+                .ok_or_else(|| anyhow::anyhow!("无法重放搜索前沿"))?;
+            stack.push(Frame::with_order(model, child, &pool, shifts[i + 1], terminal(i + 1), legacy_order)?);
+        }
+        for (frame, cursor) in stack.iter_mut().zip(&progress.cursors) {
+            ensure!(frame.radix.len() == cursor.digits.len() &&
+                frame.radix.iter().zip(&cursor.digits).all(|(n, d)| d < n), "搜索前沿游标越界");
+            frame.digits.clone_from(&cursor.digits);
+            frame.done = cursor.done;
+        }
+    }
     let mut budget_ceiling = None;
     let mut cutoff = "budget";
     while !stack.is_empty() {
@@ -509,8 +606,10 @@ pub(super) fn run(
                     &shifts[depth..],
                     seconds[depth],
                     false,
+                    None,
                 );
                 frame.ceiling = Some(top.rank);
+                frame.recipe_cases = top.recipe_cases;
                 frame.done = !top.possible
                     || model
                         .targets(&top.top)
@@ -529,7 +628,13 @@ pub(super) fn run(
         }
         let remaining = frame.remaining_ceiling();
         let remaining_staff = model.staff_limit(&frame.node);
-        let Some(choice) = frame.next(&pool, remaining_staff) else {
+        let at_limit = expired(deadline) || (limit != 0 && evaluated >= limit);
+        let saved_cursor = at_limit.then(|| (frame.digits.clone(), frame.done));
+        let cases = if depth == 0 { ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref()) } else { frame.recipe_cases.as_ref() };
+        let factory_prefix = if cases.is_some() {
+            frame.last_factory_digit()
+        } else { None };
+        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, factory_prefix.is_some()) else {
             let completed = stack.pop().unwrap();
             if !unpruned {
                 if cache.len() == 256 {
@@ -542,13 +647,47 @@ pub(super) fn run(
             }
             continue;
         };
-        let timed_out = expired(deadline);
-        if timed_out || (limit != 0 && evaluated >= limit) {
-            if timed_out {
+        if let Some((digits, done)) = saved_cursor {
+            frame.digits = digits;
+            frame.done = done;
+            if expired(deadline) {
                 cutoff = "deadline";
             }
             budget_ceiling = remaining;
             break;
+        }
+        {
+            let cases = if depth == 0 { ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref()) } else { frame.recipe_cases.as_ref() };
+            if let Some((cases, work)) = cases.zip(envelope.as_ref().and_then(|e| e.work.as_ref())) {
+                if let Some(mask) = work.opening_mask(model, &mut frame.node.state, &choice.actions) {
+                    if let Some(cap) = cases.ranks.get(mask) {
+                        let weaker = cap.is_none_or(|upper| incumbent.best.as_ref().is_some_and(|old| upper <= model.rank(old, true)));
+                        if weaker {
+                            recipe_pruned += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        if (depth == 0 && ceiling.as_ref().is_some_and(|n| n.recipe_cases.is_some())) || frame.recipe_cases.is_some() {
+            if let (Some(env), Some(old)) = (&envelope, &incumbent.best) {
+                if let Some((end, before)) = factory_prefix.zip(ticket) {
+                    let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some((&choice.actions, false)));
+                    if !group.possible || group.rank <= model.rank(old, true) {
+                        frame.digits = before;
+                        frame.done = false;
+                        frame.advance(end);
+                        opening_cohort_pruned += 1;
+                        continue;
+                    }
+                }
+                let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some((&choice.actions, true)));
+                if !conditional.possible || conditional.rank <= model.rank(old, true) {
+                    opening_staff_pruned += 1;
+                    continue;
+                }
+            }
         }
         evaluated += 1;
         per_shift[depth] += 1;
@@ -574,16 +713,25 @@ pub(super) fn run(
         }) {
             merged += 1;
         } else {
-            stack.push(Frame::new(
+            stack.push(Frame::with_order(
                 model,
                 child,
                 &pool,
                 shifts[depth + 1],
                 terminal(depth + 1),
+                legacy_order,
             )?);
         }
     }
-    let complete = stack.is_empty();
+    let exhausted = stack.is_empty();
+    let complete = exhausted && !resume;
+    let frontier = stack.last().map(|last| Frontier {
+        version: if legacy_order { 1 } else { 2 },
+        binding: binding.clone(),
+        unpruned,
+        path: last.node.witness.choices().into_iter().cloned().collect(),
+        cursors: stack.iter().map(|f| Cursor { digits: f.digits.clone(), done: f.done }).collect(),
+    });
     ensure!(!checking || complete, "witness replayed, but optimality verification hit the {cutoff} limit after {evaluated} transitions");
     let Incumbent {
         mut best,
@@ -594,7 +742,10 @@ pub(super) fn run(
     // 所以只用于择优输出，不参与证明范围内的上下界或状态合并。
     let lower_rank = best.as_ref().map(|n| model.rank(n, true));
     let certificate = best.as_ref().map(|n| n.certificate(model, &binding));
-    let upper_rank = if complete {
+    let upper_rank = if resume {
+        // Imported cursors can order exploration, never certify skipped work.
+        ceiling.as_ref().map(|top| lower_rank.map_or(top.rank, |lo| lo.max(top.rank)))
+    } else if complete {
         lower_rank
     } else {
         // Include the decision intercepted by the limit, even if it was last
@@ -612,7 +763,7 @@ pub(super) fn run(
     let mut source = "enumeration";
     let mut fallback = None;
     let mut total = evaluated;
-    if !complete && !unpruned && deadline.is_none() {
+    if !complete && !unpruned && !resume && deadline.is_none() {
         let result = warm.unwrap_or_else(|| {
             search::run(model, opening, shifts, shifts.last().unwrap().end, budget)
         });
@@ -657,7 +808,7 @@ pub(super) fn run(
         "actionOrder":"mandatory_orundum_then_production_then_staff_by_slot",
         "endOperations":"configured_policy",
         "complete":complete,
-        "termination":if !complete {cutoff} else if pruned != 0 {"bounded"} else {"exhausted"},
+        "termination":if resume && exhausted {"resumed_unverified"} else if !complete {cutoff} else if pruned + recipe_pruned + opening_staff_pruned + opening_cohort_pruned != 0 {"bounded"} else {"exhausted"},
         "evaluationLimit":(limit != 0).then_some(limit),
         "evaluated":evaluated, "selected":source, "fallback":fallback,
         "eligibleStaff":pool.len()-1, "staffRooms":room_ids, "seats":seat_count,
@@ -672,6 +823,8 @@ pub(super) fn run(
             Some(json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars,
                 "stationFrontier":n.station_frontier,
                 "jointProductWorkPairs":n.product_frontier_size,
+                "recipePatternCount":n.recipe_cases.as_ref().map(|x| x.patterns),
+                "openingRecipeUpperRanks":n.recipe_cases.as_ref().map(|x| x.ranks.iter().map(|r| r.map(rank_value)).collect::<Vec<_>>()),
                 "longOrders":envelope.as_ref()?.long_orders.as_ref().map(|bound|json!({
                     "holder":bound.holder,"maxOrders":bound.max_orders,"ratesPer10000":bound.rates,
                     "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders
@@ -684,8 +837,15 @@ pub(super) fn run(
         "objectiveGap":upper.zip(bound).map(|(hi,lo)| hi-lo),
     });
     report["certificate"] = json!(certificate);
+    report["explorationFrontier"] = json!(frontier);
+    report["resumedExploration"] = json!(resume);
+    report["prunedOpeningRecipes"] = json!(recipe_pruned);
+    report["prunedOpeningFactoryTeams"] = json!(opening_staff_pruned);
+    report["prunedOpeningFactoryPrefixes"] = json!(opening_cohort_pruned);
+    report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
+    report["policyCandidateReplayed"] = json!(candidate.is_some());
     report["usesRelaxations"] = json!(envelope.is_some());
     report["lowerRank"] = json!(lower_rank.map(rank_value));
     report["upperRank"] = json!(upper_rank.map(rank_value));
