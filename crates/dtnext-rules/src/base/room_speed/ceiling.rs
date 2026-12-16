@@ -50,6 +50,10 @@ pub struct ManufactureSpeedCeiling {
     pub automation: Vec<i64>,
 }
 
+fn mood_capacity_can_keep_old(group: &str, description: &str) -> bool {
+    group == "manu_prod_spd_addition&cost" && number_after(description, "仓库容量").is_none()
+}
+
 // 两种落差效果共享同一条心情。阈值和步长为整数，各整数点及开区间各取一次。
 fn mood_peak(buffs: &[ActiveBuff]) -> Option<f64> {
     let mut peak = 0.0_f64;
@@ -235,15 +239,29 @@ impl Context<'_> {
         )
     }
 
+    fn class_projection_can_keep_old(&self, term: &str) -> bool {
+        !term.starts_with("cc.sk.")
+            || term == "cc.sk.manu1"
+                && ["cc.sk.manu2", "cc.sk.manu3"].iter().any(|t| term_member_names(self.package, t).is_empty())
+                && self.workers.iter().flatten().any(|b| b.buff_id.starts_with("manu_skill_change"))
+    }
+
     fn member(&self, buffs: &[ActiveBuff]) -> Option<(f64, bool)> {
         let mut total = mood_peak(buffs)?;
         let mut retained = false;
         for b in buffs {
             let desc = b.description.as_str();
             let group = buff_group_key(&b.buff_id);
-            if group == "manu_skill_limit" {
-                let (term, _) = manufacture_capacity_term(desc)?;
-                self.skill_count(term)?;
+            retained |= mood_capacity_can_keep_old(group, desc);
+            if b.buff_id.starts_with("manu_skill_limit") {
+                // The live writer discards the entire projection if its
+                // capacity side cannot be evaluated, not just the capacity.
+                if let Some((term, _)) = manufacture_capacity_term(desc) {
+                    self.skill_count(term)?;
+                    retained |= self.class_projection_can_keep_old(term);
+                } else {
+                    retained = true;
+                }
             }
             if !ROOM_SPEEDS[0].2.iter().any(|p| group.starts_with(p)) {
                 continue;
@@ -280,6 +298,7 @@ impl Context<'_> {
                 "manu_prod_spd_addition" => ramp_speed_value(desc, i64::MAX)?,
                 "manu_skill_spd1" => {
                     let (term, unit) = class_speed(desc)?;
+                    retained |= self.class_projection_can_keep_old(term);
                     unit * self.skill_count(term)? as f64
                 }
                 "manu_prod_cost_min" => ramp_speed_value(desc, self.max_duration)?,
@@ -316,10 +335,8 @@ impl Context<'_> {
                 total += bonus.max(0.0);
             }
         }
-        // 此技能在岗时整个房间走旧速度分支，涣散时则没有任何在岗技能。
-        // The recognized malformed p-empty buff contributes zero on any
-        // successful fresh write. Preserve other known effects separately;
-        // the previous-room projection is still a distinct possibility.
+        // Keep successful fresh effects even if another branch can fail;
+        // a stale projection and positive fresh effects are separate cases.
         Some((total, retained))
     }
 }
@@ -648,6 +665,14 @@ pub fn manufacture_speed_ceiling(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mood_capacity_can_fail_even_with_a_parseable_speed() {
+        let effect = "心情减少大于 8 时，制造速度 +30%";
+        assert!(mood_capacity_can_keep_old("manu_prod_spd_addition&cost", effect));
+        assert!(!mood_capacity_can_keep_old("manu_prod_spd_addition&cost", &format!("{effect}，仓库容量 +4")));
+        assert!(!mood_capacity_can_keep_old("manu_prod_spd_reduce", effect));
+    }
 
     #[test]
     fn one_opening_speed_can_coexist_with_one_fresh_speed() {
