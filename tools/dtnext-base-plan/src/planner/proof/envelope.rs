@@ -1263,8 +1263,18 @@ impl Envelope {
                     not_due_at_opening.then_some(cash)
                 } else if let (Some(bound), Some(speed)) = (&self.long_orders, room.as_ref().and_then(|r| r["buff"]["speed"].as_f64())) {
                     let opening_lock_credited = exact_lock && payable_pending.and_then(|order| gold_order(id, order)).is_some();
+                    // Credit the known lock's payout but charge the work
+                    // that must precede any distinct new order.
+                    let incoming = if visits == 1 && shifts.len() == 1 && opening_lock_credited
+                        && model.options.max_drones == 0 && !model.options.drain_natural_drones
+                        && model.options.orundum.is_none()
+                    {
+                        // Cushion floating-point boundary normalization.
+                        bound.required_locked_opening_work(&mut top.state, id, shifts[0].start)
+                            .saturating_sub(1).max(0)
+                    } else { 0 };
                     bound.pending_crew_cash_ceiling(&prior, desired, speed, shifts[0].end - shifts[0].start,
-                        model.tick.trading.gold_rate, opening_lock_credited)
+                        model.tick.trading.gold_rate, opening_lock_credited, incoming)
                         .map(|from_work| from_work.saturating_add(cash))
                 } else { None };
                 if let Some(capped) = room_capped {

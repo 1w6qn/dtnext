@@ -1219,9 +1219,11 @@ impl LongOrderBound {
     /// opening order blocks replacement until timed work and is accounted
     /// separately in the available payout.
     pub fn pending_crew_cash_ceiling(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64, price: i64,
-        opening_lock_credited: bool,
+        opening_lock_credited: bool, mandatory_incoming_work: i64,
     ) -> Option<i64> {
-        if seconds < 0 || price <= 0 { return None; }
+        if seconds < 0 || price <= 0 || mandatory_incoming_work < 0
+            || (!opening_lock_credited && mandatory_incoming_work != 0)
+        { return None; }
         let cap = self.crew_peak(initial, chosen, old)?;
         let mut law = false;
         let (mut extra, mut long) = (0_i64, 0_i64);
@@ -1231,7 +1233,8 @@ impl LongOrderBound {
             extra = extra.max(traits.against_extra);
             long = long.max(traits.long_bonus);
         }
-        let available = i128::from(seconds) * i128::from(cap.checked_add(1)?);
+        let available = (i128::from(seconds) * i128::from(cap.checked_add(1)?))
+            .saturating_sub(i128::from(mandatory_incoming_work) * i128::from(SCALE)).max(0);
         let mut jobs = [(0_i128, 0_i128); 3];
         let order_types: &[(i64, i64); 3] = &ORDER_SECONDS;
         for (job, &(gold, work)) in jobs.iter_mut().zip(order_types) {
@@ -1714,11 +1717,13 @@ mod tests {
             traits: Default::default(), warmup_roles: [(1, 0), (2, 2)].into(),
             shortest: 8640 * SCALE, long: 16560 * SCALE,
         };
-        assert_eq!(bound.pending_crew_cash_ceiling(&[], &[], 0.0, 0, 500, true), Some(0));
-        assert_eq!(bound.pending_crew_cash_ceiling(&[], &[], 0.0, 0, 500, false), Some(2_000));
-        let cash_timed = bound.pending_crew_cash_ceiling(&[], &[], 0.0, 10_000, 500, true).unwrap();
+        assert_eq!(bound.pending_crew_cash_ceiling(&[], &[], 0.0, 0, 500, true, 0), Some(0));
+        assert_eq!(bound.pending_crew_cash_ceiling(&[], &[], 0.0, 0, 500, false, 0), Some(2_000));
+        let cash_timed = bound.pending_crew_cash_ceiling(&[], &[], 0.0, 10_000, 500, true, 0).unwrap();
         assert!(cash_timed > 0);
-        assert_eq!(bound.pending_crew_cash_ceiling(&[], &[], 0.0, 10_000, 500, false), Some(cash_timed + 2_000));
+        assert_eq!(bound.pending_crew_cash_ceiling(&[], &[], 0.0, 10_000, 500, true, 30_001), Some(0));
+        assert_eq!(bound.pending_crew_cash_ceiling(&[], &[], 0.0, 10_000, 500, false, 1), None);
+        assert_eq!(bound.pending_crew_cash_ceiling(&[], &[], 0.0, 10_000, 500, false, 0), Some(cash_timed + 2_000));
         assert!(bound.trade_candidates_known(&[-1, 1, 2]));
         assert!(!bound.trade_candidates_known(&[-1, 1, 2, 99]));
         assert_eq!(bound.optimistic_holder_completion(&[1], 2, |id| id != 2), Some(vec![1, -1, -1]));
