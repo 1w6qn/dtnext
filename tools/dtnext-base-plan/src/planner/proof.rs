@@ -408,6 +408,42 @@ impl Frame {
         controller && hunters >= gold.min_hunters && premium_found
     }
 
+    /// Upper bound uniform on a raw cell's feasible recipe prefixes. Keep
+    /// canonical raw axes (including aliases) and fail open on unknown masks.
+    fn scoped_recipe_ceiling(&mut self, scope: &RootCell, model: &Model<'_>, work: &work::Work,
+        ranks: &[Option<candidates::Rank>]) -> Option<Option<candidates::Rank>>
+    {
+        if !self.choices_first { return None; }
+        let mut ranges = Vec::new();
+        let mut count = 1_usize;
+        for (i, _) in self.choices.iter().enumerate() {
+            let (lo, hi) = if let Some(&digit) = scope.prefix.get(i) {
+                (digit, digit.checked_add(1)?)
+            } else if i == scope.prefix.len() {
+                scope.next_digit.map_or((0, self.radix[i]), |[a, b]| (a, b))
+            } else { (0, self.radix[i]) };
+            if hi > self.radix[i] || lo >= hi { return None; }
+            count = count.checked_mul(hi - lo)?;
+            if count > 256 { return None; }
+            ranges.push((lo, hi));
+        }
+        let mut digits: Vec<_> = ranges.iter().map(|&(lo, _)| lo).collect();
+        let mut best = None;
+        for _ in 0..count {
+            let actions = self.choices.iter().zip(&digits).filter_map(|(row, digit)| {
+                digit.checked_sub(1).and_then(|index| row.get(index)).cloned()
+            }).collect::<Vec<_>>();
+            let mask = work.opening_mask(model, &mut self.node.state, &actions)?;
+            best = best.max(*ranks.get(mask)?);
+            for (index, digit) in digits.iter_mut().enumerate().rev() {
+                *digit += 1;
+                if *digit < ranges[index].1 { break; }
+                *digit = ranges[index].0;
+            }
+        }
+        Some(best)
+    }
+
     fn current_recipe_mask(&mut self, model: &Model<'_>, work: &work::Work) -> Option<usize> {
         if !self.choices_first { return None; }
         let digits = &self.digits[..self.choices.len()];
@@ -887,9 +923,16 @@ fn expired(deadline: Option<Instant>) -> bool {
 pub(crate) struct RootPreparation {
     data: RefCell<Option<PreparedEnvelope>>,
     gold_requirement: RefCell<Option<Option<gold_requirement::GoldRequirement>>>,
+    replayed_seed: RefCell<Option<ScopedSeedCache>>,
     pub(crate) builds: Cell<usize>,
     pub(crate) recipe_diagnostics: RefCell<Option<Value>>,
     pub(crate) opening_gold_diagnostics: RefCell<Option<Value>>,
+}
+struct ScopedSeedCache {
+    binding: String,
+    key: Vec<u8>,
+    node: Node,
+    checked_bounds: bool,
 }
 struct PreparedEnvelope {
     binding: String,
@@ -1039,7 +1082,7 @@ pub(super) fn run(
     let mut ceiling = envelope
         .as_ref()
         .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true, None));
-    if let Some(preparation) = preparation {
+    if let Some(preparation) = preparation.as_ref() {
         // Read-only math for the same bound input, not imported closures,
         // witnesses or any other state from a previous cell.
         if preparation.recipe_diagnostics.borrow().is_none() {
@@ -1094,14 +1137,32 @@ pub(super) fn run(
     let mut partial_factory_pruned = 0usize;
     let mut production_cohort_pruned = 0usize;
     let mut incumbent = Incumbent::default();
+    let mut shared_seed_replay = false;
     if let Some(report) = &verification {
         incumbent.best = Some(report.verify_witness(
             model, &opening, &pool, shifts, budget, cap, &binding, deadline,
         )?);
     } else if let Some(report) = &seed {
-        incumbent.best = Some(report.replay_seed(
-            model, &opening, &pool, shifts, budget, cap, &binding, deadline,
-        )?);
+        if let Some(shared) = preparation.as_ref() {
+            let key = report.seed_cache_key()?;
+            if let Some(frozen) = shared.replayed_seed.borrow().as_ref() {
+                ensure!(frozen.binding == binding && frozen.key == key, "scoped proof reference differs from the prepared binding or certificate");
+                let node = frozen.node.fork();
+                if let Some(choice) = node.witness.choices().last() { model.delivery_floor = choice.delivery_floor; }
+                incumbent.best = Some(node);
+                shared_seed_replay = true;
+            }
+            if incumbent.best.is_none() {
+                let checked = report.replay_seed(model, &opening, &pool, shifts, budget, cap, &binding, deadline)?;
+                *shared.replayed_seed.borrow_mut() = Some(ScopedSeedCache { binding: binding.clone(), key,
+                    node: checked.fork(), checked_bounds: false });
+                incumbent.best = Some(checked);
+            }
+        } else {
+            incumbent.best = Some(report.replay_seed(
+                model, &opening, &pool, shifts, budget, cap, &binding, deadline,
+            )?);
+        }
     }
     if let Some(report) = &candidate {
         let node = report.replay_candidate(model, &opening, &pool, shifts, budget, cap, deadline)?;
@@ -1117,6 +1178,7 @@ pub(super) fn run(
         incumbent.best = Some(refined.node);
     }
     let opening_rank = incumbent.best.as_ref().map(|best| model.rank(best, true));
+    let scoped_reference = (scoped && seed.is_some()).then_some(opening_rank).flatten();
     let claimed_rank = if checking { opening_rank } else { None };
     ensure!(
         !opening_rank
@@ -1126,12 +1188,15 @@ pub(super) fn run(
     );
     // Recheck the tighter action-conditioned ceilings on the imported witness
     // independently of the frontier cursor. Never swallow a feasible counterexample.
-    if let Some((env, best)) = envelope.as_ref().zip(incumbent.best.as_ref()) {
+    let checked_reference_bounds = scoped_reference.is_some() && preparation.as_ref().is_some_and(|prep|
+        prep.replayed_seed.borrow().as_ref().is_some_and(|frozen| frozen.checked_bounds));
+    if let Some((env, best)) = envelope.as_ref().zip(incumbent.best.as_ref()).filter(|_| !checked_reference_bounds) {
         let rank = model.rank(best, true);
         let mut state = opening.fork();
         let mut repeat_ban = None;
         let mut witness_first_mask = None;
         let mut witness_terminal_masks = None;
+        let mut verified_visits = 0;
         for (i, step) in best.witness.choices().into_iter().enumerate() {
             if expired(deadline) { break; }
             if opening_gold.is_some() {
@@ -1230,6 +1295,7 @@ pub(super) fn run(
             } else { frame.evaluate(model, step.clone(), shifts[i], budget)? };
             state = child.ok_or_else(|| anyhow::anyhow!("witness failed repeated prefix evaluation"))?;
             ensure!(!would_cut, "verified witness contradicts the measured opening factory limit in period {}", i + 1);
+            verified_visits += 1;
             if let Some((holder, _, stations)) = final_premium {
                 ensure!(stations.iter().any(|id| super::room_ids(&mut state.state, id).contains(&holder)),
                     "verified witness contradicts the required final premium station");
@@ -1240,6 +1306,11 @@ pub(super) fn run(
                 if let Some((holder, slot)) = &repeat_ban {
                     ensure!(!super::room_ids(&mut state.state, slot).contains(holder), "verified witness contradicts the two-visit premium work bound");
                 }
+            }
+        }
+        if scoped_reference.is_some() && verified_visits == shifts.len() {
+            if let Some(prep) = preparation.as_ref() {
+                if let Some(frozen) = prep.replayed_seed.borrow_mut().as_mut() { frozen.checked_bounds = true; }
             }
         }
     }
@@ -1397,6 +1468,10 @@ pub(super) fn run(
     if let Some(scope) = &root_cell {
         stack[0].enter_cell(scope)?;
     }
+    let scope_recipe_ceiling = root_cell.as_ref().and_then(|scope| {
+        let (work, cases) = envelope.as_ref()?.work.as_ref().zip(ceiling.as_ref()?.recipe_cases.as_ref())?;
+        stack[0].scoped_recipe_ceiling(scope, model, work, &cases.ranks)
+    });
     let cell_radices = scoped.then(|| stack[0].radix.clone());
     let exact_first = root_cell.as_ref().zip(cell_radices.as_ref())
         .is_some_and(|(scope, radices)| scope.is_fixed_vector(radices));
@@ -1460,7 +1535,11 @@ pub(super) fn run(
         let frame = &mut stack[depth];
         if !frame.done {
             if depth == 0 {
-                frame.ceiling = ceiling.as_ref().map(|bound| bound.rank);
+                frame.ceiling = match scope_recipe_ceiling {
+                    Some(Some(rank)) => ceiling.as_ref().map(|bound| bound.rank.min(rank)),
+                    Some(None) => { frame.done = true; None }
+                    None => ceiling.as_ref().map(|bound| bound.rank),
+                };
             } else if let (Some(bound), None) = (&envelope, frame.ceiling) {
                 let top = bound.ceiling(
                     model,
@@ -1791,7 +1870,11 @@ pub(super) fn run(
             })
             .map(|upper| lower_rank.map_or(upper, |lower| upper.max(lower)))
     };
-    let cell_upper_rank = upper_rank;
+    let cell_upper_rank = upper_rank.map(|rank| {
+        scope_recipe_ceiling.flatten().map_or(rank, |bound| {
+            rank.min(lower_rank.map_or(bound, |lo| lo.max(bound)))
+        })
+    });
     let upper_rank = if scoped {
         ceiling.as_ref().map(|top| lower_rank.map_or(top.rank, |lo| top.rank.max(lo)))
     } else { upper_rank };
@@ -1904,10 +1987,16 @@ pub(super) fn run(
     report["certificate"] = json!(certificate);
     report["explorationFrontier"] = json!(frontier);
     if let Some((radices, scope)) = cell_radices.zip(root_cell) {
+        // A globally feasible reference is not in this cell unless local
+        // enumeration found something better and replaced its certificate.
+        let reference_only = scoped_reference.is_some() && lower_rank == scoped_reference;
         report["rootCell"] = json!({
             "version": order, "binding": binding, "prefix": scope.prefix, "nextDigit": scope.next_digit, "tail": scope.tail,
             "radices": radices, "tailRadices": tail_radices,
-            "complete": cell_complete, "upperRank": cell_upper_rank.map(rank_value)
+            "complete": cell_complete, "upperRank": cell_upper_rank.map(rank_value),
+            "referenceOnly": reference_only, "referenceRank": scoped_reference.map(rank_value),
+            "scopeRecipeUpperRank": scope_recipe_ceiling.flatten().map(rank_value),
+            "localLowerRank": (!reference_only).then_some(lower_rank).flatten().map(rank_value)
         });
     }
     report["resumedExploration"] = json!(resume);
@@ -1932,6 +2021,7 @@ pub(super) fn run(
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
+    report["reusedScopedReferenceReplay"] = json!(shared_seed_replay);
     report["policyCandidateReplayed"] = json!(candidate.is_some());
     if let Some((checked, improved, complete)) = seed_seat_stats {
         report["seedSeatRefinement"] = json!({"evaluated": checked, "improvedSeats": improved,

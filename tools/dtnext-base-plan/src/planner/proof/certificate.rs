@@ -260,6 +260,12 @@ impl Seed {
 }
 
 impl ReportInput {
+    pub(super) fn seed_cache_key(&self) -> Result<Vec<u8>> {
+        let s = &self.optimality_proof.certificate;
+        Ok(serde_json::to_vec(&(self.content_hash.as_str(), self.start_ts, self.end_ts,
+            s.schema, s.binding.as_str(), &s.terminal_rank, &s.shifts))?)
+    }
+
     pub(super) fn replay_seed(
         &self,
         model: &mut Model<'_>,
