@@ -24,6 +24,7 @@ pub(super) struct Work {
     experience: Batch,
     product_work_suffixes: Vec<Option<Vec<(i64, i64)>>>,
     observed_recipe_types: BTreeMap<String, bool>,
+    strongest_opening_members: Option<Vec<i64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +193,20 @@ impl Work {
         })
     }
 
+    // Free seats may even reuse a known selected profile here. Ignoring
+    // contention weakens the ceiling but makes it independent of later rooms.
+    pub(super) fn partial_opening_crew_peak(
+        &self, state: &mut PlayerState, id: &str, chosen: &[i64], left: usize, start: i64,
+    ) -> Option<i64> {
+        if left == 0 {
+            return self.opening_crew_peak(state, id, chosen, start);
+        }
+        let candidates = self.strongest_opening_members.as_ref()?;
+        let allowed_best = candidates.iter().take(left).try_fold(self.fresh_crew_peak(chosen)?,
+            |sum, &gain| sum.checked_add(gain.max(0)))?;
+        self.opening_crew_peak_inner(state, id, allowed_best, start)
+    }
+
     fn observed_factory_peak(&self, state: &mut PlayerState, id: &str, start: i64) -> Option<i64> {
         if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start { return None; }
         let team = room_ids(state, id);
@@ -213,18 +228,26 @@ impl Work {
     pub(super) fn opening_crew_peak(
         &self, state: &mut PlayerState, id: &str, chosen: &[i64], start: i64,
     ) -> Option<i64> {
+        if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start { return None; }
+        if rules::manufacture::staffing_timeline_enabled(state) && chosen.iter().all(|&id| id <= 0) {
+            return Some(0);
+        }
+        self.opening_crew_peak_inner(state, id, self.fresh_crew_peak(chosen)?, start)
+    }
+
+    fn opening_crew_peak_inner(
+        &self, state: &mut PlayerState, id: &str, chosen_peak: i64, start: i64,
+    ) -> Option<i64> {
         if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start {
             return None;
         }
-        let station_clock = rules::manufacture::staffing_timeline_enabled(state);
-        if station_clock && chosen.iter().all(|&id| id <= 0) { return Some(0); }
         let old = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
         if !old.is_finite() { return None; }
         let initial = room_ids(state, id);
         // One same-time complete assignment. Other room assignments can
         // only remove members, so keep either peak and any older projection.
         let old_ceiling = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
-        Some(self.fresh_crew_peak(&initial)?.max(self.fresh_crew_peak(chosen)?)
+        Some(self.fresh_crew_peak(&initial)?.max(chosen_peak)
             .max(old_ceiling).min(self.speed.single_rate))
     }
 
@@ -459,12 +482,19 @@ impl Work {
             output: 0,
         };
         let product_work_suffixes = product_work(&speed, shifts, stations.len());
+        let strongest_opening_members = speed.opening_member_rates.values().copied().collect::<Option<Vec<_>>>()
+            .map(|mut rates| {
+                rates.sort_unstable_by_key(|&r| Reverse(r));
+                rates.truncate(seats.unwrap_or(0));
+                rates
+            });
         Ok(Self {
             speed,
             stations,
             gold: gold.unwrap_or(absent),
             experience: experience.unwrap_or(absent),
             product_work_suffixes,
+            strongest_opening_members,
             observed_recipe_types: gold_recipes.into_iter().map(|id| (id, true))
                 .chain(experience_recipes.into_iter().map(|id| (id, false))).collect(),
         })
