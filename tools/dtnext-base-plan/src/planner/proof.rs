@@ -1145,6 +1145,7 @@ pub(crate) struct UnfinishedCell {
     pub(crate) evaluated: usize,
     pub(crate) first_boundary: FirstTurnBoundary,
     pub(crate) cutoff: &'static str,
+    pub(crate) next_unresolved: Option<Vec<usize>>,
     pub(crate) gold_packing_prunes: usize,
     pub(crate) premium_crew_order_prunes: usize,
     pub(crate) post_action_factory_prunes: usize,
@@ -1924,6 +1925,7 @@ pub(super) fn run(
             .zip(envelope.as_ref()?.work.as_ref())
     }).flatten();
     let mut cutoff = "budget";
+    let mut active_root_digits = None;
     while !stack.is_empty() {
         let depth = stack.len() - 1;
         let frame = &mut stack[depth];
@@ -1998,7 +2000,7 @@ pub(super) fn run(
         } else { None };
         let recipe_prefix = cases.and_then(|_| frame.recipe_prefix_digit());
         let grouped = recipe_prefix.is_some() || !factory_prefix.is_empty() || production_prefix.is_some();
-        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, grouped,
+        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, grouped || scoped,
             envelope.as_ref().and_then(|env| env.long_orders.as_ref())
                 .map(|bound| (bound, shifts[depth].start, shifts[depth].end - shifts[depth].start)),
             root_recipes.map(|(_, work)| (&*model, work, incumbent.best.as_ref().map(|old| model.rank(old, true)))), ceiling.as_ref().and_then(|n| (depth == 0).then_some(n.recipe_cases.as_ref()).flatten()).map(|c| c.ranks.as_slice()), deadline) else {
@@ -2105,7 +2107,7 @@ pub(super) fn run(
                     }
                 }
                 let mut exact_group_checked = false;
-                if let Some((end, before)) = production_prefix.zip(ticket) {
+                if let Some((end, before)) = production_prefix.zip(ticket.as_ref()) {
                     // In v4 recipes are fixed before the first production seat.
                     // The same tight bound therefore covers every support suffix.
                     let key = &before[..=end];
@@ -2123,7 +2125,7 @@ pub(super) fn run(
                         frame.production_limit = Some((key.to_vec(), cap));
                     }
                     if dominated(cap) {
-                        frame.digits = before;
+                        frame.digits.clone_from(before);
                         frame.done = false;
                         frame.advance(end);
                         production_cohort_pruned += 1;
@@ -2217,6 +2219,9 @@ pub(super) fn run(
         }) {
             merged += 1;
         } else {
+            if depth == 0 && scoped {
+                active_root_digits = ticket;
+            }
             let mut next = Frame::with_order(model, child, &pool, shifts[depth + 1], terminal(depth + 1), order)?;
             if depth == 0 && exact_first && shifts.len() == 2 {
                 tail_radices = Some(next.radix.clone());
@@ -2261,7 +2266,7 @@ pub(super) fn run(
             return Err(UnfinishedCell {
                 version: order, binding, scope: root_cell.expect("scoped frame"),
                 radices: cell_radices.expect("scoped frame has radices"), tail_radices,
-                evaluated, first_boundary, cutoff: "budget", gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
+                evaluated, first_boundary, cutoff: "budget", next_unresolved: None, gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
             }.into());
         }
         tail_radices = Some(validate_terminal_shape(model, &opening, &pool,
@@ -2270,6 +2275,17 @@ pub(super) fn run(
         evaluated = evaluated.saturating_add(1);
         per_shift[0] = per_shift[0].saturating_add(1);
     }
+    // A scheduling hint only: a verifier must still recheck a complete
+    // cover. Never step past the root choice of an unfinished child frame.
+    let next_unresolved = if !scoped || exhausted {
+        None
+    } else if tail_request.is_some() {
+        stack.get(1).filter(|f| !f.done).map(|f| f.digits.clone())
+    } else if stack.len() > 1 {
+        active_root_digits
+    } else {
+        stack.first().filter(|f| !f.done).map(|f| f.digits.clone())
+    };
     let frontier = stack.last().filter(|_| !scoped).map(|last| Frontier {
         version: order,
         binding: binding.clone(),
@@ -2354,7 +2370,7 @@ pub(super) fn run(
     if scoped && best.is_none() {
         return Err(UnfinishedCell {
             version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, first_boundary, cutoff, gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, first_boundary, cutoff, next_unresolved, gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
         }.into());
     }
     let best = best.ok_or_else(|| {
@@ -2439,7 +2455,7 @@ pub(super) fn run(
         let reference_only = scoped_reference.is_some() && lower_rank == scoped_reference;
         report["rootCell"] = json!({
             "version": order, "binding": binding, "prefix": scope.prefix, "nextDigit": scope.next_digit, "tail": scope.tail,
-            "radices": radices, "tailRadices": tail_radices,
+            "radices": radices, "tailRadices": tail_radices, "nextUnresolved": next_unresolved,
             "complete": cell_complete, "upperRank": cell_upper_rank.map(rank_value),
             "referenceOnly": reference_only, "referenceRank": scoped_reference.map(rank_value),
             "scopeRecipeUpperRank": scope_recipe_ceiling.flatten().map(rank_value),
