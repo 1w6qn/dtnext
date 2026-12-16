@@ -111,6 +111,7 @@ struct Frame {
     profiled_trade_pool: Option<bool>,
     premium_crew_order_prunes: usize,
     trade_opening_clock: Option<Option<rules::trading::CrewOrderClock>>,
+    trade_seat_catalog: BTreeMap<String, Option<rules::trading::CrewSeatCatalog>>,
     trade_order_team_cap: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     no_repeat_premium: Option<(i64, String)>,
     final_premium: Option<(i64, i64, BTreeSet<String>)>,
@@ -262,6 +263,7 @@ impl Frame {
             profiled_trade_pool: None,
             premium_crew_order_prunes: 0,
             trade_opening_clock: None,
+            trade_seat_catalog: BTreeMap::new(),
             trade_order_team_cap: BTreeMap::new(),
             no_repeat_premium: None,
             final_premium: None,
@@ -723,17 +725,32 @@ impl Frame {
                                 let path = |field| ["building", "rooms", "TRADING", room.id.as_str(), field];
                                 let old = self.node.state.get_i64(&path("lastUpdateTime")).filter(|at| *at >= start)
                                     .and_then(|_| self.node.state.get_f64(&["building", "rooms", "TRADING", &room.id, "buff", "speed"]));
-                                if let Some(peak) = old.and_then(|old| {
-                                    let cap_team = bound.optimistic_holder_completion(&team, room.current.len() - seat - 1,
-                                        |id| pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos)))?;
+                                let available = |id| pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos));
+                                let work_cap = old.and_then(|old| {
+                                    let cap_team = bound.optimistic_holder_completion(&team, room.current.len() - seat - 1, available)?;
                                     let prior = room.current.iter().map(|&i| pool[i]).collect::<Vec<_>>();
                                     let incoming = bound.required_locked_opening_work(&mut self.node.state, &room.id, start);
                                     bound.crew_new_long_cap_after_incoming(&prior, &cap_team, old, seconds, incoming)
-                                }) {
-                                    if peak < need {
-                                        self.premium_crew_work_prunes += 1;
-                                        self.advance(index);
-                                        continue 'candidate;
+                                });
+                                if work_cap.is_some_and(|peak| peak < need) {
+                                    self.premium_crew_work_prunes += 1;
+                                    self.advance(index);
+                                    continue 'candidate;
+                                }
+                                if old.is_some() {
+                                    if self.trade_opening_clock.is_none() {
+                                        self.trade_opening_clock = Some(bound.crew_order_clock(&mut self.node.state, start, seconds));
+                                    }
+                                    if let Some(clock) = self.trade_opening_clock.as_ref().and_then(Option::as_ref) {
+                                        let catalog = self.trade_seat_catalog.entry(room.id.clone())
+                                            .or_insert_with(|| bound.crew_seat_catalog(clock, &mut self.node.state, &room.id));
+                                        if catalog.as_ref().and_then(|roles| bound.partial_warm_holder_cap(
+                                            clock, &room.id, roles, &team, need, available)).is_some_and(|cap| cap < need)
+                                        {
+                                            self.premium_crew_order_prunes += 1;
+                                            self.advance(index);
+                                            continue 'candidate;
+                                        }
                                     }
                                 }
                             }
