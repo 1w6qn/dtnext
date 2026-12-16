@@ -263,7 +263,7 @@ pub(crate) fn scan(
                 let status = if !reference_only { "witness" }
                     else if cell["complete"] == true { "dominated" } else { "unknown" };
                 results.push(json!({"scope": scope, "status":status, "complete": cell["complete"],
-                    "evaluated": p["evaluated"], "lowerRank": cell["localLowerRank"], "upperRank": cell["upperRank"],
+                    "evaluated": p["evaluated"], "firstTurnBoundary":p["firstTurnBoundary"], "lowerRank": cell["localLowerRank"], "upperRank": cell["upperRank"],
                     "referenceRank": cell["referenceRank"],
                     "tailRadices": cell["tailRadices"],
                     "prunedGoldPackingPrefixes": p["prunedGoldPackingPrefixes"], "prunedPremiumCrewOrderPrefixes": p["prunedPremiumCrewOrderPrefixes"],
@@ -291,7 +291,7 @@ pub(crate) fn scan(
                         let reason = cell.to_string();
                         remember(cell.radices, &mut shape, scope)?;
                         results.push(json!({"scope":scope, "status":"unknown", "complete":false,
-                            "reason":reason, "evaluated":cell.evaluated, "tailRadices":cell.tail_radices,
+                            "reason":reason, "evaluated":cell.evaluated, "firstTurnBoundary":cell.first_boundary, "tailRadices":cell.tail_radices,
                             "prunedGoldPackingPrefixes": cell.gold_packing_prunes, "prunedPremiumCrewOrderPrefixes": cell.premium_crew_order_prunes,
                         "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
                         "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));

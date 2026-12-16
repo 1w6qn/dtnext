@@ -103,7 +103,7 @@ struct Args {
     /// 仅试跑另一份报告里的决策，按当前配置重新算收益，不继承其分数或证明。
     #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
     proof_policy_candidate: Option<PathBuf>,
-    /// 在复验通过的班表上尝试末班一席所有人选（槽位:座号，可重复），受软时限约束，只改善可行下界。
+    /// 重放见证后试换末班（槽位:座号）或双班的首班（1/槽位:座号），只改善可行下界。
     #[arg(long, requires = "prove_optimal", conflicts_with_all = ["proof_unpruned", "verify_optimal_proof", "resume_exploration", "proof_exploration_journal", "proof_root_cell", "proof_root_range", "proof_root_cover", "proof_root_cells"])]
     proof_refine_seed_seat: Vec<String>,
     #[arg(long)]
