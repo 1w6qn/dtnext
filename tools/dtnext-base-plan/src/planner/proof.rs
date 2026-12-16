@@ -43,6 +43,7 @@ struct Frame {
     node: Node,
     rooms: Vec<Roster>,
     choices: Vec<Vec<Action>>,
+    choices_first: bool,
     digits: Vec<usize>,
     radix: Vec<usize>,
     floors: Vec<i64>,
@@ -50,6 +51,8 @@ struct Frame {
     done: bool,
     ceiling: Option<candidates::Rank>,
     recipe_cases: Option<work::RecipeCases>,
+    production_limit: Option<(Vec<usize>, Option<candidates::Rank>)>,
+    factory_limits: BTreeMap<usize, (Vec<usize>, Option<candidates::Rank>)>,
 }
 
 impl Frame {
@@ -60,7 +63,7 @@ impl Frame {
         shift: Shift,
         terminal: bool,
     ) -> Result<Self> {
-        Self::with_order(model, node, pool, shift, terminal, 3)
+        Self::with_order(model, node, pool, shift, terminal, 4)
     }
 
     fn with_order(
@@ -150,12 +153,18 @@ impl Frame {
             _ => rooms.sort_by_key(|r| if r.manufacturing { 0 } else if r.production { 1 } else { 2 }),
         }
         // 配方和贸易策略的第零项为不操作。强制配方由 evaluate 统一应用。
-        radix.extend(choices.iter().map(|row| row.len() + 1));
+        let choices_first = order >= 4;
+        if choices_first {
+            radix.splice(0..0, choices.iter().map(|row| row.len() + 1));
+        } else {
+            radix.extend(choices.iter().map(|row| row.len() + 1));
+        }
         radix.extend([modes.len(), floors.len()]);
         Ok(Self {
             node,
             rooms,
             choices,
+            choices_first,
             digits: vec![0; radix.len()],
             radix,
             floors,
@@ -163,6 +172,8 @@ impl Frame {
             done: false,
             ceiling: None,
             recipe_cases: None,
+            production_limit: None,
+            factory_limits: BTreeMap::new(),
         })
     }
 
@@ -193,8 +204,16 @@ impl Frame {
         self.next_with_cursor(pool, cap, false).map(|(choice, _)| choice)
     }
 
+    fn staff_offset(&self) -> usize {
+        if self.choices_first { self.choices.len() } else { 0 }
+    }
+
+    fn recipe_prefix_digit(&self) -> Option<usize> {
+        if self.choices_first { self.choices.len().checked_sub(1) } else { None }
+    }
+
     fn factory_digits(&self) -> Vec<(String, usize)> {
-        let mut end = 0;
+        let mut end = self.staff_offset();
         let mut positions = Vec::new();
         for room in &self.rooms {
             end += room.current.len();
@@ -204,7 +223,7 @@ impl Frame {
     }
 
     fn last_production_digit(&self) -> Option<usize> {
-        let mut end = 0;
+        let mut end = self.staff_offset();
         let mut last = None;
         for room in &self.rooms {
             end += room.current.len();
@@ -217,7 +236,7 @@ impl Frame {
         'candidate: while !self.done {
             let mut used = BTreeSet::new();
             let mut staff = Vec::new();
-            let mut index = 0;
+            let mut index = self.staff_offset();
             for room in &self.rooms {
                 let mut team = Vec::with_capacity(room.current.len());
                 let mut changed = false;
@@ -243,13 +262,14 @@ impl Frame {
                 }
             }
             let mut plan = Vec::new();
-            for row in &self.choices {
-                let digit = self.digits[index];
+            let recipe_offset = if self.choices_first { 0 } else { index };
+            for (i, row) in self.choices.iter().enumerate() {
+                let digit = self.digits[recipe_offset + i];
                 if digit != 0 {
                     plan.push(row[digit - 1].clone());
                 }
-                index += 1;
             }
+            if !self.choices_first { index += self.choices.len(); }
             staff.sort_unstable();
             plan.extend(staff);
             let mode = self.modes[self.digits[index]];
@@ -348,14 +368,14 @@ pub(super) fn run(
     let retained = if resume {
         let progress = seed.as_ref().and_then(|r| r.optimality_proof.exploration_frontier.as_ref())
             .ok_or_else(|| anyhow::anyhow!("报告没有待续查的搜索前沿"))?;
-        ensure!(matches!(progress.version, 1..=3) && progress.binding == binding && progress.unpruned == unpruned,
+        ensure!(matches!(progress.version, 1..=4) && progress.binding == binding && progress.unpruned == unpruned,
             "搜索前沿与当前输入或枚举模式不一致");
         ensure!(!checking && progress.path.len() + 1 == progress.cursors.len()
             && progress.cursors.len() <= shifts.len(), "搜索前沿深度无效");
         Some(progress)
     } else { None };
     let options = model.options;
-    let order = retained.map_or(3, |p| p.version);
+    let order = retained.map_or(4, |p| p.version);
     let cap = model.staff_limit(&initial);
     let rooms: Vec<_> = model
         .rooms
@@ -415,6 +435,7 @@ pub(super) fn run(
     let mut merged = 0usize;
     let mut rejected = 0usize;
     let mut recipe_pruned = 0usize;
+    let mut recipe_prefix_pruned = 0usize;
     let mut opening_staff_pruned = 0usize;
     let mut opening_cohort_pruned = 0usize;
     let mut partial_factory_pruned = 0usize;
@@ -665,7 +686,9 @@ pub(super) fn run(
         let production_prefix = if cases.is_some() && envelope.as_ref().is_some_and(|e| e.long_orders.is_some()) {
             frame.last_production_digit()
         } else { None };
-        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, !factory_prefix.is_empty() || production_prefix.is_some()) else {
+        let recipe_prefix = cases.and_then(|_| frame.recipe_prefix_digit());
+        let grouped = recipe_prefix.is_some() || !factory_prefix.is_empty() || production_prefix.is_some();
+        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, grouped) else {
             let completed = stack.pop().unwrap();
             if !unpruned {
                 if cache.len() == 256 {
@@ -695,6 +718,14 @@ pub(super) fn run(
                         let weaker = cap.is_none_or(|upper| incumbent.best.as_ref().is_some_and(|old| upper <= model.rank(old, true)));
                         if weaker {
                             recipe_pruned += 1;
+                            if let Some((end, before)) = recipe_prefix.zip(ticket.as_ref()) {
+                                // The batch upper depends only on recipe actions, not on
+                                // any of the still-unexplored staffing or floor choices.
+                                frame.digits.clone_from(before);
+                                frame.done = false;
+                                frame.advance(end);
+                                recipe_prefix_pruned += 1;
+                            }
                             continue;
                         }
                     }
@@ -711,9 +742,19 @@ pub(super) fn run(
                         fixed.push(id.clone());
                         empty |= choice.actions.iter().any(|a| matches!(a, Action::Assign(slot, ids) if slot == id && ids.iter().all(|&id| id <= 0)));
                         if !empty && fixed.len() < factory_prefix.len() { continue; }
-                        let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: false, fixed_traders: false, fixed_factory_prefix: Some(&fixed) };
-                        let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
-                        if !group.possible || group.rank <= model.rank(old, true) {
+                        let key = &before[..=*end];
+                        let cached = frame.factory_limits.get(end)
+                            .filter(|(digits, _)| digits.as_slice() == key)
+                            .map(|(_, rank)| *rank);
+                        let cap = cached.unwrap_or_else(|| {
+                            let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: frame.choices_first, fixed_traders: false, fixed_factory_prefix: Some(&fixed) };
+                            let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
+                            group.possible.then_some(group.rank)
+                        });
+                        if frame.choices_first && cached.is_none() {
+                            frame.factory_limits.insert(*end, (key.to_vec(), cap));
+                        }
+                        if cap.is_none_or(|rank| rank <= model.rank(old, true)) {
                             partial_factory_pruned += usize::from(fixed.len() < factory_prefix.len());
                             cut = Some(*end);
                             break;
@@ -727,22 +768,40 @@ pub(super) fn run(
                         continue;
                     }
                 }
+                let mut exact_group_checked = false;
                 if let Some((end, before)) = production_prefix.zip(ticket) {
-                    let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: false, fixed_traders: true, fixed_factory_prefix: None };
-                    let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
-                    if !group.possible || group.rank <= model.rank(old, true) {
+                    // In v4 recipes are fixed before the first production seat.
+                    // The same tight bound therefore covers every support suffix.
+                    let key = &before[..=end];
+                    let cached = frame.production_limit.as_ref()
+                        .filter(|(digits, _)| digits.as_slice() == key)
+                        .map(|(_, rank)| *rank);
+                    let cap = cached.unwrap_or_else(|| {
+                        let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: frame.choices_first, fixed_traders: true, fixed_factory_prefix: None };
+                        let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
+                        group.possible.then_some(group.rank)
+                    });
+                    if frame.choices_first && cached.is_none() {
+                        // This value is determined by the already-fixed prefix
+                        // and frame state, and does not use the incumbent.
+                        frame.production_limit = Some((key.to_vec(), cap));
+                    }
+                    if cap.is_none_or(|rank| rank <= model.rank(old, true)) {
                         frame.digits = before;
                         frame.done = false;
                         frame.advance(end);
                         production_cohort_pruned += 1;
                         continue;
                     }
+                    exact_group_checked = frame.choices_first;
                 }
-                let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
-                let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
-                if !conditional.possible || conditional.rank <= model.rank(old, true) {
-                    opening_staff_pruned += 1;
-                    continue;
+                if !exact_group_checked {
+                    let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
+                    let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
+                    if !conditional.possible || conditional.rank <= model.rank(old, true) {
+                        opening_staff_pruned += 1;
+                        continue;
+                    }
                 }
             }
         }
@@ -897,6 +956,7 @@ pub(super) fn run(
     report["explorationFrontier"] = json!(frontier);
     report["resumedExploration"] = json!(resume);
     report["prunedOpeningRecipes"] = json!(recipe_pruned);
+    report["prunedRecipePrefixes"] = json!(recipe_prefix_pruned);
     report["prunedOpeningFactoryTeams"] = json!(opening_staff_pruned);
     report["prunedOpeningFactoryPrefixes"] = json!(opening_cohort_pruned);
     report["prunedPartialFactoryPrefixes"] = json!(partial_factory_pruned);
