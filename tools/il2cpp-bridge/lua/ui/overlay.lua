@@ -753,7 +753,7 @@ function M:Pointer(sx,sy,down,cw,ch)
   -- A hotkey and a click can arrive in the same queue drain. Never invoke
   -- an old page's action while the new controls have not been painted yet.
   if not M.inline:settingsLive() or M.paintedPage~=M.selected then M.drag=nil; return end
-  local ok=pcall(function()
+  local ok,err=pcall(function()
     if cw and ch and cw>0 and ch>0 then sx=sx*CS.UnityEngine.Screen.width/cw; sy=(ch-sy)*CS.UnityEngine.Screen.height/ch end
     local point=CS.UnityEngine.Vector2(sx,sy)
     local function hit(rect) return CS.UnityEngine.RectTransformUtility.RectangleContainsScreenPoint(rect,point,M.boundCamera) end
@@ -777,7 +777,8 @@ function M:Pointer(sx,sy,down,cw,ch)
       end
     end
   end)
-  if not ok then M.drag=nil end
+  if not ok then M:CancelPointer(down); M.inputError=tostring(err)
+  else M.inputError=nil end
 end
 -- Touch coordinates already use Unity's bottom-left screen origin. Do not apply
 -- the Win32 client-area/DPI conversion used by native desktop Pointer calls.
@@ -787,7 +788,7 @@ local function finite(value,fallback)
   return value
 end
 function M:CancelTouch(wait)
-  M.touchFinger=nil; M.touchWait=wait==true
+  M.touchFinger=nil; M.touchWait=wait==true; M.touchWidth=nil; M.touchHeight=nil
   M:CancelPointer(false)
 end
 local function touch_phase(t,name,number)
@@ -803,28 +804,25 @@ function M:PollTouch()
     if count==0 then M:CancelTouch(false); return end
     if count~=1 then M:CancelTouch(true);return end
     if M.touchWait then return end
-    local touch
-    for i=0,count-1 do
-      local candidate=U.Input.GetTouch(i)
-      if M.touchFinger~=nil then
-        if candidate.fingerId==M.touchFinger then touch=candidate; break end
-      elseif touch_phase(candidate,'Began',0) then touch=candidate; break end
-    end
-    if not touch then
-      if M.touchFinger~=nil then M:CancelTouch(true) end
-      return
-    end
+    local touch=U.Input.GetTouch(0)
+    if M.touchFinger~=nil then
+      if M.touchFinger~=touch.fingerId or touch_phase(touch,'Began',0)
+        or M.touchWidth~=U.Screen.width or M.touchHeight~=U.Screen.height then
+        M:CancelTouch(true); return
+      end
+    elseif not touch_phase(touch,'Began',0) then return end
     local point=touch.position; local sx,sy=point.x,point.y
     if touch_phase(touch,'Canceled',4) then M:CancelTouch(true); return end
     local ended=touch_phase(touch,'Ended',3)
     if M.touchFinger==nil then
       if ended then return end
       M.touchFinger=touch.fingerId
+      M.touchWidth,M.touchHeight=U.Screen.width,U.Screen.height
       M:Pointer(sx,sy,true)
     else M:Pointer(sx,sy,not ended) end
     if ended then M:CancelTouch(true) end
   end)
-  if not ok then M:CancelTouch(true); M.inputError=tostring(errorText) else M.inputError=nil end
+  if not ok then M:CancelTouch(true); M.inputError=tostring(errorText) end
 end
 function M:Pulse()
   M.tick=M.tick+1; local stamp=clock()

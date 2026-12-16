@@ -295,7 +295,7 @@ impl PeFile {
         let offset = self
             .rva_to_offset(rva)
             .ok_or(Error::RvaOutOfRange { rva })?;
-        let tail = &self.data[offset..];
+        let tail = self.data.get(offset..).ok_or(Error::RvaOutOfRange { rva })?;
         let end = tail
             .iter()
             .take(max)

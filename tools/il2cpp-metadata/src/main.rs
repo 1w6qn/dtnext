@@ -183,8 +183,10 @@ enum Command {
 
 fn main_inner() -> Result<()> {
     let mut cli = Cli::parse();
-    if cli.dll.is_none() {
-        cli.dll = std::env::var_os("IL2CPP_DLL").filter(|value| !value.is_empty()).map(PathBuf::from);
+    if cli.dll.is_none() && !matches!(cli.command, Command::Runtime { .. }) {
+        cli.dll = std::env::var_os("IL2CPP_DLL")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
     }
     match &cli.command {
         Command::Runtime { .. } => return runtime_command(cli),
@@ -220,7 +222,10 @@ fn run(cli: Cli, md: &Metadata) -> Result<()> {
     let dll = cli.dll.clone();
     match cli.command {
         Command::Info => info(md, json),
-        Command::Coverage => with_runtime(dll.as_deref(), md, |view| coverage::report(md, view, json))?.context("coverage 需要 --dll"),
+        Command::Coverage => {
+            with_runtime(dll.as_deref(), md, |view| coverage::report(md, view, json))?
+                .context("coverage 需要 --dll")
+        }
         Command::Registrations => registrations(md, dll.as_deref(), json),
         Command::Sections => sections(md, json),
         Command::Images => images(md, json),
@@ -286,10 +291,13 @@ fn run(cli: Cli, md: &Metadata) -> Result<()> {
                 dump(md, &out, limit, None)?;
             }
             if json {
-                println!("{}", serde_json::json!({"out":out, "exportedTypes":limit.unwrap_or(usize::MAX).min(md.types().len())}));
+                println!(
+                    "{}",
+                    serde_json::json!({"out":out, "exportedTypes":limit.unwrap_or(usize::MAX).min(md.types().len())})
+                );
             }
             Ok(())
-        },
+        }
         Command::Exports { .. } => unreachable!("Exports 在 main 里提前处理"),
         Command::Api => unreachable!("Api 在 main 里提前处理"),
         Command::Runtime { .. } => unreachable!("Runtime 在 main 里提前处理"),
@@ -471,7 +479,9 @@ fn exports_command(cli: Cli) -> Result<()> {
             let mut items = Vec::new();
             for (name, purpose) in IL2CPP_API {
                 let rva = exports.iter().find(|e| e.name == *name).map(|e| e.rva);
-                if rva.is_none() { missing.push(*name); }
+                if rva.is_none() {
+                    missing.push(*name);
+                }
                 if cli.json {
                     items.push(serde_json::json!({"name":name, "purpose":purpose, "rva":rva}));
                 } else if let Some(rva) = rva {
@@ -483,7 +493,10 @@ fn exports_command(cli: Cli) -> Result<()> {
             let total = IL2CPP_API.len();
             let resolved = total - missing.len();
             if cli.json {
-                println!("{}", serde_json::json!({"total":total, "resolved":resolved, "missing":missing, "items":items}));
+                println!(
+                    "{}",
+                    serde_json::json!({"total":total, "resolved":resolved, "missing":missing, "items":items})
+                );
             } else {
                 println!("\n{resolved}/{total} 个 API 可解析");
             }
@@ -514,7 +527,9 @@ fn runtime_command(cli: Cli) -> Result<()> {
     else {
         unreachable!("只在 Runtime 时调用");
     };
-    if cli.json { bail!("runtime 仅提供文本输出，--json 适用于离线命令"); }
+    if cli.json {
+        bail!("runtime 仅提供文本输出，--json 适用于离线命令");
+    }
     let writable = *writable || write.is_some();
     let process = il2cpp_metadata::ProcessMemory::open(*pid, writable)
         .with_context(|| format!("打开进程 {pid}"))?;
@@ -626,7 +641,7 @@ fn registrations(md: &Metadata, dll: Option<&Path>, json: bool) -> Result<()> {
     let pe = PeFile::open(dll).with_context(|| format!("解析 {}", dll.display()))?;
     let view =
         RuntimeView::open(&pe, md).with_context(|| format!("在 {} 里定位注册表", dll.display()))?;
-    let reg = view.registration().clone();
+    let reg = view.registration();
 
     if json {
         let mut data = serde_json::to_value(&reg)?;
@@ -697,93 +712,22 @@ fn registrations(md: &Metadata, dll: Option<&Path>, json: bool) -> Result<()> {
             println!("genericMethodPtrs {}", code.generic_method_pointers_count);
             println!("interopData       {}", code.interop_data_count);
             println!("modules           {}", view.modules().len());
-            for issue in view.module_issues() { println!("  slot {}: {}", issue.slot, issue.reason); }
+            for issue in view.module_issues() {
+                println!("  slot {}: {}", issue.slot, issue.reason);
+            }
             for module in view.modules() {
                 println!(
-                    "  [{:2}] {:<42} methods={:<6} rva={:#x}",
-                    module.index, module.name, module.method_pointer_count, module.rva
+                    "  [{:2}] {:<42} slot={} image={:?} methods={:<6} rva={:#x}",
+                    module.index,
+                    module.name,
+                    module.slot,
+                    module.image_index,
+                    module.method_pointer_count,
+                    module.rva
                 );
             }
-            // 抽样：能定位到方法指针，说明「元数据行号 → 模块内下标 → 函数 RVA」打通。
-            if let Some(ty) = md.find_type("Torappu.PlayerData") {
-                if let Some(first) = md.methods_of(ty).first() {
-                    let method_index = ty.method_start as usize;
-                    let name = md.method_name(first);
-                    match view.method_pointer(md, method_index) {
-                        Some(rva) => {
-                            let exec = pe
-                                .sections()
-                                .iter()
-                                .find(|s| s.is_executable() && s.contains_rva(rva))
-                                .map(|s| s.name.clone())
-                                .unwrap_or_else(|| "?".to_string());
-                            println!();
-                            println!(
-                                "sample method    {}::{} → rva {:#x}（{} 可执行段）",
-                                md.type_full_name(ty),
-                                name,
-                                rva,
-                                exec
-                            );
-                        }
-                        None => {
-                            let image_pos = md.images().iter().position(|img| {
-                                first.declaring_type >= img.type_start
-                                    && (first.declaring_type - img.type_start)
-                                        < img.type_count as i32
-                            });
-                            let module = image_pos.and_then(|pos| {
-                                view.modules().iter().find(|m| m.image_index == Some(pos))
-                            });
-                            println!(
-                                "\nsample method    {}::{}（token {:#x}）→ 方法指针不可用",
-                                md.type_full_name(ty),
-                                name,
-                                first.token
-                            );
-                            println!(
-                                "  declaring_type={} image_pos={:?} module={:?}",
-                                first.declaring_type,
-                                image_pos,
-                                module.map(|m| (m.name.as_str(), m.method_pointer_count))
-                            );
-                        }
-                    }
-                }
-            }
         }
-        None => println!("\ncodeRegistration  未找到"),
-    }
-
-    // 语义自检：类型 0 应该是 <Module>（CLASS，data=typeDefinitionIndex 0）。
-    match view.read_type(0) {
-        Ok(ty) => {
-            let name = view.type_name(md, 0);
-            println!();
-            println!(
-                "types[0]         kind={} attrs={:#x} data={:#x} → {}",
-                il2cpp_metadata::registry::type_kind::name(ty.kind).unwrap_or("?"),
-                ty.attrs,
-                ty.data,
-                name
-            );
-        }
-        Err(err) => println!("types[0] 读取失败：{err}"),
-    }
-    if let Some(first) = md.types().first() {
-        println!(
-            "type#0 <Module>  byvalTypeIndex={} → {}",
-            first.byval_type_index,
-            view.type_name(md, first.byval_type_index)
-        );
-        if md.types().len() > 3342 {
-            let player = &md.types()[3342];
-            println!(
-                "type#3342        byvalTypeIndex={} → {}",
-                player.byval_type_index,
-                view.type_name(md, player.byval_type_index)
-            );
-        }
+        None => println!("codeRegistration  未找到"),
     }
     Ok(())
 }
@@ -967,7 +911,9 @@ fn types(
         if namespace.is_some_and(|expected| ns != expected) {
             return false;
         }
-        let Some(needle) = &filter_lower else { return true };
+        let Some(needle) = &filter_lower else {
+            return true;
+        };
         format_full_name(&mut full_name, &ns, &pool.get_lossy_ref(ty.name_index));
         contains_ignore_ascii_case(&full_name, needle)
     });
@@ -1048,7 +994,7 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
                 )
             })
             .collect();
-        let methods: Vec<(String, String, Option<u32>)> = md
+        let methods: Vec<_> = md
             .methods_of(ty)
             .iter()
             .enumerate()
@@ -1065,7 +1011,7 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
                         )
                     })
                     .collect();
-                let pointer = view.method_pointer(md, ty.method_start as usize + mi);
+                let pointer = view.method_binding(md, ty.method_start as usize + mi);
                 (ret, params.join(", "), pointer)
             })
             .collect();
@@ -1126,7 +1072,9 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
                     md.method_name(m),
                     methods[mi].1
                 ));
-                doc["methodRva"] = serde_json::json!(methods[mi].2);
+                doc["methodRva"] = serde_json::json!(methods[mi].2.ok());
+                doc["unavailable"] = serde_json::json!(methods[mi].2.err());
+                doc["returnType"] = serde_json::json!(methods[mi].0);
             }
             doc
         })
@@ -1174,10 +1122,15 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
             "properties": properties,
             "events": events,
         });
-        if let Some((sizes, _, _, _)) = runtime.as_ref() {
+        if let Some((sizes, bound_fields, _, parent)) = runtime.as_ref() {
+            doc["parent"] = serde_json::json!((!parent.is_empty()).then_some(parent));
+            doc["nativeSize"] = serde_json::json!(sizes.map(|s| s.native_size));
+            doc["threadStaticFieldsSize"] =
+                serde_json::json!(sizes.map(|s| s.thread_static_fields_size));
             doc["instanceSize"] = serde_json::json!(sizes.map(|s| s.instance_size));
             doc["staticFieldsSize"] = serde_json::json!(sizes.map(|s| s.static_fields_size));
-            doc["runtimeOffsetsResolved"] = serde_json::json!(true);
+            doc["runtimeOffsetsResolved"] =
+                serde_json::json!(bound_fields.iter().all(|(offset, _)| offset.is_some()));
         }
         println!("{}", serde_json::to_string_pretty(&doc)?);
         return Ok(());
@@ -1251,7 +1204,7 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
             Some((_, _, methods, _)) => methods[mi]
                 .2
                 .map(|rva| format!("{rva:#x}"))
-                .unwrap_or_else(|| "-".to_string()),
+                .unwrap_or_else(|reason| format!("- ({reason})")),
             None => "-".to_string(),
         };
         println!(
@@ -1568,7 +1521,9 @@ fn strings(
     let needle = filter.map(|f| f.to_ascii_lowercase());
     let pool = md.strings();
     let selected = pool.iter().filter(|(_, text)| {
-        needle.as_deref().is_none_or(|n| contains_ignore_ascii_case(text, n))
+        needle
+            .as_deref()
+            .is_none_or(|n| contains_ignore_ascii_case(text, n))
     });
     let (page, total) = page_with_total(selected, offset, limit);
 
@@ -1596,12 +1551,12 @@ struct DumpField<'a> {
     name: &'a str,
     token: u32,
     type_index: i32,
-    #[serde(skip_serializing_if="Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     binding: Option<FieldBinding>,
 }
 
 #[derive(serde::Serialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 struct FieldBinding {
     type_name: Option<String>,
     offset: Option<i32>,
@@ -1614,12 +1569,12 @@ struct DumpMethod<'a> {
     parameter_count: u16,
     return_type_index: i32,
     token: u32,
-    #[serde(skip_serializing_if="Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     binding: Option<MethodBinding<'a>>,
 }
 
 #[derive(serde::Serialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 struct MethodBinding<'a> {
     return_type: Option<String>,
     parameters: Vec<DumpParameter<'a>>,
@@ -1628,7 +1583,7 @@ struct MethodBinding<'a> {
 }
 
 #[derive(serde::Serialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 struct DumpParameter<'a> {
     name: &'a str,
     type_index: i32,
@@ -1648,19 +1603,24 @@ struct DumpType<'a> {
     name: &'a str,
     namespace: &'a str,
     token: u32,
-    #[serde(skip_serializing_if="Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     binding: Option<TypeBinding>,
 }
 
 #[derive(serde::Serialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 struct TypeBinding {
     sizes: Option<il2cpp_metadata::TypeDefinitionSizes>,
     parent: Option<String>,
     type_name: Option<String>,
 }
 
-fn dump(md: &Metadata, out: &Path, limit: Option<usize>, view: Option<&RuntimeView<'_>>) -> Result<()> {
+fn dump(
+    md: &Metadata,
+    out: &Path,
+    limit: Option<usize>,
+    view: Option<&RuntimeView<'_>>,
+) -> Result<()> {
     use std::io::{BufWriter, Write};
 
     let take = limit.unwrap_or(md.types().len()).min(md.types().len());
@@ -1708,7 +1668,7 @@ fn dump(md: &Metadata, out: &Path, limit: Option<usize>, view: Option<&RuntimeVi
             writer.write_all(b",\n")?;
         }
         fields.clear();
-        fields.extend(md.fields_of(ty).iter().enumerate().map(|(j,f)| DumpField {
+        fields.extend(md.fields_of(ty).iter().enumerate().map(|(j, f)| DumpField {
             binding: view.map(|v| FieldBinding {
                 type_name: v.resolved_name(md, f.type_index).ok(),
                 offset: v.field_offset(idx, j),
@@ -1718,29 +1678,45 @@ fn dump(md: &Metadata, out: &Path, limit: Option<usize>, view: Option<&RuntimeVi
             type_index: f.type_index,
         }));
         methods.clear();
-        methods.extend(md.methods_of(ty).iter().enumerate().map(|(j,m)| DumpMethod {
-            binding: view.map(|v| {
-                let body = v.method_binding(md, ty.method_start as usize + j);
-                MethodBinding {
-                    return_type:v.resolved_name(md,m.return_type).ok(),
-                    parameters:md.parameters_of(m).iter().map(|p| DumpParameter {
-                        name:md.parameter_name(p), type_index:p.type_index, type_name:v.resolved_name(md,p.type_index).ok(),
-                    }).collect(),
-                    rva:body.ok(), unavailable:body.err(),
-                }
-            }),
-            name: md.method_name(m),
-            parameter_count: m.parameter_count,
-            return_type_index: m.return_type,
-            token: m.token,
-        }));
+        methods.extend(
+            md.methods_of(ty)
+                .iter()
+                .enumerate()
+                .map(|(j, m)| DumpMethod {
+                    binding: view.map(|v| {
+                        let body = v.method_binding(md, ty.method_start as usize + j);
+                        MethodBinding {
+                            return_type: v.resolved_name(md, m.return_type).ok(),
+                            parameters: md
+                                .parameters_of(m)
+                                .iter()
+                                .map(|p| DumpParameter {
+                                    name: md.parameter_name(p),
+                                    type_index: p.type_index,
+                                    type_name: v.resolved_name(md, p.type_index).ok(),
+                                })
+                                .collect(),
+                            rva: body.ok(),
+                            unavailable: body.err(),
+                        }
+                    }),
+                    name: md.method_name(m),
+                    parameter_count: m.parameter_count,
+                    return_type_index: m.return_type,
+                    token: m.token,
+                }),
+        );
         let namespace = pool.get_lossy_ref(ty.namespace_index);
-        format_full_name(&mut full_name, &namespace, &pool.get_lossy_ref(ty.name_index));
+        format_full_name(
+            &mut full_name,
+            &namespace,
+            &pool.get_lossy_ref(ty.name_index),
+        );
         let doc = DumpType {
-            binding:view.map(|v| TypeBinding {
-                sizes:v.type_sizes(idx),
-                parent:v.resolved_name(md,ty.parent_type_index).ok(),
-                type_name:v.resolved_name(md,ty.byval_type_index).ok(),
+            binding: view.map(|v| TypeBinding {
+                sizes: v.type_sizes(idx),
+                parent: v.resolved_name(md, ty.parent_type_index).ok(),
+                type_name: v.resolved_name(md, ty.byval_type_index).ok(),
             }),
             field_start: ty.field_start,
             fields: &fields,

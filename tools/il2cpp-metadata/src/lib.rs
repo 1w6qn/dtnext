@@ -22,8 +22,7 @@
 //! * 只支持 metadata 29 + 本客户端的 x64 布局；其它版本会报错而不是猜。
 //! * 版本 29 的 `Il2CppTypeDefinition` 有 4 字节用途未知（偏移 64），实测不影响
 //!   解析（见 `model::TypeDef::reserved`），保留原样以便将来对齐。
-//! * `memory` 是进程外访问，不注入、不 hook；`runtime_invoke`（远程调用）与
-//!   `hook_method` 还没实现，且官方客户端有 ACE，注入方式需要单独评估。
+//! * 本库侧重离线绑定与覆盖率诊断。进程内功能由独立的 il2cpp-bridge 维护。
 //!
 //! # 用法
 //!
