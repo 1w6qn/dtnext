@@ -61,6 +61,7 @@ pub(crate) struct Request {
     pub(crate) verification: Option<ReportInput>,
     pub(crate) seed: Option<ReportInput>,
     pub(crate) resume: bool,
+    pub(crate) journal: Option<std::path::PathBuf>,
     pub(crate) candidate: Option<ReportInput>,
 }
 

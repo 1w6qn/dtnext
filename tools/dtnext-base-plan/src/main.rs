@@ -81,6 +81,9 @@ struct Args {
     /// 接着探索见证报告中的待查分支；不把导入的进度视为独立证明。
     #[arg(long, requires = "proof_witness")]
     resume_exploration: bool,
+    /// 追加保存或读取待查前沿；即使尚无可行班表也可续查，不提供证明。
+    #[arg(long, requires = "prove_optimal", conflicts_with = "resume_exploration")]
+    proof_exploration_journal: Option<PathBuf>,
     /// 仅试跑另一份报告里的决策，按当前配置重新算收益，不继承其分数或证明。
     #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
     proof_policy_candidate: Option<PathBuf>,
@@ -295,6 +298,7 @@ fn main_inner() -> Result<()> {
                 verification,
                 seed,
                 resume: args.resume_exploration,
+                journal: args.proof_exploration_journal.clone(),
                 candidate,
             })
         } else if let Some(seat) = args.check_seat {
