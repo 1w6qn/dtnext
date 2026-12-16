@@ -4,26 +4,27 @@ use std::collections::BTreeSet;
 
 const SCALE: i64 = 10_000;
 
-/// Optimistic earliest lock time of each successive *new* premium. All
-/// initial IDs are handled separately. Every newly minted ID is initially
-/// available to the holder, irrespective of which station actually minted it.
+/// Earliest warmup eligibility of each potentially minted premium ID.
+/// Calendar completion bounds only the total mint count over the visit.
+/// Inside a segment, a later-iterated station may use IDs written by an
+/// earlier station at a later simulated instant. Grant all potential IDs
+/// at opening; only pre-segment warmup can delay their eligibility.
 fn premium_release_times(
     uid: i64, opening_max: i64, first_ready: &[i64], cycle: i64,
     seconds: i64, alpha_at: i64, beta_at: i64,
 ) -> Option<Vec<i64>> {
     if opening_max < 0 || cycle <= 0 || seconds < 0 { return None; }
-    let mut mint = Vec::new();
+    let mut minted = 0_usize;
     for &ready in first_ready {
         let mut t = ready.max(0);
         while t <= seconds {
-            if mint.len() == 512 { return None; }
-            mint.push(t);
+            if minted == 512 { return None; }
+            minted += 1;
             t = t.checked_add(cycle)?;
         }
     }
-    mint.sort_unstable();
-    let mut locks = Vec::with_capacity(mint.len());
-    for (i, earliest) in mint.into_iter().enumerate() {
+    let mut locks = Vec::with_capacity(minted.saturating_add(1));
+    for i in 0..minted {
         let id = opening_max.checked_add(i as i64 + 1)?;
         let value = roll(uid, id);
         let bases = (1..=3).any(|rarity| pick_count(rarity, 0, 0, value) == 4);
@@ -32,7 +33,7 @@ fn premium_release_times(
         let ready = if bases { 0 } else {
             (if alpha { alpha_at } else { i64::MAX }).min(if beta { beta_at } else { i64::MAX })
         };
-        locks.push(earliest.max(ready));
+        locks.push(ready);
     }
     locks.sort_unstable();
     locks.insert(0, 0);
@@ -331,9 +332,9 @@ impl LongOrderBound {
             };
             opening_times[index] = opening_times[index].min(ready);
         }
-        // Upward work rates and downward times let the three rooms jointly
-        // mint IDs earlier than any real lineup. Unconfirmed IDs simply
-        // disable this additional clock bound, not the prior work bound.
+        // Faster rates and shorter durations overcount possible visit mints.
+        // ID availability inside one station-ordered segment is not in
+        // calendar order. Only the visit-wide minted count constrains IDs.
         let releases = (|| {
             // A fresh, unlocked opening job may use its existing ID for a
             // full premium. Do not impose a minted-ID clock on that model.
@@ -431,13 +432,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_premium_waits_for_an_eligible_id() {
+    fn a_new_premium_waits_for_an_eligible_warmup() {
         let curve = [(1, 1); 3];
         assert_eq!(fit_long_orders(&curve, 0, None, 6, 2, 3, None), Some(2));
         assert_eq!(fit_long_orders(&curve, 0, None, 6, 2, 3, Some(&[0, 4, 8])), Some(0));
         let barriers = premium_release_times(91, 5, &[0, 2], 4, 10, 4, 7).unwrap();
         for t in 0..=10 {
-            let minted = (0..=t/4).count() + if t >= 2 { (0..=(t-2)/4).count() } else { 0 };
+            let minted = (0..=10/4).count() + (0..=(10-2)/4).count();
             let brute = (6..6 + minted as i64).filter(|&id| {
                 let x = roll(91, id);
                 (1..=3).any(|r| pick_count(r, 0, 0, x) == 4)
@@ -446,6 +447,21 @@ mod tests {
             }).count();
             assert_eq!(barriers.iter().skip(1).filter(|&&at| at <= t).count(), brute);
         }
+    }
+
+    #[test]
+    fn segment_order_can_expose_an_id_before_cartesian_completion_time() {
+        // The first room is iterated before the holder room in one segment.
+        // Its ID may already be visible even though its simulated completion
+        // is later than the second room's leftover production start.
+        let max = 5;
+        let uid = (1..2000)
+            .find(|&uid| (1..=3).any(|rarity| pick_count(rarity, 0, 0, roll(uid, max + 1)) == 4))
+            .expect("deterministic eligible fixture");
+        let release = premium_release_times(uid, max, &[6], 10, 9, 20, 20).unwrap();
+        assert_eq!(release, vec![0, 0]);
+        assert_eq!(fit_long_orders(&[(1, 1); 2], 0, None, 9, 2, 5, Some(&release)), Some(1));
+        assert_eq!(fit_long_orders(&[(1, 1); 2], 0, None, 9, 2, 5, Some(&[0, 6])), Some(0));
     }
 
     #[test]
