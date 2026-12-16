@@ -163,6 +163,25 @@ fn keep_best_cash(lane: &mut BTreeMap<i64, i64>, xp: i64, lmd: i64) {
 }
 
 
+/// Necessary disjunction for a uniquely located legacy premium.
+/// If earned late, it displaces at least one fresh terminal premium.
+fn legacy_coupon_first_cases(required: i64, last: i64, first: i64, first_floor: i64,
+    force_early: bool) -> Option<Vec<(i64, bool, bool)>>
+{
+    let mut cases = Vec::new();
+    for early in [false, true] {
+        if force_early && !early { continue; }
+        for carry in [false, true] {
+            let n = required.checked_sub(last)?.checked_sub(i64::from(early))?
+                .checked_sub(i64::from(carry))?.max(first_floor);
+            if n > first { continue; }
+            if n <= 0 { return None; }
+            cases.push((n, carry, early));
+        }
+    }
+    Some(cases)
+}
+
 fn period_whole_premiums_needed(
     goal: i64, current: i64, bars: i64, price: i64, bonus: i64, active: i64, first: i64, other: i128,
 ) -> Option<i64> {
@@ -546,6 +565,7 @@ impl Envelope {
             final_new_required,
             requires_fresh_boundary_lock,
             must_earn_legacy_first: force_legacy_here.is_some(),
+            legacy_coupon_floor: None,
             busy_manufacturers: BTreeSet::new(),
         })
     }
@@ -682,11 +702,19 @@ impl Envelope {
             // A legacy clock surviving until visit two prevents that room
             // from increasing its stock before the boundary, as captured by
             // legacy_premium_terminal_cap independently of the lineup.
-            let all_premiums_required = covers == i128::from(first_full)
-                && model.options.max_drones == 0 && !model.options.drain_natural_drones
+            let anchored_legacy = model.options.max_drones == 0 && !model.options.drain_natural_drones
                 && model.options.orundum.is_none() && long.first_synchronized_ids.is_some()
+                && long.legacy_premium_terminal_cap.is_some();
+            let all_premiums_required = anchored_legacy && covers == i128::from(first_full)
                 && i128::from(model.options.min_lmd)
                     > i128::from(opening.lmd) + max_spend * price + premium - long_bonus;
+            let legacy_coupon_floor = anchored_legacy.then(|| {
+                let other_credit = i128::from(self.imported_premium)
+                    + i128::from(self.premium) * (shifts.len() as i128);
+                let need = i128::from(model.options.min_lmd)
+                    - i128::from(opening.lmd) - max_spend * price - other_credit;
+                i64::try_from((need.max(0) + long_bonus - 1) / long_bonus).ok()
+            }).flatten();
             let force_legacy_here = all_premiums_required.then(|| long.legacy_premium_terminal_cap.as_ref()).flatten()
                 .filter(|(_, cap, _)| long.full_orders.get(1).is_some_and(|final_full| cap < final_full))
                 .map(|(slot, _, _)| slot.as_str());
@@ -728,6 +756,7 @@ impl Envelope {
                 first_new_required: i64::try_from(covers).ok()?,
                 requires_fresh_boundary_lock: covers == i128::from(first_full) && long.first_synchronized_ids.is_some(),
                 must_earn_legacy_first: force_legacy_here.is_some(),
+                legacy_coupon_floor,
                 busy_manufacturers: manufacturers,
                 // If losing even one first-visit premium misses the target, losing
                 // an equally priced second-visit full premium misses it too.
@@ -763,21 +792,41 @@ impl Envelope {
         let control_base = rules::room_speed::trade_opening_base_with_required_center(
             model.package, &mut state, &center_candidates, gold.controller);
         let trade_free = |id| id != gold.controller && !required_makers.contains(&id);
-        let mut clock = long.crew_order_clock_after_paying_premiums(
-            &mut state, shift.start, shift.end.checked_sub(shift.start)?, opening.first_new_required,
-            control_base, trade_free)?;
-        if opening.must_earn_legacy_first { long.require_legacy_premium_mode(&mut clock); }
         let relevant = roles.values().flat_map(|ids| ids.iter().copied()).collect::<BTreeSet<_>>();
         let mut possible = BTreeSet::new();
-        for slot in &opening.stations {
+        let legacy = long.legacy_premium_terminal_cap.as_ref()
+            .zip(long.full_orders.get(1)).filter(|((_, cap, _), last)| cap < *last);
+        let mut disjunction = Vec::new();
+        if let Some((required, ((legacy_slot, _, _), &last))) = opening.legacy_coupon_floor.zip(legacy) {
+            let first = *long.full_orders.first()?;
+            // Without earning the legacy premium in visit one, the last
+            // visit can earn either all its fresh premiums OR its legacy
+            // premium plus at most one fewer fresh one. Earning it early
+            // gains a separate credit, but requires that station and mode.
+            disjunction.extend(legacy_coupon_first_cases(required, last, first,
+                opening.first_new_required, opening.must_earn_legacy_first)?
+                .into_iter().map(|(n, carry, early)| (n, carry, early.then_some(legacy_slot.as_str()))));
+        } else {
+            let early = long.legacy_premium_terminal_cap.as_ref()
+                .filter(|_| opening.must_earn_legacy_first).map(|(slot, _, _)| slot.as_str());
+            disjunction.push((opening.first_new_required, force_carry, early));
+        }
+        for (need, carry, early_slot) in disjunction {
             if super::expired(deadline) { return None; }
-            let catalog = long.crew_seat_catalog(&clock, &mut state, slot)?;
-            possible.extend(long.opening_trade_factory_footprints(&clock, slot, &catalog,
-                opening.first_new_required, force_carry, control_base, || super::expired(deadline),
-                |id| trade_free(id) && pool.binary_search(&id).is_ok(),
-                |id| relevant.contains(&id),
-            )?);
-            if possible.contains(&vec![]) { return Some(vec![vec![]]); }
+            let mut clock = long.crew_order_clock_after_paying_premiums(
+                &mut state, shift.start, shift.end.checked_sub(shift.start)?, need,
+                control_base, trade_free)?;
+            if early_slot.is_some() { long.require_legacy_premium_mode(&mut clock); }
+            for slot in &opening.stations {
+                if early_slot.is_some_and(|only| only != slot) { continue; }
+                if super::expired(deadline) { return None; }
+                let catalog = long.crew_seat_catalog(&clock, &mut state, slot)?;
+                possible.extend(long.opening_trade_factory_footprints(&clock, slot, &catalog, need,
+                    carry, control_base, || super::expired(deadline),
+                    |id| trade_free(id) && pool.binary_search(&id).is_ok(),
+                    |id| relevant.contains(&id))?);
+                if possible.contains(&vec![]) { return Some(vec![vec![]]); }
+            }
         }
         let mut result = Vec::<Vec<i64>>::new();
         let mut memo = BTreeMap::new();
@@ -1609,6 +1658,39 @@ mod tests {
         let joint = cash_bands(&a, Some(&b), 0).unwrap().iter().map(|band| band.max_exp + band.lmd_upper).max();
         assert_eq!((independent, joint), (Some(10), Some(9)));
     }
+    #[test]
+    fn legacy_coupon_disjunction_covers_every_admissible_schedule() {
+        for first in 1..=5 {
+            for last in 1..=6 {
+                for required in 1..=first + last + 3 {
+                    for floor in 0..=first {
+                        for early in [false, true] {
+                            for carry in [false, true] {
+                                for earned in floor..=first {
+                                    for terminal in 0..=last {
+                                        for late in [false, true] {
+                                            if early && late || late && terminal == last { continue; }
+                                            let total = earned + terminal + i64::from(early || late) + i64::from(carry);
+                                            if total < required { continue; }
+                                            if let Some(cases) = super::legacy_coupon_first_cases(required, last, first, floor, false) {
+                                                assert!(cases.iter().any(|&(min, needs_carry, needs_early)| {
+                                                    earned >= min && (!needs_carry || carry) && (!needs_early || early)
+                                                }));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(super::legacy_coupon_first_cases(12, 6, 4, 4, true), Some(vec![(4, true, true)]));
+        assert_eq!(super::legacy_coupon_first_cases(11, 6, 4, 3, false),
+            Some(vec![(4, true, false), (4, false, true), (3, true, true)]));
+    }
+
     #[test]
     fn cash_floor_can_require_first_premiums_without_any_manufacturing_role() {
         assert_eq!(super::period_whole_premiums_needed(52_500, 0, 101, 500, 250, 12, 4, 0), None);
