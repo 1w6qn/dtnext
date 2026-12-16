@@ -244,7 +244,7 @@ impl PeFile {
         if value < self.image_base {
             return None;
         }
-        let rva = (value - self.image_base) as u32;
+        let rva = u32::try_from(value - self.image_base).ok()?;
         self.sections
             .iter()
             .any(|s| s.contains_rva(rva))

@@ -4,6 +4,8 @@
 //! 镜像/程序集、按名字或子串查类型、展开某个类型的字段/方法/属性/事件，以及把
 //! 指定范围导出成 JSON 供后续运行时桥使用。
 
+mod coverage;
+
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use il2cpp_metadata::{Metadata, PeFile, RuntimeView, TypeDef};
@@ -41,6 +43,8 @@ enum Command {
     Info,
     /// 在 GameAssembly.dll 里定位 Il2CppMetadataRegistration 并打印表信息。
     Registrations,
+    /// 核对各镜像、类型、字段与方法的离线绑定覆盖率及缺失原因。
+    Coverage,
     /// 列出头部的 31 个区段及其偏移/大小。
     Sections,
     /// 列出镜像与所属程序集。
@@ -178,7 +182,10 @@ enum Command {
 }
 
 fn main_inner() -> Result<()> {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    if cli.dll.is_none() {
+        cli.dll = std::env::var_os("IL2CPP_DLL").filter(|value| !value.is_empty()).map(PathBuf::from);
+    }
     match &cli.command {
         Command::Runtime { .. } => return runtime_command(cli),
         Command::Exports { .. } | Command::Api => return exports_command(cli),
@@ -213,6 +220,7 @@ fn run(cli: Cli, md: &Metadata) -> Result<()> {
     let dll = cli.dll.clone();
     match cli.command {
         Command::Info => info(md, json),
+        Command::Coverage => with_runtime(dll.as_deref(), md, |view| coverage::report(md, view, json))?.context("coverage 需要 --dll"),
         Command::Registrations => registrations(md, dll.as_deref(), json),
         Command::Sections => sections(md, json),
         Command::Images => images(md, json),
@@ -271,7 +279,17 @@ fn run(cli: Cli, md: &Metadata) -> Result<()> {
             limit,
             offset,
         } => strings(md, filter.as_deref(), limit, offset, json),
-        Command::Dump { out, limit } => dump(md, &out, limit),
+        Command::Dump { out, limit } => {
+            if let Some(path) = dll {
+                with_runtime(Some(&path), md, |view| dump(md, &out, limit, Some(view)))?;
+            } else {
+                dump(md, &out, limit, None)?;
+            }
+            if json {
+                println!("{}", serde_json::json!({"out":out, "exportedTypes":limit.unwrap_or(usize::MAX).min(md.types().len())}));
+            }
+            Ok(())
+        },
         Command::Exports { .. } => unreachable!("Exports 在 main 里提前处理"),
         Command::Api => unreachable!("Api 在 main 里提前处理"),
         Command::Runtime { .. } => unreachable!("Runtime 在 main 里提前处理"),
@@ -450,22 +468,25 @@ fn exports_command(cli: Cli) -> Result<()> {
         }
         Command::Api => {
             let mut missing = Vec::new();
+            let mut items = Vec::new();
             for (name, purpose) in IL2CPP_API {
-                match exports.iter().find(|e| e.name == *name) {
-                    Some(export) => {
-                        println!("ok    {:<34} rva {:#010x}  {purpose}", name, export.rva);
-                    }
-                    None => {
-                        println!("缺失  {:<34}                {purpose}", name);
-                        missing.push(*name);
-                    }
+                let rva = exports.iter().find(|e| e.name == *name).map(|e| e.rva);
+                if rva.is_none() { missing.push(*name); }
+                if cli.json {
+                    items.push(serde_json::json!({"name":name, "purpose":purpose, "rva":rva}));
+                } else if let Some(rva) = rva {
+                    println!("ok    {name:<34} rva {rva:#010x}  {purpose}");
+                } else {
+                    println!("缺失  {name:<34}                {purpose}");
                 }
             }
-            println!(
-                "\n{}/{} 个 API 可解析；进程内桥注入后按这些名字 GetProcAddress。",
-                IL2CPP_API.len() - missing.len(),
-                IL2CPP_API.len()
-            );
+            let total = IL2CPP_API.len();
+            let resolved = total - missing.len();
+            if cli.json {
+                println!("{}", serde_json::json!({"total":total, "resolved":resolved, "missing":missing, "items":items}));
+            } else {
+                println!("\n{resolved}/{total} 个 API 可解析");
+            }
             if !missing.is_empty() {
                 bail!("缺少 {} 个 API：{}", missing.len(), missing.join(", "));
             }
@@ -493,7 +514,8 @@ fn runtime_command(cli: Cli) -> Result<()> {
     else {
         unreachable!("只在 Runtime 时调用");
     };
-    let writable = *writable || write.is_some() || field.is_some();
+    if cli.json { bail!("runtime 仅提供文本输出，--json 适用于离线命令"); }
+    let writable = *writable || write.is_some();
     let process = il2cpp_metadata::ProcessMemory::open(*pid, writable)
         .with_context(|| format!("打开进程 {pid}"))?;
 
@@ -607,7 +629,11 @@ fn registrations(md: &Metadata, dll: Option<&Path>, json: bool) -> Result<()> {
     let reg = view.registration().clone();
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&reg)?);
+        let mut data = serde_json::to_value(&reg)?;
+        data["codeRegistration"] = serde_json::to_value(view.code_registration())?;
+        data["modules"] = serde_json::to_value(view.modules())?;
+        data["moduleIssues"] = serde_json::to_value(view.module_issues())?;
+        println!("{}", serde_json::to_string_pretty(&data)?);
         return Ok(());
     }
 
@@ -671,7 +697,8 @@ fn registrations(md: &Metadata, dll: Option<&Path>, json: bool) -> Result<()> {
             println!("genericMethodPtrs {}", code.generic_method_pointers_count);
             println!("interopData       {}", code.interop_data_count);
             println!("modules           {}", view.modules().len());
-            for module in view.modules().iter().take(12) {
+            for issue in view.module_issues() { println!("  slot {}: {}", issue.slot, issue.reason); }
+            for module in view.modules() {
                 println!(
                     "  [{:2}] {:<42} methods={:<6} rva={:#x}",
                     module.index, module.name, module.method_pointer_count, module.rva
@@ -764,7 +791,9 @@ fn registrations(md: &Metadata, dll: Option<&Path>, json: bool) -> Result<()> {
 fn info(md: &Metadata, json: bool) -> Result<()> {
     let summary = md.summary();
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        let mut data = serde_json::to_value(&summary)?;
+        data["validationIssues"] = serde_json::to_value(md.validate())?;
+        println!("{}", serde_json::to_string_pretty(&data)?);
         return Ok(());
     }
     println!("version          {}", summary.version);
@@ -1567,6 +1596,15 @@ struct DumpField<'a> {
     name: &'a str,
     token: u32,
     type_index: i32,
+    #[serde(skip_serializing_if="Option::is_none")]
+    binding: Option<FieldBinding>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all="camelCase")]
+struct FieldBinding {
+    type_name: Option<String>,
+    offset: Option<i32>,
 }
 
 #[derive(serde::Serialize)]
@@ -1576,6 +1614,25 @@ struct DumpMethod<'a> {
     parameter_count: u16,
     return_type_index: i32,
     token: u32,
+    #[serde(skip_serializing_if="Option::is_none")]
+    binding: Option<MethodBinding<'a>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all="camelCase")]
+struct MethodBinding<'a> {
+    return_type: Option<String>,
+    parameters: Vec<DumpParameter<'a>>,
+    rva: Option<u32>,
+    unavailable: Option<&'static str>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all="camelCase")]
+struct DumpParameter<'a> {
+    name: &'a str,
+    type_index: i32,
+    type_name: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -1591,9 +1648,19 @@ struct DumpType<'a> {
     name: &'a str,
     namespace: &'a str,
     token: u32,
+    #[serde(skip_serializing_if="Option::is_none")]
+    binding: Option<TypeBinding>,
 }
 
-fn dump(md: &Metadata, out: &std::path::Path, limit: Option<usize>) -> Result<()> {
+#[derive(serde::Serialize)]
+#[serde(rename_all="camelCase")]
+struct TypeBinding {
+    sizes: Option<il2cpp_metadata::TypeDefinitionSizes>,
+    parent: Option<String>,
+    type_name: Option<String>,
+}
+
+fn dump(md: &Metadata, out: &Path, limit: Option<usize>, view: Option<&RuntimeView<'_>>) -> Result<()> {
     use std::io::{BufWriter, Write};
 
     let take = limit.unwrap_or(md.types().len()).min(md.types().len());
@@ -1619,6 +1686,12 @@ fn dump(md: &Metadata, out: &std::path::Path, limit: Option<usize>) -> Result<()
         md.data().len()
     )?;
     serde_json::to_writer(&mut writer, &images)?;
+    if let Some(view) = view {
+        writer.write_all(b",\n  \"modules\": ")?;
+        serde_json::to_writer(&mut writer, view.modules())?;
+        writer.write_all(b",\n  \"moduleIssues\": ")?;
+        serde_json::to_writer(&mut writer, view.module_issues())?;
+    }
     write!(
         writer,
         ",\n  \"typeCount\": {},\n  \"exportedTypes\": {},\n  \"types\": [",
@@ -1635,13 +1708,27 @@ fn dump(md: &Metadata, out: &std::path::Path, limit: Option<usize>) -> Result<()
             writer.write_all(b",\n")?;
         }
         fields.clear();
-        fields.extend(md.fields_of(ty).iter().map(|f| DumpField {
+        fields.extend(md.fields_of(ty).iter().enumerate().map(|(j,f)| DumpField {
+            binding: view.map(|v| FieldBinding {
+                type_name: v.resolved_name(md, f.type_index).ok(),
+                offset: v.field_offset(idx, j),
+            }),
             name: md.field_name(f),
             token: f.token,
             type_index: f.type_index,
         }));
         methods.clear();
-        methods.extend(md.methods_of(ty).iter().map(|m| DumpMethod {
+        methods.extend(md.methods_of(ty).iter().enumerate().map(|(j,m)| DumpMethod {
+            binding: view.map(|v| {
+                let body = v.method_binding(md, ty.method_start as usize + j);
+                MethodBinding {
+                    return_type:v.resolved_name(md,m.return_type).ok(),
+                    parameters:md.parameters_of(m).iter().map(|p| DumpParameter {
+                        name:md.parameter_name(p), type_index:p.type_index, type_name:v.resolved_name(md,p.type_index).ok(),
+                    }).collect(),
+                    rva:body.ok(), unavailable:body.err(),
+                }
+            }),
             name: md.method_name(m),
             parameter_count: m.parameter_count,
             return_type_index: m.return_type,
@@ -1650,6 +1737,11 @@ fn dump(md: &Metadata, out: &std::path::Path, limit: Option<usize>) -> Result<()
         let namespace = pool.get_lossy_ref(ty.namespace_index);
         format_full_name(&mut full_name, &namespace, &pool.get_lossy_ref(ty.name_index));
         let doc = DumpType {
+            binding:view.map(|v| TypeBinding {
+                sizes:v.type_sizes(idx),
+                parent:v.resolved_name(md,ty.parent_type_index).ok(),
+                type_name:v.resolved_name(md,ty.byval_type_index).ok(),
+            }),
             field_start: ty.field_start,
             fields: &fields,
             flags: ty.flags,
