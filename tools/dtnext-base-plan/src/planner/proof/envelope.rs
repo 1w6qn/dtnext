@@ -217,6 +217,7 @@ pub(super) struct Ceiling {
     pub(super) cash_bands: Option<Vec<CashBand>>,
     pub(super) qualified_gold_upper: i64,
     pub(super) opening_trade_premium_reduction: i64,
+    pub(super) terminal_trade_premium_reduction: i64,
 }
 
 impl Envelope {
@@ -1077,6 +1078,7 @@ impl Envelope {
                 rank: model.rank(&top, true),
                 qualified_gold_upper: top.bars,
                 opening_trade_premium_reduction: 0,
+                terminal_trade_premium_reduction: 0,
                 capacity: None,
                 possible: true,
                 station_frontier: false,
@@ -1180,6 +1182,7 @@ impl Envelope {
             order_budget = revised;
             Some(reduction)
         })().unwrap_or(0);
+        let mut terminal_trade_premium_reduction = 0;
         // A room-specific payout cap can replace one visit's capacity only
         // when this crew actually reaches that visit before another shift.
         if let Some(selection) = opening_actions.filter(|c| {
@@ -1189,7 +1192,7 @@ impl Envelope {
             let actions = selection.actions;
             let opening_clock = rules::accrue::building_clock(&mut top.state);
             let mut anchored = self.long_orders.is_some();
-            let mut final_holder_slot = None;
+            let mut possible_new = Some((0_i64, 0_i64));
             let mut prior_holder = false;
             let mut premium_on_hand = 0_i64;
             let holder = self.long_orders.as_ref().map(|b| b.holder);
@@ -1205,7 +1208,6 @@ impl Envelope {
                     && rules::trading::has_blocking_opening_lock(&mut top.state, id, shifts[0].start);
                 let opening_lock_blocks = visits == 1 && exact_lock;
                 if let Some(person) = holder {
-                    if desired.contains(&person) { final_holder_slot = Some(id.as_str()); }
                     prior_holder |= prior.contains(&person) && !opening_lock_blocks;
                 }
                 let room = top.state.get(&["building", "rooms", "TRADING", id]);
@@ -1219,6 +1221,29 @@ impl Envelope {
                         .is_some_and(|(a, b)| a >= 0 && a == b)
                 });
                 if !valid_pending { anchored = false; continue; }
+                if visits == 1 && pending.is_none() && room.as_ref().is_some_and(|row| {
+                    row["next"]["maxPoint"].as_i64().zip(row["next"]["processPoint"].as_f64())
+                        .is_none_or(|(max, left)| !left.is_finite() || left < max as f64)
+                }) {
+                    // A legacy missing lock may earn a premium under
+                    // the new roster. Keep the unanchored allowance.
+                    anchored = false;
+                }
+                if visits == 1 && holder.is_some_and(|id| desired.contains(&id)) {
+                    let site = self.long_orders.as_ref().and_then(|bound| {
+                        let duration = shifts[0].end.checked_sub(shifts[0].start)?;
+                        let broad = bound.new_in_station(&mut top.state, id, shifts[0].start, seconds)?;
+                        let cap = if exact_lock && shifts.len() == 1 {
+                            let work = bound.required_locked_opening_work(&mut top.state, id, shifts[0].start);
+                            room.as_ref().and_then(|r| r["buff"]["speed"].as_f64())
+                                .and_then(|old| bound.crew_new_long_cap_after_incoming(&prior, desired, old, duration, work))
+                                .map_or(broad, |by_crew| broad.min(by_crew))
+                        } else { broad };
+                        Some((broad, cap))
+                    });
+                    // Unknown for a possible holder station fails open.
+                    possible_new = possible_new.zip(site).map(|((a, b), (c, d))| (a.max(c), b.max(d)));
+                }
                 let (mut cash, mut premiums) = (0_i64, 0_i64);
                 // Empty, idle-enabled rooms cannot work on a positive
                 // pending order after the same-time assignment. Closing a
@@ -1248,10 +1273,12 @@ impl Envelope {
             }
             if visits == 1 && anchored {
                 if let Some(bound) = &self.long_orders {
-                    let new = final_holder_slot.map_or(Some(0), |slot| bound.new_in_station(&mut top.state, slot, shifts[0].start, seconds));
-                    if let Some(new) = new {
-                        let max = new.saturating_add(premium_on_hand).saturating_add(bound.imported_clocks).saturating_add(i64::from(prior_holder));
-                        order_budget = order_budget.min(max);
+                    if let Some((broad, fixed_crew)) = possible_new {
+                        let credit = premium_on_hand.saturating_add(bound.imported_clocks)
+                            .saturating_add(i64::from(prior_holder));
+                        let before = order_budget.min(broad.saturating_add(credit));
+                        order_budget = before.min(fixed_crew.saturating_add(credit));
+                        terminal_trade_premium_reduction = before.saturating_sub(order_budget);
                     }
                 }
             }
@@ -1433,6 +1460,7 @@ impl Envelope {
                 qualified_stock.get().map_or(top.bars, |stock| stock.min(top.bars))
             } else { top.bars },
             opening_trade_premium_reduction,
+            terminal_trade_premium_reduction,
             cash_bands: cash_bands_report,
             top,
         }

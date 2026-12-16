@@ -1106,6 +1106,8 @@ pub(crate) struct FirstTurnBoundary {
     greatest_gross_cash_cap_reduction: i64,
     coupled_opening_trade_frames: usize,
     greatest_opening_premium_reduction: i64,
+    coupled_terminal_trade_frames: usize,
+    greatest_terminal_premium_reduction: i64,
     cuts_below_cash_floor: usize,
     greatest_cash_upper_at_cut: Option<i64>,
 }
@@ -2250,6 +2252,11 @@ pub(super) fn run(
                             first_boundary.greatest_opening_premium_reduction = first_boundary.greatest_opening_premium_reduction
                                 .max(group.opening_trade_premium_reduction);
                         }
+                        if depth > 0 && group.terminal_trade_premium_reduction > 0 {
+                            first_boundary.coupled_terminal_trade_frames += 1;
+                            first_boundary.greatest_terminal_premium_reduction = first_boundary.greatest_terminal_premium_reduction
+                                .max(group.terminal_trade_premium_reduction);
+                        }
                         group.possible.then_some(group.rank)
                     });
                     if frame.choices_first && cached.is_none() {
@@ -2273,6 +2280,11 @@ pub(super) fn run(
                         first_boundary.coupled_opening_trade_frames += 1;
                         first_boundary.greatest_opening_premium_reduction = first_boundary.greatest_opening_premium_reduction
                             .max(conditional.opening_trade_premium_reduction);
+                    }
+                    if depth > 0 && conditional.terminal_trade_premium_reduction > 0 {
+                        first_boundary.coupled_terminal_trade_frames += 1;
+                        first_boundary.greatest_terminal_premium_reduction = first_boundary.greatest_terminal_premium_reduction
+                            .max(conditional.terminal_trade_premium_reduction);
                     }
                     if dominated(conditional.possible.then_some(conditional.rank)) {
                         opening_staff_pruned += 1;
