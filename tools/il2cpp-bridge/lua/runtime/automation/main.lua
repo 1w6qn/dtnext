@@ -737,7 +737,7 @@ handlers.blackstream_map=function(p)
     for key,value in pairs(zones) do if not zoneKey or key>zoneKey then zone=value; zoneKey=key end end
   end
   if not zone then return {available=false,reason='当前层没有可读地图'} end
-  local nodes={}; local nodeMap={}
+  local nodes={}; local nodeMap={}; local missingVisibility=0
   dictPairs(get(zone,'nodes'),256,function(index,node)
     local pos=get(node,'pos') or {}
     local x=tonumber(get(pos,'x')); local y=tonumber(get(pos,'y'))
@@ -754,8 +754,12 @@ handlers.blackstream_map=function(p)
           if lx and ly then nextLines[#nextLines+1]={x=lx,y=ly} end
         end
       end
+      -- 旧模型可能没有 visibility。保留“未知”，不能让空值被枚举转换成 0。
+      local rawVisibility=get(node,'visibility')
+      local visibility=rawVisibility~=nil and enumNumber(rawVisibility) or nil
+      if visibility==nil then missingVisibility=missingVisibility+1 end
       local row={index=tonumber(index) or x*100+y,x=x,y=y,type=value,typeName=name,symbol=symbol,
-        fts=tonumber(get(node,'fts')) or 0,visibility=enumNumber(get(node,'visibility')) or 0,
+        fts=tonumber(get(node,'fts')) or 0,visibility=visibility,
         stage=tostring(get(node,'stage') or ''),next=nextLines}
       nodes[#nodes+1]=row; nodeMap[nodeKey(x,y)]=row
     end
@@ -843,6 +847,7 @@ handlers.blackstream_map=function(p)
     template and template.id or '未匹配构造模板')
   local legend='S起点 @当前 F终点/首领 B作战 E紧急 $商店 R休整 ?不期而遇 T宝箱 W得偿 P通道 M任务 O门；小写=已访问'
   local lines={title,table.concat(grid,string.char(10)),legend}
+  if missingVisibility>0 then lines[#lines+1]='可见性未知的节点数 '..missingVisibility end
   for i=1,math.min(#rows,16) do
     local row=rows[i]
     lines[#lines+1]=string.format('%s (%d,%d) %s%s',row.symbol,row.x,row.y,row.typeName,
@@ -852,7 +857,8 @@ handlers.blackstream_map=function(p)
   return {available=true,theme=theme,zone={key=zoneKey,id=get(zone,'id'),nodes=#nodes,edges=#edges},
     cursor={x=cx,y=cy},template=template and {id=template.id,source=template.source,layer=template.layer,
       terminals=template.terminals,terminalType=template.terminalType,fixed=template.fixed,approximate=approximate} or nil,
-    grid=array(grid),legend=legend,nodes=array(rows),nodeCount=#nodes,edgeCount=#edges,text=text}
+    grid=array(grid),legend=legend,nodes=array(rows),nodeCount=#nodes,edgeCount=#edges,
+    missingVisibility=missingVisibility,text=text}
 end
 local function listCount(value)
   if not value then return 0 end

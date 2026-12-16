@@ -57,6 +57,7 @@ try {
 } catch { $pluginMessage = $_.Exception.Message }
 $instances = @(Get-Process Arknights -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq (Join-Path $path 'Arknights.exe') })
 [ordered]@{ found=$true; path=$path; version=$version; versionMessage=$versionMessage; resourceVersion=$resourceVersion; resourceVersionMessage=$resourceVersionMessage; source=$source;
+    sampledAtMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     resourceToolsMissing=$resourceToolsMissing; bridgeStatus=$bridgeStatus; bridge=$bridge; running=($instances.Count -gt 0);
     pid=if ($instances.Count -eq 1) { $instances[0].Id } else { $null };
     configuredPlugins=$plugins; pluginMessage=$pluginMessage } | ConvertTo-Json -Depth 8

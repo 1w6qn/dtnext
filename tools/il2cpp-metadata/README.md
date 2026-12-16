@@ -37,7 +37,8 @@ cargo run -q -p il2cpp-metadata -- exports --dll $dll --filter il2cpp_ --limit 1
 cargo run -q -p il2cpp-metadata -- api --dll $dll        # 35 个桥 API 是否齐全
 
 # 用同一构建的元数据与 DLL 核对覆盖率、导出和查询结果
-./dev.ps1 run il2cpp-metadata coverage --dll $dll --json
+./dev.ps1 run il2cpp-metadata coverage --dll $dll --json > tmp/coverage.json
+./dev.ps1 run il2cpp-metadata coverage --dll $dll --profile tools/il2cpp-bridge/model-members.json --baseline tmp/coverage.json --json
 ./dev.ps1 run il2cpp-metadata dump --dll $dll --out tmp/bound.json
 ./dev.ps1 run il2cpp-metadata find-fields --contains UITextSlider --dll $dll
 ./dev.ps1 run il2cpp-metadata find-returns --contains PlayerData --dll $dll --json
@@ -54,10 +55,19 @@ Windows 专用的 `runtime` 仅提供文本输出。
 `images` 按元数据顺序列出，`slot` 是注册表的原始槽位。模块名称必须双向唯一，排序后的序号不能当作镜像号。
 `moduleIssues` 记录原始槽位及原因。镜像名匹配成功时，方法表仍可能缺少磁盘数据。
 
+`coverage` 另有两个可选参数。
+
+- `--baseline` 读取同一元数据版本的历史 JSON。两份输入文件的 SHA-256 都匹配时 `sameBuild` 为真，旧报告缺少指纹时为 `null`。计数差值为当前减基线，镜像按唯一名称比较状态。缺少布局统计时 `fieldLayoutDeltas` 为 `null`。请勿将输出重定向到基线文件。
+- `--profile` 按[桥的成员清单](../il2cpp-bridge/model-members.json)核对类型直接声明的公开实例字段或零参数 getter。按组查看 `members` 中的缺失、重名或不可读项。此项只核对声明，无法证明运行时行为。
+
+`fieldOffsets` 统计能否读取原始偏移。`fieldLayout` 分实例、静态、线程静态和常量，按字段宽度和对应存储区检查范围。状态区分已核实、无需存储、信息不足和确认越界。`type` 的 `fields[].layout` 和 `dump` 的字段 `binding.layout` 保留逐项结论，解析错误也会随对应绑定导出。
+
 2026-12-16 对[这组 Windows x64 文件](../../docs/research/airl-bridge.md)按 SHA-256 核对后离线复查，元数据版本 29。
 95 个镜像全部匹配，52,271 个类型、384,209 个字段、329,662 个返回值和 288,244 个参数解析成功。
-309,048 个方法有可用本地地址。20,612 项为 `no_native_body`（空指针），另有 2 项属于 `enum2int.dll`，其方法表位于没有文件数据的区域（`method_table_not_file_backed`）。
-后两类的 `rva` 为 `null`，具体原因见 `unavailable`。这些数字仅适用于该构建。
+334,619 个字段通过范围核对，43,111 个为常量，5,468 个缺少开放泛型布局，1,011 个缺少泛型值类型尺寸。未发现确定越界的字段。
+
+309,048 个方法有可用本地地址。空槽按[方法标志](https://learn.microsoft.com/en-us/dotnet/api/system.reflection.methodattributes)、[实现标志](https://learn.microsoft.com/en-us/dotnet/api/system.reflection.methodimplattributes)及泛型声明归类，包含抽象方法 8,045 个、运行时实现 298 个、泛型方法 2,464 个、泛型类型的方法 9,804 个，另有 1 个原因不明（`no_native_body`）。
+`enum2int.dll` 还有 2 项方法表缺少磁盘数据（`method_table_not_file_backed`）。上述缺少地址的项均保留 `rva: null` 和 `unavailable` 原因。这些数字仅适用于该构建。
 
 ## 性能
 

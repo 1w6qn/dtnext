@@ -7,11 +7,11 @@ F8 →「日常」→「MAA 集成」。公招提示和作业统一由 `maa` 管
 
 顶部六个标签按用途分组：战斗（原生代理、复刻、悖论）、作业（日常编队作业的导入与执行）、日常（领取、公招与信用）、基建（待办和换班）、工具（主题、退出与导出）、设置（各模块参数）。进入时默认显示「战斗」。运行中的任务在各任务页优先显示；设置以外不显示恢复默认按钮。
 
-仍使用合并前配置的用户，可先备份配置并将要保留的项移到 `plugins.maa`：`plugins.battle-copilot` 的 `enabled` 对应 `copilotEnabled`，`plugins.recruit-helper` 的 `enabled` 对应 `recruitOverlay`，其余 MAA 选项同名。旧配置段不再自动导入；已有 `plugins.maa` 不受影响。
-现有 `maa_state`、`maa_import`、`maa_action` 操作保留；新增 `maa_capabilities` 和 `maa_task`。
+配置位于 `plugins.maa`，其中 `copilotEnabled` 控制作业，`recruitOverlay` 控制公招提示。
+可用接口包括 `maa_state`、`maa_import`、`maa_action`、`maa_capabilities` 和 `maa_task`。
 
 - **原生代理（Fight）**：可从当前预览开始，或按关卡代码／ID 自动选关。支持已开放、已解锁且已有原生代理的理智关卡。回到 MAA 设置选 1～99 次并显式点开始。插件按关卡与难度固定本次范围，从原生预览、编队、战斗到结算；收到正常胜利结算才计数。停止不撤销已经提交的战斗。默认理智不足即停；也可启用手动恢复暂停。默认不自动使用药剂，始终不使用源石。失败或关卡变化会停止。
-- **作业（Copilot）**：顶部的「作业」进入原作业导入和执行界面。不能与原生代理同时运行。
+- **作业（Copilot）**：在「作业」中导入和执行作业。不能与原生代理同时运行。
 - **奖励（Award）**：支持日常、周常、主线、邮件和签到的单次原生操作。邮件、签到需先打开对应页面；提交不代表到账。
 - **公招（Recruit）**：在原生公招槽列表打开 MAA，选择「预览空闲槽」逐槽查看，或显式选择「开始招募」使用普通许可证。默认九小时、标签保留时至少四星；遇到特殊标签或不达星级的槽会跳过。队列只处理开始时确认空闲的槽，原生槽进入招募中才记作已提交。可复制逐槽结果；「停止公招队列」不会撤销已提交操作。
 - **信用商店（Mall）**：从打开的信用商店读取货架，按指定优先级、单价上限与预算购买，每个商品一次一份，只使用信用。也可从自己的会客室领取昨日信用，从好友页按游戏的「下一位」连续访问。
@@ -23,7 +23,7 @@ Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
 Infrast 已有原生分房换班，但尚未对齐 MAA 的效率优化与跨设施技能组合，不会自动换配方。未实现 StartUp、Roguelike、Reclamation、StrongholdProtocol、
-SSSCopilot、ParadoxCopilot、SingleStep、Custom、VideoRecognition。
+SSSCopilot、SingleStep、Custom、VideoRecognition。悖论模拟通过下文的 `Paradox` 任务处理，仅支持可按普通作业动作解析的 `ParadoxCopilot` 数据。
 没有接入 OCR、ADB 或坐标点击作为回退。
 
 
@@ -121,7 +121,7 @@ F8 → 日常 → MAA 集成 →「工具」→「复制干员养成 JSON」，�
 只从当前自有干员匹配作业及候选组，按作业选择携带技能；不开借用助战，不自动培养干员或购买任何资源。
 
 **找作业并开打（Windows）**：打开已解锁关卡的预览或编队页，选好难度，在 MAA 作业页点「找作业并开打」（或调用 maa_action 的 search_start）。按当前关卡 ID 查 PRTS Plus 的公开作业，按浏览量顺序核对前 24 份可用结果；完整详情会经过现有动作、难度、干员、技能与编队预检。找到合适的作业后使用 MAA 设置中已允许自动配置的编队和作战次数，显示 maa:// 来源。找不到、离开关卡或停止检索时不开战；已开战则沿用原来的停止语义。不解析作者说明为操作，不自动借助战、补理智或降低要求。只能确认脚本中显式、且客户端可验证的条件，不能保证实战阵容一定通关。
-**自动编队会修改并在正常开战时保存所选队伍，默认第 4 队。** 关闭自动编队时保留队伍内容，但仍核对干员和技能。
+**自动编队会修改并在正常开战时保存所选队伍，默认第 4 队。** 关闭自动编队时保留队伍内容。两种模式都先根据自有干员当前选用的模组筛选，再核对实际槽位的干员、技能、练度和模组要求。因此，只有编队槽位满足模组要求时，作业可能在初筛被跳过。
 开始前的队伍预检只读；未提交开战前取消会尝试回退本次仍持有的本地编队修改。
 次数及队伍选择在本次任务开始时固定；修改设置影响下次启动。理智不足或弹出恢复界面时停止，不使用药剂／源石。
 原生游戏的连续代理次数须先设为 1；MAA 管理自己的循环，不与原生多次代理叠加。适配器会通过正常开关关闭原生代理。
@@ -181,12 +181,15 @@ MAA 坐标 `[x,y]` 固定映射为原生 `row = height - 1 - y, col = x`，不�
 
 ### 练度与模组
 
-普通作业的 `requirements` 按[MAA 战斗流程协议](https://docs.maa.plus/zh-cn/protocol/copilot-schema.html)解析。
+普通作业和悖论模拟的 `requirements` 按[MAA 战斗流程协议](https://docs.maa.plus/zh-cn/protocol/copilot-schema.html)解析。
 `elite`、`level`、`skill_level` 接受 -1 表示不限。编队时技能等级取当前形态的通用等级加所选技能的专精等级，战斗时核对实际携带技能。
 `module` 的 -1 表示不限，0 要求不使用进阶模组，1 至 5 依次匹配内容包 `typeName2` 的 X、Y、A、D、B。初始证章按无模组处理。只检查已携带的模组，不代为切换。
 
 本桥额外支持 `module_level` 和 `potential` 的最低要求。潜能按 `potentialRank + 1` 比较，别名 `potentiality` 与原字段冲突时拒绝导入。无模组不能同时要求正模组等级。缺少可核实数据时跳过该候选或停止校验。
-2026-12-16 在 Windows v29 元数据中核对了字段，并用 Lua 5.4 模拟了五类模组和技能、潜能的边界值。真实编队和战斗仍待验收。
+
+悖论关卡预览只核对主角。存在职业或练度要求时，按预览实例找到自有干员的当前形态，核对预览技能槽与已解锁的技能 ID。模组要求取当前形态的选用模组，读不到选择时连 `module=0` 也无法确认。预览不借用普通编队的槽位，也不把预设队友当成自有干员。进战后依照实际卡组再次匹配全部要求。
+
+同一群组里指向主角的不同名称分别校验。没有符合要求的主角候选、合格候选指向不同技能，或多个独立请求都指定主角时，跳过这份作业。预览有多个技能时必须有明确的技能序号。
 
 ## 条件、计时与停止
 
@@ -243,7 +246,6 @@ F8 的 MAA 设置中可从剪贴板保存候选（每行一个），然后执行
 - 不支持任意 `Click`、`Swipe`、特殊模式 `DrawCard`、检查重开等动作。
   遇到未知或未适配动作会拒绝整份导入，不跳过它继续部署。
 - 不支持 `skill_usage=3` 自动判断时机。自动触发类技能请使用 `skill_usage=0`，由游戏处理。
-- 普通作业遇到无法核实的练度或模组要求会拒绝该候选。悖论模拟的预览仍不支持额外练度条件。
 - 动态召唤物名称与编队外卡牌不做推断；未声明名称须能在当前卡组中唯一绑定，或先经 `SetUnitLocation` 明确绑定场上单位。
   当前客户端没有部署 `None` 朝向，包含该朝向的作业在开始前会拒绝。
 - 使用 `SpeedUp` 前必须关闭自定义倍速／子弹时间，原生档位与实际倍率必须同时是已核实的 1× 或 2×。
@@ -263,26 +265,12 @@ F8 的 MAA 设置中可从剪贴板保存候选（每行一个），然后执行
 - `lua/builtin/maa/lua/maa_schema.lua`：数据规范化、资源上限与能力检查。
 - `lua/builtin/maa/lua/maa_runner.lua`：条件、延时、单步调度、技能策略和生命周期。
 - `lua/builtin/maa/lua/maa_native.lua`：普通战斗快照、编队绑定、坐标、原生 PlayerOp 队列与状态确认。
-- `lua/builtin/maa/lua/maa_navigation.lua`：原生选关路由、编队模型、正常保存开战、原生结算入口与只读资源预检。
+- `lua/builtin/maa/lua/maa_navigation.lua`：选关、编队、练度校验、结算入口与只读资源预检。
+- `lua/builtin/maa/lua/maa_paradox.lua`：悖论关卡候选、主角预览匹配和首通确认。
 - `lua/builtin/maa/lua/maa_campaign.lua`：有限次数、每轮身份、结果关联、阶段票据、暂停停止和失败清理。
-- `lua/builtin/maa/lua/builtin/maa/lua/maa_copilot.lua`：两种显式开始方式、暂停、停止、导入任务与连续作战生命周期；`lua/builtin/maa/main.lua` 统一注册 MAA。
+- `lua/builtin/maa/lua/maa_copilot.lua`：开始、暂停、停止、导入任务与连续作战生命周期。由 `lua/builtin/maa/main.lua` 统一注册 MAA。
 - `lua/ui/overlay.lua`、`lua/runtime/plugins/manager.lua`：MAA 集成的管理配置界面。
 
-## 验证
+## 验证范围
 
-~~~powershell
-cargo test -p il2cpp-bridge --lib plugin::copilot_import -- --test-threads=1
-cargo test -p il2cpp-bridge --test standalone_runtime standalone_runtime_maa -- --test-threads=1
-cargo test -p il2cpp-bridge -- --test-threads=1
-cargo fmt -p il2cpp-bridge -- --check
-cargo build -p il2cpp-bridge
-~~~
-
-隔离测试覆盖真实 Rust 导入接口到 Lua 数据、schema 到 runner 到适配器的动作链、
-原生命令去重／确认、暂停、跨战斗停止、技能策略别名、失败恢复、界面生命周期与帧驱动启停。
-当前二进制的坐标和普通倍率契约另由原生元数据、方法体及自建对象核对。
-这些验证不等于真实战斗抄作业验收；本次自动测试没有启动真实战斗、执行真实作业或消耗游戏资源。
-
-2026-11-15 自动选关与新增动作版本完整回归 **123 项通过，0 失败、0 忽略**，含 52 项独立 IL2CPP/xLua 宿主测试；
-其中 MAA 专项 7 项、导入模块单元测试 10 项均已计入总数。格式检查和 DLL 构建通过。
-新增测试覆盖两轮菜单／战斗／结算闭环、任务暂停与停止、失败／资源门控、身份冲突、结果尚未就绪及持续加载超时。
+2026-12-16 的 Windows v29 元数据核对和 Lua 5.4 离线模拟覆盖了普通作业的五种模组、技能等级与潜能边界。悖论预览另用模拟数据核对了主角身份、技能与练度、群组冲突及缺失字段，并检查普通编队槽位与干员默认模组不一致时的判定。真实客户端的预览数据、实际编队与战斗结果仍待验收。

@@ -133,38 +133,80 @@ local function detail(p,row)
   check(count and idx and idx>=0 and idx<count and B.number(list[idx])==row.instId,'悖论预览干员实例不符')
   return vm,hand
 end
-local function chooseSkill(vm,row,plan)
+local function previewCard(data,row)
+  if not data then return end
+  local card,ambiguous
+  N.eachOwned(data,function(player)
+    return get(player,'charId')==row.charId or B.number(get(player,'instId'))==row.instId
+  end,function(key,player,storedKey)
+    if card or key~=row.instId or tonumber(storedKey)~=key or get(player,'charId')~=row.charId then
+      ambiguous=true; return
+    end
+    card=N.ownedCard(key,player)
+  end)
+  if ambiguous or not card or get(card,'charId')~=row.charId then return end
+  local tmpl=get(card,'tmplId')
+  if tmpl==nil or tmpl=='' or tmpl==row.charId then return card end
+end
+local function chooseSkill(vm,row,plan,data)
   local T=CS.Torappu
   local chr=T.CharacterDB.instance.data
   local found,record=chr:TryGetValue(row.charId)
   if not found then return nil end
   local name=get(record,'name'); local group=get(vm,'skillGroupModel')
   if not group then return nil end
-  local want
-  local function match(op)
-    if op.name~=name and op.name~=row.charId and op.name~=get(record,'appellation') then return true end
-    local req=op.requirements or {}
-    if (req.skill_level or 0)>0 or (req.module~=nil and req.module>=0) or (req.module_level or 0)>0
-      or (req.potential or 0)>0 or (req.elite or 0)>0 or (req.level or 0)>0 then return false end
-    if op.skill and op.skill>0 then
-      if want and want~=op.skill then return false end
-      want=op.skill
-    end
-    return true
-  end
-  for _,op in ipairs(plan.opers) do if not match(op) then return nil end end
-  for _,g in ipairs(plan.groups) do
-    for _,op in ipairs(g.opers) do if not match(op) then return nil end end
-  end
   local skills=get(group,'skills')
   local n=B.number(get(skills,'Length'))
-  if not n or n<0 or n>3 then return nil end
-  if n==0 and not want then return true end
-  if not want and n==1 then want=1 end
-  if not want or want>n then return nil end
-  local skill=skills[want-1]
-  if not get(skill,'id') or get(skill,'isUnlocked')~=true then return nil end
-  return true,skill.id
+  if not n or n%1~=0 or n<0 or n>3 then return nil end
+  -- 同一群组内的别名是候选。两个独立请求不能同时占用主角。
+  local request,candidates=nil,{}
+  local function include(op,owner)
+    if op.name~=name and op.name~=row.charId and op.name~=get(record,'appellation') then return true end
+    if request and request~=owner then return false end
+    request=owner
+    candidates[#candidates+1]=op
+    return true
+  end
+  for _,op in ipairs(plan.opers) do if not include(op,op) then return nil end end
+  for _,g in ipairs(plan.groups) do
+    for _,op in ipairs(g.opers) do if not include(op,g) then return nil end end
+  end
+  if not request then candidates[1]={} end
+  local card,checked
+  local function match(op)
+    local want=op.skill or 0
+    if want==0 and n==1 then want=1 end
+    if want>n or (want==0 and (n>0 or (op.skill_usage or 0)>0)) then return false end
+    local id
+    if want>0 then
+      local skill=skills[want-1]
+      id=get(skill,'id')
+      if type(id)~='string' or id=='' or get(skill,'isUnlocked')~=true then return false end
+    end
+    local req=op.requirements or {}
+    local module=(req.module or -1)>=0 or (req.module_level or 0)>0
+    if op.role or module or (req.skill_level or 0)>0 or (req.potential or 0)>0
+      or (req.elite or 0)>0 or (req.level or 0)>0 then
+      if not checked then
+        local ok,value=pcall(previewCard,data,row)
+        checked=true
+        if ok then card=value end
+      end
+      if not card or (module and get(card,'equipId')==nil) then return false end
+      local valid,_,actual=N.checkCard(card,op,card,math.max(0,want-1))
+      if not valid or actual~=id then return false end
+    end
+    return true,id
+  end
+  local matched,selected
+  for _,op in ipairs(candidates) do
+    local ok,id=match(op)
+    if ok then
+      if matched and selected~=id then return nil end
+      matched,selected=true,id
+    end
+  end
+  return matched,selected
 end
 local function launch(vm,hand,skill)
   local H=CS.Torappu.UI.HandBook.HandBookUtil
@@ -186,7 +228,7 @@ local function battle(j)
 end
 local function step(j)
   local T=CS.Torappu;local U=T.UI
-  local uid=session(); check(uid==j.uid,'悖论模拟期间游戏账号已变化')
+  local uid,data=session(); check(uid==j.uid,'悖论模拟期间游戏账号已变化')
   check(B.clock()<j.deadline,'等待原生悖论界面或网络超时；不会重复操作')
   local p,name=page()
   if j.phase=='next' then
@@ -220,7 +262,7 @@ local function step(j)
           enter(j);phase(j,'prepare',20);return
         end
         if stable(p) and not DTNEXT_MAA_MALL.blocked() then
-          local vm,hand=detail(p,j.row);local ok,skill=chooseSkill(vm,j.row,plan)
+          local vm,hand=detail(p,j.row);local ok,skill=chooseSkill(vm,j.row,plan,data)
           if ok then
             request('clear');j.jobId=nil;j.plan=plan
             check(stageStatus(j.row.charId)==enum('UNLOCKED'),'开战前已不符合首通条件')
@@ -232,7 +274,7 @@ local function step(j)
     j.cursor=j.cursor+1
     local id=j.ids and j.ids[j.cursor]
     if type(id)~='number' or j.cursor>12 then
-      request('clear'); return skip(j,'没有适配当前关卡、动作及技能的作业')
+      request('clear'); return skip(j,'没有适配当前关卡、动作、技能及练度的作业')
     end
     j.jobId=request('load',{kind='text',input=tostring(id)}).id
     j.searchStage='candidate';j.candidate=id
@@ -241,9 +283,9 @@ local function step(j)
     local vm,hand=detail(p,j.row)
     if not vm then return end
     j.ownsPage=true;j.preview=p
-    local ok,skill=chooseSkill(vm,j.row,j.plan)
+    local ok,skill=chooseSkill(vm,j.row,j.plan,data)
     if not ok then
-      if type(j.ids[j.cursor+1])~='number' or j.cursor>=12 then return skip(j,'作业技能要求无法满足或核实') end
+      if type(j.ids[j.cursor+1])~='number' or j.cursor>=12 then return skip(j,'作业技能或练度要求无法满足或核实') end
       j.cursor=j.cursor+1
       j.jobId=request('load',{kind='text',input=tostring(j.ids[j.cursor])}).id
       j.searchStage='candidate';phase(j,'candidate',60);return

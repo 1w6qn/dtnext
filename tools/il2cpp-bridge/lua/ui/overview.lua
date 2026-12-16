@@ -194,7 +194,7 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
     end
     info[#info+1]='S起点 @当前 F终点 B作战 E紧急 $商店 ?事件'
     info[#info+1]='小写=已访问 · d=距起点步数'
-    info[#info+1]=''
+    info[#info+1]=(result.missingVisibility or 0)>0 and ('可见性未知的节点数 '..result.missingVisibility) or ''
     local rows=result.nodes or {}
     for i=1,math.min(#rows,12) do
       local row=rows[i]

@@ -1,0 +1,19 @@
+{
+  "account": {
+    "Torappu.PlayerDataModel": ["status", "troop", "inventory", "recruit", "building", "checkIn"],
+    "Torappu.PlayerStatus": ["nickName", "level", "ap", "maxAp"],
+    "Torappu.PlayerRecruit": ["normal"]
+  },
+  "maa": {
+    "Torappu.PlayerCharacter": ["instId", "charId", "evolvePhase", "level", "potentialRank", "mainSkillLvl"],
+    "Torappu.UI.CharacterCardViewModel": ["skills", "mainSkillLvl", "equipId", "equips", "potentialRank"],
+    "Torappu.UI.Squad.SquadItemStruct": ["cardModel", "skillIndex", "equipId"],
+    "Torappu.UniEquipData": ["uniEquipId", "type", "typeName2"]
+  },
+  "blackstream": {
+    "Torappu.PlayerDataModel": ["rlv2"],
+    "Torappu.PlayerRoguelikeV2": ["current"],
+    "Torappu.PlayerRoguelikeV2Zone": ["nodes"],
+    "Torappu.PlayerRoguelikeNode": ["pos", "type", "fts", "visibility", "stage", "next"]
+  }
+}

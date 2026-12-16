@@ -2,10 +2,7 @@
 
 ## 入口
 
-按 F8 打开「战斗辅助」，在「随机序列设置」中开启「启用随机序列查看」，点右上「随机序列」查看预测。
-功能已启用时，也可从「战斗辅助」分组目录右上直接进入「随机序列」。
-战斗顶部原生控制栏的设置入口也可打开同一个战斗辅助页面。
-沿用现有管理器，不创建新的常驻浮窗；F8 可随时收起。
+设置与场景信息的显示位置见[原生工具箱](overlay-ux-2026-11-18.md)。
 
 默认关闭随机序列功能，默认不允许修改。查看不要求暂停。
 重要流与次要流分别对应静态 `BattleController.randomImp`、`randomTrivial`。
@@ -80,7 +77,7 @@ LegacyRandom 活动状态是 `inext`、`inextp` 和 `SeedArray`，初始活动�
 通过字段访问和原生类型识别，不写死内存偏移。
 状态摘要仅用于显示；状态等价校验逐项比较完整状态，不依赖摘要碰撞概率。
 预览副本通过 FormatterServices 纯分配并完整初始化字段，不调用会消耗系统默认种子链的
-LegacyRandom 默认基类构造器。原生测试同时检查系统全局／线程默认生成器对象与完整状态不变。
+LegacyRandom 默认基类构造器。2026-11-15 的原生测试还检查了系统全局／线程默认生成器对象与完整状态不变。
 显式种子重置仍使用原生同型构造器；Legacy 的未使用基类状态因此由原生默认初始化。
 
 相关代码：
@@ -90,18 +87,9 @@ LegacyRandom 默认基类构造器。原生测试同时检查系统全局／线�
 - `lua/runtime/plugins/manager.lua`、`src/plugin/config.rs`：战斗子插件和持久化的界面参数。
 - `lua/ui/overlay.lua`：现有战斗辅助管理器中的按需子页。
 
-## 验证方式
+## 2026-11-15 独立宿主验证记录
 
-所有自动测试在独立的 IL2CPP/xLua 宿主中创建自有 RNG 对象，不操作真实战场。
-
-~~~powershell
-cargo test -p il2cpp-bridge --test battle_rng_native_runtime -- --test-threads=1 --nocapture
-cargo test -p il2cpp-bridge --test standalone_runtime standalone_runtime_battle -- --test-threads=1
-cargo test -p il2cpp-bridge --test standalone_runtime standalone_runtime_overlay_lifecycle -- --exact --test-threads=1
-cargo test -p il2cpp-bridge -- --test-threads=1
-cargo fmt -p il2cpp-bridge -- --check
-cargo build -p il2cpp-bridge
-~~~
+当时的自动测试在独立的 IL2CPP/xLua 宿主中创建自有 RNG 对象。相关测试入口已移除。
 
 原生测试覆盖两种实现、边界种子、混合调用一致性、Dice float 容差、
 零消耗区间、源状态不变、完整恢复、坏状态及失败回滚。
@@ -109,8 +97,7 @@ cargo build -p il2cpp-bridge
 生命周期 fixture 覆盖暂停门控、跨场／跨流、重载和错误恢复。
 管理器 fixture 覆盖动作不持久化，UI fixture 覆盖低频可见采样、空闲无 UI 分配或文字写入。
 
-真实战斗中的布局、当前模式的流类型及官方热更新状态仍需用户正常进入战斗后验收；
-自动验证不启动游戏、不登录、不进入或改变一场真实战斗。
+当时未启动游戏，未验证真实战斗布局、各模式的流类型或官方热更新状态。
 
 2026-11-15 完整回归 **104 项通过，0 失败、0 忽略**，其中独立 IL2CPP/xLua 45 项、
 TCP 原生 4 项；新增 RNG 原生测试内含 12,708 个断言。

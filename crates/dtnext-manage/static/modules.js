@@ -71,28 +71,52 @@ function putFields(list, fields) {
   list.replaceChildren(...nodes);
 }
 
-function bridgeSnapshot(json) {
-  const data = json?.ok === true ? json.data : json;
-  if (!data || typeof data !== "object" || json.ok === false) return null;
+const bridgeCapabilities = [
+  ["luaPlugins", "Lua 插件"], ["touchOverlay", "触屏浮层"],
+  ["keyboardShortcuts", "键盘快捷键"], ["maaOnlineImport", "MAA 在线导入"],
+];
+const bridgeDate = new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "medium"});
+
+function bridgeSampleFields(ms, readAt) {
+  if (ms == null) return [["采样时间", "未记录，时效未知"]];
+  if (!Number.isSafeInteger(ms) || ms <= 0 || !Number.isFinite(new Date(ms).getTime())) {
+    return [["采样时间", "时间无效，时效未知"]];
+  }
+  return [
+    ["采样时间", bridgeDate.format(ms)],
+    ["读取时距采样", ms > readAt ? "采样晚于读取，请核对时钟" : formatUptime((readAt - ms) / 1000)],
+  ];
+}
+
+function bridgeSnapshot(json, readAt) {
+  if (!json || typeof json !== "object" || ("ok" in json && json.ok !== true)) return null;
+  const data = json.ok ? json.data : json;
+  if (!data || typeof data !== "object") return null;
   const count = (n) => Number.isSafeInteger(n) && n >= 0;
+  const platformName = (os) => ["windows", "android", "linux", "macos"].includes(os) ? os : "未知";
+  const sample = bridgeSampleFields(data.sampledAtMs, readAt);
+  const version = typeof data.bridgeVersion === "string" &&
+    /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[0-9A-Za-z.-]{1,24})?(?:\+[0-9A-Za-z.-]{1,24})?$/.test(data.bridgeVersion)
+    ? data.bridgeVersion : null;
   const caps = data.capabilities;
   if (typeof data.domainReady === "boolean" && count(data.apiCount) &&
       count(data.requests) && count(data.uptimeMs) && typeof caps?.platform === "string") {
-    const platform = ["windows", "android", "linux", "macos"].includes(caps.platform) ? caps.platform : "未知";
+    const platform = platformName(caps.platform);
     const arch = ["x86", "x86_64", "aarch64", "arm"].includes(caps.architecture) ? caps.architecture : "未知";
-    const available = (flag) => typeof flag === "boolean" ? (flag ? "支持" : "不支持") : "未知";
-    return {source: "桥运行状态 · info", fields: [
-      ["平台 / 架构", platform + " / " + arch],
+    const features = bridgeCapabilities.map(([key]) => typeof caps[key] === "boolean" ? caps[key] : null);
+    return {kind: "info", source: "桥运行状态 · info", platform, features, version, fields: [
+      ["平台 / 架构", platform + " / " + arch], ["桥包版本", version ?? "未知"], ...sample,
       ["运行域", data.domainReady ? "已就绪" : "未就绪"], ["API 数量", data.apiCount],
-      ["Lua 插件", available(caps.luaPlugins)], ["触屏输入", available(caps.touchOverlay)],
-      ["键盘快捷键", available(caps.keyboardShortcuts)], ["MAA 在线导入", available(caps.maaOnlineImport)],
+      ...bridgeCapabilities.map(([, label], i) => [label, features[i] === null ? "未知" : features[i] ? "支持" : "不支持"]),
       ["累计请求", data.requests], ["运行时间", formatUptime(data.uptimeMs / 1000)],
     ]};
   }
   if (Array.isArray(data.plugins) && data.count === data.plugins.length && count(data.eventCapacity) &&
       data.plugins.every((p) => typeof p?.name === "string" && ["builtin", "dynamic"].includes(p.kind))) {
     const builtin = data.plugins.filter((p) => p.kind === "builtin").length;
-    return {source: "已加载插件 · plugins", fields: [
+    const platform = platformName(data.platform);
+    return {kind: "plugins", source: "已加载插件 · plugins", platform, version, fields: [
+      ["平台", platform], ["桥包版本", version ?? "未知"], ...sample,
       ["已加载", data.count],
       ["内置 / 动态", builtin + " / " + (data.count - builtin)], ["事件容量", data.eventCapacity],
     ]};
@@ -102,20 +126,56 @@ function bridgeSnapshot(json) {
   if (data.found === true && typeof data.running === "boolean" &&
       typeof data.bridgeStatus === "string" && Object.hasOwn(states, data.bridgeStatus) &&
       (configured === null || (Array.isArray(configured) && configured.every((p) => typeof p?.id === "string")))) {
-    const version = typeof data.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}$/.test(data.version);
-    return {source: "桌面检测 · client-inspect", fields: [
-      ["桥安装", states[data.bridgeStatus]],
-      ["客户端版本", version ? data.version : "未识别"], ["客户端进程", data.running ? "运行中" : "未运行"],
+    const clientVersion = typeof data.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}$/.test(data.version);
+    return {kind: "desktop", source: "桌面检测 · client-inspect", fields: [
+      ["桥安装", states[data.bridgeStatus]], ["客户端版本", clientVersion ? data.version : "未识别"],
+      ...sample, ["客户端进程", data.running ? "运行中" : "未运行"],
       ["插件配置项", configured?.length ?? "未读取"],
     ]};
   }
   return null;
 }
 
+function bridgeComparison(snapshots, infos) {
+  const hints = [];
+  const reports = snapshots.filter((s) => s.kind !== "desktop");
+  if (reports.length > 1) {
+    const versions = reports.map((s) => s.version).filter(Boolean);
+    if (new Set(versions).size > 1) hints.push("桥包版本不一致，请核对各份快照的版本。");
+    else if (versions.length === reports.length) hints.push("桥包版本号相同，仍无法确认来自同一构建或同一次运行。");
+    if (versions.length < reports.length) hints.push("有快照缺少有效桥包版本号，无法核对全部版本。");
+    const plugins = reports.find((s) => s.kind === "plugins");
+    if (plugins && plugins.platform !== "未知" && infos.every((s) => s.platform !== "未知" && s.platform !== plugins.platform)) {
+      hints.push("plugins 与 info 所报平台不同，请分开解读。");
+    }
+  }
+  if (reports.length && reports.length < snapshots.length) {
+    hints.push("桌面检测中的 Windows 客户端版本不参与桥包版本对照。配置项数不能代替已加载插件数。");
+  }
+  if (infos.length === 2) {
+    const windows = infos.find((s) => s.platform === "windows");
+    const android = infos.find((s) => s.platform === "android");
+    const differences = [];
+    let compared = 0;
+    bridgeCapabilities.forEach(([, label], i) => {
+      if (windows.features[i] === null || android.features[i] === null) return;
+      compared++;
+      if (windows.features[i] !== android.features[i]) {
+        differences.push(label + (windows.features[i] ? "仅 Windows 报告支持" : "仅 Android 报告支持"));
+      }
+    });
+    if (!compared) hints.push("两份 info 缺少可对照的能力声明。");
+    else hints.push("两份 info 有 " + compared + " 项能力可对照，" + (differences.join("，") || "所报支持情况相同") + "。");
+  }
+  return hints;
+}
+
 function clearBridgeSnapshots() {
   bridgeRevision++;
   $("bridgeFiles").value = "";
   $("bridgeSnapshots").replaceChildren();
+  $("bridgeHints").hidden = true;
+  $("bridgeHints").replaceChildren();
   $("bridgeClear").hidden = true;
   setText("bridgeStatus", "");
 }
@@ -124,31 +184,46 @@ async function readBridgeSnapshots() {
   const files = Array.from($("bridgeFiles").files);
   if (!files.length) return;
   clearBridgeSnapshots();
-  if (files.length > 3 || files.some((file) => file.size > 1024 * 1024)) {
-    setText("bridgeStatus", "一次最多选择 3 份快照，每份不超过 1 MiB。");
+  if (files.length > 4 || files.some((file) => file.size > 1024 * 1024)) {
+    setText("bridgeStatus", "一次最多选择 4 份快照，每份不超过 1 MiB。");
     return;
   }
   const revision = bridgeRevision;
   $("bridgeClear").hidden = false;
   setText("bridgeStatus", "正在读取快照…");
   try {
-    const snapshots = await Promise.all(files.map(async (file) => bridgeSnapshot(JSON.parse(await file.text()))));
+    const readAt = Date.now();
+    const snapshots = await Promise.all(files.map(async (file) => bridgeSnapshot(JSON.parse(await file.text()), readAt)));
     if (revision !== bridgeRevision) return;
     if (snapshots.includes(null)) {
       setText("bridgeStatus", "无法识别快照，请选择成功返回的 info、plugins 或 client-inspect JSON。");
       return;
     }
-    if (new Set(snapshots.map(({source}) => source)).size !== snapshots.length) {
-      setText("bridgeStatus", "请为每种来源只选择一份快照。");
+    const infos = snapshots.filter((s) => s.kind === "info");
+    if (infos.length > 1 && (infos.length !== 2 || !infos.some((s) => s.platform === "windows") ||
+        !infos.some((s) => s.platform === "android"))) {
+      setText("bridgeStatus", "同时查看两份 info 时，请分别选择 Windows 和 Android 的快照。");
       return;
     }
-    $("bridgeSnapshots").replaceChildren(...snapshots.map(({source, fields}) => {
+    if (["plugins", "desktop"].some((kind) => snapshots.filter((s) => s.kind === kind).length > 1)) {
+      setText("bridgeStatus", "plugins 和 client-inspect 各限一份快照。");
+      return;
+    }
+    const hints = bridgeComparison(snapshots, infos);
+    $("bridgeHints").replaceChildren(...hints.map((hint) => {
+      const item = document.createElement("li");
+      item.textContent = hint;
+      return item;
+    }));
+    $("bridgeHints").hidden = !hints.length;
+    const ordered = [...infos, ...snapshots.filter((s) => s.kind !== "info")];
+    $("bridgeSnapshots").replaceChildren(...ordered.map(({source, fields}) => {
       const list = document.createElement("dl");
       list.className = "module-fields";
       putFields(list, [["快照来源", source], ...fields]);
       return list;
     }));
-    setText("bridgeStatus", "已读取 " + files.length + " 份独立快照。刷新服务诊断不会更新快照。");
+    setText("bridgeStatus", bridgeDate.format(readAt) + " 读取 " + files.length + " 份独立快照，时间按浏览器本地时区显示。");
   } catch {
     if (revision === bridgeRevision) setText("bridgeStatus", "读取失败，请检查文件是否为有效的 UTF-8 JSON。");
   }

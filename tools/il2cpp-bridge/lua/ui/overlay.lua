@@ -72,27 +72,24 @@ local function built()
   return alive(M.font) and alive(M.numberFont)
 end
 
-local function discard(root,checked)
-  local function cleanup(action,...)
-    if checked then action(...) else pcall(action,...) end
-  end
-  if M.CancelHotkey then cleanup(M.CancelHotkey,M) end
-  if M.CloseMaaImport then cleanup(M.CloseMaaImport,M) end
-  if M.CloseBattleEdit then cleanup(M.CloseBattleEdit,M) end
+local function discard(root)
+  pcall(M.CancelHotkey,M)
+  pcall(M.CloseMaaImport,M)
+  pcall(M.CloseBattleEdit,M)
   root = root or M.root
   if alive(root) then
-    -- Destroy 延迟到帧末，先隐藏并停止根画布接收点击。
-    cleanup(function() root:SetActive(false) end)
-    cleanup(function() CS.UnityEngine.Object.Destroy(root) end)
+    -- Destroy 延迟到帧末，先让嵌入页停止接收点击。
+    pcall(function() root:SetActive(false) end)
+    pcall(function() CS.UnityEngine.Object.Destroy(root) end)
   end
   M.editor=nil; M.battleEditor=nil; M.dock=nil
   for _, key in ipairs(UI_FIELDS) do M[key] = nil end
   for _, key in ipairs(UI_BUTTONS) do M[key] = nil end
   pages:clear()
-  M.categoryButtons,M.controls,M.nav,M.rows,M.nodes={},{},{},{},{}
+  M.categoryButtons,M.controls,M.nav,M.rows={},{},{},{}
   M.boundCamera=nil;M.embeddedBounds=nil
   M.sweep=nil; M.descriptionColor=nil; M.paintedStatus=nil; M.paintedPage=nil
-  M.drag=nil; M.touchFinger=nil; M.touchWait=true
+  if TOUCH then M:CancelTouch(true) else M:CancelPointer(M.pointerDown==true) end
   M.alpha = 0
 end
 
@@ -313,6 +310,7 @@ function M:Mount(host,page)
   if not ok then M.visible=false;discard(root);error(err,0) end
 end
 function M:Select(id)
+  if (TOUCH and id=='hotkeys') or (not WINDOW and id=='window') then id='ui' end
   if not categoryForPage[id] then id=M.landingPage end
   local changed=M.selected~=id
   if changed and M.selected=='stronghold-helper' then M:ResetStrongholdView() end
@@ -517,7 +515,8 @@ DTNEXT_UI_STRONGHOLD(M,U,context,pages)
 DTNEXT_UI_LOCAL(M,U,context,pages)
 DTNEXT_UI_SERVER_CONSOLE(M,U,context,pages)
 pages:register('ui',{name='界面设置',
-  description='调整工具箱在游戏设置页内的比例、不透明度、刷新间隔和入口页。'})
+  description=TOUCH and '工具箱嵌入「其他」设置。触屏端通过场景按钮操作，不提供键位录制和窗口调整。'
+    or '工具箱嵌入「按键」设置。可调整显示比例、不透明度、刷新间隔和入口页。'})
 if WINDOW then pages:register('window',{name='游戏窗口',
   description='仅调整当前游戏。无需重启；全屏时请先在游戏设置切换到窗口模式。'}) end
 if not TOUCH then pages:register('hotkeys',{name='快捷键设置',
@@ -626,9 +625,11 @@ function M:Refresh(force)
   active(M.enableButton.go,plugin~=nil and not fullPage)
   for _,go in ipairs({M.detailStatus.gameObject,M.statusBox.gameObject,M.statusMark.gameObject}) do active(go,not fullPage) end
   if windowPage then text(M.detailStatus,WINDOW.status(M.windowSession))
+  elseif keyPage and not (dtnext and dtnext.hotkeys) then text(M.detailStatus,'当前桥不支持快捷键录制，请退出游戏并更新桥。')
   elseif keyPage then text(M.detailStatus,M.capture and '按下新快捷键，可带 Ctrl / Alt / Shift；Esc 取消' or M.hotkeyFeedback or
     (M.optionPage>=(M.directKeyPage or math.huge) and '直达键只展开或收起工具，不执行任务、录像或读档。' or '战斗快捷键需要先开启对应功能。'))
-  elseif not custom and not fullPage then text(M.detailStatus,plugin and plugin.status or (uiPage and '设置即时生效' or '')) end
+  elseif uiPage then text(M.detailStatus,'设置即时生效。缩放受原生设置区大小和最小可读尺寸限制。')
+  elseif not custom and not fullPage then text(M.detailStatus,plugin and plugin.status or '') end
   local switching=M.selected=='local-service' and snapshot and snapshot.serverSwitch
   local state=plugin and (plugin.error and 'red' or ((switching and switching.working) and 'yellow' or (plugin.enabled and 'blue' or 'dim'))) or 'yellow'
   if M.paintedStatus~=state then M.statusMark.color=tint(state); M.paintedStatus=state end
@@ -726,15 +727,18 @@ function M:FitSettings(host)
   local area=anchor and L:viewport(host,arr,anchor)
   if not area then return false end
   local a,b,c,d=area[1],area[2],area[3],area[4]
-  local factor=math.max(.65,math.min(1,tonumber((manager():Get('ui') or {}).scalePercent or 100)/100))
+  local mgr=manager()
+  local ui=mgr and mgr:Get('ui')
+  local factor=math.max(.65,math.min(1,(tonumber(ui and ui.scalePercent) or 100)/100))
   local fit=math.min((c-a)/M.panelWidth,(d-b)/M.panelHeight)
   if fit*arr.pixelScale<.36 then return false end
   local k=math.max(fit*factor,math.min(.45/arr.pixelScale,fit))
   local w,h=M.panelWidth*k,M.panelHeight*k
   local x,y=a+(c-a-w)*.5,d-(d-b-h)*.5
-  local geometry=string.format('%.3f:%.3f:%.3f:%.3f:%.6f',x-anchor[1],y-anchor[4],anchor[3]-anchor[1],anchor[4]-anchor[2],k)
+  local geometry=string.format('%.3f:%.3f:%.3f:%.3f:%.3f:%.3f:%.6f:%.6f',
+    x-anchor[1],y-anchor[4],anchor[3]-anchor[1],anchor[4]-anchor[2],host.rect.width,host.rect.height,k,arr.pixelScale)
   if M.embeddedBounds~=geometry or M.boundCamera~=arr.camera then
-    if M.embeddedBounds then M:CancelPointer() end
+    if M.embeddedBounds then M:CancelPointer(M.pointerDown==true) end
     M.embeddedBounds=geometry;M.boundCamera=arr.camera
     L:position(M.root.transform,host,anchor,{x,y-h,x+w,y},k)
   end
@@ -767,13 +771,15 @@ function M:Pointer(sx,sy,down,cw,ch)
       for _,b in ipairs(M.controls) do
         if hitControl(b) then control=b; break end
       end
-      if control then M.drag={startX=sx,startY=sy,control=control,moved=false} end
+      if control and M.inline:inputReady() then M.drag={startX=sx,startY=sy,control=control} end
     elseif drag then
       local dx,dy=sx-drag.startX,sy-drag.startY
-      if dx*dx+dy*dy>100 then drag.moved=true end
+      if dx*dx+dy*dy>100 or not hitControl(drag.control) or not M.inline:inputReady() then
+        M.drag=nil;return
+      end
       if not down then
         M.drag=nil
-        if not drag.moved and drag.control and hitControl(drag.control) and M.inline:inputReady() then drag.control.callback() end
+        drag.control.callback()
       end
     end
   end)
@@ -820,7 +826,8 @@ function M:PollTouch()
       M.touchWidth,M.touchHeight=U.Screen.width,U.Screen.height
       M:Pointer(sx,sy,true)
     else M:Pointer(sx,sy,not ended) end
-    if ended then M:CancelTouch(true) end
+    -- 单指正常抬起后，下一帧可能直接收到新的 Began，中间没有空帧。
+    if ended then M:CancelTouch(false) end
   end)
   if not ok then M:CancelTouch(true); M.inputError=tostring(errorText) end
 end
@@ -829,8 +836,8 @@ function M:Pulse()
   local ok,err=pcall(function()
     if stamp>=M.nextProbe then
       M.nextProbe=stamp+.5
-      M:Prepare()
       if M.visible and not built() then M:SetVisible(false) end
+      M:Prepare()
     end
     if M.visible and not M.inline:settingsLive() then M:SetVisible(false) end
     if TOUCH then M:PollTouch()
