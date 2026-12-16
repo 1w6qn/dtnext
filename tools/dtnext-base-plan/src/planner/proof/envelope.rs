@@ -2,6 +2,12 @@
 use super::*;
 use std::cell::RefCell;
 
+fn terminal_new_premium_cash_floor(target: i64, base: i128, bonus: i128) -> Option<i64> {
+    if bonus <= 0 { return None; }
+    let lacking = i128::from(target).checked_sub(base)?.max(0);
+    let needed = lacking.checked_add(bonus - 1)?.checked_div(bonus)?;
+    i64::try_from(needed).ok()
+}
 fn round_experience_upper(value: i64, quantum: i64) -> i64 {
     if quantum <= 1 { return value; }
     value.checked_sub(value.rem_euclid(quantum)).unwrap_or(value)
@@ -517,14 +523,74 @@ impl Envelope {
         Some(required)
     }
 
+    /// Find the opening Trade footprints that still leave a joint
+    /// feasible Gold packing. Unlike checking a single fixed factory,
+    /// every room on both sides can be addressed simultaneously here.
+    pub(super) fn joint_first_trade_factory_footprints(
+        &self, model: &Model<'_>, node: &Node, shifts: &[Shift], pool: &[i64],
+        gold: &super::gold_requirement::GoldRequirement,
+        deadline: Option<std::time::Instant>,
+    ) -> Option<Vec<Vec<i64>>> {
+        let [shift, terminal] = shifts else { return None; };
+        if shift.end != terminal.start { return None; }
+        let roles = gold.station_roles.as_ref()?;
+        let opening = gold.first_premium.as_ref()?;
+        let long = self.long_orders.as_ref()?;
+        if !shift.can_plan() || !shift.visit_at_end || !long.trade_candidates_known(pool) { return None; }
+        let mut state = node.state.fork();
+        let force_carry = opening.final_new_required.is_some() &&
+            long.last_whole_work_cannot_replace_carry(terminal.end.checked_sub(terminal.start)?);
+        let mut required_makers = gold.indispensable_workers();
+        if gold.min_hunters == gold.hunters.len() { required_makers.extend(&gold.hunters); }
+        let center_candidates = pool.iter().copied().filter(|id| *id != opening.holder && !required_makers.contains(id))
+            .collect::<Vec<_>>();
+        let control_base = rules::room_speed::trade_opening_base_with_required_center(
+            model.package, &mut state, &center_candidates, gold.controller);
+        let trade_free = |id| id != gold.controller && !required_makers.contains(&id);
+        let clock = long.crew_order_clock_after_paying_premiums(
+            &mut state, shift.start, shift.end.checked_sub(shift.start)?, opening.first_new_required,
+            control_base, trade_free)?;
+        let relevant = roles.values().flat_map(|ids| ids.iter().copied()).collect::<BTreeSet<_>>();
+        let mut possible = BTreeSet::new();
+        for slot in &opening.stations {
+            if super::expired(deadline) { return None; }
+            let catalog = long.crew_seat_catalog(&clock, &mut state, slot)?;
+            possible.extend(long.opening_trade_factory_footprints(&clock, slot, &catalog,
+                opening.first_new_required, force_carry, control_base, || super::expired(deadline),
+                |id| trade_free(id) && pool.binary_search(&id).is_ok(),
+                |id| relevant.contains(&id),
+            )?);
+            if possible.contains(&vec![]) { return Some(vec![vec![]]); }
+        }
+        let mut result = Vec::<Vec<i64>>::new();
+        let mut memo = BTreeMap::new();
+        let empty: [Vec<i64>; 3] = Default::default();
+        let mut possible = possible.into_iter().collect::<Vec<_>>();
+        possible.sort_unstable_by_key(Vec::len);
+        for reserved in possible {
+            // A strictly smaller feasible footprint relaxes every Gold
+            // prefix the larger footprint could satisfy. This does not
+            // choose a replacement for any actual Trade actions.
+            if result.iter().any(|known| known.iter().all(|id| reserved.contains(id))) { continue; }
+            if super::expired(deadline) { return None; }
+            let feasible = gold.packing_key_excluding(&empty, &reserved).is_none_or(|key| {
+                *memo.entry(key.clone()).or_insert_with(|| gold.packing_can_finish(&key))
+            });
+            if feasible { result.push(reserved); }
+        }
+        Some(result)
+    }
     pub(super) fn required_final_premium_stations(
         &self, model: &Model<'_>, opening: &super::gold_requirement::OpeningPremium,
-        state: &mut PlayerState, shift: Shift, pool: &[i64],
+        node: &mut Node, shift: Shift, pool: &[i64],
     ) -> Option<(i64, i64, BTreeSet<String>)> {
-        let need = opening.final_new_required?;
         let long = self.long_orders.as_ref()?;
         if !shift.can_plan() || !shift.visit_at_end { return None; }
         let duration = shift.end.checked_sub(shift.start)?;
+        let need = opening.final_new_required.into_iter()
+            .chain(self.terminal_cash_requires_new_premiums(model, node, shift))
+            .max().filter(|&n| n > 0)?;
+        let state = &mut node.state;
         let ban = opening.repeat_ban(state).map(|(_, id)| id);
         let mut stations: BTreeSet<_> = model.rooms.iter().filter(|r| r.kind == "TRADING").filter(|r| {
             Some(&r.id) != ban.as_ref() && long.new_in_station(state, &r.id, shift.start, duration)
@@ -541,6 +607,57 @@ impl Envelope {
             }
         }
         Some((opening.holder, need, stations))
+    }
+
+    /// Subtract cash already earned, then give this last visit every
+    /// independently possible bar and every premium that need not be
+    /// minted by its assigned holder. This can demand new premiums even
+    /// when the global two-visit extremes did not require all of them.
+    fn terminal_cash_requires_new_premiums(
+        &self, model: &Model<'_>, node: &Node, shift: Shift,
+    ) -> Option<i64> {
+        let long = self.long_orders.as_ref()?;
+        let bonus = i128::from(self.long_bonus?).max(0);
+        let unit = i128::from(model.tick.trading.gold_rate);
+        if bonus == 0 || unit <= 0 || model.options.min_lmd <= 0 { return None; }
+        let mut state = node.state.fork();
+        if long.full_orders.len() != 2 || rules::accrue::building_clock(&mut state) != Some(shift.start) {
+            return None;
+        }
+        let actual = state.object_keys(&["building", "rooms", "TRADING"])?;
+        let model_rooms = model.rooms.iter().filter(|room| room.kind == "TRADING").collect::<Vec<_>>();
+        if model_rooms.iter().any(|room| !room.auto_assignment)
+            || actual.iter().map(String::as_str).collect::<BTreeSet<_>>()
+                != model_rooms.iter().map(|room| room.id.as_str()).collect::<BTreeSet<_>>()
+        {
+            return None;
+        }
+        let full = *long.full_orders.last()?;
+        // With anchoring disabled the common order envelope grants the
+        // full last-visit limit plus all imported/pending and prior-holder
+        // opening allowances, without assuming where the holder will go.
+        let old = self.remaining_premiums(model, &mut state, &[shift], false)?.checked_sub(full)?;
+        if old < 0 { return None; }
+        let mut gold = i128::from(node.bars);
+        for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+            let recipe = current_formula(&mut state, &room.id)?;
+            let formula = model.formulas.get(&recipe)?;
+            if formula.item_id == GOLD_BAR {
+                let ready = state.get_i64(&["building","rooms","MANUFACTURE",&room.id,"outputSolutionCnt"])
+                    .unwrap_or(0).max(0);
+                gold = gold.checked_add(i128::from(ready) * i128::from(formula.count.max(0)))?;
+            }
+        }
+        for factory in &self.factories {
+            gold = gold.checked_add(i128::from(factory.limit(&mut state, 1, model.input_capacity).0))?;
+        }
+        let keep = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
+        let base = (gold - i128::from(keep)).max(0).checked_mul(unit)?
+            .checked_add(i128::from(self.premium.max(0)))?
+            .checked_add(i128::from(self.imported_premium.max(0)))?
+            .checked_add(i128::from(old).checked_mul(bonus)?)?
+            .checked_add(i128::from(node.lmd))?;
+        terminal_new_premium_cash_floor(model.options.min_lmd, base, bonus)
     }
 
     fn remaining_premiums(
@@ -961,7 +1078,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn experience_upper_rounds_down_without_saturating_invalid_arithmetic() {
+    fn terminal_cash_floor_requires_complete_new_premiums_and_fails_open() {
+        assert_eq!(terminal_new_premium_cash_floor(53_250, 53_000, 250), Some(1));
+        assert_eq!(terminal_new_premium_cash_floor(53_251, 53_000, 250), Some(2));
+        assert_eq!(terminal_new_premium_cash_floor(53_000, 53_000, 250), Some(0));
+        assert_eq!(terminal_new_premium_cash_floor(53_251, 53_500, 250), Some(0));
+        assert_eq!(terminal_new_premium_cash_floor(53_251, 53_000, 0), None);
+        assert_eq!(terminal_new_premium_cash_floor(i64::MAX, i128::MIN, 250), None);
+    }
+
+    #[test]    fn experience_upper_rounds_down_without_saturating_invalid_arithmetic() {
         assert_eq!(round_experience_upper(7_501, 200), 7_400);
         assert_eq!(round_experience_upper(-310, 200), -400);
         assert_eq!(round_experience_upper(12_000, 200), 12_000);
