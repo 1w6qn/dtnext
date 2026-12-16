@@ -1096,6 +1096,8 @@ pub(crate) struct FirstTurnBoundary {
     second_bound_cuts: usize,
     second_frames_with_actual_factory_floors: usize,
     second_frames_with_actual_trade_floors: usize,
+    second_frames_with_gross_cash_caps: usize,
+    greatest_gross_cash_cap_reduction: i64,
     cuts_below_cash_floor: usize,
     greatest_cash_upper_at_cut: Option<i64>,
 }
@@ -2020,7 +2022,7 @@ pub(super) fn run(
                     None => ceiling.as_ref().map(|bound| bound.rank),
                 };
             } else if let (Some(bound), None) = (&envelope, frame.ceiling) {
-                let top = bound.ceiling(
+                let mut top = bound.ceiling(
                     model,
                     &frame.node,
                     visits[depth],
@@ -2029,6 +2031,14 @@ pub(super) fn run(
                     false,
                     None,
                 );
+                if newly_checked_second && shifts.len() == 2 && !expired(deadline) {
+                    if let Some(reduction) = ceiling.as_ref().and_then(|root| bound.tighten_terminal_cash_after_receipts(
+                        model, &frame.node, shifts[depth], root, &mut top))
+                    {
+                        first_boundary.second_frames_with_gross_cash_caps += 1;
+                        first_boundary.greatest_gross_cash_cap_reduction = first_boundary.greatest_gross_cash_cap_reduction.max(reduction);
+                    }
+                }
                 frame.ceiling = Some(top.rank);
 
                 frame.done = !top.possible
