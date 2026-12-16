@@ -190,14 +190,14 @@ impl Frame {
         self.next_with_cursor(pool, cap, false).map(|(choice, _)| choice)
     }
 
-    fn last_factory_digit(&self) -> Option<usize> {
+    fn factory_digits(&self) -> Vec<(String, usize)> {
         let mut end = 0;
-        let mut last = None;
+        let mut positions = Vec::new();
         for room in &self.rooms {
             end += room.current.len();
-            if room.manufacturing && end > 0 { last = Some(end - 1); }
+            if room.manufacturing && end > 0 { positions.push((room.id.clone(), end - 1)); }
         }
-        last
+        positions
     }
 
     fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool) -> Option<(Choice, Option<Vec<usize>>)> {
@@ -404,6 +404,7 @@ pub(super) fn run(
     let mut recipe_pruned = 0usize;
     let mut opening_staff_pruned = 0usize;
     let mut opening_cohort_pruned = 0usize;
+    let mut partial_factory_pruned = 0usize;
     let mut incumbent = Incumbent::default();
     if let Some(report) = &verification {
         incumbent.best = Some(report.verify_witness(
@@ -631,10 +632,8 @@ pub(super) fn run(
         let at_limit = expired(deadline) || (limit != 0 && evaluated >= limit);
         let saved_cursor = at_limit.then(|| (frame.digits.clone(), frame.done));
         let cases = if depth == 0 { ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref()) } else { frame.recipe_cases.as_ref() };
-        let factory_prefix = if cases.is_some() {
-            frame.last_factory_digit()
-        } else { None };
-        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, factory_prefix.is_some()) else {
+        let factory_prefix = if cases.is_some() { frame.factory_digits() } else { Vec::new() };
+        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, !factory_prefix.is_empty()) else {
             let completed = stack.pop().unwrap();
             if !unpruned {
                 if cache.len() == 256 {
@@ -672,9 +671,23 @@ pub(super) fn run(
         }
         if (depth == 0 && ceiling.as_ref().is_some_and(|n| n.recipe_cases.is_some())) || frame.recipe_cases.is_some() {
             if let (Some(env), Some(old)) = (&envelope, &incumbent.best) {
-                if let Some((end, before)) = factory_prefix.zip(ticket) {
-                    let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some((&choice.actions, false)));
-                    if !group.possible || group.rank <= model.rank(old, true) {
+                if let Some(before) = ticket {
+                    let mut fixed = Vec::new();
+                    let mut empty = false;
+                    let mut cut = None;
+                    for (id, end) in &factory_prefix {
+                        fixed.push(id.clone());
+                        empty |= choice.actions.iter().any(|a| matches!(a, Action::Assign(slot, ids) if slot == id && ids.iter().all(|&id| id <= 0)));
+                        if !empty && fixed.len() < factory_prefix.len() { continue; }
+                        let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: false, fixed_factory_prefix: Some(&fixed) };
+                        let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
+                        if !group.possible || group.rank <= model.rank(old, true) {
+                            partial_factory_pruned += usize::from(fixed.len() < factory_prefix.len());
+                            cut = Some(*end);
+                            break;
+                        }
+                    }
+                    if let Some(end) = cut {
                         frame.digits = before;
                         frame.done = false;
                         frame.advance(end);
@@ -682,7 +695,8 @@ pub(super) fn run(
                         continue;
                     }
                 }
-                let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some((&choice.actions, true)));
+                let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: true, fixed_factory_prefix: None };
+                let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
                 if !conditional.possible || conditional.rank <= model.rank(old, true) {
                     opening_staff_pruned += 1;
                     continue;
@@ -842,6 +856,7 @@ pub(super) fn run(
     report["prunedOpeningRecipes"] = json!(recipe_pruned);
     report["prunedOpeningFactoryTeams"] = json!(opening_staff_pruned);
     report["prunedOpeningFactoryPrefixes"] = json!(opening_cohort_pruned);
+    report["prunedPartialFactoryPrefixes"] = json!(partial_factory_pruned);
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);

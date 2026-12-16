@@ -324,7 +324,7 @@ impl Envelope {
         shifts: &[Shift],
         seconds: i64,
         report: bool,
-        opening_actions: Option<(&[Action], bool)>,
+        opening_actions: Option<work::OpeningConstraint<'_>>,
     ) -> Ceiling {
         let mut top = node.fork();
         if visits == 0 {
@@ -414,7 +414,8 @@ impl Envelope {
                 .count();
             remaining.min((bound.max_orders - used as i64).max(0))
         });
-        if let Some((actions, true)) = opening_actions.filter(|_| rules::trading::production_idle_enabled(&mut top.state)) {
+        if let Some(selection) = opening_actions.filter(|c| c.exact_recipes && rules::trading::production_idle_enabled(&mut top.state)) {
+            let actions = selection.actions;
             let mut no_holder = self.long_orders.is_some();
             let mut prior_holder = false;
             let mut premium_on_hand = 0_i64;

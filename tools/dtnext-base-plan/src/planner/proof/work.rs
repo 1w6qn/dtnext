@@ -34,6 +34,13 @@ pub(super) struct Output {
     pub(super) recipe_cases: Option<RecipeCases>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct OpeningConstraint<'a> {
+    pub(super) actions: &'a [Action],
+    pub(super) exact_recipes: bool,
+    pub(super) fixed_factory_prefix: Option<&'a [String]>,
+}
+
 pub(super) struct RecipeCases {
     pub(super) patterns: usize,
     pub(super) ranks: Vec<Option<candidates::Rank>>,
@@ -312,7 +319,7 @@ impl Work {
         state: &mut PlayerState,
         shifts: &[Shift],
         shared_points: i64,
-        opening_actions: Option<(&[Action], bool)>,
+        opening_actions: Option<OpeningConstraint<'_>>,
         value: &impl Fn(i64, i64) -> Option<candidates::Rank>,
     ) -> Option<RecipeCases> {
         let (first, second) = match shifts {
@@ -325,7 +332,7 @@ impl Work {
         }
         let durations = [first.end.checked_sub(first.start)?, second.map_or(Some(0), |s| s.end.checked_sub(s.start))?];
         let levels = shifts.len();
-        let mask = opening_actions.and_then(|(actions, fixed)| if fixed { self.opening_mask(model, state, actions) } else { None });
+        let mask = opening_actions.filter(|s| s.exact_recipes).and_then(|s| self.opening_mask(model, state, s.actions));
         let staff_clock = rules::manufacture::staffing_timeline_enabled(state);
         let mut opening = Vec::new();
         for station in &self.stations {
@@ -336,7 +343,8 @@ impl Work {
             let id = current_formula(state, &station.id)?;
             let item = &model.formulas.get(&id)?.item_id;
             let mut cap = self.speed.single_rate;
-            if let Some((actions, _)) = opening_actions {
+            if let Some(selection) = opening_actions.filter(|s| s.fixed_factory_prefix.is_none_or(|ids| ids.contains(&station.id))) {
+                let actions = selection.actions;
                 let initial = room_ids(state, &station.id);
                 let selected = actions.iter().find_map(|action| match action {
                     Action::Assign(slot, ids) if slot == &station.id => Some(ids.as_slice()),
@@ -444,7 +452,7 @@ impl Work {
         state: &mut PlayerState,
         shifts: &[Shift],
         seconds: i64,
-        opening_actions: Option<(&[Action], bool)>,
+        opening_actions: Option<OpeningConstraint<'_>>,
         value: impl Fn(i64, i64) -> Option<candidates::Rank>,
     ) -> Option<Output> {
         let start = shifts[0].start;
