@@ -412,7 +412,19 @@ impl Envelope {
                     stations.insert(room.id.clone());
                 }
             }
-            required.first_premium = Some((long.holder, stations));
+            // Equality to the first period's maximum requires every
+            // individually allowed premium, including the transition carry.
+            // Same station then has to pay the entire work of the carry too.
+            let second = &shifts[1];
+            let durations = [first.end - first.start, second.end - second.start];
+            let cannot_keep_second = if covers == i128::from(first_full) {
+                stations.iter().filter(|id| {
+                    long.cannot_keep_first_premium_station(&mut state, id, first.start, durations)
+                }).cloned().collect()
+            } else { BTreeSet::new() };
+            required.first_premium = Some(super::gold_requirement::OpeningPremium {
+                holder: long.holder, stations, cannot_keep_second,
+            });
         }
         Some(required)
     }
