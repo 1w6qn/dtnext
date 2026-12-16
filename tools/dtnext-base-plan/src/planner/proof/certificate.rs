@@ -64,6 +64,7 @@ pub(crate) struct Request {
     pub(crate) resume: bool,
     pub(crate) journal: Option<std::path::PathBuf>,
     pub(crate) candidate: Option<ReportInput>,
+    pub(crate) refine_seed_seats: Vec<String>,
     pub(crate) root_cell: Option<super::RootCell>,
     pub(crate) preparation: Option<std::rc::Rc<super::RootPreparation>>,
 }

@@ -13,6 +13,7 @@ mod envelope;
 mod guide;
 mod gold_requirement;
 mod journal;
+mod seed_seat;
 mod work;
 
 pub(super) use certificate::Trace;
@@ -851,6 +852,7 @@ pub(super) fn run(
         resume,
         journal,
         candidate,
+        refine_seed_seats,
         root_cell,
         preparation,
     } = request;
@@ -1008,6 +1010,15 @@ pub(super) fn run(
     if let Some(report) = &candidate {
         let node = report.replay_candidate(model, &opening, &pool, shifts, budget, cap, deadline)?;
         incumbent.consider(model, node);
+    }
+    let mut seed_seat_stats = None;
+    if !refine_seed_seats.is_empty() {
+        ensure!(!unpruned && !checking && !resume && !scoped && journal.is_none(),
+            "seed refinement is separate from scoped, resumed and unpruned proof");
+        let selected = incumbent.best.take().ok_or_else(|| anyhow::anyhow!("seed refinement needs a verified feasible witness"))?;
+        let refined = seed_seat::last_seats(model, &opening, selected, shifts, &pool, &refine_seed_seats, deadline)?;
+        seed_seat_stats = Some((refined.evaluated, refined.improved_seats, refined.all_requested_seats_checked));
+        incumbent.best = Some(refined.node);
     }
     let opening_rank = incumbent.best.as_ref().map(|best| model.rank(best, true));
     let claimed_rank = if checking { opening_rank } else { None };
@@ -1646,7 +1657,7 @@ pub(super) fn run(
     let bound = lower_rank.map(|r| r.0);
     let mut source = "enumeration";
     let mut fallback = None;
-    let mut total = evaluated;
+    let mut total = evaluated.saturating_add(seed_seat_stats.map_or(0, |(evaluated, _, _)| evaluated));
     if !complete && !scoped && !unpruned && !resume && deadline.is_none() {
         let result = warm.unwrap_or_else(|| {
             search::run(model, opening, shifts, shifts.last().unwrap().end, budget)
@@ -1705,6 +1716,12 @@ pub(super) fn run(
             .is_none_or(|(lo, hi)| lo <= hi),
         "proof rank bound contradicted by a feasible schedule"
     );
+    let long_orders_report = envelope.as_ref().and_then(|env| env.long_orders.as_ref()).map(|bound| json!({
+        "holder":bound.holder,"maxOrders":bound.max_orders,"ratesPer10000":bound.rates,
+        "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders,
+        "firstMintCandidates":bound.first_mint_candidates,
+        "firstVisitMintCapsAtUncoupledPremiumLimit":bound.first_joint_mint_caps
+    }));
     let mut report = json!({
         "scope":"fixed_layout_joint_staffing_and_configured_production",
         "actionOrder":"mandatory_orundum_then_production_then_staff_by_slot",
@@ -1728,10 +1745,7 @@ pub(super) fn run(
                 "jointProductWorkPairs":n.product_frontier_size,
                 "recipePatternCount":n.recipe_cases.as_ref().map(|x| x.patterns),
                 "openingRecipeUpperRanks":n.recipe_cases.as_ref().map(|x| x.ranks.iter().map(|r| r.map(rank_value)).collect::<Vec<_>>()),
-                "longOrders":envelope.as_ref()?.long_orders.as_ref().map(|bound|json!({
-                    "holder":bound.holder,"maxOrders":bound.max_orders,"ratesPer10000":bound.rates,
-                    "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders,"firstMintCandidates":bound.first_mint_candidates
-                })),
+                "longOrders":long_orders_report,
                 "seconds":seconds[0],"totalRatePer10000":speed.total_rate,
                 "goldRatesPer10000":speed.gold_rates,
                 "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms}))
@@ -1776,6 +1790,10 @@ pub(super) fn run(
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
     report["policyCandidateReplayed"] = json!(candidate.is_some());
+    if let Some((checked, improved, complete)) = seed_seat_stats {
+        report["seedSeatRefinement"] = json!({"evaluated": checked, "improvedSeats": improved,
+            "allRequestedSeatsChecked": complete, "isGlobalProof": false});
+    }
     report["usesRelaxations"] = json!(envelope.is_some());
     report["lowerRank"] = json!(lower_rank.map(rank_value));
     report["upperRank"] = json!(upper_rank.map(rank_value));

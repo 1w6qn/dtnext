@@ -31,6 +31,10 @@ fn premium_release_times(
             t = t.checked_add(cycle)?;
         }
     }
+    eligibility_for_mints(uid, opening_max, minted, alpha_at, beta_at)
+}
+
+fn eligibility_for_mints(uid: i64, opening_max: i64, minted: usize, alpha_at: i64, beta_at: i64) -> Option<Vec<i64>> {
     let mut locks = Vec::with_capacity(minted.saturating_add(1));
     for i in 0..minted {
         let id = opening_max.checked_add(i as i64 + 1)?;
@@ -46,6 +50,108 @@ fn premium_release_times(
     locks.sort_unstable();
     locks.insert(0, 0);
     Some(locks)
+}
+
+/// Upper bound on simultaneous work: for every subset of stations that
+/// actually benefits from the roster bound, seat only distinct workers.
+/// All remaining stations independently retain their complete history rate.
+fn joint_trade_rate(speed: &crate::room_speed::TradeRates, historic: &[i64]) -> Option<i128> {
+    if historic.is_empty() || historic.len() > 8 || speed.base <= 0 { return None; }
+    let mut gains: Vec<_> = speed.members.values().copied().collect();
+    if gains.iter().any(|&g| g < 0) { return None; }
+    gains.sort_unstable_by(|a, b| b.cmp(a));
+    let mut cumulative = vec![0_i128];
+    for gain in gains { cumulative.push(cumulative.last()?.checked_add(i128::from(gain))?); }
+    let independent = i128::from(speed.curve.iter().map(|&(rate, _)| rate).max()?);
+    let mut best = 0;
+    for mask in 0..(1_usize << historic.len()) {
+        let fresh = mask.count_ones() as usize;
+        let old: i128 = historic.iter().enumerate().filter(|(pos, _)| mask & (1 << pos) == 0)
+            .map(|(_, &rate)| i128::from(rate)).sum();
+        let roster = i128::from(speed.base) * fresh as i128
+            + cumulative[(3 * fresh).min(cumulative.len() - 1)];
+        let priced = if fresh == 0 { 0 } else { i128::from(speed.fresh_team_caps[fresh - 1]) };
+        best = best.max(old + roster.min(independent * fresh as i128).min(priced));
+    }
+    // One extra scaled unit per station-second favors the schedule.
+    Some(best + historic.len() as i128)
+}
+
+/// Restrict whole-visit mint counts, never intra-segment ID timestamps.
+/// Every completed new premium costs its full long order, and every other
+/// mint except at most one incoming job per station costs a full shortest
+/// order. Those incoming jobs are deliberately free in this lower bound.
+fn max_mints_with_premiums(
+    seconds: i64, rate: i128, stations: usize, shortest: i64, long: i64, premiums: i64, cap: usize,
+) -> Option<usize> {
+    if seconds < 0 || rate <= 0 || shortest <= 0 || long < shortest || premiums < 0 { return None; }
+    let available = i128::from(seconds).checked_mul(rate)?;
+    // One scaled unit per completion also covers the stable-points epsilon.
+    let long = long.saturating_sub(1).max(1);
+    let shortest = shortest.saturating_sub(1).max(1);
+    let room = available.checked_sub(i128::from(premiums) * i128::from(long))?;
+    if room < 0 { return Some(0); }
+    let total = usize::try_from(room.checked_div(i128::from(shortest))?).ok()?
+        .saturating_add(stations).saturating_add(usize::try_from(premiums).ok()?);
+    Some(total.min(cap))
+}
+
+/// Joint whole-order boxes for up to three anchored trade rooms. For each
+/// total of newly completed premiums, keep the largest mint count that pays
+/// every room subset's work with physically distinct final crew.
+fn boxed_visit_mint_cap(
+    speed: &crate::room_speed::TradeRates,
+    // (historic rate, remaining locked work in scaled units, free storage)
+    boxes: &[(i64, i64, usize)], seconds: i64, shortest: i64, long: i64,
+    premiums: i64, cap: usize,
+) -> Option<usize> {
+    let n = boxes.len();
+    if !(1..=3).contains(&n) || seconds <= 0 || shortest <= 1 || long < shortest || premiums < 0
+        || boxes.iter().any(|&(_, work, slots)| work < 0 || slots > 24)
+    { return None; }
+    let subsets = 1_usize << n;
+    let mut capacity = vec![0_i128; subsets];
+    for (mask, amount) in capacity.iter_mut().enumerate().skip(1) {
+        let history: Vec<_> = boxes.iter().enumerate().filter(|(j, _)| mask & (1 << j) != 0)
+            .map(|(_, &(rate, _, _))| rate).collect();
+        *amount = joint_trade_rate(speed, &history)?.checked_mul(i128::from(seconds))?;
+    }
+    let mut choices = Vec::with_capacity(n);
+    for (j, &(_, opening, space)) in boxes.iter().enumerate() {
+        let mut items = vec![(0_usize, 0_i64, 0_i128)];
+        for loaded in 1..=space.min(cap) {
+            for long_count in 0..=(loaded as i64 - 1).min(premiums) {
+                let ordinary = loaded as i64 - 1 - long_count;
+                let work = i128::from(opening) + i128::from(shortest - 1) * i128::from(ordinary)
+                    + i128::from(long - 1) * i128::from(long_count);
+                if work <= capacity[1 << j] {
+                    items.push((loaded, long_count, work));
+                }
+            }
+        }
+        choices.push(items);
+    }
+    // Width is capped; missing/unsupported inputs keep the simpler bound.
+    let mut best = 0;
+    let sentinel = [(0_usize, 0_i64, 0_i128)];
+    let lane = |i| choices.get(i).map(Vec::as_slice).unwrap_or(&sentinel);
+    for &(a, p, u) in lane(0) {
+        for &(b, q, v) in lane(1) {
+            if a + b > cap || (n > 1 && u + v > capacity[3]) { continue; }
+            for &(c, r, w) in lane(2) {
+                if p + q + r != premiums || a + b + c > cap || a + b + c <= best { continue; }
+                // Anchored unfinished orders existed in every room before
+                // staffing. The only premium holder cannot start newly
+                // numbered orders at two sites after that one staffing.
+                if usize::from(p > 0) + usize::from(q > 0) + usize::from(r > 0) > 1 { continue; }
+                if n > 2 && (u + w > capacity[5] || v + w > capacity[6] || u + v + w > capacity[7]) {
+                    continue;
+                }
+                best = a + b + c;
+            }
+        }
+    }
+    Some(best)
 }
 
 fn possible_warmup_headstart(state: &mut PlayerState, key: &str, start: i64) -> i64 {
@@ -137,6 +243,7 @@ pub struct LongOrderBound {
     pub full_orders: Vec<i64>,
     pub imported_clocks: i64,
     pub first_mint_candidates: Option<usize>,
+    pub first_joint_mint_caps: Option<[usize; 2]>,
     pub max_orders: i64,
     speed: crate::room_speed::TradeRates,
     traits: std::collections::BTreeMap<i64, TradeOrderTraits>,
@@ -350,6 +457,8 @@ impl LongOrderBound {
         let mut staffed = false;
         let mut first_orders = Vec::new();
         let mut first_mint_work = Vec::new();
+        let mut opening_histories = Vec::new();
+        let mut opening_locks = Vec::new();
         let mut ids = BTreeSet::new();
         let slots = crate::room_speed::room_slots_of(state);
         let trade: Vec<_> = slots.iter().filter(|s| s.1 == "TRADING").collect();
@@ -382,11 +491,14 @@ impl LongOrderBound {
             let remaining = stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max);
             let order = crate::ext::ext_get(state, &pending_path(slot));
             first_mint_work.push(remaining);
+            opening_histories.push((members.clone(), room["buff"]["speed"].as_f64().unwrap_or_default()));
             // A due or unworked opening clock may be reset when a
             // nonempty queue becomes temporarily full. Already consumed
             // work at the exact boundary instead keeps its positive remainder.
             let must_pay_incoming = stock.is_empty() || committed_opening_work(Some(opening_clock),
                 room["lastUpdateTime"].as_i64(), start, remaining, max);
+            opening_locks.push((stock.len(), committed_opening_work(Some(opening_clock),
+                room["lastUpdateTime"].as_i64(), start, remaining, max), remaining));
             first_orders.push((stock.len(), order.is_some() || remaining < max as f64,
                 if must_pay_incoming { remaining } else { 0.0 }));
             if let Some(order) = order {
@@ -434,6 +546,12 @@ impl LongOrderBound {
         // Faster rates and shorter durations overcount possible visit mints.
         // ID availability inside one station-ordered segment is not in
         // calendar order. Only the visit-wide minted count constrains IDs.
+        let warmup_at = (|| {
+            let warmup = state.object_keys(&["building", "chars"])?.iter()
+                .map(|key| possible_warmup_headstart(state, key, start)).max().unwrap_or(0);
+            Some((WARMUP_ALPHA_SECONDS.saturating_sub(warmup).max(0),
+                WARMUP_BETA_SECONDS.saturating_sub(warmup).max(0)))
+        })();
         let releases = (|| {
             // A fresh, unlocked opening job may use its existing ID for a
             // full premium. Do not impose a minted-ID clock on that model.
@@ -450,15 +568,33 @@ impl LongOrderBound {
             }).collect::<Option<_>>()?;
             // Grant the largest saved warmup to every possible skill mode.
             // This also covers a same-timestamp lock during reassignment.
-            let warmup = state.object_keys(&["building", "chars"])?.into_iter()
-                .map(|key| possible_warmup_headstart(state, &key, start)).max().unwrap_or(0);
+            let (alpha, beta) = warmup_at?;
             premium_release_times(uid, *ids.last()?, &first,
-                shortest.checked_div(fastest)?, durations[0],
-                WARMUP_ALPHA_SECONDS.saturating_sub(warmup).max(0),
-                WARMUP_BETA_SECONDS.saturating_sub(warmup).max(0))
+                shortest.checked_div(fastest)?, durations[0], alpha, beta)
+        })();
+        let first_histories = (|| {
+            if opening_clock != start { return None; }
+            let histories: Vec<_> = opening_histories.iter().map(|(members, stored)| {
+                if !stored.is_finite() || members.len() > 3 { return None; }
+                let staffed = members.iter().copied().filter(|&id| id > 0).try_fold(speed.base,
+                    |sum, id| sum.checked_add(*speed.members.get(&id)?))?;
+                Some(staffed.max(((1.0 + stored.max(0.0)) * SCALE as f64).ceil() as i64))
+            }).collect::<Option<_>>()?;
+            Some(histories)
+        })();
+        let first_joint_rate = first_histories.as_deref().and_then(|history| joint_trade_rate(&speed, history));
+        let boxes = (|| {
+            let limit = usize::try_from(limit).ok()?;
+            first_histories.as_ref()?.iter().zip(&opening_locks).map(|(&rate, &(stock, partial, remaining))| {
+                // Only genuinely in-progress work at an anchored clock is required.
+                if !partial || !remaining.is_finite() { return None; }
+                let work = ((remaining.floor() as i64).checked_mul(SCALE)?).min(shortest).saturating_sub(1).max(0);
+                Some((rate, work, limit.saturating_sub(stock)))
+            }).collect::<Option<Vec<_>>>()
         })();
         let mut rates = Vec::new();
         let mut full_orders = Vec::new();
+        let mut first_joint_mint_caps = None;
         // 想象一座不交单的站，开场免费完工一单，以后只做最短单，每单都能
         // 换成该库存下最快的队伍。每次提速向前取整到秒，跨班延续剩余秒数。
         // 任何真实站历史上到达同样库存都不会更早，故也覆盖保留的旧投影。
@@ -498,11 +634,30 @@ impl LongOrderBound {
             }
             rates.push((work - 1) / duration + 1);
             let continuous = work / long;
-            let full = continuous.min(
+            let mut full = continuous.min(
                 fit_long_orders(curve, opening_max, (i == 0).then_some(opening_times.as_slice()), duration, shortest, long,
                     if i == 0 { releases.as_deref() } else { None })
                     .unwrap_or(continuous),
             );
+            if i == 0 {
+                if let (Some(rate), Some(original), Some((alpha, beta))) = (first_joint_rate, &releases, warmup_at) {
+                    while full > 0 {
+                        let Some(mut mints) = max_mints_with_premiums(duration, rate, trade.len(), shortest, long,
+                            full, original.len() - 1) else { break; };
+                        if let Some(boxed) = boxes.as_ref().and_then(|boxes| boxed_visit_mint_cap(&speed, boxes,
+                            duration, shortest, long, full, mints)) { mints = boxed; }
+                        if first_joint_mint_caps.is_none() {
+                            first_joint_mint_caps = Some([original.len() - 1, mints]);
+                        }
+                        if mints == original.len() - 1 { break; }
+                        let Some(eligibility) = eligibility_for_mints(uid, *ids.last()?, mints, alpha, beta) else { break; };
+                        let Some(fitted) = fit_long_orders(curve, opening_max, Some(&opening_times), duration,
+                            shortest, long, Some(&eligibility)) else { break; };
+                        if fitted >= full { break; }
+                        full -= 1;
+                    }
+                }
+            }
             full_orders.push(full);
             // 除了每次换班前可能留在原站的一笔未完锁单，其余新增溢价单都要在
             // 同一站完成全部工时。最后一次收货后锁定的单不再产生收益。
@@ -516,6 +671,7 @@ impl LongOrderBound {
             full_orders,
             imported_clocks,
             first_mint_candidates: releases.as_ref().map(|times| times.len() - 1),
+            first_joint_mint_caps,
             max_orders,
             speed,
             traits,
@@ -529,6 +685,53 @@ impl LongOrderBound {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anchored_opening_locks_compete_for_the_last_storage_positions() {
+        let speed = crate::room_speed::TradeRates {
+            curve: vec![(23, 23)],
+            base: 20,
+            members: [(1, 3)].into(), fresh_team_caps: [i64::MAX; 8],
+        };
+        assert_eq!(boxed_visit_mint_cap(&speed, &[(20, 4, 1), (20, 4, 1)], 1, 9, 13, 1, 8), Some(0));
+        assert_eq!(boxed_visit_mint_cap(&speed, &[(20, 4, 2), (20, 4, 1)], 1, 9, 13, 1, 8), Some(3));
+        assert_eq!(boxed_visit_mint_cap(&speed, &[(20, 4, 2), (20, 4, 2)], 2, 9, 13, 2, 8), Some(0));
+        assert_eq!(boxed_visit_mint_cap(&speed, &[(20, 4, 3), (20, 4, 2)], 2, 9, 13, 2, 8), Some(5));
+    }
+
+    #[test]
+    fn simultaneous_station_subset_can_bottleneck_despite_third_station_slack() {
+        let speed = crate::room_speed::TradeRates {
+            curve: vec![(11, 11)],
+            base: 6,
+            members: [(1, 5)].into(), fresh_team_caps: [i64::MAX; 8],
+        };
+        // Sites A and B must each pay 10 to occupy their only slot.
+        // With unique staff they can together pay at most 19; the third
+        // site cannot take their jobs, even with its generous old rate.
+        assert_eq!(boxed_visit_mint_cap(&speed, &[(6, 10, 1), (6, 10, 1), (40, 0, 0)], 1, 9, 13, 0, 8), Some(1));
+        assert_eq!(boxed_visit_mint_cap(&speed, &[(6, 10, 1), (11, 10, 1), (40, 0, 0)], 1, 9, 13, 0, 8), Some(2));
+    }
+
+
+    #[test]
+    fn visit_mint_bound_cannot_clone_a_unique_high_rate_worker() {
+        let rates = crate::room_speed::TradeRates {
+            curve: vec![(11, 11)],
+            base: 6,
+            members: [(1, 5), (2, 0)].into(), fresh_team_caps: [i64::MAX; 8],
+        };
+        // Two separate rooms each claim the same +5 at peak. One choice of
+        // teams cannot give both the extra five work points.
+        assert_eq!(joint_trade_rate(&rates, &[6, 6]), Some(19));
+        assert_eq!(joint_trade_rate(&rates, &[11, 6]), Some(24)); // retained historical boost is independent
+        assert_eq!(joint_trade_rate(&rates, &[6; 9]), None);
+        // Two opening jobs are free. After the long job paid 12, no
+        // ordinary full job costs as little as the seven points left.
+        assert_eq!(max_mints_with_premiums(1, 19, 2, 9, 13, 1, 8), Some(3));
+        assert_eq!(max_mints_with_premiums(1, 24, 2, 9, 13, 1, 8), Some(4));
+        assert_eq!(max_mints_with_premiums(1, 19, 2, 9, 13, 2, 8), Some(0));
+    }
 
     #[test]
     fn a_new_premium_waits_for_an_eligible_warmup() {
@@ -584,9 +787,9 @@ mod tests {
             rates: vec![33302, 37597],
             full_orders: vec![5, 6],
             imported_clocks: 1,
-            first_mint_candidates: None,
+            first_mint_candidates: None, first_joint_mint_caps: None,
             max_orders: 13,
-            speed: crate::room_speed::TradeRates { curve: vec![], base: 0, members: Default::default() },
+            speed: crate::room_speed::TradeRates { curve: vec![], base: 0, members: Default::default(), fresh_team_caps: [i64::MAX; 8] },
             traits: Default::default(),
             shortest: 8640 * SCALE,
             long: 16560 * SCALE,
@@ -605,9 +808,9 @@ mod tests {
         crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 10).unwrap();
         let bound = LongOrderBound {
             holder: 1, rates: vec![SCALE; 2], full_orders: vec![2; 2],
-            imported_clocks: 1, first_mint_candidates: None, max_orders: 6,
+            imported_clocks: 1, first_mint_candidates: None, first_joint_mint_caps: None, max_orders: 6,
             speed: crate::room_speed::TradeRates {
-                curve: vec![(SCALE, SCALE); 6], base: SCALE, members: Default::default(),
+                curve: vec![(SCALE, SCALE); 6], base: SCALE, members: Default::default(), fresh_team_caps: [i64::MAX; 8],
             },
             traits: Default::default(), shortest: 50 * SCALE, long: 100 * SCALE,
         };
