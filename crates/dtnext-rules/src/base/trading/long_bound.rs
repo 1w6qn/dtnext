@@ -331,6 +331,52 @@ fn future_whole_order_upper(curve: &[(i64, i64)], seconds: i64, long: i64) -> Op
     Some((rate, full))
 }
 
+fn stock_rate_prefix(curve: &[(i64, i64)]) -> Option<Vec<i64>> {
+    let mut peak = 0_i64;
+    let mut prefix = Vec::with_capacity(curve.len());
+    for &(any, with_holder) in curve {
+        if any <= 0 || with_holder <= 0 { return None; }
+        peak = peak.max(any).max(with_holder);
+        prefix.push(peak.checked_add(1)?);
+    }
+    (!prefix.is_empty()).then_some(prefix)
+}
+
+/// Before each visit, either the previously retained rate or a fresh
+/// projection is possible. Any intervening sale can reduce actual
+/// stock, but it cannot raise the highest stock already visited.
+fn history_stock_after_visit(prefix: &[i64], prior: usize, seconds: i64, shortest: i64) -> Option<usize> {
+    if seconds <= 0 || shortest <= 1 { return None; }
+    let inherited = *prefix.get(prior)?;
+    let limit = prefix.len().checked_sub(1)?;
+    // Gift this period's incoming order even if it requires real work.
+    let mut stock = prior.checked_add(1)?.min(limit);
+    let mut left = seconds;
+    while stock < limit {
+        let needed = (shortest - 1).checked_div(inherited.max(*prefix.get(stock)?))?;
+        if needed > left { break; }
+        left = left.checked_sub(needed)?;
+        stock += 1;
+    }
+    Some(stock)
+}
+
+/// Low present stock must coexist with a possibly high retained rate.
+/// The separate historical stock bound rules out retaining projections
+/// from an inventory that no earlier visit could have reached.
+fn fit_future_orders_with_history(
+    prefix: &[i64], prior: usize, seconds: i64, shortest: i64, long: i64,
+) -> Option<i64> {
+    let inherited = *prefix.get(prior)?;
+    let limit = prefix.len().checked_sub(1)?;
+    let opening = prior.checked_add(1)?.min(limit);
+    let curve = prefix.iter().map(|&rate| {
+        let any = rate.max(inherited);
+        (any, any)
+    }).collect::<Vec<_>>();
+    fit_long_orders(&curve, opening, None, seconds, shortest.checked_sub(1)?, long.checked_sub(1)?, None)
+}
+
 /// Each entry is a necessary upper signature for the relaxed calculation,
 /// not an equivalence of playable operators or a replacement in a witness.
 /// Both of the other seats may optimistically take the same signature.
@@ -1206,6 +1252,7 @@ impl LongOrderBound {
         start: i64,
         durations: &[i64],
         limit: i64,
+        consecutive_anchored_visits: bool,
     ) -> Option<Self> {
         if !fixed_orders_enabled(state)
             || !production_idle_enabled(state)
@@ -1408,14 +1455,22 @@ impl LongOrderBound {
         };
         let mut left = delay(stock);
         let mut max_orders = imported_clocks + i64::from(staffed);
+        let profiles = (consecutive_anchored_visits && opening_clock == start).then(|| stock_rate_prefix(curve)).flatten();
+        let mut historical_stock = usize::try_from(initial).ok()
+            .filter(|&n| profiles.as_ref().is_some_and(|p| n < p.len()));
         for (i, &duration) in durations.iter().enumerate() {
             if duration <= 0 {
                 return None;
             }
+            let trace = historical_stock.zip(profiles.as_deref());
+            historical_stock = trace.and_then(|(prior, prefix)| history_stock_after_visit(prefix, prior, duration, shortest));
             if i > 0 {
-                // Grant the strongest stored profile with an empty queue.
-                // Boundary partial work is still credited separately.
-                let (rate, full) = future_whole_order_upper(curve, duration, long)?;
+                // If stock history is not established, allow the global
+                // peak projection with an empty queue. At every boundary
+                // partial work is still credited separately.
+                let (rate, broad) = future_whole_order_upper(curve, duration, long)?;
+                let full = trace.and_then(|(prior, prefix)| fit_future_orders_with_history(prefix, prior, duration, shortest, long))
+                    .map_or(broad, |fit| fit.min(broad));
                 rates.push(rate);
                 full_orders.push(full);
                 max_orders = max_orders.checked_add(full)?
@@ -1817,6 +1872,17 @@ mod tests {
         assert_eq!(future_whole_order_upper(&curve, 80, 100 * SCALE), Some((4 * SCALE + 1, 3)));
         assert_eq!(future_whole_order_upper(&curve[..2], 80, 100 * SCALE), Some((4 * SCALE + 1, 1)));
         assert_eq!(future_whole_order_upper(&curve, 0, 100 * SCALE), None);
+    }
+
+    #[test]
+    fn a_future_visit_cannot_retain_a_projection_from_unreachable_stock() {
+        let curve = [(SCALE, SCALE); 5].into_iter().chain([(4 * SCALE, SCALE)]).collect::<Vec<_>>();
+        let prefix = stock_rate_prefix(&curve).unwrap();
+        let prior = history_stock_after_visit(&prefix, 0, 100, 100 * SCALE).unwrap();
+        assert_eq!(prior, 2);
+        assert_eq!(future_whole_order_upper(&curve, 90, 100 * SCALE), Some((4 * SCALE + 1, 3)));
+        assert_eq!(fit_future_orders_with_history(&prefix, prior, 90, 100 * SCALE, 100 * SCALE), Some(0));
+        assert_eq!(history_stock_after_visit(&prefix, prefix.len(), 100, 100 * SCALE), None);
     }
 
     #[test]
