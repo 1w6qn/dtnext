@@ -424,9 +424,29 @@ impl Envelope {
             } else { BTreeSet::new() };
             required.first_premium = Some(super::gold_requirement::OpeningPremium {
                 holder: long.holder, stations, cannot_keep_second,
+                // If losing even one first-visit premium misses the target, losing
+                // an equally priced second-visit full premium misses it too.
+                final_new_required: (covers == i128::from(first_full))
+                    .then(|| long.full_orders.get(1).copied()).flatten().filter(|n| *n > 0),
             });
         }
         Some(required)
+    }
+
+    pub(super) fn required_final_premium_stations(
+        &self, model: &Model<'_>, opening: &super::gold_requirement::OpeningPremium,
+        state: &mut PlayerState, shift: Shift,
+    ) -> Option<(i64, BTreeSet<String>)> {
+        let need = opening.final_new_required?;
+        let long = self.long_orders.as_ref()?;
+        if !shift.can_plan() || !shift.visit_at_end { return None; }
+        let duration = shift.end.checked_sub(shift.start)?;
+        let ban = opening.repeat_ban(state).map(|(_, id)| id);
+        let stations = model.rooms.iter().filter(|r| r.kind == "TRADING").filter(|r| {
+            Some(&r.id) != ban.as_ref() && long.new_in_station(state, &r.id, shift.start, duration)
+                .is_none_or(|cap| cap >= need)
+        }).map(|r| r.id.clone()).collect();
+        Some((opening.holder, stations))
     }
 
     fn remaining_premiums(

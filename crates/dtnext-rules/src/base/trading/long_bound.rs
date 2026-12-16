@@ -538,6 +538,28 @@ mod tests {
     }
 
     #[test]
+    fn final_station_cap_counts_new_orders_separately_from_incoming_work() {
+        let mut state = PlayerState::from_save_str(r#"{"building":{"rooms":{"TRADING":{"station":{
+            "strategy":"O_GOLD","lastUpdateTime":10,"stock":[],
+            "next":{"order":21,"maxPoint":20,"processPoint":10}
+        }}}}}"#).unwrap();
+        crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 10).unwrap();
+        let bound = LongOrderBound {
+            holder: 1, rates: vec![SCALE; 2], full_orders: vec![2; 2],
+            imported_clocks: 1, first_mint_candidates: None, max_orders: 6,
+            speed: crate::room_speed::TradeRates {
+                curve: vec![(SCALE, SCALE); 6], base: SCALE, members: Default::default(),
+            },
+            traits: Default::default(), shortest: 50 * SCALE, long: 100 * SCALE,
+        };
+        crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":21})).unwrap();
+        assert_eq!(bound.new_in_station(&mut state, "station", 10, 200), Some(1));
+        assert_eq!(bound.new_in_station(&mut state, "station", 10, 210), Some(2));
+        crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":22})).unwrap();
+        assert_eq!(bound.new_in_station(&mut state, "station", 10, 200), None);
+    }
+
+    #[test]
     fn gross_trade_work_keeps_whole_jobs() {
         let jobs = [(8, 1000), (12, 2000), (16, 2250)];
         for work in 0..180 {
