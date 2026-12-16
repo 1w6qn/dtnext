@@ -22,8 +22,8 @@ pwsh -NoProfile -File scripts/release/management.ps1 -RustVersion 1.99.1
 
 | 产物 | 内容 |
 | --- | --- |
-| `windows-x64-desktop.zip` | 服务端、资源打包器、基建规划器、战斗求解器、客户端桥工具与 DLL、GPUI，以及桌面启动器、运行脚本、公开配置模板和使用说明。开发工具见 Core 包 |
-| `windows-x64-core.zip` | Windows GNU 构建的服务端、资源工具、基建规划器、求解器、客户端桥，以及 bench、APK、协议生成、元数据和卫戍环境 CLI |
+| `windows-x64-desktop.zip` | 服务端、资源打包器、基建规划器、[离线战斗规划器](../../tools/battle-plan/README.md)、客户端桥工具与 DLL、GPUI，以及桌面启动器、运行脚本、公开配置模板和使用说明。开发工具见 Core 包 |
+| `windows-x64-core.zip` | Windows GNU 构建的服务端、资源工具、基建规划器、`dtnext-planner`、客户端桥，以及 bench、APK、协议生成、元数据和卫戍环境 CLI |
 | `windows-x64-gpui.zip` | 独立 Windows MSVC 工作区构建的原生桌面 GUI |
 | `linux-x64.tar.gz` | Linux x86-64 服务端和命令行工具，不含 GPUI 或 Windows 桥 |
 

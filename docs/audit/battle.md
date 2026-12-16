@@ -190,7 +190,7 @@
 
 ### 第一百五十二切片：tower 奖励周期语义按官服存档修正（period.items / cur / outer.squad）
 
-证据：官服档（`tmp/off/8c3d577f-774f-4116-9d21-75e2281b122c/syncData.json`，2026-11-11）`season.period={termTs:1794772799,items:{},cur:2,len:4}`、`outer` 无 `squad`；真实档 season_7 `period.items={token1:60,token2:24},cur:1`。语义依据：参考实现 `D:/develop/ref/DoctoratePy/server/tower.py:122-123`（`items.setdefault(token,0)`）与 `:507-523`（结算 `items[token] += reward[token]`）、客户端 `ZoneHomeClimbTowerToDoModel`（用 items/limit 画进度条 ⇒ items 是已获得数）、PRTS 保全派驻（每周期可入库 60/24，达上限不再获得；周期清理记录不计入），详见 [tower-period-semantics.md](docs/research/tower-period-semantics.md)。
+证据：官服档（`tmp/off/8c3d577f-774f-4116-9d21-75e2281b122c/syncData.json`，2026-11-11）`season.period={termTs:1794772799,items:{},cur:2,len:4}`、`outer` 无 `squad`；真实档 season_7 `period.items={token1:60,token2:24},cur:1`。语义依据：参考实现 `D:/develop/ref/DoctoratePy/server/tower.py:122-123`（`items.setdefault(token,0)`）与 `:507-523`（结算 `items[token] += reward[token]`）、客户端 `ZoneHomeClimbTowerToDoModel`（用 items/limit 画进度条 ⇒ items 是已获得数）、PRTS 保全派驻（每周期可入库 60/24，达上限不再获得；周期清理记录不计入），详见 [tower-period-semantics.md](../research/tower-period-semantics.md)。
 
 修正三处：① `period.items` 改为「本周期已入库累计数」——掉落 `reward = min(reward+gain, limit-used)`，结算/扫荡 `take=min(pending, limit-used)` 后写 `used+take`，周期刷新清空为 `{}`（不再预置 60/24）；② `cur` 改 0 基并换锚点：赛季内第一个「16 日 04:00」边界，`season1`（2022-12-15 12:00）与 `season7`（2024-12-05 10:00）中途开赛不再多 1；③ `ensure_tower_value` 不再预建 `outer.squad=[]`（官方无编队时省略字段，只在 `/tower/initCard` 写）。
 
