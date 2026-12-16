@@ -34,6 +34,8 @@ pub(super) struct Envelope {
     price: i64,
     long_bonus: Option<i64>,
     pub(super) long_orders: Option<rules::trading::LongOrderBound>,
+    pub(super) role_free_root_premium_upper: Cell<Option<i64>>,
+    tried_role_free_root_premium_upper: Cell<bool>,
     weights: (i128, i128),
     pub(super) work: Option<work::Work>,
     pub(super) work_unavailable: Option<String>,
@@ -319,6 +321,8 @@ impl Envelope {
             imported_unit_orders: false,
             price: rate,
             long_orders: None,
+            role_free_root_premium_upper: Cell::new(None),
+            tried_role_free_root_premium_upper: Cell::new(false),
             long_bonus: (!free_orders
                 && !two_bar_special
                 && rate >= rules::trading::DEFAULT_GOLD_RATE)
@@ -479,6 +483,53 @@ impl Envelope {
         Some(bounds)
     }
 
+
+
+    /// Exclude realizing every coupon without assuming anything about
+    /// manufacturing or support assignments. Keep the raw per-period
+    /// counts for phase/carry deductions and intersect only numeric budgets.
+    pub(super) fn certify_role_free_root_premium_upper(
+        &self, model: &Model<'_>, opening: &Node, shifts: &[Shift], pool: &[i64],
+        deadline: Option<std::time::Instant>,
+    ) {
+        if super::expired(deadline) || self.tried_role_free_root_premium_upper.replace(true) { return; }
+        let local = std::time::Instant::now().checked_add(std::time::Duration::from_secs(4));
+        let deadline = deadline.into_iter().chain(local).min();
+        let cap = (|| {
+            let [first, last] = shifts else { return None; };
+            if !first.can_plan() || !last.can_plan() || !first.visit_at_end || !last.visit_at_end
+                || first.end != last.start || model.options.max_drones != 0
+                || model.options.drain_natural_drones || model.options.orundum.is_some()
+                || model.staff_limit(opening) == 0 || opening.steps.iter().next().is_some()
+            { return None; }
+            let long = self.long_orders.as_ref()?;
+            long.first_synchronized_ids?;
+            let (slot, deferred, _) = long.legacy_premium_terminal_cap.as_ref()?;
+            let &[full_first, full_last] = long.full_orders.as_slice() else { return None; };
+            if full_first <= 0 || *deferred >= full_last
+                || long.max_orders != full_first.checked_add(full_last)?.checked_add(2)?
+                || pool.binary_search(&long.holder).is_err()
+            { return None; }
+            let mut state = opening.state.fork();
+            let sites = model.rooms.iter().filter(|r| r.kind == "TRADING").collect::<Vec<_>>();
+            if sites.len() != state.object_len(&["building", "rooms", "TRADING"])?
+                || sites.iter().any(|r| !r.auto_assignment)
+            { return None; }
+            let allowed = |id| pool.binary_search(&id).is_ok();
+            let mut clock = long.crew_order_clock_after_paying_premiums(
+                &mut state, first.start, first.end.checked_sub(first.start)?, full_first,
+                None, allowed,
+            )?;
+            long.require_legacy_premium_mode(&mut clock);
+            let catalog = long.crew_seat_catalog(&clock, &mut state, slot)?;
+            let compatible = long.opening_trade_factory_footprints(
+                &clock, slot, &catalog, full_first, true, None, || super::expired(deadline),
+                allowed, |_| false,
+            )?;
+            compatible.is_empty().then(|| long.max_orders.checked_sub(1)).flatten()
+        })();
+        self.role_free_root_premium_upper.set(cap);
+    }
 
     /// A hard cash target can require *new* premiums in each visit.
     /// This does not assume that any manufacturing or control role was
@@ -1274,6 +1325,11 @@ impl Envelope {
                 .count();
             remaining.min((bound.max_orders - used as i64).max(0))
         });
+        if visits == 2 && shifts.len() == 2 && node.steps.iter().next().is_none() {
+            if let Some(cap) = self.role_free_root_premium_upper.get() {
+                order_budget = order_budget.min(cap);
+            }
+        }
         let opening_trade_premium_reduction = (|| {
             let [first, second] = shifts else { return None; };
             if visits != 2 || node.steps.iter().next().is_some() || first.end != second.start
