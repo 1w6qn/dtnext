@@ -38,6 +38,7 @@ pub(super) struct Output {
 pub(super) struct OpeningConstraint<'a> {
     pub(super) actions: &'a [Action],
     pub(super) exact_recipes: bool,
+    pub(super) fixed_traders: bool,
     pub(super) fixed_factory_prefix: Option<&'a [String]>,
 }
 

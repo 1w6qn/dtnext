@@ -27,7 +27,7 @@ use crate::RuleError;
 
 mod ceiling;
 mod trade_ceiling;
-pub(crate) use trade_ceiling::long_order_rate_bound;
+pub(crate) use trade_ceiling::{long_order_rate_bound, TradeRates};
 pub use ceiling::{manufacture_speed_ceiling, ManufactureSpeedCeiling};
 
 const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];

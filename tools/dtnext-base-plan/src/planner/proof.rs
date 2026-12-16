@@ -60,7 +60,7 @@ impl Frame {
         shift: Shift,
         terminal: bool,
     ) -> Result<Self> {
-        Self::with_order(model, node, pool, shift, terminal, false)
+        Self::with_order(model, node, pool, shift, terminal, 3)
     }
 
     fn with_order(
@@ -69,7 +69,7 @@ impl Frame {
         pool: &[i64],
         shift: Shift,
         terminal: bool,
-        legacy: bool,
+        order: u32,
     ) -> Result<Self> {
         let mut rooms = Vec::new();
         let mut choices = Vec::new();
@@ -144,8 +144,11 @@ impl Frame {
         }
         // Fix factory seats before support-room digits so a factory prefix can
         // rule out all later staff choices. Keep old cursors in their own order.
-        if legacy { rooms.sort_by_key(|r| r.production); }
-        else { rooms.sort_by_key(|r| !r.manufacturing); }
+        match order {
+            1 => rooms.sort_by_key(|r| r.production),
+            2 => rooms.sort_by_key(|r| !r.manufacturing),
+            _ => rooms.sort_by_key(|r| if r.manufacturing { 0 } else if r.production { 1 } else { 2 }),
+        }
         // 配方和贸易策略的第零项为不操作。强制配方由 evaluate 统一应用。
         radix.extend(choices.iter().map(|row| row.len() + 1));
         radix.extend([modes.len(), floors.len()]);
@@ -198,6 +201,16 @@ impl Frame {
             if room.manufacturing && end > 0 { positions.push((room.id.clone(), end - 1)); }
         }
         positions
+    }
+
+    fn last_production_digit(&self) -> Option<usize> {
+        let mut end = 0;
+        let mut last = None;
+        for room in &self.rooms {
+            end += room.current.len();
+            if room.production && end > 0 { last = Some(end - 1); }
+        }
+        last
     }
 
     fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool) -> Option<(Choice, Option<Vec<usize>>)> {
@@ -335,14 +348,14 @@ pub(super) fn run(
     let retained = if resume {
         let progress = seed.as_ref().and_then(|r| r.optimality_proof.exploration_frontier.as_ref())
             .ok_or_else(|| anyhow::anyhow!("报告没有待续查的搜索前沿"))?;
-        ensure!(matches!(progress.version, 1 | 2) && progress.binding == binding && progress.unpruned == unpruned,
+        ensure!(matches!(progress.version, 1..=3) && progress.binding == binding && progress.unpruned == unpruned,
             "搜索前沿与当前输入或枚举模式不一致");
         ensure!(!checking && progress.path.len() + 1 == progress.cursors.len()
             && progress.cursors.len() <= shifts.len(), "搜索前沿深度无效");
         Some(progress)
     } else { None };
     let options = model.options;
-    let legacy_order = retained.is_some_and(|p| p.version == 1);
+    let order = retained.map_or(3, |p| p.version);
     let cap = model.staff_limit(&initial);
     let rooms: Vec<_> = model
         .rooms
@@ -405,6 +418,7 @@ pub(super) fn run(
     let mut opening_staff_pruned = 0usize;
     let mut opening_cohort_pruned = 0usize;
     let mut partial_factory_pruned = 0usize;
+    let mut production_cohort_pruned = 0usize;
     let mut incumbent = Incumbent::default();
     if let Some(report) = &verification {
         incumbent.best = Some(report.verify_witness(
@@ -427,6 +441,21 @@ pub(super) fn run(
             .is_some_and(|(claim, bound)| claim > bound),
         "verified feasible witness contradicts the model upper bound"
     );
+    // Recheck the tighter action-conditioned ceilings on the imported witness
+    // independently of the frontier cursor. Never swallow a feasible counterexample.
+    if let Some((env, best)) = envelope.as_ref().zip(incumbent.best.as_ref()) {
+        let rank = model.rank(best, true);
+        let mut state = opening.fork();
+        for (i, step) in best.witness.choices().into_iter().enumerate() {
+            if expired(deadline) { break; }
+            let selection = work::OpeningConstraint { actions: &step.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
+            let cap = env.ceiling(model, &state, visits[i], &shifts[i..], seconds[i], false, Some(selection));
+            ensure!(cap.possible && rank <= cap.rank, "proof action-conditioned bound contradicted by a replayed witness at period {}", i + 1);
+            let frame = Frame::new(model, state, &pool, shifts[i], terminal(i))?;
+            state = frame.evaluate(model, step.clone(), shifts[i], budget)?
+                .ok_or_else(|| anyhow::anyhow!("witness failed repeated prefix evaluation"))?;
+        }
+    }
     let mut per_shift = vec![0usize; shifts.len()];
     let mut warm = None;
     let mut projections = 0;
@@ -575,14 +604,14 @@ pub(super) fn run(
     }
     let mut evaluated: usize = per_shift.iter().sum();
     let guided = evaluated - first_witness_evaluations;
-    let mut stack = vec![Frame::with_order(model, initial, &pool, shifts[0], terminal(0), legacy_order)?];
+    let mut stack = vec![Frame::with_order(model, initial, &pool, shifts[0], terminal(0), order)?];
     if let Some(progress) = retained {
         for (i, choice) in progress.path.iter().enumerate() {
             let parent = stack.last().unwrap();
             ensure!(parent.accepts(choice, &pool, model.staff_limit(&parent.node)), "前沿路径第 {} 班不是合法选择", i + 1);
             let child = parent.evaluate(model, choice.clone(), shifts[i], budget)?
                 .ok_or_else(|| anyhow::anyhow!("无法重放搜索前沿"))?;
-            stack.push(Frame::with_order(model, child, &pool, shifts[i + 1], terminal(i + 1), legacy_order)?);
+            stack.push(Frame::with_order(model, child, &pool, shifts[i + 1], terminal(i + 1), order)?);
         }
         for (frame, cursor) in stack.iter_mut().zip(&progress.cursors) {
             ensure!(frame.radix.len() == cursor.digits.len() &&
@@ -633,7 +662,10 @@ pub(super) fn run(
         let saved_cursor = at_limit.then(|| (frame.digits.clone(), frame.done));
         let cases = if depth == 0 { ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref()) } else { frame.recipe_cases.as_ref() };
         let factory_prefix = if cases.is_some() { frame.factory_digits() } else { Vec::new() };
-        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, !factory_prefix.is_empty()) else {
+        let production_prefix = if cases.is_some() && envelope.as_ref().is_some_and(|e| e.long_orders.is_some()) {
+            frame.last_production_digit()
+        } else { None };
+        let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, !factory_prefix.is_empty() || production_prefix.is_some()) else {
             let completed = stack.pop().unwrap();
             if !unpruned {
                 if cache.len() == 256 {
@@ -671,7 +703,7 @@ pub(super) fn run(
         }
         if (depth == 0 && ceiling.as_ref().is_some_and(|n| n.recipe_cases.is_some())) || frame.recipe_cases.is_some() {
             if let (Some(env), Some(old)) = (&envelope, &incumbent.best) {
-                if let Some(before) = ticket {
+                if let Some(before) = ticket.as_ref() {
                     let mut fixed = Vec::new();
                     let mut empty = false;
                     let mut cut = None;
@@ -679,7 +711,7 @@ pub(super) fn run(
                         fixed.push(id.clone());
                         empty |= choice.actions.iter().any(|a| matches!(a, Action::Assign(slot, ids) if slot == id && ids.iter().all(|&id| id <= 0)));
                         if !empty && fixed.len() < factory_prefix.len() { continue; }
-                        let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: false, fixed_factory_prefix: Some(&fixed) };
+                        let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: false, fixed_traders: false, fixed_factory_prefix: Some(&fixed) };
                         let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
                         if !group.possible || group.rank <= model.rank(old, true) {
                             partial_factory_pruned += usize::from(fixed.len() < factory_prefix.len());
@@ -688,14 +720,25 @@ pub(super) fn run(
                         }
                     }
                     if let Some(end) = cut {
-                        frame.digits = before;
+                        frame.digits.clone_from(before);
                         frame.done = false;
                         frame.advance(end);
                         opening_cohort_pruned += 1;
                         continue;
                     }
                 }
-                let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: true, fixed_factory_prefix: None };
+                if let Some((end, before)) = production_prefix.zip(ticket) {
+                    let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: false, fixed_traders: true, fixed_factory_prefix: None };
+                    let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
+                    if !group.possible || group.rank <= model.rank(old, true) {
+                        frame.digits = before;
+                        frame.done = false;
+                        frame.advance(end);
+                        production_cohort_pruned += 1;
+                        continue;
+                    }
+                }
+                let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
                 let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
                 if !conditional.possible || conditional.rank <= model.rank(old, true) {
                     opening_staff_pruned += 1;
@@ -733,14 +776,14 @@ pub(super) fn run(
                 &pool,
                 shifts[depth + 1],
                 terminal(depth + 1),
-                legacy_order,
+                order,
             )?);
         }
     }
     let exhausted = stack.is_empty();
     let complete = exhausted && !resume;
     let frontier = stack.last().map(|last| Frontier {
-        version: if legacy_order { 1 } else { 2 },
+        version: order,
         binding: binding.clone(),
         unpruned,
         path: last.node.witness.choices().into_iter().cloned().collect(),
@@ -822,7 +865,7 @@ pub(super) fn run(
         "actionOrder":"mandatory_orundum_then_production_then_staff_by_slot",
         "endOperations":"configured_policy",
         "complete":complete,
-        "termination":if resume && exhausted {"resumed_unverified"} else if !complete {cutoff} else if pruned + recipe_pruned + opening_staff_pruned + opening_cohort_pruned != 0 {"bounded"} else {"exhausted"},
+        "termination":if resume && exhausted {"resumed_unverified"} else if !complete {cutoff} else if pruned + recipe_pruned + opening_staff_pruned + opening_cohort_pruned + production_cohort_pruned != 0 {"bounded"} else {"exhausted"},
         "evaluationLimit":(limit != 0).then_some(limit),
         "evaluated":evaluated, "selected":source, "fallback":fallback,
         "eligibleStaff":pool.len()-1, "staffRooms":room_ids, "seats":seat_count,
@@ -857,6 +900,7 @@ pub(super) fn run(
     report["prunedOpeningFactoryTeams"] = json!(opening_staff_pruned);
     report["prunedOpeningFactoryPrefixes"] = json!(opening_cohort_pruned);
     report["prunedPartialFactoryPrefixes"] = json!(partial_factory_pruned);
+    report["prunedProductionPrefixes"] = json!(production_cohort_pruned);
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
