@@ -47,6 +47,34 @@ pub(super) struct Frontier {
     cursors: Vec<Cursor>,
 }
 
+#[derive(Default)]
+struct GoldRecipeFilter {
+    axes: Vec<(usize, BTreeSet<usize>)>,
+    impossible: bool,
+}
+
+fn gold_recipe_at_start(
+    model: &Model<'_>, state: &mut PlayerState, room: &Room, actions: &[Action],
+) -> Option<bool> {
+    let explicit = actions.iter().rev().find_map(|action| match action {
+        Action::Formula(slot, recipe, _) if slot == &room.id => Some(recipe.as_str()),
+        _ => None,
+    });
+    let stored;
+    let id = if let Some(recipe) = explicit.or(room.production.mandatory.as_deref()) {
+        recipe
+    } else {
+        stored = current_formula(state, &room.id)?;
+        stored.as_str()
+    };
+    Some(model.formulas.get(id)?.item_id == GOLD_BAR)
+}
+
+fn gold_recipe_digits(default: bool, choices: impl IntoIterator<Item = bool>) -> BTreeSet<usize> {
+    std::iter::once(default).chain(choices).enumerate()
+        .filter_map(|(digit, gold)| gold.then_some(digit)).collect()
+}
+
 struct Frame {
     node: Node,
     rooms: Vec<Roster>,
@@ -58,6 +86,8 @@ struct Frame {
     premium_role_prunes: usize,
     no_repeat_premium: Option<(i64, String)>,
     repeat_premium_prunes: usize,
+    gold_recipes: Option<GoldRecipeFilter>,
+    gold_recipe_prunes: usize,
     digits: Vec<usize>,
     radix: Vec<usize>,
     floors: Vec<i64>,
@@ -186,6 +216,8 @@ impl Frame {
             premium_role_prunes: 0,
             no_repeat_premium: None,
             repeat_premium_prunes: 0,
+            gold_recipes: None,
+            gold_recipe_prunes: 0,
             digits: vec![0; radix.len()],
             radix,
             floors,
@@ -284,6 +316,26 @@ impl Frame {
         last
     }
 
+    fn require_gold_recipes(&mut self, model: &Model<'_>) {
+        if !self.choices_first { return; }
+        let mut filter = GoldRecipeFilter::default();
+        for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+            let Some(default) = gold_recipe_at_start(model, &mut self.node.state, room, &[]) else { return; };
+            if let Some((index, choices)) = self.choices.iter().enumerate().find(|(_, row)| {
+                row.first().is_some_and(|a| matches!(a, Action::Formula(slot, _, _) if slot == &room.id))
+            }) {
+                let Some(gold) = choices.iter().map(|a| {
+                    gold_recipe_at_start(model, &mut self.node.state, room, std::slice::from_ref(a))
+                }).collect::<Option<Vec<_>>>() else { return; };
+                let allowed = gold_recipe_digits(default, gold);
+                if allowed.len() != choices.len() + 1 { filter.axes.push((index, allowed)); }
+            } else if !default {
+                filter.impossible = true;
+            }
+        }
+        self.gold_recipes = Some(filter);
+    }
+
     fn repeat_premium_ban(
         req: Option<&gold_requirement::GoldRequirement>, state: &mut PlayerState,
     ) -> Option<(i64, String)> {
@@ -314,6 +366,22 @@ impl Frame {
     fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool) -> Option<(Choice, Option<Vec<usize>>)> {
         'candidate: while !self.done {
             if self.outside_cell() { self.done = true; break; }
+            if let Some(recipes) = &self.gold_recipes {
+                if recipes.impossible {
+                    self.gold_recipe_prunes = self.gold_recipe_prunes.saturating_add(1);
+                    self.done = true;
+                    break;
+                }
+                let invalid = recipes.axes.iter().find_map(|(axis, allowed)| {
+                    let digit = self.digits[*axis];
+                    (!allowed.contains(&digit)).then(|| (*axis, allowed.range(digit..).next().copied()))
+                });
+                if let Some((axis, next)) = invalid {
+                    self.gold_recipe_prunes = self.gold_recipe_prunes.saturating_add(1);
+                    self.seek_required_seat(axis, next);
+                    continue 'candidate;
+                }
+            }
             let mut used = BTreeSet::new();
             let mut staff = Vec::new();
             let mut index = self.staff_offset();
@@ -473,6 +541,7 @@ pub(crate) struct EmptyCell {
     pub(crate) gold_role_prunes: usize,
     pub(crate) premium_role_prunes: usize,
     pub(crate) repeat_premium_prunes: usize,
+    pub(crate) gold_recipe_prunes: usize,
 }
 
 impl std::fmt::Display for EmptyCell {
@@ -491,6 +560,7 @@ impl EmptyCell {
                 "prunedGoldRolePrefixes": self.gold_role_prunes,
                 "prunedOpeningPremiumPrefixes": self.premium_role_prunes,
                 "prunedRepeatedPremiumPrefixes": self.repeat_premium_prunes,
+                "prunedRequiredGoldRecipePrefixes": self.gold_recipe_prunes,
                 "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.scope.prefix,
                     "nextDigit": self.scope.next_digit,
                     "radices": self.radices, "complete": true, "infeasible": true}}})
@@ -672,7 +742,7 @@ pub(super) fn run(
             let scope = root_cell.expect("scoped frame");
             frame.enter_cell(&scope)?;
             return Err(EmptyCell { version: order, binding, scope,
-                radices: frame.radix, evaluated: 0, gold_role_prunes: 0, premium_role_prunes: 0, repeat_premium_prunes: 0 }.into());
+                radices: frame.radix, evaluated: 0, gold_role_prunes: 0, premium_role_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0 }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -725,6 +795,12 @@ pub(super) fn run(
         let mut repeat_ban = None;
         for (i, step) in best.witness.choices().into_iter().enumerate() {
             if expired(deadline) { break; }
+            if opening_gold.is_some() {
+                for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+                    ensure!(gold_recipe_at_start(model, &mut state.state, room, &step.actions) == Some(true),
+                        "verified witness contradicts the required Gold recipes");
+                }
+            }
             let selection = work::OpeningConstraint { actions: &step.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
             let cap = env.ceiling(model, &state, visits[i], &shifts[i..], seconds[i], false, Some(selection));
             ensure!(cap.possible && rank <= cap.rank, "proof action-conditioned bound contradicted by a replayed witness at period {}", i + 1);
@@ -902,6 +978,7 @@ pub(super) fn run(
                 "verified witness contradicts the Gold opening requirement");
         }
         stack[0].opening_gold = Some(req.clone());
+        stack[0].require_gold_recipes(model);
     }
     if let Some(progress) = retained {
         for (i, choice) in progress.path.iter().enumerate() {
@@ -910,7 +987,10 @@ pub(super) fn run(
             let child = parent.evaluate(model, choice.clone(), shifts[i], budget)?
                 .ok_or_else(|| anyhow::anyhow!("无法重放搜索前沿"))?;
             let mut next = Frame::with_order(model, child, &pool, shifts[i + 1], terminal(i + 1), order)?;
-            if i == 0 { next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state); }
+            if i == 0 && opening_gold.is_some() {
+                next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
+                next.require_gold_recipes(model);
+            }
             stack.push(next);
         }
         for (frame, cursor) in stack.iter_mut().zip(&progress.cursors) {
@@ -924,6 +1004,7 @@ pub(super) fn run(
     let mut gold_role_prunes = 0_usize;
     let mut premium_role_prunes = 0_usize;
     let mut repeat_premium_prunes = 0_usize;
+    let mut gold_recipe_prunes = 0_usize;
     let mut cutoff = "budget";
     while !stack.is_empty() {
         let depth = stack.len() - 1;
@@ -975,6 +1056,7 @@ pub(super) fn run(
             gold_role_prunes = gold_role_prunes.saturating_add(completed.gold_role_prunes);
             premium_role_prunes = premium_role_prunes.saturating_add(completed.premium_role_prunes);
             repeat_premium_prunes = repeat_premium_prunes.saturating_add(completed.repeat_premium_prunes);
+            gold_recipe_prunes = gold_recipe_prunes.saturating_add(completed.gold_recipe_prunes);
             if !unpruned {
                 if cache.len() == 256 {
                     cache.pop_front();
@@ -1121,7 +1203,10 @@ pub(super) fn run(
             merged += 1;
         } else {
             let mut next = Frame::with_order(model, child, &pool, shifts[depth + 1], terminal(depth + 1), order)?;
-            if depth == 0 { next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state); }
+            if depth == 0 && opening_gold.is_some() {
+                next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
+                next.require_gold_recipes(model);
+            }
             stack.push(next);
         }
     }
@@ -1129,6 +1214,7 @@ pub(super) fn run(
     gold_role_prunes = gold_role_prunes.saturating_add(stack.first().map_or(0, |f| f.gold_role_prunes));
     premium_role_prunes = premium_role_prunes.saturating_add(stack.first().map_or(0, |f| f.premium_role_prunes));
     repeat_premium_prunes = stack.iter().fold(repeat_premium_prunes, |sum, f| sum.saturating_add(f.repeat_premium_prunes));
+    gold_recipe_prunes = stack.iter().fold(gold_recipe_prunes, |sum, f| sum.saturating_add(f.gold_recipe_prunes));
     let complete = exhausted && !resume && !scoped;
     let cell_complete = scoped && exhausted;
     let frontier = stack.last().filter(|_| !scoped).map(|last| Frontier {
@@ -1206,7 +1292,7 @@ pub(super) fn run(
     }
     if cell_complete && best.is_none() {
         return Err(EmptyCell { version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes, premium_role_prunes, repeat_premium_prunes }.into());
+            radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes, premium_role_prunes, repeat_premium_prunes, gold_recipe_prunes }.into());
     }
     let best = best.ok_or_else(|| {
         if resume && exhausted {
@@ -1286,6 +1372,7 @@ pub(super) fn run(
     report["prunedGoldRolePrefixes"] = json!(gold_role_prunes);
     report["prunedOpeningPremiumPrefixes"] = json!(premium_role_prunes);
     report["prunedRepeatedPremiumPrefixes"] = json!(repeat_premium_prunes);
+    report["prunedRequiredGoldRecipePrefixes"] = json!(gold_recipe_prunes);
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
@@ -1298,6 +1385,7 @@ pub(super) fn run(
     report["zeroActionSplit"] = json!(zero_action_split);
     report["timeLimitMs"] = json!(time_limit_ms);
     report["openingGoldRequirement"] = json!(opening_gold.as_ref().map(|req| json!({
+        "bothVisitsRequireGoldRecipes": true,
         "firstRatePer10000": req.first_rate, "minimumHunters": req.min_hunters,
         "candidateHunters": req.hunters.len(), "huntControllerRequired": true,
         "firstPremiumTradeStations": req.first_premium.as_ref().map(|p| p.stations.len()),
@@ -1328,6 +1416,13 @@ mod role_cursor_tests {
         assert!(pool.get_or_build("one", || panic!("repeat build")).unwrap().is_none());
         assert!(pool.get_or_build("other", || panic!("built after mismatch")).is_err());
         assert_eq!(pool.builds.get(), 1);
+    }
+
+    #[test]
+    fn gold_selection_preserves_all_gold_aliases_and_original_digit_order() {
+        assert_eq!(gold_recipe_digits(false, [true, false, true]), BTreeSet::from([1, 3]));
+        assert_eq!(gold_recipe_digits(true, [false, true]), BTreeSet::from([0, 2]));
+        assert!(gold_recipe_digits(false, [false]).is_empty());
     }
 
     #[test]
