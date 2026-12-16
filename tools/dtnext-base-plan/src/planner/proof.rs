@@ -1413,9 +1413,6 @@ pub(super) fn run(
         "workersRequiredAtFactories": req.first_premium.as_ref().map(|p| p.busy_manufacturers),
         "firstPremiumCannotKeepSecond": req.first_premium.as_ref().map(|p| p.cannot_keep_second.len())
     })));
-    if let Some(prep) = preparation.as_ref() {
-        *prep.opening_gold_diagnostics.borrow_mut() = Some(opening_gold_diagnostic.clone());
-    }
     let mut ceiling = envelope
         .as_ref()
         .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true, None));
@@ -1444,7 +1441,7 @@ pub(super) fn run(
         && opening_gold.as_ref().is_none_or(|g| g.first_premium.is_none())
     {
         let compute = || envelope.as_ref()?.independent_visit_premiums(
-            model, &initial, shifts, &pool, ceiling.as_ref()?.top.bars,
+            model, &initial, shifts, &pool, ceiling.as_ref()?.qualified_gold_upper,
         );
         if let Some(prep) = preparation.as_ref() {
             let previous = prep.independent_opening_trade.borrow().clone();
@@ -1462,9 +1459,13 @@ pub(super) fn run(
         opening_gold_diagnostic["independentFirstNewPremiumsRequired"] = json!(prem.first_new_required);
         opening_gold_diagnostic["independentFirstPremiumTradeStations"] = json!(prem.stations.len());
         opening_gold_diagnostic["independentFinalNewPremiumsRequired"] = json!(prem.final_new_required);
-        if let Some(prep) = preparation.as_ref() {
-            *prep.opening_gold_diagnostics.borrow_mut() = Some(opening_gold_diagnostic.clone());
-        }
+    }
+    if let Some(root) = &ceiling {
+        opening_gold_diagnostic["grossGoldUpper"] = json!(root.top.bars);
+        opening_gold_diagnostic["grossGoldUpperUnderHardTargets"] = json!(root.qualified_gold_upper);
+    }
+    if let Some(prep) = preparation.as_ref() {
+        *prep.opening_gold_diagnostics.borrow_mut() = Some(opening_gold_diagnostic.clone());
     }
     let opening_premium = opening_gold.as_ref().and_then(|g| g.first_premium.as_ref())
         .or(independent_opening_trade.as_ref());
@@ -1644,8 +1645,8 @@ pub(super) fn run(
             if i == 1 && shifts.len() == 2 {
                 let already = final_premium.as_ref().map_or(0, |p| p.1);
                 if let Some((holder, need, stations)) = env.final_premiums_from_real_cash_and_gold(
-                    model, &mut state, shifts[i], &pool, cap.top.bars,
-                    ceiling.as_ref().map(|root| root.top.bars), already,
+                    model, &mut state, shifts[i], &pool, cap.qualified_gold_upper,
+                    ceiling.as_ref().map(|root| root.qualified_gold_upper), already,
                 ) {
                     if let Some((old, old_need, prior)) = final_premium.as_mut() {
                         if *old == holder {
@@ -2038,8 +2039,8 @@ pub(super) fn run(
                 if newly_checked_second && shifts.len() == 2 && !frame.done && !expired(deadline) {
                     let already = frame.final_premium.as_ref().map_or(0, |p| p.1);
                     if let Some((holder, need, stations)) = bound.final_premiums_from_real_cash_and_gold(
-                        model, &mut frame.node, shifts[depth], &pool, top.top.bars,
-                        ceiling.as_ref().map(|root| root.top.bars), already,
+                        model, &mut frame.node, shifts[depth], &pool, top.qualified_gold_upper,
+                        ceiling.as_ref().map(|root| root.qualified_gold_upper), already,
                     ) {
                         if let Some((old, prior_need, prior_sites)) = frame.final_premium.as_mut() {
                             if *old == holder {
@@ -2531,7 +2532,7 @@ pub(super) fn run(
         "workRelaxation":ceiling.as_ref().and_then(|n| {
             n.capacity.as_ref()?;
             let speed = &envelope.as_ref()?.work.as_ref()?.speed;
-            Some(json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars,
+            let mut report = json!({"objective":relaxed,"lmd":n.top.lmd,"exp":n.top.exp,"goldBars":n.top.bars,
                 "stationFrontier":n.station_frontier,
                 "lmdUpperByExperience":n.cash_bands,
                 "jointProductWorkPairs":n.product_frontier_size,
@@ -2540,7 +2541,9 @@ pub(super) fn run(
                 "longOrders":long_orders_report,
                 "seconds":seconds[0],"totalRatePer10000":speed.total_rate,
                 "goldRatesPer10000":speed.gold_rates,
-                "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms,"occupancyBoundSources":speed.occupancy_bound_sources}))
+                "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms,"occupancyBoundSources":speed.occupancy_bound_sources});
+            report["goldBarsUnderHardTargets"] = json!(n.qualified_gold_upper);
+            Some(report)
         }),
         "lowerBound":bound, "upperBound":upper,
         "objectiveGap":upper.zip(bound).map(|(hi,lo)| hi-lo),
