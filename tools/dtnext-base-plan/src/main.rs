@@ -12,6 +12,7 @@ use dtnext_state::PlayerState;
 
 mod comparison;
 mod planner;
+mod proof_cover;
 
 #[derive(Parser)]
 #[command(about = "固定布局的基建产出与排班求解，不写回存档")]
@@ -78,6 +79,14 @@ struct Args {
     /// 从上次报告重放可行班表作为搜索起点，不采信报告的最优标记或上界。
     #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
     proof_witness: Option<PathBuf>,
+    /// Independently rule out a better schedule within this exact root prefix.
+    #[arg(long, value_delimiter = ',', requires = "prove_optimal",
+        conflicts_with_all = ["resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
+    proof_root_cell: Vec<usize>,
+    /// Recompute every listed cell and verify that their prefixes cover the entire root.
+    #[arg(long, requires = "prove_optimal",
+        conflicts_with_all = ["proof_root_cell", "resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
+    proof_root_cover: Option<PathBuf>,
     /// 接着探索见证报告中的待查分支；不把导入的进度视为独立证明。
     #[arg(long, requires = "proof_witness")]
     resume_exploration: bool,
@@ -300,6 +309,7 @@ fn main_inner() -> Result<()> {
                 resume: args.resume_exploration,
                 journal: args.proof_exploration_journal.clone(),
                 candidate,
+                root_cell: args.proof_root_cell,
             })
         } else if let Some(seat) = args.check_seat {
             planner::Check::Seat(seat)
@@ -310,9 +320,19 @@ fn main_inner() -> Result<()> {
         } else {
             planner::Check::None
         };
-        planner::solve(&state, &package, options, true, check)?
-            .details
-            .expect("requested a full plan")
+        match (&args.proof_root_cover, check) {
+            (Some(path), planner::Check::Proof(request)) => {
+                proof_cover::verify(path, &state, &package, options, request)?
+            }
+            (None, check) => match planner::solve(&state, &package, options, true, check) {
+                Ok(result) => result.details.expect("requested a full plan"),
+                Err(error) => match error.downcast::<proof::EmptyCell>() {
+                    Ok(cell) => cell.report(),
+                    Err(other) => return Err(other),
+                }
+            },
+            _ => unreachable!("clap requires --prove-optimal for --proof-root-cover"),
+        }
     } else {
         comparison::run(
             &args,
