@@ -52,6 +52,13 @@ pub(crate) fn long_order_rate_bound(
     let pool = crate::resource_points::production_pool_ceiling(package, state)?;
     let control = crate::mood::trade_control_ceiling(package, state, &pool)?;
     let slots = room_slots_of(state);
+    let fixed: HashSet<_> = slots
+        .iter()
+        .filter(|(_, room, _, _)| {
+            !matches!(room.as_str(), "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY")
+        })
+        .flat_map(|(_, _, _, members)| members.iter().copied())
+        .collect();
     let mut old = 0.0_f64;
     let mut level = 0;
     for (slot, _, lv, members) in slots.iter().filter(|s| s.1 == "TRADING") {
@@ -83,6 +90,10 @@ pub(crate) fn long_order_rate_bound(
             .unwrap_or(0);
         let skills =
             |room| active_buffs_with_slot_selection(package, &id, lv, phase, room, false, true);
+        if fixed.contains(&inst) {
+            roster.push((inst, id, Vec::new()));
+            continue;
+        }
         central.extend(
             skills("CONTROL").into_iter().filter(|b| {
                 named_order_limit(b).is_some() || crate::mood::control_trade_limit(b) > 0
@@ -112,6 +123,9 @@ pub(crate) fn long_order_rate_bound(
     let mut workers = Vec::new();
     let mut conditions = Vec::new();
     for (inst, id, buffs) in &roster {
+        if fixed.contains(inst) {
+            continue;
+        }
         let mut worker = Trader::default();
         for b in &central {
             if let Some((name, value)) = named_order_limit(b) {

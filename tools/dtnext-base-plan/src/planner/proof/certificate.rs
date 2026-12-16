@@ -59,6 +59,7 @@ pub(crate) struct Request {
     pub(crate) unpruned: bool,
     pub(crate) binding: String,
     pub(crate) verification: Option<ReportInput>,
+    pub(crate) seed: Option<ReportInput>,
 }
 
 #[derive(Deserialize)]
@@ -239,6 +240,35 @@ impl Seed {
 }
 
 impl ReportInput {
+    pub(super) fn replay_seed(
+        &self,
+        model: &mut Model<'_>,
+        opening: &Node,
+        pool: &[i64],
+        shifts: &[Shift],
+        budget: i64,
+        cap: usize,
+        binding: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Node> {
+        ensure!(
+            self.content_hash == model.package.content_hash
+                && self.start_ts == shifts[0].start
+                && self.end_ts == shifts.last().unwrap().end,
+            "proof package or calendar mismatch"
+        );
+        self.optimality_proof.certificate.replay(
+            model,
+            opening.fork(),
+            pool,
+            shifts,
+            budget,
+            cap,
+            binding,
+            deadline,
+        )
+    }
+
     pub(super) fn verify_witness(
         &self,
         model: &mut Model<'_>,
@@ -254,22 +284,8 @@ impl ReportInput {
             self.proven_optimal && self.optimality_proof.complete,
             "report is not a complete optimality claim"
         );
-        ensure!(
-            self.content_hash == model.package.content_hash
-                && self.start_ts == shifts[0].start
-                && self.end_ts == shifts.last().unwrap().end,
-            "proof package or calendar mismatch"
-        );
-        let node = self.optimality_proof.certificate.replay(
-            model,
-            opening.fork(),
-            pool,
-            shifts,
-            budget,
-            cap,
-            binding,
-            deadline,
-        )?;
+        let node =
+            self.replay_seed(model, opening, pool, shifts, budget, cap, binding, deadline)?;
         ensure!(
             self.objective_value == model.rank(&node, true).0,
             "proof objective value differs from its witness"

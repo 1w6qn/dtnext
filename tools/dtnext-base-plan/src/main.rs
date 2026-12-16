@@ -75,6 +75,9 @@ struct Args {
         "gold_reserve", "max_drones", "boost_beam", "drain_natural_drones"
     ])]
     verify_optimal_proof: Option<PathBuf>,
+    /// 从上次报告重放可行班表作为搜索起点，不采信报告的最优标记或上界。
+    #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
+    proof_witness: Option<PathBuf>,
     #[arg(long)]
     hours: Option<i64>,
     #[arg(long)]
@@ -261,6 +264,7 @@ fn main_inner() -> Result<()> {
         .as_deref()
         .map(read_proof)
         .transpose()?;
+    let seed = args.proof_witness.as_deref().map(read_proof).transpose()?;
     let user = load_snapshot(&args)?;
     let bytes = serde_json::to_vec(&user)?;
     let state = PlayerState::from_save_json(&bytes).context("load player state")?;
@@ -282,6 +286,7 @@ fn main_inner() -> Result<()> {
                 unpruned: args.proof_unpruned,
                 binding: proof::binding(&bytes, &package, &options)?,
                 verification,
+                seed,
             })
         } else if let Some(seat) = args.check_seat {
             planner::Check::Seat(seat)
