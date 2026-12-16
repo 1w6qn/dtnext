@@ -4,6 +4,47 @@ use std::collections::BTreeSet;
 
 const SCALE: i64 = 10_000;
 
+/// Optimistic earliest lock time of each successive *new* premium. All
+/// initial IDs are handled separately. Every newly minted ID is initially
+/// available to the holder, irrespective of which station actually minted it.
+fn premium_release_times(
+    uid: i64, opening_max: i64, first_ready: &[i64], cycle: i64,
+    seconds: i64, alpha_at: i64, beta_at: i64,
+) -> Option<Vec<i64>> {
+    if opening_max < 0 || cycle <= 0 || seconds < 0 { return None; }
+    let mut mint = Vec::new();
+    for &ready in first_ready {
+        let mut t = ready.max(0);
+        while t <= seconds {
+            if mint.len() == 512 { return None; }
+            mint.push(t);
+            t = t.checked_add(cycle)?;
+        }
+    }
+    mint.sort_unstable();
+    let mut locks = Vec::with_capacity(mint.len());
+    for (i, earliest) in mint.into_iter().enumerate() {
+        let id = opening_max.checked_add(i as i64 + 1)?;
+        let value = roll(uid, id);
+        let bases = (1..=3).any(|rarity| pick_count(rarity, 0, 0, value) == 4);
+        let alpha = (1..=2).any(|n| pick_count(3, n, 0, value) == 4);
+        let beta = pick_count(3, 0, 1, value) == 4;
+        let ready = if bases { 0 } else {
+            (if alpha { alpha_at } else { i64::MAX }).min(if beta { beta_at } else { i64::MAX })
+        };
+        locks.push(earliest.max(ready));
+    }
+    locks.sort_unstable();
+    locks.insert(0, 0);
+    Some(locks)
+}
+
+fn possible_warmup_headstart(state: &mut PlayerState, key: &str, start: i64) -> i64 {
+    let saved = state.get_i64(&["building", "chars", key, "warmupSec"]).unwrap_or(0).max(0);
+    let anchor = state.get_i64(&["building", "chars", key, "warmupTs"]).unwrap_or(start);
+    saved.saturating_add(start.saturating_sub(anchor).max(0))
+}
+
 /// Start from an optimistic completion time for the incoming job, then ask which mixes of
 /// short and long newly started orders could actually fit before the visit.
 /// Stock only grows within the interval. Each transition uses the fastest
@@ -16,6 +57,7 @@ fn fit_long_orders(
     seconds: i64,
     shortest: i64,
     long: i64,
+    release_times: Option<&[i64]>,
 ) -> Option<i64> {
     let width = curve.len();
     if width == 0 || width > 257 || opening_stock_max >= width {
@@ -35,11 +77,13 @@ fn fit_long_orders(
                 continue;
             }
             let short_end = start.checked_add(short_seconds)?;
-            let long_end = start.checked_add(long_seconds)?;
             earliest[stock + 1][added] = earliest[stock + 1][added].min(short_end);
-            earliest[stock + 1][added + 1] = earliest[stock + 1][added + 1].min(long_end);
-            if long_end <= seconds {
-                best = best.max(added + 1);
+            let release = release_times.map_or(0, |times| *times.get(added + 1).unwrap_or(&i64::MAX));
+            let long_start = start.max(release);
+            if long_start <= seconds {
+                let long_end = long_start.checked_add(long_seconds)?;
+                earliest[stock + 1][added + 1] = earliest[stock + 1][added + 1].min(long_end);
+                if long_end <= seconds { best = best.max(added + 1); }
             }
         }
     }
@@ -83,6 +127,7 @@ pub struct LongOrderBound {
     /// 仅靠本班工时能从头完成的长单数，不含跨班锁单。
     pub full_orders: Vec<i64>,
     pub imported_clocks: i64,
+    pub first_mint_candidates: Option<usize>,
     pub max_orders: i64,
     speed: crate::room_speed::TradeRates,
     traits: std::collections::BTreeMap<i64, TradeOrderTraits>,
@@ -122,7 +167,7 @@ impl LongOrderBound {
             *opening.get_mut(stock)? = 0;
             stock
         };
-        fit_long_orders(&self.speed.curve, highest, Some(&opening), duration, self.shortest, self.long)
+        fit_long_orders(&self.speed.curve, highest, Some(&opening), duration, self.shortest, self.long, None)
     }
 
     /// 分数上界，不改排单。进口和开场锁单由调用者另计；额外放宽一次免费完成。
@@ -206,6 +251,7 @@ impl LongOrderBound {
         let mut imported_clocks = 0;
         let mut staffed = false;
         let mut first_orders = Vec::new();
+        let mut first_mint_work = Vec::new();
         let mut ids = BTreeSet::new();
         let slots = crate::room_speed::room_slots_of(state);
         let trade: Vec<_> = slots.iter().filter(|s| s.1 == "TRADING").collect();
@@ -237,6 +283,7 @@ impl LongOrderBound {
             // 结算按非固定分支走站级分布，允许所有可用的暖机档位。
             let remaining = stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max);
             let order = crate::ext::ext_get(state, &pending_path(slot));
+            first_mint_work.push(remaining);
             // An opening reassignment can temporarily fill a nonempty room
             // by lowering its stock limit, so keep its incoming completion free.
             let cannot_fill_at_opening = stock.is_empty();
@@ -274,7 +321,7 @@ impl LongOrderBound {
         // is already accounted separately; charge its optimistic completion
         // time before starting the sequence of entirely new long orders.
         let mut opening_times = vec![i64::MAX; curve.len()];
-        for (stock, incoming, remaining) in first_orders {
+        for &(stock, incoming, remaining) in &first_orders {
             let (index, ready) = if incoming {
                 let rate = curve.get(stock)?.0;
                 let points = (remaining.floor() as i64).checked_mul(SCALE)?;
@@ -284,6 +331,32 @@ impl LongOrderBound {
             };
             opening_times[index] = opening_times[index].min(ready);
         }
+        // Upward work rates and downward times let the three rooms jointly
+        // mint IDs earlier than any real lineup. Unconfirmed IDs simply
+        // disable this additional clock bound, not the prior work bound.
+        let releases = (|| {
+            // A fresh, unlocked opening job may use its existing ID for a
+            // full premium. Do not impose a minted-ID clock on that model.
+            if *ids.first()? < 0 || first_orders.iter().any(|&(_, incoming, _)| !incoming) {
+                return None;
+            }
+            let fastest = curve.iter().map(|&(rate, _)| rate).max()?;
+            let first: Vec<_> = first_mint_work.iter().map(|&work| {
+                // Full queues only stall (or reset a due clock), never make
+                // positive opening work disappear. Even a replacement cannot
+                // complete before the shortest new gold order.
+                let remaining = (work.floor() as i64).checked_mul(SCALE)?;
+                remaining.min(shortest).checked_div(fastest)
+            }).collect::<Option<_>>()?;
+            // Grant the largest saved warmup to every possible skill mode.
+            // This also covers a same-timestamp lock during reassignment.
+            let warmup = state.object_keys(&["building", "chars"])?.into_iter()
+                .map(|key| possible_warmup_headstart(state, &key, start)).max().unwrap_or(0);
+            premium_release_times(uid, *ids.last()?, &first,
+                shortest.checked_div(fastest)?, durations[0],
+                WARMUP_ALPHA_SECONDS.saturating_sub(warmup).max(0),
+                WARMUP_BETA_SECONDS.saturating_sub(warmup).max(0))
+        })();
         let mut rates = Vec::new();
         let mut full_orders = Vec::new();
         // 想象一座不交单的站，开场免费完工一单，以后只做最短单，每单都能
@@ -326,7 +399,8 @@ impl LongOrderBound {
             rates.push((work - 1) / duration + 1);
             let continuous = work / long;
             let full = continuous.min(
-                fit_long_orders(curve, opening_max, (i == 0).then_some(opening_times.as_slice()), duration, shortest, long)
+                fit_long_orders(curve, opening_max, (i == 0).then_some(opening_times.as_slice()), duration, shortest, long,
+                    if i == 0 { releases.as_deref() } else { None })
                     .unwrap_or(continuous),
             );
             full_orders.push(full);
@@ -341,6 +415,7 @@ impl LongOrderBound {
             rates,
             full_orders,
             imported_clocks,
+            first_mint_candidates: releases.as_ref().map(|times| times.len() - 1),
             max_orders,
             speed,
             traits,
@@ -354,6 +429,24 @@ impl LongOrderBound {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_premium_waits_for_an_eligible_id() {
+        let curve = [(1, 1); 3];
+        assert_eq!(fit_long_orders(&curve, 0, None, 6, 2, 3, None), Some(2));
+        assert_eq!(fit_long_orders(&curve, 0, None, 6, 2, 3, Some(&[0, 4, 8])), Some(0));
+        let barriers = premium_release_times(91, 5, &[0, 2], 4, 10, 4, 7).unwrap();
+        for t in 0..=10 {
+            let minted = (0..=t/4).count() + if t >= 2 { (0..=(t-2)/4).count() } else { 0 };
+            let brute = (6..6 + minted as i64).filter(|&id| {
+                let x = roll(91, id);
+                (1..=3).any(|r| pick_count(r, 0, 0, x) == 4)
+                    || t >= 4 && (1..=2).any(|a| pick_count(3, a, 0, x) == 4)
+                    || t >= 7 && pick_count(3, 0, 1, x) == 4
+            }).count();
+            assert_eq!(barriers.iter().skip(1).filter(|&&at| at <= t).count(), brute);
+        }
+    }
 
     #[test]
     fn gross_trade_work_keeps_whole_jobs() {

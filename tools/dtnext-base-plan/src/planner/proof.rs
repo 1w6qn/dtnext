@@ -985,7 +985,7 @@ pub(super) fn run(
                 "openingRecipeUpperRanks":n.recipe_cases.as_ref().map(|x| x.ranks.iter().map(|r| r.map(rank_value)).collect::<Vec<_>>()),
                 "longOrders":envelope.as_ref()?.long_orders.as_ref().map(|bound|json!({
                     "holder":bound.holder,"maxOrders":bound.max_orders,"ratesPer10000":bound.rates,
-                    "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders
+                    "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders,"firstMintCandidates":bound.first_mint_candidates
                 })),
                 "seconds":seconds[0],"totalRatePer10000":speed.total_rate,
                 "goldRatesPer10000":speed.gold_rates,
