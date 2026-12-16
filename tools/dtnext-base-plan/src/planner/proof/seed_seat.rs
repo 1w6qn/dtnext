@@ -7,6 +7,7 @@ use anyhow::Context as _;
 pub(super) struct Refined {
     pub(super) node: Node,
     pub(super) evaluated: usize,
+    pub(super) terminal_alternatives_evaluated: usize,
     pub(super) improved_seats: usize,
     pub(super) all_requested_seats_checked: bool,
 }
@@ -33,6 +34,7 @@ pub(super) fn first_seats(
         Ok((room, pos))
     }).collect::<Result<Vec<_>>>()?;
     let mut evaluated = 0;
+    let mut terminal_alternatives_evaluated = 0;
     let mut improved_seats = 0;
     let mut all_requested_seats_checked = true;
     let slots = specs.len();
@@ -91,20 +93,45 @@ pub(super) fn first_seats(
             let next = Frame::new(model, middle, pool, second, true)?;
             if next.rooms.iter().map(|r| (&r.id, r.current.len()))
                 .ne(terminal_frame.rooms.iter().map(|r| (&r.id, r.current.len()))) { continue; }
-            let last_choice = for_teams(&next, terminal, &old_last, pool);
-            if !next.accepts(&last_choice, pool, model.staff_limit(&next.node)) { continue; }
-            let Some(candidate) = next.evaluate(model, last_choice, second, 0)? else { continue; };
-            if model.targets(&candidate).iter().any(|(_, goal, got)| got < goal) { continue; }
-            let rank = model.rank(&candidate, true);
-            if rank > before {
-                before = rank;
-                best = candidate;
-                improved = true;
+            let mut alternatives = vec![old_last.clone()];
+            // The same seat on both sides of a visit can preserve real
+            // warmup. Try that coordinated policy, not only a one-sided
+            // change with the old end roster held rigidly fixed.
+            let room = &frame.rooms[target].id;
+            if let Some(last_target) = next.rooms.iter().position(|r| &r.id == room && seat < r.current.len()) {
+                let replaced = old_last[last_target][seat];
+                if replaced != id {
+                    let mut matched = old_last.clone();
+                    if id > 0 {
+                        for team in &mut matched {
+                            for member in team { if *member == id { *member = replaced; } }
+                        }
+                    }
+                    matched[last_target][seat] = id;
+                    alternatives.push(matched);
+                }
+            }
+            for desired_last in alternatives {
+                if expired(local_deadline) {
+                    all_requested_seats_checked = false;
+                    break;
+                }
+                let last_choice = for_teams(&next, terminal, &desired_last, pool);
+                if !next.accepts(&last_choice, pool, model.staff_limit(&next.node)) { continue; }
+                terminal_alternatives_evaluated += 1;
+                let Some(candidate) = next.evaluate(model, last_choice, second, 0)? else { continue; };
+                if model.targets(&candidate).iter().any(|(_, goal, got)| got < goal) { continue; }
+                let rank = model.rank(&candidate, true);
+                if rank > before {
+                    before = rank;
+                    best = candidate;
+                    improved = true;
+                }
             }
         }
         improved_seats += usize::from(improved);
     }
-    Ok(Refined { node: best, evaluated, improved_seats, all_requested_seats_checked })
+    Ok(Refined { node: best, evaluated, terminal_alternatives_evaluated, improved_seats, all_requested_seats_checked })
 }
 
 fn teams(frame: &Frame, template: &Choice, pool: &[i64]) -> Vec<Vec<i64>> {
@@ -139,7 +166,7 @@ pub(super) fn last_seats(
     let final_visit = shifts.iter().rposition(|shift| shift.visit_at_end);
     for (i, (&shift, choice)) in earlier.iter().zip(&path).enumerate() {
         if expired(deadline) {
-            return Ok(Refined { node: best, evaluated: 0, improved_seats: 0, all_requested_seats_checked: false });
+            return Ok(Refined { node: best, evaluated: 0, terminal_alternatives_evaluated: 0, improved_seats: 0, all_requested_seats_checked: false });
         }
         let frame = Frame::new(model, parent, pool, shift, final_visit == Some(i))?;
         parent = frame.evaluate(model, choice.clone(), shift, 0)?
@@ -155,6 +182,7 @@ pub(super) fn last_seats(
         Ok((room, seat))
     }).collect::<Result<Vec<_>>>()?;
     let mut evaluated = 0;
+    let mut terminal_alternatives_evaluated = 0;
     let mut improved_seats = 0;
     let mut all_requested_seats_checked = true;
     'requested: for (target, seat) in specs {
@@ -197,6 +225,7 @@ pub(super) fn last_seats(
             };
             if !frame.accepts(&choice, pool, staff_limit) { continue; }
             evaluated += 1;
+            terminal_alternatives_evaluated += 1;
             let Some(candidate) = frame.evaluate(model, choice, *last, 0)? else { continue; };
             if model.targets(&candidate).iter().any(|(_, goal, got)| got < goal) { continue; }
             let rank = model.rank(&candidate, true);
@@ -208,5 +237,5 @@ pub(super) fn last_seats(
         }
         improved_seats += usize::from(improved);
     }
-    Ok(Refined { node: best, evaluated, improved_seats, all_requested_seats_checked })
+    Ok(Refined { node: best, evaluated, terminal_alternatives_evaluated, improved_seats, all_requested_seats_checked })
 }

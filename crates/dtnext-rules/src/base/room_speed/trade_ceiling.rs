@@ -100,6 +100,26 @@ pub fn conditioned_trade_opening_base(
     Some(((1.0 + 3.0 * basic + before.max(after)) * 10000.0 + 0.5).ceil() as i64 + 2)
 }
 
+/// Condition the control capacity on one necessary occupant. A smaller
+/// final live center cannot retroactively reduce a rate written before it:
+/// grant the complete original center independently.
+pub fn trade_opening_base_with_required_center(
+    package: &Package, state: &mut PlayerState, allowed: &[i64], mandatory: i64,
+) -> Option<i64> {
+    if mandatory <= 0 || !allowed.contains(&mandatory) || !multi_resource_speed_enabled(state)
+        || !crate::trading::production_idle_enabled(state)
+    { return None; }
+    let slots = room_slots_of(state);
+    let mut centers = slots.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
+    let (_, _, _, original) = centers.next()?;
+    if centers.next().is_some() { return None; }
+    let pool = crate::resource_points::production_pool_ceiling(package, state)?;
+    let old = crate::mood::trade_control_ceiling(package, state, &pool, Some(original))?;
+    let new = crate::mood::trade_control_ceiling_with_mandatory(package, state, &pool, Some(allowed), Some(mandatory))?;
+    let basic = basic_speed_buff(package, "TRADING").unwrap_or(ROOM_SPEEDS[1].3).max(0.0);
+    Some(((1.0 + 3.0 * basic + old.max(new)) * 10_000.0 + 0.5).ceil() as i64 + 2)
+}
+
 /// 含基础工时，按万分之一点/秒向上取整。按库存依次给出任意站及长单持有人所在站的上界。
 pub(crate) fn long_order_rate_bound(
     package: &Package,

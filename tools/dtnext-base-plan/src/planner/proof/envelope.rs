@@ -2,6 +2,11 @@
 use super::*;
 use std::cell::RefCell;
 
+fn round_experience_upper(value: i64, quantum: i64) -> i64 {
+    if quantum <= 1 { return value; }
+    value.checked_sub(value.rem_euclid(quantum)).unwrap_or(value)
+}
+
 pub(super) struct Envelope {
     lmd: i64,
     trade_capacity: Vec<(String, i64)>,
@@ -460,6 +465,10 @@ impl Envelope {
             }
             let permits_trade = |id: &i64| *id != required.controller && !manufacturers.contains(id);
             let holder_can_trade = permits_trade(&long.holder);
+            let possible_center = pool.iter().copied().filter(|id| *id != long.holder && !manufacturers.contains(id)).collect::<Vec<_>>();
+            let center_base = model.rooms.iter().find(|r| r.kind == "CONTROL" && r.auto_assignment)
+                .and_then(|_| rules::room_speed::trade_opening_base_with_required_center(
+                    model.package, &mut state, &possible_center, required.controller));
             let synthetic = long.strongest_relaxed_holder_crew(pool.iter().copied().filter(|id| permits_trade(id)));
             let clock = long.crew_order_clock(&mut state, first.start, duration);
             let needed_premiums = i64::try_from(covers).ok()?;
@@ -477,8 +486,10 @@ impl Envelope {
                         .is_none_or(|n| i128::from(n) >= covers)
                 });
                 let warmup_fits = !holder_can_trade || !queues_fit || !crew_fits || clock.as_ref().is_none_or(|clock| {
-                    long.possible_station_new_premiums(clock, &mut state, &room.id, needed_premiums,
-                        |id| permits_trade(&id) && pool.binary_search(&id).is_ok())
+                    let permitted = |id| permits_trade(&id) && pool.binary_search(&id).is_ok();
+                    center_base.and_then(|base| long.station_new_premiums_with_required_center(
+                        clock, &mut state, &room.id, needed_premiums, permitted, base))
+                        .or_else(|| long.possible_station_new_premiums(clock, &mut state, &room.id, needed_premiums, permitted))
                         .is_none_or(|count| count >= needed_premiums)
                 });
                 if holder_can_trade && queues_fit && crew_fits && warmup_fits { stations.insert(room.id.clone()); }
@@ -800,10 +811,14 @@ impl Envelope {
         // Unconditioned nodes are evaluated once per frame and can cache
         // these tighter recipe ranks. Do not repeat the costing per staff suffix.
         let pairs = (report || opening_actions.is_none()).then(|| RefCell::new(PairEvidence::default()));
+        // Every accepted transition uses checked integer inventory credits
+        // and their gcd. Round only upper allowances, never the recorded
+        // output of a concrete plan.
+        let quantum = model.experience_quantum();
         let value = |gold: i64, xp: i64, lane: work::PairLane| {
             let stock = top.bars.saturating_add(gold.min(bars));
             let lmd = top.lmd.saturating_add(cash(stock, true));
-            let xp = top.exp.saturating_add(xp.min(exp));
+            let xp = round_experience_upper(top.exp.saturating_add(xp.min(exp)), quantum);
             if stock < keep || lmd < model.options.min_lmd || xp < model.options.min_exp {
                 return None;
             }
@@ -884,7 +899,7 @@ impl Envelope {
             coupled_rank = output.rank;
             possible = coupled_rank.is_some();
         }
-        top.exp = top.exp.saturating_add(exp);
+        top.exp = round_experience_upper(top.exp.saturating_add(exp), quantum);
         top.bars = top.bars.saturating_add(bars);
         top.lmd = top.lmd.saturating_add(cash(top.bars, applied));
         let mut rank = model.rank(&top, true);
@@ -892,9 +907,12 @@ impl Envelope {
         if let Some(coupled) = coupled_rank {
             rank = rank.min(coupled);
         }
-        let best_band = |bands: &[CashBand]| bands.iter().map(|b| model.terminal_rank(
-            b.lmd_upper, b.max_exp, node.drones, node.changes, top.bars,
-        )).max();
+        let best_band = |bands: &[CashBand]| bands.iter().filter_map(|b| {
+            let exp = round_experience_upper(b.max_exp, quantum);
+            (exp >= b.min_exp).then(|| model.terminal_rank(
+                b.lmd_upper, exp, node.drones, node.changes, top.bars,
+            ))
+        }).max();
         let mut cash_bands_report = None;
         if let Some(pairs) = applied.then_some(pairs).flatten() {
             let PairEvidence { work, recipe_masks } = pairs.into_inner();
@@ -941,6 +959,14 @@ impl Envelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn experience_upper_rounds_down_without_saturating_invalid_arithmetic() {
+        assert_eq!(round_experience_upper(7_501, 200), 7_400);
+        assert_eq!(round_experience_upper(-310, 200), -400);
+        assert_eq!(round_experience_upper(12_000, 200), 12_000);
+        assert_eq!(round_experience_upper(i64::MIN, 3), i64::MIN);
+    }
 
     #[test]
     fn cash_band_sweep_matches_pointwise_intersection() {

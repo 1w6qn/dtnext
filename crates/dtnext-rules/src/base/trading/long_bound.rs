@@ -329,7 +329,7 @@ pub struct CrewSeatCatalog {
     by_staff: [BTreeMap<i64, WarmSeat>; 3],
     // Memoize only this station's fixed nominal rate/warmup theorem,
     // never a search state or proof about operators' identities.
-    job_caps: std::cell::RefCell<BTreeMap<(i64, [i64; 2], i64, [i64; 2]), Option<i64>>>,
+    job_caps: std::cell::RefCell<BTreeMap<(i64, i64, [i64; 2], i64, [i64; 2]), Option<i64>>>,
 }
 
 impl WarmSeat {
@@ -505,7 +505,15 @@ impl LongOrderBound {
         &self, clock: &CrewOrderClock, slot: &str, catalog: &CrewSeatCatalog,
         chosen: &[i64], need: i64, available: impl Fn(i64) -> bool,
     ) -> Option<i64> {
+        self.partial_warm_holder_cap_using(clock, slot, catalog, chosen, need, available, self.speed.base)
+    }
+
+    fn partial_warm_holder_cap_using(
+        &self, clock: &CrewOrderClock, slot: &str, catalog: &CrewSeatCatalog,
+        chosen: &[i64], need: i64, available: impl Fn(i64) -> bool, base: i64,
+    ) -> Option<i64> {
         if chosen.len() > 3 || catalog.slot != slot || &catalog.clock != clock { return None; }
+        let base = base.min(self.speed.base);
         let fixed_holder = chosen.iter().position(|&id| id == self.holder);
         if fixed_holder.is_none() && !available(self.holder) { return Some(0); }
         let profiles = |seat: usize| -> Option<Vec<WarmSeat>> {
@@ -534,16 +542,16 @@ impl LongOrderBound {
             let b = profiles((holder_seat + 2) % 3)?;
             for x in a {
                 for &y in &b {
-                    let rate = self.speed.base.checked_add(holder.gain)?.checked_add(x.gain)?
+                    let rate = base.checked_add(holder.gain)?.checked_add(x.gain)?
                         .checked_add(y.gain)?.max(catalog.saved_rate).checked_add(1)?;
                     let (alpha, beta) = WarmSeat::windows([holder, x, y]);
                     let stock_gain = [holder, x, y].iter().try_fold([0_i64; 2], |s, seat|
                         Some([s[0].checked_add(seat.stock_gain[0])?, s[1].checked_add(seat.stock_gain[1])?]))?;
-                    let key = (rate, alpha, beta, stock_gain);
+                    let key = (base, rate, alpha, beta, stock_gain);
                     let cached = catalog.job_caps.borrow().get(&key).copied();
                     let cap = if let Some(known) = cached { known } else {
                         let cap = self.orders_for_stock_windows(clock, slot, rate, catalog.historical_rate,
-                            Some((self.speed.base, catalog.initial_stock_gain, stock_gain)), (alpha, beta));
+                            Some((base, catalog.initial_stock_gain, stock_gain)), (alpha, beta));
                         let mut memo = catalog.job_caps.borrow_mut();
                         if memo.len() >= 2048 { memo.clear(); }
                         memo.insert(key, cap);
@@ -555,6 +563,16 @@ impl LongOrderBound {
             }
         }
         Some(best)
+    }
+
+    /// Additional necessary center-seat restriction, with complete retained
+    /// site speed and pre-assignment control base already in the bound.
+    pub fn station_new_premiums_with_required_center(
+        &self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
+        need: i64, permitted: impl Fn(i64) -> bool, base: i64,
+    ) -> Option<i64> {
+        let catalog = self.crew_seat_catalog(clock, state, slot)?;
+        self.partial_warm_holder_cap_using(clock, slot, &catalog, &[], need, permitted, base)
     }
 
     /// Optimistic maximum for one station and a proved set of possible

@@ -3,10 +3,17 @@ use super::*;
 /// 长单工时界使用的贸易加成。全球技能按族取最高，局部技能按持有者放宽，
 /// 允许贸易分支和最大资源池同时生效。仅由已核对内容包的速度界调用。
 pub(crate) fn trade_control_ceiling(
+    package: &Package, state: &mut PlayerState, pool: &HashMap<String, i64>, allowed: Option<&[i64]>,
+) -> Option<f64> {
+    trade_control_ceiling_with_mandatory(package, state, pool, allowed, None)
+}
+
+pub(crate) fn trade_control_ceiling_with_mandatory(
     package: &Package,
     state: &mut PlayerState,
     pool: &HashMap<String, i64>,
     allowed: Option<&[i64]>,
+    mandatory: Option<i64>,
 ) -> Option<f64> {
     if !control_trade_threshold_enabled(state) {
         return None;
@@ -23,6 +30,7 @@ pub(crate) fn trade_control_ceiling(
         }
     }
     let mut roster = Vec::new();
+    let mut required = None;
     for key in state.object_keys(&["troop", "chars"])? {
         let inst = key.parse::<i64>().ok()?;
         if fixed.contains(&inst) || allowed.is_some_and(|current| !current.contains(&inst)) {
@@ -56,15 +64,31 @@ pub(crate) fn trade_control_ceiling(
             };
             gain[index] = gain[index].max(speed);
         }
+        if mandatory == Some(inst) {
+            required = Some((local, gain));
+            continue;
+        }
         if local > 0.0 || gain.iter().any(|&x| x > 0.0) {
             roster.push((local, gain));
         }
     }
+    if mandatory.is_some() && required.is_none() { return None; }
+    trade_control_seat_bound(seats, roster, required)
+}
+
+fn trade_control_seat_bound(
+    seats: usize, roster: Vec<(f64, [f64; 3])>, required: Option<(f64, [f64; 3])>,
+) -> Option<f64> {
     // Each occupant consumes one seat. Charge a global family to at most one
     // occupant, while allowing all positive local effects from those selected.
-    let seats = seats.min(roster.len());
+    let seats = seats.min(roster.len() + usize::from(required.is_some()));
     let mut best = vec![[f64::NEG_INFINITY; 8]; seats + 1];
-    best[0][0] = 0.0;
+    if let Some((local, gain)) = required {
+        for (mask, amount) in best.get_mut(1)?.iter_mut().enumerate() {
+            *amount = local + gain.iter().enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0).map(|(_, v)| v).sum::<f64>();
+        }
+    } else { best[0][0] = 0.0; }
     for (local, gain) in roster {
         for count in (0..seats).rev() {
             for used in 0..8 {
@@ -222,7 +246,18 @@ fn broad_manufacture_occupancy_gain(desc: &str, rooms: usize, roster: usize) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::broad_manufacture_occupancy_gain as gain;
+    use super::{broad_manufacture_occupancy_gain as gain, trade_control_seat_bound};
+
+    #[test]
+    fn mandatory_empty_control_effect_still_uses_the_exact_seat() {
+        let available = vec![(0.0, [0.5, 0.0, 0.0]), (0.0, [0.0, 0.25, 0.0])];
+        assert_eq!(trade_control_seat_bound(2, available.clone(), None), Some(0.75));
+        assert_eq!(trade_control_seat_bound(2, available.clone(), Some((0.0, [0.0; 3]))), Some(0.5));
+        // The mandatory controller must yield its first family to the
+        // stronger optional controller, without losing its second family.
+        assert_eq!(trade_control_seat_bound(2, available, Some((0.0, [0.125, 0.25, 0.0]))), Some(0.75));
+        assert_eq!(trade_control_seat_bound(0, vec![], Some((0.0, [0.0; 3]))), None);
+    }
 
     #[test]
     fn non_power_occupancy_cannot_be_priced_as_absent() {

@@ -27,7 +27,7 @@ use crate::RuleError;
 
 mod ceiling;
 mod trade_ceiling;
-pub use trade_ceiling::conditioned_trade_opening_base;
+pub use trade_ceiling::{conditioned_trade_opening_base, trade_opening_base_with_required_center};
 pub(crate) use trade_ceiling::{long_order_rate_bound, TradeRates};
 pub use ceiling::{conditioned_manufacture_opening_base, manufacture_speed_ceiling, GoldCrewBound, ManufactureSpeedCeiling};
 
