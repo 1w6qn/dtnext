@@ -53,6 +53,7 @@ impl Trace {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Request {
     pub(crate) limit: usize,
     pub(crate) time_limit_ms: Option<u64>,
@@ -63,9 +64,10 @@ pub(crate) struct Request {
     pub(crate) resume: bool,
     pub(crate) journal: Option<std::path::PathBuf>,
     pub(crate) candidate: Option<ReportInput>,
+    pub(crate) root_cell: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReportInput {
     pub(crate) configuration: Options,
@@ -78,7 +80,7 @@ pub(crate) struct ReportInput {
     pub(crate) optimality_proof: ProofInput,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProofInput {
     pub(crate) complete: bool,
@@ -86,7 +88,7 @@ pub(crate) struct ProofInput {
     pub(super) exploration_frontier: Option<super::Frontier>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Seed {
     schema: u32,

@@ -23,14 +23,14 @@ struct Roster {
     current: Vec<usize>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Cursor {
     digits: Vec<usize>,
     done: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Frontier {
     version: u32,
@@ -45,6 +45,7 @@ struct Frame {
     rooms: Vec<Roster>,
     choices: Vec<Vec<Action>>,
     choices_first: bool,
+    cell: Vec<usize>,
     digits: Vec<usize>,
     radix: Vec<usize>,
     floors: Vec<i64>,
@@ -166,6 +167,7 @@ impl Frame {
             rooms,
             choices,
             choices_first,
+            cell: Vec::new(),
             digits: vec![0; radix.len()],
             radix,
             floors,
@@ -178,12 +180,22 @@ impl Frame {
         })
     }
 
-    // 前缀非法时直接跳过其所有后缀；只有最高位进位才算穷尽本节点。
+    fn enter_cell(&mut self, prefix: &[usize]) -> Result<()> {
+        ensure!(!prefix.is_empty() && prefix.len() <= self.radix.len()
+            && prefix.iter().zip(&self.radix).all(|(digit, size)| digit < size),
+            "invalid root proof cell");
+        self.cell = prefix.to_vec();
+        self.digits[..prefix.len()].copy_from_slice(prefix);
+        Ok(())
+    }
+
+    // 前缀非法时直接跳过其所有后缀；只有最高位进位才算穷尽普通节点。
     fn advance(&mut self, through: usize) {
         self.digits[through + 1..].fill(0);
         for i in (0..=through).rev() {
             self.digits[i] += 1;
             if self.digits[i] < self.radix[i] {
+                self.done = !self.digits.starts_with(&self.cell);
                 return;
             }
             self.digits[i] = 0;
@@ -310,6 +322,35 @@ impl Completed {
     }
 }
 
+/// This typed outcome is only constructed after a freshly visited cell has
+/// ruled out every feasible terminal. A timeout or resume never returns it.
+#[derive(Debug)]
+pub(crate) struct EmptyCell {
+    pub(crate) version: u32,
+    pub(crate) binding: String,
+    pub(crate) prefix: Vec<usize>,
+    pub(crate) radices: Vec<usize>,
+    pub(crate) evaluated: usize,
+}
+
+impl std::fmt::Display for EmptyCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "root proof cell is infeasible after {} evaluations", self.evaluated)
+    }
+}
+
+impl std::error::Error for EmptyCell {}
+
+impl EmptyCell {
+    pub(crate) fn report(&self) -> Value {
+        json!({"kind": "infeasible_root_proof_cell", "provenOptimal": false,
+            "optimalityProof": {"complete": false, "primaryObjectiveProven": false,
+                "termination": "cell_exhausted", "evaluated": self.evaluated,
+                "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.prefix,
+                    "radices": self.radices, "complete": true, "infeasible": true}}})
+    }
+}
+
 pub(super) struct Proof {
     pub(super) complete: bool,
     pub(super) report: Value,
@@ -363,10 +404,14 @@ pub(super) fn run(
         resume,
         journal,
         candidate,
+        root_cell,
     } = request;
     let started = Instant::now();
     let deadline = time_limit_ms.and_then(|ms| started.checked_add(Duration::from_millis(ms)));
     let checking = verification.is_some();
+    let scoped = !root_cell.is_empty();
+    ensure!(!scoped || (!checking && !resume && journal.is_none()),
+        "a root proof cell must start fresh");
     ensure!(journal.is_none() || (!checking && !resume), "an exploration journal cannot be combined with proof verification or report resume");
     let (mut journal, journal_progress) = match journal {
         Some(path) => {
@@ -440,6 +485,12 @@ pub(super) fn run(
         .as_ref()
         .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true, None));
     if let Some(top) = &ceiling {
+        if scoped && (!top.possible || model.targets(&top.top).iter().any(|(_, goal, upper)| goal > upper)) {
+            let mut frame = Frame::with_order(model, initial.fork(), &pool, shifts[0], terminal(0), order)?;
+            frame.enter_cell(&root_cell)?;
+            return Err(EmptyCell { version: order, binding, prefix: root_cell,
+                radices: frame.radix, evaluated: 0 }.into());
+        }
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
                 goal <= upper,
@@ -504,7 +555,9 @@ pub(super) fn run(
     // 单班满座排列已超过限额时，优先试算跨班方案。小树保持原有评估次数。
     let n = pool.len() - 1;
     let permutations = (0..seat_count.min(n)).fold(1usize, |v, i| v.saturating_mul(n - i));
-    let allowance = if limit == 0 {
+    let allowance = if scoped {
+        0
+    } else if limit == 0 {
         512
     } else {
         (limit / 2).min(512)
@@ -589,7 +642,7 @@ pub(super) fn run(
         .zip(incumbent.best.as_ref())
         .is_some_and(|(bound, best)| bound.rank <= model.rank(best, true));
     let mut deletion_trials = 0;
-    if !resume && !checking && !unpruned && time_limit_ms.is_some() && seed.is_some()
+    if !scoped && !resume && !checking && !unpruned && time_limit_ms.is_some() && seed.is_some()
         && unique_zero_actions && cap == usize::MAX && shifts.iter().all(|s| s.visit_at_end && s.can_plan())
         && shifts.len() <= 4 && !closed_at_root {
         if let Some(best) = &incumbent.best {
@@ -647,6 +700,10 @@ pub(super) fn run(
     let mut evaluated: usize = per_shift.iter().sum();
     let guided = evaluated - first_witness_evaluations;
     let mut stack = vec![Frame::with_order(model, initial, &pool, shifts[0], terminal(0), order)?];
+    if scoped {
+        stack[0].enter_cell(&root_cell)?;
+    }
+    let cell_radices = scoped.then(|| stack[0].radix.clone());
     if let Some(progress) = retained {
         for (i, choice) in progress.path.iter().enumerate() {
             let parent = stack.last().unwrap();
@@ -867,8 +924,9 @@ pub(super) fn run(
         }
     }
     let exhausted = stack.is_empty();
-    let complete = exhausted && !resume;
-    let frontier = stack.last().map(|last| Frontier {
+    let complete = exhausted && !resume && !scoped;
+    let cell_complete = scoped && exhausted;
+    let frontier = stack.last().filter(|_| !scoped).map(|last| Frontier {
         version: order,
         binding: binding.clone(),
         unpruned,
@@ -897,7 +955,7 @@ pub(super) fn run(
     let upper_rank = if resume {
         // Imported cursors can order exploration, never certify skipped work.
         ceiling.as_ref().map(|top| lower_rank.map_or(top.rank, |lo| lo.max(top.rank)))
-    } else if complete {
+    } else if complete || cell_complete {
         lower_rank
     } else {
         // Include the decision intercepted by the limit, even if it was last
@@ -911,11 +969,15 @@ pub(super) fn run(
             })
             .map(|upper| lower_rank.map_or(upper, |lower| upper.max(lower)))
     };
+    let cell_upper_rank = upper_rank;
+    let upper_rank = if scoped {
+        ceiling.as_ref().map(|top| lower_rank.map_or(top.rank, |lo| top.rank.max(lo)))
+    } else { upper_rank };
     let bound = lower_rank.map(|r| r.0);
     let mut source = "enumeration";
     let mut fallback = None;
     let mut total = evaluated;
-    if !complete && !unpruned && !resume && deadline.is_none() {
+    if !complete && !scoped && !unpruned && !resume && deadline.is_none() {
         let result = warm.unwrap_or_else(|| {
             search::run(model, opening, shifts, shifts.last().unwrap().end, budget)
         });
@@ -936,6 +998,10 @@ pub(super) fn run(
         }
     } else if let Some(Ok(seed)) = warm {
         total += seed.evaluated;
+    }
+    if cell_complete && best.is_none() {
+        return Err(EmptyCell { version: order, binding, prefix: root_cell,
+            radices: cell_radices.expect("scoped frame has radices"), evaluated }.into());
     }
     let best = best.ok_or_else(|| {
         if resume && exhausted {
@@ -965,7 +1031,7 @@ pub(super) fn run(
         "actionOrder":"mandatory_orundum_then_production_then_staff_by_slot",
         "endOperations":"configured_policy",
         "complete":complete,
-        "termination":if resume && exhausted {"resumed_unverified"} else if !complete {cutoff} else if pruned + recipe_pruned + opening_staff_pruned + opening_cohort_pruned + production_cohort_pruned != 0 {"bounded"} else {"exhausted"},
+        "termination":if cell_complete {"cell_exhausted"} else if resume && exhausted {"resumed_unverified"} else if !complete {cutoff} else if pruned + recipe_pruned + opening_staff_pruned + opening_cohort_pruned + production_cohort_pruned != 0 {"bounded"} else {"exhausted"},
         "evaluationLimit":(limit != 0).then_some(limit),
         "evaluated":evaluated, "selected":source, "fallback":fallback,
         "eligibleStaff":pool.len()-1, "staffRooms":room_ids, "seats":seat_count,
@@ -996,6 +1062,12 @@ pub(super) fn run(
     });
     report["certificate"] = json!(certificate);
     report["explorationFrontier"] = json!(frontier);
+    if let Some(radices) = cell_radices {
+        report["rootCell"] = json!({
+            "version": order, "binding": binding, "prefix": root_cell, "radices": radices,
+            "complete": cell_complete, "upperRank": cell_upper_rank.map(rank_value)
+        });
+    }
     report["resumedExploration"] = json!(resume);
     report["prunedOpeningRecipes"] = json!(recipe_pruned);
     report["prunedRecipePrefixes"] = json!(recipe_prefix_pruned);
@@ -1010,7 +1082,7 @@ pub(super) fn run(
     report["usesRelaxations"] = json!(envelope.is_some());
     report["lowerRank"] = json!(lower_rank.map(rank_value));
     report["upperRank"] = json!(upper_rank.map(rank_value));
-    report["primaryObjectiveProven"] = json!(bound.zip(upper).is_some_and(|(lo, hi)| lo == hi));
+    report["primaryObjectiveProven"] = json!(!scoped && bound.zip(upper).is_some_and(|(lo, hi)| lo == hi));
     report["rootUpperRank"] = json!(ceiling.as_ref().map(|root| rank_value(root.rank)));
     report["zeroActionSplit"] = json!(zero_action_split);
     report["timeLimitMs"] = json!(time_limit_ms);
