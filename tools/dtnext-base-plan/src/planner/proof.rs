@@ -14,6 +14,7 @@ mod guide;
 mod gold_requirement;
 mod journal;
 mod seed_seat;
+mod trade_opening;
 mod work;
 
 pub(super) use certificate::Trace;
@@ -1069,6 +1070,8 @@ impl Completed {
 pub(crate) struct FirstTurnBoundary {
     simulated_openings: usize,
     rejected_openings: usize,
+    post_action_trade_checks: usize,
+    post_action_trade_cuts: usize,
     admitted_second_visits: usize,
     second_bound_cuts: usize,
     cuts_below_cash_floor: usize,
@@ -1620,13 +1623,21 @@ pub(super) fn run(
                 }
             }
             let before_experience = state.exp;
+            let known_trade = premium.zip(env.long_orders.as_ref()).and_then(|((holder, need), bound)| {
+                trade_opening::TradeOpening::capture(&mut state.state, holder, need, shifts[i])
+                    .map(|probe| (bound, probe))
+            });
             let frame = Frame::new(model, state, &pool, shifts[i], terminal(i))?;
             let mut would_cut = false;
-            let child = if let Some((work, mask, rates, pairs)) = observed_probe {
+            let mut would_cut_trade = false;
+            let child = if observed_probe.is_some() || known_trade.is_some() {
                 let mut observer = |state: &mut PlayerState| {
-                    let observed = work.observed_factory_caps(state, mask, shifts[i].start, rates, pairs);
-                    would_cut = !observed.viable;
-                    if i == 0 { witness_terminal_masks = observed.terminal_masks; }
+                    if let Some((work, mask, rates, pairs)) = observed_probe {
+                        let observed = work.observed_factory_caps(state, mask, shifts[i].start, rates, pairs);
+                        would_cut = !observed.viable;
+                        if i == 0 { witness_terminal_masks = observed.terminal_masks; }
+                    }
+                    would_cut_trade = known_trade.as_ref().is_some_and(|(bound, probe)| probe.excludes(bound, state));
                     true
                 };
                 frame.evaluate_with_opening(model, step.clone(), shifts[i], budget, Some(&mut observer))?
@@ -1636,6 +1647,7 @@ pub(super) fn run(
             ensure!(quantum <= 0 || state.exp.checked_sub(before_experience).is_some_and(|delta| delta.rem_euclid(quantum) == 0),
                 "verified witness contradicts the experience-batch lattice at period {}", i + 1);
             ensure!(!would_cut, "verified witness contradicts the measured opening factory limit in period {}", i + 1);
+            ensure!(!would_cut_trade, "verified witness contradicts the measured opening trade limit in period {}", i + 1);
             verified_visits += 1;
             if let Some((holder, _, stations)) = final_premium {
                 ensure!(stations.iter().any(|id| super::room_ids(&mut state.state, id).contains(&holder)),
@@ -2145,14 +2157,32 @@ pub(super) fn run(
             let pairs = frame.first_factory_pairs.as_ref().and_then(|rows| rows.get(mask)).map(Vec::as_slice);
             (pairs.is_some() || rates.iter().any(|need| *need > 0)).then_some((work, mask, rates, pairs))
         });
+        let trade_cap = envelope.as_ref().and_then(|e| e.long_orders.as_ref());
+        let needed_trade = frame.final_premium.as_ref().map(|&(holder, need, _)| (holder, need))
+            .or_else(|| frame.opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
+                .map(|p| (p.holder, p.first_new_required)));
+        let trade_probe = trade_cap.zip(needed_trade).and_then(|(bound, (holder, need))| {
+            trade_opening::TradeOpening::capture(&mut frame.node.state, holder, need, shifts[depth])
+                .map(|probe| (bound, probe))
+        });
         let mut opening_cut = false;
+        let mut trade_cut = false;
         let mut observed_terminal_masks = None;
-        let child = if let Some((work, mask, rates, pairs)) = rate_probe {
+        let child = if rate_probe.is_some() || trade_probe.is_some() {
             let mut observer = |state: &mut PlayerState| {
-                let observed = work.observed_factory_caps(state, mask, shifts[depth].start, rates, pairs);
-                opening_cut = !observed.viable;
-                observed_terminal_masks = observed.terminal_masks;
-                !opening_cut
+                if let Some((work, mask, rates, pairs)) = rate_probe {
+                    let observed = work.observed_factory_caps(state, mask, shifts[depth].start, rates, pairs);
+                    opening_cut = !observed.viable;
+                    observed_terminal_masks = observed.terminal_masks;
+                }
+                if !opening_cut {
+                    if let Some((bound, probe)) = &trade_probe {
+                        if depth == 0 { first_boundary.post_action_trade_checks += 1; }
+                        trade_cut = probe.excludes(bound, state);
+                        if depth == 0 && trade_cut { first_boundary.post_action_trade_cuts += 1; }
+                    }
+                }
+                !opening_cut && !trade_cut
             };
             frame.evaluate_with_opening(model, choice, shifts[depth], budget, Some(&mut observer))?
         } else {
@@ -2162,6 +2192,9 @@ pub(super) fn run(
             if depth == 0 { first_boundary.rejected_openings += 1; }
             if opening_cut {
                 post_action_factory_prunes = post_action_factory_prunes.saturating_add(1);
+                pruned += 1;
+            } else if trade_cut {
+                premium_crew_order_prunes = premium_crew_order_prunes.saturating_add(1);
                 pruned += 1;
             } else { rejected += 1; }
             continue;
