@@ -137,50 +137,83 @@ impl Frame {
     // 把启发式操作还原为本节点的座次与生产选择，再走同一枚举入口。
     // 即使前一班的换人改变了本班可选操作，也不会把树外方案当成证明下界。
     fn prefer(&mut self, pool: &[i64], actions: &[Action]) {
-        let mut roster: Vec<_> = self.rooms.iter().map(|r| r.current.clone()).collect();
-        let offset = roster.iter().map(Vec::len).sum::<usize>();
-        for action in actions {
-            if let Action::Assign(id, ids) = action {
-                let Some(i) = self.rooms.iter().position(|r| &r.id == id) else {
-                    continue;
-                };
-                let team: Vec<_> = ids
-                    .iter()
-                    .map(|id| pool.binary_search(id).unwrap_or(0))
-                    .collect();
-                for seat in roster.iter_mut().flatten() {
-                    if team.contains(seat) {
-                        *seat = 0;
-                    }
+        write_preferred_digits(&mut self.digits, &self.rooms, &self.choices, self.choices_first, pool, actions);
+        debug_assert!(self.digits.iter().zip(&self.radix).all(|(d, n)| d < n));
+    }
+}
+
+fn write_preferred_digits(
+    digits: &mut [usize], rooms: &[Roster], choices: &[Vec<Action>],
+    choices_first: bool, pool: &[i64], actions: &[Action],
+) {
+    let mut roster: Vec<_> = rooms.iter().map(|r| r.current.clone()).collect();
+    let seats = roster.iter().map(Vec::len).sum::<usize>();
+    let (recipe_offset, staff_offset) = if choices_first { (0, choices.len()) } else { (seats, 0) };
+    for action in actions {
+        if let Action::Assign(id, ids) = action {
+            let Some(i) = rooms.iter().position(|r| &r.id == id) else {
+                continue;
+            };
+            let team: Vec<_> = ids
+                .iter()
+                .map(|id| pool.binary_search(id).unwrap_or(0))
+                .collect();
+            for seat in roster.iter_mut().flatten() {
+                if team.contains(seat) {
+                    *seat = 0;
                 }
-                for (seat, pick) in roster[i].iter_mut().zip(team) {
-                    *seat = pick;
-                }
-            } else {
-                let mut choice = action.clone();
-                if let Action::Formula(_, _, count) = &mut choice {
-                    *count = None;
-                }
-                for (i, row) in self.choices.iter().enumerate() {
-                    if let Some(pos) = row.iter().position(|a| *a == choice) {
-                        self.digits[offset + i] = pos + 1;
-                    }
+            }
+            for (seat, pick) in roster[i].iter_mut().zip(team) {
+                *seat = pick;
+            }
+        } else {
+            let mut choice = action.clone();
+            if let Action::Formula(_, _, count) = &mut choice {
+                *count = None;
+            }
+            for (i, row) in choices.iter().enumerate() {
+                if let Some(pos) = row.iter().position(|a| *a == choice) {
+                    digits[recipe_offset + i] = pos + 1;
                 }
             }
         }
-        for ((digit, old), pick) in self
-            .digits
-            .iter_mut()
-            .zip(self.rooms.iter().flat_map(|r| &r.current))
-            .zip(roster.into_iter().flatten())
-        {
-            *digit = if pick == *old {
-                0
-            } else if pick == 0 {
-                *old
-            } else {
-                pick
-            };
+    }
+    for ((digit, old), pick) in digits[staff_offset..staff_offset + seats]
+        .iter_mut()
+        .zip(rooms.iter().flat_map(|r| &r.current))
+        .zip(roster.into_iter().flatten())
+    {
+        *digit = if pick == *old {
+            0
+        } else if pick == 0 {
+            *old
+        } else {
+            pick
+        };
+    }
+}
+
+#[cfg(test)]
+mod preferred_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn staff_and_recipe_preferences_follow_their_actual_radices() {
+        let rooms = [Roster {
+            id: "slot".into(), production: true, manufacturing: true, control: false, current: vec![1, 2],
+        }];
+        let choices = [vec![Action::Formula("slot".into(), "gold".into(), None)]];
+        let actions = [
+            Action::Formula("slot".into(), "gold".into(), Some(7)),
+            Action::Assign("slot".into(), vec![40, 20]),
+        ];
+        let pool = [-1, 10, 20, 30, 40];
+        for (recipes_first, expected) in [
+            (true, [1, 4, 0, 0, 0]), (false, [4, 0, 1, 0, 0]),
+        ] {
+            let mut digits = [0; 5];
+            write_preferred_digits(&mut digits, &rooms, &choices, recipes_first, &pool, &actions);
+            assert_eq!(digits, expected);
         }
     }
 }
