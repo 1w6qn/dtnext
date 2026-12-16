@@ -60,7 +60,7 @@ struct Args {
     /// 遍历全部联合排班，不按束宽或技能截断。仅完整覆盖后确认最优。
     #[arg(long, conflicts_with_all = ["compare", "check_quality", "check_tree", "check_seat"])]
     prove_optimal: bool,
-    /// 精确模式最多评估多少次班次转移，默认 20000，0 表示不限。
+    /// 证明遍历的班次转移上限，默认 20000，0 表示不限；不含导入重放和独立的换座试跑。
     #[arg(long)]
     proof_budget: Option<usize>,
     /// 证明计算的软时限（毫秒）；载入资源和最终重放不计入。
@@ -103,6 +103,9 @@ struct Args {
     /// 仅试跑另一份报告里的决策，按当前配置重新算收益，不继承其分数或证明。
     #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
     proof_policy_candidate: Option<PathBuf>,
+    /// 在复验通过的班表上尝试末班一席所有人选（槽位:座号，可重复），受软时限约束，只改善可行下界。
+    #[arg(long, requires = "prove_optimal", conflicts_with_all = ["proof_unpruned", "verify_optimal_proof", "resume_exploration", "proof_exploration_journal", "proof_root_cell", "proof_root_range", "proof_root_cover", "proof_root_cells"])]
+    proof_refine_seed_seat: Vec<String>,
     #[arg(long)]
     hours: Option<i64>,
     #[arg(long)]
@@ -324,6 +327,7 @@ fn main_inner() -> Result<()> {
                 resume: args.resume_exploration,
                 journal: args.proof_exploration_journal.clone(),
                 candidate,
+                refine_seed_seats: args.proof_refine_seed_seat,
                 root_cell: (!args.proof_root_cell.is_empty() || args.proof_root_range.is_some()).then(|| proof::RootCell {
                     prefix: args.proof_root_cell, next_digit: args.proof_root_range, tail: None,
                 }),

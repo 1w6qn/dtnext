@@ -17,7 +17,7 @@ struct Trader<'a> {
 }
 
 impl Trader<'_> {
-    fn bonus(&self, extra: i64, team: &[&Self]) -> Option<f64> {
+    fn bonus(&self, extra: i64, team: &[&Self], waive_penalty: bool) -> Option<f64> {
         let mut value = self.speed;
         if let Some((i, per)) = self.tag {
             value += per * team.iter().filter(|w| w.matches[i]).count() as f64;
@@ -30,9 +30,46 @@ impl Trader<'_> {
         if let Some(buff) = self.variable {
             // 锏的负上限与变动效率同时激活，其他人的负上限一律忽略。
             value +=
-                trade_limit_speed_value(&buff.buff_id, &buff.description, extra + self.penalty)?.max(0.0);
+                trade_limit_speed_value(&buff.buff_id, &buff.description, extra + if waive_penalty { 0 } else { self.penalty })?.max(0.0);
         }
         Some(value)
+    }
+}
+
+/// Single-member prices obtained from the actual package's relaxed crew
+/// evaluations. Keeping an exclusion peak for every member of the winning
+/// team is enough: any worker outside it has zero useful single-member
+/// price. The update is single-pass and doesn't retain individual lineups.
+#[derive(Default)]
+struct CrewExclusion {
+    peak: i64,
+    winning: [usize; 3],
+    without: [i64; 3],
+}
+
+impl CrewExclusion {
+    fn observe(&mut self, lineup: [usize; 3], rate: i64) {
+        if rate > self.peak {
+            self.without = lineup.map(|i| self.winning.iter().position(|&old| old == i)
+                .map_or(self.peak, |pos| self.without[pos]));
+            self.winning = lineup;
+            self.peak = rate;
+        } else {
+            for (j, &member) in self.winning.iter().enumerate() {
+                if !lineup.contains(&member) { self.without[j] = self.without[j].max(rate); }
+            }
+        }
+    }
+
+    fn finish(&self) -> [i64; 8] {
+        std::array::from_fn(|k| {
+            if self.peak <= 0 { return i64::MAX; }
+            // If every room paid the same nonnegative price for using a
+            // given member, at most one room would actually owe that price.
+            // Padding with three distinct zero workers includes empty teams.
+            let others = self.without.iter().copied().min().unwrap_or(self.peak);
+            self.peak.saturating_add((k as i64).saturating_mul(others))
+        })
     }
 }
 
@@ -40,6 +77,7 @@ pub(crate) struct TradeRates {
     pub curve: Vec<(i64, i64)>,
     pub base: i64,
     pub members: BTreeMap<i64, i64>,
+    pub fresh_team_caps: [i64; 8],
 }
 
 /// 含基础工时，按万分之一点/秒向上取整。按库存依次给出任意站及长单持有人所在站的上界。
@@ -272,16 +310,26 @@ pub(crate) fn long_order_rate_bound(
         )
     }));
     let mut best = vec![(0.0_f64, 0.0_f64); limit as usize + 1];
+    let basic = basic_speed_buff(package, "TRADING").unwrap_or(ROOM_SPEEDS[1].3);
+    let fresh_base = 1.0 + 3.0 * basic.max(0.0) + control;
+    let mut priced = CrewExclusion::default();
     for (i, (ha, a)) in crew.iter().enumerate() {
         for (j, (hb, b)) in crew.iter().enumerate().skip(i + 1) {
-            for (hc, c) in &crew[j + 1..] {
+            for (k, (hc, c)) in crew.iter().enumerate().skip(j + 1) {
                 let team = [a, b, c];
                 let extra = a.limit + b.limit + c.limit;
                 let gain =
-                    a.bonus(extra, &team)? + b.bonus(extra, &team)? + c.bonus(extra, &team)?;
+                    a.bonus(extra, &team, false)? + b.bonus(extra, &team, false)? + c.bonus(extra, &team, false)?;
                 // 两种库存技能合用时，未超限的计数之和等于容量，超限时为两倍库存减容量。
                 let scale = team.iter().map(|w| w.count.max(w.diff)).sum::<f64>();
                 let capacity = (base + extra).min(limit);
+                // Each positive active subset also occurs as a team with
+                // anonymous zero seats. Price only the members contributing
+                // to that fresh projection; inherited peaks are separate.
+                let possible_gain = a.bonus(extra, &team, true)? + b.bonus(extra, &team, true)? + c.bonus(extra, &team, true)?;
+                let whole_stock_peak = possible_gain + scale.max(0.0) * (2 * limit) as f64;
+                let fresh = ((fresh_base + whole_stock_peak).max(1.0) * 10000.0 + 0.5).ceil() as i64;
+                priced.observe([i, j, k], fresh.saturating_add(1));
                 for (stock, (any, long)) in best.iter_mut().enumerate() {
                     let value = gain + scale * capacity.max(2 * stock as i64 - 1) as f64;
                     *any = any.max(value);
@@ -296,7 +344,6 @@ pub(crate) fn long_order_rate_bound(
             }
         }
     }
-    let basic = basic_speed_buff(package, "TRADING").unwrap_or(ROOM_SPEEDS[1].3);
     let rate = |gain: f64| {
         let fresh = 3.0 * basic.max(0.0) + control + gain;
         ((1.0 + old.max(fresh)) * 10000.0 + 0.5).ceil() as i64 + 1
@@ -306,5 +353,47 @@ pub(crate) fn long_order_rate_bound(
         curve: best.into_iter().map(|(x, y)| (rate(a.max(x)), rate(b.max(y)))).collect(),
         base: ((1.0 + 3.0 * basic.max(0.0) + control) * 10000.0 + 0.5).ceil() as i64 + 2,
         members: ceilings,
+        fresh_team_caps: priced.finish(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_worker_price_counts_one_peak_then_the_best_team_without_them() {
+        let mut price = CrewExclusion::default();
+        for (crew, rate) in [([0, 1, 2], 22_000), ([3, 4, 5], 13_000), ([0, 3, 4], 17_000), ([1, 2, 5], 11_000)] {
+            price.observe(crew, rate);
+        }
+        assert_eq!(&price.finish()[..3], &[22_000, 35_000, 48_000]);
+    }
+
+    #[test]
+    fn exclusion_rates_survive_winner_changes_and_cover_disjoint_crews() {
+        let roster = (0..8).collect::<Vec<_>>();
+        let mut options = Vec::new();
+        for &(a, b) in &[(3, 17), (7, 6), (1, 41)] {
+            options.clear();
+            for (i, &x) in roster.iter().enumerate() {
+                for (j, &y) in roster.iter().enumerate().skip(i + 1) {
+                    for &z in roster.iter().skip(j + 1) {
+                        let cx = (i64::try_from((x + a) * (y + b) + (z * a + x) % 5).unwrap() % 43) + 10_000;
+                        options.push(([x, y, z], cx));
+                    }
+                }
+            }
+            let mut price = CrewExclusion::default();
+            for &(team, rate) in &options { price.observe(team, rate); }
+            for (i, id) in price.winning.iter().enumerate() {
+                assert_eq!(price.without[i], options.iter().filter(|(crew, _)| !crew.contains(id)).map(|(_, rate)| *rate).max().unwrap());
+            }
+            for &(p, x) in &options {
+                for &(q, y) in &options {
+                    if p.iter().all(|u| !q.contains(u)) { assert!(x + y <= price.finish()[1]); }
+                }
+            }
+        }
+    }
 }
