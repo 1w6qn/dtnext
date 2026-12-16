@@ -404,13 +404,24 @@ impl Envelope {
         if long_bonus > 0 && first_full > 0 && remaining_cash > 0 && all_trade_auto {
             let covers = (remaining_cash + long_bonus - 1) / long_bonus;
             let first = &shifts[0];
+            let duration = first.end.checked_sub(first.start)?;
+            let all_hunters_mandatory = required.min_hunters == required.hunters.len();
+            let synthetic = long.strongest_relaxed_holder_crew(pool.iter().copied().filter(|id| {
+                *id != required.controller && (!all_hunters_mandatory || !required.hunters.contains(id))
+            }));
             let mut stations = BTreeSet::new();
             for room in model.rooms.iter().filter(|r| r.kind == "TRADING") {
-                if long.new_in_station(&mut state, &room.id, first.start, first.end - first.start)
-                    .is_none_or(|n| i128::from(n) >= covers)
-                {
-                    stations.insert(room.id.clone());
-                }
+                let queues_fit = long.new_in_station(&mut state, &room.id, first.start, duration)
+                    .is_none_or(|n| i128::from(n) >= covers);
+                let crew_fits = synthetic.as_ref().is_none_or(|chosen| {
+                    let start = state.get_i64(&["building", "rooms", "TRADING", &room.id, "lastUpdateTime"]);
+                    let old = state.get_f64(&["building", "rooms", "TRADING", &room.id, "buff", "speed"]);
+                    if start.is_none_or(|time| time < first.start) { return true; }
+                    let prior = room_ids(&mut state, &room.id);
+                    old.and_then(|speed| long.crew_new_long_cap(&prior, chosen, speed, duration))
+                        .is_none_or(|n| i128::from(n) >= covers)
+                });
+                if queues_fit && crew_fits { stations.insert(room.id.clone()); }
             }
             // Equality to the first period's maximum requires every
             // individually allowed premium, including the transition carry.

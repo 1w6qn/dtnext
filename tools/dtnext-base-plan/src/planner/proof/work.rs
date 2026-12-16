@@ -51,6 +51,7 @@ pub(super) struct OpeningConstraint<'a> {
 pub(super) struct RecipeCases {
     pub(super) patterns: usize,
     pub(super) ranks: Vec<Option<candidates::Rank>>,
+    pub(super) final_by_opening: Option<Vec<Vec<Option<candidates::Rank>>>>,
 }
 
 /// Cached by suffix: at each factory count, at most the remaining factories
@@ -438,10 +439,14 @@ impl Work {
                 model.exp_items.contains_key(item), cap));
         }
         let batch = |gold: bool| if gold { self.gold } else { self.experience };
-        let mut ranks = vec![None; 1 << self.stations.len()];
+        let width = 1 << self.stations.len();
+        let mut ranks = vec![None; width];
+        let mut final_by_opening = second.filter(|s| opening_actions.is_none() && s.can_plan() && first.end == s.start)
+            .map(|_| vec![vec![None; width]; width]);
         let mut patterns = 0;
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
             let mut opening_mask = 0;
+            let mut final_mask = 0;
             let mut gold_counts = [0; 2];
             let mut local = [0_i64; 2];
             let mut credits = [0_i64; 2];
@@ -452,6 +457,7 @@ impl Work {
                     continue 'pattern;
                 }
                 opening_mask |= usize::from(a) << i;
+                final_mask |= usize::from(b) << i;
                 gold_counts[0] += usize::from(a);
                 gold_counts[1] += usize::from(b);
                 let (progress, old_gold, old_exp, opening_rate) = opening[i];
@@ -481,10 +487,15 @@ impl Work {
                 let points = shared_points - n * self.experience.points;
                 if points < 0 { break; }
                 let g = bars.min(points / self.gold.points);
-                ranks[opening_mask] = ranks[opening_mask].max(value(g * self.gold.output, n * self.experience.output, PairLane::Recipe(opening_mask)));
+                let rank = value(g * self.gold.output, n * self.experience.output, PairLane::Recipe(opening_mask));
+                ranks[opening_mask] = ranks[opening_mask].max(rank);
+                if let Some(table) = &mut final_by_opening {
+                    let cell = &mut table[opening_mask][final_mask];
+                    *cell = (*cell).max(rank);
+                }
             }
         }
-        (patterns > 0).then_some(RecipeCases { patterns, ranks })
+        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening })
     }
 
     pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {

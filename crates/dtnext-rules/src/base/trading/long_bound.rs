@@ -220,6 +220,27 @@ impl LongOrderBound {
         Some(speed(initial)?.max(speed(chosen)?).max(((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64))
     }
 
+    /// Deliberately ignore the remaining staffing restrictions: this team
+    /// maximizes the sum of additive per-member upper bounds, not actual rate.
+    pub fn strongest_relaxed_holder_crew(
+        &self, permitted: impl IntoIterator<Item = i64>,
+    ) -> Option<Vec<i64>> {
+        let mut seen = BTreeSet::new();
+        let mut best = [(0_i64, -1_i64); 2];
+        let mut holder = false;
+        for id in permitted.into_iter().filter(|&id| id > 0) {
+            if !seen.insert(id) { continue; }
+            let gain = *self.speed.members.get(&id)?;
+            if gain < 0 { return None; }
+            if id == self.holder { holder = true; continue; }
+            let pair = (gain, id);
+            if pair > best[0] { best[1] = best[0]; best[0] = pair; }
+            else if pair > best[1] { best[1] = pair; }
+        }
+        holder.then(|| std::iter::once(self.holder)
+            .chain(best.into_iter().map(|(_, id)| id).filter(|id| *id > 0)).collect())
+    }
+
     /// Number of full new long jobs affordable by the entire crew work budget.
     /// Incoming work, warmup and ordinary orders are waived in this relaxation.
     pub fn crew_new_long_cap(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64) -> Option<i64> {
@@ -580,6 +601,10 @@ mod tests {
         assert_eq!(bound.crew_new_long_cap(&[1], &[1, 2], 0.0, 150), Some(3));
         assert_eq!(bound.crew_new_long_cap(&[1], &[1, 3], 1.0, 150), Some(3));
         assert_eq!(bound.crew_new_long_cap(&[1], &[99], 0.0, 150), None);
+        assert_eq!(bound.strongest_relaxed_holder_crew([1, 2, 2, 3]), Some(vec![1,2,3]));
+        assert_eq!(bound.strongest_relaxed_holder_crew([1, 3]), Some(vec![1,3]));
+        assert_eq!(bound.strongest_relaxed_holder_crew([2, 3]), None);
+        assert_eq!(bound.strongest_relaxed_holder_crew([1, 99]), None);
     }
 
     #[test]

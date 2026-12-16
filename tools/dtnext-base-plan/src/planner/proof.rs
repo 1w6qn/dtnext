@@ -75,6 +75,14 @@ fn gold_recipe_digits(default: bool, choices: impl IntoIterator<Item = bool>) ->
         .filter_map(|(digit, gold)| gold.then_some(digit)).collect()
 }
 
+fn recipe_trajectory_blocked(
+    row: &[Option<candidates::Rank>], mask: Option<usize>, incumbent: Option<candidates::Rank>,
+) -> bool {
+    mask.and_then(|index| row.get(index)).is_some_and(|upper| {
+        upper.is_none_or(|rank| incumbent.is_some_and(|old| rank <= old))
+    })
+}
+
 struct Frame {
     node: Node,
     rooms: Vec<Roster>,
@@ -98,6 +106,9 @@ struct Frame {
     ceiling: Option<candidates::Rank>,
     recipe_cases: Option<work::RecipeCases>,
     production_limit: Option<(Vec<usize>, Option<candidates::Rank>)>,
+    final_recipe_ranks: Option<Vec<Option<candidates::Rank>>>,
+    final_recipe_key: Option<(Vec<usize>, Option<usize>)>,
+    recipe_trajectory_prunes: usize,
     factory_limits: BTreeMap<usize, (Vec<usize>, Option<candidates::Rank>)>,
 }
 
@@ -230,6 +241,9 @@ impl Frame {
             ceiling: None,
             recipe_cases: None,
             production_limit: None,
+            final_recipe_ranks: None,
+            final_recipe_key: None,
+            recipe_trajectory_prunes: 0,
             factory_limits: BTreeMap::new(),
         })
     }
@@ -289,7 +303,7 @@ impl Frame {
     }
 
     fn next(&mut self, pool: &[i64], cap: usize) -> Option<Choice> {
-        self.next_with_cursor(pool, cap, false, None).map(|(choice, _)| choice)
+        self.next_with_cursor(pool, cap, false, None, None).map(|(choice, _)| choice)
     }
 
     fn staff_offset(&self) -> usize {
@@ -369,6 +383,7 @@ impl Frame {
 
     fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool,
         trade_work: Option<(&rules::trading::LongOrderBound, i64, i64)>,
+        trajectory: Option<(&Model<'_>, &work::Work, Option<candidates::Rank>)>,
     ) -> Option<(Choice, Option<Vec<usize>>)> {
         'candidate: while !self.done {
             if self.outside_cell() { self.done = true; break; }
@@ -385,6 +400,24 @@ impl Frame {
                 if let Some((axis, next)) = invalid {
                     self.gold_recipe_prunes = self.gold_recipe_prunes.saturating_add(1);
                     self.seek_required_seat(axis, next);
+                    continue 'candidate;
+                }
+            }
+            if let Some(((model, work, incumbent), bounds)) = trajectory.filter(|_| self.choices_first).zip(self.final_recipe_ranks.as_ref()) {
+                let recipe_count = self.choices.len();
+                let digits = &self.digits[..recipe_count];
+                if self.final_recipe_key.as_ref().is_none_or(|(key, _)| key != digits) {
+                    let actions = self.choices.iter().zip(digits).filter_map(|(row, digit)| {
+                        digit.checked_sub(1).and_then(|index| row.get(index)).cloned()
+                    }).collect::<Vec<_>>();
+                    let mask = work.opening_mask(model, &mut self.node.state, &actions);
+                    self.final_recipe_key = Some((digits.to_vec(), mask));
+                }
+                let mask = self.final_recipe_key.as_ref().and_then(|(_, mask)| *mask);
+                if recipe_trajectory_blocked(bounds, mask, incumbent) {
+                    self.recipe_trajectory_prunes = self.recipe_trajectory_prunes.saturating_add(1);
+                    if let Some(last) = recipe_count.checked_sub(1) { self.advance(last); }
+                    else { self.done = true; }
                     continue 'candidate;
                 }
             }
@@ -596,6 +629,7 @@ pub(crate) struct EmptyCell {
     pub(crate) premium_crew_work_prunes: usize,
     pub(crate) repeat_premium_prunes: usize,
     pub(crate) gold_recipe_prunes: usize,
+    pub(crate) recipe_trajectory_prunes: usize,
 }
 
 impl std::fmt::Display for EmptyCell {
@@ -616,6 +650,7 @@ impl EmptyCell {
                 "prunedPremiumCrewWorkPrefixes": self.premium_crew_work_prunes,
                 "prunedRepeatedPremiumPrefixes": self.repeat_premium_prunes,
                 "prunedRequiredGoldRecipePrefixes": self.gold_recipe_prunes,
+                "prunedRecipeTrajectoryPrefixes": self.recipe_trajectory_prunes,
                 "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.scope.prefix,
                     "nextDigit": self.scope.next_digit,
                     "radices": self.radices, "complete": true, "infeasible": true}}})
@@ -664,6 +699,7 @@ fn expired(deadline: Option<Instant>) -> bool {
 pub(crate) struct RootPreparation {
     data: RefCell<Option<PreparedEnvelope>>,
     pub(crate) builds: Cell<usize>,
+    pub(crate) recipe_diagnostics: RefCell<Option<Value>>,
 }
 struct PreparedEnvelope {
     binding: String,
@@ -783,7 +819,7 @@ pub(super) fn run(
         None
     } else {
         let build = || envelope::Envelope::new(model, &mut initial.state.fork(), shifts);
-        if let Some(cache) = preparation { cache.get_or_build(&binding, build)? }
+        if let Some(cache) = preparation.as_ref() { cache.get_or_build(&binding, build)? }
         else { build().map(Rc::new) }
     };
     let opening_gold = envelope.as_ref().filter(|_| order == 4)
@@ -791,13 +827,26 @@ pub(super) fn run(
     let mut ceiling = envelope
         .as_ref()
         .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true, None));
+    if let Some(preparation) = preparation {
+        // Read-only math for the same bound input, not imported closures,
+        // witnesses or any other state from a previous cell.
+        if preparation.recipe_diagnostics.borrow().is_none() {
+            if let Some(rows) = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref())
+                .and_then(|cases| cases.final_by_opening.as_ref())
+            {
+                let values = rows.iter().map(|row| row.iter().map(|r| r.map(rank_value))
+                    .collect::<Vec<_>>()).collect::<Vec<_>>();
+                *preparation.recipe_diagnostics.borrow_mut() = Some(json!(values));
+            }
+        }
+    }
     if let Some(top) = &ceiling {
         if scoped && (!top.possible || model.targets(&top.top).iter().any(|(_, goal, upper)| goal > upper)) {
             let mut frame = Frame::with_order(model, initial.fork(), &pool, shifts[0], terminal(0), order)?;
             let scope = root_cell.expect("scoped frame");
             frame.enter_cell(&scope)?;
             return Err(EmptyCell { version: order, binding, scope,
-                radices: frame.radix, evaluated: 0, gold_role_prunes: 0, premium_role_prunes: 0, premium_crew_work_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0 }.into());
+                radices: frame.radix, evaluated: 0, gold_role_prunes: 0, premium_role_prunes: 0, premium_crew_work_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0, recipe_trajectory_prunes: 0 }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -848,12 +897,25 @@ pub(super) fn run(
         let rank = model.rank(best, true);
         let mut state = opening.fork();
         let mut repeat_ban = None;
+        let mut witness_recipe_row = None;
         for (i, step) in best.witness.choices().into_iter().enumerate() {
             if expired(deadline) { break; }
             if opening_gold.is_some() {
                 for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
                     ensure!(gold_recipe_at_start(model, &mut state.state, room, &step.actions) == Some(true),
                         "verified witness contradicts the required Gold recipes");
+                }
+            }
+            if let Some((matrix, work)) = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref())
+                .and_then(|cases| cases.final_by_opening.as_ref()).zip(env.work.as_ref())
+            {
+                if let Some(mask) = work.opening_mask(model, &mut state.state, &step.actions) {
+                    if i == 0 { witness_recipe_row = matrix.get(mask); }
+                    if i == 1 {
+                        if let Some(upper) = witness_recipe_row.and_then(|row| row.get(mask)) {
+                            ensure!(upper.is_some_and(|hi| rank <= hi), "verified witness exceeds the recipe trajectory bound");
+                        }
+                    }
                 }
             }
             let selection = work::OpeningConstraint { actions: &step.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
@@ -1071,6 +1133,11 @@ pub(super) fn run(
     let mut premium_crew_work_prunes = 0_usize;
     let mut repeat_premium_prunes = 0_usize;
     let mut gold_recipe_prunes = 0_usize;
+    let mut recipe_trajectory_prunes = 0_usize;
+    let root_recipes = (order == 4 && !resume).then(|| {
+        ceiling.as_ref()?.recipe_cases.as_ref()?.final_by_opening.as_ref()
+            .zip(envelope.as_ref()?.work.as_ref())
+    }).flatten();
     let mut cutoff = "budget";
     while !stack.is_empty() {
         let depth = stack.len() - 1;
@@ -1119,13 +1186,15 @@ pub(super) fn run(
         let grouped = recipe_prefix.is_some() || !factory_prefix.is_empty() || production_prefix.is_some();
         let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, grouped,
             envelope.as_ref().and_then(|env| env.long_orders.as_ref())
-                .map(|bound| (bound, shifts[depth].start, shifts[depth].end - shifts[depth].start))) else {
+                .map(|bound| (bound, shifts[depth].start, shifts[depth].end - shifts[depth].start)),
+            root_recipes.map(|(_, work)| (&*model, work, incumbent.best.as_ref().map(|old| model.rank(old, true))))) else {
             let completed = stack.pop().unwrap();
             gold_role_prunes = gold_role_prunes.saturating_add(completed.gold_role_prunes);
             premium_role_prunes = premium_role_prunes.saturating_add(completed.premium_role_prunes);
             premium_crew_work_prunes = premium_crew_work_prunes.saturating_add(completed.premium_crew_work_prunes);
             repeat_premium_prunes = repeat_premium_prunes.saturating_add(completed.repeat_premium_prunes);
             gold_recipe_prunes = gold_recipe_prunes.saturating_add(completed.gold_recipe_prunes);
+            recipe_trajectory_prunes = recipe_trajectory_prunes.saturating_add(completed.recipe_trajectory_prunes);
             if !unpruned {
                 if cache.len() == 256 {
                     cache.pop_front();
@@ -1249,6 +1318,12 @@ pub(super) fn run(
         }
         evaluated += 1;
         per_shift[depth] += 1;
+        let next_recipe_ranks = if depth == 0 {
+            root_recipes.and_then(|(matrix, work)| {
+                work.opening_mask(model, &mut frame.node.state, &choice.actions)
+                    .and_then(|mask| matrix.get(mask)).cloned()
+            })
+        } else { None };
         let Some(child) = frame.evaluate(model, choice, shifts[depth], budget)? else {
             rejected += 1;
             continue;
@@ -1272,6 +1347,7 @@ pub(super) fn run(
             merged += 1;
         } else {
             let mut next = Frame::with_order(model, child, &pool, shifts[depth + 1], terminal(depth + 1), order)?;
+            next.final_recipe_ranks = next_recipe_ranks;
             if depth == 0 && opening_gold.is_some() {
                 next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
                 next.require_gold_recipes(model);
@@ -1287,6 +1363,7 @@ pub(super) fn run(
     premium_crew_work_prunes = stack.iter().fold(premium_crew_work_prunes, |sum, f| sum.saturating_add(f.premium_crew_work_prunes));
     repeat_premium_prunes = stack.iter().fold(repeat_premium_prunes, |sum, f| sum.saturating_add(f.repeat_premium_prunes));
     gold_recipe_prunes = stack.iter().fold(gold_recipe_prunes, |sum, f| sum.saturating_add(f.gold_recipe_prunes));
+    recipe_trajectory_prunes = stack.iter().fold(recipe_trajectory_prunes, |sum, f| sum.saturating_add(f.recipe_trajectory_prunes));
     let complete = exhausted && !resume && !scoped;
     let cell_complete = scoped && exhausted;
     let frontier = stack.last().filter(|_| !scoped).map(|last| Frontier {
@@ -1364,7 +1441,7 @@ pub(super) fn run(
     }
     if cell_complete && best.is_none() {
         return Err(EmptyCell { version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes, premium_role_prunes, premium_crew_work_prunes, repeat_premium_prunes, gold_recipe_prunes }.into());
+            radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes, premium_role_prunes, premium_crew_work_prunes, repeat_premium_prunes, gold_recipe_prunes, recipe_trajectory_prunes }.into());
     }
     let best = best.ok_or_else(|| {
         if resume && exhausted {
@@ -1426,6 +1503,13 @@ pub(super) fn run(
         "lowerBound":bound, "upperBound":upper,
         "objectiveGap":upper.zip(bound).map(|(hi,lo)| hi-lo),
     });
+    if let Some(matrix) = ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref())
+        .and_then(|cases| cases.final_by_opening.as_ref())
+    {
+        let values = matrix.iter().map(|row| row.iter().map(|r| r.map(rank_value))
+            .collect::<Vec<_>>()).collect::<Vec<_>>();
+        report["workRelaxation"]["recipeTrajectoryUpperRanks"] = json!(values);
+    }
     report["certificate"] = json!(certificate);
     report["explorationFrontier"] = json!(frontier);
     if let Some((radices, scope)) = cell_radices.zip(root_cell) {
@@ -1446,6 +1530,7 @@ pub(super) fn run(
     report["prunedPremiumCrewWorkPrefixes"] = json!(premium_crew_work_prunes);
     report["prunedRepeatedPremiumPrefixes"] = json!(repeat_premium_prunes);
     report["prunedRequiredGoldRecipePrefixes"] = json!(gold_recipe_prunes);
+    report["prunedRecipeTrajectoryPrefixes"] = json!(recipe_trajectory_prunes);
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
@@ -1489,6 +1574,21 @@ mod role_cursor_tests {
         assert!(pool.get_or_build("one", || panic!("repeat build")).unwrap().is_none());
         assert!(pool.get_or_build("other", || panic!("built after mismatch")).is_err());
         assert_eq!(pool.builds.get(), 1);
+    }
+
+    #[test]
+    fn recipe_trajectory_pruning_checks_the_complete_rank_and_fails_open_for_unknown_masks() {
+        let lower = (46, 22, 24, 0, -3, 20, 0);
+        let equal = (46, 22, 24, 0, -2, 20, 0);
+        let better = (46, 23, 23, 0, -12, 20, 0);
+        let row = [Some(lower), Some(equal), Some(better), None];
+        for (mask, prune) in [(None, false),(Some(0),true),(Some(1),true),
+            (Some(2),false),(Some(3),true),(Some(4),false)]
+        {
+            assert_eq!(super::recipe_trajectory_blocked(&row, mask, Some(equal)), prune);
+        }
+        assert!(!super::recipe_trajectory_blocked(&row, Some(0), None));
+        assert!(super::recipe_trajectory_blocked(&row, Some(3), None));
     }
 
     #[test]
