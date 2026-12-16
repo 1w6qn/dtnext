@@ -11,10 +11,16 @@ pub struct ChangedPartitions {
     depth: usize,
 }
 
-/// 分片编码器复用隐藏分区中未改动的大子树，按写入顺序淘汰。
+/// 大小子树分别按写入顺序淘汰，避免小对象挤出重编码成本高的大对象。
 #[derive(Default)]
 pub struct PartitionEncodeCache {
     encoded: HashMap<(usize, usize), Box<[u8]>>,
+    small: EncodeQueue,
+    large: EncodeQueue,
+}
+
+#[derive(Default)]
+struct EncodeQueue {
     order: VecDeque<(Weak<Obj>, usize)>,
     bytes: usize,
 }
@@ -30,15 +36,18 @@ impl PartitionEncodeCache {
         let start = out.len();
         tree.encode_changes(out, depth, None)?;
         let bytes = &out[start..];
-        if (16 * 1024..=256 * 1024).contains(&bytes.len()) {
-            while self.bytes + bytes.len() > 8 * 1024 * 1024 {
-                let (old, depth) = self.order.pop_front().unwrap();
-                self.bytes -= self.encoded.remove(&(old.as_ptr() as usize, depth)).unwrap().len();
-            }
-            self.bytes += bytes.len();
-            self.order.push_back((Arc::downgrade(tree), depth));
-            self.encoded.insert(key, bytes.into());
+        let (queue, limit) = match bytes.len() {
+            4_096..16_384 => (&mut self.small, 1024 * 1024),
+            16_384..=262_144 => (&mut self.large, 8 * 1024 * 1024),
+            _ => return Ok(()),
+        };
+        while queue.bytes + bytes.len() > limit {
+            let (old, depth) = queue.order.pop_front().unwrap();
+            queue.bytes -= self.encoded.remove(&(old.as_ptr() as usize, depth)).unwrap().len();
         }
+        queue.bytes += bytes.len();
+        queue.order.push_back((Arc::downgrade(tree), depth));
+        self.encoded.insert(key, bytes.into());
         Ok(())
     }
 }

@@ -183,7 +183,7 @@ struct Ctx<'a> {
     /// 危机合约 V2 赛季快照（crisisV2.seasons；CrisisV2* 勋章用；惰性加载）。
     crisis_v2: Option<HashMap<String, CrisisV2Season>>,
     /// 集成战略各主题快照（rlv2.outer；Rlv2* 静态勋章用；惰性加载）。
-    rlv2: Option<HashMap<String, Rlv2Theme>>,
+    rlv2: &'a OnceLock<HashMap<String, Rlv2Theme>>,
     sandbox_v3: HashMap<String, Option<Value>>,
     /// 危机合约 V1 赛季快照（crisis.season；CrisisTaskSome/CrisisUnlockPermRuneSome 用；惰性加载）。
     crisis_v1: Option<HashMap<String, CrisisV1Season>>,
@@ -201,14 +201,8 @@ impl Ctx<'_> {
             .as_ref()
     }
 
-    /// 集成战略主题快照（惰性加载一次）。
-    fn rlv2_theme(&mut self, state: &mut PlayerState, theme: &str) -> Option<&Rlv2Theme> {
-        if self.rlv2.is_none() {
-            self.rlv2 = Some(load_rlv2(state));
-        }
-        self.rlv2
-            .as_ref()
-            .and_then(|themes| themes.get(theme))
+    fn rlv2_theme(&self, state: &mut PlayerState, theme: &str) -> Option<&Rlv2Theme> {
+        self.rlv2.get_or_init(|| load_rlv2(state)).get(theme)
     }
 }
 
@@ -3953,7 +3947,44 @@ pub fn settle_story_group_medals(
     refresh_medals_inner(state, pkg, now, MedalScope::StoryGroup(group_id))
 }
 
-pub(crate) struct RosterMedals {
+#[derive(Clone, Default)]
+pub(crate) struct SyncMedals {
+    roster: Option<Arc<RosterMedals>>,
+    rlv2: Option<Arc<Rlv2Medals>>,
+}
+
+struct Rlv2Medals {
+    outer: dtnext_state::ObjectStamp,
+    progress: Option<dtnext_state::ObjectStamp>,
+    themes: OnceLock<HashMap<String, Rlv2Theme>>,
+}
+
+impl Rlv2Medals {
+    fn prepare<'a>(
+        cached: &'a mut Option<Arc<Self>>,
+        state: &mut PlayerState,
+    ) -> Option<&'a Self> {
+        let Some(outer) = state.object_stamp(&["rlv2", "outer"]) else {
+            *cached = None;
+            return None;
+        };
+        // 黑流树海还会合并隐藏进度中的结局，新增和移除该子树都要重算。
+        let progress = state.object_stamp(&[crate::ext::EXT, "rlv2"]);
+        let valid = cached.as_ref().is_some_and(|last| {
+            last.outer.matches(&outer) && match (&last.progress, &progress) {
+                (Some(a), Some(b)) => a.matches(b),
+                (None, None) => true,
+                _ => false,
+            }
+        });
+        if !valid {
+            *cached = Some(Arc::new(Self { outer, progress, themes: OnceLock::new() }));
+        }
+        cached.as_deref()
+    }
+}
+
+struct RosterMedals {
     stamp: dtnext_state::ObjectStamp,
     defs: Weak<MedalDefs>,
     values: Box<[OnceLock<Option<Derived>>]>,
@@ -3986,11 +4017,10 @@ pub(crate) fn refresh_sync_medals(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    cached: &mut Option<Arc<RosterMedals>>,
+    cached: &mut SyncMedals,
 ) -> Result<MedalRefresh, RuleError> {
     let defs = medal_defs(pkg, now);
-    let roster = RosterMedals::prepare(cached, state, &defs);
-    refresh_with_defs(state, pkg, now, MedalScope::All, &defs, roster)
+    refresh_with_defs(state, pkg, now, MedalScope::All, &defs, Some(cached))
 }
 
 fn refresh_medals_inner(
@@ -4007,8 +4037,8 @@ fn refresh_with_defs(
     pkg: &Package,
     now: i64,
     scope: MedalScope<'_>,
-    defs: &MedalDefs,
-    roster: Option<&RosterMedals>,
+    defs: &Arc<MedalDefs>,
+    cached: Option<&mut SyncMedals>,
 ) -> Result<MedalRefresh, RuleError> {
     let mut out = MedalRefresh::default();
     // 只有全量刷新可以消费其他事件留下的 pending。
@@ -4029,6 +4059,14 @@ fn refresh_with_defs(
     } else {
         HashMap::new()
     };
+    let (roster, rlv2) = match cached {
+        Some(cache) => (
+            RosterMedals::prepare(&mut cache.roster, state, defs),
+            Rlv2Medals::prepare(&mut cache.rlv2, state),
+        ),
+        None => (None, None),
+    };
+    let local_themes = OnceLock::new();
     let mut ctx = Ctx {
         defs,
         chars: std::cell::OnceCell::new(),
@@ -4045,7 +4083,7 @@ fn refresh_with_defs(
         crisis_points: None,
         crisis_v2: None,
         crisis_v1: None,
-        rlv2: None,
+        rlv2: rlv2.map_or(&local_themes, |cached| &cached.themes),
         sandbox_v3: HashMap::new(),
         baselines,
         themes: None,
