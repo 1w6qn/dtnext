@@ -162,6 +162,18 @@ fn keep_best_cash(lane: &mut BTreeMap<i64, i64>, xp: i64, lmd: i64) {
     lane.entry(xp).and_modify(|v| *v = (*v).max(lmd)).or_insert(lmd);
 }
 
+
+fn period_whole_premiums_needed(
+    goal: i64, current: i64, bars: i64, price: i64, bonus: i64, active: i64, first: i64, other: i128,
+) -> Option<i64> {
+    if bars < 0 || price <= 0 || bonus <= 0 || first <= 0 || active < first || other < 0 { return None; }
+    let without_first = i128::from(current) + i128::from(bars) * i128::from(price)
+        + other + i128::from(active - first) * i128::from(bonus);
+    let missing = i128::from(goal) - without_first;
+    if missing <= 0 { return None; }
+    i64::try_from((missing + i128::from(bonus) - 1) / i128::from(bonus)).ok()
+}
+
 pub(super) struct Ceiling {
     pub(super) top: Node,
     pub(super) rank: candidates::Rank,
@@ -404,6 +416,64 @@ impl Envelope {
         Some(bounds)
     }
 
+
+    /// A hard cash target can require *new* premiums in each visit.
+    /// This does not assume that any manufacturing or control role was
+    /// forced. All imported and transition credits, and all admissible
+    /// later premiums, are granted before requiring work from the holder.
+    pub(super) fn independent_visit_premiums(
+        &self, model: &Model<'_>, opening: &Node, shifts: &[Shift], pool: &[i64], maximum_gold: i64,
+    ) -> Option<super::gold_requirement::OpeningPremium> {
+        let [first, second] = shifts else { return None; };
+        let goal = model.options.min_lmd;
+        if goal <= 0 || first.end != second.start || !first.can_plan() || !second.can_plan()
+            || !first.visit_at_end || !second.visit_at_end || model.staff_limit(opening) == 0 {
+            return None;
+        }
+        let long = self.long_orders.as_ref()?;
+        // No near-due room or zero-time lock may mint a fresh premium
+        // before the full opening staffing change has taken effect.
+        long.first_synchronized_ids?;
+        let price = model.tick.trading.gold_rate;
+        let bonus = self.long_bonus?;
+        let first_full = *long.full_orders.first()?;
+        let reserve = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
+        let bars = maximum_gold.checked_sub(reserve)?.max(0);
+        let other_order_credit = i128::from(self.imported_premium) + 2 * i128::from(self.premium);
+        let need = period_whole_premiums_needed(goal, opening.lmd, bars, price, bonus,
+            long.max_orders, first_full, other_order_credit)?;
+        if pool.binary_search(&long.holder).is_err() { return None; }
+        let mut state = opening.state.fork();
+        let sites = model.rooms.iter().filter(|r| r.kind == "TRADING").collect::<Vec<_>>();
+        if sites.len() != state.object_len(&["building","rooms","TRADING"])? || sites.iter().any(|r| !r.auto_assignment) {
+            return None;
+        }
+        // When old partial jobs are still intact at the exact first
+        // anchor, a full new order cannot have been completed by a crew
+        // that is displaced at this same timestamp.
+        super::trade_opening::TradeOpening::capture(&mut state, long.holder, need, *first)?;
+        let seconds = first.end.checked_sub(first.start)?;
+        long.crew_order_clock(&mut state, first.start, seconds)?;
+        let mut permitted = BTreeSet::new();
+        if need <= first_full {
+            for site in sites {
+                if long.new_in_station(&mut state, &site.id, first.start, seconds).is_none_or(|cap| cap >= need) {
+                    permitted.insert(site.id.clone());
+                }
+            }
+        }
+        let final_new_required = period_whole_premiums_needed(goal, opening.lmd, bars, price, bonus,
+            long.max_orders, *long.full_orders.get(1)?, other_order_credit);
+        Some(super::gold_requirement::OpeningPremium {
+            holder: long.holder,
+            stations: permitted,
+            cannot_keep_second: BTreeSet::new(),
+            first_new_required: need,
+            final_new_required,
+            busy_manufacturers: 0,
+        })
+    }
+
     pub(super) fn gold_opening_requirement(
         &self, model: &Model<'_>, opening: &Node, shifts: &[Shift], pool: &[i64],
     ) -> Option<super::gold_requirement::GoldRequirement> {
@@ -442,8 +512,17 @@ impl Envelope {
         let keep = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
         let needed = i64::try_from(spend + i128::from(keep) - i128::from(opening.bars) - ready).ok()?;
         let (rate, total_new_gold, production) = work.gold_opening_min_rate(model, &mut state, shifts, needed)?;
-        let mut required = super::gold_requirement::necessary(profile, pool, rate)?;
-        required.production = Some(production);
+        let mut required = if let Some(mut roles) = super::gold_requirement::necessary(profile, pool, rate) {
+            roles.production = Some(production);
+            roles
+        } else {
+            let all_gold = (1_usize << production.rooms.len()) - 1;
+            let history = work.history_after_recipe_prefix(model, &mut state, shifts[0].start, all_gold)
+                .and_then(|rates| <[i64; 3]>::try_from(rates).ok())
+                .map(|rates| rates.map(|value| value.min(profile.prior_peak)))
+                .unwrap_or([profile.prior_peak; 3]);
+            super::gold_requirement::necessary_from_joint_batches(profile, pool, rate, production, history)?
+        };
         let factory_prefix: [Vec<i64>; 3] = Default::default();
         if !required.factory_prefixes_can_pack(&factory_prefix) {
             required.production_impossible = true;
@@ -1236,4 +1315,14 @@ mod tests {
         let joint = cash_bands(&a, Some(&b), 0).unwrap().iter().map(|band| band.max_exp + band.lmd_upper).max();
         assert_eq!((independent, joint), (Some(10), Some(9)));
     }
+    #[test]
+    fn cash_floor_can_require_first_premiums_without_any_manufacturing_role() {
+        assert_eq!(super::period_whole_premiums_needed(52_500, 0, 101, 500, 250, 12, 4, 0), None);
+        assert_eq!(super::period_whole_premiums_needed(52_501, 0, 101, 500, 250, 12, 4, 0), Some(1));
+        assert_eq!(super::period_whole_premiums_needed(52_501, 0, 101, 500, 250, 12, 6, 0), Some(3));
+        assert_eq!(super::period_whole_premiums_needed(53_251, 0, 101, 500, 250, 12, 4, 0), Some(4));
+        assert_eq!(super::period_whole_premiums_needed(53_501, 0, 101, 500, 250, 12, 4, 0), Some(5));
+        assert_eq!(super::period_whole_premiums_needed(52_501, 0, 101, 500, 250, 12, 4, 250), None);
+    }
+
 }

@@ -1225,6 +1225,7 @@ pub(crate) struct RootPreparation {
     pub(crate) builds: Cell<usize>,
     pub(crate) recipe_diagnostics: RefCell<Option<Value>>,
     pub(crate) opening_gold_diagnostics: RefCell<Option<Value>>,
+    independent_opening_trade: RefCell<Option<Option<gold_requirement::OpeningPremium>>>,
     compared_recipe_cases: RefCell<Option<Option<work::RecipeCases>>>,
     pub(crate) compared_recipe_diagnostics: RefCell<Option<Value>>,
 }
@@ -1372,7 +1373,7 @@ pub(super) fn run(
         *cache.gold_requirement.borrow_mut() = Some(result.clone());
         result
     });
-    let opening_gold_diagnostic = json!(opening_gold.as_ref().map(|req| json!({
+    let mut opening_gold_diagnostic = json!(opening_gold.as_ref().map(|req| json!({
         "paidTradeWorkScaledLowerAndUpper": req.paid_trade_work,
         "eligibleRoleCountsByStation": req.station_roles.as_ref().map(|items| items.values().map(BTreeSet::len).collect::<Vec<_>>()),
         "paidTradeWorkUnavailable": req.paid_trade_work_unavailable,
@@ -1417,6 +1418,34 @@ pub(super) fn run(
             }
         }
     }
+    let independent_opening_trade = if order == 4 && !resume && model.options.min_lmd > 0
+        && opening_gold.as_ref().is_none_or(|g| g.first_premium.is_none())
+    {
+        let compute = || envelope.as_ref()?.independent_visit_premiums(
+            model, &initial, shifts, &pool, ceiling.as_ref()?.top.bars,
+        );
+        if let Some(prep) = preparation.as_ref() {
+            let previous = prep.independent_opening_trade.borrow().clone();
+            if let Some(value) = previous { value } else {
+                let value = compute();
+                *prep.independent_opening_trade.borrow_mut() = Some(value.clone());
+                value
+            }
+        } else { compute() }
+    } else { None };
+    if let Some(prem) = &independent_opening_trade {
+        if opening_gold_diagnostic.is_null() {
+            opening_gold_diagnostic = json!({"huntControllerRequired":false});
+        }
+        opening_gold_diagnostic["independentFirstNewPremiumsRequired"] = json!(prem.first_new_required);
+        opening_gold_diagnostic["independentFirstPremiumTradeStations"] = json!(prem.stations.len());
+        opening_gold_diagnostic["independentFinalNewPremiumsRequired"] = json!(prem.final_new_required);
+        if let Some(prep) = preparation.as_ref() {
+            *prep.opening_gold_diagnostics.borrow_mut() = Some(opening_gold_diagnostic.clone());
+        }
+    }
+    let opening_premium = opening_gold.as_ref().and_then(|g| g.first_premium.as_ref())
+        .or(independent_opening_trade.as_ref());
     if let Some(top) = &ceiling {
         if scoped && (!top.possible || model.targets(&top.top).iter().any(|(_, goal, upper)| goal > upper)) {
             let mut frame = Frame::with_order(model, initial.fork(), &pool, shifts[0], terminal(0), order)?;
@@ -1587,7 +1616,7 @@ pub(super) fn run(
             let cap = env.ceiling(model, &state, visits[i], &shifts[i..], seconds[i], false, Some(selection));
             ensure!(cap.possible && rank <= cap.rank, "proof action-conditioned bound contradicted by a replayed witness at period {}", i + 1);
             let mut final_premium = if i == 1 {
-                opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
+                opening_premium
                     .and_then(|prem| env.required_final_premium_stations(model, prem, &mut state, shifts[i], &pool))
             } else { None };
             if i == 1 && shifts.len() == 2 {
@@ -1605,7 +1634,7 @@ pub(super) fn run(
                 }
             }
             let premium = if i == 0 {
-                opening_gold.as_ref().and_then(|req| req.first_premium.as_ref())
+                opening_premium
                     .map(|prem| (prem.holder, prem.first_new_required))
             } else { final_premium.as_ref().map(|(holder, need, _)| (*holder, *need)) };
             if let Some(((holder, need), bound)) = premium.zip(env.long_orders.as_ref()) {
@@ -1877,6 +1906,22 @@ pub(super) fn run(
         }
         stack[0].opening_gold = Some(req.clone());
         stack[0].require_gold_recipes(model);
+    }
+    if let Some(requirement) = &independent_opening_trade {
+        // This station/crew filter is valid in either visit. The bound
+        // above has reserved all the other visits' potential premiums.
+        if let Some(witness) = &incumbent.best {
+            let actions = witness.witness.choices();
+            let (holder, sites) = (&requirement.holder, &requirement.stations);
+            ensure!(actions.first().is_some_and(|first| stack[0].rooms.iter()
+                .filter(|r| sites.contains(&r.id)).any(|r| {
+                    first.actions.iter().find_map(|a| match a {
+                        Action::Assign(slot, crew) if slot == &r.id => Some(crew.contains(holder)),
+                        _ => None,
+                    }).unwrap_or_else(|| r.current.iter().any(|&digit| pool.get(digit) == Some(holder)))
+                })), "verified witness contradicts the first new premium floor");
+        }
+        stack[0].final_premium = Some((requirement.holder, requirement.first_new_required, requirement.stations.clone()));
     }
     if order == 4 && !resume {
         let cases = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref());
@@ -2237,10 +2282,12 @@ pub(super) fn run(
             next.final_recipe_ranks = next_recipe_ranks;
             next.opening_factory_minimums = next_factory_floors;
             next.final_factory_frame = true;
-            if depth == 0 && opening_gold.is_some() {
-                next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
-                next.require_gold_recipes(model);
-                next.final_premium = envelope.as_ref().zip(opening_gold.as_ref().and_then(|g| g.first_premium.as_ref()))
+            if depth == 0 {
+                if opening_gold.is_some() {
+                    next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
+                    next.require_gold_recipes(model);
+                }
+                next.final_premium = envelope.as_ref().zip(opening_premium)
                     .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node, shifts[depth + 1], &pool));
             }
             if depth == 0 { first_boundary.admitted_second_visits += 1; }

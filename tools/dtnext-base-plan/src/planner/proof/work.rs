@@ -864,7 +864,7 @@ impl Work {
     /// Replay exactly the prefix that precedes every staffing action for
     /// this canonical product mask. Changes are made on a scratch fork,
     /// at the true planning clock and without any extra collection.
-    fn history_after_recipe_prefix(
+    pub(super) fn history_after_recipe_prefix(
         &self, model: &Model<'_>, state: &mut PlayerState, start: i64, mask: usize,
     ) -> Option<Vec<i64>> {
         if rules::accrue::building_clock(state) != Some(start)
