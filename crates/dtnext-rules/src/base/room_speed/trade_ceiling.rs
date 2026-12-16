@@ -30,7 +30,7 @@ impl Trader<'_> {
         if let Some(buff) = self.variable {
             // 锏的负上限与变动效率同时激活，其他人的负上限一律忽略。
             value +=
-                trade_limit_speed_value(&buff.buff_id, &buff.description, extra + self.penalty)?;
+                trade_limit_speed_value(&buff.buff_id, &buff.description, extra + self.penalty)?.max(0.0);
         }
         Some(value)
     }
@@ -76,7 +76,8 @@ pub(crate) fn long_order_rate_bound(
         let speed = state
             .get_f64(&["building", "rooms", "TRADING", slot, "buff", "speed"])
             .unwrap_or_default();
-        if speed <= -1.0 {
+        let imported_limit = state.get_i64(&["building", "rooms", "TRADING", slot, "buff", "limit"]).unwrap_or(0);
+        if speed <= -1.0 || imported_limit > limit {
             return None;
         }
         old = old.max(speed);
@@ -179,15 +180,15 @@ pub(crate) fn long_order_rate_bound(
                     if p.iter().any(|&v| v < 0.0) { return None; }
                     gold_line_value(desc, gold)
                 }
-                "trade_ord_spd&dorm&lv" => p.first()? * dorm_level_total(&slots) as f64,
+                "trade_ord_spd&dorm&lv" => p.first()?.max(0.0) * dorm_level_total(&slots) as f64,
                 "trade_ord_spd&limit&bd" | "trade_ord_spd_bd_n2" => {
                     if p.iter().any(|&v| v < 0.0) { return None; }
                     resource_scaled_bonus_all(desc, &pool)?
                 }
-                "trade_ord_spd&share" => p.first()? * 2.0,
+                "trade_ord_spd&share" => p.first()?.max(0.0) * 2.0,
                 "trade_ord_spd&limit_tag" | "trade_ord_spd_par" if p.len() == 1 => {
                     if worker.tag.is_some() { return None; }
-                    worker.tag = Some((conditions.len(), p[0]));
+                    worker.tag = Some((conditions.len(), p[0].max(0.0)));
                     conditions.push((
                         term_member_names(package, &description_term_id(desc)?),
                         false,
@@ -205,9 +206,9 @@ pub(crate) fn long_order_rate_bound(
                     }
                     retain |= unknown;
                     if worker.partner.is_some() { return None; }
-                    worker.partner = Some((conditions.len(), p[1]));
+                    worker.partner = Some((conditions.len(), p[1].max(0.0)));
                     conditions.push((names, false));
-                    p[0]
+                    p[0].max(0.0)
                 }
                 "trade_ord_spd&cost_P" => {
                     // 姓名无法解析时，条件投影可能退回直接百分比。
