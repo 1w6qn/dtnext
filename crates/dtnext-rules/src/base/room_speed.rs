@@ -27,8 +27,9 @@ use crate::RuleError;
 
 mod ceiling;
 mod trade_ceiling;
+pub use trade_ceiling::conditioned_trade_opening_base;
 pub(crate) use trade_ceiling::{long_order_rate_bound, TradeRates};
-pub use ceiling::{manufacture_speed_ceiling, GoldCrewBound, ManufactureSpeedCeiling};
+pub use ceiling::{conditioned_manufacture_opening_base, manufacture_speed_ceiling, GoldCrewBound, ManufactureSpeedCeiling};
 
 const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];
 const TRADE_GOLD_LINE_GLOBAL: &[&str] = &["building", "tradeGoldLineGlobalAt"];

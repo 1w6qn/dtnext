@@ -6,6 +6,7 @@ pub(crate) fn trade_control_ceiling(
     package: &Package,
     state: &mut PlayerState,
     pool: &HashMap<String, i64>,
+    allowed: Option<&[i64]>,
 ) -> Option<f64> {
     if !control_trade_threshold_enabled(state) {
         return None;
@@ -23,7 +24,8 @@ pub(crate) fn trade_control_ceiling(
     }
     let mut roster = Vec::new();
     for key in state.object_keys(&["troop", "chars"])? {
-        if fixed.contains(&key.parse::<i64>().ok()?) {
+        let inst = key.parse::<i64>().ok()?;
+        if fixed.contains(&inst) || allowed.is_some_and(|current| !current.contains(&inst)) {
             continue;
         }
         let path = |field| ["troop", "chars", key.as_str(), field];
@@ -189,6 +191,7 @@ pub(crate) struct ControlBound {
     pub team: Vec<i64>,
     pub gold_team: Vec<i64>,
     pub power: i64,
+    pub occupancy_bound_sources: usize,
     pub hunt: Option<Hunt>,
 }
 
@@ -197,6 +200,38 @@ pub(crate) struct Hunt {
     pub per: f64,
     pub cap: f64,
     pub control_speed: f64,
+}
+
+fn broad_manufacture_occupancy_gain(desc: &str, rooms: usize, roster: usize) -> Option<Option<f64>> {
+    // Earlier native branches are priced against the actual (fixed) power
+    // room or separately via same-center partner masks and resource bounds.
+    if (desc.contains("当与") && desc.contains("一起工作")) || desc.contains("台以上") {
+        return Some(None);
+    }
+    let rooms_rule = desc.contains("每个存在");
+    let room_members = desc.contains("每个进驻在");
+    let all_members = desc.contains("每有") && desc.contains("干员") && !desc.contains("热情值");
+    if !rooms_rule && !room_members && !all_members { return Some(None); }
+    let gains = parse_percent_values(desc);
+    let base = gains.first()?.max(0.0);
+    if rooms_rule { return Some(Some(base * rooms as f64)); }
+    let amount = base * roster as f64;
+    Some(Some(if room_members { amount }
+        else { amount.min(gains.get(1).copied().unwrap_or(f64::INFINITY).max(0.0)) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::broad_manufacture_occupancy_gain as gain;
+
+    #[test]
+    fn non_power_occupancy_cannot_be_priced_as_absent() {
+        assert_eq!(gain("每个存在对应干员的制造站，生产力<@cc.vup>+25%</>", 4, 9), Some(Some(1.0)));
+        assert_eq!(gain("每个进驻在制造站的干员，生产力<@cc.vup>+25%</>", 4, 9), Some(Some(2.25)));
+        assert_eq!(gain("每有1名干员<@cc.vup>+25%</>，至多<@cc.vup>+100%</>", 4, 9), Some(Some(1.0)));
+        assert_eq!(gain("2台以上进驻在发电站时，生产力<@cc.vup>+25%</>", 4, 9), Some(None));
+        assert_eq!(gain("每个存在特殊人员的制造站", 4, 9), None);
+    }
 }
 
 /// 赤金可以享受所有普通加成。分别计算是否需要为集群狩猎预留中枢席位的上界。
@@ -214,7 +249,10 @@ pub(crate) fn manufacture_control_ceiling(
         faction_roster: control_faction_roster_enabled(state),
         ..RoomOccupancy::default()
     };
-    for (_, room, level, members) in crate::room_speed::room_slots_of(state) {
+    let layout = crate::room_speed::room_slots_of(state);
+    let room_count = layout.len();
+    let troop_size = state.object_len(&["troop", "chars"])?;
+    for (_, room, level, members) in layout {
         if room == "POWER" {
             power_staff.extend(members.iter().copied());
             let ids = members
@@ -264,6 +302,7 @@ pub(crate) fn manufacture_control_ceiling(
         true,
     );
     let mut leader = None;
+    let mut occupancy_bound_sources = 0;
     let mut groups = BTreeMap::<_, Vec<Gain>>::new();
     for (holder, _) in &members {
         for buff in active.get(holder).into_iter().flatten() {
@@ -281,10 +320,15 @@ pub(crate) fn manufacture_control_ceiling(
                 // 实地与外势的上限不能直接比较，允许选择制造分支。
                 *parse_percent_values(desc).get(1)?
             } else if control_target_room(&buff.buff_id) == Some("MANUFACTURE") {
-                let (_, value) = control_coefficient_value(
-                    buff, *holder, &members, &occupancy, package, pool, true, true, true, true,
-                )?;
-                value
+                if let Some(bound) = broad_manufacture_occupancy_gain(desc, room_count, troop_size)? {
+                    occupancy_bound_sources += usize::from(bound > 0.0);
+                    bound
+                } else {
+                    let (_, value) = control_coefficient_value(
+                        buff, *holder, &members, &occupancy, package, pool, true, true, true, true,
+                    )?;
+                    value
+                }
             } else {
                 continue;
             };
@@ -358,6 +402,7 @@ pub(crate) fn manufacture_control_ceiling(
         team: best.team,
         gold_team: best.gold_team,
         power: projection.extra_power_facilities,
+        occupancy_bound_sources,
         hunt,
     })
 }

@@ -265,6 +265,21 @@ impl Work {
         self.opening_crew_peak_inner(state, id, self.fresh_crew_peak(chosen)?, start)
     }
 
+    pub(super) fn crew_peak_with_fixed_control(
+        &self, state: &mut PlayerState, id: &str, chosen: &[i64], start: i64, bounded_base: i64,
+    ) -> Option<i64> {
+        if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start { return None; }
+        let old = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
+        if !old.is_finite() { return None; }
+        // Unlike the fast empty-case bound, this also keeps imported old
+        // rates when an empty assignment might prevent reprojection.
+        let before = room_ids(state, id);
+        let fresh = |crew: &[i64]| self.fresh_crew_peak(crew)?
+            .checked_sub(self.speed.opening_team_base)?.checked_add(bounded_base);
+        let saved = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
+        Some(saved.max(fresh(chosen)?).max(fresh(&before)?).min(self.speed.single_rate))
+    }
+
     fn opening_crew_peak_inner(
         &self, state: &mut PlayerState, id: &str, chosen_peak: i64, start: i64,
     ) -> Option<i64> {
