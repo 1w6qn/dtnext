@@ -558,3 +558,52 @@ fn advance_labor(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod trade_segment_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn anchored_two_stations(first_remaining: f64) -> PlayerState {
+        let mut state = PlayerState::from_save_str(r#"{"building":{"rooms":{"TRADING":{
+          "a":{"state":1,"strategy":"O_GOLD","lastUpdateTime":100,"stockLimit":5,"buff":{"speed":0},"stock":[],"next":{"order":11,"maxPoint":8640,"processPoint":300}},
+          "b":{"state":1,"strategy":"O_GOLD","lastUpdateTime":100,"stockLimit":5,"buff":{"speed":0},"stock":[],"next":{"order":12,"maxPoint":8640,"processPoint":300}}
+        }}}}"#).unwrap();
+        state.set_value(&["building","roomSlots"], json!({"a":{"roomId":"TRADING","level":3},"b":{"roomId":"TRADING","level":3}})).unwrap();
+        ext_set_i64(&mut state, CLOCK, 100).unwrap();
+        crate::trading::enable_fixed_orders(&mut state, 100).unwrap();
+        state.set_value(&["building","rooms","TRADING","a","next","processPoint"], json!(first_remaining)).unwrap();
+        state
+    }
+
+    #[test]
+    fn tied_natural_deadline_completes_both_without_work_on_successors() {
+        let mut state = anchored_two_stations(300.0);
+        let constants = TradingConstants::default();
+        let next = next_order_completion(&mut state, &constants, 100).unwrap();
+        assert_eq!(next, 400);
+        let result = crate::trading::accrue_trading_with_package(&mut state, &constants, None, next).unwrap();
+        assert_eq!(result.orders_generated, 2);
+        let mut ids = std::collections::BTreeSet::new();
+        for slot in ["a", "b"] {
+            let row = state.get(&["building","rooms","TRADING",slot]).unwrap();
+            assert_eq!(row["stock"].as_array().unwrap().len(), 1);
+            assert_eq!(row["lastUpdateTime"].as_i64(), Some(next));
+            assert_eq!(row["next"]["processPoint"].as_f64(), row["next"]["maxPoint"].as_f64());
+            ids.insert(row["next"]["order"].as_i64().unwrap());
+        }
+        assert_eq!(ids, [13, 14].into_iter().collect());
+    }
+
+    #[test]
+    fn an_unchecked_tiny_imported_remainder_can_backfill_one_second() {
+        let mut state = anchored_two_stations(1.0e-16);
+        let constants = TradingConstants::default();
+        let next = next_order_completion(&mut state, &constants, 100).unwrap();
+        assert_eq!(next, 101);
+        let result = crate::trading::accrue_trading_with_package(&mut state, &constants, None, next).unwrap();
+        assert_eq!(result.orders_generated, 1);
+        let row = state.get(&["building","rooms","TRADING","a","next"]).unwrap();
+        assert!(row["processPoint"].as_f64().unwrap() < row["maxPoint"].as_f64().unwrap());
+    }
+}

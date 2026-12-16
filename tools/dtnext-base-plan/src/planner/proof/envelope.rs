@@ -405,10 +405,15 @@ impl Envelope {
             let covers = (remaining_cash + long_bonus - 1) / long_bonus;
             let first = &shifts[0];
             let duration = first.end.checked_sub(first.start)?;
-            let all_hunters_mandatory = required.min_hunters == required.hunters.len();
-            let synthetic = long.strongest_relaxed_holder_crew(pool.iter().copied().filter(|id| {
-                *id != required.controller && (!all_hunters_mandatory || !required.hunters.contains(id))
-            }));
+            let mut manufacturers = required.indispensable_workers();
+            if required.min_hunters == required.hunters.len() {
+                manufacturers.extend(required.hunters.iter().copied());
+            }
+            let permits_trade = |id: &i64| *id != required.controller && !manufacturers.contains(id);
+            let holder_can_trade = permits_trade(&long.holder);
+            let synthetic = long.strongest_relaxed_holder_crew(pool.iter().copied().filter(|id| permits_trade(id)));
+            let clock = long.crew_order_clock(&mut state, first.start, duration);
+            let needed_premiums = i64::try_from(covers).ok()?;
             let mut stations = BTreeSet::new();
             for room in model.rooms.iter().filter(|r| r.kind == "TRADING") {
                 let queues_fit = long.new_in_station(&mut state, &room.id, first.start, duration)
@@ -422,7 +427,12 @@ impl Envelope {
                     old.and_then(|speed| long.crew_new_long_cap_after_incoming(&prior, chosen, speed, duration, incoming))
                         .is_none_or(|n| i128::from(n) >= covers)
                 });
-                if queues_fit && crew_fits { stations.insert(room.id.clone()); }
+                let warmup_fits = !holder_can_trade || !queues_fit || !crew_fits || clock.as_ref().is_none_or(|clock| {
+                    long.possible_station_new_premiums(clock, &mut state, &room.id, needed_premiums,
+                        |id| permits_trade(&id) && pool.binary_search(&id).is_ok())
+                        .is_none_or(|count| count >= needed_premiums)
+                });
+                if holder_can_trade && queues_fit && crew_fits && warmup_fits { stations.insert(room.id.clone()); }
             }
             // Equality to the first period's maximum requires every
             // individually allowed premium, including the transition carry.
@@ -437,6 +447,7 @@ impl Envelope {
             required.first_premium = Some(super::gold_requirement::OpeningPremium {
                 holder: long.holder, stations, cannot_keep_second,
                 first_new_required: i64::try_from(covers).ok()?,
+                busy_manufacturers: manufacturers.len(),
                 // If losing even one first-visit premium misses the target, losing
                 // an equally priced second-visit full premium misses it too.
                 final_new_required: (covers == i128::from(first_full))

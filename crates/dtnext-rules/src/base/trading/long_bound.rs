@@ -244,14 +244,287 @@ pub struct LongOrderBound {
     pub imported_clocks: i64,
     pub first_mint_candidates: Option<usize>,
     pub first_joint_mint_caps: Option<[usize; 2]>,
+    pub first_crew_premium_cap: Option<i64>,
+    pub first_synchronized_ids: Option<usize>,
     pub max_orders: i64,
     speed: crate::room_speed::TradeRates,
     traits: std::collections::BTreeMap<i64, TradeOrderTraits>,
+    warmup_roles: std::collections::BTreeMap<i64, u8>,
     shortest: i64,
     long: i64,
 }
 
+/// Each entry is a necessary upper signature for the relaxed calculation,
+/// not an equivalence of playable operators or a replacement in a witness.
+/// Both of the other seats may optimistically take the same signature.
+#[derive(Clone, Copy, Default)]
+struct WarmSeat {
+    roles: u8,
+    gain: i64,
+    head: i64,
+}
+
+impl WarmSeat {
+    fn coverage(self, other: Self) -> bool {
+        self.roles == other.roles && self.gain >= other.gain && self.head >= other.head
+    }
+
+    fn windows(team: [Self; 3]) -> ([i64; 2], i64) {
+        let mut alpha = team.map(|mate| if mate.roles & 1 == 0 { i64::MAX }
+            else { WARMUP_ALPHA_SECONDS.saturating_sub(mate.head).max(0) });
+        alpha.sort_unstable();
+        let beta = team.into_iter().filter(|mate| mate.roles & 2 != 0)
+            .map(|mate| WARMUP_BETA_SECONDS.saturating_sub(mate.head).max(0)).min().unwrap_or(i64::MAX);
+        ([alpha[0], alpha[1]], beta)
+    }
+}
+
+#[derive(Clone)]
+pub struct CrewOrderClock {
+    uid: i64,
+    opening_max: i64,
+    mint_cap: usize,
+    limit: usize,
+    start: i64,
+    seconds: i64,
+    stations: std::collections::BTreeMap<String, (usize, i64)>,
+    synchronized: Option<Vec<i64>>,
+}
+
+/// A lower mint-time envelope, used *only* under the verified natural
+/// synchronization invariant. Every station's first completion needs its
+/// bounded opening work, and later completions must pay a full short job.
+/// Ties are simultaneous: no ordinal is mapped to any station.
+fn synchronized_mint_times(first: &[i64], cycle: i64, seconds: i64) -> Option<Vec<i64>> {
+    if cycle <= 0 || seconds <= 0 || first.is_empty() { return None; }
+    let mut schedule = Vec::new();
+    for &ready in first {
+        let mut t = ready.max(0);
+        while t <= seconds {
+            if schedule.len() == 512 { return None; }
+            schedule.push(t);
+            t = t.checked_add(cycle)?;
+        }
+    }
+    schedule.sort_unstable();
+    Some(schedule)
+}
+
+fn apply_mint_barriers(uid: i64, opening_max: i64, times: &[i64], mint_cap: usize,
+    alpha: [i64; 2], beta: i64,
+) -> Option<Vec<i64>> {
+    let mut ready = Vec::new();
+    for (i, &at) in times.iter().take(mint_cap).enumerate() {
+        let value = roll(uid, opening_max.checked_add(i64::try_from(i + 1).ok()?)?);
+        let base = (1..=3).any(|rarity| pick_count(rarity, 0, 0, value) == 4);
+        let a1 = if pick_count(3, 1, 0, value) == 4 { alpha[0] } else { i64::MAX };
+        let a2 = if pick_count(3, 2, 0, value) == 4 { alpha[1] } else { i64::MAX };
+        let b = if pick_count(3, 0, 1, value) == 4 { beta } else { i64::MAX };
+        let qualified = if base { 0 } else { a1.min(a2).min(b) };
+        ready.push(at.max(qualified));
+    }
+    ready.sort_unstable();
+    ready.insert(0, 0);
+    Some(ready)
+}
+
+fn crew_eligibility(
+    uid: i64, max: i64, mint_cap: usize, alpha: [i64; 2], beta: i64,
+) -> Option<Vec<i64>> {
+    let mut ready = Vec::with_capacity(mint_cap.saturating_add(1));
+    for i in 1..=mint_cap {
+        let pick = roll(uid, max.checked_add(i64::try_from(i).ok()?)?);
+        let a1 = if pick_count(3, 1, 0, pick) == 4 { alpha[0] } else { i64::MAX };
+        let a2 = if pick_count(3, 2, 0, pick) == 4 { alpha[1] } else { i64::MAX };
+        let b = if pick_count(3, 0, 1, pick) == 4 { beta } else { i64::MAX };
+        ready.push(if (1..=3).any(|rarity| pick_count(rarity, 0, 0, pick) == 4) { 0 } else { a1.min(a2).min(b) });
+    }
+    ready.sort_unstable();
+    ready.insert(0, 0);
+    Some(ready)
+}
+
 impl LongOrderBound {
+    fn ready_for_seat(&self, state: &mut PlayerState, slot: &str, seat: usize,
+        initial: &[i64], id: i64, start: i64) -> Option<WarmSeat>
+    {
+        if id <= 0 { return Some(WarmSeat::default()); }
+        let &roles = self.warmup_roles.get(&id)?;
+        let &gain = self.speed.members.get(&id)?;
+        if gain < 0 { return None; }
+        let head = if roles == 0 { 0 } else {
+            let key = id.to_string();
+            let anchored = state.get_i64(&["building","chars",&key,"warmupTs"]).unwrap_or(start);
+            let slot_matches = state.get_str(&["building","chars",&key,"warmupSlot"]).as_deref() == Some(slot);
+            let seat_matches = crate::ext::ext_get_i64(state, &["building","warmupSeat",&key])
+                .is_none_or(|tracked| tracked == seat as i64);
+            if anchored > start || (slot_matches && seat_matches) || initial.get(seat).copied() == Some(id) {
+                possible_warmup_headstart(state, &key, start).min(WARMUP_BETA_SECONDS)
+            } else { 0 }
+        };
+        Some(WarmSeat { roles, gain, head })
+    }
+
+    fn orders_for_windows(&self, clock: &CrewOrderClock, slot: &str, rate: i64,
+        warmup: ([i64; 2], i64)) -> Option<i64>
+    {
+        let &(stock, incoming) = clock.stations.get(slot)?;
+        if rate <= 0 { return None; }
+        if stock >= clock.limit { return Some(0); }
+        let (alpha, beta) = warmup;
+        let ready = if let Some(times) = &clock.synchronized {
+            apply_mint_barriers(clock.uid, clock.opening_max, times, clock.mint_cap, alpha, beta)?
+        } else { crew_eligibility(clock.uid, clock.opening_max, clock.mint_cap, alpha, beta)? };
+        let mut times = vec![i64::MAX; clock.limit + 1];
+        times[stock + 1] = incoming.checked_div(rate)?;
+        let rates = vec![(rate, rate); clock.limit + 1];
+        fit_long_orders(&rates, stock + 1, Some(&times), clock.seconds,
+            self.shortest.checked_sub(1)?, self.long.checked_sub(1)?, Some(&ready))
+    }
+
+    /// Optimistic maximum for one station and a proved set of possible
+    /// final workers. Saved and prior crews retain their day-wide rate
+    /// even if their members are now required elsewhere.
+    pub fn possible_station_new_premiums(&self, clock: &CrewOrderClock, state: &mut PlayerState,
+        slot: &str, old_cap: i64, permitted: impl Fn(i64) -> bool,
+    ) -> Option<i64> {
+        if !permitted(self.holder) { return Some(0); }
+        if !clock.stations.contains_key(slot) { return None; }
+        let assigned = state.get(&["building","roomSlots",slot,"charInstIds"])?;
+        let initial = assigned.as_array()?.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?;
+        let old = state.get_f64(&["building","rooms","TRADING",slot,"buff","speed"]).unwrap_or_default();
+        let saved_rate = self.crew_peak(&initial, &[], old)?;
+        let mut seats: [Vec<WarmSeat>; 3] = std::array::from_fn(|_| vec![WarmSeat::default()]);
+        for (&id, _) in self.speed.members.iter().filter(|(id, _)| **id > 0 && **id != self.holder && permitted(**id)) {
+            for (seat, skyline) in seats.iter_mut().enumerate() {
+                let signature = self.ready_for_seat(state, slot, seat, &initial, id, clock.start)?;
+                if skyline.iter().any(|&old| old.coverage(signature)) { continue; }
+                skyline.retain(|&old| !signature.coverage(old));
+                skyline.push(signature);
+                if skyline.len() > 32 { return None; }
+            }
+        }
+        let mut best = 0;
+        for holder_seat in 0..3 {
+            let holder = self.ready_for_seat(state, slot, holder_seat, &initial, self.holder, clock.start)?;
+            let a = (holder_seat + 1) % 3;
+            let b = (holder_seat + 2) % 3;
+            for &x in &seats[a] {
+                for &y in &seats[b] {
+                    let rate = self.speed.base.checked_add(holder.gain)?.checked_add(x.gain)?
+                        .checked_add(y.gain)?.max(saved_rate).checked_add(1)?;
+                    let jobs = self.orders_for_windows(clock, slot, rate, WarmSeat::windows([holder, x, y]))?;
+                    best = best.max(jobs);
+                    if best >= old_cap { return Some(old_cap); }
+                }
+            }
+        }
+        Some(best)
+    }
+
+    fn all_station_crew_ceiling(&self, state: &mut PlayerState, start: i64, seconds: i64, old_cap: i64,
+        conditional_mints: Option<usize>) -> Option<i64> {
+        let mut clock = self.crew_order_clock(state, start, seconds)?;
+        if let Some(maximum) = conditional_mints { clock.mint_cap = clock.mint_cap.min(maximum); }
+        let rooms = state.object_keys(&["building", "rooms", "TRADING"])?;
+        if clock.stations.len() != rooms.len() { return None; }
+        let mut best = 0;
+        for slot in rooms {
+            best = best.max(self.possible_station_new_premiums(&clock, state, &slot, old_cap, |_| true)?);
+            if best >= old_cap { return Some(old_cap); }
+        }
+        Some(best)
+    }
+
+    /// Capture known positive opening orders once per planning frame. No
+    /// number is assigned within a segment by this clock; every ID in the
+    /// whole-period prefix is available as soon as this crew could use its
+    /// most favorable valid draw distribution.
+    pub fn crew_order_clock(&self, state: &mut PlayerState, start: i64, seconds: i64) -> Option<CrewOrderClock> {
+        if !fixed_orders_enabled(state) || !production_idle_enabled(state)
+            || crate::accrue::building_clock(state) != Some(start) || seconds <= 0 || self.speed.curve.len() < 2
+        { return None; }
+        let limit = self.speed.curve.len() - 1;
+        let fastest = self.speed.curve.iter().map(|&(r, _)| r).max()?.checked_add(1)?;
+        let cycle = self.shortest.checked_sub(1)?.checked_div(fastest)?;
+        if cycle <= 0 { return None; }
+        let room_keys = state.object_keys(&["building", "rooms", "TRADING"])?;
+        if !(1..=8).contains(&room_keys.len()) { return None; }
+        let mut ids = BTreeSet::new();
+        let mut stations = std::collections::BTreeMap::new();
+        let mut mint_cap = 0_usize;
+        // On the natural timeline, end-of-segment mood reprojection always
+        // prepares the next unlocked order if these two tables exist. The
+        // synchronized guard is deliberately disabled for raw unknown clocks.
+        let mut may_synchronize = state.object_len(&["building", "chars"]).is_some()
+            && state.object_len(&["building", "roomSlots"]).is_some()
+            && fastest < self.shortest;
+        let mut first_mints = Vec::new();
+        for slot in room_keys {
+            may_synchronize &= state.get_str(&["building","roomSlots",&slot,"roomId"]).as_deref() == Some("TRADING");
+            let room = state.get(&["building","rooms","TRADING",&slot])?;
+            if room["strategy"].as_str() != Some("O_GOLD") || room["lastUpdateTime"].as_i64()? < start { return None; }
+            let orders = room["stock"].as_array()?;
+            for order in orders {
+                let id = order["instId"].as_i64()?;
+                if id < 0 || !ids.insert(id) { return None; }
+            }
+            let next_id = room["next"]["order"].as_i64()?;
+            if next_id < 0 || !ids.insert(next_id) { return None; }
+            // The first completion in each room is free, even with an old
+            // long order or no eligible workers. Later numbers need time
+            // for another ordinary full order, and an empty stock position.
+            mint_cap = mint_cap.checked_add((usize::try_from(seconds / cycle).ok()?.saturating_add(1))
+                .min(limit.saturating_sub(orders.len())))?;
+            let stock = orders.len();
+            let max = room["next"]["maxPoint"].as_i64()?;
+            let remaining = room["next"]["processPoint"].as_f64()?;
+            if max <= 0 || !remaining.is_finite() { return None; }
+            // Restrict both the imported and future jobs to the standard
+            // normal-scale path where stable_points snaps tiny residuals to
+            // zero before work_ratio could round a positive duration to zero.
+            if !ORDER_SECONDS.iter().any(|&(_, normal)| normal == max)
+                || remaining <= 1.0e-6 || remaining >= max as f64
+            { may_synchronize = false; }
+            first_mints.push(((remaining.floor() as i64).checked_mul(SCALE)?).min(self.shortest)
+                .checked_div(fastest)?.saturating_sub(1).max(0));
+            // A uniquely numbered positive remainder blocks replacement
+            // even for a legacy unlocked job. prepare_fixed_orders only
+            // creates a lock when progress exactly equals its max; changing
+            // staffing doesn't reset positive work, and no time has elapsed.
+            if committed_opening_work(Some(start), room["lastUpdateTime"].as_i64(), start, remaining, max) {
+                stations.insert(slot.clone(), (stock, ((remaining.floor() as i64).checked_mul(SCALE)?)
+                    .saturating_sub(1).max(0)));
+            }
+        }
+        if mint_cap > 512 || stations.is_empty() { return None; }
+        let opening_max = *ids.last()?;
+        opening_max.checked_add(i64::try_from(mint_cap).ok()?)?;
+        let uid = state.get_i64(&status_path("uid")).unwrap_or_default();
+        // The earliest-order boundary makes every working station advance
+        // at most ceil(remaining / speed) seconds. That same positive
+        // number is subtracted on completion, so no successor job receives
+        // elapsed work from the previous segment. Slice ordering is not a
+        // physical event order; all IDs at the same boundary are available.
+        let synchronized = may_synchronize.then(|| synchronized_mint_times(&first_mints, cycle.saturating_sub(1), seconds)).flatten();
+        Some(CrewOrderClock { uid, opening_max, mint_cap, limit, start, seconds, stations, synchronized })
+    }
+
+    /// Use only this fixed trade crew's warmup skills. Keep saved warmup
+    /// even after a move unless the timestamp and previous room/seat prove
+    /// the reset. Existing pending work is charged separately, so all jobs
+    /// counted here must have freshly minted IDs.
+    pub fn crew_orders_at_most(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
+        initial: &[i64], chosen: &[i64], old: f64) -> Option<i64>
+    {
+        let rate = self.crew_peak(initial, chosen, old)?.checked_add(1)?;
+        let mut team = [WarmSeat::default(); 3];
+        for (seat, &id) in chosen.iter().enumerate() {
+            *team.get_mut(seat)? = self.ready_for_seat(state, slot, seat, initial, id, clock.start)?;
+        }
+        self.orders_for_windows(clock, slot, rate, WarmSeat::windows(team))
+    }
+
     /// Upper bound for new premiums on the known last-shift holder station.
     /// Existing and inherited jobs must still be accounted separately.
     pub fn new_in_station(&self, state: &mut PlayerState, slot: &str, start: i64, duration: i64) -> Option<i64> {
@@ -426,12 +699,14 @@ impl LongOrderBound {
         let mut holder = None;
         let mut beta = false;
         let mut traits = std::collections::BTreeMap::new();
+        let mut warmup_roles = std::collections::BTreeMap::new();
         for key in state.object_keys(&["troop", "chars"])? {
             let path = |field| ["troop", "chars", key.as_str(), field];
             let id = state.get_str(&path("charId"))?;
             let level = state.get_i64(&path("level")).unwrap_or(1);
             let phase = state.get_i64(&path("evolvePhase")).unwrap_or(0);
             let mut possible = TradeOrderTraits::default();
+            let mut roles = 0_u8;
             for buff in
                 active_buffs_with_slot_selection(package, &id, level, phase, "TRADING", false, true)
             {
@@ -446,9 +721,14 @@ impl LongOrderBound {
                 {
                     return None;
                 }
-                beta |= b.starts_with("trade_ord_wt&cost") && b.contains("[01");
+                if b.starts_with("trade_ord_wt&cost") {
+                    if b.contains("[00") { roles |= 1; }
+                    if b.contains("[01") { roles |= 2; beta = true; }
+                }
             }
-            traits.insert(key.parse::<i64>().ok()?, possible);
+            let inst = key.parse::<i64>().ok()?;
+            traits.insert(inst, possible);
+            warmup_roles.insert(inst, roles);
         }
         let holder = holder?;
         let uid = state.get_i64(&status_path("uid")).unwrap_or_default();
@@ -595,6 +875,7 @@ impl LongOrderBound {
         let mut rates = Vec::new();
         let mut full_orders = Vec::new();
         let mut first_joint_mint_caps = None;
+        let mut first_last_mint_test = None;
         // 想象一座不交单的站，开场免费完工一单，以后只做最短单，每单都能
         // 换成该库存下最快的队伍。每次提速向前取整到秒，跨班延续剩余秒数。
         // 任何真实站历史上到达同样库存都不会更早，故也覆盖保留的旧投影。
@@ -646,6 +927,7 @@ impl LongOrderBound {
                             full, original.len() - 1) else { break; };
                         if let Some(boxed) = boxes.as_ref().and_then(|boxes| boxed_visit_mint_cap(&speed, boxes,
                             duration, shortest, long, full, mints)) { mints = boxed; }
+                        first_last_mint_test = Some((full, mints));
                         if first_joint_mint_caps.is_none() {
                             first_joint_mint_caps = Some([original.len() - 1, mints]);
                         }
@@ -665,19 +947,38 @@ impl LongOrderBound {
                 .checked_add(full)?
                 .checked_add(i64::from(i + 1 < durations.len()))?;
         }
-        Some(Self {
+        let mut result = Self {
             holder,
             rates,
             full_orders,
             imported_clocks,
             first_mint_candidates: releases.as_ref().map(|times| times.len() - 1),
             first_joint_mint_caps,
+            first_crew_premium_cap: None,
+            first_synchronized_ids: None,
             max_orders,
             speed,
             traits,
+            warmup_roles,
             shortest,
             long,
-        })
+        };
+        if let Some(&old_full) = result.full_orders.first().filter(|&&full| full > 0) {
+            result.first_synchronized_ids = result.crew_order_clock(state, start, durations[0])
+                .and_then(|clock| clock.synchronized).map(|times| times.len());
+            let conditional = first_last_mint_test.filter(|&(tested, _)| tested == old_full).map(|(_, cap)| cap);
+            if let Some(crew_cap) = result.all_station_crew_ceiling(state, start, durations[0], old_full, conditional) {
+                // With a ceiling conditional on attaining old_full, failing
+                // to reach that count excludes only old_full, not all counts
+                // above the DP's sub-target result under that assumption.
+                let reduced = if conditional.is_some() && crew_cap < old_full { old_full - 1 }
+                    else { old_full.min(crew_cap) };
+                result.first_crew_premium_cap = Some(reduced);
+                result.full_orders[0] = reduced;
+                result.max_orders -= old_full - reduced;
+            }
+        }
+        Some(result)
     }
 }
 
@@ -734,6 +1035,92 @@ mod tests {
     }
 
     #[test]
+    fn synchronized_mint_bounds_preserve_equal_time_permutations() {
+        let schedule = synchronized_mint_times(&[3, 3, 7], 4, 9).unwrap();
+        assert_eq!(schedule, [3, 3, 7, 7, 7]);
+        let uid = 15;
+        let from_barrier = apply_mint_barriers(uid, 4, &schedule, 5, [4, 9], 5).unwrap();
+        for t in 0..=12 {
+            let actual = schedule.iter().enumerate().filter(|&(i, &at)| {
+                let value = roll(uid, 5 + i as i64);
+                at <= t && ((1..=3).any(|rarity| pick_count(rarity, 0, 0, value) == 4)
+                    || t >= 4 && pick_count(3, 1, 0, value) == 4
+                    || t >= 9 && pick_count(3, 2, 0, value) == 4
+                    || t >= 5 && pick_count(3, 0, 1, value) == 4)
+            }).count();
+            assert_eq!(from_barrier.iter().skip(1).filter(|&&r| r <= t).count(), actual);
+        }
+        assert!(synchronized_mint_times(&[1], 0, 100).is_none());
+    }
+
+
+    #[test]
+    fn crew_clock_rejects_due_or_colliding_opening_orders() {
+        let mut state = PlayerState::from_save_str(r#"{"building":{"rooms":{"TRADING":{
+          "trade":{"strategy":"O_GOLD","lastUpdateTime":100,"stock":[],"next":{"order":10,"maxPoint":8640,"processPoint":300}}
+        }}}}"#).unwrap();
+        crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 100).unwrap();
+        enable_fixed_orders(&mut state, 100).unwrap();
+        enable_production_idle(&mut state, 100).unwrap();
+        crate::ext::ext_set(&mut state, &pending_path("trade"), json!({"instId":10,"type":"O_GOLD"})).unwrap();
+        let bound = LongOrderBound {
+            holder: 1, max_orders: 1, full_orders: vec![1], rates: vec![3 * SCALE],
+            imported_clocks: 0, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None,
+            speed: crate::room_speed::TradeRates {
+                curve: vec![(3 * SCALE, 3 * SCALE); 13], base: 3 * SCALE, members: [(1, 0), (2, 0)].into(),
+                fresh_team_caps: [i64::MAX; 8],
+            },
+            traits: Default::default(), warmup_roles: [(1, 0), (2, 2)].into(),
+            shortest: 8640 * SCALE, long: 16560 * SCALE,
+        };
+        let clock = bound.crew_order_clock(&mut state, 100, 7200).unwrap();
+        assert!(clock.synchronized.is_none()); // incomplete imported support tables
+        state.set_value(&["building","chars"], json!({})).unwrap();
+        state.set_value(&["building","roomSlots"], json!({"trade":{"roomId":"TRADING"}})).unwrap();
+        assert!(bound.crew_order_clock(&mut state, 100, 7200).unwrap().synchronized.is_some());
+        state.set_f64(&["building","rooms","TRADING","trade","next","processPoint"], 1.0e-12).unwrap();
+        assert!(bound.crew_order_clock(&mut state, 100, 7200).unwrap().synchronized.is_none());
+        state.set_i64(&["building","rooms","TRADING","trade","next","processPoint"], 300).unwrap();
+        assert_eq!(clock.opening_max, 10);
+        assert!(bound.crew_order_clock(&mut state, 101, 7200).is_none());
+        let cold = bound.crew_orders_at_most(&clock, &mut state, "trade", &[1], &[1], 2.0).unwrap();
+        let head = ["building", "chars", "2"];
+        state.set_value(&head, json!({"warmupSlot":"trade","warmupSec":18000,"warmupTs":100})).unwrap();
+        let warm = bound.crew_orders_at_most(&clock, &mut state, "trade", &[1, 2], &[1, 2], 2.0).unwrap();
+        assert!(warm >= cold);
+        state.set_value(&head, json!({"warmupSlot":"other","warmupSec":18000,"warmupTs":999})).unwrap();
+        let future = bound.crew_orders_at_most(&clock, &mut state, "trade", &[1], &[1, 2], 2.0).unwrap();
+        assert_eq!(future, warm);
+        state.set_value(&["building","rooms","TRADING","trade","stock"], json!([{"instId":10}])).unwrap();
+        assert!(bound.crew_order_clock(&mut state, 100, 7200).is_none());
+        state.set_value(&["building","rooms","TRADING","trade","stock"], json!([])).unwrap();
+        state.set_i64(&["building","rooms","TRADING","trade","next","processPoint"], 0).unwrap();
+        assert!(bound.crew_order_clock(&mut state, 100, 7200).is_none());
+    }
+
+
+    #[test]
+    fn selected_warmup_modes_never_borrow_a_missing_partner() {
+        let uid = 77;
+        let alpha = [5, 13];
+        let beta = 23;
+        let releases = crew_eligibility(uid, 10, 40, alpha, beta).unwrap();
+        let cold = crew_eligibility(uid, 10, 40, [i64::MAX; 2], i64::MAX).unwrap();
+        assert!(releases.iter().zip(&cold).all(|(with, without)| with <= without));
+        for t in 0..=30 {
+            let expected = (11..=50).filter(|&id| {
+                let r = roll(uid, id);
+                (1..=3).any(|rarity| pick_count(rarity, 0, 0, r) == 4)
+                || t >= alpha[0] && pick_count(3, 1, 0, r) == 4
+                || t >= alpha[1] && pick_count(3, 2, 0, r) == 4
+                || t >= beta && pick_count(3, 0, 1, r) == 4
+            }).count();
+            assert_eq!(releases.iter().skip(1).filter(|&&ready| ready <= t).count(), expected);
+        }
+    }
+
+
+    #[test]
     fn a_new_premium_waits_for_an_eligible_warmup() {
         let curve = [(1, 1); 3];
         assert_eq!(fit_long_orders(&curve, 0, None, 6, 2, 3, None), Some(2));
@@ -787,10 +1174,10 @@ mod tests {
             rates: vec![33302, 37597],
             full_orders: vec![5, 6],
             imported_clocks: 1,
-            first_mint_candidates: None, first_joint_mint_caps: None,
+            first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None,
             max_orders: 13,
             speed: crate::room_speed::TradeRates { curve: vec![], base: 0, members: Default::default(), fresh_team_caps: [i64::MAX; 8] },
-            traits: Default::default(),
+            traits: Default::default(), warmup_roles: Default::default(),
             shortest: 8640 * SCALE,
             long: 16560 * SCALE,
         };
@@ -808,11 +1195,11 @@ mod tests {
         crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 10).unwrap();
         let bound = LongOrderBound {
             holder: 1, rates: vec![SCALE; 2], full_orders: vec![2; 2],
-            imported_clocks: 1, first_mint_candidates: None, first_joint_mint_caps: None, max_orders: 6,
+            imported_clocks: 1, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, max_orders: 6,
             speed: crate::room_speed::TradeRates {
                 curve: vec![(SCALE, SCALE); 6], base: SCALE, members: Default::default(), fresh_team_caps: [i64::MAX; 8],
             },
-            traits: Default::default(), shortest: 50 * SCALE, long: 100 * SCALE,
+            traits: Default::default(), warmup_roles: Default::default(), shortest: 50 * SCALE, long: 100 * SCALE,
         };
         crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":21})).unwrap();
         assert_eq!(bound.new_in_station(&mut state, "station", 10, 200), Some(1));
