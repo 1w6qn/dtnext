@@ -8,6 +8,7 @@ use std::{
 mod certificate;
 mod envelope;
 mod guide;
+mod journal;
 mod work;
 
 pub(super) use certificate::Trace;
@@ -360,20 +361,40 @@ pub(super) fn run(
         verification,
         seed,
         resume,
+        journal,
         candidate,
     } = request;
     let started = Instant::now();
     let deadline = time_limit_ms.and_then(|ms| started.checked_add(Duration::from_millis(ms)));
     let checking = verification.is_some();
-    let retained = if resume {
-        let progress = seed.as_ref().and_then(|r| r.optimality_proof.exploration_frontier.as_ref())
-            .ok_or_else(|| anyhow::anyhow!("报告没有待续查的搜索前沿"))?;
+    ensure!(journal.is_none() || (!checking && !resume), "an exploration journal cannot be combined with proof verification or report resume");
+    let (mut journal, journal_progress) = match journal {
+        Some(path) => {
+            let (file, progress) = journal::Journal::open(&path)?;
+            let progress = match progress {
+                Some(journal::Entry::Pending(progress)) => Some(progress),
+                Some(journal::Entry::Exhausted { binding: prior, unpruned: mode }) => {
+                    ensure!(prior == binding && mode == unpruned, "搜索前沿与当前输入或枚举模式不一致");
+                    anyhow::bail!("exploration journal has no pending cursor; run without it for independent proof");
+                }
+                None => None,
+            };
+            (Some(file), progress)
+        }
+        None => (None, None),
+    };
+    let resumed_from_report = if resume {
+        Some(seed.as_ref().and_then(|r| r.optimality_proof.exploration_frontier.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("报告没有待续查的搜索前沿"))?)
+    } else { None };
+    let retained = journal_progress.as_ref().or(resumed_from_report);
+    if let Some(progress) = retained {
         ensure!(matches!(progress.version, 1..=4) && progress.binding == binding && progress.unpruned == unpruned,
             "搜索前沿与当前输入或枚举模式不一致");
         ensure!(!checking && progress.path.len() + 1 == progress.cursors.len()
             && progress.cursors.len() <= shifts.len(), "搜索前沿深度无效");
-        Some(progress)
-    } else { None };
+    }
+    let resume = retained.is_some();
     let options = model.options;
     let order = retained.map_or(4, |p| p.version);
     let cap = model.staff_limit(&initial);
@@ -854,6 +875,15 @@ pub(super) fn run(
         path: last.node.witness.choices().into_iter().cloned().collect(),
         cursors: stack.iter().map(|f| Cursor { digits: f.digits.clone(), done: f.done }).collect(),
     });
+    if let Some(journal) = journal.as_mut() {
+        // Persist before requiring a feasible witness. Unknown target regions
+        // can therefore continue without replaying already explored prefixes.
+        if let Some(progress) = frontier.as_ref() {
+            journal.append_pending(progress)?;
+        } else if exhausted {
+            journal.append_exhausted(&binding, unpruned)?;
+        }
+    }
     ensure!(!checking || complete, "witness replayed, but optimality verification hit the {cutoff} limit after {evaluated} transitions");
     let Incumbent {
         mut best,
@@ -908,6 +938,11 @@ pub(super) fn run(
         total += seed.evaluated;
     }
     let best = best.ok_or_else(|| {
+        if resume && exhausted {
+            return anyhow::anyhow!(
+                "resumed exploration exhausted its cursor after {evaluated} evaluations without a feasible witness; feasibility unknown"
+            );
+        }
         if !complete {
             return anyhow::anyhow!(
                 "proof stopped at the {cutoff} limit after {evaluated} evaluations without a feasible witness; feasibility unknown"
