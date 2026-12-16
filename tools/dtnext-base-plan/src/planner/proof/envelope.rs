@@ -282,6 +282,7 @@ impl Envelope {
         model: &Model<'_>,
         state: &mut PlayerState,
         shifts: &[Shift],
+        anchor_last_visit: bool,
     ) -> Option<i64> {
         let bound = self.long_orders.as_ref()?;
         let periods = shifts.iter().rposition(|s| s.visit_at_end)? + 1;
@@ -290,18 +291,35 @@ impl Envelope {
             return Some(bound.max_orders);
         }
         // 前面班次的工时不能转移。只保留已成单、锁单和可能尚在计时的导入单。
-        let mut remaining = bound.full_orders[first..].iter().sum::<i64>() + periods as i64 - 1;
+        let full = bound.full_orders[first..].iter().sum::<i64>() + periods as i64 - 1;
+        let mut existing = 0;
         let mut legacy = 0;
         let rate = model.tick.trading.gold_rate;
+        // At the last visit the sole premium skill can work in only one
+        // selected station. Before staffing is known allow *all* stations,
+        // but independently charge each station its own incoming order.
+        let mut complete_trade_layout = || {
+            state.object_keys(&["building", "rooms", "TRADING"]).is_some_and(|actual| {
+                actual.iter().map(String::as_str).collect::<BTreeSet<_>>()
+                    == model.rooms.iter().filter(|r| r.kind == "TRADING")
+                        .map(|r| r.id.as_str()).collect::<BTreeSet<_>>()
+            })
+        };
+        let mut anchored = (anchor_last_visit && periods == 1 && shifts[0].visit_at_end
+            && complete_trade_layout()).then_some(0_i64);
         for r in model.rooms.iter().filter(|r| r.kind == "TRADING") {
             let room = state.get(&["building", "rooms", "TRADING", &r.id])?;
             if room["lastUpdateTime"].as_i64()? < shifts[0].start {
                 return None;
             }
+            if let Some(best) = anchored {
+                anchored = bound.new_in_station(state, &r.id, shifts[0].start, shifts[0].end.checked_sub(shifts[0].start)?)
+                    .map(|room_max| best.max(room_max));
+            }
             let pending = rules::ext::ext_get(state, &["building", "pendingTrade", &r.id]);
             for order in room["stock"].as_array()?.iter().chain(pending.iter()) {
                 if gold_order(&r.id, order).is_some_and(|o| o.lmd > o.cost.saturating_mul(rate)) {
-                    remaining += 1;
+                    existing += 1;
                 }
             }
             let next = &room["next"];
@@ -310,10 +328,10 @@ impl Envelope {
             }
             // 换人前还可能以旧班人员锁一单。
             if room_ids(state, &r.id).contains(&bound.holder) {
-                remaining += 1;
+                existing += 1;
             }
         }
-        Some(remaining + legacy.min(bound.imported_clocks))
+        Some(anchored.unwrap_or(full).min(full) + existing + legacy.min(bound.imported_clocks))
     }
 
     pub(super) fn ceiling(
@@ -393,7 +411,7 @@ impl Envelope {
         let mut lmd_limit = self.lmd.saturating_mul(visits);
         let mut order_budget = self.long_orders.as_ref().map_or(i64::MAX, |bound| {
             let remaining = self
-                .remaining_premiums(model, &mut top.state, shifts)
+                .remaining_premiums(model, &mut top.state, shifts, opening_actions.is_none())
                 .unwrap_or(bound.max_orders)
                 .min(bound.max_orders);
             // 导入收益另计，无法区分其来源时不扣次。没有明细的步骤同样放宽。
