@@ -1,5 +1,6 @@
 //! 取仓容、赤金收支与生产工时松弛的交集。
 use super::*;
+use std::cell::RefCell;
 
 pub(super) struct Envelope {
     lmd: i64,
@@ -48,6 +49,69 @@ impl Factory {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CashBand {
+    pub(super) min_exp: i64,
+    pub(super) max_exp: i64,
+    pub(super) lmd_upper: i64,
+}
+
+/// A feasible result is dominated by a pair in each *successful* relaxation.
+/// For an exact XP value x, use the largest LMD among pairs whose XP ceiling
+/// reaches x, then intersect the two LMD ceilings. This avoids assuming that
+/// earned XP is a multiple of a batch (opening claims may be overcredited).
+fn cash_bands(
+    work: &BTreeMap<i64, i64>,
+    recipe: Option<&BTreeMap<i64, i64>>,
+    floor: i64,
+) -> Option<Vec<CashBand>> {
+    let &work_max = work.last_key_value()?.0;
+    let max = if let Some(map) = recipe {
+        work_max.min(*map.last_key_value()?.0)
+    } else {
+        work_max
+    };
+    if floor > max || work.len().checked_add(recipe.map_or(0, BTreeMap::len))? > 2048 {
+        return None;
+    }
+    let suffix = |map: &BTreeMap<i64, i64>| {
+        let mut cash = i64::MIN;
+        let mut out = map.iter().rev().map(|(&xp, &v)| {
+            cash = cash.max(v);
+            (xp, cash)
+        }).collect::<Vec<_>>();
+        out.reverse();
+        out
+    };
+    let work_suffix = suffix(work);
+    let recipe_suffix = recipe.map(suffix);
+    let lookup = |curve: &[(i64, i64)], xp| {
+        curve.get(curve.partition_point(|&(e, _)| e < xp)).map(|&(_, v)| v)
+    };
+    let mut endpoints: BTreeSet<i64> = work.range(floor..=max).map(|(&xp, _)| xp).collect();
+    if let Some(map) = recipe {
+        endpoints.extend(map.range(floor..=max).map(|(&xp, _)| xp));
+    }
+    endpoints.insert(max);
+    let mut start = floor;
+    let mut bands: Vec<CashBand> = Vec::new();
+    for end in endpoints {
+        let mut cash = lookup(&work_suffix, end)?;
+        if let Some(other) = recipe_suffix.as_ref() {
+            cash = cash.min(lookup(other, end)?);
+        }
+        if let Some(previous) = bands.last_mut().filter(|prev| prev.lmd_upper == cash) {
+            previous.max_exp = end;
+        } else {
+            bands.push(CashBand { min_exp: start, max_exp: end, lmd_upper: cash });
+        }
+        if end == max { break; }
+        start = end.checked_add(1)?;
+    }
+    Some(bands)
+}
+
 pub(super) struct Ceiling {
     pub(super) top: Node,
     pub(super) rank: candidates::Rank,
@@ -56,6 +120,7 @@ pub(super) struct Ceiling {
     pub(super) station_frontier: bool,
     pub(super) product_frontier_size: Option<usize>,
     pub(super) recipe_cases: Option<work::RecipeCases>,
+    pub(super) cash_bands: Option<Vec<CashBand>>,
 }
 
 impl Envelope {
@@ -353,6 +418,7 @@ impl Envelope {
                 station_frontier: false,
                 product_frontier_size: None,
                 recipe_cases: None,
+                cash_bands: None,
                 top,
             };
         }
@@ -520,12 +586,17 @@ impl Envelope {
             gain.saturating_add(extra)
                 .min(lmd_limit)
         };
-        let value = |gold: i64, xp: i64| {
+        let pairs = report.then(|| RefCell::new([BTreeMap::<i64, i64>::new(), BTreeMap::new()]));
+        let value = |gold: i64, xp: i64, lane: work::PairLane| {
             let stock = top.bars.saturating_add(gold.min(bars));
             let lmd = top.lmd.saturating_add(cash(stock, true));
             let xp = top.exp.saturating_add(xp.min(exp));
             if stock < keep || lmd < model.options.min_lmd || xp < model.options.min_exp {
                 return None;
+            }
+            if let Some(pairs) = &pairs {
+                let bucket = match lane { work::PairLane::Work => 0, work::PairLane::Recipe => 1 };
+                pairs.borrow_mut()[bucket].entry(xp).and_modify(|v| *v = (*v).max(lmd)).or_insert(lmd);
             }
             // To tie the relaxed LMD value, a plan needs at least this much
             // gold spending. Existing-order premiums are allowed separately.
@@ -584,6 +655,17 @@ impl Envelope {
         if let Some(coupled) = coupled_rank {
             rank = rank.min(coupled);
         }
+        let cash_bands = applied.then_some(pairs).flatten().and_then(|pairs| {
+            let [work, recipes] = pairs.into_inner();
+            cash_bands(&work, recipe_cases.as_ref().map(|_| &recipes), model.options.min_exp)
+        });
+        if let Some(bands) = &cash_bands {
+            if let Some(banded) = bands.iter().map(|b| model.terminal_rank(
+                b.lmd_upper, b.max_exp, node.drones, node.changes, top.bars,
+            )).max() {
+                rank = rank.min(banded);
+            }
+        }
         Ceiling {
             top,
             rank,
@@ -592,6 +674,64 @@ impl Envelope {
             station_frontier,
             product_frontier_size,
             recipe_cases,
+            cash_bands,
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cash_band_sweep_matches_pointwise_intersection() {
+        let mut seed = 13_u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as i64
+        };
+        for _ in 0..512 {
+            let mut lane = || {
+                (0..12).map(|_| (next() % 28 - 4, next() % 850 - 200)).collect::<BTreeMap<_, _>>()
+            };
+            let work = lane();
+            let recipe = lane();
+            let floor = next() % 32 - 3;
+            let bands = cash_bands(&work, Some(&recipe), floor);
+            for xp in floor..=26 {
+                let point = |m: &BTreeMap<i64, i64>| m.range(xp..).map(|(_, &cash)| cash).max();
+                let expected = point(&work).zip(point(&recipe)).map(|(a, b)| a.min(b));
+                let actual = bands.as_ref().and_then(|rows| rows.iter()
+                    .find(|row| row.min_exp <= xp && xp <= row.max_exp))
+                    .map(|row| row.lmd_upper);
+                assert_eq!(actual, expected, "floor={floor} xp={xp}");
+            }
+        }
+    }
+
+    #[test]
+    fn intersection_is_at_the_same_experience_value() {
+        let work = BTreeMap::from([(3, 5), (5, 3), (7, 1)]);
+        let recipes = BTreeMap::from([(2, 8), (4, 4), (8, 2)]);
+        let bands = cash_bands(&work, Some(&recipes), 0).unwrap();
+        for xp in 0..=7 {
+            let reference = [&work, &recipes].into_iter()
+                .map(|lane| lane.range(xp..).map(|(_, &cash)| cash).max().unwrap())
+                .min().unwrap();
+            let active: Vec<_> = bands.iter().filter(|b| b.min_exp <= xp && xp <= b.max_exp).collect();
+            assert_eq!(active.len(), 1);
+            assert_eq!(active[0].lmd_upper, reference);
+        }
+        assert_eq!(bands.last().unwrap().max_exp, 7);
+        assert_eq!(cash_bands(&work, None, 6), Some(vec![CashBand { min_exp: 6, max_exp: 7, lmd_upper: 1 }]));
+        assert_eq!(cash_bands(&work, Some(&BTreeMap::new()), 0), None);
+        assert_eq!(cash_bands(&work, Some(&recipes), 8), None);
+
+        let a = BTreeMap::from([(0, 10), (8, 1)]);
+        let b = BTreeMap::from([(0, 1), (10, 1)]);
+        let independent = [&a, &b].into_iter().map(|m| m.iter().map(|(xp, lmd)| xp + lmd).max().unwrap()).min();
+        let joint = cash_bands(&a, Some(&b), 0).unwrap().iter().map(|band| band.max_exp + band.lmd_upper).max();
+        assert_eq!((independent, joint), (Some(10), Some(9)));
     }
 }
