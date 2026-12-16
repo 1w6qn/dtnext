@@ -55,6 +55,7 @@ impl Trace {
 
 pub(crate) struct Request {
     pub(crate) limit: usize,
+    pub(crate) time_limit_ms: Option<u64>,
     pub(crate) unpruned: bool,
     pub(crate) binding: String,
     pub(crate) verification: Option<ReportInput>,
@@ -195,6 +196,7 @@ impl Seed {
         budget: i64,
         cap: usize,
         binding: &str,
+        deadline: Option<Instant>,
     ) -> Result<Node> {
         ensure!(
             self.schema == SCHEMA && self.binding == binding,
@@ -206,6 +208,10 @@ impl Seed {
         );
         let last_visit = shifts.iter().rposition(|s| s.visit_at_end);
         for (depth, (&shift, step)) in shifts.iter().zip(&self.shifts).enumerate() {
+            ensure!(
+                !expired(deadline),
+                "proof witness replay hit the soft time limit"
+            );
             let terminal = depth + 1 == shifts.len() || last_visit == Some(depth);
             let frame = Frame::new(model, node, pool, shift, terminal)?;
             ensure!(
@@ -242,6 +248,7 @@ impl ReportInput {
         budget: i64,
         cap: usize,
         binding: &str,
+        deadline: Option<Instant>,
     ) -> Result<Node> {
         ensure!(
             self.proven_optimal && self.optimality_proof.complete,
@@ -261,6 +268,7 @@ impl ReportInput {
             budget,
             cap,
             binding,
+            deadline,
         )?;
         ensure!(
             self.objective_value == model.rank(&node, true).0,

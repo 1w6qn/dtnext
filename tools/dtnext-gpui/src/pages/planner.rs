@@ -95,10 +95,16 @@ pub(crate) fn result(report: &Value) -> Result<Vec<String>> {
         } else if proof.get("primaryObjectiveProven").is_some_and(|v| v == true) {
             lines.push(format!("主目标 {} 已封顶 · 平手排名尚未证明", finite(lower)));
         } else {
-            lines.push(format!("限额内未证明最优 · 下界 {} / 上界 {} · 尚可能提高 {}",
+            let stop = if proof.get("termination").and_then(Value::as_str) == Some("deadline") { "时限内" } else { "转移限额内" };
+            lines.push(format!("{stop}未证明最优 · 下界 {} / 上界 {} · 尚可能提高 {}",
                 finite(lower), finite(upper), finite(gap)));
         }
         lines.push(format!("核对 {inspected} 次班次转移 · 固定布局、配置和收工策略，不是实机结果"));
+        if !exact {
+            if let Some(reason) = proof.get("workUnavailableReason").and_then(Value::as_str) {
+                lines.push(format!("工时界未启用：{reason}。仍使用可核对的较宽上界。"));
+            }
+        }
         if proof.get("selected").and_then(Value::as_str) == Some("beam") {
             lines.push("显示的是另一路常规规划；未计入证明下界。".into());
         }
@@ -296,7 +302,7 @@ impl Desktop {
             .arg("--config")
             .arg(config);
         if prove {
-            cmd.args(["--prove-optimal", "--proof-budget", "2000"]);
+            cmd.args(["--prove-optimal", "--proof-budget", "2000", "--proof-time-ms", "30000"]);
         }
         Ok(TaskCommand::json(cmd, dir, Report::Planner))
     }
@@ -499,6 +505,6 @@ impl Desktop {
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::ProvePlan, cx)))),
         )
         .child(div().text_xs().text_color(self.appearance.palette().muted)
-            .child("证明固定布局和上线策略内的最优。最多核对 2,000 次班次转移；限额不足时显示上下界。"))
+            .child("证明固定布局和上线策略内的最优。软时限 30 秒、最多 2,000 次班次转移；未证明时显示上下界。"))
     }
 }

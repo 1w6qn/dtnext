@@ -5,12 +5,14 @@ pub(super) struct Envelope {
     lmd: i64,
     factories: Vec<Factory>,
     premium: i64,
-    imported: i64,
+    imported_premium: i64,
+    imported_unit_orders: bool,
     price: i64,
     long_bonus: Option<i64>,
     pub(super) long_orders: Option<rules::trading::LongOrderBound>,
     weights: (i128, i128),
     pub(super) work: Option<work::Work>,
+    pub(super) work_unavailable: Option<String>,
 }
 
 struct Factory {
@@ -51,6 +53,7 @@ pub(super) struct Ceiling {
     pub(super) capacity: Option<Value>,
     pub(super) possible: bool,
     pub(super) station_frontier: bool,
+    pub(super) product_frontier_size: Option<usize>,
 }
 
 impl Envelope {
@@ -111,7 +114,8 @@ impl Envelope {
             lmd: 0,
             factories: Vec::new(),
             premium: 0,
-            imported: 0,
+            imported_premium: 0,
+            imported_unit_orders: false,
             price: rate,
             long_orders: None,
             long_bonus: (!free_orders
@@ -120,6 +124,7 @@ impl Envelope {
                 .then_some(0),
             weights,
             work: None,
+            work_unavailable: None,
         };
         for r in &model.rooms {
             let id = r.id.as_str();
@@ -212,7 +217,12 @@ impl Envelope {
                     for order in stock.iter().chain(pending.iter()) {
                         if let Some(o) = gold_order(id, order) {
                             imported = imported.max(o.lmd);
-                            bounds.imported = bounds.imported.checked_add(o.lmd)?;
+                            // Imported orders are available without new work, but
+                            // still consume their listed gold. Only their extra
+                            // payout can be added to the gold conversion bound.
+                            let extra = o.lmd.saturating_sub(o.cost.saturating_mul(rate)).max(0);
+                            bounds.imported_premium = bounds.imported_premium.checked_add(extra)?;
+                            bounds.imported_unit_orders |= o.cost == 1;
                         }
                     }
                     let peak = gain.max(imported);
@@ -243,7 +253,10 @@ impl Envelope {
                 _ => {}
             }
         }
-        bounds.work = work::Work::new(model, state);
+        match work::Work::new(model, state, shifts) {
+            Ok(work) => bounds.work = Some(work),
+            Err(reason) => bounds.work_unavailable = Some(format!("{reason:#}")),
+        }
         if bounds.work.is_some() && bounds.long_bonus.is_some_and(|b| b > 0) {
             if let Some(last) = shifts.iter().rposition(|s| s.visit_at_end) {
                 let durations: Vec<_> = shifts[..=last].iter().map(|s| s.end - s.start).collect();
@@ -314,6 +327,7 @@ impl Envelope {
                 capacity: None,
                 possible: true,
                 station_frontier: false,
+                product_frontier_size: None,
                 top,
             };
         }
@@ -350,7 +364,7 @@ impl Envelope {
         let extra = self
             .premium
             .saturating_mul(visits)
-            .saturating_add(self.imported);
+            .saturating_add(self.imported_premium);
         let opening = wl
             * (i128::from(node.lmd)
                 + i128::from(extra)
@@ -375,7 +389,7 @@ impl Envelope {
                 .unwrap_or(bound.max_orders)
                 .min(bound.max_orders);
             // 导入收益另计，无法区分其来源时不扣次。没有明细的步骤同样放宽。
-            if self.imported != 0 {
+            if self.imported_premium != 0 {
                 return remaining;
             }
             let used = node
@@ -402,7 +416,7 @@ impl Envelope {
                     let count = (available / 4).min(order_budget);
                     let mut payout = i128::from(available) * unit + i128::from(count) * bonus;
                     // 普通单最少两根。余一根时只能放弃这根，或少领一笔溢价。
-                    if available - count * 4 == 1 {
+                    if !self.imported_unit_orders && available - count * 4 == 1 {
                         payout -= if available == 1 {
                             unit
                         } else {
@@ -420,12 +434,35 @@ impl Envelope {
             let stock = top.bars.saturating_add(gold.min(bars));
             let lmd = top.lmd.saturating_add(cash(stock, true));
             let xp = top.exp.saturating_add(xp.min(exp));
-            (stock >= keep && lmd >= model.options.min_lmd && xp >= model.options.min_exp)
-                .then(|| wl * i128::from(lmd) + we * i128::from(xp))
+            if stock < keep || lmd < model.options.min_lmd || xp < model.options.min_exp {
+                return None;
+            }
+            // To tie the relaxed LMD value, a plan needs at least this much
+            // gold spending. Existing-order premiums are allowed separately.
+            // Binary-search the monotone relaxed cash envelope, not real orders.
+            let mut least = 0;
+            let mut most = stock.saturating_sub(keep);
+            while least < most {
+                let mid = least + (most - least) / 2;
+                if top.lmd.saturating_add(cash(keep.saturating_add(mid), true)) >= lmd {
+                    most = mid;
+                } else {
+                    least = mid + 1;
+                }
+            }
+            Some(model.terminal_rank(
+                lmd,
+                xp,
+                node.drones,
+                node.changes,
+                stock.saturating_sub(least),
+            ))
         };
         let mut capacity = None;
         let mut possible = true;
         let mut station_frontier = false;
+        let mut product_frontier_size = None;
+        let mut coupled_rank = None;
         let mut applied = false;
         if let Some(output) = self
             .work
@@ -443,23 +480,25 @@ impl Envelope {
             exp = exp.min(output.exp);
             bars = bars.min(output.bars);
             station_frontier = output.station_frontier;
-            if let Some(objective) = output.objective {
-                joint = joint.min(objective);
-            } else {
-                possible = false;
-            }
+            product_frontier_size = output.product_frontier_size;
+            coupled_rank = output.rank;
+            possible = coupled_rank.is_some();
         }
         top.exp = top.exp.saturating_add(exp);
         top.bars = top.bars.saturating_add(bars);
         top.lmd = top.lmd.saturating_add(cash(top.bars, applied));
         let mut rank = model.rank(&top, true);
         rank.0 = rank.0.min(joint);
+        if let Some(coupled) = coupled_rank {
+            rank = rank.min(coupled);
+        }
         Ceiling {
             top,
             rank,
             capacity,
             possible,
             station_frontier,
+            product_frontier_size,
         }
     }
 }

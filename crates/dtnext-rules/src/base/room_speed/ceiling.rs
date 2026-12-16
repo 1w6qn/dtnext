@@ -8,6 +8,8 @@ pub struct ManufactureSpeedCeiling {
     pub single_rate: i64,
     /// 下标为同时生产赤金的站数。允许保留站沿用其他配方的历史峰值。
     pub gold_rates: Vec<i64>,
+    /// 下标为同时生产作战记录的站数，使用对应配方实际认可的技能。
+    pub experience_rates: Vec<i64>,
     pub retained_rooms: usize,
     pub control: Vec<i64>,
     pub production: Vec<i64>,
@@ -44,6 +46,7 @@ struct Context<'a> {
     workers: &'a [Vec<ActiveBuff>],
     pool: &'a HashMap<String, i64>,
     facilities: FacilityCounts,
+    power_staff: &'a [&'a String],
     formulas: Vec<String>,
     max_duration: i64,
 }
@@ -232,6 +235,14 @@ impl Context<'_> {
                     }
                     resource_scaled_bonus_all(desc, self.pool)?
                 }
+                "manu_token_prod_spd" => {
+                    let term = description_term_id(desc)?;
+                    let step = number_after(desc, "每有")?.max(1);
+                    // POWER cannot be reassigned by the planner. Match the
+                    // same name-based term and integer step as live rules.
+                    let count = term_count(self.power_staff.iter().copied(), self.package, &term);
+                    p.first()?.max(0.0) * (count / step) as f64
+                }
                 "manu_prod_spd_addition" => ramp_speed_value(desc, i64::MAX)?,
                 "manu_skill_spd1" => {
                     let (term, unit) = class_speed(desc)?;
@@ -239,6 +250,16 @@ impl Context<'_> {
                 }
                 "manu_prod_cost_min" => ramp_speed_value(desc, self.max_duration)?,
                 "manu_formula_spd&bd" if desc.contains("同一个制造站") => positive(),
+                "manu_formula_spd&bd"
+                    if desc.starts_with("进驻制造站时，<@cc.kw>")
+                        && desc.contains("类配方的生产力")
+                        && !desc.contains(['每', '；', '。'])
+                        && p.len() == 1 =>
+                {
+                    // The single unconditional formula percentage is capped
+                    // exactly here, rather than treating its family as unknown.
+                    p[0].max(0.0)
+                }
                 "manu_prod_spd"
                 | "manu_prod_spd&limit"
                 | "manu_prod_spd&limit&cost"
@@ -252,7 +273,7 @@ impl Context<'_> {
                 _ => return None,
             };
             // 同组重复、归零、配方和暖机限制在这里只能降低已放宽的正向贡献。
-            if !group.starts_with("manu_formula_spd")
+            if (!group.starts_with("manu_formula_spd") && group != "manu_token_prod_spd")
                 || self
                     .formulas
                     .iter()
@@ -291,30 +312,34 @@ pub fn manufacture_speed_ceiling(
     rooms: usize,
     seats: usize,
     recipes: &BTreeSet<String>,
-) -> Option<ManufactureSpeedCeiling> {
+    gold_recipes: &BTreeSet<String>,
+    experience_recipes: &BTreeSet<String>,
+) -> Result<ManufactureSpeedCeiling, String> {
     if !(1..=9).contains(&rooms)
         || !(1..=3).contains(&seats)
         || !multi_resource_speed_enabled(state)
         || !manufacture_formula_speed_scope_enabled(state)
         || !crate::trading::production_idle_enabled(state)
     {
-        return None;
+        return Err("需要当前生产时钟、1–9 间制造站和每站 1–3 座".into());
     }
-    let (pool, suppliers) = crate::resource_points::production_pool_with_control(package, state)?;
+    let (pool, suppliers) = crate::resource_points::production_pool_with_control(package, state)
+        .ok_or("资源点公式或设施数据不满足已核对的范围")?;
     let slots = room_slots_of(state);
     let mut old = Vec::new();
     let mut locked = HashSet::new();
     for (slot, room, level, members) in &slots {
         if room == "MANUFACTURE" {
-            if crate::room_capacity(package, room, *level)? != seats as i64 || members.len() > seats
+            if crate::room_capacity(package, room, *level) != Some(seats as i64)
+                || members.len() > seats
             {
-                return None;
+                return Err("制造站座位数不同或存在超额进驻".into());
             }
             let speed = state
                 .get_f64(&["building", "rooms", "MANUFACTURE", slot, "buff", "speed"])
                 .unwrap_or_default();
             if speed <= -1.0 {
-                return None;
+                return Err("原有速度投影不在范围内".into());
             }
             old.push(speed.max(0.0));
         } else if !matches!(room.as_str(), "DORMITORY" | "TRADING" | "CONTROL") {
@@ -322,17 +347,23 @@ pub fn manufacture_speed_ceiling(
         }
     }
     if old.len() != rooms {
-        return None;
+        return Err("制造站清单和模型的可用房间数不同".into());
     }
     let control =
-        crate::mood::manufacture_control_ceiling(package, state, &pool, &locked, &suppliers)?;
+        crate::mood::manufacture_control_ceiling(package, state, &pool, &locked, &suppliers)
+            .ok_or("当前中枢联动尚无已核对的工时上界")?;
     let mut chars = HashMap::new();
     let mut fixed = HashMap::new();
     let mut workers = Vec::new();
     let mut ids = Vec::new();
-    for key in state.object_keys(&["troop", "chars"])? {
-        let inst = key.parse::<i64>().ok()?;
-        let id = state.get_str(&["troop", "chars", &key, "charId"])?;
+    for key in state
+        .object_keys(&["troop", "chars"])
+        .ok_or("缺少干员清单")?
+    {
+        let inst = key.parse::<i64>().map_err(|_| "干员实例号无效")?;
+        let id = state
+            .get_str(&["troop", "chars", &key, "charId"])
+            .ok_or("缺少干员模板")?;
         let level = state
             .get_i64(&["troop", "chars", &key, "level"])
             .unwrap_or(1);
@@ -354,9 +385,15 @@ pub fn manufacture_speed_ceiling(
         .flat_map(|s| &s.3)
         .any(|id| !chars.contains_key(id))
     {
-        return None;
+        return Err("存在未登记的驻扎干员".into());
     }
     let links = power_links(&slots, &fixed, &chars, package);
+    let power_staff: Vec<_> = slots
+        .iter()
+        .filter(|(_, room, _, _)| room == "POWER")
+        .flat_map(|(_, _, _, team)| team)
+        .filter_map(|id| chars.get(id))
+        .collect();
     let facilities = FacilityCounts {
         power: slots.iter().filter(|s| s.1 == "POWER").count() as i64
             + control.power
@@ -369,12 +406,13 @@ pub fn manufacture_speed_ceiling(
         .map(|s| ((1.0 + s) * 10000.0).ceil() as i64)
         .collect::<Vec<_>>();
     opening.sort_unstable_by(|a, b| b.cmp(a));
-    let profile = |formulas: Vec<String>| {
+    let profile = |formulas: Vec<String>| -> Result<_, String> {
         let ctx = Context {
             package,
             workers: &workers,
             pool: &pool,
             facilities: FacilityCounts { ..facilities },
+            power_staff: &power_staff,
             formulas,
             max_duration: recipes
                 .iter()
@@ -383,9 +421,11 @@ pub fn manufacture_speed_ceiling(
                         .record("building_data", "ManufactFormulas", id)?
                         .i64("CostPoint")
                 })
-                .collect::<Option<Vec<_>>>()?
+                .collect::<Option<Vec<_>>>()
+                .ok_or("缺少配方生产点")?
                 .into_iter()
-                .max()?,
+                .max()
+                .ok_or("没有可用配方")?,
         };
         let names = term_member_names(package, "cc.g.abyssal");
         let mut normal = Vec::new();
@@ -393,7 +433,15 @@ pub fn manufacture_speed_ceiling(
         let mut automation = Vec::new();
         let mut retained = 0;
         for (&inst, buffs) in ids.iter().zip(&workers) {
-            let (mut value, stale) = ctx.member(buffs)?;
+            let (mut value, stale) = ctx.member(buffs).ok_or_else(|| {
+                buffs
+                    .iter()
+                    .find(|b| ctx.member(std::slice::from_ref(b)).is_none())
+                    .map_or_else(
+                        || "多技能叠加尚无已核对的工时上界".into(),
+                        |b| format!("制造技能 {} 尚无已核对的工时上界", b.buff_id),
+                    )
+            })?;
             retained += usize::from(stale);
             // 存档可包含晚于内容包的干员。实际投影只对能解析姓名的成员计算具名联动。
             let name = character_name(package, &chars[&inst]);
@@ -411,7 +459,7 @@ pub fn manufacture_speed_ceiling(
                         .iter()
                         .any(|b| facility_family(&b.buff_id) && zeroes_others(&b.description))
                 {
-                    return None;
+                    return Err("自动化与深海或普通生产技能混合，尚不能分离上界".into());
                 }
                 automation.push((inst, value));
             } else if hunter {
@@ -465,13 +513,18 @@ pub fn manufacture_speed_ceiling(
             ((base * n as f64 + best) * 10000.0 + n as f64 * 0.5).ceil() as i64
         };
         let rates = (0..=rooms).map(fresh).collect::<Vec<_>>();
-        Some((rates, retained.min(rooms), automation, normal))
+        Ok((rates, retained.min(rooms), automation, normal))
     };
-    let formulas = recipes
-        .iter()
-        .map(|id| formula_buff_type(package, id))
-        .collect::<Option<Vec<_>>>()?;
-    let (fresh, retained_rooms, automation, normal) = profile(formulas)?;
+    let types = |recipes: &BTreeSet<String>| {
+        recipes
+            .iter()
+            .map(|id| formula_buff_type(package, id))
+            .collect::<Option<BTreeSet<_>>>()
+            .map(|types| types.into_iter().collect::<Vec<_>>())
+            .ok_or("缺少配方关联的技能类型")
+    };
+    let all_types = types(recipes)?;
+    let (fresh, retained_rooms, automation, normal) = profile(all_types.clone())?;
     let single_rate = fresh[1].max(opening[0]);
     let joint = |rates: &[i64], n: usize| {
         (0..=retained_rooms.min(n))
@@ -482,13 +535,26 @@ pub fn manufacture_speed_ceiling(
             .min(single_rate * n as i64)
     };
     let total_rate = joint(&fresh, rooms);
-    // 保留旧速度的站不必满足新配方的技能条件，其余站必须按贵金属计算。
-    let (gold, ..) = profile(vec![String::from("M_GOLD")])?;
-    let gold_rates = (0..=rooms).map(|n| joint(&gold, n)).collect();
-    Some(ManufactureSpeedCeiling {
+    // A retained rate need not match its current recipe. For fresh rates,
+    // use only the actual formula types for the product being bounded.
+    let product_rates = |recipes: &BTreeSet<String>| -> Result<Vec<i64>, String> {
+        if recipes.is_empty() {
+            return Ok(vec![0; rooms + 1]);
+        }
+        let product_types = types(recipes)?;
+        if product_types == all_types {
+            return Ok((0..=rooms).map(|n| joint(&fresh, n)).collect());
+        }
+        let (rates, ..) = profile(product_types)?;
+        Ok((0..=rooms).map(|n| joint(&rates, n)).collect())
+    };
+    let gold_rates = product_rates(gold_recipes)?;
+    let experience_rates = product_rates(experience_recipes)?;
+    Ok(ManufactureSpeedCeiling {
         total_rate,
         single_rate,
         gold_rates,
+        experience_rates,
         retained_rooms,
         control: control.team,
         automation: automation.into_iter().map(|p| p.0).collect(),

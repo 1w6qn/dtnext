@@ -1,5 +1,7 @@
 //! 全站共享生产点上界与逐站换方的整数产出上界。
 use super::*;
+use anyhow::Context as _;
+use std::cmp::Reverse;
 
 const SCALE: i64 = 10_000;
 
@@ -20,13 +22,65 @@ pub(super) struct Work {
     stations: Vec<Station>,
     gold: Batch,
     experience: Batch,
+    product_work_suffixes: Vec<Option<Vec<(i64, i64)>>>,
 }
 
 pub(super) struct Output {
     pub(super) bars: i64,
     pub(super) exp: i64,
-    pub(super) objective: Option<i128>,
+    pub(super) rank: Option<candidates::Rank>,
+    pub(super) product_frontier_size: Option<usize>,
     pub(super) station_frontier: bool,
+}
+
+/// Cached by suffix: at each factory count, at most the remaining factories
+/// can earn EXP work. Dominated pairs stay dominated after any future shift.
+fn product_work(
+    speed: &rules::room_speed::ManufactureSpeedCeiling,
+    shifts: &[Shift],
+    rooms: usize,
+) -> Vec<Option<Vec<(i64, i64)>>> {
+    let mut result = vec![None; shifts.len()];
+    let Some(last) = shifts.iter().rposition(|s| s.visit_at_end) else {
+        return result;
+    };
+    let mut pairs = vec![(0_i64, 0_i64)];
+    let mut stored = 0;
+    for i in (0..=last).rev() {
+        let combine = || -> Option<Vec<(i64, i64)>> {
+            let seconds = shifts[i].end.checked_sub(shifts[i].start)?;
+            if seconds <= 0 || pairs.len().checked_mul(rooms + 1)? > 8192 {
+                return None;
+            }
+            let mut next = Vec::with_capacity(pairs.len() * (rooms + 1));
+            for g in 0..=rooms {
+                let gold = seconds.checked_mul(*speed.gold_rates.get(g)?)?;
+                let exp = seconds.checked_mul(*speed.experience_rates.get(rooms - g)?)?;
+                for &(a, b) in &pairs {
+                    next.push((a.checked_add(gold)?, b.checked_add(exp)?));
+                }
+            }
+            next.sort_unstable_by_key(|&(g, e)| (Reverse(g), Reverse(e)));
+            let mut best = -1;
+            next.retain(|&(_, xp)| {
+                if best >= xp {
+                    false
+                } else {
+                    best = xp;
+                    true
+                }
+            });
+            Some(next)
+        };
+        let Some(next) = combine() else { break };
+        stored += next.len();
+        if stored > 32_768 {
+            break;
+        }
+        result[i] = Some(next.clone());
+        pairs = next;
+    }
+    result
 }
 
 impl Work {
@@ -126,32 +180,40 @@ impl Work {
         Some(frontier)
     }
 
-    pub(super) fn new(model: &Model<'_>, state: &mut PlayerState) -> Option<Self> {
+    pub(super) fn new(
+        model: &Model<'_>,
+        state: &mut PlayerState,
+        shifts: &[Shift],
+    ) -> Result<Self> {
         let mut stations = Vec::new();
         let mut gold = None;
         let mut experience = None;
         let mut seats = None;
         let mut recipes = BTreeSet::new();
+        let mut gold_recipes = BTreeSet::new();
+        let mut experience_recipes = BTreeSet::new();
         for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
             if *seats.get_or_insert(room.seats) != room.seats {
-                return None;
+                bail!("不同座位数的制造站须分别界定");
             }
             let mut station = Station {
                 id: room.id.clone(),
                 gold: false,
                 experience: false,
             };
-            let current = current_formula(state, &room.id)?;
+            let current = current_formula(state, &room.id).context("未设置现用配方")?;
             for recipe in std::iter::once(&current)
                 .chain(&room.production.options)
                 .chain(&room.production.mandatory)
             {
-                let f = model.formulas.get(recipe)?;
+                let f = model.formulas.get(recipe).context("内容包缺少启用的配方")?;
                 recipes.insert(recipe.clone());
                 let (target, value) = if f.item_id == GOLD_BAR {
+                    gold_recipes.insert(recipe.clone());
                     station.gold = true;
                     (&mut gold, 1)
                 } else if let Some(&exp) = model.exp_items.get(&f.item_id) {
+                    experience_recipes.insert(recipe.clone());
                     station.experience = true;
                     (&mut experience, exp)
                 } else {
@@ -159,12 +221,13 @@ impl Work {
                 };
                 let batch = Batch {
                     points: f.cost_point,
-                    output: f.count.checked_mul(value)?,
+                    output: f.count.checked_mul(value).context("每批产量超出计算范围")?,
                 };
                 // 多档配方不能直接按最好的一档整除，余量可能还能生产低档产品。
-                if batch.points <= 0 || batch.output <= 0 || *target.get_or_insert(batch) != batch {
-                    return None;
-                }
+                ensure!(
+                    batch.points > 0 && batch.output > 0 && *target.get_or_insert(batch) == batch,
+                    "同类配方包含不同批次规格，工时界不适用"
+                );
             }
             stations.push(station);
         }
@@ -172,18 +235,23 @@ impl Work {
             model.package,
             state,
             stations.len(),
-            seats?,
+            seats.context("没有可用制造站")?,
             &recipes,
-        )?;
+            &gold_recipes,
+            &experience_recipes,
+        )
+        .map_err(anyhow::Error::msg)?;
         let absent = Batch {
             points: 1,
             output: 0,
         };
-        Some(Self {
+        let product_work_suffixes = product_work(&speed, shifts, stations.len());
+        Ok(Self {
             speed,
             stations,
             gold: gold.unwrap_or(absent),
             experience: experience.unwrap_or(absent),
+            product_work_suffixes,
         })
     }
 
@@ -235,7 +303,7 @@ impl Work {
         state: &mut PlayerState,
         shifts: &[Shift],
         seconds: i64,
-        value: impl Fn(i64, i64) -> Option<i128>,
+        value: impl Fn(i64, i64) -> Option<candidates::Rank>,
     ) -> Option<Output> {
         let start = shifts[0].start;
         let mut shared = self.speed.total_rate.checked_mul(seconds)?;
@@ -311,6 +379,29 @@ impl Work {
             Some(work.checked_add(gold_credit)? / SCALE / self.gold.points)
         };
         bars = bars.min(simultaneous(0).unwrap_or(bars));
+        let products = self
+            .product_work_suffixes
+            .len()
+            .checked_sub(shifts.len())
+            .and_then(|index| self.product_work_suffixes.get(index))
+            .and_then(Option::as_ref);
+        let product_bars = |n: i64| -> Option<i64> {
+            let pairs = products.as_ref()?;
+            let needed = n
+                .checked_mul(self.experience.points)?
+                .checked_mul(SCALE)?
+                .saturating_sub(exp_credit)
+                .max(0);
+            pairs
+                .get(pairs.partition_point(|&(_, xp)| xp < needed))
+                .map(|&(gold, _)| gold.saturating_add(gold_credit) / SCALE / self.gold.points)
+        };
+        if let Some(pairs) = &products {
+            let &(_, peak_exp) = pairs.last()?;
+            records =
+                records.min(peak_exp.checked_add(exp_credit)? / SCALE / self.experience.points);
+            bars = bars.min(product_bars(0)?);
+        }
         let frontier = self.station_frontier(model, state, shifts);
         if let Some(limits) = &frontier {
             bars = bars.min(limits[0]);
@@ -320,10 +411,11 @@ impl Work {
         if records > 10_000 {
             return None;
         }
-        let objective = (0..=records)
+        let rank = (0..=records)
             .filter_map(|n| {
                 let local = frontier.as_ref().map_or(bars, |limits| limits[n as usize]);
                 let local = local.min(simultaneous(n).unwrap_or(local));
+                let local = local.min(product_bars(n).unwrap_or(local));
                 let gold = local.min((points - n * self.experience.points) / self.gold.points);
                 value(gold * self.gold.output, n * self.experience.output)
             })
@@ -331,7 +423,8 @@ impl Work {
         Some(Output {
             bars: bars * self.gold.output,
             exp: records * self.experience.output,
-            objective,
+            rank,
+            product_frontier_size: products.map(Vec::len),
             station_frontier: frontier.is_some(),
         })
     }

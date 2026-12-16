@@ -65,6 +65,8 @@ pub struct Options {
     pub change_staff: bool,
     pub locked_rooms: BTreeSet<String>,
     pub max_staff_rooms_per_shift: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_total_staff_room_changes: Option<usize>,
     pub orundum: Option<OrundumPlan>,
 }
 
@@ -96,6 +98,7 @@ impl Default for Options {
             change_staff: true,
             locked_rooms: BTreeSet::new(),
             max_staff_rooms_per_shift: None,
+            max_total_staff_room_changes: None,
             orundum: None,
         }
     }
@@ -123,6 +126,7 @@ pub enum DronePriority {
 pub enum Production {
     Mode(ProductionMode),
     Formula(ExactFormula),
+    Formulas(RecipeChoices),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -138,6 +142,12 @@ pub enum ProductionMode {
     Gold,
     Experience,
     Auto,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeChoices {
+    pub formulas: Vec<String>,
 }
 
 #[derive(Default)]
@@ -211,6 +221,7 @@ struct Node {
     bars: i64,
     orders: usize,
     changes: usize,
+    staff_room_changes: usize,
     drones: i64,
     recovered: i64,
     steps: History,
@@ -228,6 +239,7 @@ impl Node {
             bars: self.bars,
             orders: self.orders,
             changes: self.changes,
+            staff_room_changes: self.staff_room_changes,
             drones: self.drones,
             recovered: self.recovered,
             steps: self.steps.clone(),
@@ -275,51 +287,45 @@ impl Model<'_> {
             .fold(0_i64, i64::saturating_add)
     }
 
-    fn rank(&self, node: &Node, terminal: bool) -> candidates::Rank {
-        let legacy = self.options.objective == Objective::Lmd && self.options.min_exp == 0;
-        let drone_tie = if self.drain_natural_drones {
-            node.drones
-        } else {
-            -node.drones
-        };
-        let (main, secondary, tertiary) = match self.options.objective {
-            Objective::Lmd => (i128::from(node.lmd), if legacy { 0 } else { node.exp }, 0),
-            Objective::Experience => (i128::from(node.exp), node.lmd, 0),
+    fn score(&self, lmd: i64, exp: i64) -> (i128, i64, i64) {
+        match self.options.objective {
+            Objective::Lmd => (i128::from(lmd), if self.options.min_exp == 0 { 0 } else { exp }, 0),
+            Objective::Experience => (i128::from(exp), lmd, 0),
             Objective::Balanced => (
-                i128::from(node.lmd) * i128::from(self.options.lmd_weight)
-                    + i128::from(node.exp) * i128::from(self.options.exp_weight),
-                node.lmd,
-                node.exp,
+                i128::from(lmd) * i128::from(self.options.lmd_weight)
+                    + i128::from(exp) * i128::from(self.options.exp_weight),
+                lmd,
+                exp,
             ),
-        };
-        // 相同目标收益时，仍优先缩小最低收益缺口。
-        let remaining = if terminal {
-            0
-        } else {
-            -i128::from(self.options.min_exp.saturating_sub(node.exp).max(0))
-                - i128::from(self.options.min_lmd.saturating_sub(node.lmd).max(0))
-        };
-        if terminal {
-            (
-                main,
-                secondary,
-                tertiary,
-                drone_tie,
-                -(node.changes as i128),
-                node.bars,
-                0,
-            )
-        } else {
-            (
-                main,
-                secondary,
-                tertiary,
-                node.bars,
-                remaining,
-                drone_tie,
-                -(node.changes as i128),
-            )
         }
+    }
+
+    fn drone_rank(&self, drones: i64) -> i64 {
+        if self.drain_natural_drones { drones } else { -drones }
+    }
+
+    fn terminal_rank(&self, lmd: i64, exp: i64, drones: i64, changes: usize, bars: i64) -> candidates::Rank {
+        let (main, secondary, tertiary) = self.score(lmd, exp);
+        (main, secondary, tertiary, self.drone_rank(drones), -(changes as i128), bars, 0)
+    }
+
+    fn rank(&self, node: &Node, terminal: bool) -> candidates::Rank {
+        if terminal {
+            return self.terminal_rank(node.lmd, node.exp, node.drones, node.changes, node.bars);
+        }
+        let (main, secondary, tertiary) = self.score(node.lmd, node.exp);
+        // 相同目标收益时，仍优先缩小最低收益缺口。
+        let remaining = -i128::from(self.options.min_exp.saturating_sub(node.exp).max(0))
+            - i128::from(self.options.min_lmd.saturating_sub(node.lmd).max(0));
+        (
+            main,
+            secondary,
+            tertiary,
+            node.bars,
+            remaining,
+            self.drone_rank(node.drones),
+            -(node.changes as i128),
+        )
     }
 
     fn tick(&self, state: &mut PlayerState, ts: i64) -> Result<()> {
@@ -375,12 +381,11 @@ impl Model<'_> {
                 let current = current_formula(state, &r.id);
                 let active =
                     state.get_i64(&["building", "rooms", "MANUFACTURE", &r.id, "state"]) == Some(1);
-                if r.production.enabled && r.production.options.len() == 2 {
-                    let choices = [0, 1].map(|index| {
-                        let recipe = &r.production.options[index];
+                if r.production.enabled && r.production.options.len() >= 2 {
+                    let choices: Vec<_> = r.production.options.iter().map(|recipe|
                         (!active || current.as_ref() != Some(recipe))
                             .then(|| Action::Formula(r.id.clone(), recipe.clone(), None))
-                    });
+                    ).collect();
                     mixed.push(choices);
                 }
                 for (choice, recipe) in r.production.options.iter().enumerate() {
@@ -398,7 +403,8 @@ impl Model<'_> {
                     }
                 }
             }
-            if !r.auto_assignment || self.options.max_staff_rooms_per_shift == Some(0) {
+            if !r.auto_assignment || self.options.max_staff_rooms_per_shift == Some(0)
+                || self.options.max_total_staff_room_changes == Some(0) {
                 continue;
             }
             if seats[index].len() > r.seats {
@@ -734,6 +740,13 @@ impl Model<'_> {
         Ok(Some((applied, staff_rooms.len())))
     }
 
+    fn staff_limit(&self, parent: &Node) -> usize {
+        let per_shift = self.options.max_staff_rooms_per_shift.unwrap_or(usize::MAX);
+        self.options.max_total_staff_room_changes.map_or(per_shift, |cap| {
+            per_shift.min(cap.saturating_sub(parent.staff_room_changes))
+        })
+    }
+
     fn evaluate(
         &self,
         parent: &Node,
@@ -797,6 +810,8 @@ impl Model<'_> {
         else {
             return Ok(None);
         };
+        if staff_rooms_changed > self.staff_limit(parent) { return Ok(None); }
+        next.staff_room_changes += staff_rooms_changed;
         let before_tick = drone_balance(state);
         self.tick(state, end)?;
         let recovered = drone_balance(state).saturating_sub(before_tick).max(0);
@@ -1012,30 +1027,42 @@ fn add_team_variants(
     }
 }
 
-fn mixed_production(choices: &[[Option<Action>; 2]], budget: usize) -> Vec<Vec<Action>> {
+fn mixed_production(choices: &[Vec<Option<Action>>], budget: usize) -> Vec<Vec<Action>> {
     let n = choices.len();
     if n < 2 || budget == 0 {
         return Vec::new();
     }
     let plan = |select: &dyn Fn(usize) -> usize| {
-        choices
-            .iter()
-            .enumerate()
-            .filter_map(|(i, pair)| pair[select(i)].clone())
-            .collect()
+        choices.iter().enumerate().filter_map(|(i, row)| row[select(i)].clone()).collect()
     };
-    if let Some(count) = 1usize.checked_shl(n as u32).filter(|count| *count - 2 <= budget) {
-        return (1..count - 1)
-            .map(|mask| plan(&|i| (mask >> i) & 1))
-            .collect();
+    if choices.iter().all(|row| row.len() == 2) {
+        if let Some(count) = 1usize.checked_shl(n as u32).filter(|count| *count - 2 <= budget) {
+            return (1..count - 1).map(|mask| plan(&|i| (mask >> i) & 1)).collect();
+        }
+        return (0..budget.min(n.saturating_mul(n - 1)))
+            .map(|k| {
+                let offset = k / (n - 1);
+                let split = 1 + k % (n - 1);
+                plan(&|i| usize::from((i + offset) % n < split))
+            }).collect();
     }
-    (0..budget.min(n.saturating_mul(n - 1)))
-        .map(|k| {
-            let offset = k / (n - 1);
-            let split = 1 + k % (n - 1);
-            plan(&|i| usize::from((i + offset) % n < split))
-        })
-        .collect()
+    // For explicit multi-recipe lists, enumerate the small Cartesian product
+    // exactly. If it does not fit, stagger every station through its own list.
+    // This affects only fast search, never the exact proof decision space.
+    let width = choices.iter().try_fold(1_usize, |total, row| total.checked_mul(row.len()));
+    if let Some(width) = width.filter(|&w| w <= budget) {
+        let mut stride = 1;
+        let strides: Vec<_> = choices.iter().map(|row| {
+            let previous = stride;
+            stride *= row.len();
+            previous
+        }).collect();
+        (0..width).map(|k| plan(&|i| (k / strides[i]) % choices[i].len())).collect()
+    } else {
+        (0..budget).map(|k|
+            plan(&|i| ((i + k % n) % n + k / n) % choices[i].len())
+        ).collect()
+    }
 }
 
 fn drone_balance(state: &mut PlayerState) -> i64 {
@@ -1117,7 +1144,7 @@ fn best_deliveries(orders: &[GoldOrder], available: i64) -> Vec<usize> {
 }
 
 impl Options {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             (1..=168).contains(&self.hours) && (1..=24).contains(&self.shift_hours),
             "hours must be 1..=168 and shift-hours 1..=24"
@@ -1127,6 +1154,9 @@ impl Options {
             "beam must be 1..=12 and branches 2..=96"
         );
         ensure!(self.refine_rounds <= 6, "refine-rounds must be 0..=6");
+        ensure!(self.max_total_staff_room_changes.is_none_or(|n| n <= 4096),
+            "max_total_staff_room_changes must be 0..=4096");
+        ensure!(!self.drain_natural_drones || self.max_drones == 0, "natural drones and a fixed drone budget cannot be combined");
         ensure!(
             (1..=8).contains(&self.boost_beam),
             "boost-beam must be 1..=8"
@@ -1136,6 +1166,15 @@ impl Options {
                 && self.shift_pattern.iter().all(|h| (1..=24).contains(h)),
             "shift_pattern must contain at most 24 intervals of 1..=24 hours"
         );
+        schedule::validate(self)?;
+        for production in self.default_production.iter().chain(self.room_production.values()) {
+            if let Production::Formulas(list) = production {
+                let distinct: BTreeSet<_> = list.formulas.iter().collect();
+                ensure!((1..=8).contains(&list.formulas.len()) && distinct.len() == list.formulas.len()
+                    && list.formulas.iter().all(|r| !r.is_empty()),
+                    "formula choices must contain 1..=8 distinct formula IDs");
+            }
+        }
         ensure!(
             self.min_exp >= 0
                 && (self.orundum.is_some() || self.min_lmd >= 0)
@@ -1247,6 +1286,7 @@ pub(crate) fn solve(
         bars: starting_bars,
         orders: 0,
         changes: 0,
+        staff_room_changes: 0,
         drones: 0,
         recovered: 0,
         steps: History::default(),
