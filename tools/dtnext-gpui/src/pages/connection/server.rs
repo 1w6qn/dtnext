@@ -27,12 +27,16 @@ pub(crate) struct ServerPage {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum ServerTab {
+pub(crate) enum ServerTab {
     #[default]
     Overview,
     Settings,
     Logs,
     Diagnostics,
+}
+
+impl ServerPage {
+    pub(crate) fn workspace_section(&self) -> usize { self.tab as usize }
 }
 
 impl ServerTab {
@@ -152,7 +156,7 @@ impl Desktop {
         self.page == Page::Server && self.server_page.tab == ServerTab::Logs
     }
 
-    fn select_server_tab(&mut self, tab: ServerTab, cx: &mut Context<Self>) {
+    pub(crate) fn select_server_tab(&mut self, tab: ServerTab, cx: &mut Context<Self>) {
         self.server_page.tab = tab;
         self.task_details = false;
         self.start_server_log_follow(cx);

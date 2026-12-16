@@ -1,0 +1,730 @@
+use crate::source::read_file;
+use anyhow::{Context, Result, bail, ensure};
+use dtnext_data::{Package, Record, resources::sha256};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+/// Native combat clock; all later comparisons use integer frames, not wall time.
+pub const FPS: u32 = 30;
+pub fn period(base: f32, speed: f32) -> Result<u32> {
+    ensure!(
+        base.is_finite() && speed.is_finite() && base > 0. && base <= 600. && speed > 0.,
+        "invalid_attack_interval"
+    );
+    Ok(((base * (100. * FPS as f32) / speed.clamp(10., 600.)).round() as u32).max(1))
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    Physical,
+    Arts,
+    Heal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Member {
+    pub id: String,
+    pub phase: u8,
+    pub level: u16,
+    #[serde(default)]
+    pub skill_level: Option<u8>,
+    /// One-based data slot. Omitted in the original S1-only format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<u8>,
+}
+
+pub enum Roster {
+    MaxBase,
+    Selected(Vec<Member>),
+}
+impl Roster {
+    pub fn read(path: Option<&Path>) -> Result<Self> {
+        let Some(p) = path else {
+            return Ok(Self::MaxBase);
+        };
+        let bytes = read_file(p, 20 * 1024 * 1024)?;
+        let v: Value =
+            dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))?;
+        let mut selected = Vec::new();
+        if let Some(ops) = v.get("operators") {
+            selected =
+                serde_json::from_value(ops.clone()).context("operators: 需要 id、phase、level")?;
+        } else {
+            let chars = v
+                .pointer("/troop/chars")
+                .or_else(|| v.pointer("/user/troop/chars"))
+                .and_then(Value::as_object)
+                .context("需要 operators 列表或脱敏的 troop.chars 快照")?;
+            for ch in chars.values() {
+                let id = ch["charId"].as_str().context("缺少 charId")?;
+                let phase = ch["evolvePhase"]
+                    .as_u64()
+                    .context("缺少 evolvePhase")?
+                    .try_into()?;
+                let level = ch["level"].as_u64().context("缺少 level")?.try_into()?;
+                let mut skill_level = ch
+                    .get("mainSkillLvl")
+                    .map(|v| {
+                        v.as_u64()
+                            .filter(|rank| *rank <= 7)
+                            .context("mainSkillLvl 必须为 0–7")
+                    })
+                    .transpose()?
+                    .map(|v| v as u8);
+                let index = ch
+                    .get("defaultSkillIndex")
+                    .map(|v| {
+                        v.as_i64()
+                            .filter(|i| (-1..=2).contains(i))
+                            .context("defaultSkillIndex 必须为 -1 到 2")
+                    })
+                    .transpose()?
+                    .unwrap_or(0);
+                let mut skill = None;
+                if index < 0
+                    || ch["skills"]
+                        .as_array()
+                        .is_some_and(|slots| slots.is_empty())
+                {
+                    skill_level = None;
+                } else if skill_level.is_some_and(|l| l > 0) {
+                    skill = Some((index + 1) as u8);
+                    if let Some(slots) = ch.get("skills") {
+                        let slot = slots
+                            .get(index as usize)
+                            .context("所选技能索引不在实际技能列表中")?;
+                        if matches!(slot.get("unlock"),Some(v) if v.as_bool()==Some(false)||v.as_i64()==Some(0))
+                        {
+                            skill = None;
+                            skill_level = None;
+                        } else if let Some(m) = slot.get("specializeLevel") {
+                            let mastery = m
+                                .as_u64()
+                                .filter(|rank| *rank <= 3)
+                                .context("specializeLevel 必须为 0–3")?
+                                as u8;
+                            ensure!(
+                                mastery == 0 || skill_level == Some(7),
+                                "未达到 7 级的技能不能专精"
+                            );
+                            skill_level = skill_level.map(|l| l + mastery);
+                        }
+                    }
+                }
+                selected.push(Member {
+                    id: id.into(),
+                    phase,
+                    level,
+                    skill_level,
+                    skill,
+                });
+            }
+        }
+        ensure!(
+            !selected.is_empty() && selected.len() <= 2048,
+            "编队为空或过大"
+        );
+        selected.sort_by(|a, b| a.id.cmp(&b.id));
+        ensure!(
+            selected.windows(2).all(|v| v[0].id != v[1].id),
+            "重复干员 ID"
+        );
+        Ok(Self::Selected(selected))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Income {
+    pub amount: i32,
+    pub first: u32,
+    pub every: u32,
+    pub skill_level: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Operator {
+    pub member: Member,
+    pub name: String,
+    pub kind: String,
+    pub profession: u32,
+    pub tile: u8,
+    pub hp: i32,
+    pub attack: i32,
+    pub defense: i32,
+    pub res: i32,
+    pub cost: i32,
+    pub block: u8,
+    pub interval: u32,
+    pub base_attack_time: f32,
+    pub attack_speed: f32,
+    pub effect: Effect,
+    pub hits: u8,
+    pub air: bool,
+    pub air_first: bool,
+    pub aoe: bool,
+    pub range: Vec<(i16, i16)>,
+    pub income: Option<Income>,
+    pub skill: Option<Skill>,
+    pub traits: Traits,
+    pub taunt: i32,
+}
+pub struct OperatorPool {
+    pub ops: Vec<Operator>,
+    pub omitted: BTreeMap<String, String>,
+    pub hash: String,
+    pub max_base: bool,
+}
+
+#[derive(Deserialize)]
+struct Range {
+    grids: Vec<Offset>,
+}
+#[derive(Deserialize)]
+struct Offset {
+    row: i16,
+    col: i16,
+}
+
+impl OperatorPool {
+    pub fn load(pkg: &Package, roster: Roster) -> Result<Self> {
+        let table = pkg
+            .table("range_table")
+            .and_then(|t| t.json.as_ref())
+            .context("missing_range_table")?;
+        let ranges: BTreeMap<String, Range> = dtnext_json::from_slice(table)?;
+        let max_base = matches!(roster, Roster::MaxBase);
+        let mut requested = BTreeMap::new();
+        match roster {
+            Roster::MaxBase => {
+                for id in pkg
+                    .keys("character_table", "Characters")
+                    .context("missing_character_table")?
+                {
+                    if !id.starts_with("char_") {
+                        continue;
+                    }
+                    let row = pkg
+                        .record("character_table", "Characters", &id)
+                        .context("invalid_character")?;
+                    if row.bool("IsNotObtainable") == Some(true) {
+                        continue;
+                    }
+                    let phases = row.list("Phases").context("missing_phases")?;
+                    let phase = phases.len().checked_sub(1).context("empty_phases")?;
+                    let level = phases
+                        .table(phase)
+                        .and_then(|r| r.i64("MaxLevel"))
+                        .context("missing_level")?;
+                    requested.insert(
+                        id.clone(),
+                        Member {
+                            id,
+                            phase: phase.try_into()?,
+                            level: level.try_into()?,
+                            skill_level: Some(7),
+                            skill: None,
+                        },
+                    );
+                }
+            }
+            Roster::Selected(members) => {
+                for m in members {
+                    ensure!(requested.insert(m.id.clone(), m).is_none(), "重复干员 ID");
+                }
+            }
+        }
+        let mut omitted = BTreeMap::new();
+        let mut ops = Vec::new();
+        for (id, m) in requested {
+            let row = pkg
+                .record("character_table", "Characters", &id)
+                .with_context(|| format!("未知干员: {id}"))?;
+            ensure!(
+                id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true),
+                "不可用的干员: {id}"
+            );
+            if !max_base {
+                validate_slot(pkg, &row, &m).with_context(|| format!("技能配置无效: {id}"))?
+            }
+            match build(pkg, row, m, &ranges) {
+                Ok(op) => ops.push(op),
+                Err(err) if max_base || err.to_string().starts_with("unsupported_archetype") => {
+                    omitted.insert(id, err.to_string());
+                }
+                Err(err) => return Err(err.context(format!("干员配置无效: {id}"))),
+            }
+        }
+        ensure!(!ops.is_empty() && ops.len() <= 2048, "没有能建模的可选干员");
+        let hash = sha256(&serde_json::to_vec(&(max_base, &ops, &omitted))?);
+        Ok(Self {
+            ops,
+            omitted,
+            hash,
+            max_base,
+        })
+    }
+}
+
+fn eligible(row: &Record<'_>, m: &Member) -> bool {
+    let Some(unlock) = row
+        .table("InitialUnlockCond")
+        .or_else(|| row.table("UnlockCond"))
+    else {
+        return true;
+    };
+    let required = (
+        unlock.i64("Phase").unwrap_or_default(),
+        unlock.i64("Level").unwrap_or(1),
+    );
+    (m.phase as i64, m.level as i64) >= required
+}
+
+fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
+    let rank = m.skill_level.unwrap_or_default();
+    ensure!(rank <= 10, "技能等级必须为 0–10");
+    if rank == 0 {
+        ensure!(m.skill.is_none(), "指定 skill 时也请提供正的 skill_level");
+        return Ok(());
+    }
+    let index = m.skill.unwrap_or(1);
+    ensure!((1..=3).contains(&index), "skill 应为从 1 开始的技能序号");
+    let slot = row
+        .records("Skills")
+        .nth(usize::from(index - 1))
+        .context("没有此技能槽")?;
+    ensure!(eligible(&slot, m), "所选技能尚未解锁");
+    let key = slot.str("SkillId").context("技能槽未绑定技能")?;
+    ensure!(
+        pkg.record("skill_table", "Skills", key)
+            .and_then(|s| s.list("Levels"))
+            .and_then(|s| s.table(usize::from(rank - 1)))
+            .is_some(),
+        "技能等级不存在"
+    );
+    for (field, n) in [
+        ("AllSkillLvlup", rank.min(7) - 1),
+        ("SpecializeLevelUpData", rank.saturating_sub(7)),
+    ] {
+        let stages = if field == "AllSkillLvlup" {
+            row.list(field)
+        } else {
+            slot.list(field)
+        };
+        for i in 0..usize::from(n) {
+            ensure!(
+                stages
+                    .as_ref()
+                    .and_then(|list| list.table(i))
+                    .is_some_and(|r| eligible(&r, m)),
+                "所需培养阶段未解锁"
+            );
+        }
+    }
+    Ok(())
+}
+fn build(
+    pkg: &Package,
+    row: Record<'_>,
+    member: Member,
+    ranges: &BTreeMap<String, Range>,
+) -> Result<Operator> {
+    let phase = row
+        .list("Phases")
+        .and_then(|p| p.table(member.phase as usize))
+        .context("精英阶段不匹配")?;
+    let level = i64::from(member.level);
+    ensure!(
+        level > 0 && level <= phase.i64("MaxLevel").unwrap_or(0),
+        "等级超出精英阶段范围"
+    );
+    ensure!(
+        member.skill_level.is_none_or(|l| l <= 10),
+        "技能等级必须为 0–10"
+    );
+    let kind = row.str("SubProfessionId").context("没有分支职业")?;
+    // Only model branches with an unambiguous baseline normal attack. This is a
+    // positive list of mechanics, not a list of character IDs or stage solutions.
+    let (effect, air, aoe) = match kind {
+        "fastshot" | "longrange" | "closerange" | "siegesniper" | "lord" => {
+            (Effect::Physical, true, false)
+        }
+        "bombarder" => (Effect::Physical, false, true),
+        "aoesniper" => (Effect::Physical, true, true),
+        "corecaster" | "slower" | "underminer" | "primcaster" | "funnel" => {
+            (Effect::Arts, true, false)
+        }
+        "splashcaster" => (Effect::Arts, true, true),
+        "artsfghter" => (Effect::Arts, false, false),
+        "physician" | "ringhealer" | "wandermedic" | "healer" => (Effect::Heal, false, false),
+        "centurion" | "fighter" | "fearless" | "sword" | "protector" | "guardian" | "pioneer"
+        | "charger" | "artsprotector" | "agent" | "shotprotector" | "primguard"
+        | "primprotector" | "instructor" | "crusher" => (Effect::Physical, false, false),
+        _ => bail!("unsupported_archetype:{kind}"),
+    };
+    let tile: u8 = row.i64("Position").unwrap_or_default().try_into()?;
+    ensure!((1..=3).contains(&tile), "unsupported_position");
+    let frames: Vec<_> = phase.records("AttributesKeyFrames").collect();
+    let (lo, hi) = (
+        frames
+            .iter()
+            .rev()
+            .find(|f| f.i64("Level").unwrap_or_default() <= level)
+            .context("缺少属性下界")?,
+        frames
+            .iter()
+            .find(|f| f.i64("Level").unwrap_or_default() >= level)
+            .context("缺少属性上界")?,
+    );
+    let l = lo.i64("Level").unwrap_or_default();
+    let h = hi.i64("Level").unwrap_or_default();
+    let a = lo.table("Data").context("缺少属性")?;
+    let b = hi.table("Data").context("缺少属性")?;
+    let mix = |x: f64, y: f64| {
+        if l == h {
+            x
+        } else {
+            x + (y - x) * (level - l) as f64 / (h - l) as f64
+        }
+    };
+    let int = |key| {
+        mix(
+            a.i64(key).unwrap_or_default() as f64,
+            b.i64(key).unwrap_or_default() as f64,
+        )
+        .round() as i32
+    };
+    let float = |key| {
+        mix(
+            a.f32(key).unwrap_or_default() as f64,
+            b.f32(key).unwrap_or_default() as f64,
+        ) as f32
+    };
+    let hp = int("MaxHp");
+    let attack = int("Atk");
+    let defense = int("Def");
+    let cost = int("Cost");
+    let block = u8::try_from(int("BlockCnt"))?;
+    let base_attack_time = float("BaseAttackTime");
+    let attack_speed = float("AttackSpeed");
+    let interval = period(base_attack_time, attack_speed)?;
+    ensure!(
+        hp > 0 && attack > 0 && defense >= 0 && cost >= 0 && block <= 16,
+        "invalid_base_stats"
+    );
+    let range_id = phase.str("RangeId").context("missing_range")?;
+    let mut range = ranges
+        .get(range_id)
+        .context("missing_range_entry")?
+        .grids
+        .iter()
+        .map(|x| (x.row, x.col))
+        .collect::<BTreeSet<_>>();
+    ensure!(
+        range.len() <= 256
+            && range
+                .iter()
+                .all(|(r, c)| r.unsigned_abs() <= 128 && c.unsigned_abs() <= 128),
+        "invalid_range"
+    );
+    if tile & 1 != 0 {
+        range.insert((0, 0));
+    }
+    ensure!(!range.is_empty(), "empty_range");
+    let income = automatic_income(pkg, row, &member);
+    let skill = combat_skill(pkg, row, &member);
+    let traits = Traits::load(row, &member)?;
+    Ok(Operator {
+        member,
+        name: row.str("Name").unwrap_or("?").to_owned(),
+        kind: kind.to_owned(),
+        profession: row.i64("Profession").unwrap_or_default().try_into()?,
+        tile,
+        hp,
+        attack,
+        defense,
+        cost,
+        block,
+        interval,
+        base_attack_time,
+        attack_speed,
+        effect,
+        air,
+        aoe,
+        air_first: kind == "fastshot",
+        res: float("MagicResistance").round() as i32,
+        hits: match kind {
+            "centurion" | "crusher" => block.max(1),
+            "ringhealer" => 3,
+            _ => 1,
+        },
+        range: range.into_iter().collect(),
+        income,
+        skill,
+        traits,
+        taunt: int("TauntLevel"),
+    })
+}
+
+// A generic automatic, instant, time-charged DP-only skill is deterministic.
+// Mixed blackboards, triggers, talents or toggles are intentionally not guessed.
+fn automatic_income(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Income> {
+    let skill_level = m.skill_level?;
+    let skill = row
+        .records("Skills")
+        .nth(usize::from(m.skill.unwrap_or(1).checked_sub(1)?))?;
+    if !eligible(&skill, m) {
+        return None;
+    }
+    let skill = pkg
+        .record("skill_table", "Skills", skill.str("SkillId")?)?
+        .list("Levels")?
+        .table(skill_level.checked_sub(1)? as usize)?;
+    let sp = skill.table("SpData")?;
+    if pkg.enum_name("enum__Torappu_SkillType", skill.i64("SkillType")?) != Some("AUTO")
+        || pkg.enum_name("enum__Torappu_SpType", sp.i64("SpType")?) != Some("INCREASE_WITH_TIME")
+        || skill.f32("Duration").unwrap_or_default() > 0.
+    {
+        return None;
+    }
+    let mut bb = skill.records("Blackboard");
+    let pair = bb.next()?;
+    if bb.next().is_some() || pair.str("Key") != Some("cost") {
+        return None;
+    }
+    let amount = pair.f32("Value")?;
+    let every = u32::try_from(sp.i64("SpCost")?).ok()?;
+    let init = u32::try_from(sp.i64("InitSp").unwrap_or_default()).ok()?;
+    if amount.fract() != 0.
+        || !(1.0..=99.0).contains(&amount)
+        || every == 0
+        || every > 600
+        || init > every
+    {
+        return None;
+    }
+    Some(Income {
+        amount: amount as i32,
+        first: (every - init) * FPS,
+        every: every * FPS,
+        skill_level,
+    })
+}
+
+// The supported subset is selected by the declared trigger and *entire*
+// blackboard shape, not operator identity. No inference from descriptions.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum Skill {
+    Window {
+        id: String,
+        first: u32,
+        charge: u32,
+        duration: u32,
+        attack: f32,
+        defense: f32,
+        speed: f32,
+    },
+    Strike {
+        id: String,
+        initial: u32,
+        required: u32,
+        scale: f32,
+        times: u8,
+        targets: u8,
+    },
+}
+impl Skill {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Window { id, .. } | Self::Strike { id, .. } => id,
+        }
+    }
+    pub fn dps_factor(&self) -> f32 {
+        match *self {
+            Self::Window {
+                charge,
+                duration,
+                attack,
+                speed,
+                ..
+            } => {
+                let fraction = duration as f32 / (duration + charge) as f32;
+                1. + ((1. + attack) * (1. + speed / 100.) - 1.) * fraction
+            }
+            Self::Strike {
+                required,
+                scale,
+                times,
+                ..
+            } => 1. + (scale * f32::from(times) - 1.) / (required + 1) as f32,
+        }
+    }
+}
+fn combat_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Skill> {
+    let level = m.skill_level?.checked_sub(1)?;
+    let slot = row
+        .records("Skills")
+        .nth(usize::from(m.skill.unwrap_or(1).checked_sub(1)?))?;
+    if slot.str("OverridePrefabKey").is_some_and(|s| !s.is_empty()) {
+        return None;
+    }
+    if !eligible(&slot, m) {
+        return None;
+    }
+    let key = slot.str("SkillId")?;
+    let def = pkg
+        .record("skill_table", "Skills", key)?
+        .list("Levels")?
+        .table(level as usize)?;
+    let sp = def.table("SpData")?;
+    if sp.i64("MaxChargeTime").unwrap_or(1) != 1 {
+        return None;
+    }
+    let cost = u32::try_from(sp.i64("SpCost")?).ok()?;
+    let init = u32::try_from(sp.i64("InitSp").unwrap_or_default()).ok()?;
+    if cost == 0 || cost > 600 || init > cost {
+        return None;
+    }
+    let mut vars = BTreeMap::new();
+    for arg in def.records("Blackboard") {
+        let value = arg.f32("Value").unwrap_or_default();
+        if !value.is_finite() || vars.insert(arg.str("Key")?, value).is_some() {
+            return None;
+        }
+    }
+    if vars.is_empty() {
+        return None;
+    }
+    let duration = def.f32("Duration").unwrap_or_default();
+    match (
+        pkg.enum_name("enum__Torappu_SkillType", def.i64("SkillType")?)?,
+        pkg.enum_name("enum__Torappu_SpType", sp.i64("SpType")?)?,
+    ) {
+        ("MANUAL", "INCREASE_WITH_TIME") if (0.1..=600.).contains(&duration) => {
+            let attack = vars.remove("atk").unwrap_or_default();
+            let defense = vars.remove("def").unwrap_or_default();
+            let speed = vars.remove("attack_speed").unwrap_or_default();
+            if !vars.is_empty()
+                || !(0.0..=10.).contains(&attack)
+                || !(0.0..=10.).contains(&defense)
+                || !(0.0..=500.).contains(&speed)
+            {
+                return None;
+            }
+            Some(Skill::Window {
+                id: key.into(),
+                first: (cost - init) * FPS,
+                charge: cost * FPS,
+                duration: (duration * FPS as f32).round() as u32,
+                attack,
+                defense,
+                speed,
+            })
+        }
+        ("AUTO", "INCREASE_WHEN_ATTACK") if duration == 0. => {
+            let scale = vars.remove("atk_scale")?;
+            let times = vars.remove("times").unwrap_or(1.);
+            let targets = vars.remove("max_target").unwrap_or(1.);
+            if !vars.is_empty()
+                || !(0.1..=10.).contains(&scale)
+                || [times, targets]
+                    .iter()
+                    .any(|t| t.fract() != 0. || !(1.0..=16.).contains(t))
+            {
+                return None;
+            }
+            Some(Skill::Strike {
+                id: key.into(),
+                initial: init,
+                required: cost,
+                scale,
+                times: times as u8,
+                targets: targets as u8,
+            })
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Traits {
+    pub non_blocked: f32,
+    pub kill_dp: i32,
+    pub hits: u8,
+    pub aftershock: f32,
+    pub drone: Option<Drone>,
+    pub distant_heal: f32,
+}
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Drone {
+    pub initial: f32,
+    pub step: f32,
+    pub max: f32,
+    pub stacks: u8,
+}
+impl Traits {
+    fn load(row: Record<'_>, m: &Member) -> Result<Self> {
+        let kind = row.str("SubProfessionId").context("missing_archetype")?;
+        let mut vars = BTreeMap::new();
+        if let Some(t) = row.table("Trait") {
+            for c in t.records("Candidates") {
+                if c.i64("RequiredPotentialRank").unwrap_or_default() > 0 {
+                    continue;
+                }
+                if let Some(u) = c.table("UnlockCondition") {
+                    let req = (
+                        u.i64("Phase").unwrap_or_default(),
+                        u.i64("Level").unwrap_or_default(),
+                    );
+                    if req > (i64::from(m.phase), i64::from(m.level)) {
+                        continue;
+                    }
+                }
+                for kv in c.records("Blackboard") {
+                    if let Some(key) = kv.str("Key") {
+                        vars.insert(key, kv.f32("Value").unwrap_or_default());
+                    }
+                }
+            }
+        }
+        let n = |key: &str| -> Result<f32> {
+            let v = *vars.get(key).context("missing_trait_value")?;
+            ensure!(
+                v.is_finite() && (0.0..=64.).contains(&v),
+                "invalid_trait_value"
+            );
+            Ok(v)
+        };
+        let mut t = Self {
+            non_blocked: 1.,
+            kill_dp: 0,
+            hits: 1,
+            aftershock: 0.,
+            drone: None,
+            distant_heal: 1.,
+        };
+        match kind {
+            "lord" | "instructor" => t.non_blocked = n("atk_scale")?,
+            "sword" => t.hits = 2,
+            "charger" => t.kill_dp = n("cost")? as i32,
+            "bombarder" => t.aftershock = n("attack@append_atk_scale")?,
+            "healer" => t.distant_heal = n("heal_scale")?,
+            "funnel" => {
+                t.drone = Some(Drone {
+                    initial: n("init_atk_scale")?,
+                    step: n("delta_atk_scale")?,
+                    max: n("max_atk_scale")?,
+                    stacks: n("max_stack_cnt")? as u8,
+                })
+            }
+            _ => {}
+        }
+        Ok(t)
+    }
+}

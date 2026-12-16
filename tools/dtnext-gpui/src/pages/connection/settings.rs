@@ -103,25 +103,16 @@ impl Desktop {
                     ),
                 ),
             SettingsTab::Appearance => self.appearance_picker(cx),
-            SettingsTab::Maintenance => div().flex().flex_col().gap_3().children([
-                ("服务与数据", [
-                    ("maint-server", "服务端", Page::Server),
-                    ("maint-releases", "本机资源", Page::Releases),
-                    ("maint-backups", "备份与导入", Page::Backups),
-                ]),
-                ("客户端与构建", [
-                    ("maint-client", "客户端与插件", Page::Client),
-                    ("maint-versions", "构建版本", Page::Versions),
-                    ("maint-project", "项目维护", Page::Maintenance),
-                ]),
-            ].map(|(group, entries)| {
-                card(cx, group, "").child(div().flex().flex_wrap().gap_2().children(
-                    entries.map(|(id, label, page)| {
-                        button(id, label, false, true)
-                            .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)))
-                    }),
-                ))
-            })),
+            SettingsTab::Maintenance => div().grid().grid_cols(self.workspace.columns(226., 2)).gap_2()
+                .children([
+                    ("maint-server", "运行状态、启停与日志", Page::Server),
+                    ("maint-releases", "匹配版本与整理资源", Page::Releases),
+                    ("maint-backups", "预览替换、恢复与备份", Page::Backups),
+                    ("maint-client", "运行状态、插件与画面", Page::Client),
+                    ("maint-versions", "切换或归档本机工具", Page::Versions),
+                    ("maint-project", "本机构建与检查", Page::Maintenance),
+                ].map(|(id, hint, page)| self.shortcut_tile(id, page.title(), hint, page.icon(), cx,
+                    move |ui, cx| ui.navigate(page, cx)))),
         };
         div()
             .flex()
@@ -129,20 +120,7 @@ impl Desktop {
             .w_full()
             .min_w(gpui::px(0.))
             .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(page_title("设置"))
-                    .child(
-                        button("settings-back-launch", "返回开始游戏", false, true)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx))),
-                    ),
-            )
+            .child(page_title("设置"))
             .child(page_tabs(
                 [
                     (SettingsTab::Connections, "settings-connections", "服务器"),
@@ -168,7 +146,7 @@ impl Desktop {
         let busy = self.tasks.busy();
         let idle = !busy && self.service.is_none();
         card(cx, "启动设置", "改动在下次启动本机服务时生效。")
-            .child(div().flex().gap_3()
+            .child(div().grid().grid_cols(self.workspace.columns(285., 2)).gap_3()
                 .child(div().flex_1().min_w(gpui::px(0.)).child(self.row("游戏端口", Field::GamePort, None, cx)))
                 .child(div().flex_1().min_w(gpui::px(0.)).child(self.row("管理端口", Field::ManagePort, None, cx))))
             .child(self.row(

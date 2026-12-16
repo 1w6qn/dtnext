@@ -1,0 +1,256 @@
+//! Offline planning is a separate, explicit workflow from a live practice session.
+//! Every run is tied to one release and one roster. Never try another engine on failure.
+
+
+use std::{path::PathBuf, process::Command, time::Duration};
+
+use anyhow::{Context as _, Result, ensure};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui_component::{Sizable, button::ButtonVariants};
+use serde_json::Value;
+
+use crate::{
+    Desktop, Field, Page, backend, path_text, reports::Report, tasks::TaskCommand,
+    visual::Visual, window::{button, card, page_tabs, secondary_menu},
+};
+pub(crate) use super::battle_sheet::Sheet;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Tab {
+    #[default]
+    Offline,
+    Practice,
+    Import,
+}
+
+#[derive(Default)]
+pub(crate) struct Ui {
+    pub(crate) tab: Tab,
+    budget: Option<u32>,
+    roster: bool,
+    rogue: bool,
+    pending: Option<Request>,
+    last: Option<Run>,
+    pub(crate) step: usize,
+}
+
+#[derive(Clone)]
+struct Request {
+    root: PathBuf,
+    release: String,
+    game: Option<PathBuf>,
+    roster: Option<PathBuf>,
+    rogue: bool,
+    stage: String,
+    budget: Option<u32>,
+}
+
+struct Run {
+    request: Request,
+    file: PathBuf,
+    identity: Value,
+    outcome: Value,
+    fingerprint: Value,
+    sheet: Sheet,
+    lines: Vec<String>,
+}
+
+impl Request {
+    fn command(&self, repo: &std::path::Path, verify: Option<&std::path::Path>) -> Result<Command> {
+        let mut cmd = backend::tool_command(repo, "battle-plan", &["tmp", "temp"])?;
+        cmd.arg("--resources").arg(path_text(&self.root))
+            .arg("--release").arg(&self.release)
+            .arg("--cache").arg(path_text(&repo.join("data/resource-cache/bundles")));
+        if let Some(dir) = &self.game {
+            cmd.arg("--game").arg(path_text(dir));
+        }
+        if let Some(roster) = &self.roster {
+            ensure!(roster.is_file(), "导入的干员名单已不可用，请重新导入或改选基础池。");
+            cmd.arg("--roster").arg(path_text(roster));
+        }
+        if self.rogue { cmd.arg("--rogue"); }
+        if let Some(file) = verify {
+            cmd.arg("verify").arg("--plan").arg(path_text(file));
+        } else {
+            cmd.arg("solve").arg("--stage").arg(&self.stage);
+            if let Some(ms) = self.budget {
+                cmd.arg("--budget-ms").arg(ms.to_string()).args(["--attempts", "100000"]);
+            } else {
+                cmd.args(["--attempts", "4096", "--compact"]);
+            }
+        }
+        Ok(cmd)
+    }
+}
+
+impl Desktop {
+    pub(super) fn use_imported_roster(&mut self) {
+        self.battle.roster = true;
+        self.battle.tab = Tab::Offline;
+        self.workspace.report = None;
+    }
+
+    pub(crate) fn render_solve(&self, cx: &mut Context<Self>) -> Div {
+        let tab = self.battle.tab;
+        let tabs = page_tabs(
+            [
+                (Tab::Offline, "plan-offline", "离线规划"),
+                (Tab::Practice, "plan-practice", "客户端演习"),
+                (Tab::Import, "plan-import", "导入干员"),
+            ],
+            tab, true, cx,
+            |ui, tab, cx| {
+                ui.search_select.close();
+                ui.battle.tab = tab;
+                ui.workspace.report = None;
+                if tab == Tab::Practice { ui.refresh_client_solver_if_connected(cx); }
+                cx.notify();
+            },
+        );
+        div().flex().flex_col().min_w_0().gap_3().child(tabs)
+            .child(match tab {
+                Tab::Offline => self.offline_plan(cx),
+                Tab::Practice => self.render_client_solver(cx),
+                Tab::Import => self.official_import_card(true, cx),
+            })
+    }
+
+    fn offline_plan(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.appearance.palette();
+        let ui = &self.battle;
+        let available = self.release().ok();
+        let ready = !self.tasks.busy();
+        let roster_available = self.official_roster.is_some();
+        let options = [(None, "静态搜索"), (Some(16), "16 ms"), (Some(100), "100 ms"),
+            (Some(1000), "1 秒"), (Some(5000), "5 秒")];
+        let budget = options.iter().find(|v| v.0 == ui.budget).map_or("静态搜索", |v| v.1);
+        let source = available.map(|r| format!("PC {}  ·  {}", r.client, r.assets))
+            .unwrap_or_else(|| "需要选择含关卡数据的资源发布".into());
+        let note = if ui.budget.is_some() {
+            "预算从关卡准备算起，不含加载资源和启动进程。只返回本轮通过模型校验的方案。"
+        } else {
+            "最多搜索 4096 个候选。找到零漏敌方案后精简操作，再按原帧复演。"
+        };
+        let mut pane = card(cx, "战斗规划", "使用本机资源离线推演，不启动游戏，也不写入存档。")
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(div().text_sm().text_color(if available.is_some() { p.muted } else { p.warning }).child(source))
+                .child(button("plan-resource", if available.is_some() { "切换资源" } else { "选择资源" }, false, ready)
+                    .ghost().small().on_click(cx.listener(|ui, _, _, cx| {
+                        ui.resource_tab = crate::pages::releases::ResourceTab::Versions;
+                        ui.navigate(Page::Releases, cx);
+                    }))))
+            .child(self.row("关卡", Field::Stage, None, cx))
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(div().text_sm().text_color(p.muted).child("时间预算"))
+                .child(secondary_menu("planner-time", budget,
+                    options.into_iter().map(|(ms, label)| (ms, label.into(), ready)).collect(),
+                    Some(ui.budget), cx, |ui, budget, _, cx| {
+                        ui.battle.budget = budget;
+                        cx.notify();
+                    }))
+                .child(button("plan-rogue", if ui.rogue { "集成战略：开" } else { "集成战略：关" }, false, ready)
+                    .when(ui.rogue, |b| b.outline())
+                    .on_click(cx.listener(|ui, _, _, cx| {
+                        ui.battle.rogue = !ui.battle.rogue;
+                        cx.notify();
+                    }))))
+            .child(div().text_sm().text_color(p.muted).child(note))
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(div().text_sm().text_color(p.muted).child("阵容"))
+                .child(page_tabs([(false, "plan-pool", "满级基础池"), (true, "plan-roster", "本次导入名单")],
+                    ui.roster, ready, cx, |ui, roster, cx| {
+                        if roster && ui.official_roster.is_none() {
+                            ui.battle.tab = Tab::Import;
+                        } else {
+                            ui.battle.roster = roster;
+                        }
+                        ui.search_select.close();
+                        cx.notify();
+                    })))
+            .when(ui.rogue, |d| d.child(div().text_sm().text_color(p.warning)
+                .child("只读主题静态地图，不包含本局藏品和难度加成；含随机组的关卡需要显式选择分支。")));
+        if let Some(last) = &ui.last {
+            pane = pane.child(div().text_sm().text_color(p.muted)
+                .child(format!("上次方案：{} · {} · 仅限模型", last.request.stage,
+                    if last.request.roster.is_some() { "本次导入名单" } else { "满级基础池" })));
+        }
+        pane.child(div().flex().flex_wrap().items_center().gap_2()
+            .child(button("plan-go", if self.tasks.busy() && self.tasks.origin == Some(Page::Solve) { "处理中…" } else { "生成部署图" },
+                true, ready && available.is_some() && (!ui.roster || roster_available))
+                .on_click(cx.listener(|ui, _, _, cx| ui.start_battle_plan(false, cx))))
+            .when(ui.last.is_some(), |d| d.child(button("plan-recheck", "复验上次方案", false, ready)
+                .on_click(cx.listener(|ui, _, _, cx| ui.start_battle_plan(true, cx)))))
+            .child(div().text_xs().text_color(p.muted).child("模型通过不代表实机通关")))
+    }
+
+    fn start_battle_plan(&mut self, verify: bool, cx: &mut Context<Self>) {
+        if self.tasks.busy() { return; }
+        let prepared = (|| -> Result<TaskCommand> {
+            let repo = self.repo.clone();
+            if verify {
+                let run = self.battle.last.as_ref().context("尚无可复验的方案")?;
+                let (request, file) = (run.request.clone(), run.file.clone());
+                let dir = backend::report_dir(&repo, "plan-check")?;
+                return Ok(TaskCommand::deferred_json(
+                    move || request.command(&repo, Some(&file)), dir,
+                    Report::OnSuccess(Self::receive_recheck),
+                ));
+            }
+            let stage = self.value(Field::Stage, cx);
+            ensure!(!stage.is_empty() && stage.len() <= 180 && !stage.starts_with('-')
+                && !stage.chars().any(char::is_control), "请填写关卡代码或从候选中选一个关卡。");
+            let release = self.release()?;
+            let request = Request {
+                root: release.directory.ancestors().nth(2).context("资源发布目录不完整")?.to_owned(),
+                release: release.id.clone(),
+                game: self.game_directory(cx).and_then(|path| backend::local(&path).ok()),
+                roster: if self.battle.roster {
+                    Some(self.official_roster.clone().context("请先导入干员名单。")?)
+                } else { None },
+                rogue: self.battle.rogue, stage, budget: self.battle.budget,
+            };
+            let dir = backend::report_dir(&repo, "battle-plan")?;
+            self.battle.pending = Some(request.clone());
+            Ok(TaskCommand::deferred_json(
+                move || request.command(&repo, None), dir,
+                Report::OnSuccess(Self::receive_battle_plan),
+            ))
+        })();
+        self.start_task(prepared.map(|cmd| cmd.with_read_timeout(Duration::from_secs(600))), cx);
+    }
+
+    fn receive_battle_plan(&mut self, v: &Value) -> Result<Vec<String>> {
+        let request = self.battle.pending.take().context("没有对应的离线规划请求")?;
+        let (sheet, lines) = Sheet::parse(v)?;
+        ensure!(v["stage"] == request.stage || v["code"].as_str().is_some_and(|code| code.eq_ignore_ascii_case(&request.stage)),
+            "返回关卡与请求不符，已丢弃");
+        if v["plan"].is_object() {
+            let plan = &v["plan"];
+            ensure!(plan["identity"]["release"] == request.release && plan["identity"]["stage"] == v["stage"],
+                "方案版本或关卡与请求不符，已丢弃");
+            self.battle.last = Some(Run {
+                request, file: self.tasks.directory.as_ref().context("报告目录缺失")?.join("report.json"),
+                identity: plan["identity"].clone(), outcome: plan["outcome"].clone(),
+                fingerprint: plan["fingerprint"].clone(), sheet: sheet.clone(), lines: lines.clone(),
+            });
+        }
+        self.battle.step = 0;
+        self.tasks.visual = Some(Visual::Battle(sheet));
+        Ok(lines)
+    }
+
+    fn receive_recheck(&mut self, v: &Value) -> Result<Vec<String>> {
+        let original = self.battle.last.as_ref().context("原方案不可用")?;
+        ensure!(v["client_verified"] == false && v["verified"] == true
+            && v["identity"] == original.identity && v["outcome"] == original.outcome
+            && !original.fingerprint.is_null() && v["fingerprint"] == original.fingerprint,
+            "原方案与独立复演结果不一致");
+        let mut lines = vec!["独立模型复演一致 · 资源、阵容、动作与终局指纹匹配；不是实机验收。".to_string()];
+        lines.extend(original.lines.iter().cloned());
+        self.battle.step = 0;
+        let mut sheet = original.sheet.clone();
+        sheet.rechecked = true;
+        self.tasks.visual = Some(Visual::Battle(sheet));
+        Ok(lines)
+    }
+}

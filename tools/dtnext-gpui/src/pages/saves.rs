@@ -1,4 +1,5 @@
 mod overview;
+pub(crate) use overview::Tab as Section;
 
 
 use std::path::{Path, PathBuf};

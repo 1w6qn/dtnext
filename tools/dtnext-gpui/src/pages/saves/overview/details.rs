@@ -50,14 +50,6 @@ impl Desktop {
                 panel.child(div().text_xs().text_color(p.muted).child(art_source))
             })
             .child(
-                button("operator-detail-back", "返回干员列表", false, true).on_click(cx.listener(
-                    |ui, _, _, cx| {
-                        ui.saves.library.operator_detail = None;
-                        cx.notify();
-                    },
-                )),
-            )
-            .child(
                 div()
                     .flex()
                     .gap_2()

@@ -20,6 +20,8 @@ mod smoke;
 mod tasks;
 mod visual;
 mod window;
+mod workspace;
+mod finder;
 #[cfg(windows)]
 mod window_motion;
 
@@ -101,12 +103,13 @@ struct Desktop {
     repo: PathBuf,
     management_only: bool,
     page: Page,
-    subpage_return: Option<Page>,
+    workspace: workspace::Workspace,
+    finder: finder::Finder,
     launch: pages::connection::LaunchPage,
     artwork: presentation::artwork::Artwork,
     client_live: pages::client_live::ClientLive,
     client_panel: pages::client_live::ClientPanel,
-    solve_import: bool,
+    battle: pages::battle_plan::Ui,
     replay_import: bool,
     client_log_source: String,
     server_page: pages::connection::ServerPage,
@@ -218,15 +221,16 @@ impl Desktop {
             official: pages::official::OfficialPage::new(&repo, window, cx),
             stories: pages::story::Stories::new(window, cx),
             friends: pages::friends::FriendsPage::new(window, cx),
-            repo,
             management_only,
-            page: if management_only { Page::Releases } else { Page::Launch },
-            subpage_return: None,
+            page: if management_only { Page::Releases } else { Page::Tools },
+            workspace: workspace::Workspace::default(),
+            finder: finder::Finder::new(&repo, window, cx),
+            repo,
             launch: Default::default(),
             artwork: Default::default(),
             client_live: Default::default(),
             client_panel: Default::default(),
-            solve_import: false,
+            battle: pages::battle_plan::Ui::default(),
             replay_import: false,
             client_log_source: "unity".into(),
             server_page: Default::default(),
@@ -279,12 +283,12 @@ impl Desktop {
             player_uid: input(window, cx, "玩家 UID", empty.clone()),
             room_key: input(window, cx, "卫戍房间号或玩家 UID", empty.clone()),
             room_cursor: None,
-            stage: input(window, cx, "例如 1-7 或 main_01-07", empty.clone()),
+            stage: input(window, cx, "关卡代码或 stageId，例如 H8-4", "H8-4".into()),
             official_roster: None,
             official_replay: None,
             pending_resource: None,
             versions: Default::default(),
-            replay: input(window, cx, "Journal 或原生结果 JSON", empty.clone()),
+            replay: input(window, cx, "部署方案、Journal 或原生报告 JSON", empty.clone()),
             planner: pages::planner::PlannerUi::default(),
             client_solver: pages::client_solver::Ui::default(),
             tasks: Tasks::default(),
@@ -315,8 +319,10 @@ impl Desktop {
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         self.search_select.close();
+        self.finder.close();
+        self.workspace.enter(self.page, page);
         if page == Page::Replay && self.page != page { self.replay_import = false; }
-        if page == Page::Solve && self.page != page { self.solve_import = false; }
+        if page == Page::Solve && self.page != page { self.battle.tab = pages::battle_plan::Tab::Offline; }
         if page == Page::Solve {
             self.load_save_display_catalog(cx);
         }
@@ -329,24 +335,11 @@ impl Desktop {
         if self.page == Page::Versions && page != Page::Versions {
             self.abandon_version_change();
         }
-        if self.page != page {
-            if !self.tasks.busy() { self.task_details = false; }
-            self.subpage_return = match (page, self.page) {
-                (Page::Backups, parent @ (Page::SaveLibrary | Page::Official | Page::Settings))
-                | (Page::Client | Page::Server, parent @ (Page::Launch | Page::Settings))
-                | (Page::Planner | Page::Replay, parent @ Page::Launch)
-                | (Page::Releases | Page::Replay, parent @ Page::SaveLibrary)
-                | (Page::Releases, parent @ (Page::Launch | Page::History | Page::Settings))
-                | (Page::Maintenance, parent @ (Page::Launch | Page::Settings))
-                | (Page::Versions, parent @ Page::Settings) => Some(parent),
-                _ => None,
-            };
+        if self.page != page && !self.tasks.busy() {
+            self.task_details = false;
         }
         self.page = page;
         self.ensure_save_overview(cx);
-        if page == Page::Solve {
-            self.refresh_client_solver_if_connected(cx);
-        }
         self.ensure_artwork(cx);
         if page == Page::Launch {
             if self.connections.target == pages::remote_launch::LaunchTarget::Local {
@@ -598,6 +591,8 @@ impl Desktop {
         if !self.tasks.try_start(command, self.page) {
             return;
         }
+        self.workspace.report = None;
+        self.task_details = false;
         cx.notify();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -633,7 +628,7 @@ impl Desktop {
                     if !running {
                         ui.finish_squad_job();
                         ui.finish_save_write();
-                        ui.tasks.remember_tool_result();
+                        ui.remember_result();
                         ui.match_startup_resource(cx);
                         ui.ensure_history_catalog(cx);
                         ui.ensure_save_overview(cx);
@@ -671,10 +666,15 @@ impl Desktop {
         self.tasks.directory = input.as_ref().ok().and_then(|(p, _)| p.parent()).map(Path::to_owned);
         self.tasks.visual = None;
         match input.and_then(|(_, v)| {
-            ensure!(v.is_object(), "请选择 Journal 或原生报告 JSON");
-            let lines = pages::solver::result(&v).ok().filter(|_| v["actions"].is_array())
+            ensure!(v.is_object(), "请选择部署方案、Journal 或原生报告 JSON");
+            if v.get("plan").is_some() && v.get("frames_per_second").is_some() {
+                let (sheet, lines) = pages::battle_plan::Sheet::parse(&v)?;
+                self.battle.step = 0;
+                return Ok((Some(visual::Visual::Battle(sheet)), lines));
+            }
+            let lines = pages::replay_report::result(&v).ok().filter(|_| v["actions"].is_array())
                 .unwrap_or_else(|| preview(&v, 180));
-            Ok((visual::Visual::solver(&v), lines))
+            Ok((visual::Visual::replay(&v), lines))
         }) {
             Ok((visual, lines)) => {
                 self.tasks.visual = visual;
@@ -686,7 +686,7 @@ impl Desktop {
                 self.tasks.status = format!("{e:#}");
             }
         }
-        self.tasks.remember_tool_result();
+        self.remember_result();
         cx.notify();
     }
     fn local_service(&mut self, cx: &mut Context<Self>) {
@@ -897,7 +897,7 @@ fn run() -> Result<()> {
             gpui_component::init(cx);
             let appearance = appearance::load(&repo);
             appearance.apply(cx);
-            let preferred = size(px(1100.), px(800.));
+            let preferred = size(px(1096.), px(736.));
             let initial = cx.primary_display().map_or(preferred, |display| {
                 let screen = display.bounds().size;
                 size(preferred.width.min(screen.width * 0.88), preferred.height.min(screen.height * 0.83))
@@ -917,7 +917,7 @@ fn run() -> Result<()> {
                     window_min_size: Some(size(px(560.).min(initial.width), px(400.).min(initial.height))),
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("DoctorateNext · 桌面控制台".into()),
+                        title: Some("DoctorateNext".into()),
                         ..Default::default()
                     }),
                     ..Default::default()

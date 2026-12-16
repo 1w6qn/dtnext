@@ -53,7 +53,7 @@ impl Desktop {
         let token = self.history.catalog_token(&row.id);
         Button::new(key)
             .w_full().min_w_0().h(px(88.)).px_2().justify_start()
-            .bg(p.panel).border_1().border_color(p.border.opacity(0.55)).rounded_sm()
+            .bg(p.panel).border_1().border_color(p.border.opacity(0.3)).rounded_lg()
             .tooltip(format!("{} · {}", row.name(), row.id))
             .disabled(self.tasks.busy())
             .child(
@@ -81,16 +81,42 @@ impl Desktop {
 
     pub(crate) fn featured_history(&self, cx: &mut Context<Self>) -> Option<Div> {
         let rows = self.history.catalog.rows().filter(|rows| !rows.is_empty())?;
-        let mut recent: Vec<_> = rows.iter().collect();
-        recent.sort_unstable_by_key(|row| (std::cmp::Reverse(row.end), &row.id));
+        let columns = self.workspace.columns(232., 3);
+        let cap = usize::from(columns);
+        let mut recent: Vec<&Activity> = Vec::with_capacity(cap + 1);
+        for item in rows {
+            let at = recent.partition_point(|r| (std::cmp::Reverse(r.end), &r.id) < (std::cmp::Reverse(item.end), &item.id));
+            if at < cap {
+                recent.insert(at, item);
+                recent.truncate(cap);
+            }
+        }
         Some(div().flex().flex_col().gap_3()
-            .child(crate::window::section_heading(self.appearance.palette(), "02", "最近结束的活动"))
-            .child(div().flex().flex_wrap().gap_2().children(
-                recent.into_iter().take(3).enumerate().map(|(i, row)| {
+            .child(crate::window::section_heading(self.appearance.palette(), "最近结束的活动"))
+            .child(div().grid().grid_cols(columns).gap_2().children(
+                recent.into_iter().enumerate().map(|(i, row)| {
                     div().flex_basis(px(208.)).flex_grow().min_w_0()
                         .child(self.activity_button(("featured-history", i), row, format!("{} 结束", date(row.end, "%Y.%m.%d")), cx))
                 }),
             )))
+    }
+
+    pub(crate) fn history_workspace_section(&self) -> usize {
+        (self.history.activity().is_some() as usize) * 2 + self.history.saved.is_some() as usize
+    }
+
+    pub(crate) fn history_return_label(&self) -> Option<&'static str> {
+        self.history.activity()?;
+        Some(if self.history.restored_slot().is_some() { "已有存档" } else { "活动目录" })
+    }
+
+    pub(crate) fn back_to_history(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.busy() { return; }
+        self.history.selected = None;
+        self.history.slot_generation += 1;
+        if let Some(saved) = &mut self.history.saved { saved.opened = None; }
+        self.history.flow.clear();
+        cx.notify();
     }
 
     pub(crate) fn render_history(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -298,17 +324,6 @@ impl Desktop {
         let restored = self.history.restored_slot();
         let slot = restored.map_or_else(|| self.value(Field::HistorySlot, cx), |slot| slot.name.clone());
         let checked_slot = verified;
-        let back_label = if restored.is_some() { "返回已有存档" } else { "返回活动目录" };
-        let back = button("history-back", back_label, false, !busy)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.history.selected = None;
-                this.history.slot_generation += 1;
-                if let Some(saved) = &mut this.history.saved {
-                    saved.opened = None;
-                }
-                this.history.flow.clear();
-                cx.notify();
-            }));
         let cover = self.activity_thumbnail(row, 80., 96.);
         let heading = div().flex_1().min_w_0().flex().flex_col().gap_1()
             .child(div().text_sm().text_color(p.muted).child(format!("{} · {}", row.kind_label(), row.id)))
@@ -320,7 +335,6 @@ impl Desktop {
                 "领奖截止　{}（北京时间）", date(row.reward_end, "%Y-%m-%d %H:%M")
             ))));
         let mut view = div().w_full().max_w(px(680.)).min_w_0().flex().flex_col().gap_2()
-            .child(div().flex().child(back))
             .child(div().min_w_0().flex().items_center().gap_3().p_3()
                 .bg(p.panel).border_1().border_color(p.border).rounded_lg().child(cover).child(heading));
         let choice = |id: &'static str, label: &'static str, selected, enabled| {

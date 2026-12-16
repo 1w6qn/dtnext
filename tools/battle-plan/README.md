@@ -1,0 +1,138 @@
+# DTNext 离线战斗规划器
+
+给定本地资源、关卡和可用干员，输出一份按帧排列的部署与技能表。可用一条命令解静态图、按毫秒预算求当前最优，也可以让进程常驻，逐帧接收新观测。没有服务端、登录、联网或客户端控制依赖，不写入游戏目录、资源或存档。
+
+**先看 `quality` 和 `warnings`。** `perfect` 只代表在当前离散格点模型内全歼、零漏敌。`client_verified` 恒为 `false`。即使没有额外关卡警告，也不等价于真实客户端验收、帧级复刻或全局最优。
+
+## 一分钟上手
+
+**桌面**：按 `Ctrl+K` 搜「战斗规划」，打开「离线规划」。选择拥有配套关卡资源的发布，默认关卡是 `H8-4`，也可手动换关。选「静态搜索」或时间预算，再点「生成部署图」。可逐步查看动作，用「复验上次方案」核对原始结果。默认阵容为满级基础池；想按自己的干员规划，请先「导入干员」，再切回「离线规划」选择「本次导入名单」。[客户端演习](../il2cpp-bridge/docs/client-solver.md)单独启动，不会自动接手模型方案。
+
+**默认关卡**：不带子命令运行等价于 `solve --stage H8-4`。单关命令可省略 `--stage`，但读取方案库时仍要明确指定关卡。H8-4（`hard_08-04`）含保护目标；现有模型会显示基础地形，返回 `unsupported` 和 `protected_or_unharmful_target`，不生成方案或自动改跑其他关卡。下面用显式指定的 1-7 演示生成和复验。
+
+**命令行**：在主仓库根目录用 PowerShell 7，复用主工作区的工具链与构建目录。已有本地依赖时可加 `--offline`。
+
+```powershell
+. ./scripts/env.ps1
+cargo build --locked -p dtnext-planner --bin dtnext-planner
+$p = Join-Path $PWD 'target/debug/dtnext-planner.exe'
+$resource = @('--resources','data/resources','--cache','data/resource-cache/bundles')
+# 缓存覆盖不足时，可加同版本本机游戏安装目录：
+# $resource += @('--game','D:/Games/Arknights')
+& $p @resource solve                 # 默认 H8-4
+& $p @resource catalog
+& $p @resource solve --stage 1-7 --compact --sheet --out tmp/first.json
+& $p @resource verify --plan tmp/first.json
+& $p @resource margin --plan tmp/first.json --frames 60
+```
+
+- 默认取当前发布；`--release` 接完整发布 ID。`catalog --prefix main_` 查看关卡，`catalog --operators` 查看可用干员和排除原因。`--stage` 优先精确 stageId，其次唯一普通难度关卡代码。突袭、复刻或同码冲突请传完整 ID，包含 `#` 的 ID 在 Shell 里加引号。
+- `inspect --stage 1-7` 查看地图、敌人、波次、费用和当前局面；`show --plan tmp/first.json` 会重新验算并打印操作表。地图从上到下绘制，坐标 `(row,col)` 原点在**左下**，从 0 开始。方向为 `right/up/left/down`，30 帧/秒。
+- `--compact` 尝试删部署，再分组删技能。每次删减必须重新通过完整复验；不承诺动作数最少。`margin` 测试将所有后续动作整体延迟 1…N 帧，又逐个动作边界模拟停顿 N 帧。超过 512 个边界时均匀抽样，检查 `all_boundaries_tested`。输入范围 1–180 帧，只用于模型零漏敌方案。
+- `--out` 用同目录临时文件、刷盘和硬链接发布，要求父目录已存在且文件系统支持硬链接；不会覆盖原文件。重跑时换新文件名。省略 `--sheet` 可直接读 JSON；重放以 `plan` 为准，`guide` 仅作显示。
+
+## 自有阵容与临场调整
+
+不传 `--roster` 使用可获得干员的最高精英阶段、满级**基础属性**、可识别的一技能 7 级，不是满信赖、满潜或全模组。指定 `--roster file.json` 可传下列格式，或仅含 `troop.chars` / `user.troop.chars` 的脱敏本地快照。快照读取 `charId/evolvePhase/level/mainSkillLvl/defaultSkillIndex` 和所选技能的 `unlock/specializeLevel`；`defaultSkillIndex` 从零计数，`-1` 为关闭。不要传含账号凭据的整个存档。
+
+手写 `operators` 中，`skill` 从 1 开始（省略用 S1），`skill_level` 1–7 为通用等级、8–10 对应专精 1–3；不指定技能槽时，`skill_level` 省略或 0 表示关闭。根据资源中的解锁门槛核验所选槽位和培养等级。技能语义不能可靠模拟时，保留普通攻击、标注 `selected_skill_not_simulated`，不会替换成别的技能。不支持的职业分支记入 `catalog --operators` 的 `omitted`。
+
+```json
+{"operators":[{"id":"char_347_jaksel","phase":2,"level":70,"skill_level":7},{"id":"char_002_amiya","phase":2,"level":80,"skill_level":7}]}
+```
+
+```powershell
+& $p @resource solve --stage 3-8 --budget-ms 30 --attempts 512
+& $p @resource checkpoint --plan tmp/first.json --tick 6 --out tmp/frame.json
+& $p @resource inspect --stage 1-7 --observation tmp/frame.json
+& $p @resource solve --stage 1-7 --observation tmp/frame.json --budget-ms 16
+```
+
+`checkpoint` 先验证原计划，再把截至该帧的操作并入不可改写的前缀。校正不会随下一帧漂移，会保留原始时间和旧校正。重规划只返回未来动作，不重复执行前缀。生成的快照含 `identity`，绑定关卡、分支、资源发布和阵容；不匹配会拒绝。手写观测可省略它。精确匹配已验证计划的执行前缀时，优先复验其余动作，防止多余的晚部署。
+
+| 观测字段 | 含义 |
+| --- | --- |
+| `tick` | 已结算的当前帧，默认 0，不能在战斗结束后 |
+| `committed` | 已部署数组，元素 `{tick,operator,row,col,facing}`，严格递增 |
+| `skills` | 已开技能数组，元素 `{tick,operator}`，严格递增，不能与部署同帧 |
+| `dp`、`operator_hp`、`enemy_hp` | 可选的当帧费用与血量校正。键分别为在场干员 ID 或存活敌人的出现序号（按波次、片段、动作、同批序号，在时间排序前编号）；查看 `inspect.observed`。血量必须为正且不超过上限 |
+| `history` | 早于当前帧、严格递增的 `{tick,dp?,operator_hp?,enemy_hp?}` 校正，最多 1024 条 |
+| `disabled`、`blocked_tiles` | 当前不可再选择的干员 ID 数组、不可再部署的 `[[row,col],...]`。不能重复、占用已部署格或重复禁用已用干员 |
+
+未给字段用默认值，未知观测字段、无效坐标、重复部署、费用不足、超编或错误时序会被拒绝。空的中间观察时刻只推进连续量，不额外触发攻击、治疗或事件戳。
+
+## 预算与流式规划
+
+`solve` 的 `--budget-ms` 从关卡准备前计时，含路径、布阵、已提交前缀、搜索与计划复验，不含进程启动、目录载入（另报 `catalog_us`）、读取可选输入文件、输出和操作表的额外复验。默认无墙钟预算，但有 `--attempts 128` 上限、`--seed 0`，首份过验的零漏方案即停。相同发布、输入、程序和尝试上限，不加时限便于复现。深搜可设 `--attempts 4096`：每 512 个候选切换一次局部优化目标，从击杀数量、第一处漏敌的时刻与剩余生命、剩余耐久等角度搜索不同开局。全局榜只采纳真正通过复验的改进。
+
+持续规划应改用 `stream`，等 `ready` 后每行发送一条 UTF-8 JSON。先前观测可作启发，不能直接成为新结果。
+
+```powershell
+@(
+  '{"revision":1,"budget_ms":16,"observation":{"tick":0}}',
+  '{"revision":2,"budget_ms":16,"observation":{"tick":2,"dp":12,"blocked_tiles":[[3,1]]}}'
+) | & $p @resource stream --stage 1-7
+```
+
+1. `revision` 用严格递增的正整数。新请求 `accepted` 后旧候选立即作废。消费者也应按修订号过滤，仅采纳最新 `result`；中间改进可合并，`stop:null` 不是终态。末条输入未换行也可在 EOF 处理，EOF 等待最后一条完成。
+2. `{"cancel":2}` 取消当前修订，`{"quit":true}` 主动中断并退出。陈旧版本、格式错误、超过 1 MiB 的行等返回 `error`，后续可继续。若处理新观测时已耗尽预算，发 `accepted` 再发空的 `deadline`，不得沿用上一版。
+3. `quality:perfect` 为模型零漏；`cleared` 为仍有生命但漏敌；`partial` 只供诊断。`plan:null` 表示没有及时通过复验的候选。`stop:deadline` 可保留本轮已通过复验的最佳结果；`exhausted` 是达到搜索上限，不是无解证明；`unsupported` 见 `reason`。
+4. 单次流式预算 1–86400000 ms，从解析该行前起算，预留 `min(预算/4,400µs)`。I/O、系统调度和抢占会影响端到端耗时；属于协作式时限，不是硬实时保证。用 `stream/Measure-Stream.ps1` 同时测管道、首次过验和控制器时间，`-TickSpan 1` 可测相同局面热启动。
+
+```powershell
+pwsh -NoProfile -File tools/battle-plan/stream/Measure-Stream.ps1 -Planner $p -Stage 3-8 -Resources data/resources -Cache data/resource-cache/bundles -Warmup 1 -WarmupBudgetMs 100 -BudgetMs 5 -Samples 200 -TickSpan 1
+```
+
+原生集成：`Catalog::open(Settings { ... })` 读取一次，`prepare` 或 `prepare_variant` 的 `Arc<Prepared>` 可共享。`Prepared::plan(obs, options, &budget, callback)` 每次改进同步回调，回调应非阻塞。`rolling()` 返回常驻流；用同一个 `Budget` 调用 `Job::new` 并 `submit`，按 `wait` / `is_current` 检查修订。连续输入用 `RollingInput::new(prepared)` 的 `job`：缓存最近一个已验证时刻，只在历史校正和已执行操作完整匹配时，从这里推演新前缀；回退、早期改动自动从开局计算，绝不免去未来动作的逐条复验。独立的 `stream/` crate 只用标准库，可单独复用；其 `plan-stream-bench` 是合成负载，不代表关卡表现。
+
+## 显式随机分支
+
+普通求解遇到可见随机组返回 `random_spawn_group`，绝不默认全出、全跳或只取最容易的选项。`--rogue` 额外索引集成战略主题表，只推演资源给出的基础局面，不引入某次探索的藏品、难度、局外加成或随机数。
+
+```powershell
+& $p @resource --rogue variants --stage ro1_n_1_1
+& $p @resource --rogue solve --stage ro1_n_1_1 --variant 0 --sheet
+& $p @resource --rogue robust --stage ro1_n_1_1 --rounds 12 --out tmp/across.json
+& $p @resource --rogue verify --plan tmp/across.json --all-variants
+```
+
+- `variants` 给出按波次、片段、组名排序的各组选项、权重、时刻、路线和同包动作。每组假定选一项，组内保留资源顺序、空项与零权重项；同一个片段内的关联包联动。选项下标为 `floor(variant/stride) % options.length`，从 0 开始。重复包锚点、无锚包或不支持的随机动作会被拒绝。`inspect`、`solve`、`stream` 都支持固定 `--variant`。
+- `robust` 从一个分支求解，再将**完全相同**的部署、朝向和技能时间戳送入其他分支，先探测各组首尾变化与已有反例，再穷举其余组合。若较短的分支在计划末尾执行前已结束，尝试裁去多余动作后从头复验所有分支；不容许跳过未执行的操作。失败分支作为下一轮搜索起点。跨分支、跨轮共享同一 `--budget-ms`。最多枚举 4096 种组合；中途失败、超时或无法完整验证时不会冒充通用解。`--attempts` 为每轮候选上限。
+- 普通 `verify` 只检查计划绑定的分支。`verify --all-variants` 从原始数据重新穷举，不信任之前的证书，限无前缀、无校正的新局。失败时同时返回反例和非零退出码。`digest` 覆盖每一个分支的完整终局。此处不推断游戏内的选取概率、刷新规则、随机种子或装置逻辑；即使所有组合都通过，也只证明这个假设模型内的鲁棒性。
+
+## 扫关、断点与结果解释
+
+```powershell
+& $p @resource sweep --prefix main_ --jobs 4 --attempts 2048 --detail --out-dir tmp/main-plans
+& $p @resource --rogue sweep --prefix= --jobs 4 --budget-ms 250 --robust-rounds 4 --detail --out-dir tmp/all-plans
+# 已有方案直接按关卡取用，不必手动寻找带哈希的文件名：
+& $p @resource show --library tmp/main-plans --stage 1-7
+& $p @resource margin --library tmp/main-plans --stage 1-7 --frames 6
+& $p @resource --rogue verify --library tmp/all-plans --stage ro1_n_1_1 --all-variants
+```
+
+`verify`、`show`、`margin`、`checkpoint` 接受两种互斥输入：`--plan 文件`，或者 `--library 方案库目录 --stage 关卡`。后者按关卡 ID、模型、资源发布、内容包和阵容精确查找，找不到会报错，不会降级到其他版本；取出后仍要严格复演。用自选阵容扫关时，读取也要带相同的 `--roster`。单份展示、迟按分析和观测前缀只对应计划绑定的那条分支；要复验全部假设组合请用 `verify --all-variants`。
+
+`--robust-rounds` 默认 0。给正数时，扫关遇到随机组会在原关卡截止时间内追加最多这么多轮跨分支搜索；续跑时也重新穷举，只有完整复验证书才会计入 `all_branch_perfect`，`certified_variants` 为这些证书覆盖的组合数之和。`model_perfect` 已含这些关卡，不能再相加。`outcome` 只描述绑定的起始分支，全部分支的上下界见保存文件的 `certificate`。
+
+按 stageId 前缀并行，每关独立预算。`--prefix=` 包含所有非纯剧情记录，包括本机没有关卡文件的条目；默认 `main_`。只保存每关一个过验零漏解。重跑相同目录先复验旧解，`resumed` 不重复搜索，不篡改或覆盖损坏文件；`error` 需检查具体原因。`records` 是候选条目总数，`modeled_records` 扣除无法建模和错误，`states` 区分搜尽、过验、未支持和截止；`perfect_without_stage_warnings` 仅表示没有额外的关卡警告。各分母不能混用。详细输出在 `records_detail`。
+
+## 一键精简方案库
+
+```powershell
+& $p @resource --rogue polish --library tmp/all-plans --out-dir tmp/short-plans --jobs 4 --atlas tmp/plans.html
+& $p @resource show --library tmp/short-plans --stage 1-7
+```
+
+可选的 `--atlas` 导出一份本地 HTML 关卡手册。双击打开，不需要服务器、浏览器扩展或联网。可用关卡代码、关卡名、干员名或 ID 筛选；按 `/` 聚焦搜索，`←` / `→` 逐步查看位置、朝向、技能与帧数。点部署编号可定位对应操作。可在文件地址末尾附加 `#1-7` 直达关卡，`#1-7@2` 定位到第 2 步。部署图标记截至该步的放置位置，不预测当前存活状态。图册不引用游戏图片或本地目录，不包含账号，但会记录用到的干员、操作和阵容指纹，分享前请留意。图册目标必须是未占用的 `.html` 文件；任一方案处理失败时不生成整册。
+
+`polish` 只处理输入库中与当前资源、阵容匹配且从开局规划的零漏敌解，支持 `--prefix`。先重新复演，固定时刻逐步删减部署和开技能；只在仍然零漏且阵亡不增时采用短版。跨分支计划保持动作不变，重新枚举全部分支并生成当前模型的复演摘要。这里不承诺最少部署，也不把操作减少当作实机成功率提升。
+
+输出目录不能与输入目录相同。每份方案单独完整写出，保留来源指纹。中途停止后，重跑会重新验算并比对，已有内容相同则跳过写入，冲突文件不覆盖。`verified` 是成功输出或确认一致的数量，`before` / `after` 是对应的部署和技能总数，`errors` 列出失败项，非空时进程返回失败。
+
+## 实现与边界
+
+- 按发布清单、资源版本、包哈希、关卡原始内容 SHA-256、干员池哈希、模型版本和可选分支绑定解。安装目录以自身清单和文件长度匹配；本地缓存另校验 SHA-256 与清单条目指纹，跨发布仅允许下载顺序字段不同。资源清单匹配不等于游戏安装目录的密码学完整性证明。原始游戏资源不随工具分发。
+- 利用实际表结构、波次和地图解析路径、可部署掩码、难度符文与隐藏组。PC 的 `UseExtraRoute` 和 `AdvancedBuildableMask` 不能按内存声明直接当作序列化字段；启动时对全部可读包交叉验证动作布局，歧义或冲突拒绝。读图时翻转地图矩阵一次，处理步行、飞行、等待、消失及重现。
+- 用路线压力、护甲与覆盖、费用曲线、治疗和阻挡筛选可行位置；轮换初始策略，按首次漏敌、阵亡和时间窗修正。事件引擎跳过无动作帧。搜索器提出顺序，复验器固定原时间逐条执行，核对身份、指纹与终局。两者共用同一格点战斗内核，这是可重复性校验，不是独立原生裁判。
+- 目前不支持撤退重部署、完整天赋与职业特性、精确动画与弹道、所有技能/装置/地形、首领转阶段、条件支线和保护平民。按数据模板识别部分自动回费、单技能攻防/攻速窗口和攻击触发强化。某些无条件阻挡规则来自图鉴完整句式，会明确警告。特殊胜利条件、固定阵容、无地图或不可达路径等会明确拒绝。不要把 `perfect` 当作真实战斗保证。

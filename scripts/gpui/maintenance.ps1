@@ -18,8 +18,8 @@ Remove-Item Env:RUSTC,Env:RUSTC_WRAPPER,Env:RUSTC_WORKSPACE_WRAPPER,Env:CARGO_BU
 Push-Location -LiteralPath $repo
 try {
     $options = if($Kind -eq 'tools'){
-        @('build','--offline','--locked','-p','dtnext-bin','-p','dtnext-base-plan','-p','data-package',
-          '--bin','dtnext','--bin','dtnext-base-plan','--bin','data-package')
+        @('build','--offline','--locked','-p','dtnext-bin','-p','dtnext-base-plan','-p','dtnext-planner','-p','data-package',
+          '--bin','dtnext','--bin','dtnext-base-plan','--bin','dtnext-planner','--bin','data-package')
     }else{
         @('build','--offline','--locked','-p','il2cpp-bridge','--lib','--bin','il2cpp-bridge')
     }

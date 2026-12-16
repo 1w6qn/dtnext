@@ -3,7 +3,7 @@ use gpui::{
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable,
+    Disableable, Sizable,
     button::{Button, ButtonVariants},
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
@@ -18,7 +18,7 @@ pub(crate) fn button(
     primary: bool,
     enabled: bool,
 ) -> Button {
-    let button = Button::new(id).label(title).rounded_sm().disabled(!enabled);
+    let button = Button::new(id).label(title).rounded_md().compact().disabled(!enabled);
     if primary { button.primary() } else { button }
 }
 
@@ -26,11 +26,8 @@ pub(crate) fn page_title(title: impl Into<SharedString>) -> gpui::Div {
     div().flex_none().whitespace_nowrap().text_2xl().font_weight(FontWeight::BOLD).child(title.into())
 }
 
-pub(crate) fn section_heading(p: crate::appearance::Palette, number: &'static str, title: &'static str) -> gpui::Div {
-    div().flex().items_center().gap_3().font_weight(FontWeight::SEMIBOLD)
-        .child(div().text_sm().text_color(p.accent).child(number))
-        .child(title)
-        .child(div().flex_1().h(px(1.)).bg(p.border.opacity(0.6)))
+pub(crate) fn section_heading(p: crate::appearance::Palette, title: &'static str) -> gpui::Div {
+    div().text_sm().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(title)
 }
 
 pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
@@ -40,8 +37,6 @@ pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
     cx: &Context<Desktop>,
     select: impl Fn(&mut Desktop, T, &mut Context<Desktop>) + Copy + 'static,
 ) -> gpui::Div {
-    use gpui_component::Selectable;
-
     let theme = gpui_component::Theme::global(cx);
     div()
         .flex()
@@ -49,18 +44,15 @@ pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
         .flex_wrap()
         .min_w_0()
         .gap_1()
-        .border_b_1()
-        .border_color(theme.border)
+        .gap_y_1()
         .children(tabs.into_iter().map(|(tab, id, label)| {
             let selected = tab == current;
             button(id, label, false, enabled)
                 .ghost()
-                .selected(selected)
                 .px_3()
-                .rounded_none()
-                .border_0()
+                .text_color(theme.muted_foreground)
                 .when(selected, |item| item.bg(theme.selection).text_color(theme.foreground)
-                    .border_b_2().border_color(theme.ring).font_weight(FontWeight::SEMIBOLD))
+                    .font_weight(FontWeight::SEMIBOLD))
                 .on_click(cx.listener(move |ui, _, _, cx| select(ui, tab, cx)))
         }))
 }
@@ -76,8 +68,11 @@ pub(crate) fn secondary_menu<T: Clone + PartialEq + 'static>(
 ) -> impl IntoElement {
     let owner = cx.weak_entity();
     let active = selected.as_ref().is_some_and(|value| choices.iter().any(|(key, _, _)| key == value));
+    let label = label.into();
     Button::new(id)
-        .label(label)
+        .compact().rounded_md()
+        .label(label.trim_end_matches(" ▾").to_owned())
+        .dropdown_caret(true)
         .when(active, |button| button.outline())
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu.scrollable(true).max_h(px(255.)).max_w(px(320.));
@@ -115,13 +110,12 @@ pub(crate) fn card(
         .min_w(px(0.))
         .gap_3()
         .p_4()
-        .rounded_sm()
+        .rounded_lg()
         .bg(theme.popover)
         .border_1()
-        .border_color(theme.border.opacity(0.55))
+        .border_color(theme.border.opacity(0.34))
         .child(div().flex().flex_col().gap_1()
             .child(div().flex().items_center().gap_2().text_lg().font_weight(FontWeight::SEMIBOLD)
-                .child(div().w(px(3.)).h(px(16.)).flex_none().bg(theme.ring))
                 .child(title.into()))
             .when(!note.is_empty(), |header| header.child(
                 div().text_sm().text_color(theme.muted_foreground).child(note),
@@ -185,15 +179,15 @@ impl Page {
         }
     }
 
-    fn title(self) -> &'static str {
+    pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Launch => "开始游戏",
+            Self::Launch => "启动游戏",
             Self::History => "历史活动",
             Self::Backups => "备份与导入",
-            Self::SaveLibrary => "存档",
+            Self::SaveLibrary => "我的存档",
             Self::Official => "官服账号",
-            Self::Tools => "玩法工具",
-            Self::Solve => "战斗求解",
+            Self::Tools => "工具箱",
+            Self::Solve => "战斗规划",
             Self::Replay => "回放检查",
             Self::Planner => "基建规划",
             Self::Story => "剧情阅读",
@@ -209,141 +203,7 @@ impl Page {
 }
 
 impl Desktop {
-    fn open_section(&mut self, page: Page, cx: &mut Context<Self>) {
-        if page == Page::SaveLibrary {
-            self.open_save_overview(cx);
-        } else {
-            self.navigate(page, cx);
-        }
-    }
-
-    fn navigation(&self, active: Page, width: gpui::Pixels, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        use crate::game_ui::glyph;
-
-        let p = self.appearance.palette();
-        let compact = width < px(770.);
-        let sections = if self.management_only {
-            [
-                (Page::Releases, "game-ui/base.svg"),
-                (Page::Server, "game-ui/play.svg"),
-                (Page::SaveLibrary, "game-ui/save.svg"),
-                (Page::Backups, "game-ui/history.svg"),
-                (Page::Planner, "game-ui/tools.svg"),
-            ]
-        } else {
-            [
-                (Page::Launch, "game-ui/play.svg"),
-                (Page::SaveLibrary, "game-ui/save.svg"),
-                (Page::Official, "game-ui/operator.svg"),
-                (Page::History, "game-ui/history.svg"),
-                (Page::Tools, "game-ui/tools.svg"),
-            ]
-        };
-        let nav_item = |page: Page, icon| {
-            let selected = active == page;
-            let color = if selected { p.accent } else { p.text };
-            Button::new(page.title()).ghost().rounded_sm()
-                .when(compact, |item| item.px_2().h(px(36.)))
-                .when(!compact, |item| item.w_full().h(px(48.)).justify_start().px_3())
-                .when(selected, |item| item.bg(p.selected)
-                    .when(compact, |item| item.border_b_2())
-                    .when(!compact, |item| item.border_l_4())
-                    .border_color(p.accent))
-                .child(div().flex().items_center().gap_3().text_color(color)
-                    .when(!compact, |row| row.child(glyph(icon, if selected { color } else { p.muted }, 21.)))
-                    .child(div().when(selected, |label| label.font_weight(FontWeight::SEMIBOLD)).child(page.title())))
-                .on_click(cx.listener(move |ui, _, _, cx| ui.open_section(page, cx)))
-        };
-        let theme_action = if self.appearance.is_light() { "切换深色" } else { "切换浅色" };
-        let theme = Button::new("quick-appearance").ghost().compact().tooltip(theme_action)
-            .when(!compact, |button| button.w_full().justify_start().px_3())
-            .child(glyph("game-ui/appearance.svg", p.muted, 19.))
-            .when(!compact, |button| button.child(div().text_sm().text_color(p.muted).child(theme_action)))
-            .on_click(cx.listener(|ui, _, win, cx| {
-                use crate::appearance::Appearance;
-                let next = if ui.appearance.is_light() { Appearance::DeepSea } else { Appearance::Daylight };
-                ui.apply_appearance(next, win, cx);
-            }));
-
-        let nav = div().id("navigation").flex_none().flex().gap_1().bg(p.panel).border_color(p.surface);
-        nav.when(compact, |nav| nav.flex_wrap().items_center().px_2().py_1().border_b_1())
-            .when(!compact, |nav| nav.w(px(196.)).flex_col().p_3().border_r_1().overflow_y_scroll()
-                .child(div().flex().items_center().gap_2().px_1().pt_2().pb_5().mb_3()
-                    .border_b_1().border_color(p.border.opacity(0.55))
-                    .child(div().size(px(34.)).flex_none().flex().items_center().justify_center()
-                        .rounded_sm().bg(p.primary).child(glyph("game-ui/brand.svg", p.on_primary, 26.)))
-                    .child(div().flex().flex_col()
-                        .child(div().text_base().font_weight(FontWeight::BOLD).child("DoctorateNext"))
-                        .child(div().text_xs().text_color(p.muted)
-                            .child(if self.management_only { "服务管理" } else { "游戏启动器" })))))
-            .children(sections.map(|(page, icon)| nav_item(page, icon)))
-            .when(!compact, |nav| nav.child(div().flex_1().min_h(px(16.)).mb_1()
-                .border_b_1().border_color(p.surface)))
-            .when(!self.management_only, |nav| nav.child(nav_item(Page::Settings, "game-ui/settings.svg")))
-            .when(compact, |nav| nav.child(div().flex_1()))
-            .child(theme)
-    }
-
-    pub(crate) fn workspace_back(&mut self, cx: &mut Context<Self>) {
-        let target = self.subpage_return.unwrap_or_else(|| self.page.section());
-        if target == Page::Settings && self.subpage_return.is_none() {
-            self.open_maintenance_settings(cx);
-        } else {
-            self.navigate(target, cx);
-        }
-    }
-
-    fn workspace_back_bar(&self, target: Page, cx: &mut Context<Self>) -> gpui::Div {
-        let p = self.appearance.palette();
-        let parent = if self.subpage_return.is_none() && target == Page::Settings {
-            "维护"
-        } else {
-            target.title()
-        };
-        div().flex().flex_none().items_center().gap_2().px_3().py_2()
-            .border_b_1().border_color(p.surface)
-            .child(Button::new("back-tools").ghost().compact().tooltip(format!("返回{parent}"))
-                .child(crate::game_ui::glyph("game-ui/back.svg", p.accent, 16.))
-                .child(div().text_sm().text_color(p.accent).child(parent))
-                .on_click(cx.listener(|ui, _, _, cx| ui.workspace_back(cx))))
-            .child(div().w(px(1.)).h(px(14.)).bg(p.border))
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(self.page.title()))
-            .when(matches!(self.page, Page::Solve | Page::Planner | Page::Releases), |row| {
-                row.when_some(self.releases.get(self.selected), |row, release| {
-                    row.child(div().flex_1().min_w_0().truncate().text_right().text_xs()
-                        .text_color(p.muted).child(format!("PC {} · {}", release.client, release.assets)))
-                })
-            })
-    }
-
-    fn tools_home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        let p = self.appearance.palette();
-        let width = window.viewport_size().width;
-        let columns = if width < px(540.) { 1 } else if width < px(1040.) { 2 } else { 3 };
-        let heading = |number, title| section_heading(p, number, title);
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(page_title("玩法工具"))
-            .child(heading("01", "战斗分析"))
-            .child(
-                div().grid().grid_cols(std::cmp::min(columns, 2)).gap_3().children([
-                    ("tool-battle", "战斗求解", "选关并配置演习任务", "game-ui/battle.svg", Page::Solve),
-                    ("tool-replay", "回放检查", "检查代理录像", "game-ui/replay.svg", Page::Replay),
-                ].map(|(id, label, hint, icon, page)| self.game_tile(id, label, hint, icon, page, cx))),
-            )
-            .child(heading("02", "日常与社交").mt_2())
-            .child(
-                div().grid().grid_cols(columns).gap_3().children([
-                    ("tool-base", "基建规划", "比较排班方案与收益", "game-ui/base.svg", Page::Planner),
-                    ("tool-story", "剧情阅读", "搜索并阅读本机剧情", "game-ui/story.svg", Page::Story),
-                    ("tool-friends", "好友", "查看本机服好友与申请", "game-ui/friends.svg", Page::Friends),
-                ].map(|(id, label, hint, icon, page)| self.game_tile(id, label, hint, icon, page, cx))),
-            )
-    }
-
-    fn apply_appearance(
+    pub(crate) fn apply_appearance(
         &mut self,
         next: crate::appearance::Appearance,
         window: &mut Window,
@@ -553,7 +413,7 @@ impl Desktop {
                             },
                             false,
                             true,
-                        )
+                        ).small().ghost()
                         .on_click(cx.listener(|ui, _, _, cx| {
                             ui.task_details = !ui.task_details;
                             cx.notify();
@@ -589,15 +449,28 @@ impl Desktop {
     }
 }
 
-impl Render for Desktop {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if window.focused(cx).is_none() {
-            self.workspace_focus.focus(window);
+impl Desktop {
+    fn page_body(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let p = self.appearance.palette();
+        if self.showing_report() && let Some(result) = self.tasks.results.get(&self.page) {
+            return div().flex().flex_col().min_w_0().gap_3()
+                .when_some(result.visual.as_ref(), |view, visual| view.child(visual.render(p, self.battle.step, self.workspace.content_width(), cx)))
+                .child(card(cx, "执行摘要", result.status.clone())
+                    .when_some(result.directory.clone(), |panel, dir| {
+                        panel.child(div().flex().child(
+                            button("tool-report", "打开报告目录", false, true)
+                                .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&dir))),
+                        ))
+                    })
+                    .when(!result.lines.is_empty(), |panel| panel.child(
+                        div().id("tool-result-lines").max_h(self.viewport_list_height(310.))
+                            .overflow_y_scrollbar().flex().flex_col().gap_1()
+                            .children(result.lines.iter().map(|line| div().text_sm().child(line.clone()))),
+                    )));
         }
-        self.flush_official_password(window, cx);
-        let main = match self.page {
+        match self.page {
             Page::Launch => self.render_launch(window, cx),
-            Page::Tools => self.tools_home(window, cx),
+            Page::Tools => self.render_toolkit(cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
             Page::History => self.render_history(window, cx),
@@ -613,119 +486,47 @@ impl Render for Desktop {
             Page::Client => self.render_client_workspace(cx),
             Page::Server => self.render_server(cx),
             Page::Settings => self.render_settings(cx),
-        };
-        let fill_results = self.page == Page::SaveLibrary && self.inventory_workspace();
-        let section = self.page.section();
-        let back_target = self.subpage_return.unwrap_or(section);
-        let viewport = window.viewport_size();
-        let compact = viewport.width < px(770.);
+        }
+    }
+}
+
+impl Render for Desktop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if window.focused(cx).is_none() {
+            self.workspace_focus.focus(window);
+        }
+        self.flush_official_password(window, cx);
+        self.workspace.measure(self.page, window);
         let p = self.appearance.palette();
-        let active = if self.management_only { self.page } else { back_target.section() };
-        let sidebar = self.navigation(active, viewport.width, cx);
-        let managed = matches!(
-            self.page,
-            Page::Server | Page::Backups | Page::SaveLibrary | Page::Releases | Page::Settings
-        );
-        let subsection = match self.page {
-            Page::SaveLibrary => self.save_workspace_section(),
-            Page::Official => self.official.workspace_section(),
-            Page::Client => self.client_panel as usize,
-            Page::Settings => self.settings_tab as usize,
-            Page::Solve => self.solve_import as usize,
-            Page::Replay => self.replay_import as usize,
-            _ => 0,
+        let inset = self.workspace.inset();
+        let header = self.workspace_header(cx);
+        let component = if self.finder.open {
+            self.render_finder(cx)
+        } else {
+            let key = self.workspace_scroll_key();
+            let scroll = window.use_keyed_state(("workspace-scroll", key), cx, |_, _| ScrollHandle::new())
+                .read(cx).clone();
+            let fill = self.page == Page::SaveLibrary && self.inventory_workspace();
+            let main = self.page_body(window, cx);
+            div().relative().flex_1().min_h_0().w_full()
+                .child(div().id(("workspace-page", key)).size_full().flex().flex_col()
+                    .overflow_y_scroll().track_scroll(&scroll)
+                    .child(div().w_full().min_w_0().flex_none().flex().flex_col().px(px(inset))
+                        .pt(px(if header.is_some() { 3. } else { inset }))
+                        .pb(px(inset)).when(fill, |view| view.h_full()).child(main)))
+                .vertical_scrollbar(&scroll)
         };
-        let scroll_key = 16 * self.page as usize + subsection;
-        let show_result = !((self.page == Page::Solve && self.solve_import)
-            || (self.page == Page::Replay && self.replay_import));
-        let scroll = window.use_keyed_state(("workspace-scroll", scroll_key), cx, |_, _| ScrollHandle::new())
-            .read(cx).clone();
-        let workspace_width = match self.page {
-            Page::Launch | Page::History | Page::Tools | Page::SaveLibrary => 1000.,
-            _ => 760.,
-        };
-        let content = div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .w_full()
-            .min_w(px(0.))
-            .p_5()
-            .when(fill_results, |view| view.h_full())
-            .when(compact, |view| view.p_3())
-            .pr_5()
-            .when_some(
-                self.tasks
-                    .results
-                    .get(&self.page)
-                    .and_then(|r| r.visual.as_ref()).filter(|_| show_result),
-                |view, visual| view.child(visual.render(p, cx)),
-            )
-            .child(main)
-            .when_some(
-                self.tasks.results.get(&self.page).filter(|_| !managed && show_result),
-                |view, result| {
-                    view.child(
-                        card(cx, "本次结果", result.status.clone())
-                            .when_some(result.directory.clone(), |panel, dir| {
-                                panel.child(
-                                    button("tool-report", "打开报告目录", false, true).on_click(
-                                        cx.listener(move |_, _, _, cx| cx.reveal_path(&dir)),
-                                    ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .id("tool-result-lines")
-                                    .max_h(px(210.))
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .children(
-                                        result
-                                            .lines
-                                            .iter()
-                                            .map(|line| div().text_sm().child(line.clone())),
-                                    ),
-                            ),
-                    )
-                },
-            );
-        div()
-            .track_focus(&self.workspace_focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(self.appearance.palette().background)
-            .text_color(self.appearance.palette().text)
-            .child(
-                div().flex().flex_1().min_h(px(0.))
-                    .when(compact, |body| body.flex_col())
-                    .child(sidebar).child(
-                    div()
-                        .flex()
-                        .justify_center()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .min_h(px(0.))
-                        .child(div().size_full().max_w(px(workspace_width)).flex().flex_col()
-                            .when(!self.management_only && section != self.page, |view| view.child(self.workspace_back_bar(back_target, cx)))
-                            .child(div().relative().flex_1().min_h_0().w_full()
-                                .child(
-                                    div().id(("workspace-page", scroll_key)).size_full()
-                                        .flex().flex_col().overflow_y_scroll().track_scroll(&scroll)
-                                        .child(content),
-                                )
-                                .vertical_scrollbar(&scroll))),
-                ),
-            )
-            .when(
-                self.tasks.busy() || (self.tasks.origin == Some(self.page)
-                    && !self.tasks.status.is_empty()
-                    && (self.task_details || self.tasks.status != crate::reports::REPORT_READY)),
-                |ui| ui.child(self.task_bar((viewport.height * 0.28).min(px(180.)), cx)),
-            )
+        let show_task = self.tasks.busy() || (self.tasks.origin == Some(self.page)
+            && !self.tasks.status.is_empty()
+            && (self.task_details || self.tasks.status != crate::reports::REPORT_READY));
+        div().track_focus(&self.workspace_focus)
+            .capture_key_down(cx.listener(Self::workspace_keys))
+            .size_full().flex().flex_col().bg(p.background).text_color(p.text)
+            .child(self.navigation(cx))
+            .child(div().flex().flex_1().min_w_0().min_h_0().justify_center()
+                .child(div().size_full().max_w(px(self.workspace.width)).flex().flex_col()
+                    .when_some(header, |body, title| body.child(title))
+                    .child(component)))
+            .when(show_task, |ui| ui.child(self.task_bar((window.viewport_size().height * 0.28).min(px(180.)), cx)))
     }
 }

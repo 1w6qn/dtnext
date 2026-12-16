@@ -3,37 +3,23 @@ use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
 use crate::{Desktop, Field, backend, commands::Tool, window::{button, card, page_tabs}};
 
 impl Desktop {
-    pub(crate) fn render_solve(&self, cx: &mut Context<Self>) -> Div {
-        self.tool_workspace(true, self.solve_import, cx, |ui, cx| ui.render_client_solver(cx))
-    }
-
     pub(crate) fn render_replay(&self, cx: &mut Context<Self>) -> Div {
-        self.tool_workspace(false, self.replay_import, cx, Self::render_local_replay)
-    }
-
-    fn tool_workspace(
-        &self, solver: bool, importing: bool, cx: &mut Context<Self>,
-        local: impl FnOnce(&Self, &mut Context<Self>) -> Div,
-    ) -> Div {
         let nav = page_tabs(
-            [
-                (false, "tool-source-local", if solver { "客户端演习" } else { "本机录像" }),
-                (true, "tool-source-official", "官服导入"),
-            ],
-            importing, true, cx, move |ui, import, cx| {
+            [(false, "replay-local", "本机录像"), (true, "replay-official", "官服导入")],
+            self.replay_import, true, cx, |ui, import, cx| {
                 ui.search_select.close();
-                if solver { ui.solve_import = import; } else { ui.replay_import = import; }
+                ui.replay_import = import;
                 cx.notify();
             },
         );
         div().flex().flex_col().gap_3().child(nav)
-            .child(if importing { self.official_import_card(solver, cx) } else { local(self, cx) })
+            .child(if self.replay_import { self.official_import_card(false, cx) } else { self.render_local_replay(cx) })
     }
 
     fn render_local_replay(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         card(cx, "战斗回放检查",
-            "读取已经生成的 Journal 或原生结果，不重放、不提交结算。",
+            "读取本机规划、Journal 或原生报告；只展示已保存结果，不重放、不提交结算。",
         )
         .child(self.row("JSON 文件", Field::Replay, Some(("pick-replay", false)), cx))
         .child(
@@ -137,7 +123,7 @@ impl Desktop {
         Ok(vec![label])
     }
 
-    fn official_import_card(&self, roster: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn official_import_card(&self, roster: bool, cx: &mut Context<Self>) -> Div {
         let kind = if roster { "Roster" } else { "Replay" };
         let on_job = self.tasks.busy()
             && self.tasks.origin == Some(if roster { crate::Page::Solve } else { crate::Page::Replay })
@@ -176,11 +162,11 @@ impl Desktop {
             let path = crate::path_text(file);
             d.child(button(
                 "use-official-artifact",
-                if roster { "定位上次导入的名单" } else { "检查上次导入的录像" },
+                if roster { "用此名单规划" } else { "检查上次导入的录像" },
                 false, !self.tasks.busy(),
             ).on_click(cx.listener(move |this, _, win, cx| {
                 if roster {
-                    cx.reveal_path(std::path::Path::new(&path));
+                    this.use_imported_roster();
                 } else {
                     this.field(Field::Replay).update(cx, |input, cx| input.set_value(path.clone(), win, cx));
                     this.replay_import = false;
