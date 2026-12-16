@@ -133,6 +133,8 @@ struct Frame {
     improvement_factory_pairs: Option<Vec<Vec<Option<work::ImprovementPair>>>>,
     joint_factory_recipe_prunes: usize,
     opening_factory_peaks: BTreeMap<String, (Vec<i64>, Option<i64>)>,
+    fixed_control_bases: BTreeMap<Vec<i64>, Option<i64>>,
+    fixed_trade_control_bases: BTreeMap<Vec<i64>, Option<i64>>,
     opening_factory_work_prunes: usize,
     unprofiled_factory_pool: Option<Vec<i64>>,
     final_factory_work_prunes: usize,
@@ -285,6 +287,8 @@ impl Frame {
             improvement_factory_pairs: None,
             joint_factory_recipe_prunes: 0,
             opening_factory_peaks: BTreeMap::new(),
+            fixed_control_bases: BTreeMap::new(),
+            fixed_trade_control_bases: BTreeMap::new(),
             opening_factory_work_prunes: 0,
             unprofiled_factory_pool: None,
             final_factory_work_prunes: 0,
@@ -576,6 +580,8 @@ impl Frame {
             let improvement = active_mask.and_then(|mask| self.improvement_factory_pairs.as_ref()?.get(mask))
                 .filter(|rows| rows.len() <= u32::BITS as usize);
             let mut factory_caps: [Option<i64>; 3] = [None; 3];
+            let mut fixed_makers = Vec::<(String, usize, Vec<i64>)>::new();
+            let mut fixed_premium_crew: Option<(String, Vec<i64>, Vec<i64>, i64, f64)> = None;
             let mut compatible_pairs = pairs.map(|rows| rows.iter().enumerate()
                 .fold(0_u32, |bits, (i, row)| bits | if row.is_some() { 1_u32 << i } else { 0 }));
             for room in &self.rooms {
@@ -786,6 +792,78 @@ impl Frame {
                         }
                     }
                     if seat + 1 == room.current.len() {
+                        if let Some((_, station, _)) = floor {
+                            fixed_makers.push((room.id.clone(), station, team.clone()));
+                        }
+                        if room.control {
+                            if let (Some((slot, initial, final_crew, need, old)), Some((bound, start, seconds)), Some((model, _, _))) =
+                                (fixed_premium_crew.as_ref(), trade_work, trajectory)
+                            {
+                                if *need > 0 && rules::accrue::building_clock(&mut self.node.state) == Some(start) {
+                                    let base = if let Some(&known) = self.fixed_trade_control_bases.get(&team) { known }
+                                    else {
+                                        let base = rules::room_speed::conditioned_trade_opening_base(
+                                            model.package, &mut self.node.state, &room.id, &team);
+                                        if self.fixed_trade_control_bases.len() >= 64 { self.fixed_trade_control_bases.clear(); }
+                                        self.fixed_trade_control_bases.insert(team.clone(), base);
+                                        base
+                                    };
+                                    if let Some(base) = base {
+                                        if self.trade_opening_clock.is_none() {
+                                            self.trade_opening_clock = Some(bound.crew_order_clock(&mut self.node.state, start, seconds));
+                                        }
+                                        if self.trade_opening_clock.as_ref().and_then(Option::as_ref).and_then(|clock|
+                                            bound.crew_orders_with_control_base(clock, &mut self.node.state, slot,
+                                                initial, final_crew, *old, base)).is_some_and(|cap| cap < *need)
+                                        {
+                                            self.premium_crew_order_prunes += 1;
+                                            self.advance(index);
+                                            continue 'candidate;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if room.control && fixed_makers.len() == 3 && fixed_makers.iter().all(|(_, _, crew)| crew.len() == 3)
+                            && rules::accrue::building_clock(&mut self.node.state) == Some(self.work_interval_start)
+                        {
+                            if let Some(((model, work, _), (row, _))) = trajectory.zip(factory_limits) {
+                                if row.len() == 3 && row.iter().any(|&need| need > 0) {
+                                    let base = if let Some(&known) = self.fixed_control_bases.get(&team) { known }
+                                    else {
+                                        let base = rules::room_speed::conditioned_manufacture_opening_base(
+                                            model.package, &mut self.node.state, &room.id, &team, 3);
+                                        if self.fixed_control_bases.len() >= 64 { self.fixed_control_bases.clear(); }
+                                        self.fixed_control_bases.insert(team.clone(), base);
+                                        base
+                                    };
+                                    if let Some(base) = base {
+                                        let mut impossible = false;
+                                        for (id, station, makers) in &fixed_makers {
+                                            let peak = work.crew_peak_with_fixed_control(
+                                                &mut self.node.state, id, makers, self.work_interval_start, base);
+                                            if let Some(cap) = peak {
+                                                impossible |= row.get(*station).is_some_and(|&need| cap < need);
+                                                if let Some((bits, rows)) = compatible_pairs.as_mut().zip(pairs) {
+                                                    *bits = work::filter_factory_pairs(rows, *bits, *station, cap);
+                                                    if let Some(out) = factory_caps.get_mut(*station) {
+                                                        *out = Some(out.map_or(cap, |prior| prior.min(cap)));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if let Some((bits, projections)) = compatible_pairs.as_mut().zip(improvement) {
+                                            *bits = filter_joint_factory_batches(projections, *bits, &factory_caps);
+                                        }
+                                        if impossible || compatible_pairs == Some(0) {
+                                            self.joint_factory_recipe_prunes += 1;
+                                            self.advance(index);
+                                            continue 'candidate;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || compatible_pairs.is_some()) {
                             // A support-room suffix does not change this
                             // conservative old/new/opening projection ceiling.
@@ -845,6 +923,9 @@ impl Frame {
                                     };
                                     cap.is_some_and(|jobs| jobs < need)
                                 });
+                                if let Some(old) = old {
+                                    fixed_premium_crew = Some((room.id.clone(), prior, team.clone(), need, old));
+                                }
                                 if work_too_low || orders_too_low {
                                     self.premium_crew_order_prunes += usize::from(orders_too_low);
                                     self.premium_crew_work_prunes = self.premium_crew_work_prunes.saturating_add(1);
@@ -2155,7 +2236,7 @@ pub(super) fn run(
                 "longOrders":long_orders_report,
                 "seconds":seconds[0],"totalRatePer10000":speed.total_rate,
                 "goldRatesPer10000":speed.gold_rates,
-                "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms}))
+                "singleRatePer10000":speed.single_rate,"retainedRooms":speed.retained_rooms,"occupancyBoundSources":speed.occupancy_bound_sources}))
         }),
         "lowerBound":bound, "upperBound":upper,
         "objectiveGap":upper.zip(bound).map(|(hi,lo)| hi-lo),

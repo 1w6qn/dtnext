@@ -632,7 +632,13 @@ impl LongOrderBound {
     pub fn crew_orders_at_most(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
         initial: &[i64], chosen: &[i64], old: f64) -> Option<i64>
     {
-        let rate = self.crew_peak(initial, chosen, old)?.checked_add(1)?;
+        self.crew_orders_with_control_base(clock, state, slot, initial, chosen, old, self.speed.base)
+    }
+
+    pub fn crew_orders_with_control_base(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
+        initial: &[i64], chosen: &[i64], old: f64, base: i64) -> Option<i64>
+    {
+        let rate = self.crew_peak_using(initial, chosen, old, base.min(self.speed.base))?.checked_add(1)?;
         let mut team = [WarmSeat::default(); 3];
         for (seat, &id) in chosen.iter().enumerate() {
             *team.get_mut(seat)? = self.ready_for_seat(state, slot, seat, initial, id, clock.start)?;
@@ -705,8 +711,12 @@ impl LongOrderBound {
     }
 
     fn crew_peak(&self, initial: &[i64], chosen: &[i64], old: f64) -> Option<i64> {
+        self.crew_peak_using(initial, chosen, old, self.speed.base)
+    }
+
+    fn crew_peak_using(&self, initial: &[i64], chosen: &[i64], old: f64, base: i64) -> Option<i64> {
         if !old.is_finite() || initial.len() > 3 || chosen.len() > 3 { return None; }
-        let speed = |ids: &[i64]| ids.iter().copied().filter(|&id| id > 0).try_fold(self.speed.base, |sum, id| {
+        let speed = |ids: &[i64]| ids.iter().copied().filter(|&id| id > 0).try_fold(base, |sum, id| {
             sum.checked_add(*self.speed.members.get(&id)?)
         });
         // At a planning timestamp a complete station assignment changes its

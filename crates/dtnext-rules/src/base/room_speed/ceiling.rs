@@ -41,6 +41,7 @@ pub struct ManufactureSpeedCeiling {
     /// 下标为同时生产作战记录的站数，使用对应配方实际认可的技能。
     pub experience_rates: Vec<i64>,
     pub retained_rooms: usize,
+    pub occupancy_bound_sources: usize,
     pub opening_team_base: i64,
     pub opening_member_rates: BTreeMap<i64, Option<i64>>,
     pub opening_gold_crews: Option<GoldCrewBound>,
@@ -359,6 +360,35 @@ fn prefix(workers: &mut [(i64, f64)], seats: usize) -> Vec<f64> {
     sums
 }
 
+/// Opening-wide fresh manufacturing base when one complete, same-time
+/// control assignment is fixed. Other assignments can only remove people
+/// from its old or new roster; any stored historical projection is separate.
+pub fn conditioned_manufacture_opening_base(
+    package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64], factory_seats: usize,
+) -> Option<i64> {
+    if !(1..=3).contains(&factory_seats) || !manufacture_formula_speed_scope_enabled(state)
+        || !multi_resource_speed_enabled(state) || !crate::trading::production_idle_enabled(state)
+    { return None; }
+    let rooms = room_slots_of(state);
+    let mut centers = rooms.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
+    let (id, _, level, before) = centers.next()?;
+    if id != slot || centers.next().is_some() { return None; }
+    let cap = usize::try_from(crate::room_capacity(package, "CONTROL", *level)?).ok()?;
+    if chosen.len() > cap || before.len() > cap { return None; }
+    let (pool, suppliers) = crate::resource_points::production_pool_with_control(package, state)?;
+    let all = state.object_keys(&["troop", "chars"])?.iter().map(|id| id.parse::<i64>())
+        .collect::<Result<HashSet<_>, _>>().ok()?;
+    let ceiling = |state: &mut PlayerState, allowed: &[i64]| -> Option<f64> {
+        if allowed.iter().any(|id| *id > 0 && !all.contains(id)) { return None; }
+        let excluded: HashSet<_> = all.iter().copied().filter(|id| !allowed.contains(id)).collect();
+        let control = crate::mood::manufacture_control_ceiling(package, state, &pool, &excluded, &suppliers)?;
+        Some(control.hunt.as_ref().map_or(control.speed, |h| control.speed.max(h.control_speed + h.cap)))
+    };
+    let team = ceiling(state, before)?.max(ceiling(state, chosen)?);
+    let extra = basic_speed_buff(package, "MANUFACTURE").unwrap_or(ROOM_SPEEDS[0].3).max(0.0);
+    Some(((1.0 + extra * factory_seats as f64 + team) * 10_000.0 + 0.5).ceil() as i64)
+}
+
 /// 固定发电站驻扎、其余房间允许任意换班。各站座位数相同。
 pub fn manufacture_speed_ceiling(
     package: &Package,
@@ -647,6 +677,7 @@ pub fn manufacture_speed_ceiling(
         gold_rates,
         experience_rates,
         retained_rooms,
+        occupancy_bound_sources: control.occupancy_bound_sources,
         opening_team_base,
         opening_member_rates,
         opening_gold_crews,

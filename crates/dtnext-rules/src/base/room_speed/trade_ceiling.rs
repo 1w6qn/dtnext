@@ -80,6 +80,25 @@ pub(crate) struct TradeRates {
     pub fresh_team_caps: [i64; 8],
 }
 
+/// Retain old and new complete control rosters independently. Later
+/// assignments to other rooms may only remove occupants from the center.
+pub fn conditioned_trade_opening_base(
+    package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64],
+) -> Option<i64> {
+    if !multi_resource_speed_enabled(state) || !crate::trading::production_idle_enabled(state) { return None; }
+    let slots = room_slots_of(state);
+    let mut centers = slots.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
+    let (id, _, level, old) = centers.next()?;
+    if id != slot || centers.next().is_some() { return None; }
+    let limit = usize::try_from(crate::room_capacity(package, "CONTROL", *level)?).ok()?;
+    if chosen.len() > limit || old.len() > limit { return None; }
+    let pool = crate::resource_points::production_pool_ceiling(package, state)?;
+    let before = crate::mood::trade_control_ceiling(package, state, &pool, Some(old))?;
+    let after = crate::mood::trade_control_ceiling(package, state, &pool, Some(chosen))?;
+    let basic = basic_speed_buff(package, "TRADING").unwrap_or(ROOM_SPEEDS[1].3).max(0.0);
+    Some(((1.0 + 3.0 * basic + before.max(after)) * 10000.0 + 0.5).ceil() as i64 + 2)
+}
+
 /// 含基础工时，按万分之一点/秒向上取整。按库存依次给出任意站及长单持有人所在站的上界。
 pub(crate) fn long_order_rate_bound(
     package: &Package,
@@ -95,7 +114,7 @@ pub(crate) fn long_order_rate_bound(
     }
     // 资源池同时校验内容包哈希和最高档技能选取所需的业务时钟。
     let pool = crate::resource_points::production_pool_ceiling(package, state)?;
-    let control = crate::mood::trade_control_ceiling(package, state, &pool)?;
+    let control = crate::mood::trade_control_ceiling(package, state, &pool, None)?;
     let slots = room_slots_of(state);
     let fixed: HashSet<_> = slots
         .iter()
