@@ -344,7 +344,8 @@
             <div class="panel-head">
               <div>
                 <h2 id="bridgeTitle">客户端桥 · 离线快照</h2>
-                <p class="muted panel-note">选择桥 CLI 的 info、plugins 或桌面 client-inspect 的 JSON 文件。仅在浏览器读取，不上传、不保存。</p>
+                <p class="muted panel-note">可选桥 CLI 的 info、plugins 和桌面 client-inspect JSON。一起选择 Windows 和 Android 的 info 可对照平台能力。</p>
+                <p class="muted panel-note">文件仅在浏览器读取，不上传、不保存。刷新服务指标不会更新快照。</p>
                 <p class="panel-note" role="status" id="bridgeStatus"></p>
               </div>
               <div class="actions">
@@ -353,6 +354,7 @@
                 <button type="button" id="bridgeClear" hidden>清除</button>
               </div>
             </div>
+            <ul id="bridgeHints" aria-label="快照对照提示" hidden></ul>
             <div id="bridgeSnapshots" class="system-grid"></div>
           </section>
         </section>

@@ -1,14 +1,19 @@
 //! 桥的操作层：把 JSON 请求翻译成 [`Host`] 调用，再序列化成响应。
-//!
-//! 这一层不碰平台 API，所以可以用假宿主完整测试（`tests/bridge_ops.rs`）。
 
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
 use crate::host::{FieldInfo, Host, TypeKind};
 use crate::protocol::{parse_hex_u64, Request, Response};
+
+fn sampled_at_ms() -> Option<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+}
 
 /// 桥：一个宿主 + 一组操作。
 pub struct Bridge<H: Host> {
@@ -68,6 +73,8 @@ impl<H: Host> Bridge<H> {
             "info" => {
                 let info = self.host.info();
                 Ok(json!({
+                    "sampledAtMs": sampled_at_ms(),
+                    "bridgeVersion": env!("CARGO_PKG_VERSION"),
                     "gameAssemblyBase": format!("{:#x}", info.game_assembly_base),
                     "apiCount": info.api_count,
                     "domainReady": info.domain_ready,
@@ -384,6 +391,9 @@ impl<H: Host> Bridge<H> {
             .map(|(name, kind, _)| json!({ "name": name, "kind": kind }))
             .collect();
         Ok(json!({
+            "sampledAtMs": sampled_at_ms(),
+            "bridgeVersion": env!("CARGO_PKG_VERSION"),
+            "platform": std::env::consts::OS,
             "plugins": list,
             "count": list.len(),
             "eventCapacity": crate::plugin::DEFAULT_EVENT_CAPACITY,

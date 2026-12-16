@@ -80,13 +80,6 @@ DLL 加载入口只创建桥线程，随后用统一日志模块写入游戏目�
 写 `m_logToken` 再读回，拿到同一个字符串对象；再 `invoke get_logToken()`（0 参数实例方法）
 返回同一个对象并解码出 `"dtnext-invoke"`——读写与函数调用都在真实运行时上验证过了。
 
-`host --via-dll <桥 DLL>` 在这个已经 init 好的进程里再 `LoadLibrary` 桥 DLL：DLL 的
-`DllMain` 起自己的线程做 `attach` → 解析 31 个 API → 服务管道（管道名经环境变量
-`DTNEXT_IL2CPP_PIPE` 传入）。这条路径与真实注入（代理 DLL / 注入器）执行的是同一段
-代码，`tests/dll_injection.rs` 用它在真实运行时里跑「建字符串 → 写字段 → invoke →
-读回」，所以注入载体的 attach/serve 逻辑已经被验证；仍缺的只是「把 DLL 塞进游戏进程」
-这一步（见下节）。
-
 `hook_method` 也在这套宿主上验证过：把 `get_logToken` 的入口 12 字节换成
 `mov rax, 桩地址; jmp rax` 后，`invoke` 立即返回桩里的 `"hooked-by-bridge"`；`unhook_method`
 恢复原始字节后又回到字段值 `"original-value"`。
@@ -295,7 +288,7 @@ UIFollowSlider → Torappu.UI.UITextSlider`，所以 `UIUnitHUD` 上已经没有
   `:enable()` 重新开启，`:status()` 查看状态。
 
 2026-11-14 在官方 PC 客户端 2.7.91 的真实好友列表验证日期、时分秒及“今日”卡片
-切换；测试 `standalone_runtime_friend_login_time_plugin` 在真实 xLua LuaEnv 中用模拟卡片
+切换。同期在 xLua LuaEnv 中用模拟卡片
 覆盖今日/昨天、复用、隐私/无效时间、停用恢复、脚本重载和场景对象销毁。
 这里展示的是游戏返回的最近登录时刻，不代表持续在线或精确离线时刻。
 
@@ -654,10 +647,11 @@ DLL 和注入脚本分发出去。
 ## 能力与验证范围
 
 - [静态绑定与覆盖率](../il2cpp-metadata/README.md#读懂覆盖率)按文件版本评估。Windows 的早期实测只覆盖当时列出的操作。
+- 2026-12-16 按 [37 项公开成员清单](model-members.json)离线核对，当前 PC v29 样本全部匹配。历史 C# 声明中 2.4.21 和 2.7.71 均匹配 37 项，2.0.11 匹配 36 项，缺少 `Torappu.PlayerRoguelikeNode.visibility`。历史资料只用于核对名称，旧版二进制布局及设备行为仍待验证。
 - [游戏内界面](docs/overlay-ux-2026-11-18.md)使用原生设置内容区。F8 切换场景信息。热重载需要先结束编辑、指针操作并退出工具箱。
 - [Android 接入](docs/android-client-bridge-2026-11-16.md#验证与未完成验收)单独记录 ARM64 的能力差异和设备验收范围。
 - [自动公招](docs/recruit-auto-2026-11-18.md)、[战斗训练](docs/battle-training-expansion-2026-11-18.md)、[黑流树海](docs/blackstream-map-2026-11-18.md)及[局内记录](docs/run-state-2026-11-18.md)的客户端验证状态见各专题。
-- Web 控制台「服务诊断」只展示本地文件快照。运行时读写和方法调用不通过管理 API 暴露。
+- [Web 控制台](../../docs/gui-design.md)「服务诊断」只展示本地文件快照。采样时间来自快照，桥的包版本不能唯一标识构建。运行时读写和方法调用不通过管理 API 暴露。
 
 ## 插件生命周期与服务端下发
 

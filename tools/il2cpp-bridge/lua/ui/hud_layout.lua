@@ -43,6 +43,14 @@ function L.place(anchor,safe,used,w,h,where)
     -- the display. Adjacent home buttons often have different heights.
     local horizontal=side~='left' and side~='right'
     local choices=horizontal and {x,anchor[3]-w,anchor[1],cx-w*.5} or {y,anchor[4]-h,anchor[2]}
+    -- 中心和两端都被占用时，仍可能在两个相邻控件之间放下标注。
+    for _,b in ipairs(used) do
+      if horizontal and y<b[4] and y+h>b[2] then
+        choices[#choices+1]=b[3];choices[#choices+1]=b[1]-w
+      elseif not horizontal and x<b[3] and x+w>b[1] then
+        choices[#choices+1]=b[4];choices[#choices+1]=b[2]-h
+      end
+    end
     for _,pos in ipairs(choices) do
       if horizontal then x=math.max(safe[1],math.min(safe[3]-w,pos))
       else y=math.max(safe[2],math.min(safe[4]-h,pos)) end
@@ -61,7 +69,7 @@ local function remove(slot,U)
   if not slot then return end
   if B.alive(slot.preview) then pcall(function() slot.preview.texture=nil end) end
   if B.alive(slot.go) then
-    slot.go:SetActive(false)
+    pcall(function() slot.go:SetActive(false) end)
     U.Object.Destroy(slot.go)
   end
 end
@@ -79,7 +87,13 @@ function L:release(id)
 end
 function L:destroy()
   self:cancel(self.down)
-  for id in pairs(self.slots) do self:release(id) end
+  local failure
+  for id in pairs(self.slots) do
+    local ok,err=pcall(self.release,self,id)
+    if not ok then failure=failure or err end
+  end
+  self.arrangements={}; self.seen={}
+  if failure then error(failure,0) end
 end
 function L:bounds(t,root)
   if not transform(t) then return end
@@ -273,7 +287,7 @@ function L:dock(id,model,avoid)
   arr.used[#arr.used+1]=rect
   local geometry=string.format('%.3f:%.3f:%d:%d',w,h,#model.rows,#model.buttons)
   local slot=self.slots[id]
-  local exists=slot and B.alive(slot.go) and B.alive(slot.signal)
+  local exists=slot and B.alive(slot.go) and get(slot.go,'activeSelf')~=false and B.alive(slot.signal)
   if exists then
     for _,row in ipairs(slot.rows) do if not B.alive(row) then exists=false;break end end
     for _,b in ipairs(slot.buttons) do if not (B.alive(b.image) and B.alive(b.label) and B.alive(b.stop)) then exists=false;break end end

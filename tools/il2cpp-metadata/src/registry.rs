@@ -199,6 +199,11 @@ pub struct RuntimeView<'a> {
 impl<'a> RuntimeView<'a> {
     /// 在 PE 里定位注册表并构造视图。
     pub fn open(pe: &'a PeFile, metadata: &Metadata) -> Result<RuntimeView<'a>> {
+        if !pe.is_64() {
+            return Err(Error::BadPe {
+                reason: "v29 离线绑定需要 64 位 PE".into(),
+            });
+        }
         let reg = find_metadata_registration(pe, metadata)?;
         let (code, modules, module_issues) = match scan_code(pe, metadata) {
             Some((code, scan)) => (Some(code), scan.modules, scan.issues),
@@ -338,7 +343,7 @@ impl<'a> RuntimeView<'a> {
             .read_pointer_at_rva(slot)
             .map_err(|_| "slot_unreadable")?;
         if value == 0 {
-            return Err("no_native_body");
+            return Err(crate::layout::empty_method_reason(metadata, method_index));
         }
         self.pe
             .pointer_to_rva(value)
@@ -826,7 +831,7 @@ fn validate_field_offsets_sample(pe: &PeFile, field_offsets_rva: u32, count: u32
                 reason: format!("fieldOffsets[{index}] 指针 {value:#x} 不在镜像内"),
             })?;
         let offset = pe.read_i32_at_rva(array_rva)?;
-        if !(0..=0x10_0000).contains(&offset) {
+        if offset != -1 && (offset as u32 & 0x7fff_ffff) > 0x10_0000 {
             return Err(Error::InvalidMetadataRegistration {
                 offset: field_offsets_rva as usize,
                 reason: format!("fieldOffsets[{index}][0] = {offset} 不合理"),

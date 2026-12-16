@@ -17,7 +17,6 @@ local function bind(M)
 
   local function make_go(name, parent)
     local go = CS.UnityEngine.GameObject(name)
-    if M.nodes then M.nodes[#M.nodes+1]=go end
     local ok, rect = pcall(function()
       local result = go:AddComponent(typeof(CS.UnityEngine.RectTransform))
       if parent ~= nil then

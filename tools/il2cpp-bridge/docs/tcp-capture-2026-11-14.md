@@ -2,7 +2,7 @@
 
 ## 使用
 
-按 F8，打开「网络监控与抓包」并启用插件。「采集 TCP 消息」默认打开；
+「采集 TCP 消息」默认打开，
 「采集 TCP 原始正文（不脱敏）」默认关闭。不开正文仍记录收发方向、
 UTC 毫秒时间、来源、消息 ID、连接标识、配置目标与有效 payload 字节数。
 
@@ -77,9 +77,9 @@ HTTP 和 TCP 安装独立，某一路失败仍保留另一路，并显示部分�
 TCP 原生诊断提供 observed、dropped、invalid、pending 和 warnings。
 插件总开关默认关闭，空闲不会主动建立连接、登录或发送测试流量。
 
-## 验证与部署
+## 2026-11-14 验证与部署记录
 
-验证分三层：
+当时的测试入口已移除。记录覆盖以下三个范围。
 
 1. Rust 单测覆盖大小端、完整／不完整／非法帧、单次只取一帧、
    队列内存／数量上限、锁竞争丢弃及快照独立性。
@@ -97,15 +97,6 @@ TCP 原生诊断提供 observed、dropped、invalid、pending 和 warnings。
 
 真实卫戍会话的收发验收需要加载新版 DLL 后进行；本次没有自动登录、
 加入匹配或修改正在进行的游戏。运行中的旧 DLL 不做热替换。
-
-~~~powershell
-cargo test -p il2cpp-bridge -- --test-threads=1
-cargo fmt -p il2cpp-bridge -- --check
-cargo build -p il2cpp-bridge
-
-# 正常退出游戏后更新，再启动客户端
-& 'D:/develop/DoctorateNext/tools/il2cpp-bridge/loader/update-bridge.ps1'
-~~~
 
 本次 target/debug/il2cpp_bridge.dll SHA256：
 

@@ -26,6 +26,7 @@ function DTNEXT_UI_SHORTCUTS(M,U,C)
     end
   end
   function M:ShowBindings()
+    if M.touchEnabled then return false end
     local page=bindingPage[M.selected] or M.directKeyPage
     M:Select('hotkeys')
     M.optionPage=page or 0
@@ -51,6 +52,7 @@ function DTNEXT_UI_SHORTCUTS(M,U,C)
     return ok and focused
   end
   function M:OpenQuick(key)
+    if M.touchEnabled and key=='quickBindings' then return false end
     local route=byKey[key]
     if M.visible and key~='overlayToggle' and route then
       if M.selected==route.id then M:SetVisible(false)

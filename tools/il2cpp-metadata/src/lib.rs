@@ -50,6 +50,7 @@
 pub mod error;
 pub mod header;
 pub mod index;
+pub mod layout;
 pub mod memory;
 pub mod metadata;
 pub mod model;

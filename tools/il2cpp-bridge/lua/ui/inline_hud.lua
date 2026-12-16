@@ -128,7 +128,9 @@ function H:flash(message)
   self.feedback=clean(message,140); self.feedbackUntil=B.clock()+3
 end
 function H:inputReady()
+  if get(CS.UnityEngine.Application,'isFocused')==false then return false end
   if get(get(CS.Torappu.UI,'UIPageController'),'isTransiting')==true then return false end
+  if self.lease and not self.layout:visibility(self.lease.host,true) then return false end
   local blocked=get(DTNEXT_MAA_MALL,'blocked')
   if blocked then
     local ok,showing=pcall(blocked)
@@ -706,19 +708,26 @@ end
 function H:requestSettings(page)
   if self.settingsOpen or self.waitSettings then return false end
   local settings=self:find('UI.Setting.SettingState',true,true)
-  self.requestedPage=page
-  if settings then return self:beginSettings(settings) end
+  if settings then
+    if not self:beginSettings(settings) then return false end
+    self.requestedPage=page
+    return true
+  end
   local home=self:findHome(true)
   if not home or B.context() then return false end
   local ok=pcall(function() home:EventOnSettingClick() end)
-  if ok then self.waitSettings=B.clock()+3;self.next=0 end
+  if ok then self.requestedPage=page;self.waitSettings=B.clock()+3;self.next=0 end
   return ok
 end
 function H:settingsLive()
   local l=self.lease
   return l and stateLive(self.settingsOpen,true) and self.layout.live(l.host)
      and get(self.settingsOpen,l.field)==l.owner and B.alive(self.M.root)
-     and self.M.root.transform.parent==l.host and self.M.root.activeInHierarchy
+     and get(get(self.M.root,'transform'),'parent')==l.host and get(self.M.root,'activeInHierarchy')==true
+end
+local function stillHidden(entry)
+  local go=entry.go
+  return B.alive(go) and get(go,'activeSelf')==false and get(get(go,'transform'),'parent')==entry.parent
 end
 function H:closeSettings()
   local old=self.lease; self.lease=nil
@@ -726,8 +735,8 @@ function H:closeSettings()
   self.next=0
   if self.M.root or self.M.visible then self.M:Unmount() end
   if old then
-    for _,go in ipairs(old.hidden) do
-      if B.alive(go) and get(go,'activeSelf')==false then pcall(function() go:SetActive(true) end) end
+    for _,entry in ipairs(old.hidden) do
+      if stillHidden(entry) then pcall(function() entry.go:SetActive(true) end) end
     end
   end
 end
@@ -741,6 +750,9 @@ function H:settings()
   local state=self.settingsOpen
   if not state then return false end
   if self.lease then
+    for _,entry in ipairs(self.lease.hidden) do
+      if not stillHidden(entry) then self:closeSettings();return true end
+    end
     if not self:settingsLive() or not self.M:FitSettings(self.lease.host) then self:closeSettings() end
     return true
   end
@@ -773,7 +785,8 @@ function H:settings()
   self.M:Mount(host,self.requestedPage)
   self.lease={hidden={},host=host,owner=owner,field=field}
   for _,go in ipairs(contents) do
-    self.lease.hidden[#self.lease.hidden+1]=go;go:SetActive(false)
+    self.lease.hidden[#self.lease.hidden+1]={go=go,parent=go.transform.parent}
+    go:SetActive(false)
   end
   return true
 end
@@ -794,10 +807,18 @@ function H:update(stamp)
   self.layout:finish()
 end
 function H:destroy()
-  self:closeSettings();self.layout:destroy();self.view={}
+  self:closeSettings()
+  self.view={};self.native={};self.avoid={}
+  self:changeScope(nil)
 end
 function H:cancel(down) self.layout:cancel(down) end
-function H:pointer(x,y,down) return self.layout:pointer(x,y,down) end
+function H:pointer(x,y,down)
+  if (self.layout.press or (down and not self.layout.down)) and not self:inputReady() then
+    self:cancel(down)
+    return false
+  end
+  return self.layout:pointer(x,y,down)
+end
 function H:block(input)
   if not input.focused or not input.width or not input.height or input.width<=0 or input.height<=0 then return false end
   local screen=CS.UnityEngine.Screen

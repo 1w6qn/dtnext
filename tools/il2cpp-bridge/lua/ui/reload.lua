@@ -2,9 +2,10 @@
 local function reloadOverlay(sources)
   local old = DTNEXT_OVERLAY
   assert(old and old.inline, 'Update the bridge before reloading the inline HUD')
-  assert(not old.visible and not old.inline.waitSettings and not old.inline.settingsOpen,
+  assert(not old.visible and not old.root and not old.inline.lease and not old.inline.waitSettings and not old.inline.settingsOpen,
     'Return to the game settings before reloading')
-  assert(not old.importOpen and not old.battleEdit and not old.capture and not old.drag,
+  assert(not old.importOpen and not old.battleEdit and not old.capture and not old.drag
+    and old.touchFinger==nil and not old.inline.layout.press,
     'Finish the current overlay interaction before reloading')
   local env = setmetatable({DTNEXT_UI_RELOAD_PREPARE=true}, {__index=_G})
   local compiled = {}
@@ -16,8 +17,10 @@ local function reloadOverlay(sources)
     for i, run in ipairs(compiled) do
       if i == #compiled then replacement = run() else run() end
     end
-    assert(type(replacement)=='table' and replacement.inline and replacement.font, 'Invalid HUD replacement')
-    if old.inline and replacement.inline then replacement.inline.enabled=old.inline.enabled end
+    assert(type(replacement)=='table' and replacement~=old and replacement.inline and replacement.inline.layout
+      and replacement.font and type(replacement.Pulse)=='function' and type(replacement.Destroy)=='function',
+      'Invalid HUD replacement')
+    replacement.inline.enabled=old.inline.enabled
     replacement.lines = {}; for i,line in ipairs(old.lines or {}) do replacement.lines[i]=line end
     replacement.fed = old.fed or 0
     replacement.windowSession = old.windowSession or {}
@@ -29,15 +32,13 @@ local function reloadOverlay(sources)
     replacement:Select(old.selected or 'home')
     -- No native widgets are mounted until the new HUD owns the next pulse.
     assert(not replacement.root and not replacement.visible,'HUD created an independent surface')
+    old:Destroy()
   end)
   if not ok then
-    if replacement and replacement.Destroy then pcall(replacement.Destroy, replacement) end
+    if type(replacement)=='table' and replacement~=old and replacement.Destroy then pcall(replacement.Destroy, replacement) end
     error(err,0)
   end
-  -- The old slots are released only after compiling every replacement module.
   DTNEXT_OVERLAY = replacement
-  local disposed = pcall(old.Destroy, old)
-  if not disposed and old.root then pcall(CS.UnityEngine.Object.Destroy,old.root) end
 end
 local function reportOverlayReload(sources, tag)
   local ok, err=pcall(reloadOverlay,sources)

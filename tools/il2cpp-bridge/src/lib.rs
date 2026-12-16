@@ -4,8 +4,7 @@
 //! 做到「读写游戏数据字段、调用托管方法」。实现分两层：
 //!
 //! * **核心（本 crate 的 `host` / `ops` / `protocol`）**：与平台无关的 JSON-RPC 语义。
-//!   `Host` trait 抽象出「查找类 / 枚举字段 / 读字段 / 写字段 / 找方法 / 调用方法」，
-//!   单元测试用内存里的假 IL2CPP（`tests/bridge_ops.rs`）验证全部操作。
+//!   `Host` trait 抽象出「查找类 / 枚举字段 / 读字段 / 写字段 / 找方法 / 调用方法」。
 //! * **Windows 运行时（`windows`）**：`GameAssembly.dll` 里导出了 241 个 `il2cpp_*`
 //!   C API，注入后按名字 `GetProcAddress` 直接调用，不需要复刻 `Il2CppClass` 布局。
 //!   传输用命名管道 `\\.\pipe\dtnext-il2cpp-bridge`（一行一个 JSON 请求/响应）。

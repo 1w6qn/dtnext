@@ -211,21 +211,28 @@ function N.checkTraining(req,model,skill,equipId,battle)
   end
   return true
 end
-local function checkRequirements(card,oper,equipId)
+-- 预览与自动编队用当前形态，已编队的技能和模组由实际槽位决定。
+function N.checkCard(card,oper,source,selectedIndex)
   if oper.role then
     local expected=get(CS.Torappu.ProfessionCategory,oper.role)
     if expected==nil or not same(get(card,'profession'),expected) then return false end
   end
   local req=oper.requirements or {}
-  local elite,level=number(get(card,'evolvePhase')),number(get(card,'level'))
+  local elite,level=integer(get(card,'evolvePhase'),0,2),integer(get(card,'level'),1,90)
   if elite==nil or level==nil or elite<(req.elite or 0) or level<(req.level or 0) then return false end
-  local index=(oper.skill and oper.skill>0) and oper.skill-1 or integer(get(card,'defaultSkillIndex'),0,2)
+  local index=selectedIndex or integer(get(card,'defaultSkillIndex'),0,2)
+  if (oper.skill or 0)>0 then
+    if selectedIndex and selectedIndex~=oper.skill-1 then return false end
+    index=oper.skill-1
+  end
   local skills=get(card,'skills'); local length=integer(get(skills,'Length'),0,3)
   local skill=index and length and index<length and skills[index] or nil
+  local equipId=readEquipId(source)
+  if equipId==missingEquip then return false end
   if not N.checkTraining(req,card,skill,equipId,false) then return false end
-  if length==0 and (not oper.skill or oper.skill==0) and (not oper.skill_usage or oper.skill_usage==0) then return true,0,nil end
+  if length==0 and (oper.skill or 0)==0 and (oper.skill_usage or 0)==0 then return true,0,nil,equipId end
   if not skill or get(skill,'unlock')~=true or not text(get(skill,'skillId')) then return false end
-  return true,index,get(skill,'skillId')
+  return true,index,get(skill,'skillId'),equipId
 end
 function N.eachOwned(data,include,visit)
   local keys={}
@@ -278,9 +285,8 @@ function A:resolveRoster(plan,data)
     for _,row in ipairs(cards) do
       local card=row.card
       if get(card,'name')==oper.name or get(card,'charId')==oper.name or get(card,'tmplId')==oper.name or row.alias==oper.name then
-        local equipId=readEquipId(card)
-        local valid,index,id=checkRequirements(card,oper,equipId)
-        if valid and equipId~=missingEquip then out[#out+1]={key=row.key,card=card,player=row.player,skillIndex=index,skillId=id,equipId=equipId,config=oper} end
+        local valid,index,id,equipId=N.checkCard(card,oper,card)
+        if valid then out[#out+1]={key=row.key,card=card,player=row.player,skillIndex=index,skillId=id,equipId=equipId,config=oper} end
       end
     end
     return out
@@ -463,11 +469,10 @@ function A:verifyMembers(selection,members,length,exact)
     if not member then fail('指定编队缺少自有干员 '..row.key) end
     if selection.verifyMember then selection.verifyMember(row,member)
     elseif number(get(member,'skillIndex'))~=row.skillIndex then fail('指定编队未包含作业要求的携带技能')
-    elseif row.config and row.config.requirements then
+    elseif row.config then
       local card=get(member,'cardModel')
-      local skill=get(get(card,'skills'),row.skillIndex)
-      local valid,reason=N.checkTraining(row.config.requirements,card,skill,readEquipId(member),false)
-      if not valid then fail(reason) end
+      local valid,_,id=N.checkCard(card,row.config,member,row.skillIndex)
+      if not valid or id~=row.skillId then fail('编队槽位的技能、练度或模组无法核实或不符合要求') end
     end
   end
   return true
