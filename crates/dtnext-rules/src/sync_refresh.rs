@@ -10,7 +10,7 @@ use crate::rlv2::blackstream::progress::CheckedBlackstream;
 use crate::rlv2::sarkaz::progress::CheckedSarkaz;
 
 use crate::ext::{ext_get, ext_set};
-use crate::medal_progress::{refresh_sync_medals, MedalRefresh, RosterMedals};
+use crate::medal_progress::{refresh_sync_medals, MedalRefresh, SyncMedals};
 use crate::mission;
 use crate::RuleError;
 
@@ -29,7 +29,7 @@ pub struct SyncRefresh {
 pub struct SyncCache {
     blackstream: Option<Arc<CheckedBlackstream>>,
     sarkaz: Option<Arc<CheckedSarkaz>>,
-    roster: Option<Arc<RosterMedals>>,
+    medals: SyncMedals,
     missions: Option<Arc<RosterMissions>>,
     checked: Option<Arc<mission::CheckedMissions>>,
 }
@@ -95,7 +95,7 @@ pub fn refresh_sync(
     crate::rlv2::sarkaz::progress::sync(state, pkg, now, &mut cache.sarkaz)?;
     crate::rlv2::sami::progress::sync(state, pkg, now)?;
     cache.refresh_missions(state, pkg, now)?;
-    let medals = refresh_sync_medals(state, pkg, now, &mut cache.roster)?;
+    let medals = refresh_sync_medals(state, pkg, now, &mut cache.medals)?;
     // 必须取刷新后的版本号。写入门控自身还会使版本加一。
     let version = state.version() as i64;
     ext_set(
