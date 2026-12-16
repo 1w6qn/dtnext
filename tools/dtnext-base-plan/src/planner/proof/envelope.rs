@@ -216,6 +216,7 @@ pub(super) struct Ceiling {
     pub(super) recipe_cases: Option<work::RecipeCases>,
     pub(super) cash_bands: Option<Vec<CashBand>>,
     pub(super) qualified_gold_upper: i64,
+    pub(super) opening_trade_premium_reduction: i64,
 }
 
 impl Envelope {
@@ -948,6 +949,42 @@ impl Envelope {
         Some(decrease)
     }
 
+    /// A complete production prefix also fixes every TRADE destination.
+    /// A later support write can remove its workers but cannot add new
+    /// workers to it. Grant both the old and the selected full crew, the
+    /// raw stored speed, and arbitrary support. A moved holder can appear
+    /// in more than one optimistic roster, so take a maximum, not the
+    /// site which happened to appear last.
+    fn fixed_opening_trade_premiums(
+        &self, model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &[Action],
+    ) -> Option<i64> {
+        let bound = self.long_orders.as_ref()?;
+        bound.first_synchronized_ids?;
+        if model.options.max_drones > 0 || model.options.drain_natural_drones || model.options.orundum.is_some() {
+            return None;
+        }
+        super::trade_opening::TradeOpening::capture(state, bound.holder, 1, shift)?;
+        let actual = state.object_keys(&["building","rooms","TRADING"])?;
+        let sites = model.rooms.iter().filter(|r| r.kind == "TRADING").collect::<Vec<_>>();
+        if sites.iter().any(|r| !r.auto_assignment) || actual.iter().map(String::as_str).collect::<BTreeSet<_>>()
+            != sites.iter().map(|r| r.id.as_str()).collect::<BTreeSet<_>>() { return None; }
+        let duration = shift.end.checked_sub(shift.start)?;
+        let mut best = 0;
+        for site in sites {
+            let prior = room_ids(state, &site.id);
+            let desired = actions.iter().find_map(|action| match action {
+                Action::Assign(room, crew) if room == &site.id => Some(crew.as_slice()),
+                _ => None,
+            }).unwrap_or(&prior);
+            if !desired.contains(&bound.holder) { continue; }
+            let old = state.get_f64(&["building","rooms","TRADING",&site.id,"buff","speed"])?;
+            let work = bound.required_locked_opening_work(state, &site.id, shift.start);
+            // Unknown for ANY possible holder station fails the cap open.
+            best = best.max(bound.crew_new_long_cap_after_incoming(&prior, desired, old, duration, work)?);
+        }
+        Some(best)
+    }
+
     fn remaining_premiums(
         &self,
         model: &Model<'_>,
@@ -1039,6 +1076,7 @@ impl Envelope {
             return Ceiling {
                 rank: model.rank(&top, true),
                 qualified_gold_upper: top.bars,
+                opening_trade_premium_reduction: 0,
                 capacity: None,
                 possible: true,
                 station_frontier: false,
@@ -1125,6 +1163,23 @@ impl Envelope {
                 .count();
             remaining.min((bound.max_orders - used as i64).max(0))
         });
+        let opening_trade_premium_reduction = (|| {
+            let [first, second] = shifts else { return None; };
+            if visits != 2 || node.steps.iter().next().is_some() || first.end != second.start
+                || !second.visit_at_end || !second.can_plan() { return None; }
+            let selection = opening_actions.filter(|c| c.fixed_traders)?;
+            let long = self.long_orders.as_ref()?;
+            let full = *long.full_orders.first()?;
+            let chosen = self.fixed_opening_trade_premiums(model, &mut top.state, *first, selection.actions)?;
+            // The product frontier shares this bound. Only replace the
+            // fresh FIRST coupon; every old, boundary and later coupon
+            // keeps its original allowance.
+            let discount = full.saturating_sub(chosen).max(0);
+            let revised = order_budget.min(long.max_orders.saturating_sub(discount));
+            let reduction = order_budget.saturating_sub(revised);
+            order_budget = revised;
+            Some(reduction)
+        })().unwrap_or(0);
         // A room-specific payout cap can replace one visit's capacity only
         // when this crew actually reaches that visit before another shift.
         if let Some(selection) = opening_actions.filter(|c| {
@@ -1377,6 +1432,7 @@ impl Envelope {
             qualified_gold_upper: if applied && opening_actions.is_none() {
                 qualified_stock.get().map_or(top.bars, |stock| stock.min(top.bars))
             } else { top.bars },
+            opening_trade_premium_reduction,
             cash_bands: cash_bands_report,
             top,
         }
