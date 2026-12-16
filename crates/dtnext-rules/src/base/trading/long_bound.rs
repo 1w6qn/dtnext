@@ -52,6 +52,54 @@ fn eligibility_for_mints(uid: i64, opening_max: i64, minted: usize, alpha_at: i6
     Some(locks)
 }
 
+#[derive(Clone, Copy, Debug)]
+struct PaidColumn { bars: usize, cash: usize, points: i64, premium: usize }
+
+fn minimum_delivery_work(
+    bars: usize, target: usize, premiums: usize, preexisting: &[Vec<PaidColumn>], repeat: &[PaidColumn],
+) -> Option<i64> {
+    let width = target.checked_add(1)?;
+    let levels = premiums.checked_add(1)?;
+    let layers = width.checked_mul(levels)?;
+    let slots = bars.checked_add(1)?.checked_mul(layers)?;
+    if slots > 1_000_000 || repeat.iter().any(|v| v.bars == 0 || v.points < 0)
+        || preexisting.iter().flatten().any(|v| v.points < 0)
+    { return None; }
+    let mut dp = vec![i64::MAX; slots];
+    dp[0] = 0;
+    let index = |bars: usize, cash: usize, used: usize| bars * layers + used * width + cash.min(target);
+    for choices in preexisting {
+        let mut next = dp.clone();
+        for (i, &points) in dp.iter().enumerate().filter(|(_, w)| **w != i64::MAX) {
+            for col in choices {
+                let b = i / layers + col.bars;
+                let p = (i / width) % levels + col.premium;
+                if b > bars || p > premiums { continue; }
+                let out = index(b, (i % width).saturating_add(col.cash), p);
+                next[out] = next[out].min(points.saturating_add(col.points));
+            }
+        }
+        dp = next;
+    }
+    for b in 0..=bars {
+        for used in 0..=premiums {
+            for cash in 0..=target {
+                let points = dp[index(b, cash, used)];
+                if points == i64::MAX { continue; }
+                for col in repeat {
+                    let next_b = b + col.bars;
+                    let next_p = used + col.premium;
+                    if next_b > bars || next_p > premiums { continue; }
+                    let out = index(next_b, cash.saturating_add(col.cash), next_p);
+                    dp[out] = dp[out].min(points.saturating_add(col.points));
+                }
+            }
+        }
+    }
+    Some((0..=bars).flat_map(|b| (0..=premiums).map(move |p| index(b, target, p)))
+        .map(|i| dp[i]).min().unwrap_or(i64::MAX))
+}
+
 /// Upper bound on simultaneous work: for every subset of stations that
 /// actually benefits from the roster bound, seat only distinct workers.
 /// All remaining stations independently retain their complete history rate.
@@ -246,6 +294,9 @@ pub struct LongOrderBound {
     pub first_joint_mint_caps: Option<[usize; 2]>,
     pub first_crew_premium_cap: Option<i64>,
     pub first_synchronized_ids: Option<usize>,
+    first_rate_total: Option<i128>,
+    total_trade_rooms: usize,
+    widest_historical_rate: Option<i64>,
     pub max_orders: i64,
     speed: crate::room_speed::TradeRates,
     traits: std::collections::BTreeMap<i64, TradeOrderTraits>,
@@ -621,6 +672,30 @@ impl LongOrderBound {
             .chain(best.into_iter().map(|(_, id)| id).filter(|id| *id > 0)).collect())
     }
 
+    pub fn trade_candidates_known(&self, pool: &[i64]) -> bool {
+        pool.iter().all(|id| *id <= 0 || self.speed.members.get(id).is_some_and(|g| *g >= 0))
+    }
+
+    /// For a fixed *partial* crew, admit every remaining eligible profile.
+    /// A per-person gain is only an upper bound; concrete roles and all game
+    /// identities continue to be checked by the original exact timeline.
+    pub fn optimistic_holder_completion(
+        &self, chosen: &[i64], left: usize, available: impl Fn(i64) -> bool,
+    ) -> Option<Vec<i64>> {
+        if chosen.len().checked_add(left)? > 3 || left > 2 || !chosen.contains(&self.holder) {
+            return None;
+        }
+        let mut best: [(i64, i64); 2] = [(0, -1); 2];
+        for (&id, &gain) in self.speed.members.iter().filter(|(id, _)| available(**id)) {
+            if id <= 0 || chosen.contains(&id) { continue; }
+            if gain < 0 { return None; }
+            let pair = (gain, id);
+            if pair > best[0] { best[1] = best[0]; best[0] = pair; }
+            else if pair > best[1] { best[1] = pair; }
+        }
+        Some(chosen.iter().copied().chain(best.into_iter().take(left).map(|(_, id)| id)).collect())
+    }
+
     /// Number of full new long jobs affordable by the entire crew work budget.
     /// Incoming work, warmup and ordinary orders are waived in this relaxation.
     pub fn crew_new_long_cap(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64) -> Option<i64> {
@@ -652,6 +727,69 @@ impl LongOrderBound {
     }
 
     /// 分数上界，不改排单。进口和开场锁单由调用者另计；额外放宽一次免费完成。
+    pub fn paid_trade_work_lower_bound(
+        &self, constants: TradingConstants, bars: i64, target: i64, historical: &[[i64; 3]], unlocked: usize,
+    ) -> Option<i64> {
+        // Locked ordinary, accelerated forced-two, legally enlarged breach,
+        // and long orders all use this same fixed-order tariff. No Pepe,
+        // Closure, changing strategies or non-gold proceeds are supported.
+        if constants.gold_rate <= 0 || target <= 0 { return None; }
+        let unit = (|| {
+            let mut all = constants.gold_rate;
+            for trait_ in self.traits.values() {
+                let mut b = trait_.long_bonus.max(0);
+                while b != 0 { (all, b) = (b, all % b); }
+            }
+            (all > 0).then_some(all)
+        })()?;
+        let column = |bars, cash: i64, work, premium| -> Option<PaidColumn> {
+            if cash < 0 { return None; }
+            // New tariff columns are exact multiples. Imported cash can
+            // break that gcd; round such individual credits UP to the same
+            // monetary unit, which only enlarges the relaxation.
+            let cash = cash.checked_add(unit - 1)? / unit;
+            Some(PaidColumn { bars: usize::try_from(bars).ok()?, cash: usize::try_from(cash).ok()?, points: work, premium })
+        };
+        let bonus = self.traits.values().map(|v| v.long_bonus.max(0)).max().unwrap_or(0);
+        let law = self.traits.values().any(|v| v.law);
+        let extra = if law { self.traits.values().map(|v| v.against_extra.max(0)).max().unwrap_or(0) } else { 0 };
+        let mut repeat = Vec::new();
+        for (count, seconds) in ORDER_SECONDS {
+            let income = count.checked_mul(constants.gold_rate)?;
+            repeat.push(column(count, income, seconds.checked_mul(SCALE)?.checked_sub(1)?, 0)?);
+            if count == 4 {
+                repeat.push(column(count, income.checked_add(bonus)?, seconds.checked_mul(SCALE)?.checked_sub(1)?, 1)?);
+            } else if extra > 0 {
+                // Include every smaller legal breach, even when particular
+                // skill interactions couldn't actually attain it.
+                if extra > 32 { return None; }
+                for plus in 1..=extra {
+                    let delivered = count.checked_add(plus)?;
+                    let work = seconds.checked_mul(SCALE)?.checked_sub(1)?;
+                    repeat.push(column(delivered, delivered.checked_mul(constants.gold_rate)?, work, 0)?);
+                }
+            }
+        }
+        let mut historical = historical.iter().map(|&[cost, cash, work]| Some(vec![column(cost, cash, work, 0)?]))
+            .collect::<Option<Vec<_>>>()?;
+        if unlocked > self.total_trade_rooms { return None; }
+        let free_choice = repeat.iter().map(|col| PaidColumn { points: 0, ..*col }).collect::<Vec<_>>();
+        historical.extend(std::iter::repeat_n(free_choice, unlocked));
+        minimum_delivery_work(usize::try_from(bars).ok()?, usize::try_from(target.checked_add(unit - 1)? / unit).ok()?,
+            usize::try_from(self.max_orders).ok()?, &historical, &repeat)
+    }
+
+    /// First visit uses the anchored shared roster relaxation. Later visits
+    /// permit *every* room to retain even the global strongest history.
+    pub fn total_trade_work_upper_bound(&self, durations: &[i64]) -> Option<i128> {
+        if durations.iter().any(|&d| d <= 0) || durations.is_empty() { return None; }
+        let first = self.first_rate_total?.checked_mul(i128::from(durations[0]))?;
+        let future = i128::from(
+            self.widest_historical_rate?.max(self.speed.curve.iter().map(|&(r, _)| r).max()?)
+        ).checked_add(1)?.checked_mul(self.total_trade_rooms as i128)?;
+        durations[1..].iter().try_fold(first, |total, &d| total.checked_add(future.checked_mul(i128::from(d))?))
+    }
+
     pub fn pending_crew_cash_ceiling(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64, price: i64) -> Option<i64> {
         if seconds < 0 || price <= 0 { return None; }
         let cap = self.crew_peak(initial, chosen, old)?;
@@ -956,6 +1094,9 @@ impl LongOrderBound {
             first_joint_mint_caps,
             first_crew_premium_cap: None,
             first_synchronized_ids: None,
+            first_rate_total: first_joint_rate,
+            total_trade_rooms: trade.len(),
+            widest_historical_rate: first_histories.as_ref().and_then(|room| room.iter().copied().max()),
             max_orders,
             speed,
             traits,
@@ -1016,6 +1157,22 @@ mod tests {
 
 
     #[test]
+    fn exact_paid_work_respects_indivisible_orders_and_one_time_old_stock() {
+        let plain = [
+            PaidColumn { bars: 2, cash: 2, points: 8640, premium: 0 },
+            PaidColumn { bars: 3, cash: 3, points: 12600, premium: 0 },
+            PaidColumn { bars: 4, cash: 4, points: 16560, premium: 0 },
+        ];
+        assert_eq!(minimum_delivery_work(49, 49, 0, &[], &plain), Some(203400));
+        let premium = [PaidColumn { bars: 2, cash: 10, points: 2, premium: 1 }];
+        assert_eq!(minimum_delivery_work(4, 20, 1, &[], &premium), Some(i64::MAX));
+        assert_eq!(minimum_delivery_work(4, 20, 2, &[], &premium), Some(4));
+        assert_eq!(minimum_delivery_work(49, 49, 0, &[vec![PaidColumn { bars: 3, cash: 3, points: 0, premium: 0 }]], &plain), Some(190800));
+        assert_eq!(minimum_delivery_work(3, 4, 0, &[vec![PaidColumn { bars: 1, cash: 2, points: 0, premium: 0 }]], &plain), Some(8640));
+        assert_eq!(minimum_delivery_work(2, 4, 0, &[vec![PaidColumn { bars: 1, cash: 2, points: 0, premium: 0 }]], &plain), Some(i64::MAX));
+    }
+
+    #[test]
     fn visit_mint_bound_cannot_clone_a_unique_high_rate_worker() {
         let rates = crate::room_speed::TradeRates {
             curve: vec![(11, 11)],
@@ -1065,7 +1222,7 @@ mod tests {
         crate::ext::ext_set(&mut state, &pending_path("trade"), json!({"instId":10,"type":"O_GOLD"})).unwrap();
         let bound = LongOrderBound {
             holder: 1, max_orders: 1, full_orders: vec![1], rates: vec![3 * SCALE],
-            imported_clocks: 0, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None,
+            imported_clocks: 0, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None,
             speed: crate::room_speed::TradeRates {
                 curve: vec![(3 * SCALE, 3 * SCALE); 13], base: 3 * SCALE, members: [(1, 0), (2, 0)].into(),
                 fresh_team_caps: [i64::MAX; 8],
@@ -1073,6 +1230,11 @@ mod tests {
             traits: Default::default(), warmup_roles: [(1, 0), (2, 2)].into(),
             shortest: 8640 * SCALE, long: 16560 * SCALE,
         };
+        assert!(bound.trade_candidates_known(&[-1, 1, 2]));
+        assert!(!bound.trade_candidates_known(&[-1, 1, 2, 99]));
+        assert_eq!(bound.optimistic_holder_completion(&[1], 2, |id| id != 2), Some(vec![1, -1, -1]));
+        assert_eq!(bound.optimistic_holder_completion(&[1], 2, |_| true), Some(vec![1, 2, -1]));
+        assert_eq!(bound.optimistic_holder_completion(&[2], 2, |_| true), None);
         let clock = bound.crew_order_clock(&mut state, 100, 7200).unwrap();
         assert!(clock.synchronized.is_none()); // incomplete imported support tables
         state.set_value(&["building","chars"], json!({})).unwrap();
@@ -1174,7 +1336,7 @@ mod tests {
             rates: vec![33302, 37597],
             full_orders: vec![5, 6],
             imported_clocks: 1,
-            first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None,
+            first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None,
             max_orders: 13,
             speed: crate::room_speed::TradeRates { curve: vec![], base: 0, members: Default::default(), fresh_team_caps: [i64::MAX; 8] },
             traits: Default::default(), warmup_roles: Default::default(),
@@ -1195,7 +1357,7 @@ mod tests {
         crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 10).unwrap();
         let bound = LongOrderBound {
             holder: 1, rates: vec![SCALE; 2], full_orders: vec![2; 2],
-            imported_clocks: 1, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, max_orders: 6,
+            imported_clocks: 1, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None, max_orders: 6,
             speed: crate::room_speed::TradeRates {
                 curve: vec![(SCALE, SCALE); 6], base: SCALE, members: Default::default(), fresh_team_caps: [i64::MAX; 8],
             },

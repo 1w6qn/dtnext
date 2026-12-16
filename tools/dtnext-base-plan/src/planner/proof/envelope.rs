@@ -405,6 +405,49 @@ impl Envelope {
         let all_trade_auto = model.rooms.iter().filter(|r| r.kind == "TRADING")
             .all(|r| r.auto_assignment);
         let max_spend = (i128::from(opening.bars) + ready + i128::from(total_new_gold) - i128::from(keep)).max(0);
+        // Expose the independent aggregate-work diagnostic before trusting
+        // this relaxation to trim any real certificate.
+        let paid_trade_work = (|| -> std::result::Result<_, &'static str> {
+            if !all_trade_auto || model.options.orundum.is_some() || model.options.max_drones != 0
+                || model.options.drain_natural_drones || shifts.iter().any(|s| !s.can_plan() || !s.visit_at_end)
+            { return Err("unsupported-actions"); }
+            let durations = shifts.iter().map(|s| s.end.checked_sub(s.start)).collect::<Option<Vec<_>>>()
+                .ok_or("invalid-visit-duration")?;
+            let mut old = Vec::new();
+            let mut unlocked = 0;
+            for room in model.rooms.iter().filter(|r| r.kind == "TRADING") {
+                let id = room.id.as_str();
+                let current = state.get(&["building", "rooms", "TRADING", id]).ok_or("missing-room")?;
+                if current["strategy"].as_str() != Some("O_GOLD") { return Err("non-gold-trade"); }
+                for order in current["stock"].as_array().ok_or("missing-stock")? {
+                    // Model::gold_orders cannot sell old non-gold stock.
+                    let Some(parsed) = gold_order(id, order) else { continue; };
+                    old.push([parsed.cost, parsed.lmd, 0]);
+                }
+                let pending = rules::ext::ext_get(&mut state, &["building", "pendingTrade", id]);
+                if let Some(order) = pending {
+                    let parsed = gold_order(id, &order).ok_or("unsupported-locked-trade")?;
+                    if current["next"]["order"].as_i64() != Some(parsed.id) { return Err("unmatched-locked-trade"); }
+                    // Historical locks are once-only and paid inventory is
+                    // still required. This relaxed lane charges zero work.
+                    old.push([parsed.cost, parsed.lmd, 0]);
+                } else {
+                    unlocked += 1;
+                }
+            }
+            let target = model.options.min_lmd.checked_sub(opening.lmd).ok_or("invalid-pay-target")?;
+            let gold = i64::try_from(max_spend).map_err(|_| "invalid-gold-budget")?;
+            let low = long.paid_trade_work_lower_bound(*model.tick.trading, gold, target, &old, unlocked)
+                .ok_or("unsupported-paid-state-space")?;
+            let high = long.total_trade_work_upper_bound(&durations).and_then(|v| i64::try_from(v).ok())
+                .ok_or("unproven-trade-work-capacity")?;
+            Ok([low, high])
+        })();
+        match paid_trade_work {
+            Ok([i64::MAX, _]) => required.paid_trade_work_unavailable = Some("relaxed-orders-insufficient"),
+            Ok(pair) => required.paid_trade_work = Some(pair),
+            Err(reason) => required.paid_trade_work_unavailable = Some(reason),
+        }
         let remaining_cash = i128::from(model.options.min_lmd) - (
             i128::from(opening.lmd) + max_spend * price + premium - i128::from(first_full) * long_bonus);
         if long_bonus > 0 && first_full > 0 && remaining_cash > 0 && all_trade_auto {
@@ -465,17 +508,27 @@ impl Envelope {
 
     pub(super) fn required_final_premium_stations(
         &self, model: &Model<'_>, opening: &super::gold_requirement::OpeningPremium,
-        state: &mut PlayerState, shift: Shift,
+        state: &mut PlayerState, shift: Shift, pool: &[i64],
     ) -> Option<(i64, i64, BTreeSet<String>)> {
         let need = opening.final_new_required?;
         let long = self.long_orders.as_ref()?;
         if !shift.can_plan() || !shift.visit_at_end { return None; }
         let duration = shift.end.checked_sub(shift.start)?;
         let ban = opening.repeat_ban(state).map(|(_, id)| id);
-        let stations = model.rooms.iter().filter(|r| r.kind == "TRADING").filter(|r| {
+        let mut stations: BTreeSet<_> = model.rooms.iter().filter(|r| r.kind == "TRADING").filter(|r| {
             Some(&r.id) != ban.as_ref() && long.new_in_station(state, &r.id, shift.start, duration)
                 .is_none_or(|cap| cap >= need)
         }).map(|r| r.id.clone()).collect();
+        if need > 0 && !stations.is_empty() {
+            if let Some(clock) = long.crew_order_clock(state, shift.start, duration) {
+                // Use each station's actual inherited terminal opening.
+                // Unknown clocks/rate profiles must leave that site open.
+                // The relaxed roles may still use the same member twice;
+                // never equate two normal eligible roster identities.
+                stations.retain(|slot| long.possible_station_new_premiums(&clock, state, slot, need,
+                    |id| pool.binary_search(&id).is_ok()).is_none_or(|want| want >= need));
+            }
+        }
         Some((opening.holder, need, stations))
     }
 

@@ -108,6 +108,7 @@ struct Frame {
     gold_packing_cache: BTreeMap<gold_requirement::GoldPackingKey, bool>,
     premium_role_prunes: usize,
     premium_crew_work_prunes: usize,
+    profiled_trade_pool: Option<bool>,
     premium_crew_order_prunes: usize,
     trade_opening_clock: Option<Option<rules::trading::CrewOrderClock>>,
     trade_order_team_cap: BTreeMap<String, (Vec<i64>, Option<i64>)>,
@@ -132,7 +133,7 @@ struct Frame {
     joint_factory_recipe_prunes: usize,
     opening_factory_peaks: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     opening_factory_work_prunes: usize,
-    profiled_factory_pool: Option<bool>,
+    unprofiled_factory_pool: Option<Vec<i64>>,
     final_factory_work_prunes: usize,
     final_factory_frame: bool,
     work_interval_start: i64,
@@ -258,6 +259,7 @@ impl Frame {
             gold_packing_cache: BTreeMap::new(),
             premium_role_prunes: 0,
             premium_crew_work_prunes: 0,
+            profiled_trade_pool: None,
             premium_crew_order_prunes: 0,
             trade_opening_clock: None,
             trade_order_team_cap: BTreeMap::new(),
@@ -282,7 +284,7 @@ impl Frame {
             joint_factory_recipe_prunes: 0,
             opening_factory_peaks: BTreeMap::new(),
             opening_factory_work_prunes: 0,
-            profiled_factory_pool: None,
+            unprofiled_factory_pool: None,
             final_factory_work_prunes: 0,
             final_factory_frame: false,
             work_interval_start: shift.start,
@@ -710,14 +712,43 @@ impl Frame {
                         if seat + 1 == room.current.len() { complete_factories += 1; }
                     }
 
+                    if room.production && !room.manufacturing && seat + 1 < room.current.len() {
+                        let requirement = self.final_premium.as_ref().map(|(holder, need, _)| (*holder, *need))
+                            .or_else(|| self.opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
+                                .map(|p| (p.holder, p.first_new_required)));
+                        if let Some(((holder, need), (bound, start, seconds))) = requirement.zip(trade_work) {
+                            if need > 0 && team.contains(&holder)
+                                && *self.profiled_trade_pool.get_or_insert_with(|| bound.trade_candidates_known(pool))
+                            {
+                                let path = |field| ["building", "rooms", "TRADING", room.id.as_str(), field];
+                                let old = self.node.state.get_i64(&path("lastUpdateTime")).filter(|at| *at >= start)
+                                    .and_then(|_| self.node.state.get_f64(&["building", "rooms", "TRADING", &room.id, "buff", "speed"]));
+                                if let Some(peak) = old.and_then(|old| {
+                                    let cap_team = bound.optimistic_holder_completion(&team, room.current.len() - seat - 1,
+                                        |id| pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos)))?;
+                                    let prior = room.current.iter().map(|&i| pool[i]).collect::<Vec<_>>();
+                                    let incoming = bound.required_locked_opening_work(&mut self.node.state, &room.id, start);
+                                    bound.crew_new_long_cap_after_incoming(&prior, &cap_team, old, seconds, incoming)
+                                }) {
+                                    if peak < need {
+                                        self.premium_crew_work_prunes += 1;
+                                        self.advance(index);
+                                        continue 'candidate;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if seat + 1 < room.current.len() {
                         if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || compatible_pairs.is_some()) {
                             let left = room.current.len() - seat - 1;
-                            let known = *self.profiled_factory_pool.get_or_insert_with(|| pool.iter()
-                                .all(|id| *id <= 0 || work.speed.opening_member_rates.get(id).is_some_and(Option::is_some)));
-                            if let Some(cap) = known.then(|| work.partial_opening_crew_peak(
-                                &mut self.node.state, &room.id, &team, left, self.work_interval_start,
-                            )).flatten() {
+                            let unknown = self.unprofiled_factory_pool.get_or_insert_with(|| pool.iter().copied()
+                                .filter(|id| *id > 0 && work.speed.opening_member_rates.get(id).is_none_or(Option::is_none))
+                                .collect());
+                            if let Some(cap) = work.partial_opening_crew_peak(
+                                &mut self.node.state, &room.id, &team, left, self.work_interval_start, unknown,
+                                |id| pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos)),
+                            ) {
                                 if let Some((bits, rows)) = compatible_pairs.as_mut().zip(pairs) {
                                     *bits = work::filter_factory_pairs(rows, *bits, station, cap);
                                     if let Some(out) = factory_caps.get_mut(station) {
@@ -1146,6 +1177,8 @@ pub(super) fn run(
         result
     });
     let opening_gold_diagnostic = json!(opening_gold.as_ref().map(|req| json!({
+        "paidTradeWorkScaledLowerAndUpper": req.paid_trade_work,
+        "paidTradeWorkUnavailable": req.paid_trade_work_unavailable,
         "bothVisitsRequireGoldRecipes": true,
         "goldBatchesRequired": req.production.as_ref().map(|p| p.bars),
         "secondSharedWorkMakesOpeningImpossible": req.production_impossible,
@@ -1341,7 +1374,7 @@ pub(super) fn run(
             ensure!(cap.possible && rank <= cap.rank, "proof action-conditioned bound contradicted by a replayed witness at period {}", i + 1);
             let final_premium = if i == 1 {
                 opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
-                    .and_then(|prem| env.required_final_premium_stations(model, prem, &mut state.state, shifts[i]))
+                    .and_then(|prem| env.required_final_premium_stations(model, prem, &mut state.state, shifts[i], &pool))
             } else { None };
             let premium = if i == 0 {
                 opening_gold.as_ref().and_then(|req| req.first_premium.as_ref())
@@ -1621,7 +1654,7 @@ pub(super) fn run(
                 next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
                 next.require_gold_recipes(model);
                 next.final_premium = envelope.as_ref().zip(opening_gold.as_ref().and_then(|g| g.first_premium.as_ref()))
-                    .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node.state, shifts[i + 1]));
+                    .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node.state, shifts[i + 1], &pool));
             }
             stack.push(next);
         }
@@ -1914,7 +1947,7 @@ pub(super) fn run(
                 next.no_repeat_premium = Frame::repeat_premium_ban(opening_gold.as_ref(), &mut next.node.state);
                 next.require_gold_recipes(model);
                 next.final_premium = envelope.as_ref().zip(opening_gold.as_ref().and_then(|g| g.first_premium.as_ref()))
-                    .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node.state, shifts[depth + 1]));
+                    .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node.state, shifts[depth + 1], &pool));
             }
             stack.push(next);
         }
