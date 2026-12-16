@@ -212,6 +212,17 @@ impl Frame {
         self.done = true;
     }
 
+    fn seek_required_seat(&mut self, index: usize, at_or_after: Option<usize>) {
+        if index < self.cell.len() || at_or_after.is_none() {
+            if index == 0 { self.done = true; }
+            else { self.advance(index - 1); }
+        } else if let Some(next) = at_or_after {
+            debug_assert!(next > self.digits[index] && next < self.radix[index]);
+            self.digits[index] = next;
+            self.digits[index + 1..].fill(0);
+        }
+    }
+
     fn remaining_ceiling(&self) -> Option<candidates::Rank> {
         let mut rank = self.ceiling?;
         // After the zero prefix, all remaining choices require at least one
@@ -220,6 +231,13 @@ impl Frame {
             rank.4 = rank.4.min(-(self.node.changes as i128) - 1);
         }
         Some(rank)
+    }
+
+    fn required_seat_digit(pool: &[i64], used: &BTreeSet<usize>, id: i64, old: usize, cursor: usize) -> Option<usize> {
+        let member = pool.binary_search(&id).ok()?;
+        if member == 0 || used.contains(&member) { return None; }
+        let choice = if member == old { 0 } else { member };
+        (choice >= cursor).then_some(choice)
     }
 
     fn next(&mut self, pool: &[i64], cap: usize) -> Option<Choice> {
@@ -294,6 +312,28 @@ impl Frame {
                 let mut changed = false;
                 for (seat, &old) in room.current.iter().enumerate() {
                     let digit = self.digits[index];
+                    let deadline = gold.as_ref().zip(self.opening_gold.as_ref()).and_then(|(
+                        &(needed, factory_left, control_left, controller_found, premium_left, premium_found), req)| {
+                        let pick = |id| Self::required_seat_digit(pool, &used, id, old, digit);
+                        if room.manufacturing && needed > 0 && needed == factory_left {
+                            Some((req.hunters.iter().filter_map(|&id| pick(id)).min(), false))
+                        } else if room.control && control_left == 1 && !controller_found {
+                            Some((pick(req.controller), false))
+                        } else if premium_left == 1 && !premium_found {
+                            req.first_premium.as_ref().filter(|(_, stations)| stations.contains(&room.id))
+                                .map(|(holder, _)| (pick(*holder), true))
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some((target, premium)) = deadline.filter(|(target, _)| *target != Some(digit)) {
+                        // Every skipped digit has the same infeasible role
+                        // prefix; seeking also respects fixed-cell prefixes.
+                        self.gold_role_prunes = self.gold_role_prunes.saturating_add(1);
+                        if premium { self.premium_role_prunes = self.premium_role_prunes.saturating_add(1); }
+                        self.seek_required_seat(index, target);
+                        continue 'candidate;
+                    }
                     let pick = if digit == 0 {
                         old
                     } else if digit == old {
@@ -1203,4 +1243,27 @@ pub(super) fn run(
         },
         Proof { complete, report },
     ))
+}
+
+#[cfg(test)]
+mod role_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn mandatory_staff_digit_agrees_with_exhaustive_scan() {
+        let pool = [-1_i64, 10, 20, 30, 40, 50];
+        for old in 0..pool.len() {
+            for cursor in 0..pool.len() {
+                for id in pool {
+                    for used in [BTreeSet::new(), BTreeSet::from([1, 3])] {
+                        let scan = (cursor..pool.len()).find(|&digit| {
+                            let pick = if digit == 0 { old } else if digit == old { 0 } else { digit };
+                            pick != 0 && !used.contains(&pick) && pool[pick] == id
+                        });
+                        assert_eq!(Frame::required_seat_digit(&pool, &used, id, old, cursor), scan);
+                    }
+                }
+            }
+        }
+    }
 }
