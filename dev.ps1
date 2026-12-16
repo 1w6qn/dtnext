@@ -89,7 +89,19 @@ if ($plan) {
 }
 # 子进程隔离 Rust 工具链和启动脚本设置的环境变量。
 Push-Location -LiteralPath $PSScriptRoot
+$previousConsoleEncoding = $null
 try {
+    if (!$plan -and $task -eq 'run' -and $tool -eq 'base-plan') {
+        # Rust emits UTF-8 JSON. Decode child stdout with the same encoding
+        # even in a legacy Windows console, then restore the caller's setting.
+        $previousConsoleEncoding = [Console]::OutputEncoding
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    }
     & "$PSHOME/pwsh" -NoProfile -File "$PSScriptRoot/scripts/$entry" @forward
     exit $LASTEXITCODE
-} finally { Pop-Location }
+} finally {
+    if ($previousConsoleEncoding) {
+        [Console]::OutputEncoding = $previousConsoleEncoding
+    }
+    Pop-Location
+}
