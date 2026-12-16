@@ -472,7 +472,7 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
     end,
   })
   pages:register('runjournal',{name='局内记录',title='局内记录',full=true,
-    description='局内状态每 10 秒采样，状态变化时追加历史；进入战斗后仍可按 F8 打开本页查看。',
+    description='局内状态每 10 秒采样；状态变化时追加历史。当前局摘要显示在集成战略状态栏。',
     fields={'runBox','runSummary','runHistory'}, buttons={'runButtons'},
     build=function(X,CW,W,A)
       M.runBox=box('RunJournalBox',X,208,CW,312,'terminal')

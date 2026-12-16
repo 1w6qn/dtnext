@@ -1,6 +1,6 @@
 local B=DTNEXT_BATTLE
 local M={name='battle-tools',enabled=false,needsInput=true,options={},mode='normal',keys={},nextHud=0,hud={},
-  panel=B.panel('BattleTime',0,-84,440,28)}
+  panel={}}
 -- A 32x lease is deliberately restricted to the active self battle of a
 -- synced loopback session. Neither preparation nor settlement may inherit it.
 local function strongholdSolo(controller)
@@ -114,12 +114,8 @@ function M:action(action)
     local key=action=='hp' and 'hpEnabled' or 'inspectorEnabled'
     local manager=DTNEXT_MANAGER
     if manager then manager:SetOption('battle',key,not manager:Get('battle')[key]) end
-  elseif (action=='timeline' or action=='settings' or action=='video') and DTNEXT_OVERLAY then
-    if not DTNEXT_OVERLAY.visible then DTNEXT_OVERLAY:Toggle() end
-    DTNEXT_OVERLAY:Select(action=='timeline' and 'combat-timeline' or action=='video' and 'combat-video' or 'battle')
   end
 end
-local function uiAction(action) M:action(action) end
 function M:frame(input)
   if not self.enabled then return end
   local c,ui=B.context()
@@ -163,6 +159,6 @@ function M:frame(input)
     self.hud.time,self.hud.tick=B.time(c)
   end
   self.hud.mode=self.mode; self.hud.options=self.options
-  B.presentTime(self.panel,self.hud,input,uiAction)
+  B.presentTime(self.panel,self.hud)
 end
 return B.register(M)

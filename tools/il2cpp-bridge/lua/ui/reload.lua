@@ -1,8 +1,11 @@
 -- Local hot reload: sources are supplied by the trusted checkout's reload-ui script.
 local function reloadOverlay(sources)
   local old = DTNEXT_OVERLAY
-  assert(old and old.root, 'DTNext overlay is not ready')
-  assert(not old.importOpen and not old.capture and not old.drag, 'Finish the current overlay interaction before reloading')
+  assert(old and old.inline, 'Update the bridge before reloading the inline HUD')
+  assert(not old.visible and not old.inline.waitSettings and not old.inline.settingsOpen,
+    'Return to the game settings before reloading')
+  assert(not old.importOpen and not old.battleEdit and not old.capture and not old.drag,
+    'Finish the current overlay interaction before reloading')
   local env = setmetatable({DTNEXT_UI_RELOAD_PREPARE=true}, {__index=_G})
   local compiled = {}
   for i, source in ipairs(sources) do
@@ -13,7 +16,8 @@ local function reloadOverlay(sources)
     for i, run in ipairs(compiled) do
       if i == #compiled then replacement = run() else run() end
     end
-    assert(type(replacement)=='table' and replacement.root, 'Invalid overlay replacement')
+    assert(type(replacement)=='table' and replacement.inline and replacement.font, 'Invalid HUD replacement')
+    if old.inline and replacement.inline then replacement.inline.enabled=old.inline.enabled end
     replacement.lines = {}; for i,line in ipairs(old.lines or {}) do replacement.lines[i]=line end
     replacement.fed = old.fed or 0
     replacement.windowSession = old.windowSession or {}
@@ -22,23 +26,15 @@ local function reloadOverlay(sources)
     for category,page in pairs(old.categorySelection or {}) do
       replacement.categorySelection[category]=page
     end
-    if old.panelX and old.panelY then
-      replacement.panelX, replacement.panelY = old.panelX, old.panelY
-      if replacement.touchEnabled then replacement:ClampToSafeArea(true)
-      else replacement.panelRect.anchoredPosition=CS.UnityEngine.Vector2(old.panelX, old.panelY) end
-    end
-    if replacement.SetWide then replacement:SetWide(old.wide==true) end
-    replacement:SyncScene()
-    replacement:SetVisible(old.visible==true)
     replacement:Select(old.selected or 'home')
-    replacement:Refresh(true)
-    old.root:SetActive(false)
+    -- No native widgets are mounted until the new HUD owns the next pulse.
+    assert(not replacement.root and not replacement.visible,'HUD created an independent surface')
   end)
   if not ok then
     if replacement and replacement.Destroy then pcall(replacement.Destroy, replacement) end
     error(err,0)
   end
-  -- Hide before swapping; Unity may dispose of the old root at the end of the frame.
+  -- The old slots are released only after compiling every replacement module.
   DTNEXT_OVERLAY = replacement
   local disposed = pcall(old.Destroy, old)
   if not disposed and old.root then pcall(CS.UnityEngine.Object.Destroy,old.root) end

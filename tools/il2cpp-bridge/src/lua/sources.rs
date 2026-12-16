@@ -68,6 +68,9 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     ),
     chunk!("ui-widgets", "lua/ui/widgets.lua"),
     chunk!("ui-pages", "lua/ui/pages.lua"),
+    chunk!("ui-shortcuts", "lua/ui/shortcuts.lua"),
+    chunk!("hud-layout", "lua/ui/hud_layout.lua"),
+    chunk!("inline-hud", "lua/ui/inline_hud.lua"),
     chunk!("ui-overview", "lua/ui/overview.lua"),
     chunk!(
         "ui-network",

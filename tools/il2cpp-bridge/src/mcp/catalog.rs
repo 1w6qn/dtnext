@@ -82,18 +82,7 @@ fn array(item: Value, max: usize) -> Value {
     json!({"type":"array","items":item,"maxItems":max})
 }
 fn hotkey_key() -> Value {
-    names(&[
-        "overlayToggle",
-        "battleNormal",
-        "battleSingle",
-        "battleDouble",
-        "battleHold",
-        "battleRelease",
-        "battleStep",
-        "battleSpeed3",
-        "battleSpeed16",
-        "enemyInspect",
-    ])
+    names(&crate::plugin::hotkeys::DEFINITIONS.map(|(key, _, _)| key))
 }
 fn selector() -> Value {
     object(
@@ -159,8 +148,8 @@ pub(super) fn specs() -> Vec<Tool> {
         ("hotkey_list","Read the complete unified shortcut configuration and definitions.",vec![],vec![],true,false,true),
         ("hotkey_set","Set one shortcut; exact Ctrl/Alt/Shift chords are supported and conflicts are rejected.",vec![("key",hotkey_key()),("binding",string(64))],vec!["key","binding"],false,false,true),
         ("hotkey_reset","Restore one shortcut, or all shortcuts when key is omitted.",vec![("key",hotkey_key())],vec![],false,true,true),
-        ("overlay_state","Read plugin-terminal visibility, page and lifecycle state.",vec![],vec![],true,false,true),
-        ("overlay_set","Set plugin-terminal visibility and/or selected page explicitly.",vec![("visible",boolean()),("page",string(128))],vec![],false,false,true),
+        ("overlay_state","Read native settings toolkit visibility, page and scene HUD status.",vec![],vec![],true,false,true),
+        ("overlay_set","Set the native settings toolkit page or visibility from home or settings; check hud.settingsPending.",vec![("visible",boolean()),("page",string(128))],vec![],false,false,true),
         ("battle_state","Read the current native battle state and plugin combat status.",vec![],vec![],true,false,true),
         ("battle_action","Perform an existing combat action; required plugin features must already be enabled. speed32 is temporary and only available in a synced loopback Regulation solo battle.",vec![("action",names(&["normal","single","double","hold","release","step","speed3","speed16","speed32","speed-reset"]))],vec!["action"],false,true,false),
         ("maa_state","Read MAA import, plan, execution and campaign progress. Does not start a job.",vec![],vec![],true,false,true),
@@ -567,7 +556,7 @@ pub(super) fn specs() -> Vec<Tool> {
     );
     direct(
         "bridge_overlay_toggle",
-        "Queue a toggle of the plugin terminal; use overlay_set for idempotent visibility changes.",
+        "Toggle inline scene information, or return from the toolkit to native settings (F8).",
         "overlay_toggle",
         vec![],
         &[],

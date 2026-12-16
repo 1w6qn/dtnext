@@ -103,13 +103,18 @@ local requirementKeys={elite=true,level=true,skill_level=true,module=true,module
 local function requirements(value,label)
   if value==nil then return {elite=0,level=0,skill_level=0,module=-1} end
   object(value,requirementKeys,label)
-  local out={elite=fieldInteger(value,'elite',0,2,0,label),level=fieldInteger(value,'level',0,90,0,label),
-    skill_level=fieldInteger(value,'skill_level',0,10,0,label),module=fieldInteger(value,'module',-1,3,-1,label)}
-  local moduleLevel=fieldInteger(value,'module_level',0,3,0,label)
-  local potential=fieldInteger(value,'potential',0,6,0,label)
-  local potentiality=fieldInteger(value,'potentiality',0,6,0,label)
-  if moduleLevel~=0 then fail(label..'.module_level 暂未适配，不能忽略该练度要求') end
-  if potential~=0 or potentiality~=0 then fail(label..'.potential 潜能要求暂未适配，不能忽略') end
+  local function minimum(key,max)
+    return math.max(0,fieldInteger(value,key,-1,max,0,label))
+  end
+  local out={elite=minimum('elite',2),level=minimum('level',90),skill_level=minimum('skill_level',10),
+    module=fieldInteger(value,'module',-1,5,-1,label),module_level=minimum('module_level',3),
+    potential=minimum('potential',6)}
+  local alias=minimum('potentiality',6)
+  if value.potential~=nil and value.potentiality~=nil and out.potential~=alias then
+    fail(label..'.potential 与 potentiality 不一致')
+  end
+  if out.module==0 and out.module_level>0 then fail(label..' 不使用模组时不能要求模组等级') end
+  out.potential=math.max(out.potential,alias)
   return out
 end
 local function usage(value,label)

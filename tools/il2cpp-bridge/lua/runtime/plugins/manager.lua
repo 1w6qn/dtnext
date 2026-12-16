@@ -19,7 +19,7 @@ M.catalog = {
     settings = { option('level','收集级别',{labels={['error']='仅错误',['warning']='警告与错误',['info']='全部日志'}}) } },
   {id='frame-rate',name='帧率设置',description='设置 PC 客户端目标帧率。垂直同步可能限制实际帧率；停用时恢复插件接管前的值。',
     settings={option('targetFps','目标帧率',{unit=' FPS'}),option('disableVSync','关闭垂直同步')}},
-  {id='battle',name='战斗辅助',description='统一管理血量、战斗控制、训练、随机序列与数据采集。常规战斗快捷键在“快捷键设置”调整；顶部原生控制栏可打开设置。',settings={}},
+  {id='battle',name='战斗辅助',description='统一管理血量、战斗控制、训练、随机序列与数据采集。常规战斗快捷键在“快捷键设置”调整；战斗中在倍速区操作；完整设置在主页工具箱内。',settings={}},
   {id='postprocess',name='Bloom 后处理',description='调整当前场景的 HGMobileBloom。停用后恢复插件接管前的参数；无后处理场景不做处理。',
     settings={option('intensity','泛光强度'),option('thresholdTenths','阈值 × 10')}},
   {id='network-monitor',name='网络监控与抓包',description='观察 HTTP、HGSDK 原生 Qt 请求与客户端 TCP 消息。HTTP 正文脱敏；TCP 原始正文须单独开启。HGSDK 仅限当前进程，Qt 响应取完成时未读缓冲区。',
@@ -99,13 +99,26 @@ M.catalog = {
     action('predict','刷新卫戍看板（一次）'),action('copy','复制卫戍看板数据')}},
   {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新默认保持原通道。历史资源模式只适用于已启动的本机漫游服务；修改后请正常退出再启动客户端。',settings={option('port','本机服务端口'),option('historyResources','使用本机历史资源')}},
 }
-M.uiSettings = { option('openHome','打开面板时显示首页'),
+M.uiSettings = { option('openHome','打开工具箱时显示首页'),
   option('refreshIntervalMs','界面刷新间隔',{unit=' ms'}),
   option('scalePercent','界面缩放',{unit='%'}),
   option('opacityPercent','面板不透明度',{unit='%'}),
   option('logLimit','保留日志数量',{unit=' 条'}) }
+-- Scene-owned widgets and the settings editor share named destinations.
+M.quickPages={
+  {key='quickBattle',id='battle',name='战斗辅助'},
+  {key='quickStats',id='combat-stats',name='输出统计'},
+  {key='quickBuffs',id='combat-buffs',name='入场增益'},
+  {key='quickTimeline',id='combat-timeline',name='帧存档'},
+  {key='quickVideo',id='combat-video',name='作战视频'},
+  {key='quickMaa',id='maa',name='MAA 集成'},
+  {key='quickStronghold',id='stronghold-helper',name='卫戍协议'},
+  {key='quickJournal',id='runjournal',name='局内记录'},
+  {key='quickDaily',id='home',name='今日速办'},
+  {key='quickBindings',id='hotkeys',name='快捷键设置'},
+}
 M.hotkeySettings={
-  option('overlayToggle','显示／收起插件面板'),
+  option('overlayToggle','显示／隐藏原位 HUD'),
   option('battleNormal','恢复常规战斗模式'),
   option('battleSingle','选择单帧推进模式'),
   option('battleDouble','选择双帧推进模式'),
@@ -116,6 +129,9 @@ M.hotkeySettings={
   option('battleSpeed16','切换十六倍速'),
   option('enemyInspect','查看敌人（按住＋左键）')
 }
+for _,page in ipairs(M.quickPages) do
+  M.hotkeySettings[#M.hotkeySettings+1]=option(page.key,'显示／收起 · '..page.name)
+end
 local hotkeyDefaults={}
 local rules
 M.config, M.message, rules = dtnext.config_get()
@@ -140,7 +156,7 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
   combat('fontSize','血量字号','enemy-hp','fontSize',{unit=' px'}),
   combat('scanIntervalMs','发现新血条','enemy-hp','scanIntervalMs',{unit=' ms'}),
   battleToggle('battle-tools','战斗快捷键'),
-  combat('showTime','嵌入式计时与控制栏','battle-tools','showTime'),
+  combat('showTime','嵌入式作战计时','battle-tools','showTime'),
   combat('allow3x','允许三倍速快捷键','battle-tools','allow3x'),
   combat('allow16x','允许十六倍速快捷键','battle-tools','allow16x'),
   battleToggle('battle-camera','自由相机（F10 切换；Home 复位）'),
@@ -149,7 +165,7 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
   combat('showRoute','预览移动路线','enemy-inspector','showRoute'),
   combat('highlight','青色标记选中敌人','enemy-inspector','highlight'),
   combat('refreshMs','敌人信息刷新','enemy-inspector','refreshMs',{unit=' ms'}),
-  combat('inspectorPosition','敌方详情位置','enemy-inspector','position',{labels={['right-top']='右上',['left-top']='左上',['right-middle']='右侧居中',['left-middle']='左侧居中'}}),
+  combat('inspectorPosition','选敌标注优先位置','enemy-inspector','position',{labels={['right-top']='上方／右',['left-top']='上方／左',['right-middle']='右侧',['left-middle']='左侧'}}),
   battleToggle('battle-stats','统计战斗伤害及治疗'),
   battleToggle('battle-buffs','显示入场增益和词条'),
   battleToggle('battle-timeline','启用帧存档'),
@@ -241,10 +257,19 @@ function M:Get(id)
   for key,setting in pairs(self.battleMap) do if setting.type~='action' then config[key]=(self.config.plugins[setting.source] or {})[setting.sourceKey] end end
   return config
 end
-function M:HotkeyLabel(key)
+local shortKeys={Backspace='Bksp',PageUp='PgUp',PageDown='PgDn',Insert='Ins',Delete='Del',
+  Semicolon=';',Equals='=',Comma=',',Minus='-',Period='.',Slash='/',Backquote='`',
+  LeftBracket='[',RightBracket=']',Backslash='\\',Quote="'"}
+function M:HotkeyLabel(key,compact)
   local value=self:Get('hotkeys')[key]
   if type(value)~='string' or value=='' then value=hotkeyDefaults[key] end
-  return value=='None' and '未绑定' or value or '未绑定'
+  if not value or value=='None' then return '未绑定' end
+  -- Keep the editor and saved configuration canonical even for very long chords.
+  if compact and #value>13 then
+    local prefix,main=value:match('^(.*%+)([^+]+)$')
+    if main then return prefix..(shortKeys[main] or main:gsub('^Numpad','Num')) end
+  end
+  return value
 end
 function M:RefreshFrames()
   self.framePlugins={}; self.needsInput=false

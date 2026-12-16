@@ -1,14 +1,11 @@
-//! 内置插件 `overlay`：游戏内叠加层（日志/状态 HUD）的 **Rust 侧驱动器**。
+//! 内置插件 `overlay`：原位信息与设置工具箱的 Rust 侧驱动器。
 //!
-//! 叠加层本体是纯 Lua（`lua/ui/overlay.lua`）：由 [`crate::runtime::lua`] 把脚本送进
-//! 游戏真实的 xLua 状态，在游戏主线程用 `CS.UnityEngine.*` 建一块独立的
-//! `ScreenSpaceOverlay` 画布。共享 Lua 运行时由插件宿主独立启动，本插件负责：
+//! 界面由 `lua/ui/overlay.lua` 与 `lua/ui/inline_hud.lua` 在主线程驱动。
+//! 状态与按钮直接挂在当前场景的原生控件下，管理页只借用游戏设置的内容区。
 //!
-//! 1. **Win32 轮询键盘/鼠标**：F8 显隐、拖动标题栏。不用 `UnityEngine.Input`——
-//!    官方 PC 客户端没有走 legacy input 时，`Input.GetKeyDown` / `Input.mousePosition`
-//!    拿不到事件（实测 F8 和拖动都无效）；Win32 的 `GetAsyncKeyState` / `GetCursorPos`
-//!    与 Unity 的输入后端无关。坐标会换成 Unity 的屏幕坐标（左下原点）。
-//! 2. 把插件事件环里的新事件批量喂进叠加层、定期刷新底栏状态、排 `Pulse()` 驱动淡入淡出。
+//! 1. Win32 轮询快捷键与指针，不依赖客户端是否启用了 Unity 的旧输入后端。
+//!    Lua 将客户区坐标映射到 Unity 屏幕坐标（左下原点）。
+//! 2. 批量传递插件事件与状态。F8 显隐场景信息，或从工具箱返回原设置页。
 //!
 //! 默认启用；独立宿主（`DTNEXT_STANDALONE=1`，没有 Unity 引擎）自动跳过，
 //! `DTNEXT_OVERLAY=0` 可关闭，`DTNEXT_OVERLAY_INPUT=0` 可只关输入轮询。
@@ -23,12 +20,11 @@ use anyhow::Result;
 
 use crate::plugin::{BuiltinPlugin, EventFilter, PluginHost};
 
-/// 主循环间隔（50ms = 20Hz；F8/拖动都按这个节奏轮询）。
+/// 窗口前台时，快捷键与指针使用相同的输入轮询。
 const TICK_MS: u64 = 16;
-/// 每 4 个 tick（200ms）排一次 `Pulse()`（淡入淡出/文本刷新）。
-/// 每 2 个 tick 喂一次事件。
+/// 每 12 个 tick 喂一次事件。
 const FEED_EVERY: u64 = 12;
-/// 每 20 个 tick（1s）刷新一次底栏状态。
+/// 每 60 个 tick（约 1s）刷新一次底栏状态。
 const STATUS_EVERY: u64 = 60;
 /// 等 IL2CPP/LuaEnv 就绪的重试间隔。
 const RETRY_MS: u64 = 500;
@@ -317,7 +313,7 @@ impl InputState {
         let client_height = rect.bottom;
 
         super::hotkeys::sample_native(true);
-        let toggle = super::hotkeys::take_overlay_toggle();
+        let command = super::hotkeys::take_overlay_action();
         let left = Self::pressed(VK_LBUTTON);
         if !self.focused {
             self.focused = true;
@@ -327,9 +323,12 @@ impl InputState {
                 "overlay:focus",
             );
         }
-        if toggle {
+        if let Some(command) = command {
             enqueue(
-                "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Toggle() end".to_string(),
+                format!(
+                    "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Shortcut({}) end",
+                    lua_quote(command)
+                ),
                 "overlay:hotkey",
             );
         }

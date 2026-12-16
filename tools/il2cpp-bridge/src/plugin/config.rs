@@ -141,6 +141,7 @@ fn merge(input: Value) -> Result<Value> {
             section(&mut out, id).unwrap()[key] = normalize(id, key, value)?;
         }
     }
+    super::hotkeys::preserve_existing(&mut out["hotkeys"], &input["hotkeys"]);
     super::hotkeys::validate(&out["hotkeys"])?;
     Ok(out)
 }

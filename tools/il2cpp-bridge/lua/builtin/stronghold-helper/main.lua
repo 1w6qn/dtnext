@@ -55,7 +55,9 @@ end
 function M:update()
   C.update()
   local overlay=DTNEXT_OVERLAY
-  if not (overlay and overlay.visible and overlay.selected==self.name and overlay.strongholdTeammates) then
+  local inline=overlay and overlay.inline
+  local active=inline and inline.enabled and inline.wanted.quickStronghold and inline.view.team
+  if not active and not (overlay and overlay.visible and overlay.selected==self.name and overlay.strongholdTeammates) then
     self.teammateTracker=nil
   else
     return

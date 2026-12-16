@@ -1,6 +1,6 @@
 -- Presentation only: borrow the live battle camera without disabling its controller.
 local B=DTNEXT_BATTLE
-local M={name='battle-camera',enabled=false,needsInput=true,options={},panel=B.panel('FreeCamera',16,-108,540,24)}
+local M={name='battle-camera',enabled=false,needsInput=true,options={},showStatus=false}
 local function clamp(n,a,b) return math.max(a,math.min(b,n)) end
 local function axis(input,positive,negative)
   return (input[positive] and 1 or 0)-(input[negative] and 1 or 0)
@@ -37,7 +37,7 @@ function M:restore()
       end
     end
   end
-  B.destroy(self.panel)
+  self.showStatus=false
 end
 function M:configure(options) self.options=options end
 function M:enable()
@@ -117,7 +117,7 @@ function M:run(input)
   if not usable then
     self.armed=false
     if s then self:step(s,{}) end
-    pcall(B.show,self.panel,nil)
+    self.showStatus=false
     return
   end
   -- After entering battle, losing focus, or dismissing the menu, require release.
@@ -130,7 +130,7 @@ function M:run(input)
   elseif not keys.toggle and not keys.reset then self.armed=true end
   self.toggle,self.reset=keys.toggle,keys.reset
   if self.session then self:step(self.session,keys) end
-  pcall(B.show,self.panel,self.session and '自由相机 · F10 退出 / Home 复位' or nil)
+  self.showStatus=self.session~=nil
 end
 function M:frame(input)
   local ok,err=pcall(self.run,self,input)

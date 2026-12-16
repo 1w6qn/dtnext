@@ -53,6 +53,7 @@ end
 function P:built()
   for _,id in ipairs(self.order) do
     local page=self.byId[id]
+    if page.built and not page.built() then return false end
     for _,key in ipairs(page.fields or {}) do
       local widget=self.state[key]
       -- Buttons are Lua wrappers; Unity liveness applies to their GameObject.
@@ -78,10 +79,10 @@ function P:clear()
   end
 end
 
-function P:paint(selected,cfg)
+function P:paint(selected,cfg,plugins)
   for _,id in ipairs(self.order) do
     local page=self.byId[id]
-    if page.paint then page.paint(id==selected and self:active(id),cfg,id==selected) end
+    if page.paint then page.paint(id==selected and self:active(id),cfg,id==selected,plugins) end
   end
 end
 

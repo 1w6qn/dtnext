@@ -154,8 +154,9 @@ handlers.overlay_state=function(p)
   fields(p,{})
   local overlay=DTNEXT_OVERLAY
   return {available=overlay~=nil,visible=overlay and overlay.visible==true or false,
-    built=overlay and alive(overlay.root) or false,page=overlay and overlay.selected,
-    importOpen=overlay and overlay.importOpen==true or false,error=overlay and overlay.error}
+    built=overlay and (alive(overlay.root) or (overlay.inline~=nil and alive(overlay.font))) or false,page=overlay and overlay.selected,
+    importOpen=overlay and overlay.importOpen==true or false,error=overlay and overlay.error,
+    hud=overlay and overlay.inline and overlay.inline:status() or nil}
 end
 handlers.overlay_set=function(p)
   fields(p,{visible=true,page=true}); bool(p.visible,'visible')
@@ -163,12 +164,23 @@ handlers.overlay_set=function(p)
   if not overlay or type(overlay.SetVisible)~='function' then fail('overlay is not available') end
   if p.page~=nil then
     stringValue(p.page,'page',128)
-    local allowed=p.page=='hotkeys' or p.page=='ui' or p.page=='logs' or p.page=='home'
+    local allowed=p.page=='ui' or p.page=='logs' or p.page=='home'
+      or (p.page=='hotkeys' and not overlay.touchEnabled)
+      or (overlay.IsQuickPage and overlay:IsQuickPage(p.page))
     for _,entry in ipairs(manager().catalog or {}) do if entry.id==p.page then allowed=true end end
     if not allowed then fail('unknown overlay page') end
+  end
+  -- Validate first, then let an explicit page override the open-on-home preference.
+  if p.visible~=nil then
+    local accepted=safeCall('set overlay visibility',overlay.SetVisible,overlay,p.visible)
+    if p.visible and accepted==false then fail('Open the game home or settings page first') end
+  end
+  if overlay.inline and p.page and not overlay.visible and (overlay.inline.waitSettings or overlay.inline.settingsOpen) then
+    overlay.inline.requestedPage=p.page
+  end
+  if p.page~=nil and overlay.selected~=p.page then
     safeCall('select overlay page',overlay.Select,overlay,p.page)
   end
-  if p.visible~=nil then safeCall('set overlay visibility',overlay.SetVisible,overlay,p.visible) end
   return handlers.overlay_state({})
 end
 handlers.battle_state=function(p)

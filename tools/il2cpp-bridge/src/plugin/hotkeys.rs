@@ -6,7 +6,8 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 
-pub const DEFINITIONS: [(&str, &str, &str); 10] = [
+// Empty aliases are edge-triggered UI commands, never held battle inputs.
+pub const DEFINITIONS: [(&str, &str, &str); 20] = [
     ("overlayToggle", "F8", ""),
     ("battleNormal", "C", "C"),
     ("battleSingle", "1", "1"),
@@ -17,7 +18,18 @@ pub const DEFINITIONS: [(&str, &str, &str); 10] = [
     ("battleSpeed3", "3", "3"),
     ("battleSpeed16", "4", "4"),
     ("enemyInspect", "Z", "Z"),
+    ("quickBattle", "Alt+1", ""),
+    ("quickStats", "Alt+2", ""),
+    ("quickBuffs", "Alt+3", ""),
+    ("quickTimeline", "Alt+4", ""),
+    ("quickVideo", "Alt+5", ""),
+    ("quickMaa", "Alt+6", ""),
+    ("quickStronghold", "Alt+7", ""),
+    ("quickJournal", "Alt+8", ""),
+    ("quickDaily", "Alt+9", ""),
+    ("quickBindings", "Alt+0", ""),
 ];
+const COUNT: usize = DEFINITIONS.len();
 const CTRL: u8 = 1;
 const ALT: u8 = 2;
 const SHIFT: u8 = 4;
@@ -126,7 +138,24 @@ pub fn parse(value: &str) -> Result<Binding> {
     }
     Ok(binding)
 }
-pub(super) fn required(key: &str) -> bool { key == "overlayToggle" }
+pub(super) fn required(key: &str) -> bool {
+    key == "overlayToggle"
+}
+
+/// Old configurations can already use the new defaults. Keep every explicit binding
+/// and leave only the colliding new shortcut unbound; explicit duplicates still fail.
+pub(super) fn preserve_existing(merged: &mut Value, supplied: &Value) {
+    let Some(saved) = supplied.as_object() else {
+        return;
+    };
+    for (key, default, alias) in DEFINITIONS {
+        if alias.is_empty() && !required(key) && !saved.contains_key(key)
+            && saved.keys().any(|other| merged[other] == default)
+        {
+            merged[key] = "None".into();
+        }
+    }
+}
 
 pub fn normalize(key: &str, value: &Value) -> Result<Value> {
     if !DEFINITIONS.iter().any(|def| def.0 == key) {
@@ -145,12 +174,12 @@ pub fn defaults() -> Value {
     }
     value
 }
-fn compile(value: &Value) -> Result<[Binding; 10]> {
+fn compile(value: &Value) -> Result<[Binding; COUNT]> {
     let object = value.as_object().context("快捷键分组必须为对象")?;
     if object.len() != DEFINITIONS.len() {
         bail!("快捷键分组字段不完整或含未知动作");
     }
-    let mut out = [Binding::default(); 10];
+    let mut out = [Binding::default(); COUNT];
     for (index, (key, _, _)) in DEFINITIONS.iter().enumerate() {
         let normalized = normalize(key, &value[key])?;
         out[index] = parse(normalized.as_str().unwrap())?;
@@ -222,13 +251,13 @@ struct Capture {
     armed: bool,
 }
 struct Runtime {
-    bindings: [Binding; 10],
+    bindings: [Binding; COUNT],
     previous: Sample,
-    held: [bool; 10],
+    held: [bool; COUNT],
     focused: bool,
     release_guard: bool,
     editing: bool,
-    overlay_pending: bool,
+    overlay_pending: Option<&'static str>,
     capture: Capture,
 }
 impl Default for Runtime {
@@ -236,11 +265,11 @@ impl Default for Runtime {
         Self {
             bindings: compile(&defaults()).unwrap(),
             previous: Sample::default(),
-            held: [false; 10],
+            held: [false; COUNT],
             focused: false,
             release_guard: true,
             editing: false,
-            overlay_pending: false,
+            overlay_pending: None,
             capture: Capture {
                 status: "idle",
                 ..Default::default()
@@ -264,8 +293,8 @@ impl Runtime {
         out
     }
     fn suppress(&mut self) {
-        self.held = [false; 10];
-        self.overlay_pending = false;
+        self.held = [false; COUNT];
+        self.overlay_pending = None;
         self.release_guard = true;
     }
     fn cancel(&mut self, reason: &str) {
@@ -282,8 +311,8 @@ impl Runtime {
                 self.cancel("游戏失去焦点，录制已取消");
             }
             self.focused = false;
-            self.held = [false; 10];
-            self.overlay_pending = false;
+            self.held = [false; COUNT];
+            self.overlay_pending = None;
             self.release_guard = true;
             self.previous = sample;
             return;
@@ -298,8 +327,8 @@ impl Runtime {
             return;
         }
         if self.capture.status == "listening" {
-            self.held = [false; 10];
-            self.overlay_pending = false;
+            self.held = [false; COUNT];
+            self.overlay_pending = None;
             if !self.capture.armed {
                 if !sample.any() {
                     self.capture.armed = true;
@@ -328,8 +357,8 @@ impl Runtime {
             return;
         }
         if self.release_guard {
-            self.held = [false; 10];
-            self.overlay_pending = false;
+            self.held = [false; COUNT];
+            self.overlay_pending = None;
             if !sample.any() {
                 self.release_guard = false;
             }
@@ -338,19 +367,17 @@ impl Runtime {
         }
         let previous = self.held;
         for (index, binding) in self.bindings.iter().enumerate() {
-            self.held[index] = binding.held(&sample)
-                && (previous[index]
-                    || !self.previous.down[binding.code as usize]
-                    || sample.taps[binding.code as usize]);
-        }
-        let menu = self.bindings[0];
-        if !previous[0]
-            && menu.code != 0
-            && sample.modifiers() == menu.modifiers
-            && (!self.previous.down[menu.code as usize] || sample.taps[menu.code as usize])
-            && (sample.down[menu.code as usize] || sample.taps[menu.code as usize])
-        {
-            self.overlay_pending = true;
+            let code = binding.code as usize;
+            let edge = code != 0
+                && !self.previous.down[code]
+                && sample.modifiers() == binding.modifiers
+                && (sample.down[code] || sample.taps[code]);
+            self.held[index] = binding.held(&sample) && (previous[index] || edge);
+            let (key, _, alias) = DEFINITIONS[index];
+            if edge && alias.is_empty() && self.overlay_pending.is_none() {
+                // Foreground and battle sampling share one latch until the UI poll consumes it.
+                self.overlay_pending = Some(key);
+            }
         }
         self.previous = sample;
     }
@@ -477,16 +504,18 @@ pub fn sample_native(focused: bool) {
     state.update(focused, sample);
 }
 #[cfg(windows)]
-pub fn take_overlay_toggle() -> bool {
+pub fn take_overlay_action() -> Option<&'static str> {
     let mut state = runtime().lock().unwrap_or_else(|p| p.into_inner());
-    std::mem::take(&mut state.overlay_pending)
+    state.overlay_pending.take()
 }
 #[cfg(windows)]
 pub fn legacy_keys() -> Value {
     let state = runtime().lock().unwrap_or_else(|p| p.into_inner());
     let mut value = json!({});
-    for (index, (_, _, alias)) in DEFINITIONS.iter().enumerate().skip(1) {
-        value[*alias] = state.held[index].into();
+    for (index, (_, _, alias)) in DEFINITIONS.iter().enumerate() {
+        if !alias.is_empty() {
+            value[*alias] = state.held[index].into();
+        }
     }
     value
 }

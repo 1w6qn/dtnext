@@ -1,6 +1,6 @@
 -- Records only the explicitly selected running native battle, never the desktop.
 local B=DTNEXT_BATTLE
-local V={panel=B.panel('VideoRecording',24,-100,275,28)}
+local V={}
 local function scope()
   local service=(DTNEXT_PLUGINS or {})['local-service']
   if not service or not service.enabled or not service.ready or not service.synced or not service.localLicense
@@ -36,7 +36,6 @@ function V:stop(message,inside)
   if not inside and s.handle and B.alive(s.ui) then pcall(function() s.ui:StopCoroutine(s.handle) end) end
   free(s)
   dtnext.battle_video('close',s.id)
-  B.destroy(self.panel)
   if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
 end
 local function resources(s,U)
@@ -126,9 +125,6 @@ function V:frame()
   local state=dtnext.battle_video('status')
   local ok,valid=pcall(same,s)
   if not state or not state.active or not ok or not valid then self:stop('本段录制已结束'); return end
-  local seconds=math.max(0,math.floor(B.clock()-s.start))
-  local text=string.format('● 录制  %02d:%02d',math.floor(seconds/60),seconds%60)
-  pcall(B.show,self.panel,text)
 end
 function V:status()
   if not dtnext.battle_video then return {error='请更新客户端桥'} end
