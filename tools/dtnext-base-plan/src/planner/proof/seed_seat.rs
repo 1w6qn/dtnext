@@ -11,6 +11,98 @@ pub(super) struct Refined {
     pub(super) all_requested_seats_checked: bool,
 }
 
+/// A legal edit of the opening crew is replayed through *both* visits.
+/// Keep the best known terminal roster by absolute seat, rebuilding only
+/// the actual changes relative to each newly reached middle state.
+pub(super) fn first_seats(
+    model: &mut Model<'_>, opening: &Node, mut best: Node, shifts: &[Shift], pool: &[i64],
+    requested: &[String], deadline: Option<Instant>,
+) -> Result<Refined> {
+    let [first, second] = *shifts else { anyhow::bail!("first-seat refinement requires exactly two visits"); };
+    ensure!(first.can_plan() && second.can_plan() && first.visit_at_end && second.visit_at_end
+        && first.end == second.start && model.options.max_drones == 0 && !model.options.drain_natural_drones
+        && model.options.orundum.is_none() && (1..=8).contains(&requested.len()),
+        "first-seat refinement requires two continuous planning visits and no drones or orundum");
+    let frame = Frame::new(model, opening.fork(), pool, first, false)?;
+    let specs = requested.iter().map(|spec| {
+        let (slot, number) = spec.strip_prefix("1/").context("expected 1/room:seat")?
+            .split_once(':').context("expected 1/room:seat")?;
+        let pos = number.parse::<usize>()?.checked_sub(1).context("seat numbers start at one")?;
+        let room = frame.rooms.iter().position(|r| r.id == slot && pos < r.current.len())
+            .context("invalid first-visit seat")?;
+        Ok((room, pos))
+    }).collect::<Result<Vec<_>>>()?;
+    let mut evaluated = 0;
+    let mut improved_seats = 0;
+    let mut all_requested_seats_checked = true;
+    'seats: for (target, seat) in specs {
+        if expired(deadline) {
+            all_requested_seats_checked = false;
+            break;
+        }
+        let path = best.witness.choices().into_iter().cloned().collect::<Vec<_>>();
+        let [initial, terminal] = path.as_slice() else { anyhow::bail!("bad two-visit witness"); };
+        let old_middle = frame.evaluate(model, initial.clone(), first, 0)?.context("failed initial seed replay")?;
+        let terminal_frame = Frame::new(model, old_middle, pool, second, true)?;
+        let old_last = teams(&terminal_frame, terminal, pool);
+        let old_teams = teams(&frame, initial, pool);
+        let keep = old_teams[target][seat];
+        let mut before = model.rank(&best, true);
+        let mut improved = false;
+        for &id in pool.iter().filter(|&&id| id != keep) {
+            if expired(deadline) {
+                improved_seats += usize::from(improved);
+                all_requested_seats_checked = false;
+                break 'seats;
+            }
+            let mut desired = old_teams.clone();
+            if id > 0 {
+                for room in &mut desired {
+                    for member in room { if *member == id { *member = keep; } }
+                }
+            }
+            desired[target][seat] = id;
+            let first_choice = for_teams(&frame, initial, &desired, pool);
+            if !frame.accepts(&first_choice, pool, model.staff_limit(&frame.node)) { continue; }
+            evaluated += 1;
+            let Some(middle) = frame.evaluate(model, first_choice, first, 0)? else { continue; };
+            let next = Frame::new(model, middle, pool, second, true)?;
+            if next.rooms.iter().map(|r| (&r.id, r.current.len()))
+                .ne(terminal_frame.rooms.iter().map(|r| (&r.id, r.current.len()))) { continue; }
+            let last_choice = for_teams(&next, terminal, &old_last, pool);
+            if !next.accepts(&last_choice, pool, model.staff_limit(&next.node)) { continue; }
+            let Some(candidate) = next.evaluate(model, last_choice, second, 0)? else { continue; };
+            if model.targets(&candidate).iter().any(|(_, goal, got)| got < goal) { continue; }
+            let rank = model.rank(&candidate, true);
+            if rank > before {
+                before = rank;
+                best = candidate;
+                improved = true;
+            }
+        }
+        improved_seats += usize::from(improved);
+    }
+    Ok(Refined { node: best, evaluated, improved_seats, all_requested_seats_checked })
+}
+
+fn teams(frame: &Frame, template: &Choice, pool: &[i64]) -> Vec<Vec<i64>> {
+    frame.rooms.iter().map(|r| template.actions.iter().find_map(|a| match a {
+        Action::Assign(slot, ids) if slot == &r.id => Some(ids.clone()),
+        _ => None,
+    }).unwrap_or_else(|| r.current.iter().map(|&id| pool[id]).collect())).collect()
+}
+
+fn for_teams(frame: &Frame, template: &Choice, desired: &[Vec<i64>], pool: &[i64]) -> Choice {
+    let mut changed = frame.rooms.iter().zip(desired).filter_map(|(room, team)|
+        (!room.current.iter().map(|&i| pool[i]).eq(team.iter().copied()))
+            .then(|| Action::Assign(room.id.clone(), team.clone()))
+    ).collect::<Vec<_>>();
+    changed.sort_unstable();
+    let mut actions = template.actions.iter().filter(|a| !matches!(a, Action::Assign(..))).cloned().collect::<Vec<_>>();
+    actions.extend(changed);
+    Choice { actions, orundum_active: template.orundum_active, delivery_floor: template.delivery_floor }
+}
+
 pub(super) fn last_seats(
     model: &mut Model<'_>, opening: &Node, mut best: Node, shifts: &[Shift], pool: &[i64],
     requested: &[String], deadline: Option<Instant>,

@@ -972,6 +972,7 @@ pub(crate) struct UnfinishedCell {
     pub(crate) radices: Vec<usize>,
     pub(crate) tail_radices: Option<Vec<usize>>,
     pub(crate) evaluated: usize,
+    pub(crate) first_boundary: [usize; 4],
     pub(crate) cutoff: &'static str,
     pub(crate) gold_packing_prunes: usize,
     pub(crate) premium_crew_order_prunes: usize,
@@ -1302,7 +1303,13 @@ pub(super) fn run(
         ensure!(!unpruned && !checking && !resume && !scoped && journal.is_none(),
             "seed refinement is separate from scoped, resumed and unpruned proof");
         let selected = incumbent.best.take().ok_or_else(|| anyhow::anyhow!("seed refinement needs a verified feasible witness"))?;
-        let refined = seed_seat::last_seats(model, &opening, selected, shifts, &pool, &refine_seed_seats, deadline)?;
+        let first = refine_seed_seats.iter().filter(|s| s.starts_with("1/")).count();
+        ensure!(first == 0 || first == refine_seed_seats.len(), "choose either first-visit or last-visit refinement");
+        let refined = if first != 0 {
+            seed_seat::first_seats(model, &opening, selected, shifts, &pool, &refine_seed_seats, deadline)?
+        } else {
+            seed_seat::last_seats(model, &opening, selected, shifts, &pool, &refine_seed_seats, deadline)?
+        };
         seed_seat_stats = Some((refined.evaluated, refined.improved_seats, refined.all_requested_seats_checked));
         incumbent.best = Some(refined.node);
     }
@@ -1694,6 +1701,7 @@ pub(super) fn run(
     let mut opening_factory_work_prunes = 0_usize;
     let mut final_factory_work_prunes = 0_usize;
     let mut post_action_factory_prunes = 0_usize;
+    let mut first_boundary = [0_usize; 4]; // simulated, opening/legality reject, entered second, rejected by second bound
     let mut joint_factory_recipe_prunes = 0_usize;
     let root_recipes = (order == 4 && !resume).then(|| {
         ceiling.as_ref()?.recipe_cases.as_ref()?.final_by_opening.as_ref()
@@ -1704,6 +1712,7 @@ pub(super) fn run(
         let depth = stack.len() - 1;
         let frame = &mut stack[depth];
         if !frame.done {
+            let newly_checked_second = depth == 1 && frame.ceiling.is_none();
             if depth == 0 {
                 frame.ceiling = match scope_recipe_ceiling {
                     Some(Some(rank)) => ceiling.as_ref().map(|bound| bound.rank.min(rank)),
@@ -1735,6 +1744,7 @@ pub(super) fn run(
                     .is_some_and(|(top, old)| top <= model.rank(old, true))
             {
                 frame.done = true;
+                if newly_checked_second { first_boundary[3] += 1; }
                 pruned += 1;
             }
         }
@@ -1894,6 +1904,7 @@ pub(super) fn run(
         }
         evaluated += 1;
         per_shift[depth] += 1;
+        if depth == 0 { first_boundary[0] += 1; }
         let first_mask = if depth == 0 {
             root_recipes.and_then(|(_, work)| work.opening_mask(model, &mut frame.node.state, &choice.actions))
         } else { None };
@@ -1921,6 +1932,7 @@ pub(super) fn run(
             frame.evaluate(model, choice, shifts[depth], budget)?
         };
         let Some(child) = child else {
+            if depth == 0 { first_boundary[1] += 1; }
             if opening_cut {
                 post_action_factory_prunes = post_action_factory_prunes.saturating_add(1);
                 pruned += 1;
@@ -1966,6 +1978,7 @@ pub(super) fn run(
                 next.final_premium = envelope.as_ref().zip(opening_gold.as_ref().and_then(|g| g.first_premium.as_ref()))
                     .and_then(|(env, prem)| env.required_final_premium_stations(model, prem, &mut next.node.state, shifts[depth + 1], &pool));
             }
+            if depth == 0 { first_boundary[2] += 1; }
             stack.push(next);
         }
     }
@@ -1988,7 +2001,7 @@ pub(super) fn run(
             return Err(UnfinishedCell {
                 version: order, binding, scope: root_cell.expect("scoped frame"),
                 radices: cell_radices.expect("scoped frame has radices"), tail_radices,
-                evaluated, cutoff: "budget", gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
+                evaluated, first_boundary, cutoff: "budget", gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
             }.into());
         }
         tail_radices = Some(validate_terminal_shape(model, &opening, &pool,
@@ -2081,7 +2094,7 @@ pub(super) fn run(
     if scoped && best.is_none() {
         return Err(UnfinishedCell {
             version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, cutoff, gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, first_boundary, cutoff, gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
         }.into());
     }
     let best = best.ok_or_else(|| {
@@ -2176,6 +2189,7 @@ pub(super) fn run(
     report["prunedOpeningFactoryPrefixes"] = json!(opening_cohort_pruned);
     report["prunedPartialFactoryPrefixes"] = json!(partial_factory_pruned);
     report["prunedProductionPrefixes"] = json!(production_cohort_pruned);
+    report["firstTurnBoundary"] = json!(first_boundary);
     report["prunedGoldRolePrefixes"] = json!(gold_role_prunes);
     report["prunedGoldPackingPrefixes"] = json!(gold_packing_prunes);
     report["prunedOpeningPremiumPrefixes"] = json!(premium_role_prunes);
