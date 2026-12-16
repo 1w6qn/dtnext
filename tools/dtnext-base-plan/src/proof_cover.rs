@@ -30,13 +30,7 @@ fn validate_cover(radices: &[usize], cells: &[proof::RootCell]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn verify(
-    path: &Path,
-    state: &PlayerState,
-    package: &Package,
-    options: Options,
-    request: proof::Request,
-) -> Result<Value> {
+fn load_cells(path: &Path) -> Result<Vec<proof::RootCell>> {
     const MAX_BYTES: u64 = 1 << 20;
     const MAX_CELLS: usize = 4096;
     let mut bytes = std::io::Read::take(
@@ -55,7 +49,18 @@ pub(crate) fn verify(
         _ => anyhow::bail!("proof cover requires exactly one of prefixes or cells"),
     };
     ensure!((1..=MAX_CELLS).contains(&cells.len()), "proof cover has an invalid cell count");
+    Ok(cells)
+}
 
+pub(crate) fn verify(
+    path: &Path,
+    state: &PlayerState,
+    package: &Package,
+    options: Options,
+    request: proof::Request,
+) -> Result<Value> {
+    let cells = load_cells(path)?;
+    let preparation = std::rc::Rc::new(proof::RootPreparation::default());
     let mut global_rank = None;
     let mut global: Option<Value> = None;
     let mut checked_radices: Option<Vec<usize>> = None;
@@ -65,6 +70,7 @@ pub(crate) fn verify(
     for (index, scope) in cells.iter().enumerate() {
         let mut cell_request = request.clone();
         cell_request.root_cell = Some(scope.clone());
+        cell_request.preparation = Some(preparation.clone());
         let result = planner::solve(
             state,
             package,
@@ -142,8 +148,79 @@ pub(crate) fn verify(
         "infeasible": global.is_none(), "verifiedInfeasibleCells": empty,
         "binding": request.binding, "verifiedCells": cells.len(),
         "evaluated": evaluations, "optimal": global,
+        "preparedEnvelopeBuilds": preparation.builds.get(),
     }))
 }
+
+/// Independently evaluate a worklist without claiming that it covers
+/// anything beyond the requested cells. Open cells stay open.
+pub(crate) fn scan(
+    path: &Path, state: &PlayerState, package: &Package, options: Options, request: proof::Request,
+) -> Result<Value> {
+    let cells = load_cells(path)?;
+    let preparation = std::rc::Rc::new(proof::RootPreparation::default());
+    let mut results = Vec::with_capacity(cells.len());
+    let mut shape: Option<Vec<usize>> = None;
+    let mut best: Option<([i128; 6], Value)> = None;
+    let remember = |cell_radices: Vec<usize>, shape: &mut Option<Vec<usize>>, scope: &proof::RootCell| -> Result<()> {
+        scope.compile(&cell_radices)?;
+        if let Some(expected) = shape {
+            ensure!(*expected == cell_radices, "root frame changed during cell scan");
+        } else {
+            *shape = Some(cell_radices);
+        }
+        Ok(())
+    };
+    for (index, scope) in cells.iter().enumerate() {
+        let mut cell_request = request.clone();
+        cell_request.root_cell = Some(scope.clone());
+        cell_request.preparation = Some(preparation.clone());
+        match planner::solve(state, package, options.clone(), true, planner::Check::Proof(cell_request)) {
+            Ok(plan) => {
+                let report = plan.details.context("missing cell scan report")?;
+                let p = &report["optimalityProof"];
+                let cell = &p["rootCell"];
+                ensure!(cell["version"] == 4 && cell["binding"] == request.binding
+                    && cell["prefix"] == json!(scope.prefix) && cell["nextDigit"] == json!(scope.next_digit)
+                    && report["provenOptimal"] == false && report["replay"]["verified"] == true,
+                    "cell scan returned a different or unverified cell");
+                let radices = serde_json::from_value(cell["radices"].clone()).context("invalid scan frame radices")?;
+                remember(radices, &mut shape, scope)?;
+                let rank: [String; 6] = serde_json::from_value(p["lowerRank"].clone()).context("missing scan witness rank")?;
+                let mut numeric = [0i128; 6];
+                for (rank, numeric) in rank.iter().zip(&mut numeric) {
+                    *numeric = rank.parse().context("invalid scan witness rank")?;
+                }
+                // A supplied replayed seed may bound the cell from outside it.
+                results.push(json!({"scope": scope, "status":"witness", "complete": cell["complete"],
+                    "evaluated": p["evaluated"], "lowerRank": rank, "upperRank": cell["upperRank"]}));
+                if best.as_ref().is_none_or(|(older, _)| numeric > *older) {
+                    best = Some((numeric, report));
+                }
+            }
+            Err(error) => match error.downcast::<proof::EmptyCell>() {
+                Ok(cell) => {
+                    ensure!(cell.version == 4 && &cell.scope == scope && cell.binding == request.binding,
+                        "cell scan returned a different infeasible cell");
+                    remember(cell.radices, &mut shape, scope)?;
+                    results.push(json!({"scope": scope, "status":"infeasible", "complete": true, "evaluated": cell.evaluated}));
+                }
+                Err(error) => {
+                    let reason = error.to_string();
+                    ensure!(reason.contains("feasibility unknown") || reason.contains("soft time limit during baseline"),
+                        "scan cell {} failed: {error:#}", index + 1);
+                    results.push(json!({"scope": scope, "status":"unknown", "complete": false, "reason": reason}));
+                }
+            },
+        }
+    }
+    Ok(json!({
+        "kind":"independently_evaluated_root_cells", "provenOptimal": false,
+        "binding": request.binding, "radices": shape, "preparedEnvelopeBuilds": preparation.builds.get(),
+        "results": results, "bestWitness": best.map(|(_, report)| report),
+    }))
+}
+
 
 fn checked_frame(
     known: &mut Option<Vec<usize>>,
