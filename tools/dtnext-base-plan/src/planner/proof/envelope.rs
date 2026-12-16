@@ -478,8 +478,12 @@ impl Envelope {
             if pending.is_none() && next["processPoint"].as_f64()? < next["maxPoint"].as_f64()? {
                 legacy += 1;
             }
-            // 换人前还可能以旧班人员锁一单。
-            if room_ids(state, &r.id).contains(&bound.holder) {
+            // Keep one transient lock unless the old holder's station
+            // is provably unable to replace its positive fixed clock now.
+            if room_ids(state, &r.id).contains(&bound.holder) && !(periods == 1
+                && shifts[0].can_plan() && shifts[0].visit_at_end && pending.is_some()
+                && rules::trading::has_blocking_opening_lock(state, &r.id, shifts[0].start))
+            {
                 existing += 1;
             }
         }
@@ -606,7 +610,8 @@ impl Envelope {
                 }).unwrap_or(&prior);
                 if let Some(person) = holder {
                     if desired.contains(&person) { final_holder_slot = Some(id.as_str()); }
-                    prior_holder |= prior.contains(&person);
+                    prior_holder |= prior.contains(&person)
+                        && !(visits == 1 && rules::trading::has_blocking_opening_lock(&mut top.state, id, shifts[0].start));
                 }
                 let room = top.state.get(&["building", "rooms", "TRADING", id]);
                 let stock = room.as_ref().and_then(|r| r["stock"].as_array());

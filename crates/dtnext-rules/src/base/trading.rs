@@ -783,6 +783,53 @@ fn fixed_order(state: &mut PlayerState, slot: &str, id: i64) -> Option<Value> {
         .filter(|order| order["instId"].as_i64() == Some(id))
 }
 
+/// At a same-time, unaccelerated Gold reassignment, this pending job
+/// prevents the outgoing crew from locking a *distinct* next job. The
+/// caller must not allow sales or strategy changes before the visit ends.
+pub fn has_blocking_opening_lock(state: &mut PlayerState, slot: &str, start: i64) -> bool {
+    if !crate::accrue::building_clock(state).is_some_and(|clock| clock >= start) {
+        return false;
+    }
+    let Some(room) = state.get(&["building", "rooms", "TRADING", slot]) else { return false; };
+    if room["strategy"].as_str() != Some("O_GOLD") ||
+        !room["lastUpdateTime"].as_i64().is_some_and(|clock| clock >= start)
+    {
+        return false;
+    }
+    let next = &room["next"];
+    let Some(id) = next["order"].as_i64().filter(|&id| (0..i64::MAX).contains(&id)) else { return false; };
+    let Some(max) = next["maxPoint"].as_i64().filter(|&value| value > 0) else { return false; };
+    if !next["processPoint"].as_f64().is_some_and(|p| p.is_finite() && p > 0.0 && p <= max as f64) {
+        return false;
+    }
+    trading_order_ids(state, slot).0 == id
+        && fixed_order(state, slot, id).is_some_and(|o| o["type"].as_str() == Some("O_GOLD"))
+}
+
+#[cfg(test)]
+mod opening_lock_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_matching_positive_clock_blocks_the_transient_lock() {
+        let mut state = PlayerState::from_save_str(r#"{"building":{"rooms":{"TRADING":{
+            "a":{"strategy":"O_GOLD","lastUpdateTime":15,"stock":[],"next":{"order":12,"processPoint":3000,"maxPoint":8640}},
+            "b":{"stock":[],"next":{"order":13}}
+        }}}}"#).unwrap();
+        crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 10).unwrap();
+        enable_fixed_orders(&mut state, 10).unwrap();
+        crate::ext::ext_set(&mut state, &pending_path("a"), json!({"instId":12,"type":"O_GOLD"})).unwrap();
+        assert!(has_blocking_opening_lock(&mut state, "a", 10));
+        assert!(!has_blocking_opening_lock(&mut state, "a", 11));
+        state.set_i64(&["building", "rooms", "TRADING", "b", "next", "order"], 12).unwrap();
+        assert!(!has_blocking_opening_lock(&mut state, "a", 10));
+        state.set_i64(&["building", "rooms", "TRADING", "b", "next", "order"], 13).unwrap();
+        state.set_i64(&["building", "rooms", "TRADING", "a", "next", "processPoint"], 0).unwrap();
+        assert!(!has_blocking_opening_lock(&mut state, "a", 10));
+    }
+}
+
+
 fn order_rate(order: Option<&Value>, bonus: f64) -> f64 {
     if order.is_some_and(|order| order["special"].as_str() == Some("pepe")) {
         1.0
