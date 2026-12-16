@@ -1,6 +1,6 @@
 //! 取仓容、赤金收支与生产工时松弛的交集。
 use super::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 fn terminal_new_premium_cash_floor(target: i64, base: i128, bonus: i128) -> Option<i64> {
     if bonus <= 0 { return None; }
@@ -199,6 +199,7 @@ pub(super) struct Ceiling {
     pub(super) product_frontier_size: Option<usize>,
     pub(super) recipe_cases: Option<work::RecipeCases>,
     pub(super) cash_bands: Option<Vec<CashBand>>,
+    pub(super) qualified_gold_upper: i64,
 }
 
 impl Envelope {
@@ -767,7 +768,7 @@ impl Envelope {
         }).map_or(ceiling.top.exp, |xp| xp.min(ceiling.top.exp));
         let wants = cash_floor_for_primary_tie(incumbent.0, experience_upper, self.weights)?;
         if wants <= model.options.min_lmd { return None; }
-        let need = self.terminal_cash_requires_new_premiums(model, node, shift, wants, Some(ceiling.top.bars))?;
+        let need = self.terminal_cash_requires_new_premiums(model, node, shift, wants, Some(ceiling.qualified_gold_upper))?;
         if need <= 0 { return None; }
         self.final_premium_stations_for_count(model, &mut node.state, shift, pool, long, need, None)
     }
@@ -929,6 +930,7 @@ impl Envelope {
         if visits == 0 {
             return Ceiling {
                 rank: model.rank(&top, true),
+                qualified_gold_upper: top.bars,
                 capacity: None,
                 possible: true,
                 station_frontier: false,
@@ -1118,12 +1120,20 @@ impl Envelope {
         // and their gcd. Round only upper allowances, never the recorded
         // output of a concrete plan.
         let quantum = self.experience_quantum(model);
+        // The general work lane includes one optimistic Gold allowance for
+        // every admissible XP batch count. Retain the largest gross stock
+        // among pairs that can satisfy the hard floors. This separate cap
+        // does not change rank or cash-band construction.
+        let qualified_stock = Cell::new(None::<i64>);
         let value = |gold: i64, xp: i64, lane: work::PairLane| {
             let stock = top.bars.saturating_add(gold.min(bars));
             let lmd = top.lmd.saturating_add(cash(stock, true));
             let xp = round_experience_upper(top.exp.saturating_add(xp.min(exp)), quantum);
             if stock < keep || lmd < model.options.min_lmd || xp < model.options.min_exp {
                 return None;
+            }
+            if matches!(lane, work::PairLane::Work) {
+                qualified_stock.set(qualified_stock.get().max(Some(stock)));
             }
             if let Some(pairs) = &pairs {
                 let mut pairs = pairs.borrow_mut();
@@ -1246,14 +1256,17 @@ impl Envelope {
             }
         }
         Ceiling {
-            top,
             rank,
             capacity,
             possible,
             station_frontier,
             product_frontier_size,
             recipe_cases,
+            qualified_gold_upper: if applied && opening_actions.is_none() {
+                qualified_stock.get().map_or(top.bars, |stock| stock.min(top.bars))
+            } else { top.bars },
             cash_bands: cash_bands_report,
+            top,
         }
     }
 }
