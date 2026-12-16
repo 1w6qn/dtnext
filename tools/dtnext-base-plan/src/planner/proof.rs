@@ -1655,7 +1655,7 @@ pub(super) fn run(
                 }
             }
             let premium = if i == 0 {
-                opening_premium
+                opening_premium.filter(|p| p.first_new_required > 0)
                     .map(|prem| (prem.holder, prem.first_new_required))
             } else { final_premium.as_ref().map(|(holder, need, _)| (*holder, *need)) };
             if let Some(((holder, need), bound)) = premium.zip(env.long_orders.as_ref()) {
@@ -1928,7 +1928,7 @@ pub(super) fn run(
         stack[0].opening_gold = Some(req.clone());
         stack[0].require_gold_recipes(model);
     }
-    if let Some(requirement) = &independent_opening_trade {
+    if let Some(requirement) = independent_opening_trade.as_ref().filter(|p| p.first_new_required > 0) {
         // This station/crew filter is valid in either visit. The bound
         // above has reserved all the other visits' potential premiums.
         if let Some(witness) = &incumbent.best {
