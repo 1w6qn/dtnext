@@ -325,7 +325,7 @@ fn main_inner() -> Result<()> {
                 journal: args.proof_exploration_journal.clone(),
                 candidate,
                 root_cell: (!args.proof_root_cell.is_empty() || args.proof_root_range.is_some()).then(|| proof::RootCell {
-                    prefix: args.proof_root_cell, next_digit: args.proof_root_range,
+                    prefix: args.proof_root_cell, next_digit: args.proof_root_range, tail: None,
                 }),
                 preparation: None,
             })
