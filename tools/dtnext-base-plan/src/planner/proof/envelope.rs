@@ -436,13 +436,17 @@ impl Envelope {
         }
         if bounds.work.is_some() && bounds.long_bonus.is_some_and(|b| b > 0) {
             if let Some(last) = shifts.iter().rposition(|s| s.visit_at_end) {
-                let durations: Vec<_> = shifts[..=last].iter().map(|s| s.end - s.start).collect();
+                let paid = &shifts[..=last];
+                let durations: Vec<_> = paid.iter().map(|s| s.end - s.start).collect();
+                let consecutive_anchored_visits = paid.iter().all(|s| s.can_plan() && s.visit_at_end)
+                    && paid.windows(2).all(|pair| pair[0].end == pair[1].start);
                 bounds.long_orders = rules::trading::LongOrderBound::new(
                     model.package,
                     state,
                     start,
                     &durations,
                     stock_limit,
+                    consecutive_anchored_visits,
                 );
             }
         }
