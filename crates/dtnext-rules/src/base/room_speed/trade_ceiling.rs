@@ -1,5 +1,6 @@
 //! 固定设施和练度时，按贸易站三席放宽排班、资源和跨站联动。
 use super::*;
+use std::collections::BTreeMap;
 use crate::trading::{named_order_limit, static_order_limit};
 
 #[derive(Default)]
@@ -35,13 +36,19 @@ impl Trader<'_> {
     }
 }
 
+pub(crate) struct TradeRates {
+    pub curve: Vec<(i64, i64)>,
+    pub base: i64,
+    pub members: BTreeMap<i64, i64>,
+}
+
 /// 含基础工时，按万分之一点/秒向上取整。按库存依次给出任意站及长单持有人所在站的上界。
 pub(crate) fn long_order_rate_bound(
     package: &Package,
     state: &mut PlayerState,
     holder: i64,
     limit: i64,
-) -> Option<Vec<(i64, i64)>> {
+) -> Option<TradeRates> {
     if !(1..=256).contains(&limit)
         || !multi_resource_speed_enabled(state)
         || !crate::trading::production_idle_enabled(state)
@@ -164,16 +171,22 @@ pub(crate) fn long_order_rate_bound(
                     worker.variable = Some(b);
                     0.0
                 }
-                "trade_ord_spd_variable2" => station_scaled_bonus(desc, f64::MAX)?,
+                "trade_ord_spd_variable2" => {
+                    if p.iter().any(|&v| v < 0.0) { return None; }
+                    station_scaled_bonus(desc, f64::MAX)?
+                }
                 "trade_ord_line_durin" | "trade_ord_line_gold" | "trade_ord_spd&gold" => {
+                    if p.iter().any(|&v| v < 0.0) { return None; }
                     gold_line_value(desc, gold)
                 }
                 "trade_ord_spd&dorm&lv" => p.first()? * dorm_level_total(&slots) as f64,
                 "trade_ord_spd&limit&bd" | "trade_ord_spd_bd_n2" => {
+                    if p.iter().any(|&v| v < 0.0) { return None; }
                     resource_scaled_bonus_all(desc, &pool)?
                 }
                 "trade_ord_spd&share" => p.first()? * 2.0,
                 "trade_ord_spd&limit_tag" | "trade_ord_spd_par" if p.len() == 1 => {
+                    if worker.tag.is_some() { return None; }
                     worker.tag = Some((conditions.len(), p[0]));
                     conditions.push((
                         term_member_names(package, &description_term_id(desc)?),
@@ -191,12 +204,14 @@ pub(crate) fn long_order_rate_bound(
                         return None;
                     }
                     retain |= unknown;
+                    if worker.partner.is_some() { return None; }
                     worker.partner = Some((conditions.len(), p[1]));
                     conditions.push((names, false));
                     p[0]
                 }
                 "trade_ord_spd&cost_P" => {
                     // 姓名无法解析时，条件投影可能退回直接百分比。
+                    if worker.partner.is_some() { return None; }
                     worker.partner = Some((conditions.len(), positive()));
                     conditions.push((vec![keyword_after(desc, "当与")?.to_owned()], true));
                     0.0
@@ -217,12 +232,21 @@ pub(crate) fn long_order_rate_bound(
         workers.push((*inst, id, worker));
     }
     let mut crew = Vec::new();
+    let mut ceilings = BTreeMap::new();
     for (inst, id, mut worker) in workers {
         let name = character_name(package, id);
         worker.matches = conditions
             .iter()
             .map(|(names, fallback)| name.map_or(*fallback, |n| names.iter().any(|s| s == n)))
             .collect();
+        let mut individual = worker.speed.max(0.0)
+            + worker.tag.map_or(0.0, |(_, v)| v.max(0.0) * 3.0)
+            + worker.partner.map_or(0.0, |(_, v)| v.max(0.0))
+            + worker.count.max(worker.diff).max(0.0) * (2 * limit) as f64;
+        if let Some(variable) = worker.variable {
+            individual += trade_limit_speed_value(&variable.buff_id, &variable.description, limit)?.max(0.0);
+        }
+        ceilings.insert(inst, (individual * 10000.0 + 0.5).ceil() as i64);
         if inst == holder
             || worker.tag.is_some()
             || worker.partner.is_some()
@@ -277,9 +301,9 @@ pub(crate) fn long_order_rate_bound(
         ((1.0 + old.max(fresh)) * 10000.0 + 0.5).ceil() as i64 + 1
     };
     let (a, b) = best[0];
-    Some(
-        best.into_iter()
-            .map(|(x, y)| (rate(a.max(x)), rate(b.max(y))))
-            .collect(),
-    )
+    Some(TradeRates {
+        curve: best.into_iter().map(|(x, y)| (rate(a.max(x)), rate(b.max(y)))).collect(),
+        base: ((1.0 + 3.0 * basic.max(0.0) + control) * 10000.0 + 0.5).ceil() as i64 + 2,
+        members: ceilings,
+    })
 }

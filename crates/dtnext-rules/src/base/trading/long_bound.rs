@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 const SCALE: i64 = 10_000;
 
-/// Allow an instant completion of the incoming job, then ask which mixes of
+/// Start from an optimistic completion time for the incoming job, then ask which mixes of
 /// short and long newly started orders could actually fit before the visit.
 /// Stock only grows within the interval. Each transition uses the fastest
 /// possible team at that stock (even if that means changing team for free),
@@ -12,6 +12,7 @@ const SCALE: i64 = 10_000;
 fn fit_long_orders(
     curve: &[(i64, i64)],
     opening_stock_max: usize,
+    opening_times: Option<&[i64]>,
     seconds: i64,
     shortest: i64,
     long: i64,
@@ -21,8 +22,8 @@ fn fit_long_orders(
         return None;
     }
     let mut earliest = vec![vec![i64::MAX; width]; width];
-    for row in earliest.iter_mut().take(opening_stock_max + 1) {
-        row[0] = 0;
+    for (stock, row) in earliest.iter_mut().enumerate().take(opening_stock_max + 1) {
+        row[0] = opening_times.map_or(0, |times| times[stock]);
     }
     let mut best = 0;
     for (stock, &(any_rate, long_rate)) in curve.iter().enumerate().take(width - 1) {
@@ -53,9 +54,77 @@ pub struct LongOrderBound {
     pub full_orders: Vec<i64>,
     pub imported_clocks: i64,
     pub max_orders: i64,
+    speed: crate::room_speed::TradeRates,
+    traits: std::collections::BTreeMap<i64, TradeOrderTraits>,
+    shortest: i64,
+    long: i64,
 }
 
 impl LongOrderBound {
+    /// Upper bound for new premiums on the known last-shift holder station.
+    /// Existing and inherited jobs must still be accounted separately.
+    pub fn new_in_station(&self, state: &mut PlayerState, slot: &str, start: i64, duration: i64) -> Option<i64> {
+        let room = state.get(&["building", "rooms", "TRADING", slot])?;
+        if room["lastUpdateTime"].as_i64()? < start || room["strategy"].as_str() != Some("O_GOLD") {
+            return None;
+        }
+        let stock = room["stock"].as_array()?.len();
+        let current = room["next"]["order"].as_i64()?;
+        if current < 0 { return None; }
+        let max = room["next"]["maxPoint"].as_i64()?;
+        if max <= 0 { return None; }
+        let remaining = stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max);
+        let pending = crate::ext::ext_get(state, &pending_path(slot));
+        if pending.as_ref().is_some_and(|o| o["instId"].as_i64() != Some(current)) { return None; }
+        let mut opening = vec![i64::MAX; self.speed.curve.len()];
+        // Allow the stock level to stay unchanged or increase by one when
+        // a nonempty queue can be relocked at the staffing boundary.
+        let highest = if pending.is_some() || remaining < max as f64 {
+            let next = (stock + 1).min(self.speed.curve.len() - 1);
+            if stock == 0 {
+                opening[next] = (remaining.floor() as i64).checked_mul(SCALE)?.checked_div(self.speed.curve.first()?.0)?;
+            } else {
+                *opening.get_mut(stock)? = 0;
+                opening[next] = 0;
+            }
+            next
+        } else {
+            *opening.get_mut(stock)? = 0;
+            stock
+        };
+        fit_long_orders(&self.speed.curve, highest, Some(&opening), duration, self.shortest, self.long)
+    }
+
+    /// 分数上界，不改排单。进口和开场锁单由调用者另计；额外放宽一次免费完成。
+    pub fn pending_crew_cash_ceiling(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64, price: i64) -> Option<i64> {
+        if !old.is_finite() || seconds < 0 || price <= 0 { return None; }
+        let speed = |ids: &[i64]| ids.iter().copied().filter(|&id| id > 0).try_fold(self.speed.base, |sum, id| {
+            sum.checked_add(*self.speed.members.get(&id)?)
+        });
+        let cap = speed(initial)?.max(speed(chosen)?).max(((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64);
+        let mut law = false;
+        let (mut extra, mut long) = (0_i64, 0_i64);
+        for &id in chosen.iter().filter(|&&id| id > 0) {
+            let traits = self.traits.get(&id)?;
+            law |= traits.law;
+            extra = extra.max(traits.against_extra);
+            long = long.max(traits.long_bonus);
+        }
+        let available = i128::from(seconds) * i128::from(cap.checked_add(1)?);
+        let mut cash = 0_i128;
+        for &(gold, work) in &ORDER_SECONDS {
+            let pay = if gold == 4 { gold.checked_mul(price)?.checked_add(long)? }
+                else { gold.checked_add(if law { extra } else { 0 })?.checked_mul(price)? };
+            cash = cash.max(available.checked_mul(i128::from(pay))? / i128::from(work * SCALE));
+        }
+        let mut startup = 4_i64.checked_mul(price)?;
+        for t in self.traits.values() {
+            startup = startup.max(3_i64.checked_add(t.against_extra)?.checked_mul(price)?)
+                .max(4_i64.checked_mul(price)?.checked_add(t.long_bonus)?);
+        }
+        i64::try_from(cash + i128::from(startup)).ok()
+    }
+
     /// durations 只包括能够在计划结束前交单的时段。调用者给出全布局的库存上限。
     pub fn new(
         package: &Package,
@@ -74,14 +143,18 @@ impl LongOrderBound {
         crate::accrue::building_clock(state)?;
         let mut holder = None;
         let mut beta = false;
+        let mut traits = std::collections::BTreeMap::new();
         for key in state.object_keys(&["troop", "chars"])? {
             let path = |field| ["troop", "chars", key.as_str(), field];
             let id = state.get_str(&path("charId"))?;
             let level = state.get_i64(&path("level")).unwrap_or(1);
             let phase = state.get_i64(&path("evolvePhase")).unwrap_or(0);
+            let mut possible = TradeOrderTraits::default();
             for buff in
                 active_buffs_with_slot_selection(package, &id, level, phase, "TRADING", false, true)
             {
+                possible.apply_gain_buff(&buff);
+                possible.law |= buff.buff_id.starts_with("trade_ord_law");
                 let b = buff.buff_id.as_str();
                 if b.starts_with("trade_ord_pepe") || b.starts_with("trade_ord_closure") {
                     return None;
@@ -93,12 +166,14 @@ impl LongOrderBound {
                 }
                 beta |= b.starts_with("trade_ord_wt&cost") && b.contains("[01");
             }
+            traits.insert(key.parse::<i64>().ok()?, possible);
         }
         let holder = holder?;
         let uid = state.get_i64(&status_path("uid")).unwrap_or_default();
         let mut initial = 0;
         let mut imported_clocks = 0;
         let mut staffed = false;
+        let mut first_orders = Vec::new();
         let mut ids = BTreeSet::new();
         let slots = crate::room_speed::room_slots_of(state);
         let trade: Vec<_> = slots.iter().filter(|s| s.1 == "TRADING").collect();
@@ -128,13 +203,18 @@ impl LongOrderBound {
             }
             // 已成单和已锁单由调用方按导入收益另计。旧计时没有锁定内容，
             // 结算按非固定分支走站级分布，允许所有可用的暖机档位。
-            if let Some(order) = crate::ext::ext_get(state, &pending_path(slot)) {
+            let remaining = stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max);
+            let order = crate::ext::ext_get(state, &pending_path(slot));
+            // An opening reassignment can temporarily fill a nonempty room
+            // by lowering its stock limit, so keep its incoming completion free.
+            let cannot_fill_at_opening = stock.is_empty();
+            first_orders.push((stock.len(), order.is_some() || remaining < max as f64,
+                if cannot_fill_at_opening { remaining } else { 0.0 }));
+            if let Some(order) = order {
                 if order["instId"].as_i64() != Some(pending) {
                     return None;
                 }
-            } else if stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max)
-                < max as f64
-            {
+            } else if remaining < max as f64 {
                 let value = roll(uid, pending);
                 if (0..=2).any(|alpha| pick_count(*level, alpha, 0, value) > 3)
                     || (beta && pick_count(*level, 0, 1, value) > 3)
@@ -149,13 +229,29 @@ impl LongOrderBound {
             .checked_mul(room_count)?
             .checked_mul(durations.len() as i64)?;
         ids.last()?.checked_add(growth)?.checked_add(room_count)?;
-        let curve = crate::room_speed::long_order_rate_bound(package, state, holder, limit)?;
+        let speed = crate::room_speed::long_order_rate_bound(package, state, holder, limit)?;
+        let curve = &speed.curve;
         let shortest = ORDER_SECONDS
             .iter()
             .map(|p| p.1)
             .min()?
             .checked_mul(SCALE)?;
         let long = order_seconds(4).checked_mul(SCALE)?;
+        // The first period has known queues. A partly completed job cannot be
+        // replaced by a different job without first finishing it. Its premium
+        // is already accounted separately; charge its optimistic completion
+        // time before starting the sequence of entirely new long orders.
+        let mut opening_times = vec![i64::MAX; curve.len()];
+        for (stock, incoming, remaining) in first_orders {
+            let (index, ready) = if incoming {
+                let rate = curve.get(stock)?.0;
+                let points = (remaining.floor() as i64).checked_mul(SCALE)?;
+                ((stock + 1).min(curve.len() - 1), points.checked_div(rate)?)
+            } else {
+                (stock, 0)
+            };
+            opening_times[index] = opening_times[index].min(ready);
+        }
         let mut rates = Vec::new();
         let mut full_orders = Vec::new();
         // 想象一座不交单的站，开场免费完工一单，以后只做最短单，每单都能
@@ -198,7 +294,7 @@ impl LongOrderBound {
             rates.push((work - 1) / duration + 1);
             let continuous = work / long;
             let full = continuous.min(
-                fit_long_orders(&curve, opening_max, duration, shortest, long)
+                fit_long_orders(curve, opening_max, (i == 0).then_some(opening_times.as_slice()), duration, shortest, long)
                     .unwrap_or(continuous),
             );
             full_orders.push(full);
@@ -214,6 +310,10 @@ impl LongOrderBound {
             full_orders,
             imported_clocks,
             max_orders,
+            speed,
+            traits,
+            shortest,
+            long,
         })
     }
 }

@@ -414,9 +414,11 @@ impl Envelope {
                 .count();
             remaining.min((bound.max_orders - used as i64).max(0))
         });
-        if let Some(selection) = opening_actions.filter(|c| c.exact_recipes && rules::trading::production_idle_enabled(&mut top.state)) {
+        if let Some(selection) = opening_actions.filter(|c| c.fixed_traders && rules::trading::production_idle_enabled(&mut top.state)) {
             let actions = selection.actions;
-            let mut no_holder = self.long_orders.is_some();
+            let opening_clock = rules::accrue::building_clock(&mut top.state);
+            let mut anchored = self.long_orders.is_some();
+            let mut final_holder_slot = None;
             let mut prior_holder = false;
             let mut premium_on_hand = 0_i64;
             let holder = self.long_orders.as_ref().map(|b| b.holder);
@@ -427,27 +429,48 @@ impl Envelope {
                     _ => None,
                 }).unwrap_or(&prior);
                 if let Some(person) = holder {
-                    no_holder &= !desired.contains(&person);
+                    if desired.contains(&person) { final_holder_slot = Some(id.as_str()); }
                     prior_holder |= prior.contains(&person);
                 }
                 let room = top.state.get(&["building", "rooms", "TRADING", id]);
                 let stock = room.as_ref().and_then(|r| r["stock"].as_array());
                 let on_time = room.as_ref().and_then(|r| r["lastUpdateTime"].as_i64()).is_some_and(|x| x >= shifts[0].start);
-                if !on_time || stock.is_none() { no_holder = false; continue; }
+                let known_strategy = room.as_ref().is_some_and(|r| r["strategy"].as_str() == Some("O_GOLD"));
+                if !on_time || stock.is_none() || !known_strategy { anchored = false; continue; }
                 let pending = rules::ext::ext_get(&mut top.state, &["building", "pendingTrade", id]);
+                let valid_pending = pending.as_ref().is_none_or(|order| {
+                    room.as_ref().and_then(|r| r["next"]["order"].as_i64()).zip(order["instId"].as_i64())
+                        .is_some_and(|(a, b)| a >= 0 && a == b)
+                });
+                if !valid_pending { anchored = false; continue; }
                 let (mut cash, mut premiums) = (0_i64, 0_i64);
                 for order in stock.unwrap().iter().chain(pending.iter()).filter_map(|o| gold_order(id, o)) {
                     cash = cash.saturating_add(order.lmd.max(0));
                     premiums += i64::from(order.lmd > model.tick.trading.gold_rate.saturating_mul(order.cost));
                 }
                 premium_on_hand = premium_on_hand.saturating_add(premiums);
-                if desired.iter().all(|&w| w <= 0) {
-                    lmd_limit = lmd_limit.saturating_sub(capacity.saturating_sub(cash).max(0));
+                let room_capped = if desired.iter().all(|&w| w <= 0) {
+                    let not_due_at_opening = opening_clock.is_some_and(|latest| latest >= shifts[0].start)
+                        && room.as_ref().and_then(|r| r["next"]["processPoint"].as_f64()).is_some_and(|p| p.is_finite() && p > 0.0);
+                    // A legacy zero-point clock can complete while settling an earlier
+                    // same-timestamp assignment, before this room becomes empty.
+                    not_due_at_opening.then_some(cash)
+                } else if let (Some(bound), Some(speed)) = (&self.long_orders, room.as_ref().and_then(|r| r["buff"]["speed"].as_f64())) {
+                    bound.pending_crew_cash_ceiling(&prior, desired, speed, shifts[0].end - shifts[0].start, model.tick.trading.gold_rate)
+                        .map(|from_work| from_work.saturating_add(cash))
+                } else { None };
+                if let Some(capped) = room_capped {
+                    lmd_limit = lmd_limit.saturating_sub(capacity.saturating_sub(capped).max(0));
                 }
             }
-            if visits == 1 && no_holder {
-                let legacy = self.long_orders.as_ref().map_or(0, |b| b.imported_clocks);
-                order_budget = order_budget.min(premium_on_hand.saturating_add(legacy).saturating_add(i64::from(prior_holder)));
+            if visits == 1 && anchored {
+                if let Some(bound) = &self.long_orders {
+                    let new = final_holder_slot.map_or(Some(0), |slot| bound.new_in_station(&mut top.state, slot, shifts[0].start, seconds));
+                    if let Some(new) = new {
+                        let max = new.saturating_add(premium_on_hand).saturating_add(bound.imported_clocks).saturating_add(i64::from(prior_holder));
+                        order_budget = order_budget.min(max);
+                    }
+                }
             }
         }
         let cash = |bars: i64, batches: bool| {

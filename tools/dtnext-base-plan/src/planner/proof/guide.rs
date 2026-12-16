@@ -382,6 +382,43 @@ impl Guide {
                 }
             }
         }
+        if base.len() == 2 && limit >= 18 {
+            let mut state = best.state.fork();
+            let scan = |prefix: &str, state: &mut PlayerState| {
+                model.shortlist.get("TRADING").into_iter().flatten().filter_map(|&(id, _)| {
+                    let operator = state.get(&["troop", "chars", &id.to_string()])?;
+                    let skills = rules::building_skills::active_buffs(model.package,
+                        operator["charId"].as_str()?, level(&operator),
+                        operator["evolvePhase"].as_i64().unwrap_or_default(), "TRADING", false);
+                    skills.iter().any(|b| b.buff_id.starts_with(prefix)).then_some(id)
+                }).collect::<Vec<_>>()
+            };
+            let pairs = [
+                (scan("trade_ord_law", &mut state), scan("trade_ord_against", &mut state)),
+                (scan("trade_ord_long", &mut state), scan("trade_ord_wt&cost", &mut state)),
+            ];
+            let floor = (lines.len() + 8).min(limit);
+            'supply: for r in model.rooms.iter().filter(|r| r.auto_assignment && r.kind == "TRADING" && r.seats >= 2) {
+                let original = room_ids(&mut state, &r.id);
+                for (primary, secondary) in &pairs {
+                    let Some(&a) = primary.first() else { continue };
+                    for &b in secondary.iter().filter(|&&b| b != a).take(2) {
+                        if lines.len() >= floor { break 'supply; }
+                        let mut team = vec![a, b];
+                        team.extend(original.iter().copied().filter(|&c| c > 0 && c != a && c != b).take(r.seats - 2));
+                        team.resize(r.seats, -1);
+                        let mut candidate = base.clone();
+                        candidate[1].push(Action::Assign(r.id.clone(), team.clone()));
+                        lines.push_back((candidate, false));
+                        if lines.len() < floor {
+                            let mut candidate = base.clone();
+                            for actions in &mut candidate { actions.push(Action::Assign(r.id.clone(), team.clone())); }
+                            lines.push_back((candidate, false));
+                        }
+                    }
+                }
+            }
+        }
         'shifts: for (i, actions) in base.iter().enumerate().rev() {
             for j in 0..actions.len() {
                 if lines.len() == limit { break 'shifts; }
