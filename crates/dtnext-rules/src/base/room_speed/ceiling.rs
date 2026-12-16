@@ -364,7 +364,7 @@ fn prefix(workers: &mut [(i64, f64)], seats: usize) -> Vec<f64> {
 /// control assignment is fixed. Other assignments can only remove people
 /// from its old or new roster; any stored historical projection is separate.
 pub fn conditioned_manufacture_opening_base(
-    package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64], factory_seats: usize,
+    package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64], factory_seats: usize, frozen: &[(String, Vec<i64>)],
 ) -> Option<i64> {
     if !(1..=3).contains(&factory_seats) || !manufacture_formula_speed_scope_enabled(state)
         || !multi_resource_speed_enabled(state) || !crate::trading::production_idle_enabled(state)
@@ -375,7 +375,7 @@ pub fn conditioned_manufacture_opening_base(
     if id != slot || centers.next().is_some() { return None; }
     let cap = usize::try_from(crate::room_capacity(package, "CONTROL", *level)?).ok()?;
     if chosen.len() > cap || before.len() > cap { return None; }
-    let (pool, suppliers) = crate::resource_points::production_pool_with_control(package, state)?;
+    let (pool, suppliers) = crate::resource_points::production_pool_with_frozen_crew(package, state, frozen)?;
     let all = state.object_keys(&["troop", "chars"])?.iter().map(|id| id.parse::<i64>())
         .collect::<Result<HashSet<_>, _>>().ok()?;
     let ceiling = |state: &mut PlayerState, allowed: &[i64]| -> Option<f64> {

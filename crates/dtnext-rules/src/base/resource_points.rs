@@ -319,6 +319,16 @@ pub(crate) fn production_pool_with_control(
     package: &Package,
     state: &mut PlayerState,
 ) -> Option<(HashMap<String, i64>, BTreeMap<i64, i64>)> {
+    production_pool_with_frozen_crew(package, state, &[])
+}
+
+/// Room-specific sources for a proved same-time roster prefix. Each fixed
+/// operator may still contribute in its old room before being moved, and
+/// old or newly chosen occupants may contribute with any allowed mood.
+/// All transformations stay enabled, even beyond what the prefix can use.
+pub(crate) fn production_pool_with_frozen_crew(
+    package: &Package, state: &mut PlayerState, frozen: &[(String, Vec<i64>)],
+) -> Option<(HashMap<String, i64>, BTreeMap<i64, i64>)> {
     if package.content_hash != "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3"
         || !local_dorm_points_enabled(state)
         || !facility_level_scope_enabled(state)
@@ -331,6 +341,21 @@ pub(crate) fn production_pool_with_control(
     if slots.len() != state.object_len(&["building", "roomSlots"])? {
         return None;
     }
+    let mut original_home = BTreeMap::new();
+    let mut assigned_home = BTreeMap::new();
+    let mut fixed_slots = BTreeSet::new();
+    for (id, final_team) in frozen {
+        let (_, kind, level, _) = slots.iter().find(|(slot, _, _, _)| slot == id)?;
+        if !matches!(kind.as_str(), "MANUFACTURE" | "TRADING" | "CONTROL") || !fixed_slots.insert(id.as_str()) {
+            return None;
+        }
+        if i64::try_from(final_team.len()).ok()? > crate::room::room_capacity(package, kind, *level)? { return None; }
+        for &inst in final_team.iter().filter(|&&id| id > 0) {
+            if assigned_home.insert(inst, kind.as_str()).is_some() { return None; }
+        }
+    }
+    let room_fully_fixed = |kind: &str| slots.iter().filter(|(_, room, _, _)| room == kind)
+        .all(|(slot, _, _, _)| fixed_slots.contains(slot.as_str()));
     let mut occupied = BTreeSet::new();
     let mut rooms = BTreeSet::new();
     let mut dorm = DormRoom {
@@ -345,6 +370,7 @@ pub(crate) fn production_pool_with_control(
         if *level < 0 || members.iter().any(|inst| !occupied.insert(*inst)) {
             return None;
         }
+        for &id in members { original_home.insert(id, room.as_str()); }
         rooms.insert(room.as_str());
         if !can_change(room) {
             fixed.extend(members.iter().map(|&id| (id, room.as_str())));
@@ -395,14 +421,18 @@ pub(crate) fn production_pool_with_control(
             let buffs =
                 active_buffs_with_slot_selection(package, &id, level, phase, room, false, true);
             if !buffs.is_empty() {
-                sources.push((inst, room, buffs));
+                let old = original_home.get(&inst).copied();
+                let final_home = assigned_home.get(&inst).copied();
+                let can_supply = frozen.is_empty() || !can_change(room) || old == Some(room)
+                    || final_home == Some(room) || (final_home.is_none() && !room_fully_fixed(room));
+                sources.push((inst, room, buffs, can_supply));
             }
         }
     }
     let mut counts = |term: fn(&str) -> Option<String>| {
         let terms = sources
             .iter()
-            .flat_map(|(_, _, buffs)| buffs)
+            .flat_map(|(_, _, buffs, _)| buffs)
             .filter_map(|buff| term(&buff.description));
         term_counts(state, package, &roster, terms)
     };
@@ -421,7 +451,9 @@ pub(crate) fn production_pool_with_control(
     let mut rules = Vec::new();
     let mut suppliers = BTreeMap::new();
     let mut by_room = BTreeMap::<(String, &str), Vec<i64>>::new();
-    for (inst, room, buffs) in sources {
+    for (inst, room, buffs, can_supply) in sources {
+        rules.extend(transformation_rules(&buffs));
+        if !can_supply { continue; }
         let local = (room == "DORMITORY").then_some(dorm);
         let mut best = HashMap::new();
         for ap in [0.0, MAX_AP as f64] {
@@ -436,7 +468,7 @@ pub(crate) fn production_pool_with_control(
             }
             by_room.entry((tag, room)).or_default().push(points);
         }
-        rules.extend(transformation_rules(&buffs));
+
     }
     for ((tag, room), mut points) in by_room {
         // Still relax different resources independently and allow the same

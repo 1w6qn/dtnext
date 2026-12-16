@@ -279,7 +279,7 @@ pub(crate) fn scan(
                         "cell scan returned a different infeasible cell");
                     remember(cell.radices, &mut shape, scope)?;
                     results.push(json!({"scope": scope, "status":"infeasible", "complete": true,
-                        "evaluated": cell.evaluated, "tailRadices": cell.tail_radices,
+                        "evaluated": cell.evaluated, "firstTurnBoundary":cell.first_boundary, "tailRadices": cell.tail_radices,
                         "prunedGoldPackingPrefixes": cell.gold_packing_prunes, "prunedPremiumCrewOrderPrefixes": cell.premium_crew_order_prunes,
                         "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
                         "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));
