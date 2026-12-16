@@ -76,6 +76,11 @@ fn gold_recipe_digits(default: bool, choices: impl IntoIterator<Item = bool>) ->
         .filter_map(|(digit, gold)| gold.then_some(digit)).collect()
 }
 
+fn changes_upper(mut upper: candidates::Rank, existing: usize, guaranteed: usize) -> candidates::Rank {
+    upper.4 = upper.4.min(-(existing as i128) - guaranteed as i128);
+    upper
+}
+
 fn recipe_trajectory_blocked(
     row: &[Option<candidates::Rank>], mask: Option<usize>, incumbent: Option<candidates::Rank>,
 ) -> bool {
@@ -119,6 +124,7 @@ struct Frame {
     joint_factory_recipe_prunes: usize,
     opening_factory_peaks: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     opening_factory_work_prunes: usize,
+    profiled_factory_pool: Option<bool>,
     final_factory_work_prunes: usize,
     final_factory_frame: bool,
     work_interval_start: i64,
@@ -267,6 +273,7 @@ impl Frame {
             joint_factory_recipe_prunes: 0,
             opening_factory_peaks: BTreeMap::new(),
             opening_factory_work_prunes: 0,
+            profiled_factory_pool: None,
             final_factory_work_prunes: 0,
             final_factory_frame: false,
             work_interval_start: shift.start,
@@ -322,6 +329,11 @@ impl Frame {
         Some(rank)
     }
 
+    fn changes_blocked(&self, local: Option<candidates::Rank>, incumbent: Option<candidates::Rank>, guaranteed: usize) -> bool {
+        incumbent.is_some_and(|reference| self.ceiling.into_iter().chain(local)
+            .any(|upper| changes_upper(upper, self.node.changes, guaranteed) <= reference))
+    }
+
     fn required_seat_digit(pool: &[i64], used: &BTreeSet<usize>, id: i64, old: usize, cursor: usize) -> Option<usize> {
         let member = pool.binary_search(&id).ok()?;
         if member == 0 || used.contains(&member) { return None; }
@@ -330,7 +342,7 @@ impl Frame {
     }
 
     fn next(&mut self, pool: &[i64], cap: usize) -> Option<Choice> {
-        self.next_with_cursor(pool, cap, false, None, None, None).map(|(choice, _)| choice)
+        self.next_with_cursor(pool, cap, false, None, None, None, None).map(|(choice, _)| choice)
     }
 
     fn staff_offset(&self) -> usize {
@@ -460,6 +472,7 @@ impl Frame {
     fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool,
         trade_work: Option<(&rules::trading::LongOrderBound, i64, i64)>,
         trajectory: Option<(&Model<'_>, &work::Work, Option<candidates::Rank>)>,
+        recipe_ranks: Option<&[Option<candidates::Rank>]>,
         deadline: Option<Instant>,
     ) -> Option<(Choice, Option<Vec<usize>>)> {
         let joint_factory_count = self.rooms.iter().take_while(|r| r.manufacturing && r.current.len() == 3).count();
@@ -495,7 +508,7 @@ impl Frame {
                     continue 'candidate;
                 }
             }
-            let active_mask = if self.final_recipe_ranks.is_some() || self.opening_factory_minimums.is_some() {
+            let active_mask = if self.final_recipe_ranks.is_some() || self.opening_factory_minimums.is_some() || recipe_ranks.is_some() || self.recipe_cases.is_some() {
                 trajectory.and_then(|(model, work, _)| self.current_recipe_mask(model, work))
             } else { None };
             if let Some(((_, _, incumbent), bounds)) = trajectory.filter(|_| self.choices_first).zip(self.final_recipe_ranks.as_ref()) {
@@ -506,6 +519,20 @@ impl Frame {
                     else { self.done = true; }
                     continue 'candidate;
                 }
+            }
+            let rank_reference = trajectory.and_then(|(_, _, reference)| reference);
+            let local_rank = active_mask.and_then(|i| recipe_ranks.or_else(|| self.recipe_cases.as_ref().map(|c| c.ranks.as_slice()))?.get(i).copied().flatten());
+            // Before staffing, generated nonzero choice digits are distinct
+            // forced strategy/formula changes. A different positive occupant
+            // also requires a changed action in its *destination* room;
+            // moving a worker cannot populate another room's seat for free.
+            let mut necessary_changes = if self.choices_first {
+                self.digits[..self.choices.len()].iter().filter(|&&d| d != 0).count()
+            } else { 0 };
+            if self.choices_first && self.changes_blocked(local_rank, rank_reference, necessary_changes) {
+                if let Some(last) = self.choices.len().checked_sub(1) { self.advance(last); }
+                else { self.done = true; }
+                continue 'candidate;
             }
             let mut used = BTreeSet::new();
             let mut staff = Vec::new();
@@ -544,6 +571,7 @@ impl Frame {
                 } else { None };
                 let mut team = Vec::with_capacity(room.current.len());
                 let mut changed = false;
+                let mut forced_room_change = false;
                 for (seat, &old) in room.current.iter().enumerate() {
                     let digit = self.digits[index];
                     let deadline = gold.as_ref().zip(self.opening_gold.as_ref()).and_then(|(
@@ -591,6 +619,14 @@ impl Frame {
                         continue 'candidate;
                     }
                     let id = pool[pick];
+                    if !forced_room_change && pick != 0 && pick != old {
+                        forced_room_change = true;
+                        necessary_changes += 1;
+                        if self.changes_blocked(local_rank, rank_reference, necessary_changes) {
+                            self.advance(index);
+                            continue 'candidate;
+                        }
+                    }
                     if self.no_repeat_premium.as_ref().is_some_and(|(holder, slot)| *holder == id && slot == &room.id) {
                         self.repeat_premium_prunes = self.repeat_premium_prunes.saturating_add(1);
                         self.advance(index);
@@ -662,6 +698,27 @@ impl Frame {
                         if seat + 1 == room.current.len() { complete_factories += 1; }
                     }
 
+                    if seat + 1 < room.current.len() {
+                        if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || compatible_pairs.is_some()) {
+                            let left = room.current.len() - seat - 1;
+                            let known = *self.profiled_factory_pool.get_or_insert_with(|| pool.iter()
+                                .all(|id| *id <= 0 || work.speed.opening_member_rates.get(id).is_some_and(Option::is_some)));
+                            if let Some(cap) = known.then(|| work.partial_opening_crew_peak(
+                                &mut self.node.state, &room.id, &team, left, self.work_interval_start,
+                            )).flatten() {
+                                if let Some((bits, rows)) = compatible_pairs.as_mut().zip(pairs) {
+                                    *bits = work::filter_factory_pairs(rows, *bits, station, cap);
+                                }
+                                if cap < need || compatible_pairs == Some(0) {
+                                    if cap >= need { self.joint_factory_recipe_prunes += 1; }
+                                    if self.final_factory_frame { self.final_factory_work_prunes += 1; }
+                                    else { self.opening_factory_work_prunes += 1; }
+                                    self.advance(index);
+                                    continue 'candidate;
+                                }
+                            }
+                        }
+                    }
                     if seat + 1 == room.current.len() {
                         if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || compatible_pairs.is_some()) {
                             // A support-room suffix does not change this
@@ -1619,7 +1676,7 @@ pub(super) fn run(
         let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, grouped,
             envelope.as_ref().and_then(|env| env.long_orders.as_ref())
                 .map(|bound| (bound, shifts[depth].start, shifts[depth].end - shifts[depth].start)),
-            root_recipes.map(|(_, work)| (&*model, work, incumbent.best.as_ref().map(|old| model.rank(old, true)))), deadline) else {
+            root_recipes.map(|(_, work)| (&*model, work, incumbent.best.as_ref().map(|old| model.rank(old, true)))), ceiling.as_ref().and_then(|n| (depth == 0).then_some(n.recipe_cases.as_ref()).flatten()).map(|c| c.ranks.as_slice()), deadline) else {
             if !frame.done {
                 if let Some((digits, done)) = saved_cursor { frame.digits = digits; frame.done = done; }
                 cutoff = "deadline";
@@ -2089,6 +2146,15 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod role_cursor_tests {
+    #[test]
+    fn action_lower_bound_can_cut_a_tie_but_not_better_output() {
+        let upper = (100, 60, 40, 0, -1, 777, 0);
+        let reference = (100, 60, 40, 0, -5, 777, 0);
+        assert!(super::changes_upper(upper, 1, 3) > reference);
+        assert_eq!(super::changes_upper(upper, 2, 3), reference);
+        assert!(super::changes_upper((101, 60, 41, 0, -1, 777, 0), 9, 3) > reference);
+        assert_eq!(super::changes_upper(reference, 0, 0), reference);
+    }
     use super::*;
 
     #[test]
