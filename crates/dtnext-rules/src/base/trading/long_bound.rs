@@ -465,8 +465,8 @@ impl LongOrderBound {
         chosen: &[i64], need: i64, available: impl Fn(i64) -> bool,
     ) -> Option<i64> {
         if chosen.len() > 3 { return None; }
-        let holder_seat = chosen.iter().position(|&id| id == self.holder)?;
-        let holder = *catalog.by_staff[holder_seat].get(&self.holder)?;
+        let fixed_holder = chosen.iter().position(|&id| id == self.holder);
+        if fixed_holder.is_none() && !available(self.holder) { return Some(0); }
         let profiles = |seat: usize| -> Option<Vec<WarmSeat>> {
             if let Some(&fixed) = chosen.get(seat) {
                 let profile = if fixed > 0 { *catalog.by_staff[seat].get(&fixed)? } else { WarmSeat::default() };
@@ -483,15 +483,21 @@ impl LongOrderBound {
             }
             Some(skyline)
         };
-        let a = profiles((holder_seat + 1) % 3)?;
-        let b = profiles((holder_seat + 2) % 3)?;
         let mut best = 0;
-        for x in a {
-            for &y in &b {
-                let rate = self.speed.base.checked_add(holder.gain)?.checked_add(x.gain)?
-                    .checked_add(y.gain)?.max(catalog.saved_rate).checked_add(1)?;
-                best = best.max(self.orders_for_windows(clock, slot, rate, WarmSeat::windows([holder, x, y]))?);
-                if best >= need { return Some(need); }
+        for holder_seat in 0..3 {
+            if fixed_holder.is_some_and(|seat| seat != holder_seat)
+                || (fixed_holder.is_none() && holder_seat < chosen.len())
+            { continue; }
+            let holder = *catalog.by_staff[holder_seat].get(&self.holder)?;
+            let a = profiles((holder_seat + 1) % 3)?;
+            let b = profiles((holder_seat + 2) % 3)?;
+            for x in a {
+                for &y in &b {
+                    let rate = self.speed.base.checked_add(holder.gain)?.checked_add(x.gain)?
+                        .checked_add(y.gain)?.max(catalog.saved_rate).checked_add(1)?;
+                    best = best.max(self.orders_for_windows(clock, slot, rate, WarmSeat::windows([holder, x, y]))?);
+                    if best >= need { return Some(need); }
+                }
             }
         }
         Some(best)
@@ -1326,6 +1332,8 @@ mod tests {
         let available = bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[1], 13, |id| id == 2).unwrap();
         let removed = bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[1], 13, |_| false).unwrap();
         assert!(available >= removed && Some(available) >= exact);
+        assert!(bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[], 13, |_| true).unwrap() >= available);
+        assert_eq!(bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[], 13, |id| id != 1), Some(0));
         state.set_value(&["building","chars"], json!({})).unwrap();
         state.set_value(&["building","roomSlots"], json!({"trade":{"roomId":"TRADING"}})).unwrap();
         assert!(bound.crew_order_clock(&mut state, 100, 7200).unwrap().synchronized.is_some());

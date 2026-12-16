@@ -112,6 +112,7 @@ struct Frame {
     premium_crew_order_prunes: usize,
     trade_opening_clock: Option<Option<rules::trading::CrewOrderClock>>,
     trade_seat_catalog: BTreeMap<String, Option<rules::trading::CrewSeatCatalog>>,
+    trade_after_factories: BTreeMap<Vec<usize>, bool>,
     trade_order_team_cap: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     no_repeat_premium: Option<(i64, String)>,
     final_premium: Option<(i64, i64, BTreeSet<String>)>,
@@ -266,6 +267,7 @@ impl Frame {
             premium_crew_order_prunes: 0,
             trade_opening_clock: None,
             trade_seat_catalog: BTreeMap::new(),
+            trade_after_factories: BTreeMap::new(),
             trade_order_team_cap: BTreeMap::new(),
             no_repeat_premium: None,
             final_premium: None,
@@ -492,6 +494,7 @@ impl Frame {
         recipe_ranks: Option<&[Option<candidates::Rank>]>,
         deadline: Option<Instant>,
     ) -> Option<(Choice, Option<Vec<usize>>)> {
+        let factories_before_other_rooms = self.rooms.iter().take_while(|r| r.manufacturing).count();
         let joint_factory_count = self.rooms.iter().take_while(|r| r.manufacturing && r.current.len() == 3).count();
         let joint_factory_pack = joint_factory_count == 3
             && self.rooms.iter().filter(|r| r.manufacturing).count() == 3
@@ -555,6 +558,7 @@ impl Frame {
             let mut staff = Vec::new();
             let mut factories: [Vec<i64>; 3] = Default::default();
             let mut complete_factories = 0;
+            let mut factories_fixed_before_trade = 0;
             let mut index = self.staff_offset();
             let mut final_premium = self.final_premium.as_ref().map(|(_, _, stations)| {
                 (self.rooms.iter().filter(|r| stations.contains(&r.id)).map(|r| r.current.len()).sum::<usize>(), false)
@@ -792,6 +796,50 @@ impl Frame {
                         }
                     }
                     if seat + 1 == room.current.len() {
+                        if room.manufacturing {
+                            factories_fixed_before_trade += 1;
+                            // Existing raw v4 prefixes enumerate every
+                            // manufacturing room before any other staff.
+                            if self.choices_first && factories_fixed_before_trade <= factories_before_other_rooms
+                                && factories_before_other_rooms == 3
+                            {
+                                let requirement = self.final_premium.as_ref().map(|(_, need, stations)| (*need, stations, None))
+                                    .or_else(|| self.opening_gold.as_ref().and_then(|r| r.first_premium.as_ref()
+                                        .map(|p| (p.first_new_required, &p.stations, Some(r.controller)))));
+                                if let Some(((need, stations, reserved_center), (bound, start, seconds))) = requirement.zip(trade_work) {
+                                    if need > 0 && !stations.is_empty()
+                                        && *self.profiled_trade_pool.get_or_insert_with(|| bound.trade_candidates_known(pool))
+                                    {
+                                        let taken = used.iter().copied().collect::<Vec<_>>();
+                                        let known = self.trade_after_factories.get(&taken).copied();
+                                        let always_makers = self.opening_gold.as_ref()
+                                            .filter(|r| r.min_hunters == r.hunters.len()).map(|r| &r.hunters);
+                                        let impossible = known.unwrap_or_else(|| {
+                                            if self.trade_opening_clock.is_none() {
+                                                self.trade_opening_clock = Some(bound.crew_order_clock(&mut self.node.state, start, seconds));
+                                            }
+                                            let Some(clock) = self.trade_opening_clock.as_ref().and_then(Option::as_ref) else { return false; };
+                                            let allowed = |id| Some(id) != reserved_center
+                                                && always_makers.is_none_or(|workers| !workers.contains(&id))
+                                                && pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos));
+                                            stations.iter().all(|slot| {
+                                                let catalog = self.trade_seat_catalog.entry(slot.clone())
+                                                    .or_insert_with(|| bound.crew_seat_catalog(clock, &mut self.node.state, slot));
+                                                catalog.as_ref().and_then(|roles| bound.partial_warm_holder_cap(
+                                                    clock, slot, roles, &[], need, allowed)).is_some_and(|cap| cap < need)
+                                            })
+                                        });
+                                        if self.trade_after_factories.len() >= 128 { self.trade_after_factories.clear(); }
+                                        self.trade_after_factories.insert(taken, impossible);
+                                        if impossible {
+                                            self.premium_crew_order_prunes += 1;
+                                            self.advance(index);
+                                            continue 'candidate;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if let Some((_, station, _)) = floor {
                             fixed_makers.push((room.id.clone(), station, team.clone()));
                         }
