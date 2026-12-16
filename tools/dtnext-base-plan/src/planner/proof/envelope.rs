@@ -140,6 +140,24 @@ struct PairEvidence {
     recipe_masks: BTreeMap<usize, BTreeMap<i64, i64>>,
 }
 
+/// Largest admissible experience among all bands whose optimistic
+/// weighted score can still tie. Bands which cannot tie cannot be used
+/// to subsidize the required premium count on a different band.
+fn highest_experience_for_primary(
+    bands: &[CashBand], weights: (i128, i128), incumbent: i128, quantum: i64,
+) -> Option<i64> {
+    let (wl, we) = weights;
+    if wl <= 0 || we <= 0 { return None; }
+    let mut best = None;
+    for band in bands {
+        let experience = round_experience_upper(band.max_exp, quantum);
+        if experience < band.min_exp { continue; }
+        let score = wl.checked_mul(i128::from(band.lmd_upper))?
+            .checked_add(we.checked_mul(i128::from(experience))?)?;
+        if score >= incumbent { best = best.max(Some(experience)); }
+    }
+    best
+}
 fn keep_best_cash(lane: &mut BTreeMap<i64, i64>, xp: i64, lmd: i64) {
     lane.entry(xp).and_modify(|v| *v = (*v).max(lmd)).or_insert(lmd);
 }
@@ -614,10 +632,13 @@ impl Envelope {
     /// floor. This only adds a necessary condition that can preserve a tie.
     pub(super) fn final_premium_stations_for_score(
         &self, model: &Model<'_>, node: &mut Node, shift: Shift, pool: &[i64],
-        experience_upper: i64, incumbent: candidates::Rank,
+        ceiling: &Ceiling, incumbent: candidates::Rank,
     ) -> Option<(i64, i64, BTreeSet<String>)> {
         if !Self::enumerates_terminal_traders(model, node, shift) { return None; }
         let long = self.long_orders.as_ref()?;
+        let experience_upper = ceiling.cash_bands.as_deref().and_then(|bands| {
+            highest_experience_for_primary(bands, self.weights, incumbent.0, model.experience_quantum())
+        }).map_or(ceiling.top.exp, |xp| xp.min(ceiling.top.exp));
         let wants = cash_floor_for_primary_tie(incumbent.0, experience_upper, self.weights)?;
         if wants <= model.options.min_lmd { return None; }
         let need = self.terminal_cash_requires_new_premiums(model, node, shift, wants)?;
@@ -1084,7 +1105,7 @@ impl Envelope {
                     rank = rank.min(tightened);
                 }
             }
-            if report {
+            if report || (shifts.len() == 1 && opening_actions.is_none() && wl > 0 && we > 0) {
                 let mut recipes = BTreeMap::new();
                 for lane in recipe_masks.into_values() {
                     for (xp, lmd) in lane { keep_best_cash(&mut recipes, xp, lmd); }
@@ -1116,7 +1137,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rank_floor_keeps_all_primary_ties_and_uses_optimistic_experience() {
+    fn ranking_only_uses_experience_from_bands_that_can_tie() {
+        let bands = [
+            CashBand { min_exp: 0, max_exp: 119, lmd_upper: 900 },
+            CashBand { min_exp: 120, max_exp: 200, lmd_upper: 800 },
+            CashBand { min_exp: 201, max_exp: 419, lmd_upper: 550 },
+        ];
+        assert_eq!(highest_experience_for_primary(&bands, (1,1), 1000, 20), Some(200));
+        assert_eq!(highest_experience_for_primary(&bands, (1,1), 1001, 20), None);
+        assert_eq!(highest_experience_for_primary(&bands, (1,1), 950, 20), Some(400));
+        assert_eq!(highest_experience_for_primary(&bands, (0,1), 950, 20), None);
+    }
+
+    #[test]    fn rank_floor_keeps_all_primary_ties_and_uses_optimistic_experience() {
         assert_eq!(cash_floor_for_primary_tie(46_000, 6_000, (1, 1)), Some(40_000));
         assert_eq!(cash_floor_for_primary_tie(46_001, 6_000, (1, 1)), Some(40_001));
         assert_eq!(cash_floor_for_primary_tie(46_001, 6_000, (3, 2)), Some(11_334));

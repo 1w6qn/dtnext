@@ -1588,7 +1588,7 @@ pub(super) fn run(
             } else { None };
             if i == 1 && shifts.len() == 2 {
                 if let Some((holder, need, stations)) = env.final_premium_stations_for_score(
-                    model, &mut state, shifts[i], &pool, cap.top.exp, rank,
+                    model, &mut state, shifts[i], &pool, &cap, rank,
                 ) {
                     if let Some((old, old_need, prior)) = final_premium.as_mut() {
                         if *old == holder {
@@ -1930,7 +1930,7 @@ pub(super) fn run(
                     None,
                 );
                 frame.ceiling = Some(top.rank);
-                frame.recipe_cases = top.recipe_cases;
+
                 frame.done = !top.possible
                     || model
                         .targets(&top.top)
@@ -1940,7 +1940,7 @@ pub(super) fn run(
                     if let Some(rank) = incumbent.best.as_ref().map(|old| model.rank(old, true)) {
                         if top.rank > rank {
                             if let Some((holder, need, stations)) = bound.final_premium_stations_for_score(
-                                model, &mut frame.node, shifts[depth], &pool, top.top.exp, rank,
+                                model, &mut frame.node, shifts[depth], &pool, &top, rank,
                             ) {
                                 if let Some((old, old_need, prior)) = frame.final_premium.as_mut() {
                                     if *old == holder {
@@ -1954,6 +1954,7 @@ pub(super) fn run(
                         }
                     }
                 }
+                frame.recipe_cases = top.recipe_cases;
                 if newly_checked_second && frame.done && top.top.lmd < model.options.min_lmd {
                     first_boundary.cuts_below_cash_floor += 1;
                     first_boundary.greatest_cash_upper_at_cut = first_boundary.greatest_cash_upper_at_cut.max(Some(top.top.lmd));
