@@ -2439,6 +2439,7 @@ pub(super) fn run(
     });
     if let Some(cases) = ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref()) {
         report["workRelaxation"]["mixedStaffTightenedRecipePatterns"] = json!(cases.mixed_staff_tightened_patterns);
+        report["workRelaxation"]["openingStaffFloorCuts"] = json!(cases.opening_staff_floor_cuts);
     }
     if let Some(matrix) = ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref())
         .and_then(|cases| cases.final_by_opening.as_ref())

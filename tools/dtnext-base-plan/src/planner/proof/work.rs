@@ -59,6 +59,7 @@ pub(super) struct ProductionTarget {
 #[derive(Clone)]
 pub(super) struct RecipeCases {
     pub(super) mixed_staff_tightened_patterns: usize,
+    pub(super) opening_staff_floor_cuts: usize,
     pub(super) patterns: usize,
     pub(super) ranks: Vec<Option<candidates::Rank>>,
     pub(super) final_by_opening: Option<Vec<Vec<Option<candidates::Rank>>>>,
@@ -670,6 +671,7 @@ impl Work {
         let mut improvement_pairs = compare.map(|_| vec![vec![None::<ImprovementPair>; width]; width]);
         let mut patterns = 0;
         let mut mixed_staff_tightened_patterns = 0;
+        let mut opening_staff_floor_cuts = 0;
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
             let mut opening_mask = 0;
             let mut final_mask = 0;
@@ -775,6 +777,37 @@ impl Work {
                 this_rank = this_rank.max(rank);
             }
             mixed_staff_tightened_patterns += usize::from(mixed_tightened);
+            // Product minima describe only strict improvements, not the
+            // reference itself or the feasibility of this whole recipe.
+            let mut needs = if compare.is_some() {
+                improving_products.map(|mut by_rank| {
+                    if let Some(hard) = hard_needs {
+                        by_rank[0] = by_rank[0].max(hard[0]);
+                        by_rank[1] = by_rank[1].max(hard[1]);
+                    }
+                    by_rank
+                })
+            } else { hard_needs };
+            let mut first_values = if this_rank.is_some() {
+                needs.map(|needs| pieces.iter().map(|&(gold, _, own, _, carry, last, _)| {
+                    let i = usize::from(!gold);
+                    minimum_opening_rate(needs[i], local[i] - own, batch(gold).points, durations[0], carry, last)
+                        .unwrap_or(0)
+                }).collect::<Vec<_>>())
+            } else { None };
+            if stable_two_visits && first_values.as_ref().is_some_and(|floors| {
+                self.speed.mixed_supports.first().and_then(|support|
+                    support.opening_floors_possible(opening_mask, &first_history, floors)) == Some(false)
+            }) {
+                opening_staff_floor_cuts += 1;
+                let Some(reference) = compare else { continue 'pattern; };
+                // The floors can be conditional on beating the full rank.
+                // In that case the path is dominated, not infeasible.
+                this_rank = this_rank.map(|upper| upper.min(reference));
+                improving_frontier.clear();
+                first_values = None;
+                needs = None;
+            }
             if let Some(table) = &mut improvement_pairs {
                 // n increases. Ignore a point only if a prior point needs no
                 // more Gold and no more EXP. Each two-period binary mask pair
@@ -793,24 +826,8 @@ impl Work {
                 let cell = &mut table[opening_mask][final_mask];
                 *cell = (*cell).max(this_rank);
             }
-            // Product minima describe only strict improvements, not the
-            // reference itself or the feasibility of this whole recipe.
-            let needs = if compare.is_some() {
-                improving_products.map(|mut by_rank| {
-                    if let Some(hard) = hard_needs {
-                        by_rank[0] = by_rank[0].max(hard[0]);
-                        by_rank[1] = by_rank[1].max(hard[1]);
-                    }
-                    by_rank
-                })
-            } else { hard_needs };
             if this_rank.is_some() {
-                if let Some((table, needs)) = minimum_opening_rates.as_mut().zip(needs) {
-                    let values = pieces.iter().map(|&(gold, _, own, _, carry, last, _)| {
-                        let i = usize::from(!gold);
-                        minimum_opening_rate(needs[i], local[i] - own, batch(gold).points, durations[0], carry, last)
-                            .unwrap_or(0)
-                    }).collect::<Vec<_>>();
+                if let Some((table, values)) = minimum_opening_rates.as_mut().zip(first_values) {
                     if let Some(per_pair) = &mut minimum_first_rates_by_pair {
                         per_pair[opening_mask][final_mask] = Some(values.clone());
                     }
@@ -832,7 +849,7 @@ impl Work {
                 }
             }
         }
-        (patterns > 0).then_some(RecipeCases { patterns, mixed_staff_tightened_patterns, ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates, improvement_pairs })
+        (patterns > 0).then_some(RecipeCases { patterns, mixed_staff_tightened_patterns, opening_staff_floor_cuts, ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates, improvement_pairs })
     }
 
     pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {

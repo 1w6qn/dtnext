@@ -115,6 +115,110 @@ impl MixedManufactureRate {
         self.timed = profiles;
     }
 
+    /// A necessary simultaneous first-visit condition. Ignore any room
+    /// that could reach its floor with retained speed, then match disjoint
+    /// optimistic crews to the other room-specific floors. In any feasible
+    /// relaxation, an assigned worker outside the first N of that product's
+    /// ordering can be replaced by an unused worker within it: N is the
+    /// total number of seats under consideration, and the other choices
+    /// occupy at most N-1 of those identities.
+    pub fn opening_floors_possible(
+        &self,
+        gold: usize,
+        old: &[i64],
+        floors: &[i64],
+    ) -> Option<bool> {
+        let timed = self.timed.as_ref()?;
+        let n = old.len();
+        if !(1..=3).contains(&n)
+            || floors.len() != n
+            || gold >= 1 << n
+            || old.iter().chain(floors).any(|&r| r < 0)
+        {
+            return None;
+        }
+        let needs = old
+            .iter()
+            .zip(floors)
+            .enumerate()
+            .filter_map(|(i, (&old, &need))| {
+                let kind = usize::from(gold & (1 << i) == 0);
+                (old < need).then_some((kind, need.saturating_sub(timed.base[kind])))
+            })
+            .filter(|&(_, remaining)| remaining > 0)
+            .collect::<Vec<_>>();
+        if needs.is_empty() {
+            return Some(true);
+        }
+        let keep = needs.len().checked_mul(self.seats)?;
+        let top = [0, 1].map(|kind| {
+            let mut values = timed
+                .rates
+                .iter()
+                .enumerate()
+                .map(|(i, row)| (i, row[kind]))
+                .collect::<Vec<_>>();
+            values.sort_unstable_by_key(|&(id, rate)| (std::cmp::Reverse(rate), id));
+            values.truncate(keep);
+            values
+        });
+        let mut ids = top.iter().flatten().map(|&(id, _)| id).collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() > u32::BITS as usize {
+            return None;
+        }
+        fn crews(
+            pool: &[(u32, i64)],
+            left: usize,
+            outstanding: i64,
+            members: u32,
+            out: &mut Vec<u32>,
+        ) {
+            if outstanding <= 0 {
+                out.push(members);
+                return;
+            }
+            if left == 0 {
+                return;
+            }
+            for (i, &(id, rate)) in pool.iter().enumerate() {
+                if rate <= 0 {
+                    break;
+                }
+                crews(
+                    &pool[i + 1..],
+                    left - 1,
+                    outstanding - rate,
+                    members | id,
+                    out,
+                );
+            }
+        }
+        let mut choices = Vec::with_capacity(needs.len());
+        for (kind, needed) in needs {
+            let pool = top[kind]
+                .iter()
+                .map(|&(id, rate)| Some((1_u32 << ids.binary_search(&id).ok()?, rate)))
+                .collect::<Option<Vec<_>>>()?;
+            let mut valid = Vec::new();
+            crews(&pool, self.seats, needed, 0, &mut valid);
+            if valid.is_empty() {
+                return Some(false);
+            }
+            choices.push(valid);
+        }
+        choices.sort_unstable_by_key(Vec::len);
+        fn can_pack(choices: &[Vec<u32>], occupied: u32) -> bool {
+            choices.split_first().is_none_or(|(first, tail)| {
+                first
+                    .iter()
+                    .any(|&mask| mask & occupied == 0 && can_pack(tail, occupied | mask))
+            })
+        }
+        Some(can_pack(&choices, 0))
+    }
+
     /// Joint first-roster / final-roster relaxation. The per-room first-rate
     /// source is history or fresh. The final-rate source is history, a
     /// projection of the first roster (possibly re-reciped), or the final
@@ -345,5 +449,26 @@ mod tests {
             build(&g, &e, [1, 2], 2, 1, [2, 1]).unwrap().at(1, &[0, 0]),
             Some(22)
         );
+    }
+    #[test]
+    fn two_rooms_cannot_both_claim_a_single_necessary_early_worker() {
+        let g = [(1, 20), (2, 6), (3, 4), (4, 2)].into();
+        let e = [(1, 20), (2, 3), (3, 8), (4, 2)].into();
+        let any = [(1, 20), (2, 6), (3, 8), (4, 2)].into();
+        let mut support = build(&g, &e, [0, 0], 2, 1, [1, 1]).unwrap();
+        support.set_timed_profiles(timed_profiles(&g, &e, &any, [0, 0, 0]));
+        assert_eq!(
+            support.opening_floors_possible(1, &[0, 0], &[10, 10]),
+            Some(false)
+        );
+        assert_eq!(
+            support.opening_floors_possible(1, &[10, 0], &[10, 10]),
+            Some(true)
+        );
+        assert_eq!(
+            support.opening_floors_possible(1, &[0, 0], &[6, 8]),
+            Some(true)
+        );
+        assert_eq!(support.opening_floors_possible(1, &[0, 0], &[0]), None);
     }
 }
