@@ -176,12 +176,15 @@ pub struct MetadataRegistration {
     pub metadata_usages_rva: Option<u32>,
 }
 
+pub type NameResult = std::result::Result<String, &'static str>;
+
 /// 绑定到某个 DLL 的运行时视图：读 `Il2CppType`、字段偏移、类型尺寸。
 pub struct RuntimeView<'a> {
     pe: &'a PeFile,
     reg: MetadataRegistration,
     code: Option<CodeRegistration>,
     modules: Vec<CodeGenModule>,
+    module_issues: Vec<ModuleIssue>,
     /// `Il2CppType` 的 RVA → `types` 数组下标。`types` 是指针数组时，反查如果
     /// 每次线性扫 13 万个指针会非常慢（`find-fields` 以前就是被这个拖到几分钟）；
     /// 构造时建一次哈希表，之后 O(1)。
@@ -189,16 +192,16 @@ pub struct RuntimeView<'a> {
     /// `type_index -> 解析后的类型名` 缓存。`type_name` 会被 `find-fields`/
     /// `find-returns` 这类「遍历全部字段」的命令调用几十万次，而全库不同
     /// `type_index` 只有十几万，缓存命中率很高。
-    type_name_cache: RefCell<HashMap<i32, String>>,
+    type_name_cache: RefCell<HashMap<i32, NameResult>>,
 }
 
 impl<'a> RuntimeView<'a> {
     /// 在 PE 里定位注册表并构造视图。
     pub fn open(pe: &'a PeFile, metadata: &Metadata) -> Result<RuntimeView<'a>> {
         let reg = find_metadata_registration(pe, metadata)?;
-        let (code, modules) = match discover_code(pe, metadata, &reg) {
-            Some((code, modules)) => (Some(code), modules),
-            None => (None, Vec::new()),
+        let (code, modules, module_issues) = match scan_code(pe, metadata) {
+            Some((code, scan)) => (Some(code), scan.modules, scan.issues),
+            None => (None, Vec::new(), Vec::new()),
         };
         let mut type_rva_map = HashMap::with_capacity(reg.types_count as usize);
         if reg.types_are_pointers {
@@ -222,6 +225,7 @@ impl<'a> RuntimeView<'a> {
             reg,
             code,
             modules,
+            module_issues,
             type_rva_map,
             type_name_cache: RefCell::new(HashMap::new()),
         })
@@ -250,6 +254,10 @@ impl<'a> RuntimeView<'a> {
     /// 每个镜像的代码生成模块（找不到代码注册表时为空）。
     pub fn modules(&self) -> &[CodeGenModule] {
         &self.modules
+    }
+
+    pub fn module_issues(&self) -> &[ModuleIssue] {
+        &self.module_issues
     }
 
     fn method_module_row(
@@ -282,12 +290,18 @@ impl<'a> RuntimeView<'a> {
     /// `method_index` 是 `Metadata::methods()` 里的全局下标；映射方式是按声明类型的
     /// 镜像序号选模块，再用方法 token 的低 24 位当模块内行号。
     pub fn method_pointer(&self, metadata: &Metadata, method_index: usize) -> Option<u32> {
-        let (module, row) = self.method_module_row(metadata, method_index)?;
-        let slot = module
-            .method_pointers_rva
-            .checked_add((row - 1).checked_mul(8)?)?;
-        let value = self.pe.read_pointer_at_rva(slot).ok()?;
-        self.pe.pointer_to_rva(value)
+        self.method_binding(metadata, method_index).ok()
+    }
+
+    pub fn method_binding(&self, metadata: &Metadata, method_index: usize) -> std::result::Result<u32, &'static str> {
+        let (module, row) = self.method_module_row(metadata, method_index).ok_or("module_or_row_missing")?;
+        if let Some(reason) = module.method_table_issue { return Err(reason); }
+        let slot = (row - 1).checked_mul(8).and_then(|offset| module.method_pointers_rva.checked_add(offset)).ok_or("slot_overflow")?;
+        let value = self.pe.read_pointer_at_rva(slot).map_err(|_| "slot_unreadable")?;
+        if value == 0 {
+            return Err("no_native_body");
+        }
+        self.pe.pointer_to_rva(value).filter(|&rva| self.pe.sections().iter().any(|s| s.is_executable() && s.contains_rva(rva))).ok_or("invalid_code")
     }
 
     /// 方法对应的 invoker 函数 RVA（通过模块的 `invokerIndices` + 代码注册表）。
@@ -335,13 +349,14 @@ impl<'a> RuntimeView<'a> {
                 .pointer_to_rva(value)
                 .ok_or(Error::RvaOutOfRange { rva: slot })
         } else {
-            Ok(self.reg.types_rva + index * (IL2CPP_TYPE_SIZE as u32))
+            index.checked_mul(IL2CPP_TYPE_SIZE as u32).and_then(|n| self.reg.types_rva.checked_add(n)).ok_or(Error::RvaOutOfRange { rva: self.reg.types_rva })
         }
     }
 
     /// 读第 `index` 个 `Il2CppType`。
     pub fn read_type(&self, index: u32) -> Result<Il2CppType> {
         let rva = self.type_rva(index)?;
+        rva.checked_add(11).ok_or(Error::RvaOutOfRange { rva })?;
         let data = self.pe.read_pointer_at_rva(rva)?;
         let attrs = self.pe.read_u32_at_rva(rva + 8)? as u16;
         let rest = self.pe.read_at_rva(rva + 10, 2)?;
@@ -387,121 +402,63 @@ impl<'a> RuntimeView<'a> {
         })
     }
 
-    /// 把 `typeIndex` 解析成可读类型名（递归解析数组/指针/泛型实参）。
-    /// 解析 `type_index` 对应的可读类型名；同一 `type_index` 只解析一次。
     pub fn type_name(&self, metadata: &Metadata, type_index: i32) -> String {
-        if let Some(hit) = self.type_name_cache.borrow().get(&type_index) {
-            return hit.clone();
-        }
-        let name = self.type_name_inner(metadata, type_index, 0);
-        self.type_name_cache
-            .borrow_mut()
-            .insert(type_index, name.clone());
-        name
+        self.resolved_name(metadata, type_index).unwrap_or_else(|_| "<unresolved>".into())
     }
 
-    fn type_name_inner(&self, metadata: &Metadata, type_index: i32, depth: usize) -> String {
-        if depth > 6 || type_index < 0 {
-            return "<unresolved>".to_string();
+    pub fn resolved_name(&self, metadata: &Metadata, index: i32) -> NameResult {
+        if let Some(hit) = self.type_name_cache.borrow().get(&index) {
+            return hit.clone();
         }
-        let ty = match self.read_type(type_index as u32) {
-            Ok(ty) => ty,
-            Err(_) => return "<unresolved>".to_string(),
-        };
-        match ty.kind {
+        let result = self.type_name_inner(metadata, index, 0, &mut 4096);
+        self.type_name_cache.borrow_mut().insert(index, result.clone());
+        result
+    }
+
+    fn type_name_inner(&self, md: &Metadata, index: i32, depth: usize, budget: &mut usize) -> NameResult {
+        *budget = budget.checked_sub(1).ok_or("type_complexity")?;
+        if depth > 16 { return Err("type_depth"); }
+        let ty = self.read_type(u32::try_from(index).map_err(|_| "invalid_type_index")?).map_err(|_| "type_unreadable")?;
+        let mut nested = |ptr| self.type_name_inner(md, self.type_index_from_pointer(ptr).ok_or("nested_type_missing")?, depth + 1, budget);
+        let pointer = |rva: u32, offset: u32| self.pe.read_pointer_at_rva(rva.checked_add(offset).ok_or("type_overflow")?).map_err(|_| "type_unreadable");
+        let address = |ptr| self.pe.pointer_to_rva(ptr).ok_or("invalid_type_address");
+        Ok(match ty.kind {
             type_kind::CLASS | type_kind::VALUETYPE => {
-                let Some(idx) = ty.type_definition_index() else {
-                    return "<unresolved>".to_string();
-                };
-                match metadata.types().get(idx) {
-                    Some(def) => {
-                        let name = metadata.type_full_name(def);
-                        if ty.kind == type_kind::VALUETYPE && !def.is_enum() {
-                            format!("{name}")
-                        } else {
-                            name
-                        }
-                    }
-                    None => format!("<type #{idx}>"),
-                }
+                let def = ty.type_definition_index().and_then(|idx| md.types().get(idx)).ok_or("definition_missing")?;
+                md.string(def.name_index).map_err(|_| "invalid_name")?;
+                md.string(def.namespace_index).map_err(|_| "invalid_namespace")?;
+                md.type_full_name(def)
             }
-            type_kind::SZARRAY => {
-                let element = ty.data;
-                match self.pe.pointer_to_rva(element) {
-                    Some(element_rva) => {
-                        let element_index = self.type_index_at_rva(element_rva);
-                        match element_index {
-                            Some(i) => {
-                                format!("{}[]", self.type_name_inner(metadata, i, depth + 1))
-                            }
-                            None => "[]".to_string(),
-                        }
-                    }
-                    None => "[]".to_string(),
-                }
+            type_kind::VAR | type_kind::MVAR => {
+                let param = md.generic_parameters().get(ty.data as u32 as usize).ok_or("generic_parameter_missing")?;
+                md.string(param.name_index).map_err(|_| "invalid_name")?.to_owned()
             }
-            type_kind::PTR => {
-                let target = self.type_index_from_pointer(ty.data);
-                match target {
-                    Some(i) => format!("{}*", self.type_name_inner(metadata, i, depth + 1)),
-                    None => "*".to_string(),
-                }
-            }
-            type_kind::BYREF => {
-                let target = self.type_index_from_pointer(ty.data);
-                match target {
-                    Some(i) => format!("{}&", self.type_name_inner(metadata, i, depth + 1)),
-                    None => "&".to_string(),
-                }
+            type_kind::SZARRAY => format!("{}[]", nested(ty.data)?),
+            type_kind::PTR => format!("{}*", nested(ty.data)?),
+            type_kind::BYREF => format!("{}&", nested(ty.data)?),
+            type_kind::ARRAY => {
+                let array = address(ty.data)?;
+                let rank = self.pe.read_at_rva(array.checked_add(8).ok_or("type_overflow")?, 1).map_err(|_| "array_rank")?[0];
+                if !(1..=32).contains(&rank) { return Err("array_rank"); }
+                let shape = if rank == 1 { "*".to_owned() } else { ",".repeat(rank as usize - 1) };
+                format!("{}[{shape}]", nested(pointer(array,0)?)?)
             }
             type_kind::GENERICINST => {
-                // Il2CppGenericClass { const Il2CppType* type; Il2CppGenericContext context; ... }
-                let Some(generic_rva) = self.pe.pointer_to_rva(ty.data) else {
-                    return "generic".to_string();
-                };
-                let Ok(inner_va) = self.pe.read_pointer_at_rva(generic_rva) else {
-                    return "generic".to_string();
-                };
-                let Some(inner_rva) = self.pe.pointer_to_rva(inner_va) else {
-                    return "generic".to_string();
-                };
-                let Some(inner_index) = self.type_index_at_rva(inner_rva) else {
-                    return "generic".to_string();
-                };
-                let base = self.type_name_inner(metadata, inner_index, depth + 1);
-                // context.class_inst @ +8
-                let Ok(class_inst_va) = self.pe.read_pointer_at_rva(generic_rva + 8) else {
-                    return format!("{base}<...>");
-                };
-                let Some(class_inst_rva) = self.pe.pointer_to_rva(class_inst_va) else {
-                    return format!("{base}<...>");
-                };
-                let Ok(argc) = self.pe.read_u32_at_rva(class_inst_rva) else {
-                    return format!("{base}<...>");
-                };
-                let Ok(argv_va) = self.pe.read_pointer_at_rva(class_inst_rva + 8) else {
-                    return format!("{base}<...>");
-                };
-                let Some(argv_rva) = self.pe.pointer_to_rva(argv_va) else {
-                    return format!("{base}<...>");
-                };
+                let generic = address(ty.data)?;
+                let base = nested(pointer(generic, 0)?)?;
+                let instance = address(pointer(generic, 8)?)?;
+                let argc = self.pe.read_u32_at_rva(instance).map_err(|_| "generic_arity")?;
+                if !(1..=255).contains(&argc) { return Err("generic_arity"); }
+                let argv = address(pointer(instance, 8)?)?;
                 let mut args = Vec::new();
-                for i in 0..argc.min(8) {
-                    let Ok(ptr_va) = self.pe.read_pointer_at_rva(argv_rva + i * 8) else {
-                        break;
-                    };
-                    let Some(ptr_rva) = self.pe.pointer_to_rva(ptr_va) else {
-                        break;
-                    };
-                    let Some(idx) = self.type_index_at_rva(ptr_rva) else {
-                        break;
-                    };
-                    args.push(self.type_name_inner(metadata, idx, depth + 1));
+                for i in 0..argc {
+                    args.push(nested(pointer(argv, i*8)?)?);
                 }
                 format!("{base}<{}>", args.join(", "))
             }
-            kind => type_kind::name(kind).unwrap_or("<unknown>").to_string(),
-        }
+            type_kind::FNPTR | type_kind::CMOD_REQD | type_kind::CMOD_OPT | type_kind::INTERNAL => return Err("unsupported_type"),
+            kind => type_kind::name(kind).ok_or("unknown_type")?.to_owned(),
+        })
     }
 
     /// 反向解析：指针值（`ImageBase + RVA`）→ `types` 表下标。
@@ -826,14 +783,28 @@ pub struct CodeGenModule {
     pub index: usize,
     /// 对应 `Metadata::images()` 里的下标（模块名匹配不上时为 `None`）。
     pub image_index: Option<usize>,
+    /// 原始模块数组下标，排序和缺失项不影响它。
+    pub slot: u32,
     pub rva: u32,
     pub file_offset: usize,
     pub name: String,
     pub method_pointer_count: u32,
     pub method_pointers_rva: u32,
+    pub method_table_issue: Option<&'static str>,
     pub invoker_indices_rva: Option<u32>,
     pub metadata_registration_rva: Option<u32>,
     pub code_registration_rva: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ModuleIssue {
+    pub slot: u32,
+    pub reason: &'static str,
+}
+
+struct ModuleScan {
+    modules: Vec<CodeGenModule>,
+    issues: Vec<ModuleIssue>,
 }
 
 const CODE_REGISTRATION_SIZE: usize = 128;
@@ -852,6 +823,10 @@ pub fn discover_code(
     metadata: &Metadata,
     _reg: &MetadataRegistration,
 ) -> Option<(CodeRegistration, Vec<CodeGenModule>)> {
+    scan_code(pe, metadata).map(|(code, scan)| (code, scan.modules))
+}
+
+fn scan_code(pe: &PeFile, metadata: &Metadata) -> Option<(CodeRegistration, ModuleScan)> {
     let image_names: Vec<String> = metadata
         .images()
         .iter()
@@ -860,9 +835,6 @@ pub fn discover_code(
     let image_count = image_names.len() as u32;
 
     for (word, _chunk) in pe.data().chunks_exact(8).enumerate() {
-        if word % 2 != 0 {
-            continue; // 只从 16 字节对齐处试（结构 8 对齐即可，但减少候选）
-        }
         let offset = word * 8;
         if offset + CODE_REGISTRATION_SIZE > pe.data().len() {
             break;
@@ -886,73 +858,77 @@ pub fn discover_code(
     None
 }
 
-/// 从代码注册表的 `codeGenModules` 数组读出全部模块（个别模块解析失败时跳过）。
 fn read_modules(
     pe: &PeFile,
     metadata: &Metadata,
     code: &CodeRegistration,
     image_names: &[String],
-) -> Option<Vec<CodeGenModule>> {
+) -> Option<ModuleScan> {
     let mut modules = Vec::new();
-    let mut covered = 0usize;
-    for i in 0..code.code_gen_modules_count {
-        let Some(slot) = code.code_gen_modules_rva.checked_add(i.checked_mul(8)?) else {
-            continue;
-        };
-        let Ok(value) = pe.read_pointer_at_rva(slot) else {
-            continue;
-        };
-        let Some(rva) = pe.pointer_to_rva(value) else {
-            continue;
-        };
-        let Some(file_offset) = pe.rva_to_offset(rva) else {
-            continue;
-        };
-        let Some(module) = read_module(pe, metadata, rva, file_offset) else {
-            continue;
-        };
-        if image_names.iter().any(|name| *name == module.name) {
-            covered += 1;
+    let mut issues = Vec::new();
+    for slot in 0..code.code_gen_modules_count {
+        match read_module(pe, metadata, code, slot) {
+            Ok(module) => modules.push(module),
+            Err(reason) => issues.push(ModuleIssue {slot, reason}),
         }
-        modules.push(module);
     }
-    if modules.len() * 2 < image_names.len() || covered * 2 < image_names.len() {
+    // 名称须双向唯一，错配会让整个镜像的方法指向别的模块。
+    let mut counts = HashMap::new();
+    for module in &modules {
+        *counts.entry(module.name.clone()).or_insert(0usize) += 1;
+    }
+    for module in &mut modules {
+        let mut matches = image_names.iter().enumerate().filter(|(_, name)| **name == module.name);
+        let first = matches.next();
+        if counts[&module.name] != 1 || matches.next().is_some() {
+            issues.push(ModuleIssue {slot: module.slot, reason: "ambiguous_name"});
+        } else if let Some((index, _)) = first {
+            module.image_index = Some(index);
+            if let Some(reason) = module.method_table_issue {
+                issues.push(ModuleIssue {slot: module.slot, reason});
+            }
+        } else {
+            issues.push(ModuleIssue {slot: module.slot, reason: "image_missing"});
+        }
+    }
+    if modules.iter().filter(|m| m.image_index.is_some()).count() * 2 < image_names.len() {
         return None;
-    }
-    // 按镜像名排序，保证 `index` 与 `metadata.images()` 的顺序一致。
-    for module in modules.iter_mut() {
-        module.image_index = image_names.iter().position(|name| *name == module.name);
     }
     modules.sort_by_key(|m| m.image_index.unwrap_or(usize::MAX));
     for (index, module) in modules.iter_mut().enumerate() {
         module.index = index;
     }
-    Some(modules)
+    issues.sort_by_key(|issue| issue.slot);
+    Some(ModuleScan {modules, issues})
 }
 
 fn read_module(
     pe: &PeFile,
     metadata: &Metadata,
-    rva: u32,
-    file_offset: usize,
-) -> Option<CodeGenModule> {
-    let name_va = pe.read_pointer_at_rva(rva).ok()?;
-    let name_rva = pe.pointer_to_rva(name_va)?;
-    let name = pe.read_c_string_at_rva(name_rva, MODULE_NAME_MAX).ok()?;
-    if !(name.ends_with(".dll") || name.ends_with(".exe")) {
-        return None;
+    code: &CodeRegistration,
+    slot: u32,
+) -> std::result::Result<CodeGenModule, &'static str> {
+    let entry = slot.checked_mul(8).and_then(|n| code.code_gen_modules_rva.checked_add(n)).ok_or("slot_overflow")?;
+    let value = pe.read_pointer_at_rva(entry).map_err(|_| "slot_unreadable")?;
+    if value == 0 { return Err("empty_slot"); }
+    let rva = pe.pointer_to_rva(value).ok_or("module_outside_image")?;
+    let file_offset = pe.rva_to_offset(rva).ok_or("module_unmapped")?;
+    rva.checked_add(135).ok_or("module_overflow")?;
+    let name_va = pe.read_pointer_at_rva(rva).map_err(|_| "header_unreadable")?;
+    let name_rva = pe.pointer_to_rva(name_va).ok_or("invalid_name_address")?;
+    let name = pe.read_c_string_at_rva(name_rva, MODULE_NAME_MAX).map_err(|_| "name_unreadable")?;
+    // 编译器生成的镜像可能没有扩展名，须能在元数据中按原名核实。
+    if name.is_empty() || !(name.ends_with(".dll") || name.ends_with(".exe")
+        || metadata.images().iter().any(|img| metadata.string(img.name_index).ok() == Some(name.as_str()))) {
+        return Err("invalid_name");
     }
-    let method_pointer_count = pe.read_u32_at_rva(rva + 8).ok()?;
+    let method_pointer_count = pe.read_u32_at_rva(rva + 8).map_err(|_| "header_unreadable")?;
     if method_pointer_count as usize > metadata.methods().len() {
-        return None;
+        return Err("invalid_method_count");
     }
-    let method_pointers_rva = {
-        let va = pe.read_pointer_at_rva(rva + 16).ok()?;
-        if method_pointer_count == 0 {
-            0
-        } else {
-            pe.pointer_to_rva(va)?
-        }
+    let method_pointers_rva = if method_pointer_count == 0 { 0 } else {
+        let va = pe.read_pointer_at_rva(rva + 16).map_err(|_| "header_unreadable")?;
+        pe.pointer_to_rva(va).ok_or("method_table_unmapped")?
     };
     let invoker_indices_rva = ptr_rva(pe, rva + 40);
     let metadata_registration_rva = ptr_rva(pe, rva + 120);
@@ -960,52 +936,45 @@ fn read_module(
 
     // 抽样验证方法指针落在可执行区段。数组前部可能有成片的 0（被裁剪/由运行时
     // 填的方法），所以不能只看开头，按四分之一位置分散抽样。
-    if method_pointer_count > 0 {
+    // 映射到零填充区的表在磁盘上没有数据，不能据此否定已经核实的镜像名。
+    let method_table_issue = (method_pointer_count > 0 && pe.rva_to_offset(method_pointers_rva).is_none()).then_some("method_table_not_file_backed");
+    if method_pointer_count > 0 && method_table_issue.is_none() {
         let count = method_pointer_count as usize;
-        let mut samples = vec![0usize, 1, 2, 3];
+        let mut samples: Vec<_> = (0..count.min(4)).collect();
         for frac in [1usize, 2, 3] {
             samples.push(count * frac / 4);
         }
         if count > 4 {
             samples.extend([count - 1, count - 2, count - 3, count - 4]);
         }
+        samples.sort_unstable();
+        samples.dedup();
         let mut checked = 0;
         for index in samples {
-            let Some(index) = index.checked_mul(8) else {
-                continue;
-            };
-            let Some(slot) = method_pointers_rva.checked_add(index as u32) else {
-                continue;
-            };
-            let Ok(value) = pe.read_pointer_at_rva(slot) else {
-                continue;
-            };
-            if value == 0 {
-                continue;
-            }
-            let fn_rva = pe.pointer_to_rva(value)?;
-            if !pe
-                .sections()
-                .iter()
-                .any(|s| s.is_executable() && s.contains_rva(fn_rva))
-            {
-                return None;
+            let address = (index as u32).checked_mul(8).and_then(|n| method_pointers_rva.checked_add(n)).ok_or("method_table_overflow")?;
+            let value = pe.read_pointer_at_rva(address).map_err(|_| "method_table_unreadable")?;
+            if value == 0 { continue; }
+            let fn_rva = pe.pointer_to_rva(value).ok_or("invalid_method_address")?;
+            if !pe.sections().iter().any(|s| s.is_executable() && s.contains_rva(fn_rva)) {
+                return Err("non_executable_method");
             }
             checked += 1;
         }
         if checked == 0 && method_pointer_count > 4096 {
-            return None;
+            return Err("no_sample_body");
         }
     }
 
-    Some(CodeGenModule {
+    Ok(CodeGenModule {
         index: 0,
+        slot,
         image_index: None,
         rva,
         file_offset,
         name,
         method_pointer_count,
         method_pointers_rva,
+        method_table_issue,
         invoker_indices_rva,
         metadata_registration_rva,
         code_registration_rva,
