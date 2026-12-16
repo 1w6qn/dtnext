@@ -688,7 +688,38 @@ impl Guide {
                 }
             }
         }
-        for choice in choices.into_iter().take(limit) {
+        // Follow the current feasible witness, not only the heuristic's
+        // opening mixture. A recipe can change the whole settlement even when
+        // the staffing projection is identical (stock and partial batches).
+        let recipe_budget = limit.div_ceil(2);
+        let mut recipes = Vec::new();
+        'recipes: for (period, actions) in base.iter().enumerate().rev() {
+            for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+                let existing = actions.iter().find_map(|action| match action {
+                    Action::Formula(slot, recipe, _) if slot == &room.id => Some(recipe),
+                    _ => None,
+                });
+                for recipe in std::iter::once(None).chain(room.production.options.iter().map(Some)) {
+                    if recipes.len() >= recipe_budget {
+                        break 'recipes;
+                    }
+                    if existing == recipe {
+                        continue;
+                    }
+                    let mut line = base.clone();
+                    line[period].retain(
+                        |a| !matches!(a, Action::Formula(slot, _, _) if slot == &room.id),
+                    );
+                    if let Some(recipe) = recipe {
+                        line[period].push(Action::Formula(room.id.clone(), recipe.clone(), None));
+                    }
+                    recipes.push(line);
+                }
+            }
+        }
+        let used = recipes.len();
+        self.lines.extend(recipes.into_iter().map(|line| (line, false)));
+        for choice in choices.into_iter().take(limit - used) {
             let mut line = base.clone();
             if let Some(actions) = line.last_mut() {
                 actions.push(choice);

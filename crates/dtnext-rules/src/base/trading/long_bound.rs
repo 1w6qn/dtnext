@@ -4,6 +4,47 @@ use std::collections::BTreeSet;
 
 const SCALE: i64 = 10_000;
 
+/// Allow an instant completion of the incoming job, then ask which mixes of
+/// short and long newly started orders could actually fit before the visit.
+/// Stock only grows within the interval. Each transition uses the fastest
+/// possible team at that stock (even if that means changing team for free),
+/// and rounds its duration down. That is a relaxation, not a sampled order mix.
+fn fit_long_orders(
+    curve: &[(i64, i64)],
+    opening_stock_max: usize,
+    seconds: i64,
+    shortest: i64,
+    long: i64,
+) -> Option<i64> {
+    let width = curve.len();
+    if width == 0 || width > 257 || opening_stock_max >= width {
+        return None;
+    }
+    let mut earliest = vec![vec![i64::MAX; width]; width];
+    for row in earliest.iter_mut().take(opening_stock_max + 1) {
+        row[0] = 0;
+    }
+    let mut best = 0;
+    for (stock, &(any_rate, long_rate)) in curve.iter().enumerate().take(width - 1) {
+        let short_seconds = shortest.checked_div(any_rate)?;
+        let long_seconds = long.checked_div(long_rate)?;
+        for added in 0..=stock {
+            let start = earliest[stock][added];
+            if start > seconds {
+                continue;
+            }
+            let short_end = start.checked_add(short_seconds)?;
+            let long_end = start.checked_add(long_seconds)?;
+            earliest[stock + 1][added] = earliest[stock + 1][added].min(short_end);
+            earliest[stock + 1][added + 1] = earliest[stock + 1][added + 1].min(long_end);
+            if long_end <= seconds {
+                best = best.max(added + 1);
+            }
+        }
+    }
+    Some(best as i64)
+}
+
 pub struct LongOrderBound {
     pub holder: i64,
     /// 每班持有人所在站的平均速度上界，含基础速度，单位为万分之一。
@@ -147,11 +188,23 @@ impl LongOrderBound {
                 }
             }
             rates.push((work - 1) / duration + 1);
-            full_orders.push(work / long);
+            // Subsequent shifts can start with any stock level; deliveries
+            // might have taken some or all of the preceding shift's orders.
+            let opening_max = if i == 0 {
+                (initial + 1).min(limit)
+            } else {
+                limit
+            };
+            let continuous = work / long;
+            let full = continuous.min(
+                fit_long_orders(&curve, opening_max as usize, duration, shortest, long)
+                    .unwrap_or(continuous),
+            );
+            full_orders.push(full);
             // 除了每次换班前可能留在原站的一笔未完锁单，其余新增溢价单都要在
             // 同一站完成全部工时。最后一次收货后锁定的单不再产生收益。
             max_orders = max_orders
-                .checked_add(work / long)?
+                .checked_add(full)?
                 .checked_add(i64::from(i + 1 < durations.len()))?;
         }
         Some(Self {

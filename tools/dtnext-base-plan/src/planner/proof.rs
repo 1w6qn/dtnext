@@ -276,6 +276,7 @@ pub(super) fn run(
         unpruned,
         binding,
         verification,
+        seed,
     } = request;
     let started = Instant::now();
     let deadline = time_limit_ms.and_then(|ms| started.checked_add(Duration::from_millis(ms)));
@@ -344,10 +345,15 @@ pub(super) fn run(
         incumbent.best = Some(report.verify_witness(
             model, &opening, &pool, shifts, budget, cap, &binding, deadline,
         )?);
+    } else if let Some(report) = &seed {
+        incumbent.best = Some(report.replay_seed(
+            model, &opening, &pool, shifts, budget, cap, &binding, deadline,
+        )?);
     }
-    let claimed_rank = incumbent.best.as_ref().map(|best| model.rank(best, true));
+    let opening_rank = incumbent.best.as_ref().map(|best| model.rank(best, true));
+    let claimed_rank = if checking { opening_rank } else { None };
     ensure!(
-        !claimed_rank
+        !opening_rank
             .zip(ceiling.as_ref().map(|bound| bound.rank))
             .is_some_and(|(claim, bound)| claim > bound),
         "verified feasible witness contradicts the model upper bound"
@@ -450,11 +456,16 @@ pub(super) fn run(
             shifts.last().unwrap().end,
             budget,
         );
-        if let Ok(seed) = &result {
+        let heuristic = result.as_ref().ok().map(|r| &r.best);
+        let starting = heuristic
+            .into_iter()
+            .chain(incumbent.best.as_ref())
+            .max_by_key(|node| model.rank(node, true));
+        if let Some(starting) = starting {
             let mut hints = guide::Guide::new(
                 model,
                 &opening,
-                &seed.best,
+                starting,
                 shifts[0],
                 allowance / shifts.len(),
                 envelope
@@ -674,6 +685,7 @@ pub(super) fn run(
     });
     report["certificate"] = json!(certificate);
     report["certificateVerified"] = json!(checking && complete);
+    report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
     report["usesRelaxations"] = json!(envelope.is_some());
     report["lowerRank"] = json!(lower_rank.map(rank_value));
     report["upperRank"] = json!(upper_rank.map(rank_value));

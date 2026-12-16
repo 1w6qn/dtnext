@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use crate::RuleError;
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room_speed::room_slots_of;
-use crate::RuleError;
 
 const LOCAL_DORM_POINTS: &[&str] = &["building", "localDormPointsSince"];
 const FACILITY_LEVEL_SCOPE: &[&str] = &["building", "facilityLevelScopeSince"];
@@ -333,13 +333,29 @@ pub(crate) fn production_pool_with_control(
     }
     let mut occupied = BTreeSet::new();
     let mut rooms = BTreeSet::new();
-    let mut dorm = DormRoom { level: 0, occupants: 0 };
+    let mut dorm = DormRoom {
+        level: 0,
+        occupants: 0,
+    };
     let mut dorm_seats = 0_i64;
+    let mut room_seats = BTreeMap::<&str, Option<usize>>::new();
+    let can_change = |room: &str| matches!(room, "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY");
+    let mut fixed = BTreeMap::<i64, &str>::new();
     for (_, room, level, members) in &slots {
         if *level < 0 || members.iter().any(|inst| !occupied.insert(*inst)) {
             return None;
         }
         rooms.insert(room.as_str());
+        if !can_change(room) {
+            fixed.extend(members.iter().map(|&id| (id, room.as_str())));
+        }
+        // An unrecognized capacity stays unbounded. A populated over-capacity
+        // room is never treated as having fewer seats than it started with.
+        let capacity = crate::room::room_capacity(package, room, *level)
+            .and_then(|n| usize::try_from(n).ok())
+            .map(|n| n.max(members.len()));
+        let total = room_seats.entry(room.as_str()).or_insert(Some(0));
+        *total = total.zip(capacity).and_then(|(a, b)| a.checked_add(b));
         if room == "DORMITORY" {
             let capacity = if *level > 0 {
                 crate::room::room_capacity(package, room, *level)?
@@ -359,31 +375,52 @@ pub(crate) fn production_pool_with_control(
     let mut sources = Vec::new();
     for key in state.object_keys(&["troop", "chars"])? {
         let id = state.get_str(&["troop", "chars", &key, "charId"])?;
-        let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
-        let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
+        let level = state
+            .get_i64(&["troop", "chars", &key, "level"])
+            .unwrap_or(1);
+        let phase = state
+            .get_i64(&["troop", "chars", &key, "evolvePhase"])
+            .unwrap_or(0);
         let inst = key.parse::<i64>().ok()?;
         roster.push(inst);
         for &room in &rooms {
-            let buffs = active_buffs_with_slot_selection(
-                package, &id, level, phase, room, false, true,
-            );
+            // The finite planning model cannot move occupants in or out of
+            // power, reception, office, training and the other fixed rooms.
+            if match fixed.get(&inst) {
+                Some(&home) => home != room,
+                None => !can_change(room),
+            } {
+                continue;
+            }
+            let buffs =
+                active_buffs_with_slot_selection(package, &id, level, phase, room, false, true);
             if !buffs.is_empty() {
                 sources.push((inst, room, buffs));
             }
         }
     }
     let mut counts = |term: fn(&str) -> Option<String>| {
-        let terms = sources.iter().flat_map(|(_, _, buffs)| buffs)
+        let terms = sources
+            .iter()
+            .flat_map(|(_, _, buffs)| buffs)
             .filter_map(|buff| term(&buff.description));
         term_counts(state, package, &roster, terms)
     };
     ctx.control_factions = counts(control_faction_term);
+    // These terms are counted only among occupants of the control center.
+    if let Some(Some(seats)) = room_seats.get("CONTROL") {
+        let seats = i64::try_from(*seats).ok()?;
+        for count in ctx.control_factions.values_mut() {
+            *count = (*count).min(seats);
+        }
+    }
     ctx.external_factions = counts(external_faction_term);
     ctx.work_tag_counts = counts(work_facility_term);
 
     let mut pool = HashMap::new();
     let mut rules = Vec::new();
     let mut suppliers = BTreeMap::new();
+    let mut by_room = BTreeMap::<(String, &str), Vec<i64>>::new();
     for (inst, room, buffs) in sources {
         let local = (room == "DORMITORY").then_some(dorm);
         let mut best = HashMap::new();
@@ -397,10 +434,24 @@ pub(crate) fn production_pool_with_control(
             if room == "CONTROL" && tag == "bd_mujica" && points > 0 {
                 suppliers.insert(inst, points);
             }
-            let sum = pool.entry(tag).or_insert(0_i64);
-            *sum = sum.checked_add(points)?;
+            by_room.entry((tag, room)).or_default().push(points);
         }
         rules.extend(transformation_rules(&buffs));
+    }
+    for ((tag, room), mut points) in by_room {
+        // Still relax different resources independently and allow the same
+        // worker to supply different room types. Within one resource and room
+        // type, however, each source needs a distinct seat. The control-room
+        // Passion bound already uses named suppliers and charges the seats
+        // itself, so preserve all its candidates for that second relaxation.
+        if !(room == "CONTROL" && tag == "bd_mujica") {
+            if let Some(Some(seats)) = room_seats.get(room) {
+                points.sort_unstable_by(|a, b| b.cmp(a));
+                points.truncate(*seats);
+            }
+        }
+        let sum = pool.entry(tag).or_insert(0_i64);
+        *sum = points.into_iter().try_fold(*sum, i64::checked_add)?;
     }
     apply_rules(&mut pool, &rules).ok()?;
     pool.retain(|_, value| *value > 0);
