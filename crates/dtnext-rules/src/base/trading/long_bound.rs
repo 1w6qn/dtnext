@@ -317,6 +317,20 @@ pub struct LongOrderBound {
     long: i64,
 }
 
+/// A paid visit can empty the queue without successfully overwriting the
+/// previous projection. A later station may therefore combine low stock
+/// and a high historical rate, even one written by a crew without the
+/// premium holder. Do not couple that rate to the current stock here.
+fn future_whole_order_upper(curve: &[(i64, i64)], seconds: i64, long: i64) -> Option<(i64, i64)> {
+    if seconds <= 0 || long <= 1 { return None; }
+    let rate = curve.iter().map(|&(any, with_holder)| any.max(with_holder)).max()?.checked_add(1)?;
+    if rate <= 0 { return None; }
+    let work = i128::from(rate).checked_mul(i128::from(seconds))?;
+    let slots = i128::try_from(curve.len().checked_sub(1)?).ok()?;
+    let full = i64::try_from((work / i128::from(long - 1)).min(slots)).ok()?;
+    Some((rate, full))
+}
+
 /// Each entry is a necessary upper signature for the relaxed calculation,
 /// not an equivalence of playable operators or a replacement in a witness.
 /// Both of the other seats may optimistically take the same signature.
@@ -1398,14 +1412,17 @@ impl LongOrderBound {
             if duration <= 0 {
                 return None;
             }
-            // The optimistic shortest-order clock is carried between periods.
-            // A delivery can only lower stock. Allow another free incoming
-            // completion before fitting the newly started premium orders.
-            let opening_max = if i == 0 {
-                stock
-            } else {
-                stock.saturating_add(1).min(limit as usize)
-            };
+            if i > 0 {
+                // Grant the strongest stored profile with an empty queue.
+                // Boundary partial work is still credited separately.
+                let (rate, full) = future_whole_order_upper(curve, duration, long)?;
+                rates.push(rate);
+                full_orders.push(full);
+                max_orders = max_orders.checked_add(full)?
+                    .checked_add(i64::from(i + 1 < durations.len()))?;
+                continue;
+            }
+            let opening_max = stock;
             let mut remaining = duration;
             let mut work = 0_i64;
             while remaining > 0 {
@@ -1792,6 +1809,14 @@ mod tests {
         assert!(!bound.last_whole_work_cannot_replace_carry(0));
         state.set_f64(&["building", "rooms", "TRADING", "station", "next", "processPoint"], 2779.25).unwrap();
         assert!(!bound.cannot_keep_first_premium_station(&mut state, "station", 10, [28800; 2]));
+    }
+
+    #[test]
+    fn a_later_visit_can_use_an_emptied_queue_with_its_old_high_any_rate() {
+        let curve = [(SCALE, SCALE), (4 * SCALE, SCALE), (2 * SCALE, SCALE), (SCALE, SCALE)];
+        assert_eq!(future_whole_order_upper(&curve, 80, 100 * SCALE), Some((4 * SCALE + 1, 3)));
+        assert_eq!(future_whole_order_upper(&curve[..2], 80, 100 * SCALE), Some((4 * SCALE + 1, 1)));
+        assert_eq!(future_whole_order_upper(&curve, 0, 100 * SCALE), None);
     }
 
     #[test]
