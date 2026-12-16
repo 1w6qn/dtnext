@@ -85,6 +85,13 @@ impl OpeningPremium {
 }
 
 
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) struct GoldPackingKey {
+    room_base: [(i64, usize); 3],
+    left: [usize; 3],
+    workers: Vec<(i64, bool)>,
+}
+
 impl GoldRequirement {
     /// Joint feasibility of all fixed manufacturing prefixes. This is only
     /// a necessary envelope, not identity equivalence in the real solver.
@@ -105,18 +112,25 @@ impl GoldRequirement {
     }
 
     fn factory_prefixes_excluding(&self, fixed: &[Vec<i64>; 3], forbid: Option<i64>) -> bool {
+        self.packing_key_excluding(fixed, forbid).as_ref().is_none_or(|key| self.packing_can_finish(key))
+    }
+
+    /// The memo key describes only this relaxed assignment theorem. It
+    /// neither equates live operator identities nor changes canonical seats.
+    pub(super) fn packing_key(&self, fixed: &[Vec<i64>; 3]) -> Option<GoldPackingKey> {
+        self.packing_key_excluding(fixed, None)
+    }
+
+    fn packing_key_excluding(&self, fixed: &[Vec<i64>; 3], forbid: Option<i64>) -> Option<GoldPackingKey> {
         let mut room_base = [(0_i64, 0_usize); 3];
         let mut left = [0_usize; 3];
-        let mut fixed_hunters = 0;
         for (i, current) in fixed.iter().enumerate() {
-            let Some(space) = 3_usize.checked_sub(current.len()) else { return true; };
-            left[i] = space;
+            left[i] = 3_usize.checked_sub(current.len())?;
             for person in current.iter().filter(|&&id| id > 0) {
-                let Some(&(gain, hunter)) = self.workers.get(person) else { return true; };
+                let &(gain, hunter) = self.workers.get(person)?;
                 room_base[i].0 = room_base[i].0.saturating_add(gain);
                 room_base[i].1 += usize::from(hunter);
             }
-            fixed_hunters += room_base[i].1;
         }
         let seats: usize = left.iter().sum();
         let fixed_ids: BTreeSet<_> = fixed.iter().flat_map(|row| row.iter().copied()).filter(|&id| id > 0).collect();
@@ -125,8 +139,14 @@ impl GoldRequirement {
             workers.extend(ranked.iter().filter(|&&(id, _)| Some(id) != forbid && !fixed_ids.contains(&id)).take(seats)
                 .map(|&(_, gain)| (gain, kind != 0)));
         }
-        if workers.len() > u32::BITS as usize { return true; }
-        let teams: [Vec<Team>; 3] = left.map(|n| teams_with_capacity(&workers, n));
+        (workers.len() <= u32::BITS as usize).then_some(GoldPackingKey { room_base, left, workers })
+    }
+
+    pub(super) fn packing_can_finish(&self, key: &GoldPackingKey) -> bool {
+        let GoldPackingKey { room_base, left, workers } = key;
+        let fixed_hunters = room_base.iter().map(|&(_, h)| h).sum::<usize>();
+        let seats = left.iter().sum::<usize>();
+        let teams: [Vec<Team>; 3] = left.map(|n| teams_with_capacity(workers, n));
         for total in fixed_hunters.max(self.min_hunters)..=(fixed_hunters + seats).min(self.hunters.len()) {
             let qualified: [Vec<(Team, i64)>; 3] = std::array::from_fn(|room| {
                 let (gain, hunters) = room_base[room];
@@ -395,6 +415,28 @@ mod tests {
         state.set_value(&["building","roomSlots","fast","charInstIds"], serde_json::json!([11])).unwrap();
         assert_eq!(prem.repeat_ban(&mut state), None);
     }
+
+    #[test]
+    fn packing_signature_matches_equal_profiles_without_using_instance_order() {
+        use super::{GoldRequirement, BTreeMap};
+        let workers: BTreeMap<_, _> = [(10, (4, false)), (20, (4, false)), (30, (4, true)),
+            (40, (3, false)), (50, (3, false)), (60, (3, false))]
+            .into_iter().collect();
+        let req = GoldRequirement {
+            controller: 99, hunters: [30].into_iter().collect(), min_hunters: 0, first_rate: 6,
+            first_premium: None, production: None, production_impossible: false, workers,
+            ranked: [vec![(10, 4), (20, 4), (40, 3), (50, 3), (60, 3)], vec![(30, 4)]],
+            base: 0, ordinary: 0, hunt: 0, hunt_per: 1, hunt_cap: 10,
+        };
+        let left = req.packing_key(&[vec![10], vec![], vec![]]).unwrap();
+        let equal = req.packing_key(&[vec![20], vec![], vec![]]).unwrap();
+        let other_role = req.packing_key(&[vec![30], vec![], vec![]]).unwrap();
+        assert!(left == equal);
+        assert!(left != other_role);
+        assert_eq!(req.packing_can_finish(&left), req.packing_can_finish(&equal));
+        assert!(req.packing_key(&[vec![10, -1], vec![], vec![]]).unwrap() != left);
+    }
+
 
     #[test]
     fn jointly_reachable_factories_cannot_borrow_the_same_free_worker() {

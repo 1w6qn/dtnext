@@ -93,7 +93,7 @@ struct Frame {
     opening_gold: Option<gold_requirement::GoldRequirement>,
     gold_role_prunes: usize,
     gold_packing_prunes: usize,
-    gold_packing_cache: BTreeMap<usize, ([Vec<i64>; 3], bool)>,
+    gold_packing_cache: BTreeMap<gold_requirement::GoldPackingKey, bool>,
     premium_role_prunes: usize,
     premium_crew_work_prunes: usize,
     premium_crew_order_prunes: usize,
@@ -463,8 +463,10 @@ impl Frame {
         deadline: Option<Instant>,
     ) -> Option<(Choice, Option<Vec<usize>>)> {
         let joint_factory_count = self.rooms.iter().take_while(|r| r.manufacturing && r.current.len() == 3).count();
-        let joint_factory_pack = self.opening_gold.is_some() && joint_factory_count == 3
-            && self.rooms.iter().filter(|r| r.manufacturing).count() == 3;
+        let joint_factory_pack = joint_factory_count == 3
+            && self.rooms.iter().filter(|r| r.manufacturing).count() == 3
+            && self.opening_gold.as_ref().is_some_and(|req| req.production.as_ref().is_none_or(|plan|
+                self.rooms.iter().filter(|r| r.manufacturing).all(|r| plan.rooms.contains(&r.id))));
         if self.opening_gold.as_ref().is_some_and(|req| req.production_impossible
             || req.first_premium.as_ref().is_some_and(|premium| premium.stations.is_empty()))
         {
@@ -639,34 +641,28 @@ impl Frame {
                         continue 'candidate;
                     }
                     team.push(id);
-                    if seat + 1 == room.current.len() {
-                        if room.manufacturing && joint_factory_pack && complete_factories < 3 {
-                            let mut packing_team = team.clone();
-                            packing_team.sort_unstable();
-                            let req = self.opening_gold.as_ref().expect("factory roles checked above");
-                            let known_index = req.production.as_ref().and_then(|plan| plan.rooms.iter().position(|name| name == &room.id));
-                            let pos = known_index.unwrap_or(complete_factories);
-                            factories[pos] = packing_team;
-                            complete_factories += 1;
-                            let possible = match self.gold_packing_cache.get(&complete_factories) {
-                                Some((prefix, result)) if prefix == &factories => *result,
-                                _ => {
-                                    // In this fresh order only factory seats
-                                    // are fixed. After excluding used IDs,
-                                    // the top-nine cohort always still covers
-                                    // all possible remaining seat counts.
-                                    let possible = req.factory_prefixes_can_pack(&factories);
-                                    self.gold_packing_cache.insert(complete_factories, (factories.clone(), possible));
-                                    possible
-                                }
-                            };
-                            if !possible {
-                                self.gold_packing_prunes += 1;
-                                self.gold_role_prunes += 1;
-                                self.advance(index);
-                                continue 'candidate;
-                            }
+                    if room.manufacturing && joint_factory_pack && complete_factories < 3 {
+                        let req = self.opening_gold.as_ref().expect("factory roles checked above");
+                        let known_index = req.production.as_ref().and_then(|plan| plan.rooms.iter().position(|name| name == &room.id));
+                        let pos = known_index.unwrap_or(complete_factories);
+                        factories[pos] = team.clone();
+                        let possible = req.packing_key(&factories).is_none_or(|key| {
+                            if let Some(known) = self.gold_packing_cache.get(&key) { return *known; }
+                            let possible = req.packing_can_finish(&key);
+                            if self.gold_packing_cache.len() >= 2048 { self.gold_packing_cache.clear(); }
+                            self.gold_packing_cache.insert(key, possible);
+                            possible
+                        });
+                        if !possible {
+                            self.gold_packing_prunes += 1;
+                            self.gold_role_prunes += 1;
+                            self.advance(index);
+                            continue 'candidate;
                         }
+                        if seat + 1 == room.current.len() { complete_factories += 1; }
+                    }
+
+                    if seat + 1 == room.current.len() {
                         if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || compatible_pairs.is_some()) {
                             // A support-room suffix does not change this
                             // conservative old/new/opening projection ceiling.
@@ -1192,6 +1188,7 @@ pub(super) fn run(
     // independently of the frontier cursor. Never swallow a feasible counterexample.
     let checked_reference_bounds = scoped_reference.is_some() && preparation.as_ref().is_some_and(|prep|
         prep.replayed_seed.borrow().as_ref().is_some_and(|frozen| frozen.checked_bounds));
+    let mut completed_reference_audit = checked_reference_bounds;
     if let Some((env, best)) = envelope.as_ref().zip(incumbent.best.as_ref()).filter(|_| !checked_reference_bounds) {
         let rank = model.rank(best, true);
         let mut state = opening.fork();
@@ -1311,6 +1308,7 @@ pub(super) fn run(
             }
         }
         if scoped_reference.is_some() && verified_visits == shifts.len() {
+            completed_reference_audit = true;
             if let Some(prep) = preparation.as_ref() {
                 if let Some(frozen) = prep.replayed_seed.borrow_mut().as_mut() { frozen.checked_bounds = true; }
             }
@@ -1320,7 +1318,8 @@ pub(super) fn run(
     // condition, and only AFTER checking its witness against unconditional
     // bounds. These rates describe strictly better schedules, not its tie.
     let mut used_comparison_work = false;
-    if let Some(((reference, env), original)) = scoped_reference.zip(envelope.as_ref()).zip(ceiling.as_ref()) {
+    if let Some(((reference, env), original)) = scoped_reference.filter(|_| completed_reference_audit)
+        .zip(envelope.as_ref()).zip(ceiling.as_ref()) {
         let compute = || {
             let quantified = env.ceiling_against(model, &opening, visits[0], shifts, seconds[0], true, None, Some(reference));
             if quantified.rank != original.rank { return None; }
