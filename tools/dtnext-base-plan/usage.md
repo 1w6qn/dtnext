@@ -82,6 +82,14 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 ./dev.ps1 run base-plan --preset natural --save ./save.json --package './data/pkg/<hash>'
 ```
 
+## 可重做的全干员基建样本
+
+只给内容包，不传 --save 或 --snapshot-db，可输出一个从资源表构造的合成存档。它以可拥有的独立干员 ID 为准，排除敌方、非可拥有角色和无成长阶段的条目。同一拥有实例下的职业切换模板不另造一个人。默认使用每人的最高合法阶段和等级；--sample-phase-cap 0 / 1 则分别生成精零或至多精一的独立样本。样本从不写回账号。
+
+    ./dev.ps1 run base-plan --package ./data/pkg/<hash> --sample-all-operators > ./tmp/sample-all.json
+    ./dev.ps1 run base-plan --package ./data/pkg/<hash> --save ./tmp/sample-all.json --hours 8 --shift-hours 8 --check-seat slot_20:1
+
+资源包 690cf02040c4 的样本为 438 人，与该包既有离线满配预览逐一核对 ID 相同。共有 944 条合法干员／技能槽解锁记录，未发现缺少定义的技能；这只是资源核对，不保证引擎已实现每个效果。三种阶段都实际遍历了制造站同一席的 438 人和空位；满阶段另外分别遍历贸易站、中枢一席，每组 439 次都可行并通过回放。满阶段合成档的两班联合证明确认 438 人进入候选池、评估 12 次转移后仍未证明最优。单席遍历不能替代联班、多席或真实历史档的全局证明。
 ## 上线与换班
 
 - 每天一次用 `"visit_schedule": {"interval_hours": 24}`，隔天改为 48，范围 1–168 小时。按星期排班用 `weekdays`、一个 `time` 或最多 8 个 `times`（例如 `["07:30","20:30"]`），以及固定的 `utc_offset_minutes`，不处理夏令时。临时安排可以用 `{"timestamps":[…]}` 明确给出规划期内的 Unix 秒，最多 168 个，须升序且不重复。
