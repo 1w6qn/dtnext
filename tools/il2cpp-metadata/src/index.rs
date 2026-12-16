@@ -1,7 +1,7 @@
 //! 名字索引。
 //!
 //! 元数据里没有「名字 → 下标」的索引表，查询只能线性扫描。为了不让每次按全名
-//! 查类型都扫 5 万条记录，[`Lookup`] 在加载时建两张哈希表：
+//! 查类型都扫 5 万条记录，[`Lookup`] 可显式建立两张哈希表：
 //!
 //! * 全名（`Namespace.Name`）→ 类型定义下标列表；
 //! * 短名（`Name`）→ 类型定义下标列表。
@@ -41,10 +41,12 @@ impl MethodOwner {
     }
 }
 
+pub(crate) type NameIndex = HashMap<String, Vec<usize>>;
+
 /// 类型名索引。
 pub struct Lookup {
-    by_full_name: HashMap<String, Vec<usize>>,
-    by_name: HashMap<String, Vec<usize>>,
+    by_full_name: NameIndex,
+    by_name: NameIndex,
 }
 
 impl Lookup {
@@ -54,25 +56,8 @@ impl Lookup {
     pub fn build(data: &[u8], header: &Header, types: &[TypeDef]) -> Result<Lookup> {
         let pool_bytes = header.bytes(data, "string").unwrap_or(&[]);
         let pool = StringPool::new(pool_bytes);
-        let mut by_full_name: HashMap<String, Vec<usize>> = HashMap::with_capacity(types.len());
-        let mut by_name: HashMap<String, Vec<usize>> = HashMap::with_capacity(types.len());
-
-        for (idx, ty) in types.iter().enumerate() {
-            // 名字不可解析（越界/非法 UTF-8）时跳过索引而不是让整个加载失败：
-            // 元数据来自不受信输入，查询层应尽量可用。
-            let Some(name) = pool.get_opt(ty.name_index) else {
-                continue;
-            };
-            let namespace = pool.get_opt(ty.namespace_index).unwrap_or("");
-            let full = if namespace.is_empty() {
-                name.to_string()
-            } else {
-                format!("{namespace}.{name}")
-            };
-            by_full_name.entry(full).or_default().push(idx);
-            by_name.entry(name.to_string()).or_default().push(idx);
-        }
-
+        let mut by_name = NameIndex::with_capacity(types.len());
+        let by_full_name = full_names(pool, types, Some(&mut by_name));
         Ok(Lookup {
             by_full_name,
             by_name,
@@ -98,4 +83,32 @@ impl Lookup {
     pub fn name_count(&self) -> usize {
         self.by_name.len()
     }
+}
+
+// Metadata 只按全名精确查询。独立构造 Lookup 时顺便收集短名，避免重复扫描。
+pub(crate) fn full_names(
+    pool: StringPool<'_>,
+    types: &[TypeDef],
+    mut short_names: Option<&mut NameIndex>,
+) -> NameIndex {
+    let mut by_full_name = NameIndex::with_capacity(types.len());
+    for (idx, ty) in types.iter().enumerate() {
+        // 名字不可解析（越界/非法 UTF-8）时跳过索引而不是让整个加载失败：
+        // 元数据来自不受信输入，查询层应尽量可用。
+        let Some(name) = pool.get_opt(ty.name_index) else {
+            continue;
+        };
+        let namespace = pool.get_opt(ty.namespace_index).unwrap_or("");
+        let full = if namespace.is_empty() {
+            name.to_string()
+        } else {
+            format!("{namespace}.{name}")
+        };
+        by_full_name.entry(full).or_default().push(idx);
+        if let Some(short) = &mut short_names {
+            short.entry(name.to_owned()).or_default().push(idx);
+        }
+    }
+
+    by_full_name
 }

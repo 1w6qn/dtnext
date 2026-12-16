@@ -36,7 +36,7 @@ use crate::error::{Error, Result};
 use crate::metadata::Metadata;
 use crate::pe::PeFile;
 use serde::Serialize;
-use std::cell::RefCell;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 /// `Il2CppMetadataRegistration` 在 x64 下的字节数。
@@ -190,10 +190,8 @@ pub struct RuntimeView<'a> {
     /// 每次线性扫 13 万个指针会非常慢（`find-fields` 以前就是被这个拖到几分钟）；
     /// 构造时建一次哈希表，之后 O(1)。
     type_rva_map: HashMap<u32, i32>,
-    /// `type_index -> 解析后的类型名` 缓存。`type_name` 会被 `find-fields`/
-    /// `find-returns` 这类「遍历全部字段」的命令调用几十万次，而全库不同
-    /// `type_index` 只有十几万，缓存命中率很高。
-    type_name_cache: RefCell<HashMap<i32, NameResult>>,
+    // 只缓存根类型的解析结果，递归时仍独立检查深度与展开预算。
+    type_name_cache: Vec<OnceCell<NameResult>>,
 }
 
 impl<'a> RuntimeView<'a> {
@@ -253,6 +251,7 @@ impl<'a> RuntimeView<'a> {
                 }
             }
         }
+        let type_name_cache = vec![OnceCell::new(); reg.types_count as usize];
         Ok(RuntimeView {
             pe,
             reg,
@@ -261,7 +260,7 @@ impl<'a> RuntimeView<'a> {
             module_issues,
             module_by_type,
             type_rva_map,
-            type_name_cache: RefCell::new(HashMap::new()),
+            type_name_cache,
         })
     }
 
@@ -472,14 +471,22 @@ impl<'a> RuntimeView<'a> {
 
     /// 未解析的复合类型保留具体原因，不用占位文本填充缺失的泛型实参。
     pub fn resolved_name(&self, metadata: &Metadata, index: i32) -> NameResult {
-        if let Some(hit) = self.type_name_cache.borrow().get(&index) {
-            return hit.clone();
-        }
-        let result = self.type_name_inner(metadata, index, 0, &mut 4096);
+        self.resolved_name_ref(metadata, index).map(str::to_owned)
+    }
+
+    /// 借用当前视图缓存的名字，批量查询和序列化时无需复制字符串。
+    pub fn resolved_name_ref(
+        &self,
+        metadata: &Metadata,
+        index: i32,
+    ) -> std::result::Result<&str, &'static str> {
+        let slot = usize::try_from(index).map_err(|_| "invalid_type_index")?;
         self.type_name_cache
-            .borrow_mut()
-            .insert(index, result.clone());
-        result
+            .get(slot)
+            .ok_or("type_unreadable")?
+            .get_or_init(|| self.type_name_inner(metadata, index, 0, &mut 4096))
+            .as_deref()
+            .map_err(|&reason| reason)
     }
 
     fn type_name_inner(
@@ -517,10 +524,19 @@ impl<'a> RuntimeView<'a> {
                     .type_definition_index()
                     .and_then(|idx| md.types().get(idx))
                     .ok_or("definition_missing")?;
-                md.string(def.name_index).map_err(|_| "invalid_name")?;
-                md.string(def.namespace_index)
+                let name = md.string(def.name_index).map_err(|_| "invalid_name")?;
+                let namespace = md
+                    .string(def.namespace_index)
                     .map_err(|_| "invalid_namespace")?;
-                md.type_full_name(def)
+                if namespace.is_empty() {
+                    name.to_owned()
+                } else {
+                    let mut full = String::with_capacity(namespace.len() + 1 + name.len());
+                    full.push_str(namespace);
+                    full.push('.');
+                    full.push_str(name);
+                    full
+                }
             }
             type_kind::VAR | type_kind::MVAR => {
                 let param = md
@@ -562,11 +578,16 @@ impl<'a> RuntimeView<'a> {
                     return Err("generic_arity");
                 }
                 let argv = address(pointer(instance, 8)?)?;
-                let mut args = Vec::new();
+                let mut name = base;
+                name.push('<');
                 for i in 0..argc {
-                    args.push(nested(pointer(argv, i * 8)?)?);
+                    if i > 0 {
+                        name.push_str(", ");
+                    }
+                    name.push_str(&nested(pointer(argv, i * 8)?)?);
                 }
-                format!("{base}<{}>", args.join(", "))
+                name.push('>');
+                name
             }
             type_kind::FNPTR | type_kind::CMOD_REQD | type_kind::CMOD_OPT | type_kind::INTERNAL => {
                 return Err("unsupported_type")
@@ -611,12 +632,12 @@ pub fn find_metadata_registration(
 
     let mut scanned = 0usize;
     let mut reason = String::new();
-    // 计数是 4 字节对齐的；结构体本身 8 字节对齐，所以只扫 4 字节步长。
-    for (word_index, chunk) in data.chunks_exact(4).enumerate() {
-        if u32::from_le_bytes(chunk.try_into().expect("4 bytes")) != type_count {
+    // 两个计数都在 8 字节对齐的结构内，偏移分别为 80 和 96。
+    for (word_index, chunk) in data.chunks_exact(8).enumerate() {
+        if chunk[..4] != type_count.to_le_bytes() {
             continue;
         }
-        let offset = word_index * 4;
+        let offset = word_index * 8;
         scanned += 1;
         // 这个 u32 可能是 fieldOffsetsCount（结构 +80），也可能是
         // typeDefinitionsSizesCount（结构 +96）或其它无关数字。
@@ -624,7 +645,7 @@ pub fn find_metadata_registration(
             let Some(start) = offset.checked_sub(count_offset) else {
                 continue;
             };
-            if start % 8 != 0 || start + METADATA_REGISTRATION_SIZE > data.len() {
+            if start + METADATA_REGISTRATION_SIZE > data.len() {
                 continue;
             }
             let Some(rva) = pe.file_offset_to_rva(start) else {
@@ -948,19 +969,14 @@ fn scan_code(pe: &PeFile, metadata: &Metadata) -> Option<(CodeRegistration, Modu
         .collect();
     let image_count = image_names.len() as u32;
 
-    for (word, _chunk) in pe.data().chunks_exact(8).enumerate() {
+    const COUNT_OFFSET: usize = 104;
+    let last = pe.data().len().checked_sub(CODE_REGISTRATION_SIZE)?;
+    let counts = &pe.data()[COUNT_OFFSET..last + COUNT_OFFSET + 8];
+    for (word, chunk) in counts.chunks_exact(8).enumerate() {
+        if chunk[..4] != image_count.to_le_bytes() {
+            continue;
+        }
         let offset = word * 8;
-        if offset + CODE_REGISTRATION_SIZE > pe.data().len() {
-            break;
-        }
-        let bytes = pe.data();
-        let Some(count_bytes) = bytes.get(offset + 104..offset + 108) else {
-            continue;
-        };
-        let module_count = u32::from_le_bytes(count_bytes.try_into().ok()?);
-        if module_count != image_count {
-            continue;
-        }
         let Some(code) = read_code_registration(pe, offset as u32, metadata) else {
             continue;
         };

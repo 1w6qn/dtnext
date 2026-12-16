@@ -89,6 +89,10 @@ debug = 0
 # 不用加 `--release` 也够快；其它 crate 的 debug 构建不受影响。
 opt-level = 2
 
+# coverage 在开发构建中也要对完整的元数据和 DLL 计算 SHA-256。
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.dev.package.dtnext-planner]
 # 预算求解和复验的热点也在开发版优化，不影响其他服务。
 opt-level = 3
