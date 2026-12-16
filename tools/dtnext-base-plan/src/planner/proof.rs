@@ -429,8 +429,8 @@ impl Frame {
         let joint_factory_count = self.rooms.iter().take_while(|r| r.manufacturing && r.current.len() == 3).count();
         let joint_factory_pack = self.opening_gold.is_some() && joint_factory_count == 3
             && self.rooms.iter().filter(|r| r.manufacturing).count() == 3;
-        if self.opening_gold.as_ref().and_then(|req| req.first_premium.as_ref())
-            .is_some_and(|premium| premium.stations.is_empty())
+        if self.opening_gold.as_ref().is_some_and(|req| req.production_impossible
+            || req.first_premium.as_ref().is_some_and(|premium| premium.stations.is_empty()))
         {
             self.premium_role_prunes += 1;
             self.gold_role_prunes += 1;
@@ -607,9 +607,11 @@ impl Frame {
                         if room.manufacturing && joint_factory_pack && complete_factories < 3 {
                             let mut packing_team = team.clone();
                             packing_team.sort_unstable();
-                            factories[complete_factories] = packing_team;
-                            complete_factories += 1;
                             let req = self.opening_gold.as_ref().expect("factory roles checked above");
+                            let known_index = req.production.as_ref().and_then(|plan| plan.rooms.iter().position(|name| name == &room.id));
+                            let pos = known_index.unwrap_or(complete_factories);
+                            factories[pos] = packing_team;
+                            complete_factories += 1;
                             let possible = match self.gold_packing_cache.get(&complete_factories) {
                                 Some((prefix, result)) if prefix == &factories => *result,
                                 _ => {
@@ -1023,6 +1025,8 @@ pub(super) fn run(
     });
     let opening_gold_diagnostic = json!(opening_gold.as_ref().map(|req| json!({
         "bothVisitsRequireGoldRecipes": true,
+        "goldBatchesRequired": req.production.as_ref().map(|p| p.bars),
+        "secondSharedWorkMakesOpeningImpossible": req.production_impossible,
         "firstRatePer10000": req.first_rate, "minimumHunters": req.min_hunters,
         "candidateHunters": req.hunters.len(), "huntControllerRequired": true,
         "firstPremiumTradeStations": req.first_premium.as_ref().map(|p| p.stations.len()),
@@ -1134,6 +1138,20 @@ pub(super) fn run(
                 for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
                     ensure!(gold_recipe_at_start(model, &mut state.state, room, &step.actions) == Some(true),
                         "verified witness contradicts the required Gold recipes");
+                }
+            }
+            if i == 0 {
+                if let Some((req, plan)) = opening_gold.as_ref().and_then(|r| r.production.as_ref().map(|p| (r, p))) {
+                    let fixed: [Vec<i64>; 3] = std::array::from_fn(|idx| {
+                        let id = &plan.rooms[idx];
+                        let mut team = step.actions.iter().find_map(|a| match a {
+                            Action::Assign(slot, members) if slot == id => Some(members.clone()),
+                            _ => None,
+                        }).unwrap_or_else(|| super::room_ids(&mut state.state, id));
+                        team.resize(3, -1);
+                        team
+                    });
+                    ensure!(req.factory_prefixes_can_pack(&fixed), "verified witness contradicts joint two-visit Gold work");
                 }
             }
             let mut observed_probe = None;

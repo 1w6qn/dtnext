@@ -220,7 +220,7 @@ impl Work {
     /// every producible bar. Prior ready output is accounted by Envelope.
     pub(super) fn gold_opening_min_rate(
         &self, model: &Model<'_>, state: &mut PlayerState, shifts: &[Shift], required: i64,
-    ) -> Option<(i64, i64)> {
+    ) -> Option<(i64, i64, super::gold_requirement::GoldBatchNeed)> {
         let [first, second] = shifts else { return None; };
         if required <= 0 || !first.can_plan() || !second.can_plan() || !first.visit_at_end
             || !second.visit_at_end || first.end != second.start || self.stations.len() != 3
@@ -259,7 +259,9 @@ impl Work {
         let required = i128::from(required);
         if required > total { return None; }
         let mut minimum = i64::MAX;
-        for (both, either, credit) in capacity {
+        let mut min_rate = [0; 3];
+        let mut first_credit = [0; 3];
+        for (idx, (both, either, credit)) in capacity.into_iter().enumerate() {
             let necessary = required - (total - both);
             // If just one Gold period suffices here, there is no proof
             // that the final opening crew runs this product.
@@ -267,9 +269,20 @@ impl Work {
             let missing = necessary * unit - credit - i128::from(d1) * second_rate - i128::from(d0);
             if missing <= 0 { return None; }
             let rate = (missing + i128::from(d0) - 1) / i128::from(d0);
-            minimum = minimum.min(i64::try_from(rate).ok()?);
+            let rate = i64::try_from(rate).ok()?;
+            minimum = minimum.min(rate);
+            min_rate[idx] = rate;
+            first_credit[idx] = credit;
         }
-        Some((minimum, i64::try_from(total).ok()?))
+        let second_room_work = i128::from(d1) * second_rate;
+        let second_total_rate = self.speed.gold_rates.get(3)?.checked_add(3)?;
+        if second_total_rate <= 0 { return None; }
+        let interval = super::gold_requirement::GoldBatchNeed {
+            rooms: std::array::from_fn(|i| self.stations[i].id.clone()),
+            min_rate, credit: first_credit, bars: i64::try_from(required).ok()?, first_seconds: d0, unit,
+            second_room_work, second_layout_work: (i128::from(d1) * i128::from(second_total_rate)).min(3 * second_room_work),
+        };
+        Some((minimum, i64::try_from(total).ok()?, interval))
     }
 
     // 每班每站只用一种配方。给定作战记录批数，保留最多能同时生产的赤金批数。
