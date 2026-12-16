@@ -13,13 +13,14 @@ use dtnext_state::PlayerState;
 mod comparison;
 mod planner;
 mod proof_cover;
+mod roster_sample;
 
 #[derive(Parser)]
 #[command(about = "固定布局的基建产出与排班求解，不写回存档")]
 struct Args {
     #[arg(
         long,
-        required_unless_present_any = ["snapshot_db", "list_presets", "show_config"],
+        required_unless_present_any = ["snapshot_db", "list_presets", "show_config", "sample_all_operators"],
         conflicts_with = "snapshot_db"
     )]
     save: Option<PathBuf>,
@@ -28,6 +29,15 @@ struct Args {
     snapshot_db: Option<PathBuf>,
     #[arg(long, required_unless_present_any = ["list_presets", "show_config"])]
     package: Option<PathBuf>,
+    /// 从指定内容包生成全干员合成存档（标准输出，不读取真实存档）。
+    #[arg(long, requires = "package", conflicts_with_all = [
+        "save", "snapshot_db", "list_presets", "show_config", "prove_optimal", "compare",
+        "verify_optimal_proof", "check_quality", "check_tree", "check_seat"
+    ])]
+    sample_all_operators: bool,
+    /// 只在合成样本中限制最高精英阶段，能力不足的干员仍使用自己的最高合法阶段。
+    #[arg(long, requires = "sample_all_operators", value_parser = clap::value_parser!(u8).range(0..=2))]
+    sample_phase_cap: Option<u8>,
     #[arg(long)]
     start_ts: Option<i64>,
     /// JSON 规划配置（可省略字段）；显式传入的旧 CLI 参数覆盖配置。
@@ -273,6 +283,13 @@ fn parse_root_range(raw: &str) -> std::result::Result<[usize; 2], String> {
 
 fn main_inner() -> Result<()> {
     let args = Args::parse();
+    if args.sample_all_operators {
+        let dir = args.package.as_deref().context("sample requires --package")?;
+        let package = Package::open(dir)?;
+        serde_json::to_writer(std::io::stdout().lock(), &roster_sample::fixture(&package, args.sample_phase_cap.map(usize::from))?)?;
+        println!();
+        return Ok(());
+    }
     if args.list_presets {
         serde_json::to_writer_pretty(std::io::stdout().lock(), &presets()?)?;
         println!();
