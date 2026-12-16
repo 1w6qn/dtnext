@@ -83,9 +83,13 @@ struct Args {
     #[arg(long, value_delimiter = ',', requires = "prove_optimal",
         conflicts_with_all = ["resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
     proof_root_cell: Vec<usize>,
+    /// Restrict the digit after --proof-root-cell (or the first digit) to LO:HI, with HI exclusive.
+    #[arg(long, value_parser = parse_root_range, requires = "prove_optimal",
+        conflicts_with_all = ["proof_root_cover", "resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
+    proof_root_range: Option<[usize; 2]>,
     /// Recompute every listed cell and verify that their prefixes cover the entire root.
     #[arg(long, requires = "prove_optimal",
-        conflicts_with_all = ["proof_root_cell", "resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
+        conflicts_with_all = ["proof_root_cell", "proof_root_range", "resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
     proof_root_cover: Option<PathBuf>,
     /// 接着探索见证报告中的待查分支；不把导入的进度视为独立证明。
     #[arg(long, requires = "proof_witness")]
@@ -253,6 +257,14 @@ fn read_proof(path: &Path) -> Result<proof::ReportInput> {
         .context("parse proof report")
 }
 
+fn parse_root_range(raw: &str) -> std::result::Result<[usize; 2], String> {
+    let (left, right) = raw.split_once(':').ok_or("expected LO:HI (HI exclusive)")?;
+    let lo = left.parse::<usize>().map_err(|_| "invalid lower digit")?;
+    let hi = right.parse::<usize>().map_err(|_| "invalid upper digit")?;
+    if lo >= hi { return Err("root cell range requires LO < HI".into()); }
+    Ok([lo, hi])
+}
+
 fn main_inner() -> Result<()> {
     let args = Args::parse();
     if args.list_presets {
@@ -309,7 +321,9 @@ fn main_inner() -> Result<()> {
                 resume: args.resume_exploration,
                 journal: args.proof_exploration_journal.clone(),
                 candidate,
-                root_cell: args.proof_root_cell,
+                root_cell: (!args.proof_root_cell.is_empty() || args.proof_root_range.is_some()).then(|| proof::RootCell {
+                    prefix: args.proof_root_cell, next_digit: args.proof_root_range,
+                }),
             })
         } else if let Some(seat) = args.check_seat {
             planner::Check::Seat(seat)
