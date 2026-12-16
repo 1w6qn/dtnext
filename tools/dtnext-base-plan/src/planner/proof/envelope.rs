@@ -537,7 +537,7 @@ impl Envelope {
             first_new_required: need,
             final_new_required,
             requires_fresh_boundary_lock,
-            busy_manufacturers: 0,
+            busy_manufacturers: BTreeSet::new(),
         })
     }
 
@@ -701,7 +701,7 @@ impl Envelope {
                 holder: long.holder, stations, cannot_keep_second,
                 first_new_required: i64::try_from(covers).ok()?,
                 requires_fresh_boundary_lock: covers == i128::from(first_full) && long.first_synchronized_ids.is_some(),
-                busy_manufacturers: manufacturers.len(),
+                busy_manufacturers: manufacturers,
                 // If losing even one first-visit premium misses the target, losing
                 // an equally priced second-visit full premium misses it too.
                 final_new_required: (covers == i128::from(first_full))

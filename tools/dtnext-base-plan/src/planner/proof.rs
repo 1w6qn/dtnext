@@ -728,8 +728,11 @@ impl Frame {
                                 !allowed && id == prem.holder
                             });
                             premium_impossible = wrong_premium || (!*premium_found && *premium_left == 0);
+                            let must_manufacture = req.first_premium.as_ref()
+                                .is_some_and(|p| p.busy_manufacturers.contains(&id));
                             *need > *manufacturing_left || (!*controller_found && *control_left == 0) ||
-                                (!room.control && id == req.controller) || premium_impossible
+                                (!room.control && id == req.controller)
+                                || (!room.manufacturing && must_manufacture) || premium_impossible
                         });
                     let slow = room.manufacturing && self.opening_gold.as_ref().is_some_and(|req| {
                         !req.factory_can_reach(team.iter().copied().chain([id]), room.current.len() - seat - 1,
@@ -786,7 +789,13 @@ impl Frame {
                                 let path = |field| ["building", "rooms", "TRADING", room.id.as_str(), field];
                                 let old = self.node.state.get_i64(&path("lastUpdateTime")).filter(|at| *at >= start)
                                     .and_then(|_| self.node.state.get_f64(&["building", "rooms", "TRADING", &room.id, "buff", "speed"]));
-                                let available = |id| pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos));
+                                let required_opening_roles = self.opening_gold.as_ref()
+                                    .filter(|_| self.final_premium.is_none());
+                                let available = |id| pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos))
+                                    && required_opening_roles.is_none_or(|req| {
+                                        id != req.controller && req.first_premium.as_ref()
+                                            .is_none_or(|p| !p.busy_manufacturers.contains(&id))
+                                    });
                                 let work_cap = old.and_then(|old| {
                                     let cap_team = bound.optimistic_holder_completion(&team, room.current.len() - seat - 1, available)?;
                                     let prior = room.current.iter().map(|&i| pool[i]).collect::<Vec<_>>();
@@ -1423,7 +1432,7 @@ pub(super) fn run(
         "freshBoundaryLockRequired": req.first_premium.as_ref().is_some_and(|p| p.requires_fresh_boundary_lock),
         "minimumManufacturingIdentitiesNeededByTrade": req.first_trade_factory_footprints.as_ref()
             .and_then(|rows| rows.iter().map(Vec::len).min()),
-        "workersRequiredAtFactories": req.first_premium.as_ref().map(|p| p.busy_manufacturers),
+        "workersRequiredAtFactories": req.first_premium.as_ref().map(|p| p.busy_manufacturers.len()),
         "firstPremiumCannotKeepSecond": req.first_premium.as_ref().map(|p| p.cannot_keep_second.len())
     })));
     let mut ceiling = envelope
