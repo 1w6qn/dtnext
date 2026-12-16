@@ -351,6 +351,21 @@ fn current_season(package: Option<&Package>, now: i64) -> Option<Arc<SeasonInfo>
         .cloned()
 }
 
+/// 对局内的临时增调修复还依赖干员等外部分区，只复用未开局时的周期检查。
+pub(crate) fn next_idle_check(state: &mut PlayerState, package: &Package, now: i64) -> Option<i64> {
+    if state.get_str(&["tower", "current", "status", "state"]).as_deref() != Some(STATE_NONE) {
+        return None;
+    }
+    let seasons = package.cached_projection(|| season_infos(package));
+    let detail = detail_const(Some(package));
+    let next_period = period_end(period_start(now)).saturating_add(1);
+    seasons.0.iter()
+        .flat_map(|season| [season.start, season.end.saturating_add(1)])
+        .chain([next_period, detail.sweep_start, detail.record_no_reset_start])
+        .filter(|&ts| ts > now)
+        .min()
+}
+
 // PRTS「保全派驻」：每月 16 日 04:00 刷新报酬额度，四期重置派驻清理记录。
 // 阶段报酬暂存至结算，数据增补条和仪的额度取 DetailConst，layerReward 不占额度。
 // 官服 tower.season.period.items 仅统计本期结算或扫荡入库量，未参与时为空对象。

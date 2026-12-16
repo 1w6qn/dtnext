@@ -111,7 +111,7 @@ impl ShardWorker {
             dtnext_rules::clue::refresh_received_clue_day(state, ts)?;
             let mut messages = Vec::new();
             if matches!(kind, AccountSync::Data { .. }) {
-                resources.recal_rune.sync_progress(state, ts)?;
+                player.sync_cache.refresh_recal_rune(state, &resources.recal_rune, ts)?;
                 if let Some(package) = package {
                     dtnext_rules::activity_checkin::refresh(state, package, ts,
                         |id| resources.checkin_totals.totals(id), &resources.switch_releases,
@@ -136,7 +136,7 @@ impl ShardWorker {
                     dtnext_rules::activity_checkin::refresh_status(state, package, ts, &resources.switch_releases)?;
                 }
             } else {
-                collect_account_push(state, &resources, ts, &mut messages)?;
+                collect_account_push(state, &mut player.sync_cache, &resources, ts, &mut messages)?;
             }
             if matches!(kind, AccountSync::Data { .. }) {
                 // 凭证区月度轮转仅在商店列表与购买端点执行。
@@ -163,20 +163,17 @@ impl ShardWorker {
 }
 
 fn collect_account_push(
-    state: &mut PlayerState, resources: &ShardResources, now: i64, messages: &mut Vec<Value>,
+    state: &mut PlayerState, cache: &mut dtnext_rules::sync_refresh::SyncCache,
+    resources: &ShardResources, now: i64, messages: &mut Vec<Value>,
 ) -> Result<(), ShardError> {
-    let package = resources.package.as_deref();
     let mut building = Vec::new();
     let mut tower = Vec::new();
-    if let Some(package) = package {
+    if let Some(package) = resources.package.as_ref() {
         building = dtnext_rules::building_push::refresh(state, package, now, &resources.workshop_formulas)?;
-        let before = dtnext_rules::tower::UnlockSnapshot::capture(state);
-        if dtnext_rules::tower_refresh_period(state, Some(package), now)? {
-            tower = before.after(state);
-        }
+        tower = cache.refresh_tower_push(state, package, now)?;
     }
     messages.extend(dtnext_rules::system_push::refresh(
-        state, package, resources.crisis.as_deref(), resources.shop.as_deref(),
+        state, resources.package.as_deref(), resources.crisis.as_deref(), resources.shop.as_deref(),
         resources.system_marquee.as_ref(), now,
     )?);
     messages.extend(building);
