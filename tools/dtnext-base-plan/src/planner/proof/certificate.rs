@@ -64,7 +64,7 @@ pub(crate) struct Request {
     pub(crate) resume: bool,
     pub(crate) journal: Option<std::path::PathBuf>,
     pub(crate) candidate: Option<ReportInput>,
-    pub(crate) root_cell: Vec<usize>,
+    pub(crate) root_cell: Option<super::RootCell>,
 }
 
 #[derive(Clone, Deserialize)]

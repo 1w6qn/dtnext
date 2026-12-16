@@ -1,4 +1,4 @@
-//! Exact prefix covers. The manifest contains only work requests, never
+//! Exact prefix and next-digit range covers. The manifest contains only work requests, never
 //! certificates or cursor flags. Every cell is replayed from its root.
 use crate::{Options, planner, proof};
 use anyhow::{Context, Result, ensure};
@@ -11,40 +11,22 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
-    prefixes: Vec<Vec<usize>>,
+    prefixes: Option<Vec<Vec<usize>>>,
+    cells: Option<Vec<proof::RootCell>>,
 }
 
-fn validate_cover(radices: &[usize], prefixes: &[Vec<usize>]) -> Result<()> {
-    ensure!(!prefixes.is_empty(), "empty proof cover");
-    let mut ordered: Vec<_> = prefixes.iter().map(Vec::as_slice).collect();
-    ordered.sort_unstable();
-    ensure!(
-        ordered.iter().all(|prefix| !prefix.is_empty()
-            && prefix.len() <= radices.len()
-            && prefix
-                .iter()
-                .zip(radices)
-                .all(|(digit, radix)| digit < radix)),
-        "proof cell prefix is outside the canonical frame"
-    );
-    check(radices, 0, &ordered)
-}
-
-fn check(radices: &[usize], depth: usize, sorted: &[&[usize]]) -> Result<()> {
-    if sorted.first().is_some_and(|p| p.len() == depth) {
-        ensure!(sorted.len() == 1, "proof cells overlap");
-        return Ok(());
+fn validate_cover(radices: &[usize], cells: &[proof::RootCell]) -> Result<()> {
+    ensure!(!cells.is_empty(), "empty proof cover");
+    let mut ordered = cells.iter().map(|cell| cell.compile(radices)).collect::<Result<Vec<_>>>()?;
+    ordered.sort_unstable_by(|a, b| a.lower.cmp(&b.lower));
+    let mut expected = Some(vec![0; radices.len()]);
+    for interval in ordered {
+        let next = expected.context("proof cells overlap the end of the canonical frame")?;
+        ensure!(interval.lower >= next, "proof cells overlap");
+        ensure!(interval.lower == next, "proof cover leaves a gap");
+        expected = interval.upper;
     }
-    let radix = *radices
-        .get(depth)
-        .context("proof cover exceeds the canonical frame")?;
-    let mut groups = sorted.chunk_by(|a, b| a[depth] == b[depth]);
-    for digit in 0..radix {
-        let group = groups.next().context("proof cover leaves a gap")?;
-        ensure!(group[0][depth] == digit, "proof cover leaves a gap");
-        check(radices, depth + 1, group)?;
-    }
-    ensure!(groups.next().is_none(), "proof cover has extra branches");
+    ensure!(expected.is_none(), "proof cover leaves a trailing gap");
     Ok(())
 }
 
@@ -65,23 +47,24 @@ pub(crate) fn verify(
     std::io::Read::read_to_end(&mut bytes, &mut data)?;
     ensure!(data.len() as u64 <= MAX_BYTES, "proof cover exceeds 1 MiB");
     let manifest: Manifest = serde_json::from_slice(&data).context("parse proof cell manifest")?;
-    ensure!(
-        (1..=MAX_CELLS).contains(&manifest.prefixes.len()),
-        "proof cover has an invalid cell count"
-    );
-    ensure!(
-        manifest.prefixes.iter().all(|p| !p.is_empty()),
-        "proof cells must have nonempty prefixes"
-    );
+    let cells = match (manifest.prefixes, manifest.cells) {
+        (Some(prefixes), None) => prefixes.into_iter().map(|prefix| proof::RootCell {
+            prefix, next_digit: None,
+        }).collect(),
+        (None, Some(cells)) => cells,
+        _ => anyhow::bail!("proof cover requires exactly one of prefixes or cells"),
+    };
+    ensure!((1..=MAX_CELLS).contains(&cells.len()), "proof cover has an invalid cell count");
+
     let mut global_rank = None;
     let mut global: Option<Value> = None;
     let mut checked_radices: Option<Vec<usize>> = None;
     let mut empty = 0;
     let mut evaluations = 0_u64;
     // Limit is per independently replayed cell, not aggregate coverage.
-    for (index, prefix) in manifest.prefixes.iter().enumerate() {
+    for (index, scope) in cells.iter().enumerate() {
         let mut cell_request = request.clone();
-        cell_request.root_cell = prefix.clone();
+        cell_request.root_cell = Some(scope.clone());
         let result = planner::solve(
             state,
             package,
@@ -95,11 +78,11 @@ pub(crate) fn verify(
                 Ok(cell) => {
                     ensure!(
                         cell.version == 4
-                            && &cell.prefix == prefix
+                            && &cell.scope == scope
                             && cell.binding == request.binding,
                         "infeasible cell identity differs from its request"
                     );
-                    checked_frame(&mut checked_radices, cell.radices, &manifest.prefixes)?;
+                    checked_frame(&mut checked_radices, cell.radices, &cells)?;
                     evaluations = evaluations
                         .checked_add(u64::try_from(cell.evaluated)?)
                         .context("proof evaluation count overflow")?;
@@ -123,13 +106,14 @@ pub(crate) fn verify(
             cell["complete"] == true
                 && cell["version"] == 4
                 && cell["binding"] == request.binding
-                && cell["prefix"] == json!(prefix),
+                && cell["prefix"] == json!(scope.prefix)
+                && cell["nextDigit"] == json!(scope.next_digit),
             "proof cell {} did not finish",
             index + 1
         );
         let radices: Vec<usize> =
             serde_json::from_value(cell["radices"].clone()).context("invalid frame radices")?;
-        checked_frame(&mut checked_radices, radices, &manifest.prefixes)?;
+        checked_frame(&mut checked_radices, radices, &cells)?;
         let rank: [String; 6] =
             serde_json::from_value(proof["lowerRank"].clone()).context("missing feasible rank")?;
         ensure!(
@@ -156,7 +140,7 @@ pub(crate) fn verify(
         "kind": "independently_verified_root_cell_cover", "complete": true,
         "fullLexicographicRankProven": global.is_some(), "provenOptimal": global.is_some(),
         "infeasible": global.is_none(), "verifiedInfeasibleCells": empty,
-        "binding": request.binding, "verifiedCells": manifest.prefixes.len(),
+        "binding": request.binding, "verifiedCells": cells.len(),
         "evaluated": evaluations, "optimal": global,
     }))
 }
@@ -164,7 +148,7 @@ pub(crate) fn verify(
 fn checked_frame(
     known: &mut Option<Vec<usize>>,
     radices: Vec<usize>,
-    prefixes: &[Vec<usize>],
+    cells: &[proof::RootCell],
 ) -> Result<()> {
     if let Some(expected) = known {
         ensure!(
@@ -172,7 +156,7 @@ fn checked_frame(
             "root frame changed during cover verification"
         );
     } else {
-        validate_cover(&radices, prefixes)?;
+        validate_cover(&radices, cells)?;
         *known = Some(radices);
     }
     Ok(())
@@ -180,12 +164,19 @@ fn checked_frame(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_cover;
+    use super::*;
+
+    fn point(p: &[usize]) -> proof::RootCell {
+        proof::RootCell { prefix: p.to_vec(), next_digit: None }
+    }
+    fn interval(p: &[usize], lo: usize, hi: usize) -> proof::RootCell {
+        proof::RootCell { prefix: p.to_vec(), next_digit: Some([lo, hi]) }
+    }
 
     #[test]
     fn tile_exactly_once_even_with_mixed_depth_and_units() {
         let r = [2, 1, 3];
-        let valid = vec![vec![1], vec![0, 0, 2], vec![0, 0, 0], vec![0, 0, 1]];
+        let valid = vec![point(&[1]), point(&[0, 0, 2]), point(&[0, 0, 0]), point(&[0, 0, 1])];
         assert!(validate_cover(&r, &valid).is_ok());
         for i in 0..valid.len() {
             let mut missing = valid.clone();
@@ -196,16 +187,32 @@ mod tests {
             assert!(validate_cover(&r, &duplicate).is_err());
         }
         for bad in [
-            vec![],
-            vec![2],
-            vec![1, 0],
-            vec![1, 1],
-            vec![0, 0, 3],
-            vec![0, 0, 0, 0],
+            point(&[]), point(&[2]), point(&[1, 0]), point(&[1, 1]), point(&[0, 0, 3]), point(&[0, 0, 0, 0]),
         ] {
             let mut overlap = valid.clone();
             overlap.push(bad);
             assert!(validate_cover(&r, &overlap).is_err());
+        }
+    }
+
+    #[test]
+    fn mixed_ranges_reject_gaps_overlaps_and_bad_bounds() {
+        let r = [2, 1, 3];
+        let valid = vec![interval(&[1, 0], 1, 3), point(&[1, 0, 0]), interval(&[], 0, 1)];
+        assert!(validate_cover(&r, &valid).is_ok());
+        assert!(validate_cover(&r, &[interval(&[], 0, 2)]).is_ok());
+        assert!(validate_cover(&r, &[interval(&[], 0, 1)]).is_err());
+        assert!(validate_cover(&r, &[interval(&[], 1, 2)]).is_err());
+        for i in 0..valid.len() {
+            let mut hole = valid.clone();
+            hole.remove(i);
+            assert!(validate_cover(&r, &hole).is_err());
+        }
+        let mut overlap = valid.clone();
+        overlap.push(point(&[1, 0, 2]));
+        assert!(validate_cover(&r, &overlap).is_err());
+        for bad in [interval(&[1, 0], 0, 0), interval(&[1, 0], 1, 4), interval(&[1, 0, 0], 0, 1)] {
+            assert!(validate_cover(&r, &[bad]).is_err());
         }
     }
 }

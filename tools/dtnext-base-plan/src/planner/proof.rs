@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod cell;
 mod certificate;
 mod envelope;
 mod guide;
@@ -13,6 +14,8 @@ mod journal;
 mod work;
 
 pub(super) use certificate::Trace;
+pub(crate) use cell::RootCell;
+use cell::CellBounds;
 pub(crate) use certificate::{binding, ReportInput, Request};
 use certificate::{rank_value, Choice};
 
@@ -47,7 +50,7 @@ struct Frame {
     rooms: Vec<Roster>,
     choices: Vec<Vec<Action>>,
     choices_first: bool,
-    cell: Vec<usize>,
+    cell: Option<CellBounds>,
     opening_gold: Option<gold_requirement::GoldRequirement>,
     gold_role_prunes: usize,
     premium_role_prunes: usize,
@@ -173,7 +176,7 @@ impl Frame {
             rooms,
             choices,
             choices_first,
-            cell: Vec::new(),
+            cell: None,
             opening_gold: None,
             gold_role_prunes: 0,
             premium_role_prunes: 0,
@@ -189,13 +192,15 @@ impl Frame {
         })
     }
 
-    fn enter_cell(&mut self, prefix: &[usize]) -> Result<()> {
-        ensure!(!prefix.is_empty() && prefix.len() <= self.radix.len()
-            && prefix.iter().zip(&self.radix).all(|(digit, size)| digit < size),
-            "invalid root proof cell");
-        self.cell = prefix.to_vec();
-        self.digits[..prefix.len()].copy_from_slice(prefix);
+    fn enter_cell(&mut self, scope: &RootCell) -> Result<()> {
+        let bounds = scope.compile(&self.radix)?;
+        self.digits.clone_from(&bounds.lower);
+        self.cell = Some(bounds);
         Ok(())
+    }
+
+    fn outside_cell(&self) -> bool {
+        self.cell.as_ref().is_some_and(|cell| !cell.contains(&self.digits))
     }
 
     // 前缀非法时直接跳过其所有后缀；只有最高位进位才算穷尽普通节点。
@@ -204,7 +209,7 @@ impl Frame {
         for i in (0..=through).rev() {
             self.digits[i] += 1;
             if self.digits[i] < self.radix[i] {
-                self.done = !self.digits.starts_with(&self.cell);
+                self.done = self.outside_cell();
                 return;
             }
             self.digits[i] = 0;
@@ -213,13 +218,14 @@ impl Frame {
     }
 
     fn seek_required_seat(&mut self, index: usize, at_or_after: Option<usize>) {
-        if index < self.cell.len() || at_or_after.is_none() {
+        if self.cell.as_ref().is_some_and(|cell| index < cell.fixed_prefix_len) || at_or_after.is_none() {
             if index == 0 { self.done = true; }
             else { self.advance(index - 1); }
         } else if let Some(next) = at_or_after {
             debug_assert!(next > self.digits[index] && next < self.radix[index]);
             self.digits[index] = next;
             self.digits[index + 1..].fill(0);
+            self.done = self.outside_cell();
         }
     }
 
@@ -295,6 +301,7 @@ impl Frame {
 
     fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool) -> Option<(Choice, Option<Vec<usize>>)> {
         'candidate: while !self.done {
+            if self.outside_cell() { self.done = true; break; }
             let mut used = BTreeSet::new();
             let mut staff = Vec::new();
             let mut index = self.staff_offset();
@@ -443,7 +450,7 @@ impl Completed {
 pub(crate) struct EmptyCell {
     pub(crate) version: u32,
     pub(crate) binding: String,
-    pub(crate) prefix: Vec<usize>,
+    pub(crate) scope: RootCell,
     pub(crate) radices: Vec<usize>,
     pub(crate) evaluated: usize,
     pub(crate) gold_role_prunes: usize,
@@ -465,7 +472,8 @@ impl EmptyCell {
                 "termination": "cell_exhausted", "evaluated": self.evaluated,
                 "prunedGoldRolePrefixes": self.gold_role_prunes,
                 "prunedOpeningPremiumPrefixes": self.premium_role_prunes,
-                "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.prefix,
+                "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.scope.prefix,
+                    "nextDigit": self.scope.next_digit,
                     "radices": self.radices, "complete": true, "infeasible": true}}})
     }
 }
@@ -528,7 +536,7 @@ pub(super) fn run(
     let started = Instant::now();
     let deadline = time_limit_ms.and_then(|ms| started.checked_add(Duration::from_millis(ms)));
     let checking = verification.is_some();
-    let scoped = !root_cell.is_empty();
+    let scoped = root_cell.is_some();
     ensure!(!scoped || (!checking && !resume && journal.is_none()),
         "a root proof cell must start fresh");
     ensure!(journal.is_none() || (!checking && !resume), "an exploration journal cannot be combined with proof verification or report resume");
@@ -608,8 +616,9 @@ pub(super) fn run(
     if let Some(top) = &ceiling {
         if scoped && (!top.possible || model.targets(&top.top).iter().any(|(_, goal, upper)| goal > upper)) {
             let mut frame = Frame::with_order(model, initial.fork(), &pool, shifts[0], terminal(0), order)?;
-            frame.enter_cell(&root_cell)?;
-            return Err(EmptyCell { version: order, binding, prefix: root_cell,
+            let scope = root_cell.expect("scoped frame");
+            frame.enter_cell(&scope)?;
+            return Err(EmptyCell { version: order, binding, scope,
                 radices: frame.radix, evaluated: 0, gold_role_prunes: 0, premium_role_prunes: 0 }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
@@ -821,8 +830,8 @@ pub(super) fn run(
     let mut evaluated: usize = per_shift.iter().sum();
     let guided = evaluated - first_witness_evaluations;
     let mut stack = vec![Frame::with_order(model, initial, &pool, shifts[0], terminal(0), order)?];
-    if scoped {
-        stack[0].enter_cell(&root_cell)?;
+    if let Some(scope) = &root_cell {
+        stack[0].enter_cell(scope)?;
     }
     let cell_radices = scoped.then(|| stack[0].radix.clone());
     if let Some(req) = &opening_gold {
@@ -1135,7 +1144,7 @@ pub(super) fn run(
         total += seed.evaluated;
     }
     if cell_complete && best.is_none() {
-        return Err(EmptyCell { version: order, binding, prefix: root_cell,
+        return Err(EmptyCell { version: order, binding, scope: root_cell.expect("scoped frame"),
             radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes, premium_role_prunes }.into());
     }
     let best = best.ok_or_else(|| {
@@ -1200,9 +1209,9 @@ pub(super) fn run(
     });
     report["certificate"] = json!(certificate);
     report["explorationFrontier"] = json!(frontier);
-    if let Some(radices) = cell_radices {
+    if let Some((radices, scope)) = cell_radices.zip(root_cell) {
         report["rootCell"] = json!({
-            "version": order, "binding": binding, "prefix": root_cell, "radices": radices,
+            "version": order, "binding": binding, "prefix": scope.prefix, "nextDigit": scope.next_digit, "radices": radices,
             "complete": cell_complete, "upperRank": cell_upper_rank.map(rank_value)
         });
     }
