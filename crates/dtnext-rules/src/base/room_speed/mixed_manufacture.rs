@@ -1,14 +1,178 @@
 use std::collections::BTreeMap;
 
+use std::sync::{Arc, Mutex};
+
+/// Immutable recipe ceilings and a cache of joint unique-worker assignments.
+/// Each key lists the Gold, EXP, and all-recipe coefficients for a room that
+/// may draw on its first-visit roster. Order of those rooms is immaterial.
+pub(super) struct TimedProfiles {
+    rates: Vec<[i64; 3]>,
+    base: [i64; 3],
+    matched: Mutex<BTreeMap<(usize, Vec<[i128; 3]>), i128>>,
+}
+
+pub(super) fn timed_profiles(
+    gold: &BTreeMap<i64, i64>,
+    exp: &BTreeMap<i64, i64>,
+    any: &BTreeMap<i64, i64>,
+    base: [i64; 3],
+) -> Option<Arc<TimedProfiles>> {
+    if gold.is_empty()
+        || gold.len() != exp.len()
+        || gold.len() != any.len()
+        || base.iter().any(|&v| v < 0)
+    {
+        return None;
+    }
+    let mut rates = Vec::with_capacity(gold.len());
+    for (&id, &g) in gold {
+        let row = [g, *exp.get(&id)?, *any.get(&id)?];
+        if row.iter().any(|&v| v < 0) {
+            return None;
+        }
+        rates.push(row);
+    }
+    Some(Arc::new(TimedProfiles {
+        rates,
+        base,
+        matched: Mutex::new(BTreeMap::new()),
+    }))
+}
+
+impl TimedProfiles {
+    fn unique_team_pay(&self, seats: usize, mut cohorts: Vec<[i128; 3]>) -> Option<i128> {
+        if cohorts.is_empty() {
+            return Some(0);
+        }
+        cohorts.sort_unstable();
+        let key = (seats, cohorts);
+        if let Some(v) = self.matched.lock().ok()?.get(&key).copied() {
+            return Some(v);
+        }
+        let cohorts = &key.1;
+        let radix = seats + 1;
+        let size = radix.checked_pow(cohorts.len() as u32)?;
+        let strides = (0..cohorts.len())
+            .map(|i| radix.pow(i as u32))
+            .collect::<Vec<_>>();
+        let pay = |rates: &[i64; 3], coefficients: &[i128; 3]| -> Option<i128> {
+            rates
+                .iter()
+                .zip(coefficients)
+                .try_fold(0_i128, |total, (&rate, &coefficient)| {
+                    total.checked_add(i128::from(rate).checked_mul(coefficient)?)
+                })
+        };
+        let mut dp = vec![-1_i128; size];
+        dp[0] = 0;
+        let mut values = vec![0; cohorts.len()];
+        let free = (0..size)
+            .map(|state| {
+                strides.iter().enumerate().fold(0_u32, |mask, (i, stride)| {
+                    mask | (u32::from((state / stride) % radix < seats) << i)
+                })
+            })
+            .collect::<Vec<_>>();
+        for row in &self.rates {
+            for (out, w) in values.iter_mut().zip(cohorts) {
+                *out = pay(row, w)?;
+            }
+            for state in (0..size).rev() {
+                if dp[state] < 0 {
+                    continue;
+                }
+                let mut choices = free[state];
+                while choices != 0 {
+                    let j = choices.trailing_zeros() as usize;
+                    choices &= choices - 1;
+                    let next = state + strides[j];
+                    dp[next] = dp[next].max(dp[state].checked_add(values[j])?);
+                }
+            }
+        }
+        let v = cohorts.iter().try_fold(dp.into_iter().max()?, |total, w| {
+            total.checked_add(pay(&self.base, w)?)
+        })?;
+        let mut cache = self.matched.lock().ok()?;
+        if cache.len() < 4096 {
+            cache.insert(key, v);
+        }
+        Some(v)
+    }
+}
+
 /// Weighted simultaneous-work upper bound. Historic projections may
 /// reuse workers independently; only truly fresh rooms compete for seats.
 pub struct MixedManufactureRate {
     pub weights: [i64; 2],
     seats: usize,
     rates: Vec<Vec<i64>>,
+    timed: Option<Arc<TimedProfiles>>,
 }
 
 impl MixedManufactureRate {
+    pub(super) fn set_timed_profiles(&mut self, profiles: Option<Arc<TimedProfiles>>) {
+        self.timed = profiles;
+    }
+
+    /// Joint first-roster / final-roster relaxation. The per-room first-rate
+    /// source is history or fresh. The final-rate source is history, a
+    /// projection of the first roster (possibly re-reciped), or the final
+    /// roster. No fresh group can reuse an operator already in a different
+    /// room in the same period; the two roster assignments are independent.
+    pub fn paired_work(
+        &self,
+        first_gold: usize,
+        final_gold: usize,
+        history: &[i64],
+        seconds: [i64; 2],
+    ) -> Option<i128> {
+        let timed = self.timed.as_ref()?;
+        let n = history.len();
+        if !(1..=4).contains(&n)
+            || first_gold >= 1 << n
+            || final_gold >= 1 << n
+            || seconds.iter().any(|&s| s <= 0)
+            || history.iter().any(|&r| r < 0)
+        {
+            return None;
+        }
+        let mut widest = 0_i128;
+        for first_fresh in 0_usize..1 << n {
+            for mut final_origin in 0..3_usize.pow(n as u32) {
+                let mut cohorts = Vec::with_capacity(n);
+                let mut final_seats = [0; 2];
+                let mut stored = 0_i128;
+                for (i, &old) in history.iter().enumerate() {
+                    let a = usize::from(first_gold & (1 << i) == 0);
+                    let b = usize::from(final_gold & (1 << i) == 0);
+                    let w0 = i128::from(self.weights[a]) * i128::from(seconds[0]);
+                    let w1 = i128::from(self.weights[b]) * i128::from(seconds[1]);
+                    let mut c = [0; 3];
+                    if first_fresh & (1 << i) == 0 {
+                        stored = stored.checked_add(w0.checked_mul(i128::from(old))?)?;
+                    } else {
+                        c[a] = w0;
+                    }
+                    match final_origin % 3 {
+                        0 => stored = stored.checked_add(w1.checked_mul(i128::from(old))?)?,
+                        1 => c[2] = w1,
+                        _ => final_seats[b] += self.seats,
+                    }
+                    final_origin /= 3;
+                    if c != [0; 3] {
+                        cohorts.push(c);
+                    }
+                }
+                let first = timed.unique_team_pay(self.seats, cohorts)?;
+                let second = i128::from(*self.rates.get(final_seats[0])?.get(final_seats[1])?)
+                    .checked_mul(i128::from(seconds[1]))?;
+                widest = widest.max(stored.checked_add(first)?.checked_add(second)?);
+            }
+        }
+        Some(widest)
+    }
+
     pub fn at(&self, gold_mask: usize, history: &[i64]) -> Option<i64> {
         let count = history.len();
         if !(1..=4).contains(&count) || gold_mask >= 1 << count || history.iter().any(|&v| v < 0) {
@@ -96,12 +260,66 @@ pub(super) fn build(
         weights,
         seats,
         rates: dp,
+        timed: None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_use_of_a_first_roster_has_joint_per_worker_coefficients() {
+        let g = [(1, 9), (2, 4), (3, 0)].into();
+        let e = [(1, 6), (2, 0), (3, 3)].into();
+        let any = [(1, 12), (2, 4), (3, 8)].into();
+        let timed = timed_profiles(&g, &e, &any, [0, 0, 0]).unwrap();
+        let weights = [[2, 0, 3], [0, 1, 2], [0, 0, 1]];
+        for seats in [1, 2] {
+            let mut expected = 0;
+            for a in 0..4_usize {
+                for b in 0..4_usize {
+                    for c in 0..4_usize {
+                        let choices = [a, b, c];
+                        if (0..3).any(|g| choices.iter().filter(|&&p| p == g).count() > seats) {
+                            continue;
+                        }
+                        let score = timed
+                            .rates
+                            .iter()
+                            .zip(choices)
+                            .map(|(r, group)| {
+                                if group == 3 {
+                                    0
+                                } else {
+                                    (0..3)
+                                        .map(|i| i128::from(r[i]) * weights[group][i])
+                                        .sum::<i128>()
+                                }
+                            })
+                            .sum::<i128>();
+                        expected = expected.max(score);
+                    }
+                }
+            }
+            assert_eq!(
+                timed.unique_team_pay(seats, weights.to_vec()),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn paired_work_considers_both_old_clock_and_a_reciped_initial_crew() {
+        let g = [(1, 9)].into();
+        let e = [(1, 7)].into();
+        let any = [(1, 11)].into();
+        let mut r = build(&g, &e, [1, 1], 1, 1, [2, 3]).unwrap();
+        r.set_timed_profiles(timed_profiles(&g, &e, &any, [1, 1, 1]));
+        assert_eq!(r.paired_work(1, 0, &[0], [10, 20]), Some(920));
+        assert_eq!(r.paired_work(1, 0, &[50], [10, 20]), Some(4000));
+        assert_eq!(r.paired_work(1, 0, &[0], [10, 0]), None);
+    }
 
     #[test]
     fn a_worker_cannot_be_fresh_in_both_products() {

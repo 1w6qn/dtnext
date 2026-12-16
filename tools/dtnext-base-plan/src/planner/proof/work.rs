@@ -713,8 +713,10 @@ impl Work {
             }
             if mask.is_some_and(|chosen| opening_mask != chosen) { continue; }
             patterns += 1;
+            let stable_two_visits = anchored && opening_actions.is_none() && self.stations.len() <= 3
+                && second.is_some_and(|s| s.can_plan() && first.end == s.start);
             let mixed_work = self.speed.mixed_supports.iter()
-                .filter(|_| opening_mask != 0 && opening_mask + 1 != width)
+                .filter(|_| stable_two_visits || (opening_mask != 0 && opening_mask + 1 != width))
                 .filter_map(|support| {
                 let [g,e] = support.weights.map(i128::from);
                 let independent = |j: usize| {
@@ -725,11 +727,16 @@ impl Work {
                 };
                 let first = i128::from(support.at(opening_mask, &first_history)?).min(independent(0)?)
                     .checked_mul(i128::from(durations[0]))?;
-                // The future shift's opening projection is not known here.
                 let second = independent(1)?.checked_mul(i128::from(durations[1]))?;
+                let mut work = first.checked_add(second)?;
+                if stable_two_visits {
+                    if let Some(joint) = support.paired_work(opening_mask, final_mask, &first_history, durations) {
+                        work = work.min(joint);
+                    }
+                }
                 let credit = g.checked_mul(i128::from(credits[0]))?
                     .checked_add(e.checked_mul(i128::from(credits[1]))?)?;
-                Some((g,e,first.checked_add(second)?.checked_add(credit)?))
+                Some((g,e,work.checked_add(credit)?))
             }).collect::<Vec<_>>();
             for (j, gold) in gold_counts.into_iter().enumerate() {
                 let exp = self.stations.len() - gold;

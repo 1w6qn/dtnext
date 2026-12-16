@@ -637,8 +637,15 @@ pub fn manufacture_speed_ceiling(
     };
     let (gold_rates, gold_caps, gold_base) = product_rates(gold_recipes)?;
     let (experience_rates, exp_caps, exp_base) = product_rates(experience_recipes)?;
+    let timed_profiles = super::mixed_manufacture::timed_profiles(
+        &gold_caps, &exp_caps, &fresh_caps, [gold_base, exp_base, opening_team_base],
+    );
     let mixed_supports = [[1,1],[1,2],[2,1],[1,3],[3,1]].into_iter().filter_map(|weights| {
-        super::mixed_manufacture::build(&gold_caps, &exp_caps, [gold_base, exp_base], rooms, seats, weights)
+        let mut support = super::mixed_manufacture::build(
+            &gold_caps, &exp_caps, [gold_base, exp_base], rooms, seats, weights,
+        )?;
+        support.set_timed_profiles(timed_profiles.clone());
+        Some(support)
     }).collect();
     let opening_gold_crews = (|| {
         let hunt = control.hunt.as_ref()?;
