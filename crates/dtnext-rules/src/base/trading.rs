@@ -32,7 +32,7 @@ use crate::room_speed::{stable_points, work_ratio};
 use crate::RuleError;
 
 mod long_bound;
-pub use long_bound::{CrewOrderClock, LongOrderBound};
+pub use long_bound::{CrewOrderClock, CrewSeatCatalog, LongOrderBound};
 
 /// building_data 表名与根记录类名。
 pub const BUILDING_TABLE: &str = "building_data";

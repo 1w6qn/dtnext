@@ -308,11 +308,20 @@ pub struct LongOrderBound {
 /// Each entry is a necessary upper signature for the relaxed calculation,
 /// not an equivalence of playable operators or a replacement in a witness.
 /// Both of the other seats may optimistically take the same signature.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Eq, PartialEq, Ord, PartialOrd)]
 struct WarmSeat {
     roles: u8,
     gain: i64,
     head: i64,
+}
+
+/// Permissive, station-anchored warmup profiles, not a quotient of the
+/// actual eligible staff or proof cursor. Every profile retains its IDs
+/// so prefix occupancy can invalidate that profile.
+pub struct CrewSeatCatalog {
+    saved_rate: i64,
+    by_profile: [BTreeMap<WarmSeat, Vec<i64>>; 3],
+    by_staff: [BTreeMap<i64, WarmSeat>; 3],
 }
 
 impl WarmSeat {
@@ -431,6 +440,61 @@ impl LongOrderBound {
         let rates = vec![(rate, rate); clock.limit + 1];
         fit_long_orders(&rates, stock + 1, Some(&times), clock.seconds,
             self.shortest.checked_sub(1)?, self.long.checked_sub(1)?, Some(&ready))
+    }
+
+    pub fn crew_seat_catalog(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str) -> Option<CrewSeatCatalog> {
+        clock.stations.get(slot)?;
+        let assigned = state.get(&["building","roomSlots",slot,"charInstIds"])?;
+        let initial = assigned.as_array()?.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?;
+        let old = state.get_f64(&["building","rooms","TRADING",slot,"buff","speed"]).unwrap_or_default();
+        let saved_rate = self.crew_peak(&initial, &[], old)?;
+        let mut by_staff: [BTreeMap<i64, WarmSeat>; 3] = Default::default();
+        let mut by_profile: [BTreeMap<WarmSeat, Vec<i64>>; 3] = Default::default();
+        for &id in self.speed.members.keys().filter(|&&id| id > 0) {
+            for seat in 0..3 {
+                let profile = self.ready_for_seat(state, slot, seat, &initial, id, clock.start)?;
+                by_staff[seat].insert(id, profile);
+                if id != self.holder { by_profile[seat].entry(profile).or_default().push(id); }
+            }
+        }
+        Some(CrewSeatCatalog { saved_rate, by_profile, by_staff })
+    }
+
+    pub fn partial_warm_holder_cap(
+        &self, clock: &CrewOrderClock, slot: &str, catalog: &CrewSeatCatalog,
+        chosen: &[i64], need: i64, available: impl Fn(i64) -> bool,
+    ) -> Option<i64> {
+        if chosen.len() > 3 { return None; }
+        let holder_seat = chosen.iter().position(|&id| id == self.holder)?;
+        let holder = *catalog.by_staff[holder_seat].get(&self.holder)?;
+        let profiles = |seat: usize| -> Option<Vec<WarmSeat>> {
+            if let Some(&fixed) = chosen.get(seat) {
+                let profile = if fixed > 0 { *catalog.by_staff[seat].get(&fixed)? } else { WarmSeat::default() };
+                return Some(vec![profile]);
+            }
+            let mut skyline = vec![WarmSeat::default()];
+            for (profile, peers) in &catalog.by_profile[seat] {
+                if skyline.iter().any(|&other| other.coverage(*profile))
+                    || !peers.iter().copied().any(&available)
+                { continue; }
+                skyline.retain(|&other| !profile.coverage(other));
+                skyline.push(*profile);
+                if skyline.len() > 32 { return None; }
+            }
+            Some(skyline)
+        };
+        let a = profiles((holder_seat + 1) % 3)?;
+        let b = profiles((holder_seat + 2) % 3)?;
+        let mut best = 0;
+        for x in a {
+            for &y in &b {
+                let rate = self.speed.base.checked_add(holder.gain)?.checked_add(x.gain)?
+                    .checked_add(y.gain)?.max(catalog.saved_rate).checked_add(1)?;
+                best = best.max(self.orders_for_windows(clock, slot, rate, WarmSeat::windows([holder, x, y]))?);
+                if best >= need { return Some(need); }
+            }
+        }
+        Some(best)
     }
 
     /// Optimistic maximum for one station and a proved set of possible
@@ -1237,6 +1301,14 @@ mod tests {
         assert_eq!(bound.optimistic_holder_completion(&[2], 2, |_| true), None);
         let clock = bound.crew_order_clock(&mut state, 100, 7200).unwrap();
         assert!(clock.synchronized.is_none()); // incomplete imported support tables
+        assert!(bound.crew_seat_catalog(&clock, &mut state, "trade").is_none());
+        state.set_value(&["building","roomSlots"], json!({"trade":{"roomId":"TRADING","charInstIds":[1]}})).unwrap();
+        let catalog = bound.crew_seat_catalog(&clock, &mut state, "trade").unwrap();
+        let exact = bound.crew_orders_at_most(&clock, &mut state, "trade", &[1], &[1, 2, -1], 0.0);
+        assert_eq!(bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[1, 2, -1], 13, |_| false), exact);
+        let available = bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[1], 13, |id| id == 2).unwrap();
+        let removed = bound.partial_warm_holder_cap(&clock, "trade", &catalog, &[1], 13, |_| false).unwrap();
+        assert!(available >= removed && Some(available) >= exact);
         state.set_value(&["building","chars"], json!({})).unwrap();
         state.set_value(&["building","roomSlots"], json!({"trade":{"roomId":"TRADING"}})).unwrap();
         assert!(bound.crew_order_clock(&mut state, 100, 7200).unwrap().synchronized.is_some());
