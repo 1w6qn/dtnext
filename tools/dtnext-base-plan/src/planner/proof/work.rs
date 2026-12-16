@@ -55,6 +55,7 @@ pub(super) struct ProductionTarget {
     pub(super) experience: i64,
 }
 
+#[derive(Clone)]
 pub(super) struct RecipeCases {
     pub(super) patterns: usize,
     pub(super) ranks: Vec<Option<candidates::Rank>>,
@@ -85,6 +86,17 @@ pub(super) fn filter_factory_pairs(paths: &[Option<Vec<i64>>], mut active: u32, 
         }
     }
     active
+}
+
+/// A monotone upper rank at fixed experience can only get stronger as we
+/// grant more Gold: the same cash and ending balance remain affordable.
+fn first_potential_gold(mut hi: i64, wins: impl Fn(i64) -> bool) -> i64 {
+    let mut lo = 0;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if wins(mid) { hi = mid; } else { lo = mid + 1; }
+    }
+    lo
 }
 
 fn ceil_batches(output: i64, batch: Batch) -> Option<i64> {
@@ -511,6 +523,7 @@ impl Work {
         shared_points: i64,
         opening_actions: Option<OpeningConstraint<'_>>,
         hard_target: Option<ProductionTarget>,
+        comparison: Option<candidates::Rank>,
         value: &impl Fn(i64, i64, PairLane) -> Option<candidates::Rank>,
     ) -> Option<RecipeCases> {
         let (first, second) = match shifts {
@@ -550,12 +563,14 @@ impl Work {
         let mut ranks = vec![None; width];
         let mut final_by_opening = second.filter(|s| opening_actions.is_none() && s.can_plan() && first.end == s.start)
             .map(|_| vec![vec![None; width]; width]);
-        let needs = final_by_opening.as_ref().and(hard_target).and_then(|target| {
+        let hard_needs = final_by_opening.as_ref().and(hard_target).and_then(|target| {
             Some([ceil_batches(target.gold, self.gold)?, ceil_batches(target.experience, self.experience)?])
         });
-        let mut minimum_opening_rates = needs.map(|_| vec![None::<Vec<i64>>; width]);
-        let mut minimum_first_rates_by_pair = needs.map(|_| vec![vec![None::<Vec<i64>>; width]; width]);
-        let mut minimum_final_rates = needs.map(|_| vec![vec![None::<Vec<i64>>; width]; width]);
+        let compare = final_by_opening.as_ref().and(comparison);
+        let infer_needs = hard_needs.is_some() || compare.is_some();
+        let mut minimum_opening_rates = infer_needs.then(|| vec![None::<Vec<i64>>; width]);
+        let mut minimum_first_rates_by_pair = infer_needs.then(|| vec![vec![None::<Vec<i64>>; width]; width]);
+        let mut minimum_final_rates = infer_needs.then(|| vec![vec![None::<Vec<i64>>; width]; width]);
         let mut patterns = 0;
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
             let mut opening_mask = 0;
@@ -600,11 +615,20 @@ impl Work {
             let records = local[1].min(credits[1] / SCALE / self.experience.points);
             if records > 10_000 { return None; }
             let mut this_rank = None;
+            let mut improving_products: Option<[i64; 2]> = None;
             for n in 0..=records {
                 let points = shared_points - n * self.experience.points;
                 if points < 0 { break; }
                 let g = bars.min(points / self.gold.points);
-                let rank = value(g * self.gold.output, n * self.experience.output, PairLane::Recipe(opening_mask));
+                let xp = n * self.experience.output;
+                let lane = PairLane::Recipe(opening_mask);
+                let rank = value(g * self.gold.output, xp, lane);
+                if let Some(reference) = compare.filter(|&floor| rank.is_some_and(|bound| bound > floor)) {
+                    let minimum = first_potential_gold(g, |bars| value(bars * self.gold.output, xp, lane)
+                        .is_some_and(|upper| upper > reference));
+                    improving_products = Some(improving_products.map_or([minimum, n], |old|
+                        [old[0].min(minimum), old[1].min(n)]));
+                }
                 this_rank = this_rank.max(rank);
             }
             ranks[opening_mask] = ranks[opening_mask].max(this_rank);
@@ -612,6 +636,17 @@ impl Work {
                 let cell = &mut table[opening_mask][final_mask];
                 *cell = (*cell).max(this_rank);
             }
+            // Product minima describe only strict improvements, not the
+            // reference itself or the feasibility of this whole recipe.
+            let needs = if compare.is_some() {
+                improving_products.map(|mut by_rank| {
+                    if let Some(hard) = hard_needs {
+                        by_rank[0] = by_rank[0].max(hard[0]);
+                        by_rank[1] = by_rank[1].max(hard[1]);
+                    }
+                    by_rank
+                })
+            } else { hard_needs };
             if this_rank.is_some() {
                 if let Some((table, needs)) = minimum_opening_rates.as_mut().zip(needs) {
                     let values = pieces.iter().map(|&(gold, _, own, _, carry, last, _)| {
@@ -673,6 +708,7 @@ impl Work {
         seconds: i64,
         opening_actions: Option<OpeningConstraint<'_>>,
         hard_target: Option<ProductionTarget>,
+        comparison: Option<candidates::Rank>,
         value: impl Fn(i64, i64, PairLane) -> Option<candidates::Rank>,
     ) -> Option<Output> {
         let start = shifts[0].start;
@@ -790,7 +826,7 @@ impl Work {
                 value(gold * self.gold.output, n * self.experience.output, PairLane::Work)
             })
             .max();
-        let recipe_cases = self.recipe_cases(model, state, shifts, points, opening_actions, hard_target, &value);
+        let recipe_cases = self.recipe_cases(model, state, shifts, points, opening_actions, hard_target, comparison, &value);
         let rank = if let Some(cases) = &recipe_cases {
             rank.zip(cases.ranks.iter().flatten().max().copied()).map(|(a, b)| a.min(b))
         } else { rank };
@@ -808,6 +844,37 @@ impl Work {
 #[cfg(test)]
 mod rate_tests {
     use super::*;
+
+    #[test]
+    fn gold_floor_matches_linear_scan_with_plateaus_and_full_rank_ties() {
+        for budget in 0_i64..=4 {
+            for cap in [750_i64, 4_200, 99_999] {
+                let payout = |bars: i64| {
+                    let long_jobs = (bars / 4).min(budget);
+                    let mut cash = bars * 500 + long_jobs * 250;
+                    if bars - long_jobs * 4 == 1 { cash -= if bars == 1 { 500 } else { 250 }; }
+                    cash.min(cap)
+                };
+                let rank = |bars: i64, changes: i128| {
+                    let cash = payout(bars);
+                    let least = (0..=bars).find(|&b| payout(b) >= cash).unwrap();
+                    // Main score intentionally ignores LMD here. It can
+                    // still win on the secondary, fewer changes or reserve.
+                    (4_000_i128, cash, 4_000_i64, 0_i64, -changes, bars - least, 0_i128)
+                };
+                for (current, changes) in (0..=16).flat_map(|bars| [(bars, 1), (bars, 3)]) {
+                    let reference = rank(current, changes);
+                    for max in 0..=16 {
+                        let qualifies = |g| rank(g, 2) > reference;
+                        if qualifies(max) {
+                            assert_eq!(Some(first_potential_gold(max, qualifies)), (0..=max).find(|&g| qualifies(g)));
+                        } else { assert!(!(0..=max).any(qualifies)); }
+                    }
+                }
+            }
+        }
+    }
+
 
     #[test]
     fn room_caps_must_agree_on_one_terminal_recipe() {

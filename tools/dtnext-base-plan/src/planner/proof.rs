@@ -927,6 +927,8 @@ pub(crate) struct RootPreparation {
     pub(crate) builds: Cell<usize>,
     pub(crate) recipe_diagnostics: RefCell<Option<Value>>,
     pub(crate) opening_gold_diagnostics: RefCell<Option<Value>>,
+    compared_recipe_cases: RefCell<Option<Option<work::RecipeCases>>>,
+    pub(crate) compared_recipe_diagnostics: RefCell<Option<Value>>,
 }
 struct ScopedSeedCache {
     binding: String,
@@ -1314,6 +1316,42 @@ pub(super) fn run(
             }
         }
     }
+    // Only the real, replayed reference may impose this necessary
+    // condition, and only AFTER checking its witness against unconditional
+    // bounds. These rates describe strictly better schedules, not its tie.
+    let mut used_comparison_work = false;
+    if let Some(((reference, env), original)) = scoped_reference.zip(envelope.as_ref()).zip(ceiling.as_ref()) {
+        let compute = || {
+            let quantified = env.ceiling_against(model, &opening, visits[0], shifts, seconds[0], true, None, Some(reference));
+            if quantified.rank != original.rank { return None; }
+            quantified.recipe_cases.filter(|row| row.minimum_first_rates_by_pair.is_some())
+        };
+        let compared = if let Some(prep) = preparation.as_ref() {
+            let known = prep.compared_recipe_cases.borrow().clone();
+            if let Some(value) = known { value }
+            else {
+                let value = compute();
+                *prep.compared_recipe_cases.borrow_mut() = Some(value.clone());
+                value
+            }
+        } else { compute() };
+        if let Some(compared) = compared {
+            if let Some(prep) = preparation.as_ref() {
+                *prep.compared_recipe_diagnostics.borrow_mut() = Some(json!({
+                    "minimumOpeningRatesPer10000": compared.minimum_opening_rates,
+                    "minimumFirstRatesByPairPer10000": compared.minimum_first_rates_by_pair,
+                    "minimumFinalRatesPer10000": compared.minimum_final_rates,
+                }));
+            }
+            if let Some(unconditional) = ceiling.as_mut().and_then(|root| root.recipe_cases.as_mut()) {
+                unconditional.minimum_opening_rates = compared.minimum_opening_rates;
+                unconditional.minimum_first_rates_by_pair = compared.minimum_first_rates_by_pair;
+                unconditional.minimum_final_rates = compared.minimum_final_rates;
+                used_comparison_work = true;
+            }
+        }
+    }
+
     let mut per_shift = vec![0usize; shifts.len()];
     let mut warm = None;
     let mut projections = 0;
@@ -2028,6 +2066,7 @@ pub(super) fn run(
             "allRequestedSeatsChecked": complete, "isGlobalProof": false});
     }
     report["usesRelaxations"] = json!(envelope.is_some());
+    report["comparisonProductionWork"] = json!(used_comparison_work);
     report["lowerRank"] = json!(lower_rank.map(rank_value));
     report["upperRank"] = json!(upper_rank.map(rank_value));
     report["primaryObjectiveProven"] = json!(!scoped && bound.zip(upper).is_some_and(|(lo, hi)| lo == hi));

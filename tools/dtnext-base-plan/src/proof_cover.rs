@@ -310,6 +310,7 @@ pub(crate) fn scan(
         "kind":"independently_evaluated_root_cells", "provenOptimal": false,
         "binding": request.binding, "radices": shape, "preparedEnvelopeBuilds": preparation.builds.get(),
         "openingGoldRequirement": preparation.opening_gold_diagnostics.borrow().as_ref(),
+        "comparisonProductionWork": preparation.compared_recipe_diagnostics.borrow().as_ref(),
         "rootRecipeTrajectoryUpperRanks": preparation.recipe_diagnostics.borrow().as_ref().map(|v| &v["upperRanks"]),
         "rootRecipeMinimumOpeningRatesPer10000": preparation.recipe_diagnostics.borrow().as_ref()
             .map(|v| &v["minimumOpeningRatesPer10000"]),
