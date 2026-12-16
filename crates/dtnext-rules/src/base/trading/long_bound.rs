@@ -909,7 +909,18 @@ impl LongOrderBound {
         let remaining = stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max);
         let pending = crate::ext::ext_get(state, &pending_path(slot));
         if pending.as_ref().is_some_and(|o| o["instId"].as_i64() != Some(current)) { return None; }
-        let mut opening = vec![i64::MAX; self.speed.curve.len()];
+        // The incoming job can run at a nonzero-stock rate. After a
+        // previous settlement the still-stored rate may also have been
+        // written at a higher stock, or before assigning the new holder.
+        // Grant the greatest possible projection or the actual stored
+        // rate throughout. Do not force a fresh holder-rate projection.
+        let saved = room["buff"]["speed"].as_f64().unwrap_or(0.0);
+        if !saved.is_finite() || duration < 0 { return None; }
+        let old_rate = ((1.0 + saved.max(0.0)) * SCALE as f64).ceil() as i64;
+        let peak = self.speed.curve.iter().map(|&(any, long)| any.max(long)).max()?;
+        let retained = old_rate.max(peak).checked_add(1)?;
+        let curve = vec![(retained, retained); self.speed.curve.len()];
+        let mut opening = vec![i64::MAX; curve.len()];
         // Allow the stock level to stay unchanged or increase by one when
         // a nonempty queue can be relocked at the staffing boundary.
         let highest = if pending.is_some() || remaining < max as f64 {
@@ -917,7 +928,8 @@ impl LongOrderBound {
             if stock == 0 || committed_opening_work(crate::accrue::building_clock(state),
                 room["lastUpdateTime"].as_i64(), start, remaining, max)
             {
-                opening[next] = (remaining.floor() as i64).checked_mul(SCALE)?.checked_div(self.speed.curve.first()?.0)?;
+                let work = (remaining.floor() as i64).checked_mul(SCALE)?.saturating_sub(1).max(0);
+                opening[next] = work.checked_div(retained)?;
             } else {
                 *opening.get_mut(stock)? = 0;
                 opening[next] = 0;
@@ -927,7 +939,8 @@ impl LongOrderBound {
             *opening.get_mut(stock)? = 0;
             stock
         };
-        fit_long_orders(&self.speed.curve, highest, Some(&opening), duration, self.shortest, self.long, None)
+        fit_long_orders(&curve, highest, Some(&opening), duration,
+            self.shortest.checked_sub(1)?, self.long.checked_sub(1)?, None)
     }
 
     /// The general last-visit cap gives the opening job separately.
@@ -1799,6 +1812,20 @@ mod tests {
         crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":21})).unwrap();
         assert_eq!(bound.new_in_station(&mut state, "station", 10, 200), Some(1));
         assert_eq!(bound.new_in_station(&mut state, "station", 10, 210), Some(2));
+        // A retained speed can exceed the root curve even at the now
+        // empty stock level after settlement. The next visit must not
+        // charge its positive incoming order at the old zero-stock rate.
+        state.set_f64(&["building","rooms","TRADING","station","buff","speed"], 2.0).unwrap();
+        assert!(bound.new_in_station(&mut state, "station", 10, 75).is_some_and(|n| n >= 2));
+        state.set_f64(&["building","rooms","TRADING","station","buff","speed"], 0.0).unwrap();
+        state.set_value(&["building","rooms","TRADING","station","stock"], json!([{"instId":20}])).unwrap();
+        let mut higher_stock = bound.speed.curve.clone();
+        higher_stock[1].0 = 2 * SCALE;
+        let mut bound = bound;
+        let previous_curve = std::mem::replace(&mut bound.speed.curve, higher_stock);
+        assert!(bound.new_in_station(&mut state, "station", 10, 106).is_some_and(|n| n >= 1));
+        bound.speed.curve = previous_curve;
+        state.set_value(&["building","rooms","TRADING","station","stock"], json!([])).unwrap();
         enable_fixed_orders(&mut state, 10).unwrap();
         crate::ext::ext_set(&mut state, &pending_path("station"), json!({"instId":21,"type":"O_GOLD"})).unwrap();
         assert_eq!(bound.required_locked_opening_work(&mut state, "station", 10), 10);
