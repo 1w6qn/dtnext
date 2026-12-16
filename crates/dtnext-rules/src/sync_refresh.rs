@@ -12,7 +12,7 @@ use crate::rlv2::sarkaz::progress::CheckedSarkaz;
 use crate::ext::{ext_get, ext_set};
 use crate::medal_progress::{refresh_sync_medals, MedalRefresh, SyncMedals};
 use crate::mission;
-use crate::RuleError;
+use crate::{recal_rune, tower, RecalRuneTables, RuleError};
 
 const GATE_PATH: &[&str] = &["sync", "refreshGate"];
 
@@ -27,11 +27,45 @@ pub struct SyncRefresh {
 
 #[derive(Clone, Default)]
 pub struct SyncCache {
+    recal: Option<Arc<PeriodCheck<RecalRuneTables>>>,
+    tower: Option<Arc<PeriodCheck<Package>>>,
     blackstream: Option<Arc<CheckedBlackstream>>,
     sarkaz: Option<Arc<CheckedSarkaz>>,
     medals: SyncMedals,
     missions: Option<Arc<RosterMissions>>,
     checked: Option<Arc<mission::CheckedMissions>>,
+}
+
+/// 只复用相同内容和分区已经完成的检查。时间回拨时重新走完整刷新。
+struct PeriodCheck<T> {
+    source: Weak<T>,
+    partition: PartitionStamp,
+    extension: Option<ObjectStamp>,
+    valid: std::ops::Range<i64>,
+}
+
+impl<T> PeriodCheck<T> {
+    fn capture(
+        state: &mut PlayerState, key: &str, source: &Arc<T>, valid: std::ops::Range<i64>,
+    ) -> Option<Arc<Self>> {
+        Some(Arc::new(Self {
+            source: Arc::downgrade(source),
+            partition: state.partition_stamp(key)?,
+            extension: state.object_stamp(&[crate::ext::EXT, key]),
+            valid,
+        }))
+    }
+
+    fn matches(&self, state: &mut PlayerState, key: &str, source: &Arc<T>, now: i64) -> bool {
+        self.valid.contains(&now)
+            && self.source.as_ptr() == Arc::as_ptr(source)
+            && state.partition_stamp(key).is_some_and(|stamp| self.partition.matches(&stamp))
+            && match (&self.extension, state.object_stamp(&[crate::ext::EXT, key])) {
+                (Some(a), Some(b)) => a.matches(&b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
 }
 
 struct RosterMissions {
@@ -42,6 +76,33 @@ struct RosterMissions {
 }
 
 impl SyncCache {
+    pub fn refresh_recal_rune(
+        &mut self, state: &mut PlayerState, tables: &Arc<RecalRuneTables>, now: i64,
+    ) -> Result<(), RuleError> {
+        if self.recal.as_ref().is_some_and(|c| c.matches(state, recal_rune::ROOT, tables, now)) {
+            return Ok(());
+        }
+        tables.sync_progress(state, now)?;
+        self.recal = PeriodCheck::capture(state, recal_rune::ROOT, tables, now..tables.next_opening(now));
+        Ok(())
+    }
+
+    pub fn refresh_tower_push(
+        &mut self, state: &mut PlayerState, package: &Arc<Package>, now: i64,
+    ) -> Result<Vec<serde_json::Value>, RuleError> {
+        if self.tower.as_ref().is_some_and(|c| c.matches(state, "tower", package, now)) {
+            return Ok(Vec::new());
+        }
+        let before = tower::UnlockSnapshot::capture(state);
+        if tower::refresh_period(state, Some(package), now)? {
+            self.tower = None;
+            return Ok(before.after(state));
+        }
+        self.tower = tower::next_idle_check(state, package, now)
+            .and_then(|end| PeriodCheck::capture(state, "tower", package, now..end));
+        Ok(Vec::new())
+    }
+
     fn refresh_missions(
         &mut self, state: &mut PlayerState, pkg: &Arc<Package>, now: i64,
     ) -> Result<(), RuleError> {

@@ -98,9 +98,11 @@
 - 同一文件没有维护 period.cur/termTs（模板静态），不能作 cur 证据。
 - D:/develop/DoctorateTs/app/game/modules/tower/tower-reward.ts:343-381：以 inventory 持有量当作额度上限、layerReward 也消耗额度——PRTS 明确周期清理记录不计入额度，且官方 period.items 与 inventory 无关，因此该参考实现此处**不采用**；其 tower-reward.ts:244-245 只建 `{termTs:0,items:{},cur:0,len:0}` 骨架。
 
-## 3. 本仓现状定位（HEAD 与工作区）
+## 3. 同步入口与切片 152 的历史实现
 
-HEAD=9c422a8（docs: audit slice 151）。工作区当前有**他人未提交**改动（调研期间仍在变化，以 git status/diff 为准）：`crates/dtnext-rules/src/game_modes/tower.rs`、credit_shop.rs、shop_buy.rs、dtnext-shard/src/lib.rs。本调研未改任何代码。
+当前账号同步由 [collect_account_push](../../crates/dtnext-shard/src/sync.rs) 调用 [SyncCache::refresh_tower_push](../../crates/dtnext-rules/src/sync_refresh.rs)。只有未开局且上次周期刷新没有写入时，才可复用检查结果。内容包、`tower` 或 `dnExt.tower` 变化，时间早于检查时刻，或到达月度、赛季、扫荡及历史记录切换边界时，都要重新检查。WAL 恢复直接应用已提交的分区，不执行周期刷新。
+
+以下行号和 WIP 均指切片 152 调研时的代码。
 
 ### 3.1 HEAD 9c422a8 的旧行为（= 切片152 4 条差异根因）
 
@@ -109,14 +111,13 @@ HEAD=9c422a8（docs: audit slice 151）。工作区当前有**他人未提交**�
 - `tower.rs:1066 init_card`：成功确认编队时写 `outer.squad`（这个位置本身是对的）。
 - 结算 `settle_tally` / 扫荡 `sweep_tally` / 掉落累计 `accumulate_level_drops` 当时把 items 当「剩余额度」做减法（HEAD 对应位置见 git show HEAD 版本）。
 
-### 3.2 当前工作区 WIP（未提交，另一位同学改的）
+### 3.2 切片 152 调研时的 WIP
 
 - `ensure_period:467-498`：cur 改为 0 基 `cycles_since(season_start) % 4`（:471-473），items 刷新时清空为 `{}`（:484），termTs/cur/len 写入（:481-486），cycle_wrapped 判定 `cur <= prev_cur`（:478）。
 - `ensure_tower_value:800-835`：已删除 squad 预建；period 缺省骨架 :833 `{termTs:0,items:{},cur:0,len:0}`。
 - `accumulate_level_drops:562-605`：按「已入库数」计算 room（:568-575），tally 用 `min(room)` 截断（:583-592）。
 - `settle_tally:609-645`：`take = min(tally, limit - used)`，写 `used + take`（:620-625）；`sweep_tally:652-693` 同口径（:671-676）。
 - `init_card:1073` 仍写 `outer.squad`（保留，正确）。
-- 接线未变：syncData → `crates/dtnext-shard/src/lib.rs:4639` `tower_refresh_period`；WAL 重放同函数 :11508。
 
 ### 3.3 对 WIP 的实测（[实测]）
 

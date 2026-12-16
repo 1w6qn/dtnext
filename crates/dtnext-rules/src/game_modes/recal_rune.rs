@@ -301,6 +301,11 @@ impl RecalRuneTables {
         self.senior_reward_medals
     }
 
+    pub(crate) fn next_opening(&self, now: i64) -> i64 {
+        self.seasons.values().map(|season| season.start_ts)
+            .filter(|&start| start > now).min().unwrap_or(i64::MAX)
+    }
+
     /// 客户端需要玩家分区和关卡条目才能显示全息作战矩阵批次。
     pub fn sync_progress(&self, state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
         let mut seasons = self
