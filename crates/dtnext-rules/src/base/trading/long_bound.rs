@@ -305,6 +305,7 @@ pub struct LongOrderBound {
     /// Unique root legacy premium and terminal full-premium ceiling if
     /// that same room has not generated any order before the final visit.
     pub legacy_premium_terminal_cap: Option<(String, i64, u8)>,
+    legacy_order_and_terminal_window: Option<(i64, i64, i64)>,
     pub first_mint_candidates: Option<usize>,
     pub first_joint_mint_caps: Option<[usize; 2]>,
     pub first_crew_premium_cap: Option<i64>,
@@ -877,6 +878,31 @@ impl LongOrderBound {
         Some(CrewOrderClock { uid, opening_max, mint_cap, limit, start, seconds, stations, synchronized, required_legacy_mode: None })
     }
 
+    /// A fresh premium on the remaining unlocked legacy order still
+    /// requires this visit's holder in this same station. Previously locked
+    /// payout is deliberately excluded from this narrower conclusion.
+    pub fn surviving_legacy_premium_room(
+        &self, state: &mut PlayerState, start: i64, end: i64,
+    ) -> Option<(&str, i64)> {
+        let (id, terminal_start, terminal_end) = self.legacy_order_and_terminal_window?;
+        let (slot, cap, _) = self.legacy_premium_terminal_cap.as_ref()?;
+        if terminal_start != start || terminal_end != end || crate::accrue::building_clock(state) != Some(start)
+            || self.first_synchronized_ids.is_none()
+            || !fixed_orders_enabled(state) || !production_idle_enabled(state)
+        { return None; }
+        let room = state.get(&["building", "rooms", "TRADING", slot])?;
+        let next = &room["next"];
+        let point = next["processPoint"].as_f64()?;
+        let max = next["maxPoint"].as_i64()?;
+        if !ORDER_SECONDS.iter().any(|&(_, work)| work == max) { return None; }
+        if room["strategy"].as_str() != Some("O_GOLD") || room["lastUpdateTime"].as_i64()? < start
+            || !point.is_finite() || point <= 1.0e-6 || point >= max as f64
+            || next["order"].as_i64() != Some(id) || trading_order_ids(state, slot).0 != id
+            || crate::ext::ext_get(state, &pending_path(slot)).is_some()
+        { return None; }
+        Some((slot.as_str(), *cap))
+    }
+
     pub fn require_legacy_premium_mode(&self, clock: &mut CrewOrderClock) {
         if clock.synchronized.is_some() {
             if let Some((slot, _, mask)) = &self.legacy_premium_terminal_cap {
@@ -1399,7 +1425,7 @@ impl LongOrderBound {
                         | (u8::from(pick_count(3, 1, 0, value) > 3) << 1)
                         | (u8::from(pick_count(3, 2, 0, value) > 3) << 2)
                         | (u8::from(pick_count(3, 0, 1, value) > 3) << 3);
-                    legacy_location = Some((slot.clone(), stock.len(), room["buff"]["speed"].as_f64(), modes));
+                    legacy_location = Some((slot.clone(), stock.len(), room["buff"]["speed"].as_f64(), modes, pending));
                 }
             }
         }
@@ -1567,23 +1593,25 @@ impl LongOrderBound {
                 .checked_add(full)?
                 .checked_add(i64::from(i + 1 < durations.len()))?;
         }
-        let legacy_premium_terminal_cap = (|| {
+        let legacy = (|| {
             if !consecutive_anchored_visits || opening_clock != start || durations.len() != 2
                 || imported_clocks != 1 || staffed { return None; }
-            let (slot, stock, old, modes) = legacy_location?;
+            let (slot, stock, old, modes, order) = legacy_location?;
             let old = old?;
             if !old.is_finite() { return None; }
             let retained = (((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64).checked_add(1)?;
             let mut prefix = stock_rate_prefix(&speed.curve)?;
             prefix.iter_mut().for_each(|rate| *rate = (*rate).max(retained));
             let cap = fit_future_orders_with_history(&prefix, stock, durations[1], shortest, long)?;
-            Some((slot, cap, modes))
+            let terminal_start = start.checked_add(durations[0])?;
+            Some(((slot, cap, modes), (order, terminal_start, terminal_start.checked_add(durations[1])?)))
         })();
+        let (legacy_premium_terminal_cap, legacy_order_and_terminal_window) = legacy.unzip();
         let mut result = Self {
             holder,
             rates,
             full_orders,
-            imported_clocks, legacy_premium_terminal_cap,
+            imported_clocks, legacy_premium_terminal_cap, legacy_order_and_terminal_window,
             first_mint_candidates: releases.as_ref().map(|times| times.len() - 1),
             first_joint_mint_caps,
             first_crew_premium_cap: None,
@@ -1753,9 +1781,9 @@ mod tests {
         enable_fixed_orders(&mut state, 100).unwrap();
         enable_production_idle(&mut state, 100).unwrap();
         crate::ext::ext_set(&mut state, &pending_path("trade"), json!({"instId":10,"type":"O_GOLD"})).unwrap();
-        let bound = LongOrderBound {
+        let mut bound = LongOrderBound {
             holder: 1, max_orders: 1, full_orders: vec![1], rates: vec![3 * SCALE],
-            imported_clocks: 0, legacy_premium_terminal_cap: None, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None,
+            imported_clocks: 0, legacy_premium_terminal_cap: None, legacy_order_and_terminal_window: None, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None,
             speed: crate::room_speed::TradeRates {
                 curve: vec![(3 * SCALE, 3 * SCALE); 13], base: 3 * SCALE, members: [(1, 0), (2, 0)].into(),
                 member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8],
@@ -1806,6 +1834,20 @@ mod tests {
         assert!(bound.crew_order_clock(&mut state, 100, 7200).unwrap().synchronized.is_some());
         state.set_f64(&["building","rooms","TRADING","trade","next","processPoint"], 1.0e-12).unwrap();
         assert!(bound.crew_order_clock(&mut state, 100, 7200).unwrap().synchronized.is_none());
+
+        bound.legacy_premium_terminal_cap = Some(("trade".into(), 1, 0b1000));
+        bound.legacy_order_and_terminal_window = Some((10, 100, 200));
+        bound.first_synchronized_ids = Some(1);
+        assert_eq!(bound.surviving_legacy_premium_room(&mut state, 100, 200), None);
+        state.set_f64(&["building","rooms","TRADING","trade","next","processPoint"], 300.0).unwrap();
+        assert_eq!(bound.surviving_legacy_premium_room(&mut state, 100, 200), None); // already locked
+        crate::ext::ext_remove(&mut state, &pending_path("trade")).unwrap();
+        assert_eq!(bound.surviving_legacy_premium_room(&mut state, 100, 200), Some(("trade", 1)));
+        assert_eq!(bound.surviving_legacy_premium_room(&mut state, 100, 201), None);
+        state.set_i64(&["building","rooms","TRADING","trade","next","order"], 11).unwrap();
+        assert_eq!(bound.surviving_legacy_premium_room(&mut state, 100, 200), None);
+        state.set_i64(&["building","rooms","TRADING","trade","next","order"], 10).unwrap();
+        crate::ext::ext_set(&mut state, &pending_path("trade"), json!({"instId":10,"type":"O_GOLD"})).unwrap();
         state.set_i64(&["building","rooms","TRADING","trade","next","processPoint"], 300).unwrap();
         assert_eq!(clock.opening_max, 10);
         assert!(bound.crew_order_clock(&mut state, 101, 7200).is_none());
@@ -1907,7 +1949,7 @@ mod tests {
             holder: 1,
             rates: vec![33302, 37597],
             full_orders: vec![5, 6],
-            imported_clocks: 1, legacy_premium_terminal_cap: None,
+            imported_clocks: 1, legacy_premium_terminal_cap: None, legacy_order_and_terminal_window: None,
             first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None,
             max_orders: 13,
             speed: crate::room_speed::TradeRates { curve: vec![], base: 0, members: Default::default(), member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8] },
@@ -1971,7 +2013,7 @@ mod tests {
         crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 10).unwrap();
         let bound = LongOrderBound {
             holder: 1, rates: vec![SCALE; 2], full_orders: vec![2; 2],
-            imported_clocks: 1, legacy_premium_terminal_cap: None, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None, max_orders: 6,
+            imported_clocks: 1, legacy_premium_terminal_cap: None, legacy_order_and_terminal_window: None, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None, max_orders: 6,
             speed: crate::room_speed::TradeRates {
                 curve: vec![(SCALE, SCALE); 6], base: SCALE, members: Default::default(), member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8],
             },
