@@ -24,6 +24,7 @@ pub(super) struct OpeningPremium {
     pub(super) stations: BTreeSet<String>,
     pub(super) cannot_keep_second: BTreeSet<String>,
     pub(super) final_new_required: Option<i64>,
+    pub(super) first_new_required: i64,
 }
 
 impl OpeningPremium {
@@ -251,6 +252,7 @@ mod tests {
             holder: 11,
             stations: ["late".into(), "fast".into()].into(),
             final_new_required: None,
+            first_new_required: 0,
             cannot_keep_second: ["late".into()].into(),
         };
         let mut state = super::PlayerState::from_save_str(r#"{"building":{"roomSlots":{

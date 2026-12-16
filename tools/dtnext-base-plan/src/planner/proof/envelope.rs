@@ -424,6 +424,7 @@ impl Envelope {
             } else { BTreeSet::new() };
             required.first_premium = Some(super::gold_requirement::OpeningPremium {
                 holder: long.holder, stations, cannot_keep_second,
+                first_new_required: i64::try_from(covers).ok()?,
                 // If losing even one first-visit premium misses the target, losing
                 // an equally priced second-visit full premium misses it too.
                 final_new_required: (covers == i128::from(first_full))
@@ -436,7 +437,7 @@ impl Envelope {
     pub(super) fn required_final_premium_stations(
         &self, model: &Model<'_>, opening: &super::gold_requirement::OpeningPremium,
         state: &mut PlayerState, shift: Shift,
-    ) -> Option<(i64, BTreeSet<String>)> {
+    ) -> Option<(i64, i64, BTreeSet<String>)> {
         let need = opening.final_new_required?;
         let long = self.long_orders.as_ref()?;
         if !shift.can_plan() || !shift.visit_at_end { return None; }
@@ -446,7 +447,7 @@ impl Envelope {
             Some(&r.id) != ban.as_ref() && long.new_in_station(state, &r.id, shift.start, duration)
                 .is_none_or(|cap| cap >= need)
         }).map(|r| r.id.clone()).collect();
-        Some((opening.holder, stations))
+        Some((opening.holder, need, stations))
     }
 
     fn remaining_premiums(
