@@ -127,7 +127,7 @@ pub struct TypeDef {
     pub vtable_start: i32,
     /// 接口偏移对起始位置。
     pub interface_offsets_start: i32,
-    /// 版本 29 中用途未知的 4 字节（实测非 0，但不影响前述区间）。
+    /// 本地 v29 扩展布局的附加字，标准布局为 0。
     pub reserved: u32,
     pub method_count: u16,
     pub property_count: u16,
@@ -180,6 +180,9 @@ pub struct MethodDef {
     pub declaring_type: i32,
     /// 返回值的 `Il2CppType` 下标。
     pub return_type: i32,
+    /// v31 将返回参数的标识放在返回类型与参数起点之间。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub return_parameter_token: Option<u32>,
     /// 参数区间起始下标。
     pub parameter_start: i32,
     /// 泛型容器下标，`-1` 表示非泛型。

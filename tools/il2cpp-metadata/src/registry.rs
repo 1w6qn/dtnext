@@ -197,6 +197,11 @@ pub struct RuntimeView<'a> {
 impl<'a> RuntimeView<'a> {
     /// 在 PE 里定位注册表并构造视图。
     pub fn open(pe: &'a PeFile, metadata: &Metadata) -> Result<RuntimeView<'a>> {
+        if metadata.version() != 29 {
+            return Err(Error::BadPe {
+                reason: "DLL 离线绑定目前只适用于 v29，请移除 --dll 后查询元数据".to_owned(),
+            });
+        }
         if !pe.is_64() {
             return Err(Error::BadPe {
                 reason: "v29 离线绑定需要 64 位 PE".into(),

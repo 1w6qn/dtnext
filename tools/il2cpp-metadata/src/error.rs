@@ -16,7 +16,7 @@ pub enum Error {
     #[error("sanity 不匹配：期望 0xFAB11BAF，实际 {actual:#010x}")]
     BadSanity { actual: u32 },
 
-    #[error("不支持的元数据版本 {version}（当前只支持 29）")]
+    #[error("不支持的元数据版本 {version}（当前支持 29 和 31）")]
     UnsupportedVersion { version: i32 },
 
     #[error("版本 {version} 的头部长度不足：需要 {need} 字节，实际 {actual} 字节")]
@@ -24,6 +24,13 @@ pub enum Error {
         version: i32,
         need: usize,
         actual: usize,
+    },
+
+    #[error("版本 {version} 的类型表长度 {bytes} 与镜像声明的 {types} 个类型不一致")]
+    TypeTableSize {
+        version: i32,
+        bytes: usize,
+        types: usize,
     },
 
     #[error("区段 {name} 越界：offset={offset} size={size} file={file}")]

@@ -1,24 +1,23 @@
 //! 按镜像、声明类型和成员筛选离线表。分页前只保留原始记录的引用。
-use super::{contains_ignore_ascii_case, index_of, page_with_total, with_runtime};
+use super::{contains_ignore_ascii_case, index_of, page_with_total};
 use anyhow::{bail, ensure, Context, Result};
 use il2cpp_metadata::{
     EventDef, Metadata, MethodDef, ParameterDef, PropertyDef, RuntimeView, TypeDef,
 };
 use serde_json::{json, Value};
-use std::path::Path;
 
 #[derive(clap::Args)]
 pub struct Query {
     /// 精确匹配镜像名（含 .dll 后缀）。
     #[arg(long)]
-    image: Option<String>,
+    pub image: Option<String>,
     /// 声明类型全名。
     #[arg(long = "type", conflicts_with = "type_index")]
-    of_type: Option<String>,
+    pub of_type: Option<String>,
     /// types 返回的全局类型定义下标。
     #[arg(long)]
-    type_index: Option<usize>,
-    /// 按成员名子串匹配（忽略 ASCII 大小写）。
+    pub type_index: Option<usize>,
+    /// 按名称子串匹配（忽略 ASCII 大小写）。
     #[arg(long)]
     filter: Option<String>,
     #[arg(long, default_value_t = 50)]
@@ -126,7 +125,7 @@ pub enum Kind<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Member<'a> {
+pub(super) enum Member<'a> {
     Property(&'a PropertyDef),
     Event(&'a EventDef),
     Parameter(&'a MethodDef, usize, &'a ParameterDef),
@@ -146,7 +145,7 @@ impl Member<'_> {
         }
     }
 
-    fn type_index(self, md: &Metadata, ty: &TypeDef) -> Option<i32> {
+    pub(super) fn type_index(self, md: &Metadata, ty: &TypeDef) -> Option<i32> {
         match self {
             Self::Property(p) => accessor(md, ty, p.get).map(|m| m.return_type).or_else(|| {
                 let setter = accessor(md, ty, p.set)?;
@@ -203,10 +202,14 @@ pub fn list(
     args: &TypedQuery,
     kind: Kind<'_>,
     json: bool,
-    dll: Option<&Path>,
+    view: Option<&RuntimeView<'_>>,
 ) -> Result<()> {
     let types = args.query.types(md)?;
-    let show = |view: Option<&RuntimeView<'_>>| match kind {
+    ensure!(
+        view.is_some() || args.contains.is_none(),
+        "--contains 需要 --dll 或 IL2CPP_DLL 才能解析成员类型名"
+    );
+    match kind {
         Kind::Properties => render(
             md,
             args,
@@ -244,16 +247,6 @@ pub fn list(
                     })
             }),
         ),
-    };
-    if dll.is_some() {
-        with_runtime(dll, md, |view| show(Some(view)))?;
-        Ok(())
-    } else {
-        ensure!(
-            args.contains.is_none(),
-            "--contains 需要 --dll 或 IL2CPP_DLL 才能解析成员类型名"
-        );
-        show(None)
     }
 }
 
