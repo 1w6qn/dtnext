@@ -1095,6 +1095,7 @@ pub(crate) struct FirstTurnBoundary {
     admitted_second_visits: usize,
     second_bound_cuts: usize,
     second_frames_with_actual_factory_floors: usize,
+    second_frames_with_actual_trade_floors: usize,
     cuts_below_cash_floor: usize,
     greatest_cash_upper_at_cut: Option<i64>,
 }
@@ -1641,6 +1642,20 @@ pub(super) fn run(
                     .and_then(|prem| env.required_final_premium_stations(model, prem, &mut state, shifts[i], &pool))
             } else { None };
             if i == 1 && shifts.len() == 2 {
+                let already = final_premium.as_ref().map_or(0, |p| p.1);
+                if let Some((holder, need, stations)) = env.final_premiums_from_real_cash_and_gold(
+                    model, &mut state, shifts[i], &pool, cap.top.bars,
+                    ceiling.as_ref().map(|root| root.top.bars), already,
+                ) {
+                    if let Some((old, old_need, prior)) = final_premium.as_mut() {
+                        if *old == holder {
+                            *old_need = (*old_need).max(need);
+                            prior.retain(|site| stations.contains(site));
+                        }
+                    } else {
+                        final_premium = Some((holder, need, stations));
+                    }
+                }
                 if let Some((holder, need, stations)) = env.final_premium_stations_for_score(
                     model, &mut state, shifts[i], &pool, &cap, rank,
                 ) {
@@ -2021,6 +2036,22 @@ pub(super) fn run(
                         .iter()
                         .any(|(_, goal, got)| got < goal);
                 if newly_checked_second && shifts.len() == 2 && !frame.done && !expired(deadline) {
+                    let already = frame.final_premium.as_ref().map_or(0, |p| p.1);
+                    if let Some((holder, need, stations)) = bound.final_premiums_from_real_cash_and_gold(
+                        model, &mut frame.node, shifts[depth], &pool, top.top.bars,
+                        ceiling.as_ref().map(|root| root.top.bars), already,
+                    ) {
+                        if let Some((old, prior_need, prior_sites)) = frame.final_premium.as_mut() {
+                            if *old == holder {
+                                *prior_need = (*prior_need).max(need);
+                                prior_sites.retain(|site| stations.contains(site));
+                                first_boundary.second_frames_with_actual_trade_floors += 1;
+                            }
+                        } else {
+                            frame.final_premium = Some((holder, need, stations));
+                            first_boundary.second_frames_with_actual_trade_floors += 1;
+                        }
+                    }
                     if let Some(rank) = incumbent.best.as_ref().map(|old| model.rank(old, true)) {
                         if top.rank > rank {
                             if let Some((holder, need, stations)) = bound.final_premium_stations_for_score(

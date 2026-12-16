@@ -174,6 +174,22 @@ fn period_whole_premiums_needed(
     i64::try_from((missing + i128::from(bonus) - 1) / i128::from(bonus)).ok()
 }
 
+
+fn remaining_gold_stock_upper(whole: Option<i64>, spent: Option<i64>, terminal: i64) -> i64 {
+    whole.zip(spent).filter(|&(all, used)| all >= 0 && used >= 0 && used <= all)
+        .and_then(|(all, used)| all.checked_sub(used)).map_or(terminal, |left| terminal.min(left))
+}
+
+fn exact_paid_gold(node: &Node) -> Option<i64> {
+    node.steps.iter().try_fold(0_i64, |paid, step| {
+        step.details.as_ref()?.deliver_at_end.iter().try_fold(paid, |paid, order| {
+            let bars = order["goldBars"].as_i64()?;
+            if bars < 0 { return None; }
+            paid.checked_add(bars)
+        })
+    })
+}
+
 pub(super) struct Ceiling {
     pub(super) top: Node,
     pub(super) rank: candidates::Rank,
@@ -713,11 +729,29 @@ impl Envelope {
         let long = self.long_orders.as_ref()?;
         if !Self::enumerates_terminal_traders(model, node, shift) { return None; }
         let need = opening.final_new_required.into_iter()
-            .chain(self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd))
+            .chain(self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd, None))
             .max().filter(|&n| n > 0)?;
         let state = &mut node.state;
         let ban = opening.repeat_ban(state).map(|(_, id)| id);
         self.final_premium_stations_for_count(model, state, shift, pool, long, need, ban.as_deref())
+    }
+
+
+    pub(super) fn final_premiums_from_real_cash_and_gold(
+        &self, model: &Model<'_>, node: &mut Node, shift: Shift, pool: &[i64],
+        terminal_bars: i64, root_bars: Option<i64>, already_required: i64,
+    ) -> Option<(i64, i64, BTreeSet<String>)> {
+        if model.options.min_lmd <= 0 || !Self::enumerates_terminal_traders(model, node, shift) {
+            return None;
+        }
+        let long = self.long_orders.as_ref()?;
+        // A delivery receipt says how many bars were actually spent, not
+        // the nominal price of a candidate order. Missing details merely
+        // leave the independent terminal production ceiling unchanged.
+        let gold = remaining_gold_stock_upper(root_bars, exact_paid_gold(node), terminal_bars);
+        let need = self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd, Some(gold))?;
+        if need <= already_required { return None; }
+        self.final_premium_stations_for_count(model, &mut node.state, shift, pool, long, need, None)
     }
 
     /// Applies to unconstrained optimization too, not just a hard cash
@@ -733,7 +767,7 @@ impl Envelope {
         }).map_or(ceiling.top.exp, |xp| xp.min(ceiling.top.exp));
         let wants = cash_floor_for_primary_tie(incumbent.0, experience_upper, self.weights)?;
         if wants <= model.options.min_lmd { return None; }
-        let need = self.terminal_cash_requires_new_premiums(model, node, shift, wants)?;
+        let need = self.terminal_cash_requires_new_premiums(model, node, shift, wants, Some(ceiling.top.bars))?;
         if need <= 0 { return None; }
         self.final_premium_stations_for_count(model, &mut node.state, shift, pool, long, need, None)
     }
@@ -765,7 +799,7 @@ impl Envelope {
     /// minted by its assigned holder. This can demand new premiums even
     /// when the global two-visit extremes did not require all of them.
     fn terminal_cash_requires_new_premiums(
-        &self, model: &Model<'_>, node: &Node, shift: Shift, target: i64,
+        &self, model: &Model<'_>, node: &Node, shift: Shift, target: i64, maximum_gold: Option<i64>,
     ) -> Option<i64> {
         let long = self.long_orders.as_ref()?;
         let bonus = i128::from(self.long_bonus?).max(0);
@@ -803,6 +837,7 @@ impl Envelope {
             gold = gold.checked_add(i128::from(factory.limit(&mut state, 1, model.input_capacity).0))?;
         }
         let keep = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
+        let gold = maximum_gold.map_or(gold, |bound| gold.min(i128::from(bound)));
         let base = (gold - i128::from(keep)).max(0).checked_mul(unit)?
             .checked_add(i128::from(self.premium.max(0)))?
             .checked_add(i128::from(self.imported_premium.max(0)))?
@@ -1326,6 +1361,47 @@ mod tests {
         assert_eq!(super::period_whole_premiums_needed(53_251, 0, 101, 500, 250, 12, 4, 0), Some(4));
         assert_eq!(super::period_whole_premiums_needed(53_501, 0, 101, 500, 250, 12, 4, 0), Some(5));
         assert_eq!(super::period_whole_premiums_needed(52_501, 0, 101, 500, 250, 12, 4, 250), None);
+    }
+
+    #[test]
+    fn terminal_gold_cannot_spend_first_visit_receipts_again() {
+        assert_eq!(super::remaining_gold_stock_upper(Some(878), Some(39), 850), 839);
+        assert_eq!(super::remaining_gold_stock_upper(Some(878), Some(39), 820), 820);
+        assert_eq!(super::remaining_gold_stock_upper(Some(878), None, 850), 850);
+        assert_eq!(super::remaining_gold_stock_upper(Some(878), Some(-1), 850), 850);
+    }
+
+    #[test]
+    fn prepaid_opening_stock_and_terminal_pending_do_not_repeat_a_successful_delivery() {
+        use crate::planner::{History, Node, PlayerState, Shift, ShiftActions, ShiftDetail, Step, proof::Trace};
+        use std::{collections::BTreeMap, rc::Rc};
+        let first = Shift { start: 1, end: 2, visit_at_start: true, visit_at_end: true };
+        let actions = Rc::new(ShiftActions { actions_at_start: vec![], operations_at_end: vec![] });
+        let mut node = Node {
+            state: PlayerState::from_save_str("{}").unwrap(), lmd: 3_500, exp: 0,
+            orundum: 0, orundum_materials_spent: BTreeMap::new(), bars: 27, orders: 2,
+            changes: 0, staff_room_changes: 0, drones: 0, recovered: 0,
+            steps: History::default(), witness: Trace::default(),
+        };
+        // 20 stored + 5 opening ready + 9 first output - 7 actually paid.
+        node.steps.push(Step {
+            shift: first, staff_rooms_changed: 0, actions: actions.clone(),
+            details: Some(ShiftDetail {
+                net_lmd: 3_500, net_exp: 0, net_orundum: 0, gold_bars: 27,
+                orundum_drones: 0, orundum_materials_spent: BTreeMap::new(),
+                deliver_at_end: vec![serde_json::json!({"goldBars":3}), serde_json::json!({"goldBars":4})],
+                drones_spent: 0, natural_drones_recovered: 0, drones_left: 0,
+            }),
+        });
+        let left = super::exact_paid_gold(&node);
+        assert_eq!(left, Some(7));
+        // A further 4 ready at transition plus 6 final work means
+        // 37 before reserve; an independent looser room cap of 42
+        // cannot grant the same earlier 5 bars a second time.
+        assert_eq!(super::remaining_gold_stock_upper(Some(44), left, 42), 37);
+        node.steps.push(Step { shift: first, staff_rooms_changed: 0, actions, details: None });
+        assert_eq!(super::exact_paid_gold(&node), None);
+        assert_eq!(super::remaining_gold_stock_upper(Some(44), super::exact_paid_gold(&node), 42), 42);
     }
 
 }
