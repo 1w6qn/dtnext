@@ -104,6 +104,9 @@ struct Args {
     /// Independently evaluate a worklist; do not require or certify global coverage.
     #[arg(long, requires = "prove_optimal", conflicts_with_all = ["proof_root_cell", "proof_root_range", "proof_root_cover", "resume_exploration", "proof_exploration_journal", "proof_policy_candidate"])]
     proof_root_cells: Option<PathBuf>,
+    /// Use trade-first staffing order with a cursorVersion:5 cell manifest.
+    #[arg(long, requires = "prove_optimal")]
+    proof_trade_first: bool,
     /// 接着探索见证报告中的待查分支；不把导入的进度视为独立证明。
     #[arg(long, requires = "proof_witness")]
     resume_exploration: bool,
@@ -333,9 +336,12 @@ fn main_inner() -> Result<()> {
             None => load_options(args.config.as_deref(), args.preset.as_deref())?,
         };
         args.apply_overrides(&mut options);
+        anyhow::ensure!(!args.proof_trade_first || args.proof_root_cover.is_some() || args.proof_root_cells.is_some(),
+            "--proof-trade-first requires a cursorVersion:5 --proof-root-cover or --proof-root-cells manifest");
         let check = if args.prove_optimal || verifying {
             planner::Check::Proof(proof::Request {
                 limit: args.proof_budget.unwrap_or(20_000),
+                cursor_version: if args.proof_trade_first { 5 } else { 4 },
                 time_limit_ms: args.proof_time_ms,
                 unpruned: args.proof_unpruned,
                 binding: proof::binding(&bytes, &package, &options)?,

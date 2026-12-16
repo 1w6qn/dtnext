@@ -55,6 +55,7 @@ impl Trace {
 
 #[derive(Clone)]
 pub(crate) struct Request {
+    pub(crate) cursor_version: u32,
     pub(crate) limit: usize,
     pub(crate) time_limit_ms: Option<u64>,
     pub(crate) unpruned: bool,
