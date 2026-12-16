@@ -166,6 +166,87 @@ enum Action {
     TradeOrundum(String),
 }
 
+/// One exact action prefix in a single immutable parent frame. Equality
+/// includes action order and identities; no branch state is approximated.
+struct OpeningPrefix {
+    start: i64,
+    actions: Vec<Action>,
+    state: PlayerState,
+    staff_rooms: BTreeSet<String>,
+    applied: Vec<Value>,
+}
+
+impl OpeningPrefix {
+    fn apply(
+        state: &mut PlayerState, actions: &[Action], start: i64, cached: &mut Option<Self>,
+        mut extend: impl FnMut(&mut PlayerState, &[Action], i64, &mut BTreeSet<String>, &mut Vec<Value>) -> Result<bool>,
+    ) -> Result<Option<(Vec<Value>, usize)>> {
+        let (prefix, last) = actions.split_at(actions.len().saturating_sub(1));
+        if prefix.is_empty() {
+            let mut staff_rooms = BTreeSet::new();
+            let mut applied = Vec::new();
+            return Ok(extend(state, actions, start, &mut staff_rooms, &mut applied)?
+                .then_some((applied, staff_rooms.len())));
+        }
+        if cached.as_ref().is_none_or(|known| known.start != start || known.actions != prefix) {
+            let mut staff_rooms = BTreeSet::new();
+            let mut applied = Vec::new();
+            if !extend(state, prefix, start, &mut staff_rooms, &mut applied)? { return Ok(None); }
+            *cached = Some(Self { start, actions: prefix.to_vec(), state: state.fork(), staff_rooms, applied });
+        } else if let Some(known) = cached {
+            *state = known.state.fork();
+        }
+        let known = cached.as_ref().expect("a successful opening has a prefix");
+        let mut staff_rooms = known.staff_rooms.clone();
+        let mut applied = known.applied.clone();
+        Ok(extend(state, last, start, &mut staff_rooms, &mut applied)?
+            .then_some((applied, staff_rooms.len())))
+    }
+}
+
+#[cfg(test)]
+mod opening_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn exact_prefix_forks_success_rejection_and_next_success() -> Result<()> {
+        fn act(state: &mut PlayerState, actions: &[Action], start: i64,
+            touched: &mut BTreeSet<String>, applied: &mut Vec<Value>) -> Result<bool> {
+            for action in actions {
+                let Action::Assign(slot, ids) = action else { unreachable!() };
+                // Model a same-time move that touches both its source and
+                // destination and can fail after writing to the branch.
+                state.set_i64(&["building", "source"], start)?;
+                state.set_i64(&["building", slot], ids[0])?;
+                touched.extend(["source".to_owned(), slot.clone()]);
+                if ids[0] == -1 { return Ok(false); }
+                applied.push(action.json(0));
+            }
+            Ok(true)
+        }
+        let base = PlayerState::from_save_str(r#"{"building":{"source":99}}"#)?;
+        let mut cached = None;
+        let mut prefix_calls = 0;
+        for (start, value) in [(10, 2), (10, -1), (10, 3), (11, 4)] {
+            let mut real = base.fork();
+            let mut direct = base.fork();
+            let actions = [Action::Assign("middle".to_owned(), vec![1]), Action::Assign("last".to_owned(), vec![value])];
+            let mut touched = BTreeSet::new();
+            let mut applied = Vec::new();
+            let uncached = act(&mut direct, &actions, start, &mut touched, &mut applied)?
+                .then_some((applied, touched.len()));
+            let got = OpeningPrefix::apply(&mut real, &actions, start, &mut cached, |state, rows, at, touched, applied| {
+                if rows == &actions[..1] { prefix_calls += 1; }
+                act(state, rows, at, touched, applied)
+            })?;
+            assert_eq!(got, uncached);
+            assert_eq!(real.user_json(), direct.user_json());
+        }
+        assert_eq!(prefix_calls, 2, "one actual application per timestamp");
+        Ok(())
+    }
+}
+
 impl Action {
     fn json(&self, input_capacity: i64) -> Value {
         match self {
@@ -686,13 +767,25 @@ impl Model<'_> {
     ) -> Result<Option<(Vec<Value>, usize)>> {
         let mut staff_rooms = BTreeSet::new();
         let mut applied = Vec::new();
+        Ok(self.extend_actions(state, actions, start, &mut staff_rooms, &mut applied)?
+            .then_some((applied, staff_rooms.len())))
+    }
+
+    fn extend_actions(
+        &self,
+        state: &mut PlayerState,
+        actions: &[Action],
+        start: i64,
+        staff_rooms: &mut BTreeSet<String>,
+        applied: &mut Vec<Value>,
+    ) -> Result<bool> {
         for action in actions {
             let before = matches!(action, Action::Assign(..)).then(|| Self::staff_rosters(state));
             let changed = match action {
                 Action::Assign(slot, ids) => {
                     let outcome = rules::assign_char(state, Some(self.package), start, slot, ids)?;
                     if outcome.reject.is_some() {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     outcome.changed
                 }
@@ -708,7 +801,7 @@ impl Model<'_> {
                         start,
                     )?;
                     if !outcome.accepted {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     self.refresh_factory(state, std::slice::from_ref(slot), start)?;
                     true
@@ -726,7 +819,7 @@ impl Model<'_> {
                         || state.get_str(&["building", "rooms", "TRADING", slot, "strategy"])
                             .as_deref() != Some(strategy)
                     {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     outcome.changed
                 }
@@ -746,12 +839,12 @@ impl Model<'_> {
                         .max_staff_rooms_per_shift
                         .is_some_and(|cap| staff_rooms.len() > cap)
                     {
-                        return Ok(None);
+                        return Ok(false);
                     }
                 }
             }
         }
-        Ok(Some((applied, staff_rooms.len())))
+        Ok(true)
     }
 
     fn staff_limit(&self, parent: &Node) -> usize {
@@ -770,7 +863,7 @@ impl Model<'_> {
         enforce_production: bool,
         orundum_active: Option<bool>,
     ) -> Result<Option<Node>> {
-        self.evaluate_with_opening(parent, actions, shift, drone_budget, enforce_production, orundum_active, None)
+        self.evaluate_with_opening(parent, actions, shift, drone_budget, enforce_production, orundum_active, None, None)
     }
 
     /// The proof may inspect the settled same-time opening after all known
@@ -785,6 +878,7 @@ impl Model<'_> {
         enforce_production: bool,
         orundum_active: Option<bool>,
         opening: Option<&mut dyn FnMut(&mut PlayerState) -> bool>,
+        opening_prefix: Option<&mut Option<OpeningPrefix>>,
     ) -> Result<Option<Node>> {
         let Shift {
             start,
@@ -836,7 +930,12 @@ impl Model<'_> {
             );
         }
         required.extend_from_slice(actions);
-        let Some((applied, staff_rooms_changed)) = self.apply_actions(state, &required, start)?
+        let actions = match opening_prefix {
+            Some(prefix) => OpeningPrefix::apply(state, &required, start, prefix,
+                |s, steps, at, rooms, applied| self.extend_actions(s, steps, at, rooms, applied))?,
+            None => self.apply_actions(state, &required, start)?,
+        };
+        let Some((applied, staff_rooms_changed)) = actions
         else {
             return Ok(None);
         };
