@@ -505,7 +505,7 @@ impl Envelope {
         let seconds = first.end.checked_sub(first.start)?;
         long.crew_order_clock(&mut state, first.start, seconds)?;
         let allowed = |id| pool.binary_search(&id).is_ok();
-        let boundary_clock = if requires_fresh_boundary_lock && !super::expired(deadline) {
+        let mut boundary_clock = if requires_fresh_boundary_lock && !super::expired(deadline) {
             // The one extra credit may lock at the boundary with zero
             // work, on the outgoing station even if the holder moves.
             // Grant that event freely; require only a fresh eligible ID
@@ -516,7 +516,10 @@ impl Envelope {
         let force_legacy_here = (requires_fresh_boundary_lock && model.options.max_drones == 0
             && !model.options.drain_natural_drones && model.options.orundum.is_none())
             .then(|| long.legacy_premium_terminal_cap.as_ref()).flatten()
-            .filter(|(_, cap)| *cap < final_full).map(|(slot, _)| slot.as_str());
+            .filter(|(_, cap, _)| *cap < final_full).map(|(slot, _, _)| slot.as_str());
+        if force_legacy_here.is_some() {
+            if let Some(clock) = boundary_clock.as_mut() { long.require_legacy_premium_mode(clock); }
+        }
         let mut permitted = BTreeSet::new();
         if need > 0 && need <= first_full {
             for site in sites {
@@ -542,6 +545,7 @@ impl Envelope {
             first_new_required: need,
             final_new_required,
             requires_fresh_boundary_lock,
+            must_earn_legacy_first: force_legacy_here.is_some(),
             busy_manufacturers: BTreeSet::new(),
         })
     }
@@ -684,8 +688,8 @@ impl Envelope {
                 && i128::from(model.options.min_lmd)
                     > i128::from(opening.lmd) + max_spend * price + premium - long_bonus;
             let force_legacy_here = all_premiums_required.then(|| long.legacy_premium_terminal_cap.as_ref()).flatten()
-                .filter(|(_, cap)| long.full_orders.get(1).is_some_and(|final_full| cap < final_full))
-                .map(|(slot, _)| slot.as_str());
+                .filter(|(_, cap, _)| long.full_orders.get(1).is_some_and(|final_full| cap < final_full))
+                .map(|(slot, _, _)| slot.as_str());
             let mut stations = BTreeSet::new();
             for room in model.rooms.iter().filter(|r| r.kind == "TRADING") {
                 if force_legacy_here.is_some_and(|slot| slot != room.id) { continue; }
@@ -723,6 +727,7 @@ impl Envelope {
                 holder: long.holder, stations, cannot_keep_second,
                 first_new_required: i64::try_from(covers).ok()?,
                 requires_fresh_boundary_lock: covers == i128::from(first_full) && long.first_synchronized_ids.is_some(),
+                must_earn_legacy_first: force_legacy_here.is_some(),
                 busy_manufacturers: manufacturers,
                 // If losing even one first-visit premium misses the target, losing
                 // an equally priced second-visit full premium misses it too.
@@ -758,9 +763,10 @@ impl Envelope {
         let control_base = rules::room_speed::trade_opening_base_with_required_center(
             model.package, &mut state, &center_candidates, gold.controller);
         let trade_free = |id| id != gold.controller && !required_makers.contains(&id);
-        let clock = long.crew_order_clock_after_paying_premiums(
+        let mut clock = long.crew_order_clock_after_paying_premiums(
             &mut state, shift.start, shift.end.checked_sub(shift.start)?, opening.first_new_required,
             control_base, trade_free)?;
+        if opening.must_earn_legacy_first { long.require_legacy_premium_mode(&mut clock); }
         let relevant = roles.values().flat_map(|ids| ids.iter().copied()).collect::<BTreeSet<_>>();
         let mut possible = BTreeSet::new();
         for slot in &opening.stations {

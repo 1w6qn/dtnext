@@ -304,7 +304,7 @@ pub struct LongOrderBound {
     pub imported_clocks: i64,
     /// Unique root legacy premium and terminal full-premium ceiling if
     /// that same room has not generated any order before the final visit.
-    pub legacy_premium_terminal_cap: Option<(String, i64)>,
+    pub legacy_premium_terminal_cap: Option<(String, i64, u8)>,
     pub first_mint_candidates: Option<usize>,
     pub first_joint_mint_caps: Option<[usize; 2]>,
     pub first_crew_premium_cap: Option<i64>,
@@ -380,6 +380,14 @@ fn fit_future_orders_with_history(
     fit_long_orders(&curve, opening, None, seconds, shortest.checked_sub(1)?, long.checked_sub(1)?, None)
 }
 
+/// Ordinal mode bits: no warmup, one alpha, two alpha, one beta.
+/// Allow every warmed subset (even one suppressed by another buff).
+fn earliest_legacy_premium_mode(mask: u8, alpha: [i64; 2], beta: i64) -> i64 {
+    [0, alpha[0], alpha[1], beta].into_iter().enumerate()
+        .filter(|(i, _)| mask & (1 << i) != 0).map(|(_, when)| when)
+        .min().unwrap_or(i64::MAX)
+}
+
 /// Each entry is a necessary upper signature for the relaxed calculation,
 /// not an equivalence of playable operators or a replacement in a witness.
 /// Both of the other seats may optimistically take the same signature.
@@ -433,6 +441,7 @@ pub struct CrewOrderClock {
     seconds: i64,
     stations: std::collections::BTreeMap<String, (usize, i64)>,
     synchronized: Option<Vec<i64>>,
+    required_legacy_mode: Option<(String, u8)>,
 }
 
 /// A lower mint-time envelope, used *only* under the verified natural
@@ -545,7 +554,12 @@ impl LongOrderBound {
             apply_mint_barriers(clock.uid, clock.opening_max, times, clock.mint_cap, alpha, beta)?
         } else { crew_eligibility(clock.uid, clock.opening_max, clock.mint_cap, alpha, beta)? };
         let mut times = vec![i64::MAX; clock.limit + 1];
-        times[stock + 1] = incoming.checked_div(rate)?;
+        let ready_to_complete = clock.required_legacy_mode.as_ref()
+            .filter(|(legacy, _)| legacy == slot)
+            .map_or(0, |(_, modes)| earliest_legacy_premium_mode(*modes, alpha, beta));
+        if ready_to_complete > clock.seconds { return Some(0); }
+        // Work and warmup may elapse in parallel.
+        times[stock + 1] = incoming.checked_div(rate)?.max(ready_to_complete);
         // Stock only increases before the next delivery. A retained earlier
         // same-visit projection therefore used no greater stock. The rate
         // saved before this visit can have been written at high stock, so
@@ -860,7 +874,15 @@ impl LongOrderBound {
         // elapsed work from the previous segment. Slice ordering is not a
         // physical event order; all IDs at the same boundary are available.
         let synchronized = may_synchronize.then(|| synchronized_mint_times(&first_mints, cycle.saturating_sub(1), seconds)).flatten();
-        Some(CrewOrderClock { uid, opening_max, mint_cap, limit, start, seconds, stations, synchronized })
+        Some(CrewOrderClock { uid, opening_max, mint_cap, limit, start, seconds, stations, synchronized, required_legacy_mode: None })
+    }
+
+    pub fn require_legacy_premium_mode(&self, clock: &mut CrewOrderClock) {
+        if clock.synchronized.is_some() {
+            if let Some((slot, _, mask)) = &self.legacy_premium_terminal_cap {
+                clock.required_legacy_mode = Some((slot.clone(), *mask));
+            }
+        }
     }
 
     /// Condition the range of possible fresh IDs on the minimum number
@@ -1370,7 +1392,14 @@ impl LongOrderBound {
                     || (beta && pick_count(*level, 0, 1, value) > 3)
                 {
                     imported_clocks += 1;
-                    legacy_location = Some((slot.clone(), stock.len(), room["buff"]["speed"].as_f64()));
+                    // Grant any fixed-rarity variant as well as the room's
+                    // ordinary distribution. The warmed distributions do
+                    // not depend on room rarity.
+                    let modes = u8::from((1..=3).any(|r| pick_count(r, 0, 0, value) > 3))
+                        | (u8::from(pick_count(3, 1, 0, value) > 3) << 1)
+                        | (u8::from(pick_count(3, 2, 0, value) > 3) << 2)
+                        | (u8::from(pick_count(3, 0, 1, value) > 3) << 3);
+                    legacy_location = Some((slot.clone(), stock.len(), room["buff"]["speed"].as_f64(), modes));
                 }
             }
         }
@@ -1541,14 +1570,14 @@ impl LongOrderBound {
         let legacy_premium_terminal_cap = (|| {
             if !consecutive_anchored_visits || opening_clock != start || durations.len() != 2
                 || imported_clocks != 1 || staffed { return None; }
-            let (slot, stock, old) = legacy_location?;
+            let (slot, stock, old, modes) = legacy_location?;
             let old = old?;
             if !old.is_finite() { return None; }
             let retained = (((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64).checked_add(1)?;
             let mut prefix = stock_rate_prefix(&speed.curve)?;
             prefix.iter_mut().for_each(|rate| *rate = (*rate).max(retained));
             let cap = fit_future_orders_with_history(&prefix, stock, durations[1], shortest, long)?;
-            Some((slot, cap))
+            Some((slot, cap, modes))
         })();
         let mut result = Self {
             holder,
@@ -1892,6 +1921,14 @@ mod tests {
         assert!(!bound.last_whole_work_cannot_replace_carry(0));
         state.set_f64(&["building", "rooms", "TRADING", "station", "next", "processPoint"], 2779.25).unwrap();
         assert!(!bound.cannot_keep_first_premium_station(&mut state, "station", 10, [28800; 2]));
+    }
+
+    #[test]
+    fn mandatory_legacy_mode_allows_any_optimistic_warmed_subset() {
+        assert_eq!(earliest_legacy_premium_mode(0b0001, [100, 200], 500), 0);
+        assert_eq!(earliest_legacy_premium_mode(0b1100, [100, 200], 500), 200);
+        assert_eq!(earliest_legacy_premium_mode(0b1000, [100, 200], i64::MAX), i64::MAX);
+        assert_eq!(earliest_legacy_premium_mode(0b1010, [100, 200], 50), 50);
     }
 
     #[test]

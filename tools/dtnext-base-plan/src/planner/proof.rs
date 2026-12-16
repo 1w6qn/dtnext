@@ -2563,7 +2563,8 @@ pub(super) fn run(
     let long_orders_report = envelope.as_ref().and_then(|env| env.long_orders.as_ref()).map(|bound| json!({
         "holder":bound.holder,"maxOrders":bound.max_orders,"ratesPer10000":bound.rates,
         "importedClocks":bound.imported_clocks,"fullOrdersByPeriod":bound.full_orders,
-        "deferredLegacyStationFullPremiumUpper":bound.legacy_premium_terminal_cap.as_ref().map(|(_, upper)| upper),
+        "deferredLegacyStationFullPremiumUpper":bound.legacy_premium_terminal_cap.as_ref().map(|(_, upper, _)| upper),
+        "legacyPremiumModeMask":bound.legacy_premium_terminal_cap.as_ref().map(|(_, _, modes)| modes),
         "firstMintCandidates":bound.first_mint_candidates,
         "firstVisitMintCapsAtUncoupledPremiumLimit":bound.first_joint_mint_caps, "firstVisitCrewPremiumLimit":bound.first_crew_premium_cap, "firstVisitSynchronizedMintCount":bound.first_synchronized_ids
     }));
