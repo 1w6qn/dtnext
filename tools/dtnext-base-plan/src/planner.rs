@@ -756,6 +756,22 @@ impl Model<'_> {
         enforce_production: bool,
         orundum_active: Option<bool>,
     ) -> Result<Option<Node>> {
+        self.evaluate_with_opening(parent, actions, shift, drone_budget, enforce_production, orundum_active, None)
+    }
+
+    /// The proof may inspect the settled same-time opening after all known
+    /// actions, before the costly full interval. Normal simulation never
+    /// supplies this strictly conservative predicate.
+    fn evaluate_with_opening(
+        &self,
+        parent: &Node,
+        actions: &[Action],
+        shift: Shift,
+        drone_budget: i64,
+        enforce_production: bool,
+        orundum_active: Option<bool>,
+        opening: Option<&mut dyn FnMut(&mut PlayerState) -> bool>,
+    ) -> Result<Option<Node>> {
         let Shift {
             start,
             end,
@@ -811,6 +827,7 @@ impl Model<'_> {
             return Ok(None);
         };
         if staff_rooms_changed > self.staff_limit(parent) { return Ok(None); }
+        if opening.is_some_and(|check| !check(state)) { return Ok(None); }
         next.staff_room_changes += staff_rooms_changed;
         let before_tick = drone_balance(state);
         self.tick(state, end)?;

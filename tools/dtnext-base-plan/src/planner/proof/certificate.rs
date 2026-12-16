@@ -126,14 +126,26 @@ impl Frame {
         shift: Shift,
         budget: i64,
     ) -> Result<Option<Node>> {
+        self.evaluate_with_opening(model, choice, shift, budget, None)
+    }
+
+    pub(super) fn evaluate_with_opening(
+        &self,
+        model: &mut Model<'_>,
+        choice: Choice,
+        shift: Shift,
+        budget: i64,
+        opening: Option<&mut dyn FnMut(&mut PlayerState) -> bool>,
+    ) -> Result<Option<Node>> {
         model.delivery_floor = choice.delivery_floor;
-        let mut child = model.evaluate(
+        let mut child = model.evaluate_with_opening(
             &self.node,
             &choice.actions,
             shift,
             budget,
             true,
             choice.orundum_active,
+            opening,
         )?;
         if let Some(node) = child.as_mut() {
             node.witness.append(choice);

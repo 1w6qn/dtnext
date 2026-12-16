@@ -242,7 +242,9 @@ pub(crate) fn scan(
                 // A supplied replayed seed may bound the cell from outside it.
                 results.push(json!({"scope": scope, "status":"witness", "complete": cell["complete"],
                     "evaluated": p["evaluated"], "lowerRank": rank, "upperRank": cell["upperRank"],
-                    "tailRadices": cell["tailRadices"]}));
+                    "tailRadices": cell["tailRadices"],
+                    "prunedPostActionFactoryChoices": p["prunedPostActionFactoryChoices"],
+                    "prunedJointFactoryRecipePrefixes": p["prunedJointFactoryRecipePrefixes"]}));
                 if best.as_ref().is_none_or(|(older, _)| numeric > *older) {
                     best = Some((numeric, report));
                 }
@@ -253,7 +255,9 @@ pub(crate) fn scan(
                         "cell scan returned a different infeasible cell");
                     remember(cell.radices, &mut shape, scope)?;
                     results.push(json!({"scope": scope, "status":"infeasible", "complete": true,
-                        "evaluated": cell.evaluated, "tailRadices": cell.tail_radices}));
+                        "evaluated": cell.evaluated, "tailRadices": cell.tail_radices,
+                        "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
+                        "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));
                 }
                 Err(error) => match error.downcast::<proof::UnfinishedCell>() {
                     Ok(cell) => {
@@ -262,7 +266,9 @@ pub(crate) fn scan(
                         let reason = cell.to_string();
                         remember(cell.radices, &mut shape, scope)?;
                         results.push(json!({"scope":scope, "status":"unknown", "complete":false,
-                            "reason":reason, "evaluated":cell.evaluated, "tailRadices":cell.tail_radices}));
+                            "reason":reason, "evaluated":cell.evaluated, "tailRadices":cell.tail_radices,
+                            "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
+                        "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));
                     }
                     Err(error) => {
                         let reason = error.to_string();
@@ -279,6 +285,8 @@ pub(crate) fn scan(
         "rootRecipeTrajectoryUpperRanks": preparation.recipe_diagnostics.borrow().as_ref().map(|v| &v["upperRanks"]),
         "rootRecipeMinimumOpeningRatesPer10000": preparation.recipe_diagnostics.borrow().as_ref()
             .map(|v| &v["minimumOpeningRatesPer10000"]),
+        "rootRecipeMinimumFirstRatesByPairPer10000": preparation.recipe_diagnostics.borrow().as_ref()
+            .map(|v| &v["minimumFirstRatesByPairPer10000"]),
         "rootRecipeMinimumFinalRatesPer10000": preparation.recipe_diagnostics.borrow().as_ref()
             .map(|v| &v["minimumFinalRatesPer10000"]),
         "results": results, "bestWitness": best.map(|(_, report)| report),

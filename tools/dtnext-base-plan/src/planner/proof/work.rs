@@ -23,6 +23,7 @@ pub(super) struct Work {
     gold: Batch,
     experience: Batch,
     product_work_suffixes: Vec<Option<Vec<(i64, i64)>>>,
+    observed_recipe_types: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +60,7 @@ pub(super) struct RecipeCases {
     pub(super) ranks: Vec<Option<candidates::Rank>>,
     pub(super) final_by_opening: Option<Vec<Vec<Option<candidates::Rank>>>>,
     pub(super) minimum_opening_rates: Option<Vec<Option<Vec<i64>>>>,
+    pub(super) minimum_first_rates_by_pair: Option<Vec<Vec<Option<Vec<i64>>>>>,
     pub(super) minimum_final_rates: Option<Vec<Vec<Option<Vec<i64>>>>>,
 }
 
@@ -73,6 +75,16 @@ fn minimum_opening_rate(
         .saturating_sub(i128::from(carry) + i128::from(second) + i128::from(duration)).max(0);
     let duration = i128::from(duration);
     i64::try_from(need.checked_add(duration - 1)? / duration).ok()
+}
+
+pub(super) fn filter_factory_pairs(paths: &[Option<Vec<i64>>], mut active: u32, station: usize, cap: i64) -> u32 {
+    if paths.len() > u32::BITS as usize { return active; }
+    for (i, rates) in paths.iter().enumerate() {
+        if rates.as_ref().and_then(|row| row.get(station)).is_some_and(|need| cap < *need) {
+            active &= !(1_u32 << i);
+        }
+    }
+    active
 }
 
 fn ceil_batches(output: i64, batch: Batch) -> Option<i64> {
@@ -131,7 +143,57 @@ fn product_work(
     result
 }
 
+pub(super) struct ObservedFactoryCaps {
+    pub(super) viable: bool,
+    pub(super) terminal_masks: Option<u32>,
+}
+
 impl Work {
+    pub(super) fn observed_factory_caps(
+        &self, state: &mut PlayerState, planned_mask: usize, start: i64, minimum: &[i64],
+        possible_pairs: Option<&[Option<Vec<i64>>]>,
+    ) -> ObservedFactoryCaps {
+        let unknown = || ObservedFactoryCaps { viable: true, terminal_masks: None };
+        if rules::accrue::building_clock(state) != Some(start) || minimum.len() != self.stations.len() {
+            return unknown();
+        }
+        let observed_mask = self.stations.iter().enumerate().try_fold(0_usize, |mask, (i, station)| {
+            let recipe = current_formula(state, &station.id)?;
+            let gold = self.observed_recipe_types.get(&recipe)?;
+            Some(mask | (usize::from(*gold) << i))
+        });
+        if observed_mask != Some(planned_mask) { return unknown(); }
+        let caps = self.stations.iter().map(|station| self.observed_factory_peak(state, &station.id, start))
+            .collect::<Vec<_>>();
+        let fits = |rates: &[i64]| rates.len() != caps.len() ||
+            rates.iter().zip(&caps).all(|(need, cap)| cap.is_none_or(|max| max >= *need));
+        let terminal_masks = possible_pairs.filter(|pairs| pairs.len() <= u32::BITS as usize)
+            .map(|pairs| pairs.iter().enumerate().fold(0_u32, |bits, (i, rates)| {
+                bits | if rates.as_ref().is_some_and(|row| fits(row)) { 1_u32 << i } else { 0 }
+            }));
+        ObservedFactoryCaps { viable: fits(minimum) && terminal_masks != Some(0), terminal_masks }
+    }
+
+    fn fresh_crew_peak(&self, team: &[i64]) -> Option<i64> {
+        team.iter().copied().filter(|&id| id > 0).try_fold(self.speed.opening_team_base, |sum, id| {
+            sum.checked_add(self.speed.opening_member_rates.get(&id).copied().flatten()?)
+        })
+    }
+
+    fn observed_factory_peak(&self, state: &mut PlayerState, id: &str, start: i64) -> Option<i64> {
+        if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start { return None; }
+        let team = room_ids(state, id);
+        if rules::manufacture::staffing_timeline_enabled(state) && team.iter().all(|&id| id <= 0) { return Some(0); }
+        let retained = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
+        if !retained.is_finite() { return None; }
+        let retained = ((1.0 + retained.max(0.0)) * SCALE as f64).ceil() as i64;
+        if retained > self.speed.single_rate { return None; }
+        // At this point the old team has already left. Later projection
+        // failures can only retain a value from this current team or this
+        // observed opening, not some larger hypothetical earlier write.
+        Some(retained.max(self.fresh_crew_peak(&team)?))
+    }
+
     pub(super) fn factory_index(&self, id: &str) -> Option<usize> {
         self.stations.iter().position(|room| room.id == id)
     }
@@ -147,14 +209,11 @@ impl Work {
         let old = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
         if !old.is_finite() { return None; }
         let initial = room_ids(state, id);
-        let crew = |team: &[i64]| team.iter().copied().filter(|&id| id > 0)
-            .try_fold(self.speed.opening_team_base, |sum, id| {
-                sum.checked_add(self.speed.opening_member_rates.get(&id).copied().flatten()?)
-            });
         // One same-time complete assignment. Other room assignments can
         // only remove members, so keep either peak and any older projection.
         let old_ceiling = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
-        Some(crew(&initial)?.max(crew(chosen)?).max(old_ceiling).min(self.speed.single_rate))
+        Some(self.fresh_crew_peak(&initial)?.max(self.fresh_crew_peak(chosen)?)
+            .max(old_ceiling).min(self.speed.single_rate))
     }
 
     /// Necessary rate for each first roster if the target requires almost
@@ -381,6 +440,8 @@ impl Work {
             gold: gold.unwrap_or(absent),
             experience: experience.unwrap_or(absent),
             product_work_suffixes,
+            observed_recipe_types: gold_recipes.into_iter().map(|id| (id, true))
+                .chain(experience_recipes.into_iter().map(|id| (id, false))).collect(),
         })
     }
 
@@ -480,6 +541,7 @@ impl Work {
             Some([ceil_batches(target.gold, self.gold)?, ceil_batches(target.experience, self.experience)?])
         });
         let mut minimum_opening_rates = needs.map(|_| vec![None::<Vec<i64>>; width]);
+        let mut minimum_first_rates_by_pair = needs.map(|_| vec![vec![None::<Vec<i64>>; width]; width]);
         let mut minimum_final_rates = needs.map(|_| vec![vec![None::<Vec<i64>>; width]; width]);
         let mut patterns = 0;
         'pattern: for code in 0..(1_usize << (levels * self.stations.len())) {
@@ -544,6 +606,9 @@ impl Work {
                         minimum_opening_rate(needs[i], local[i] - own, batch(gold).points, durations[0], carry, last)
                             .unwrap_or(0)
                     }).collect::<Vec<_>>();
+                    if let Some(per_pair) = &mut minimum_first_rates_by_pair {
+                        per_pair[opening_mask][final_mask] = Some(values.clone());
+                    }
                     let row = &mut table[opening_mask];
                     if let Some(prior) = row {
                         for (weakest, bound) in prior.iter_mut().zip(values) { *weakest = (*weakest).min(bound); }
@@ -562,7 +627,7 @@ impl Work {
                 }
             }
         }
-        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening, minimum_opening_rates, minimum_final_rates })
+        (patterns > 0).then_some(RecipeCases { patterns, ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates })
     }
 
     pub(super) fn opening_mask(&self, model: &Model<'_>, state: &mut PlayerState, actions: &[Action]) -> Option<usize> {
@@ -730,6 +795,17 @@ impl Work {
 #[cfg(test)]
 mod rate_tests {
     use super::*;
+
+    #[test]
+    fn room_caps_must_agree_on_one_terminal_recipe() {
+        let paths = [Some(vec![8, 0]), Some(vec![0, 8])];
+        // Both stationwise minimums are zero, but no single trajectory
+        // can use both caps at once. An unvisited station is unrestricted.
+        assert_eq!(filter_factory_pairs(&paths, 0b11, 0, 5), 0b10);
+        assert_eq!(filter_factory_pairs(&paths, 0b10, 1, 5), 0);
+        assert_eq!(filter_factory_pairs(&paths, 0b10, 1, 8), 0b10);
+        assert_eq!(filter_factory_pairs(&paths, 0b11, 2, 0), 0b11);
+    }
 
     #[test]
     fn minimum_first_rate_inverts_integer_work_with_and_without_carry() {
