@@ -119,6 +119,7 @@ fn recipe_trajectory_blocked(
 
 struct Frame {
     node: Node,
+    opening_action_prefix: RefCell<Option<OpeningPrefix>>,
     rooms: Vec<Roster>,
     choices: Vec<Vec<Action>>,
     choices_first: bool,
@@ -277,6 +278,7 @@ impl Frame {
         radix.extend([modes.len(), floors.len()]);
         Ok(Self {
             node,
+            opening_action_prefix: RefCell::new(None),
             rooms,
             choices,
             choices_first,

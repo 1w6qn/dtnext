@@ -140,6 +140,8 @@ impl Frame {
         opening: Option<&mut dyn FnMut(&mut PlayerState) -> bool>,
     ) -> Result<Option<Node>> {
         model.delivery_floor = choice.delivery_floor;
+        let mut opening_prefix = self.opening_action_prefix.borrow_mut();
+        let reuse_prefix = opening.is_some().then_some(&mut *opening_prefix);
         let mut child = model.evaluate_with_opening(
             &self.node,
             &choice.actions,
@@ -148,6 +150,7 @@ impl Frame {
             true,
             choice.orundum_active,
             opening,
+            reuse_prefix,
         )?;
         if let Some(node) = child.as_mut() {
             node.witness.append(choice);
