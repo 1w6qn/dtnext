@@ -594,7 +594,8 @@ impl Frame {
                                 let old = self.node.state.get_i64(&path("lastUpdateTime")).filter(|at| *at >= start)
                                     .and_then(|_| self.node.state.get_f64(&["building", "rooms", "TRADING", &room.id, "buff", "speed"]));
                                 let prior: Vec<i64> = room.current.iter().map(|&i| pool[i]).collect();
-                                if old.and_then(|speed| bound.crew_new_long_cap(&prior, &team, speed, seconds))
+                                let incoming = bound.required_locked_opening_work(&mut self.node.state, &room.id, start);
+                                if old.and_then(|speed| bound.crew_new_long_cap_after_incoming(&prior, &team, speed, seconds, incoming))
                                     .is_some_and(|jobs| jobs < need)
                                 {
                                     self.premium_crew_work_prunes = self.premium_crew_work_prunes.saturating_add(1);

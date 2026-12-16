@@ -418,7 +418,8 @@ impl Envelope {
                     let old = state.get_f64(&["building", "rooms", "TRADING", &room.id, "buff", "speed"]);
                     if start.is_none_or(|time| time < first.start) { return true; }
                     let prior = room_ids(&mut state, &room.id);
-                    old.and_then(|speed| long.crew_new_long_cap(&prior, chosen, speed, duration))
+                    let incoming = long.required_locked_opening_work(&mut state, &room.id, first.start);
+                    old.and_then(|speed| long.crew_new_long_cap_after_incoming(&prior, chosen, speed, duration, incoming))
                         .is_none_or(|n| i128::from(n) >= covers)
                 });
                 if queues_fit && crew_fits { stations.insert(room.id.clone()); }
@@ -640,10 +641,13 @@ impl Envelope {
                     Action::Assign(slot, crew) if slot == id => Some(crew.as_slice()),
                     _ => None,
                 }).unwrap_or(&prior);
+                let vacant = desired.iter().all(|&w| w <= 0);
+                let exact_vacancy = vacant && opening_clock == Some(shifts[0].start);
+                let opening_lock_blocks = visits == 1 && (exact_vacancy || holder.is_some_and(|h| prior.contains(&h)))
+                    && rules::trading::has_blocking_opening_lock(&mut top.state, id, shifts[0].start);
                 if let Some(person) = holder {
                     if desired.contains(&person) { final_holder_slot = Some(id.as_str()); }
-                    prior_holder |= prior.contains(&person)
-                        && !(visits == 1 && rules::trading::has_blocking_opening_lock(&mut top.state, id, shifts[0].start));
+                    prior_holder |= prior.contains(&person) && !opening_lock_blocks;
                 }
                 let room = top.state.get(&["building", "rooms", "TRADING", id]);
                 let stock = room.as_ref().and_then(|r| r["stock"].as_array());
@@ -657,12 +661,17 @@ impl Envelope {
                 });
                 if !valid_pending { anchored = false; continue; }
                 let (mut cash, mut premiums) = (0_i64, 0_i64);
-                for order in stock.unwrap().iter().chain(pending.iter()).filter_map(|o| gold_order(id, o)) {
+                // Empty, idle-enabled rooms cannot work on a positive
+                // pending order after the same-time assignment. Closing a
+                // stock delivery at visit time does not add any elapsed work.
+                // The root imported premium allowance is separate.
+                let payable_pending = pending.as_ref().filter(|_| !(exact_vacancy && opening_lock_blocks));
+                for order in stock.unwrap().iter().chain(payable_pending).filter_map(|o| gold_order(id, o)) {
                     cash = cash.saturating_add(order.lmd.max(0));
                     premiums += i64::from(order.lmd > model.tick.trading.gold_rate.saturating_mul(order.cost));
                 }
                 premium_on_hand = premium_on_hand.saturating_add(premiums);
-                let room_capped = if desired.iter().all(|&w| w <= 0) {
+                let room_capped = if vacant {
                     let not_due_at_opening = opening_clock.is_some_and(|latest| latest >= shifts[0].start)
                         && room.as_ref().and_then(|r| r["next"]["processPoint"].as_f64()).is_some_and(|p| p.is_finite() && p > 0.0);
                     // A legacy zero-point clock can complete while settling an earlier
