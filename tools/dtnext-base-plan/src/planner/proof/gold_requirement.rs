@@ -80,7 +80,7 @@ pub(super) struct OpeningPremium {
     pub(super) final_new_required: Option<i64>,
     pub(super) first_new_required: i64,
     pub(super) requires_fresh_boundary_lock: bool,
-    pub(super) busy_manufacturers: usize,
+    pub(super) busy_manufacturers: BTreeSet<i64>,
 }
 
 impl OpeningPremium {
@@ -531,7 +531,7 @@ mod tests {
             holder: 11,
             stations: ["late".into(), "fast".into()].into(),
             final_new_required: None,
-            first_new_required: 0, requires_fresh_boundary_lock: false, busy_manufacturers: 0,
+            first_new_required: 0, requires_fresh_boundary_lock: false, busy_manufacturers: [5].into(),
             cannot_keep_second: ["late".into()].into(),
         };
         let mut state = super::PlayerState::from_save_str(r#"{"building":{"roomSlots":{
