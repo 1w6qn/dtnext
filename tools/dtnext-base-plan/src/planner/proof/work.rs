@@ -104,6 +104,62 @@ fn product_work(
 }
 
 impl Work {
+    /// Necessary rate for each first roster if the target requires almost
+    /// every producible bar. Prior ready output is accounted by Envelope.
+    pub(super) fn gold_opening_min_rate(
+        &self, model: &Model<'_>, state: &mut PlayerState, shifts: &[Shift], required: i64,
+    ) -> Option<i64> {
+        let [first, second] = shifts else { return None; };
+        if required <= 0 || !first.can_plan() || !second.can_plan() || !first.visit_at_end
+            || !second.visit_at_end || first.end != second.start || self.stations.len() != 3
+            || self.gold.output != 1 || rules::accrue::building_clock(state) != Some(first.start)
+        {
+            return None;
+        }
+        let (d0, d1) = (first.end.checked_sub(first.start)?, second.end.checked_sub(second.start)?);
+        if d0 <= 0 || d1 <= 0 { return None; }
+        let unit = i128::from(self.gold.points) * i128::from(SCALE);
+        let second_rate = i128::from(self.speed.single_rate.checked_add(1)?);
+        let mut capacity = Vec::with_capacity(3);
+        for station in &self.stations {
+            if !station.gold { return None; }
+            let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
+            if state.get_i64(&path("lastUpdateTime"))? < first.start { return None; }
+            let progress = state.get_f64(&path("processPoint"))?;
+            if !progress.is_finite() || !(0.0..=1e9).contains(&progress) { return None; }
+            let current = current_formula(state, &station.id)?;
+            let room = model.rooms.iter().find(|r| r.id == station.id)?;
+            if !std::iter::once(&current).chain(&room.production.options).chain(&room.production.mandatory)
+                .all(|id| model.formulas.get(id).is_some_and(|f| {
+                    f.item_id == GOLD_BAR || model.exp_items.contains_key(&f.item_id)
+                }))
+            {
+                return None;
+            }
+            let credit = if model.formulas.get(&current)?.item_id == GOLD_BAR {
+                (progress * SCALE as f64).ceil() as i128
+            } else { 0 };
+            let both = (i128::from(d0.checked_add(d1)?) * second_rate + credit) / unit;
+            let either = (i128::from(d0.max(d1)) * second_rate + credit) / unit;
+            capacity.push((both, either, credit));
+        }
+        let total: i128 = capacity.iter().map(|&(both, _, _)| both).sum();
+        let required = i128::from(required);
+        if required > total { return None; }
+        let mut minimum = i64::MAX;
+        for (both, either, credit) in capacity {
+            let necessary = required - (total - both);
+            // If just one Gold period suffices here, there is no proof
+            // that the final opening crew runs this product.
+            if necessary <= either { return None; }
+            let missing = necessary * unit - credit - i128::from(d1) * second_rate - i128::from(d0);
+            if missing <= 0 { return None; }
+            let rate = (missing + i128::from(d0) - 1) / i128::from(d0);
+            minimum = minimum.min(i64::try_from(rate).ok()?);
+        }
+        Some(minimum)
+    }
+
     // 每班每站只用一种配方。给定作战记录批数，保留最多能同时生产的赤金批数。
     // 总工时界仍会在合并后约束实际批数，因此每站也允许少生产一些记录。
     fn station_frontier(

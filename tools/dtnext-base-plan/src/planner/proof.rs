@@ -8,6 +8,7 @@ use std::{
 mod certificate;
 mod envelope;
 mod guide;
+mod gold_requirement;
 mod journal;
 mod work;
 
@@ -19,6 +20,7 @@ struct Roster {
     id: String,
     production: bool,
     manufacturing: bool,
+    control: bool,
     // 每个座位记录原干员在人员池中的位置。枚举时先尝试原班表。
     current: Vec<usize>,
 }
@@ -46,6 +48,8 @@ struct Frame {
     choices: Vec<Vec<Action>>,
     choices_first: bool,
     cell: Vec<usize>,
+    opening_gold: Option<gold_requirement::GoldRequirement>,
+    gold_role_prunes: usize,
     digits: Vec<usize>,
     radix: Vec<usize>,
     floors: Vec<i64>,
@@ -106,6 +110,7 @@ impl Frame {
                         id: r.id.clone(),
                         production: matches!(r.kind.as_str(), "MANUFACTURE" | "TRADING"),
                         manufacturing: r.kind == "MANUFACTURE",
+                        control: r.kind == "CONTROL",
                         current,
                     });
                     radix.extend(std::iter::repeat_n(pool.len(), r.seats));
@@ -168,6 +173,8 @@ impl Frame {
             choices,
             choices_first,
             cell: Vec::new(),
+            opening_gold: None,
+            gold_role_prunes: 0,
             digits: vec![0; radix.len()],
             radix,
             floors,
@@ -245,15 +252,37 @@ impl Frame {
         last
     }
 
+    fn witness_meets_gold_roles(&self, choice: &Choice, pool: &[i64], gold: &gold_requirement::GoldRequirement) -> bool {
+        let mut controller = false;
+        let mut hunters = 0;
+        for room in &self.rooms {
+            let chosen = choice.actions.iter().find_map(|action| match action {
+                Action::Assign(slot, ids) if slot == &room.id => Some(ids.clone()),
+                _ => None,
+            }).unwrap_or_else(|| room.current.iter().map(|&i| pool[i]).collect());
+            controller |= room.control && chosen.contains(&gold.controller);
+            if room.manufacturing {
+                if !gold.factory_can_reach(chosen.iter().copied(), 0, |_| false) { return false; }
+                hunters += chosen.iter().filter(|id| gold.hunters.contains(*id)).count();
+            }
+        }
+        controller && hunters >= gold.min_hunters
+    }
+
     fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool) -> Option<(Choice, Option<Vec<usize>>)> {
         'candidate: while !self.done {
             let mut used = BTreeSet::new();
             let mut staff = Vec::new();
             let mut index = self.staff_offset();
+            let mut gold = self.opening_gold.as_ref().map(|req| {
+                let across = |kind: fn(&Roster) -> bool|
+                    self.rooms.iter().filter(|r| kind(r)).map(|r| r.current.len()).sum::<usize>();
+                (req.min_hunters, across(|r| r.manufacturing), across(|r| r.control), false)
+            });
             for room in &self.rooms {
                 let mut team = Vec::with_capacity(room.current.len());
                 let mut changed = false;
-                for &old in &room.current {
+                for (seat, &old) in room.current.iter().enumerate() {
                     let digit = self.digits[index];
                     let pick = if digit == 0 {
                         old
@@ -267,7 +296,30 @@ impl Frame {
                         self.advance(index);
                         continue 'candidate;
                     }
-                    team.push(pool[pick]);
+                    let id = pool[pick];
+                    let impossible = gold.as_mut().zip(self.opening_gold.as_ref())
+                        .is_some_and(|((need, manufacturing_left, control_left, controller_found), req)| {
+                            if room.manufacturing {
+                                *manufacturing_left -= 1;
+                                if req.hunters.contains(&id) { *need = need.saturating_sub(1); }
+                            }
+                            if room.control {
+                                *control_left -= 1;
+                                *controller_found |= id == req.controller;
+                            }
+                            *need > *manufacturing_left || (!*controller_found && *control_left == 0) ||
+                                (!room.control && id == req.controller)
+                        });
+                    let slow = room.manufacturing && self.opening_gold.as_ref().is_some_and(|req| {
+                        !req.factory_can_reach(team.iter().copied().chain([id]), room.current.len() - seat - 1,
+                            |id| pool.binary_search(&id).is_ok_and(|position| !used.contains(&position)))
+                    });
+                    if impossible || slow {
+                        self.gold_role_prunes = self.gold_role_prunes.saturating_add(1);
+                        self.advance(index);
+                        continue 'candidate;
+                    }
+                    team.push(id);
                     index += 1;
                 }
                 if changed {
@@ -331,6 +383,7 @@ pub(crate) struct EmptyCell {
     pub(crate) prefix: Vec<usize>,
     pub(crate) radices: Vec<usize>,
     pub(crate) evaluated: usize,
+    pub(crate) gold_role_prunes: usize,
 }
 
 impl std::fmt::Display for EmptyCell {
@@ -346,6 +399,7 @@ impl EmptyCell {
         json!({"kind": "infeasible_root_proof_cell", "provenOptimal": false,
             "optimalityProof": {"complete": false, "primaryObjectiveProven": false,
                 "termination": "cell_exhausted", "evaluated": self.evaluated,
+                "prunedGoldRolePrefixes": self.gold_role_prunes,
                 "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.prefix,
                     "radices": self.radices, "complete": true, "infeasible": true}}})
     }
@@ -481,6 +535,8 @@ pub(super) fn run(
     let envelope = (!unpruned)
         .then(|| envelope::Envelope::new(model, &mut initial.state.fork(), shifts))
         .flatten();
+    let opening_gold = envelope.as_ref().filter(|_| order == 4)
+        .and_then(|env| env.gold_opening_requirement(model, &initial, shifts, &pool));
     let mut ceiling = envelope
         .as_ref()
         .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true, None));
@@ -489,7 +545,7 @@ pub(super) fn run(
             let mut frame = Frame::with_order(model, initial.fork(), &pool, shifts[0], terminal(0), order)?;
             frame.enter_cell(&root_cell)?;
             return Err(EmptyCell { version: order, binding, prefix: root_cell,
-                radices: frame.radix, evaluated: 0 }.into());
+                radices: frame.radix, evaluated: 0, gold_role_prunes: 0 }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -704,6 +760,14 @@ pub(super) fn run(
         stack[0].enter_cell(&root_cell)?;
     }
     let cell_radices = scoped.then(|| stack[0].radix.clone());
+    if let Some(req) = &opening_gold {
+        if let Some(witness) = &incumbent.best {
+            let choices = witness.witness.choices();
+            ensure!(choices.first().is_some_and(|choice| stack[0].witness_meets_gold_roles(choice, &pool, req)),
+                "verified witness contradicts the Gold opening requirement");
+        }
+        stack[0].opening_gold = Some(req.clone());
+    }
     if let Some(progress) = retained {
         for (i, choice) in progress.path.iter().enumerate() {
             let parent = stack.last().unwrap();
@@ -720,6 +784,7 @@ pub(super) fn run(
         }
     }
     let mut budget_ceiling = None;
+    let mut gold_role_prunes = 0_usize;
     let mut cutoff = "budget";
     while !stack.is_empty() {
         let depth = stack.len() - 1;
@@ -768,6 +833,7 @@ pub(super) fn run(
         let grouped = recipe_prefix.is_some() || !factory_prefix.is_empty() || production_prefix.is_some();
         let Some((choice, ticket)) = frame.next_with_cursor(&pool, remaining_staff, grouped) else {
             let completed = stack.pop().unwrap();
+            gold_role_prunes = gold_role_prunes.saturating_add(completed.gold_role_prunes);
             if !unpruned {
                 if cache.len() == 256 {
                     cache.pop_front();
@@ -924,6 +990,7 @@ pub(super) fn run(
         }
     }
     let exhausted = stack.is_empty();
+    gold_role_prunes = gold_role_prunes.saturating_add(stack.first().map_or(0, |f| f.gold_role_prunes));
     let complete = exhausted && !resume && !scoped;
     let cell_complete = scoped && exhausted;
     let frontier = stack.last().filter(|_| !scoped).map(|last| Frontier {
@@ -1001,7 +1068,7 @@ pub(super) fn run(
     }
     if cell_complete && best.is_none() {
         return Err(EmptyCell { version: order, binding, prefix: root_cell,
-            radices: cell_radices.expect("scoped frame has radices"), evaluated }.into());
+            radices: cell_radices.expect("scoped frame has radices"), evaluated, gold_role_prunes }.into());
     }
     let best = best.ok_or_else(|| {
         if resume && exhausted {
@@ -1011,7 +1078,10 @@ pub(super) fn run(
         }
         if !complete {
             return anyhow::anyhow!(
-                "proof stopped at the {cutoff} limit after {evaluated} evaluations without a feasible witness; feasibility unknown"
+                "proof stopped at the {cutoff} limit after {evaluated} evaluations without a feasible witness; feasibility unknown{}",
+                if gold_role_prunes == 0 { String::new() } else {
+                    format!(" ({gold_role_prunes} opening prefixes excluded by the Gold requirement)")
+                }
             );
         }
         anyhow::anyhow!(
@@ -1075,6 +1145,7 @@ pub(super) fn run(
     report["prunedOpeningFactoryPrefixes"] = json!(opening_cohort_pruned);
     report["prunedPartialFactoryPrefixes"] = json!(partial_factory_pruned);
     report["prunedProductionPrefixes"] = json!(production_cohort_pruned);
+    report["prunedGoldRolePrefixes"] = json!(gold_role_prunes);
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);
@@ -1086,6 +1157,10 @@ pub(super) fn run(
     report["rootUpperRank"] = json!(ceiling.as_ref().map(|root| rank_value(root.rank)));
     report["zeroActionSplit"] = json!(zero_action_split);
     report["timeLimitMs"] = json!(time_limit_ms);
+    report["openingGoldRequirement"] = json!(opening_gold.as_ref().map(|req| json!({
+        "firstRatePer10000": req.first_rate, "minimumHunters": req.min_hunters,
+        "candidateHunters": req.hunters.len(), "huntControllerRequired": true
+    })));
     report["proofElapsedMs"] = json!(started.elapsed().as_millis() as u64);
     if let Some(bounds) = &envelope {
         report["workUnavailableReason"] = json!(bounds.work_unavailable);

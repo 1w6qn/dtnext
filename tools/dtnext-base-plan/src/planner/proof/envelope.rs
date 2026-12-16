@@ -352,6 +352,45 @@ impl Envelope {
         Some(bounds)
     }
 
+    pub(super) fn gold_opening_requirement(
+        &self, model: &Model<'_>, opening: &Node, shifts: &[Shift], pool: &[i64],
+    ) -> Option<super::gold_requirement::GoldRequirement> {
+        if model.options.min_lmd <= 0 || self.price <= 0 || model.staff_limit(opening) == 0
+            || model.rooms.iter().filter(|r| r.kind == "CONTROL" && r.auto_assignment).count() != 1
+            || model.rooms.iter().any(|r| r.kind == "MANUFACTURE" && (!r.auto_assignment || r.seats != 3))
+        {
+            return None;
+        }
+        let work = self.work.as_ref()?;
+        let profile = work.speed.opening_gold_crews.as_ref()?;
+        let premium = i128::from(self.imported_premium) + i128::from(self.premium) * (shifts.len() as i128)
+            + i128::from(self.long_orders.as_ref()?.max_orders) * i128::from(self.long_bonus?);
+        let shortfall = i128::from(model.options.min_lmd) - i128::from(opening.lmd) - premium;
+        if shortfall <= 0 { return None; }
+        // With supported fixed gold orders, new ordinary orders pay the
+        // content-pack unit price. Imported surplus and long premiums are
+        // already charged above. self.price is the looser fallback price
+        // used when order classes cannot be separated.
+        let price = i128::from(model.tick.trading.gold_rate);
+        if price <= 0 { return None; }
+        let spend = (shortfall + price - 1) / price;
+        let mut state = opening.state.fork();
+        let mut ready = 0_i128;
+        for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+            let id = current_formula(&mut state, &room.id)?;
+            let formula = model.formulas.get(&id)?;
+            if formula.item_id == GOLD_BAR {
+                let n = state.get_i64(&["building", "rooms", "MANUFACTURE", &room.id, "outputSolutionCnt"])
+                    .unwrap_or(0).max(0);
+                ready = ready.checked_add(i128::from(n) * i128::from(formula.count.max(0)))?;
+            }
+        }
+        let keep = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
+        let needed = i64::try_from(spend + i128::from(keep) - i128::from(opening.bars) - ready).ok()?;
+        let rate = work.gold_opening_min_rate(model, &mut state, shifts, needed)?;
+        super::gold_requirement::necessary(profile, pool, rate)
+    }
+
     fn remaining_premiums(
         &self,
         model: &Model<'_>,

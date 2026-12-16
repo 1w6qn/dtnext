@@ -18,6 +18,20 @@ fn mixed_opening_rate(fresh: &[i64], opening: &[i64], stale: usize, single: i64,
     best.min(single.saturating_mul(rooms as i64))
 }
 
+/// Optimistic rate ingredients for a first Gold shift. No current team is
+/// required to reach these rates; they only rule out lower-performing cases.
+pub struct GoldCrewBound {
+    pub prior_peak: i64,
+    pub base: i64,
+    pub ordinary_control: i64,
+    pub hunt_control: i64,
+    pub hunt_per: i64,
+    pub hunt_cap: i64,
+    pub hunt_holder: i64,
+    /// (worker ID, nonnegative fresh upper contribution, hunter membership).
+    pub workers: Vec<(i64, i64, bool)>,
+}
+
 pub struct ManufactureSpeedCeiling {
     /// 包含基础工时，按万分之一生产点/秒向上取整。
     pub total_rate: i64,
@@ -29,6 +43,7 @@ pub struct ManufactureSpeedCeiling {
     pub retained_rooms: usize,
     pub opening_team_base: i64,
     pub opening_member_rates: BTreeMap<i64, Option<i64>>,
+    pub opening_gold_crews: Option<GoldCrewBound>,
     pub control: Vec<i64>,
     pub control_gold: Vec<i64>,
     pub production: Vec<i64>,
@@ -302,7 +317,10 @@ impl Context<'_> {
             }
         }
         // 此技能在岗时整个房间走旧速度分支，涣散时则没有任何在岗技能。
-        Some((if retained { 0.0 } else { total }, retained))
+        // The recognized malformed p-empty buff contributes zero on any
+        // successful fresh write. Preserve other known effects separately;
+        // the previous-room projection is still a distinct possibility.
+        Some((total, retained))
     }
 }
 
@@ -421,7 +439,7 @@ pub fn manufacture_speed_ceiling(
         members: seats as i64,
     };
     let mut opening = old
-        .into_iter()
+        .iter().copied()
         .map(|s| ((1.0 + s) * 10000.0).ceil() as i64)
         .collect::<Vec<_>>();
     opening.sort_unstable_by(|a, b| b.cmp(a));
@@ -452,8 +470,9 @@ pub fn manufacture_speed_ceiling(
         let mut automation = Vec::new();
         let mut retained = 0;
         let mut team_caps = BTreeMap::new();
+        let mut all_fresh_caps = BTreeMap::new();
         for (&inst, buffs) in ids.iter().zip(&workers) {
-            let (mut value, stale) = ctx.member(buffs).ok_or_else(|| {
+            let (known, stale) = ctx.member(buffs).ok_or_else(|| {
                 buffs
                     .iter()
                     .find(|b| ctx.member(std::slice::from_ref(b)).is_none())
@@ -465,12 +484,15 @@ pub fn manufacture_speed_ceiling(
             retained += usize::from(stale);
             // 存档可包含晚于内容包的干员。实际投影只对能解析姓名的成员计算具名联动。
             let name = character_name(package, &chars[&inst]);
-            value += name
-                .and_then(|name| links.manufacture_speed.get(name))
-                .copied()
-                .unwrap_or_default()
-                .max(0.0);
-            team_caps.insert(inst, (!stale).then_some((value.max(0.0) * 10000.0 + 0.5).ceil() as i64));
+            let named = name.and_then(|name| links.manufacture_speed.get(name))
+                .copied().unwrap_or_default().max(0.0);
+            let rate = ((known + named).max(0.0) * 10000.0 + 0.5).ceil() as i64;
+            all_fresh_caps.insert(inst, rate);
+            team_caps.insert(inst, (!stale).then_some(rate));
+            // A malformed buff may retain the old projection; when the
+            // rest of a fresh projection is valid, its other effects must
+            // still be credited. Both possibilities are upper bounds.
+            let value = known + named;
             let hunter = name.is_some_and(|name| names.iter().any(|n| n == name));
             if links.manufacture_speed.is_empty()
                 && buffs.iter().any(|b| facility_family(&b.buff_id))
@@ -536,7 +558,7 @@ pub fn manufacture_speed_ceiling(
         let rates = (0..=rooms).map(fresh).collect::<Vec<_>>();
         let center_peak = control.hunt.as_ref().map_or(control.speed, |h| control.speed.max(h.control_speed + h.cap));
         let team_base = ((base + center_peak) * 10000.0 + 0.5).ceil() as i64;
-        Ok((rates, retained.min(rooms), automation, normal, team_base, team_caps))
+        Ok((rates, retained.min(rooms), automation, normal, team_base, team_caps, all_fresh_caps))
     };
     let types = |recipes: &BTreeSet<String>| {
         recipes
@@ -547,26 +569,61 @@ pub fn manufacture_speed_ceiling(
             .ok_or("缺少配方关联的技能类型")
     };
     let all_types = types(recipes)?;
-    let (fresh, retained_rooms, automation, normal, opening_team_base, opening_member_rates) =
+    let (fresh, retained_rooms, automation, normal, opening_team_base, opening_member_rates, fresh_caps) =
         profile(all_types.clone())?;
     let single_rate = fresh[1].max(opening[0]);
     let joint = |rates: &[i64], n: usize| mixed_opening_rate(rates, &opening, retained_rooms, single_rate, n);
     let total_rate = joint(&fresh, rooms);
     // A retained rate need not match its current recipe. For fresh rates,
     // use only the actual formula types for the product being bounded.
-    let product_rates = |recipes: &BTreeSet<String>| -> Result<Vec<i64>, String> {
+    let product_rates = |recipes: &BTreeSet<String>| -> Result<(Vec<i64>, BTreeMap<i64, i64>), String> {
         if recipes.is_empty() {
-            return Ok(vec![0; rooms + 1]);
+            return Ok((vec![0; rooms + 1], BTreeMap::new()));
         }
         let product_types = types(recipes)?;
         if product_types == all_types {
-            return Ok((0..=rooms).map(|n| joint(&fresh, n)).collect());
+            return Ok(((0..=rooms).map(|n| joint(&fresh, n)).collect(), fresh_caps.clone()));
         }
-        let (rates, ..) = profile(product_types)?;
-        Ok((0..=rooms).map(|n| joint(&rates, n)).collect())
+        let (rates, _, _, _, _, _, members) = profile(product_types)?;
+        Ok(((0..=rooms).map(|n| joint(&rates, n)).collect(), members))
     };
-    let gold_rates = product_rates(gold_recipes)?;
-    let experience_rates = product_rates(experience_recipes)?;
+    let (gold_rates, gold_caps) = product_rates(gold_recipes)?;
+    let (experience_rates, _) = product_rates(experience_recipes)?;
+    let opening_gold_crews = (|| {
+        let hunt = control.hunt.as_ref()?;
+        let group = term_member_names(package, "cc.g.abyssal");
+        if group.is_empty() || gold_caps.is_empty() || seats > 3 || rooms != 3 {
+            return None;
+        }
+        let is_hunter = |id: &i64| chars.get(id).and_then(|c| character_name(package, c))
+            .is_some_and(|n| group.iter().any(|g| n == g));
+        let controls = slots.iter().filter(|s| s.1 == "CONTROL").collect::<Vec<_>>();
+        if controls.len() != 1 || controls[0].3.contains(&hunt.holder)
+            || slots.iter().filter(|s| s.1 == "MANUFACTURE").flat_map(|s| &s.3).any(is_hunter)
+        {
+            return None;
+        }
+        let fixed_rooms = slots.iter().filter(|s| s.1 == "MANUFACTURE");
+        let ordinary_control = (control.speed * 10000.0).ceil() as i64;
+        let hunt_control = (hunt.control_speed * 10000.0).ceil() as i64;
+        let base = ((1.0 + basic_speed_buff(package, "MANUFACTURE")
+            .unwrap_or(ROOM_SPEEDS[0].3).max(0.0) * seats as f64) * 10000.0 + 0.5).ceil() as i64;
+        // Before the one canonical replacement, only a subset of the
+        // original crew can run. Initial factories contain no hunters;
+        // formulas and global resources already use all-configured maxima.
+        let prior_peak = fixed_rooms.zip(old).try_fold(0_i64, |peak, (slot, saved)| {
+            let saved = ((1.0 + saved) * 10000.0).ceil() as i64;
+            let projected = slot.3.iter().try_fold(base.checked_add(ordinary_control.max(hunt_control))?, |sum, id| {
+                sum.checked_add(*fresh_caps.get(id)?)
+            })?;
+            Some(peak.max(saved).max(projected))
+        })?;
+        Some(GoldCrewBound { prior_peak, base, ordinary_control, hunt_control,
+            hunt_per: (hunt.per * 10000.0).ceil() as i64, hunt_cap: (hunt.cap * 10000.0).ceil() as i64,
+            hunt_holder: hunt.holder,
+            workers: gold_caps.into_iter().map(|(id, gain)| (id, gain, is_hunter(&id))).collect(),
+        })
+    })();
     Ok(ManufactureSpeedCeiling {
         total_rate,
         single_rate,
@@ -575,6 +632,7 @@ pub fn manufacture_speed_ceiling(
         retained_rooms,
         opening_team_base,
         opening_member_rates,
+        opening_gold_crews,
         control: control.team,
         control_gold: control.gold_team,
         automation: automation.into_iter().map(|p| p.0).collect(),
