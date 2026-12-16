@@ -312,6 +312,7 @@ pub struct LongOrderBound {
 struct WarmSeat {
     roles: u8,
     gain: i64,
+    stock_gain: [i64; 2],
     head: i64,
 }
 
@@ -323,16 +324,18 @@ pub struct CrewSeatCatalog {
     clock: CrewOrderClock,
     saved_rate: i64,
     historical_rate: Option<i64>,
+    initial_stock_gain: [i64; 2],
     by_profile: [BTreeMap<WarmSeat, Vec<i64>>; 3],
     by_staff: [BTreeMap<i64, WarmSeat>; 3],
     // Memoize only this station's fixed nominal rate/warmup theorem,
     // never a search state or proof about operators' identities.
-    job_caps: std::cell::RefCell<BTreeMap<(i64, [i64; 2], i64), Option<i64>>>,
+    job_caps: std::cell::RefCell<BTreeMap<(i64, [i64; 2], i64, [i64; 2]), Option<i64>>>,
 }
 
 impl WarmSeat {
     fn coverage(self, other: Self) -> bool {
         self.roles == other.roles && self.gain >= other.gain && self.head >= other.head
+            && self.stock_gain.into_iter().zip(other.stock_gain).all(|(a, b)| a >= b)
     }
 
     fn windows(team: [Self; 3]) -> ([i64; 2], i64) {
@@ -428,17 +431,18 @@ impl LongOrderBound {
                 possible_warmup_headstart(state, &key, start).min(WARMUP_BETA_SECONDS)
             } else { 0 }
         };
-        Some(WarmSeat { roles, gain, head })
+        let stock_gain = self.speed.member_stock.get(&id).copied().unwrap_or([gain, 0]);
+        Some(WarmSeat { roles, gain, stock_gain, head })
     }
 
     fn orders_for_windows(&self, clock: &CrewOrderClock, slot: &str, rate: i64,
         warmup: ([i64; 2], i64)) -> Option<i64>
     {
-        self.orders_for_stock_windows(clock, slot, rate, None, warmup)
+        self.orders_for_stock_windows(clock, slot, rate, None, None, warmup)
     }
 
     fn orders_for_stock_windows(&self, clock: &CrewOrderClock, slot: &str, rate: i64,
-        saved: Option<i64>, warmup: ([i64; 2], i64)) -> Option<i64>
+        saved: Option<i64>, stock_teams: Option<(i64, [i64; 2], [i64; 2])>, warmup: ([i64; 2], i64)) -> Option<i64>
     {
         let &(stock, incoming) = clock.stations.get(slot)?;
         if rate <= 0 { return None; }
@@ -457,10 +461,21 @@ impl LongOrderBound {
         // crew peak to keep its estimate conservative.
         let rates = if let Some(saved) = saved {
             if self.speed.curve.len() != clock.limit + 1 { return None; }
-            self.speed.curve.iter().map(|&(any, _)| {
-                let bounded = rate.min(any.max(saved).saturating_add(1));
-                (bounded, bounded)
-            }).collect()
+            let limit = i64::try_from(clock.limit).ok()?;
+            self.speed.curve.iter().enumerate().map(|(stock, &(any, _))| {
+                let upper_with_history = any.max(saved);
+                let actual_crew = if let Some((base, before, chosen)) = stock_teams {
+                    let stock = i64::try_from(stock).ok()?;
+                    // For cap L >= 1 and stock n >= 0, n + |L-n| is
+                    // at most max(L,2*n-1), hence max(Lmax,2*n-1).
+                    let exposure = limit.max(2 * stock - 1);
+                    let at_stock = |profile: [i64; 2]| base.checked_add(profile[0])?
+                        .checked_add(profile[1].checked_mul(exposure)?);
+                    upper_with_history.min(saved.max(at_stock(before)?).max(at_stock(chosen)?))
+                } else { upper_with_history };
+                let bounded = rate.min(actual_crew.saturating_add(1));
+                Some((bounded, bounded))
+            }).collect::<Option<Vec<_>>>()?
         } else { vec![(rate, rate); clock.limit + 1] };
         fit_long_orders(&rates, stock + 1, Some(&times), clock.seconds,
             self.shortest.checked_sub(1)?, self.long.checked_sub(1)?, Some(&ready))
@@ -482,7 +497,8 @@ impl LongOrderBound {
                 if id != self.holder { by_profile[seat].entry(profile).or_default().push(id); }
             }
         }
-        Some(CrewSeatCatalog { slot: slot.to_owned(), clock: clock.clone(), saved_rate, historical_rate, by_profile, by_staff, job_caps: Default::default() })
+        let initial_stock_gain = self.stock_gains(&initial)?;
+        Some(CrewSeatCatalog { slot: slot.to_owned(), clock: clock.clone(), saved_rate, historical_rate, initial_stock_gain, by_profile, by_staff, job_caps: Default::default() })
     }
 
     pub fn partial_warm_holder_cap(
@@ -521,10 +537,13 @@ impl LongOrderBound {
                     let rate = self.speed.base.checked_add(holder.gain)?.checked_add(x.gain)?
                         .checked_add(y.gain)?.max(catalog.saved_rate).checked_add(1)?;
                     let (alpha, beta) = WarmSeat::windows([holder, x, y]);
-                    let key = (rate, alpha, beta);
+                    let stock_gain = [holder, x, y].iter().try_fold([0_i64; 2], |s, seat|
+                        Some([s[0].checked_add(seat.stock_gain[0])?, s[1].checked_add(seat.stock_gain[1])?]))?;
+                    let key = (rate, alpha, beta, stock_gain);
                     let cached = catalog.job_caps.borrow().get(&key).copied();
                     let cap = if let Some(known) = cached { known } else {
-                        let cap = self.orders_for_stock_windows(clock, slot, rate, catalog.historical_rate, (alpha, beta));
+                        let cap = self.orders_for_stock_windows(clock, slot, rate, catalog.historical_rate,
+                            Some((self.speed.base, catalog.initial_stock_gain, stock_gain)), (alpha, beta));
                         let mut memo = catalog.job_caps.borrow_mut();
                         if memo.len() >= 2048 { memo.clear(); }
                         memo.insert(key, cap);
@@ -693,7 +712,9 @@ impl LongOrderBound {
             *team.get_mut(seat)? = self.ready_for_seat(state, slot, seat, initial, id, clock.start)?;
         }
         let saved = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
-        self.orders_for_stock_windows(clock, slot, rate, Some(saved), WarmSeat::windows(team))
+        let stock_teams = self.stock_gains(initial).zip(self.stock_gains(chosen))
+            .map(|(before, after)| (base.min(self.speed.base), before, after));
+        self.orders_for_stock_windows(clock, slot, rate, Some(saved), stock_teams, WarmSeat::windows(team))
     }
 
     /// Upper bound for new premiums on the known last-shift holder station.
@@ -758,6 +779,13 @@ impl LongOrderBound {
         let available = i128::from(a) * (i128::from(*first_rate) + 1)
             + i128::from(b) * (i128::from(*last_rate) + 1);
         need > available
+    }
+
+    fn stock_gains(&self, team: &[i64]) -> Option<[i64; 2]> {
+        team.iter().copied().filter(|&id| id > 0).try_fold([0_i64; 2], |s, id| {
+            let pair = self.speed.member_stock.get(&id).copied().or_else(|| self.speed.members.get(&id).map(|&gain| [gain, 0]))?;
+            Some([s[0].checked_add(pair[0])?, s[1].checked_add(pair[1])?])
+        })
     }
 
     fn crew_peak(&self, initial: &[i64], chosen: &[i64], old: f64) -> Option<i64> {
@@ -1264,7 +1292,7 @@ mod tests {
         let speed = crate::room_speed::TradeRates {
             curve: vec![(23, 23)],
             base: 20,
-            members: [(1, 3)].into(), fresh_team_caps: [i64::MAX; 8],
+            members: [(1, 3)].into(), member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8],
         };
         assert_eq!(boxed_visit_mint_cap(&speed, &[(20, 4, 1), (20, 4, 1)], 1, 9, 13, 1, 8), Some(0));
         assert_eq!(boxed_visit_mint_cap(&speed, &[(20, 4, 2), (20, 4, 1)], 1, 9, 13, 1, 8), Some(3));
@@ -1277,7 +1305,7 @@ mod tests {
         let speed = crate::room_speed::TradeRates {
             curve: vec![(11, 11)],
             base: 6,
-            members: [(1, 5)].into(), fresh_team_caps: [i64::MAX; 8],
+            members: [(1, 5)].into(), member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8],
         };
         // Sites A and B must each pay 10 to occupy their only slot.
         // With unique staff they can together pay at most 19; the third
@@ -1286,6 +1314,24 @@ mod tests {
         assert_eq!(boxed_visit_mint_cap(&speed, &[(6, 10, 1), (11, 10, 1), (40, 0, 0)], 1, 9, 13, 0, 8), Some(2));
     }
 
+
+    #[test]
+    fn stock_profile_dominance_must_not_erase_a_favorable_early_mode() {
+        let early = WarmSeat { gain: 50, stock_gain: [50, 0], ..WarmSeat::default() };
+        let late = WarmSeat { gain: 50, stock_gain: [0, 5], ..WarmSeat::default() };
+        assert!(!late.coverage(early) && !early.coverage(late));
+        let upper = WarmSeat { gain: 50, stock_gain: [50, 5], ..WarmSeat::default() };
+        assert!(upper.coverage(early) && upper.coverage(late));
+        for cap in 1_i64..=12 {
+            for n in 0..=2 * cap {
+                for c in 0..=10 {
+                    for d in 0..=10 {
+                        assert!(c*n + d*(cap-n).abs() <= c.max(d) * cap.max(2*n-1));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn low_stock_work_rates_can_cut_but_a_saved_high_rate_keeps_the_witness() {
@@ -1322,7 +1368,7 @@ mod tests {
         let rates = crate::room_speed::TradeRates {
             curve: vec![(11, 11)],
             base: 6,
-            members: [(1, 5), (2, 0)].into(), fresh_team_caps: [i64::MAX; 8],
+            members: [(1, 5), (2, 0)].into(), member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8],
         };
         // Two separate rooms each claim the same +5 at peak. One choice of
         // teams cannot give both the extra five work points.
@@ -1370,7 +1416,7 @@ mod tests {
             imported_clocks: 0, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None,
             speed: crate::room_speed::TradeRates {
                 curve: vec![(3 * SCALE, 3 * SCALE); 13], base: 3 * SCALE, members: [(1, 0), (2, 0)].into(),
-                fresh_team_caps: [i64::MAX; 8],
+                member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8],
             },
             traits: Default::default(), warmup_roles: [(1, 0), (2, 2)].into(),
             shortest: 8640 * SCALE, long: 16560 * SCALE,
@@ -1493,7 +1539,7 @@ mod tests {
             imported_clocks: 1,
             first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None,
             max_orders: 13,
-            speed: crate::room_speed::TradeRates { curve: vec![], base: 0, members: Default::default(), fresh_team_caps: [i64::MAX; 8] },
+            speed: crate::room_speed::TradeRates { curve: vec![], base: 0, members: Default::default(), member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8] },
             traits: Default::default(), warmup_roles: Default::default(),
             shortest: 8640 * SCALE,
             long: 16560 * SCALE,
@@ -1514,7 +1560,7 @@ mod tests {
             holder: 1, rates: vec![SCALE; 2], full_orders: vec![2; 2],
             imported_clocks: 1, first_mint_candidates: None, first_joint_mint_caps: None, first_crew_premium_cap: None, first_synchronized_ids: None, first_rate_total: None, total_trade_rooms: 1, widest_historical_rate: None, max_orders: 6,
             speed: crate::room_speed::TradeRates {
-                curve: vec![(SCALE, SCALE); 6], base: SCALE, members: Default::default(), fresh_team_caps: [i64::MAX; 8],
+                curve: vec![(SCALE, SCALE); 6], base: SCALE, members: Default::default(), member_stock: Default::default(), fresh_team_caps: [i64::MAX; 8],
             },
             traits: Default::default(), warmup_roles: Default::default(), shortest: 50 * SCALE, long: 100 * SCALE,
         };

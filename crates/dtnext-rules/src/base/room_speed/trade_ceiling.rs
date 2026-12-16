@@ -77,6 +77,7 @@ pub(crate) struct TradeRates {
     pub curve: Vec<(i64, i64)>,
     pub base: i64,
     pub members: BTreeMap<i64, i64>,
+    pub member_stock: BTreeMap<i64, [i64; 2]>,
     pub fresh_team_caps: [i64; 8],
 }
 
@@ -291,20 +292,26 @@ pub(crate) fn long_order_rate_bound(
     }
     let mut crew = Vec::new();
     let mut ceilings = BTreeMap::new();
+    let mut stock_profiles = BTreeMap::new();
     for (inst, id, mut worker) in workers {
         let name = character_name(package, id);
         worker.matches = conditions
             .iter()
             .map(|(names, fallback)| name.map_or(*fallback, |n| names.iter().any(|s| s == n)))
             .collect();
-        let mut individual = worker.speed.max(0.0)
+        let stock_coeff = worker.count.max(worker.diff).max(0.0);
+        let mut fixed = worker.speed.max(0.0)
             + worker.tag.map_or(0.0, |(_, v)| v.max(0.0) * 3.0)
-            + worker.partner.map_or(0.0, |(_, v)| v.max(0.0))
-            + worker.count.max(worker.diff).max(0.0) * (2 * limit) as f64;
+            + worker.partner.map_or(0.0, |(_, v)| v.max(0.0));
         if let Some(variable) = worker.variable {
-            individual += trade_limit_speed_value(&variable.buff_id, &variable.description, limit)?.max(0.0);
+            fixed += trade_limit_speed_value(&variable.buff_id, &variable.description, limit)?.max(0.0);
         }
+        let individual = fixed + stock_coeff * (2 * limit) as f64;
         ceilings.insert(inst, (individual * 10000.0 + 0.5).ceil() as i64);
+        stock_profiles.insert(inst, [
+            (fixed * 10000.0 + 0.5).ceil() as i64,
+            (stock_coeff * 10000.0).ceil() as i64,
+        ]);
         if inst == holder
             || worker.tag.is_some()
             || worker.partner.is_some()
@@ -372,6 +379,7 @@ pub(crate) fn long_order_rate_bound(
         curve: best.into_iter().map(|(x, y)| (rate(a.max(x)), rate(b.max(y)))).collect(),
         base: ((1.0 + 3.0 * basic.max(0.0) + control) * 10000.0 + 0.5).ceil() as i64 + 2,
         members: ceilings,
+        member_stock: stock_profiles,
         fresh_team_caps: priced.finish(),
     })
 }
