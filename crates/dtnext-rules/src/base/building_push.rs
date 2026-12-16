@@ -25,6 +25,8 @@ pub fn refresh(
     Ok(messages)
 }
 
+struct MusicOrder(Vec<usize>);
+
 fn refresh_music(
     state: &mut PlayerState,
     package: &Package,
@@ -42,36 +44,43 @@ fn refresh_music(
     };
     let mut defaults = Vec::new();
     let mut backgrounds = Vec::new();
-    let mut rows = (0..rows.len())
-        .filter_map(|i| {
-            let row = rows.table(i)?;
-            Some((row.str("Key")?, row.table("Value")?))
-        })
-        .collect::<Vec<_>>();
-    rows.sort_unstable_by_key(|(id, row)| (row.i64("BgmSortId").unwrap_or(i64::MAX), *id));
-    for (id, row) in rows {
+    let order = package.cached_projection(|| {
+        let mut entries = (0..rows.len()).filter_map(|i| {
+            let entry = rows.table(i)?;
+            let sort = entry.table("Value")?.i64("BgmSortId").unwrap_or(i64::MAX);
+            Some((sort, entry.str("Key")?, i))
+        }).collect::<Vec<_>>();
+        entries.sort_unstable_by_key(|&(sort, id, _)| (sort, id));
+        MusicOrder(entries.into_iter().map(|(_, _, i)| i).collect())
+    });
+    for &index in &order.0 {
+        let Some(entry) = rows.table(index) else { continue };
+        let (Some(id), Some(row)) = (entry.str("Key"), entry.table("Value")) else { continue };
         let path = ["building", "music", "state", id];
-        if state.get(&path).and_then(|v| v["unlock"].as_bool()) == Some(true) {
-            continue;
-        }
+        let has_locked_defaults = if let Some(saved) = state.object_row(&path) {
+            match saved.get_value("unlock") {
+                Some(Value::Bool(true)) => continue,
+                Some(Value::Bool(false)) => saved.has_ordered_fields(&["progress", "unlock"])
+                    && saved.array_json("progress") == Some(b"[0,1]"),
+                _ => false,
+            }
+        } else {
+            false
+        };
         let Some(unlocked) = music_unlock_eligible(state, &row, now) else {
             continue;
         };
-        let group = if row.str("UnlockType") == Some("Default") {
-            &mut defaults
+        if !unlocked {
+            if !has_locked_defaults {
+                state.set_value(&path, json!({"progress":[0,1],"unlock":false}))?;
+            }
+            continue;
+        }
+        state.set_value(&path, json!({"progress":null,"unlock":true}))?;
+        if row.str("UnlockType") == Some("Default") {
+            defaults.push(id);
         } else {
-            &mut backgrounds
-        };
-        state.set_value(
-            &path,
-            if unlocked {
-                json!({"progress":null,"unlock":true})
-            } else {
-                json!({"progress":[0,1],"unlock":false})
-            },
-        )?;
-        if unlocked {
-            group.push(id);
+            backgrounds.push(id);
         }
     }
     for ids in [defaults, backgrounds] {
@@ -117,19 +126,18 @@ fn refresh_formulas(
         return Ok(());
     }
     let baseline = ext::ext_get(state, FORMULAS_SEEN);
-    let mut seen: BTreeSet<String> = baseline
+    let mut seen: BTreeSet<&str> = baseline
         .as_ref()
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(str::to_owned)
         .collect();
     let mut rooms = None;
     let mut rows = formulas
         .values()
         .filter(|f| !f.require_rooms.is_empty() || !f.require_stages.is_empty())
-        .filter(|f| !seen.contains(&f.formula_id))
+        .filter(|f| !seen.contains(f.formula_id.as_str()))
         .filter(|f| {
             let snapshot = rooms.get_or_insert_with(|| formula_unlock::room_unlock_snapshot(state));
             formula_unlock::requirements_satisfied_with(
@@ -143,7 +151,7 @@ fn refresh_formulas(
     rows.sort_unstable_by_key(|f| &f.formula_id);
     let mut alerts = Vec::new();
     for f in rows {
-        if seen.insert(f.formula_id.clone()) && baseline.is_some() {
+        if seen.insert(&f.formula_id) && baseline.is_some() {
             let name = package
                 .record("item_table", "Items", &f.item_id)
                 .and_then(|row| row.str("Name"))
@@ -151,9 +159,10 @@ fn refresh_formulas(
             alerts.push(json!({"text":format!("加工站解锁新配方：{name}"),"param":[]}));
         }
     }
-    let next = json!(seen);
-    if baseline.as_ref() != Some(&next) {
-        ext::ext_set(state, FORMULAS_SEEN, next)?;
+    if !baseline.as_ref().and_then(Value::as_array).is_some_and(|ids| {
+        ids.iter().map(Value::as_str).eq(seen.iter().copied().map(Some))
+    }) {
+        ext::ext_set(state, FORMULAS_SEEN, json!(seen))?;
     }
     if !alerts.is_empty() {
         messages.push(json!({"path":"buildingUnlockWorkshopFormula","payload":{"alert":alerts}}));
