@@ -1619,6 +1619,7 @@ pub(super) fn run(
                     }
                 }
             }
+            let before_experience = state.exp;
             let frame = Frame::new(model, state, &pool, shifts[i], terminal(i))?;
             let mut would_cut = false;
             let child = if let Some((work, mask, rates, pairs)) = observed_probe {
@@ -1631,6 +1632,9 @@ pub(super) fn run(
                 frame.evaluate_with_opening(model, step.clone(), shifts[i], budget, Some(&mut observer))?
             } else { frame.evaluate(model, step.clone(), shifts[i], budget)? };
             state = child.ok_or_else(|| anyhow::anyhow!("witness failed repeated prefix evaluation"))?;
+            let quantum = env.experience_quantum(model);
+            ensure!(quantum <= 0 || state.exp.checked_sub(before_experience).is_some_and(|delta| delta.rem_euclid(quantum) == 0),
+                "verified witness contradicts the experience-batch lattice at period {}", i + 1);
             ensure!(!would_cut, "verified witness contradicts the measured opening factory limit in period {}", i + 1);
             verified_visits += 1;
             if let Some((holder, _, stations)) = final_premium {
@@ -2361,7 +2365,7 @@ pub(super) fn run(
         "evaluationLimit":(limit != 0).then_some(limit),
         "evaluated":evaluated, "selected":source, "fallback":fallback,
         "eligibleStaff":pool.len()-1, "staffRooms":room_ids, "seats":seat_count,
-        "experienceCreditQuantum":model.experience_quantum(),
+        "experienceCreditQuantum":envelope.as_ref().map_or_else(|| model.experience_quantum(), |bound| bound.experience_quantum(model)),
         "evaluationsByPeriod":per_shift, "rejected":rejected, "merged":merged,
         "visitedLeaves":leaves, "feasibleLeaves":feasible,
         "firstWitnessEvaluations":first_witness_evaluations,

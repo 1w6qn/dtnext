@@ -174,6 +174,18 @@ pub(super) struct Ceiling {
 }
 
 impl Envelope {
+    /// Net experience is measured from the imported inventory, not from
+    /// zero. Gold deliveries only spend Gold and pay LMD. With no drones,
+    /// Orundum or reserved manufacture material, the active recipes'
+    /// complete batches are the only experience-item movements.
+    pub(super) fn experience_quantum(&self, model: &Model<'_>) -> i64 {
+        if model.exp_items.contains_key(GOLD_BAR) || model.exp_items.contains_key(LMD) {
+            return model.experience_quantum();
+        }
+        self.work.as_ref().and_then(work::Work::experience_batch_quantum)
+            .unwrap_or_else(|| model.experience_quantum())
+    }
+
     pub(super) fn new(
         model: &Model<'_>,
         state: &mut PlayerState,
@@ -637,7 +649,7 @@ impl Envelope {
         if !Self::enumerates_terminal_traders(model, node, shift) { return None; }
         let long = self.long_orders.as_ref()?;
         let experience_upper = ceiling.cash_bands.as_deref().and_then(|bands| {
-            highest_experience_for_primary(bands, self.weights, incumbent.0, model.experience_quantum())
+            highest_experience_for_primary(bands, self.weights, incumbent.0, self.experience_quantum(model))
         }).map_or(ceiling.top.exp, |xp| xp.min(ceiling.top.exp));
         let wants = cash_floor_for_primary_tie(incumbent.0, experience_upper, self.weights)?;
         if wants <= model.options.min_lmd { return None; }
@@ -990,7 +1002,7 @@ impl Envelope {
         // Every accepted transition uses checked integer inventory credits
         // and their gcd. Round only upper allowances, never the recorded
         // output of a concrete plan.
-        let quantum = model.experience_quantum();
+        let quantum = self.experience_quantum(model);
         let value = |gold: i64, xp: i64, lane: work::PairLane| {
             let stock = top.bars.saturating_add(gold.min(bars));
             let lmd = top.lmd.saturating_add(cash(stock, true));

@@ -549,6 +549,11 @@ impl Work {
         })
     }
 
+    /// Work::new admits this lane only when every actual opening and
+    /// allowed Experience recipe has this same positive batch output.
+    pub(super) fn experience_batch_quantum(&self) -> Option<i64> {
+        (self.experience.output > 0).then_some(self.experience.output)
+    }
     // t 是所有站用于非赤金配方的总秒数。以各班时长的最大公约数为单位，
     // 枚举一班里有几站生产赤金。表中保留至少占用 t 时还能分给赤金的最大工时。
     fn gold_work(&self, shifts: &[Shift]) -> Option<(i64, Vec<i64>)> {
