@@ -227,7 +227,10 @@ impl Ui {
 impl Desktop {
     pub(crate) fn reject_plan_edit(&mut self, msg: &str, cx: &mut Context<Self>) {
         if self.page == Page::Solve
-            && let Some(Visual::Battle(sheet)) = self.tasks.results.get_mut(&Page::Solve)
+            && let Some(Visual::Battle(sheet)) = self
+                .tasks
+                .results
+                .get_mut(&Page::Solve)
                 .and_then(|result| result.visual.as_mut())
         {
             sheet.edit_error = Some(msg.to_string());
@@ -313,13 +316,13 @@ impl Desktop {
             if change.is_none() {
                 request.round = request.round.wrapping_add(1);
                 request.budget = self.battle.budget;
-                if let Some(tick) = lock {
-                    request.lock = Some((run.file.clone(), tick));
-                }
+                request.lock = lock.map(|tick| (run.file.clone(), tick));
+                request.resume = lock.is_none().then(|| run.file.clone());
             }
             request.edit = change;
             let repo = self.repo.clone();
             let dir = backend::report_dir(&repo, "battle-plan")?;
+            request.pause_file = dir.join("pause.request");
             self.battle.issue = None;
             self.battle.pending = Some(request.clone());
             Ok(TaskCommand::deferred_json(
@@ -371,7 +374,11 @@ impl Desktop {
         let p = self.appearance.palette();
         let ui = &self.battle;
         let ready = !self.tasks.busy();
-        if self.tasks.origin == Some(Page::Solve) && self.tasks.can_cancel() && ui.pending.is_some()
+        if self.tasks.origin == Some(Page::Solve)
+            && self.tasks.can_cancel()
+            && ui.pending.as_ref().is_some_and(|job| {
+                job.edit.is_none() && job.pause_file.parent() == self.tasks.directory.as_deref()
+            })
         {
             pane = pane.child(
                 div()
@@ -384,12 +391,22 @@ impl Desktop {
                             .small()
                             .outline()
                             .on_click(cx.listener(|ui, _, _, cx| {
-                                if ui.tasks.origin == Some(Page::Solve) && ui.tasks.can_cancel() {
-                                    ui.tasks.cancel();
-                                    ui.battle.issue = Some(
-                                        "本轮已请求停止；上次已复验方案仍在，继续时会另开一轮。"
-                                            .into(),
-                                    );
+                                if ui.tasks.origin == Some(Page::Solve)
+                                    && ui.tasks.can_cancel()
+                                    && let Some(job) = ui.battle.pending.as_ref()
+                                    && job.pause_file.parent() == ui.tasks.directory.as_deref()
+                                {
+                                    let msg = match std::fs::File::create_new(&job.pause_file) {
+                                        Ok(_) => {
+                                            "已请求暂停，当前候选结束后会保留已复验的最好结果。"
+                                                .into()
+                                        }
+                                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                            "正在暂停…".into()
+                                        }
+                                        Err(e) => format!("暂停请求未写入：{e}"),
+                                    };
+                                    ui.battle.issue = Some(msg);
                                     cx.notify();
                                 }
                             })),
@@ -398,7 +415,7 @@ impl Desktop {
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("仅保留已返回的方案，不保存本轮尚未复验的进度。"),
+                            .child("在候选边界暂停。续算会复验已有结果，不重写开局。"),
                     ),
             );
         }

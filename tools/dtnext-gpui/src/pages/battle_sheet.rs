@@ -48,6 +48,8 @@ fn explanation(stop: &str) -> &'static str {
         "infeasible" => "当前约束下未找到可行动作",
         "perfect" => "零漏敌后停止搜索",
         "edited" => "单步改动已复演，未重新搜索",
+        "paused" => "已暂停 · 仅保留已复验结果",
+        "first_clear" => "已返回第一份模型通过的方案，可继续改善",
         _ => "搜索已停止",
     }
 }

@@ -6,7 +6,13 @@
 
 ## 一分钟上手
 
-**桌面**：按 `Ctrl+K` 搜「战斗规划」，打开「离线规划」。选择拥有配套关卡资源的发布，默认关卡是 `H8-4`，也可手动换关。选「静态搜索」或时间预算，再点「生成部署图」。可逐步查看动作，用「复验上次方案」核对原始结果。默认阵容为满级基础池；想按自己的干员规划，请先「导入干员」，再切回「离线规划」选择「本次导入名单」。[客户端演习](../il2cpp-bridge/docs/client-solver.md)单独启动，不会自动接手模型方案。
+**桌面**：按 `Ctrl+K` 搜「战斗规划」。首次用「所选存档」，先打开存档并刷新；快照不全或档位变化时不会偷偷换成满级池。也可选「导入名单」或「满级基础池试算」。后者会在已有匹配快照时列出缺员，不把试算当成自有阵容。
+
+- 选资源、关卡和预算后点「生成部署图」。第一份可行解复演通过就返回。部分解只供诊断：首漏显示精确帧、当时费用、剩余部署位和建议。没有有效事件则不推断。
+- 用「上一步 / 下一步」定位，点部署格、方向或「换人」，也可将部署/开技前后移动 1 帧或 30 帧。费用、地形和技能冲突不通过复演就不替换原方案。需要保留开局时用「锁到这一步续算」。
+- 同次会话显示一份主解及至多一份改稿，不自动把改稿改成主解。「继续搜索」先复验同关卡、同资源、同阵容的已有结果，再换种子搜索。暂停在候选边界生效，只保留已复验的最好结果；续算不是逐指令恢复搜索进程。硬取消仍可能丢弃本轮结果。
+- 对比时优先看模型战果，再选「更易手操」（间隔不足一秒的连按次数、总操作）、「更少干员」（人数、总操作）或「更低练度」（精英阶段和、等级和）。这些是比较指标，不是最低练度或最优性证明。
+- 「去演习核对」只接受本机所选档的普通或突袭单人方案。按[客户端演习](../il2cpp-bridge/docs/client-solver.md)准备本机私服、游戏及插件，在对应关卡的演习编队页选择同一队伍。点「复演并核对阵容」后，需手动确认「按原方案等待演习」并自行进入演习。不会自动开战或代改队伍。分歧按步骤回到部署图；只有原生复演回执匹配并达到目标才称原生验证，磁盘版本核对不等于客户端内存资源证明。
 
 **默认关卡**：不带子命令运行等价于 `solve --stage H8-4`。单关命令可省略 `--stage`，但读取方案库时仍要明确指定关卡。H8-4（`hard_08-04`）含保护目标；现有模型会显示基础地形，返回 `unsupported` 和 `protected_or_unharmful_target`，不生成方案或自动改跑其他关卡。下面用显式指定的 1-7 演示生成和复验。
 
@@ -33,7 +39,7 @@ $resource = @('--resources','data/resources','--cache','data/resource-cache/bund
 
 ## 自有阵容与临场调整
 
-不传 `--roster` 使用可获得干员的最高精英阶段、满级**基础属性**、可识别的一技能 7 级，不是满信赖、满潜或全模组。指定 `--roster file.json` 可传下列格式，或仅含 `troop.chars` / `user.troop.chars` 的脱敏本地快照。快照读取 `charId/evolvePhase/level/mainSkillLvl/defaultSkillIndex` 和所选技能的 `unlock/specializeLevel`；`defaultSkillIndex` 从零计数，`-1` 为关闭。不要传含账号凭据的整个存档。
+不传 `--roster` 使用可获得干员的最高精英阶段、满级**基础属性**、可识别的一技能 7 级，不是满信赖、满潜或全模组。指定 `--roster file.json` 可传下列格式，或仅含 `troop.chars` / `user.troop.chars` 的脱敏本地快照。快照读取 `charId/evolvePhase/level/mainSkillLvl/defaultSkillIndex` 和所选技能的 `unlock/specializeLevel`；`defaultSkillIndex` 从零计数，`-1` 为关闭。存档里有 `potentialRank`、`currentEquip`、`equip[id].level` 时按实绑定，支持的固定潜能与当前等级模组属性按所选内容包读取。手写 `operators` 可传 `potential_rank`（0–5）和 `module:{id,level}`。不模拟未支持的模组特效和天赋，不推断再部署缩短。不要传含账号凭据的整个存档。
 
 手写 `operators` 中，`skill` 从 1 开始（省略用 S1），`skill_level` 1–7 为通用等级、8–10 对应专精 1–3；不指定技能槽时，`skill_level` 省略或 0 表示关闭。根据资源中的解锁门槛核验所选槽位和培养等级。技能语义不能可靠模拟时，保留普通攻击、标注 `selected_skill_not_simulated`，不会替换成别的技能。不支持的职业分支记入 `catalog --operators` 的 `omitted`。
 
@@ -60,6 +66,23 @@ $resource = @('--resources','data/resources','--cache','data/resource-cache/bund
 | `disabled`、`blocked_tiles` | 当前不可再选择的干员 ID 数组、不可再部署的 `[[row,col],...]`。不能重复、占用已部署格或重复禁用已用干员 |
 
 未给字段用默认值，未知观测字段、无效坐标、重复部署、费用不足、超编或错误时序会被拒绝。空的中间观察时刻只推进连续量，不额外触发攻击、治疗或事件戳。
+
+## 单步复演与回看
+
+```powershell
+# 第一个可行解；资源参数见上。文件名都须未使用，示例编号以自己的报告为准。
+& $p @resource --roster tmp/roster.json solve --stage 1-7 --review --first-clear --out tmp/a.json
+& $p @resource --roster tmp/roster.json adjust --plan tmp/a.json --deploy 1 --facing up --out tmp/b.json
+& $p @resource --roster tmp/roster.json adjust --plan tmp/a.json --skill 1 --tick 850 --out tmp/c.json
+& $p @resource --roster tmp/roster.json solve --stage 1-7 --resume-plan tmp/a.json --seed 2 --review
+& $p @resource --roster tmp/roster.json solve --stage 1-7 --lock-plan tmp/a.json --lock-through 60 --review
+```
+
+`adjust` 使用从 1 开始的第几次部署或开技（不计已锁定开局）。`--row` 与 `--col` 成对；`--facing` 只接受 `up/down/left/right`；`--operator` 更换这一名干员并重验其后续开技，不搜索其他动作。`--review` 在候选搜索计时之外追加复演，单列 `review.elapsed_us`、换人候选、部署前费用和首漏资源；不靠终局数值倒推。设置 `--pause-file <新路径>` 后，在该处新建空文件即可请求暂停，再启动需使用新路径。命令不会删除标记。
+
+`verify --plan ... --practice` 只生成演习输入，不控制游戏。仅可用所选档的脱敏 `troop.chars` 快照，键为实例号，需包含信赖点、技能 ID 与模组等级。请勿公开快照、演习输入或录像。
+
+**回放页**可读本机 Journal、动作记录、离线报告和内置录制器生成的单路 15 FPS 无声 MJPEG AVI。事件轴仅按已记录的时间跳转，不按当前资源猜地图或补全倒地、漏怪；只有首个事件的来源只显示首个事件。导出的事件 JSON 可重新打开，不含原始存档或原始日志全文。AVI 支持逐帧移动、标记首尾帧（含端点）和估算大小，按原 JPEG 帧无损导出片段或整局。只有事件的 JSON 不能导出实机画面，只有视频的 AVI 不推断战斗事件。副本另存到独立报告目录，原文件只读。
 
 ## 预算与流式规划
 
