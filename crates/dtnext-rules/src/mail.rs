@@ -363,6 +363,8 @@ pub struct MailState {
 pub struct MailClaim {
     /// 本次领取的 (mailId, receiveAt)。
     pub claims: Vec<(i64, i64)>,
+    /// Type is part of the identity on legacy inboxes. Include only requested ordinary mail.
+    pub batch_rows: Vec<(String, i64, &'static str)>,
     /// 待发放附件（按邮件顺序拼接，未合并）。
     pub items: Vec<MailReward>,
 }
@@ -590,6 +592,7 @@ impl MailState {
         mail.state = 1;
         MailClaim {
             claims: vec![(mail.mail_id, now)],
+            batch_rows: Vec::new(),
             items: mail.items.clone(),
         }
     }
@@ -613,12 +616,16 @@ impl MailState {
                 continue;
             }
             // 批领只跳过过期邮件；显式请求配置错误的附件仍由发放事务整批拒绝。
-            if mail.receive_at != -1
-                || mail.expired(now)
-                || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end)
-            {
-                continue;
-            }
+            let status = if mail.receive_at != -1 {
+                "already"
+            } else if mail.expired(now)
+                || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end) {
+                "expired"
+            } else {
+                "credited"
+            };
+            claim.batch_rows.push((normalize_type(&mail.ty), mail.mail_id, status));
+            if status != "credited" { continue; }
             mail.receive_at = now;
             mail.state = 1;
             claim.claims.push((mail.mail_id, now));

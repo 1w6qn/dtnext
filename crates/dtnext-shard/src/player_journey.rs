@@ -11,6 +11,9 @@ impl ShardWorker {
             let offset = offset.parse::<usize>().ok().filter(|i| *i <= 999_999)
                 .ok_or_else(|| ControlError::new("invalid inbox offset"))?;
             let list = self.mail_row(uid).map_err(|_| ControlError::new("mailbox unavailable"))?;
+            let batch = dtnext_rules::ext::ext_get(&mut self.player_mut(uid)
+                .map_err(|_| ControlError::new("player unavailable"))?.player, &["playerJourney", "mailBatch"])
+                .unwrap_or_default();
             let mut rows = vec![];
             for mail in list.iter().flatten().rev().filter(|m| m.uid == uid && !m.is_survey())
                 .skip(offset).take(8)
@@ -21,7 +24,13 @@ impl ShardWorker {
                 let deadline = mail.claim_deadline(catalog);
                 let expired = mail.expired(now)
                     || matches!(deadline, Ok(Some(end)) if now >= end);
+                let ty = dtnext_rules::mail::normalize_type(&mail.ty);
+                let outcome = batch["rows"].as_array().into_iter().flatten().take(1000)
+                    .find(|row| row[0] == ty && row[1] == mail.mail_id)
+                    .and_then(|row| row[2].as_str())
+                    .filter(|s| matches!(*s, "already" | "expired" | "credited"));
                 rows.push(json!({
+                    "batch": outcome,
                     "id":mail.mail_id, "subject":mail.subject.chars().take(160).collect::<String>(),
                     "from":from.chars().take(96).collect::<String>(),
                     "body":mail.content.chars().take(2200).collect::<String>(),
@@ -33,7 +42,7 @@ impl ShardWorker {
                     }).collect::<Vec<_>>(),
                 }));
             }
-            json!({"serverTime":now,"offset":offset,"rows":rows,"total":list.as_ref().map(|items| {
+            json!({"serverTime":now,"offset":offset,"batchAt":batch["at"].as_i64(),"rows":rows,"total":list.as_ref().map(|items| {
                 items.iter().filter(|m| m.uid == uid && !m.is_survey()).count()
             })})
         } else {
