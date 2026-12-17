@@ -32,6 +32,7 @@ mod policy;
 pub mod drop_patterns;
 pub mod report;
 pub mod archive;
+pub mod journey;
 
 use report::{battle_stats_payload, merge_activity_battle_stats, report_fields};
 

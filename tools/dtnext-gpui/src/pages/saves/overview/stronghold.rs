@@ -144,6 +144,20 @@ struct SoloProgress {
     resume_matched: Option<bool>,
 }
 
+/// A local checkpoint alone cannot establish that the current service can resume it.
+pub(super) fn resumable(value: &Value) -> bool {
+    let Ok(model) = Model::deserialize(value) else { return false };
+    model.persistent && model.busy == Some(true) && model.room_active == Some(false)
+        && !model.room_unavailable && model.room.is_none()
+        && model.seasons.iter().any(|season| season.current && season.solo.as_ref().is_some_and(|run| {
+            run.version == season.version && run.phase == "paused"
+                && run.matching == Some(true) && run.resume_until.is_none()
+                && matches!(run.resume_phase.as_deref(), Some("preparation" | "specialPreparation" | "battle"))
+                && run.round.is_some_and(|v| v > 0) && run.checked_round == run.round
+                && run.resume_matched.is_none()
+        }))
+}
+
 impl SoloProgress {
     fn summary(&self) -> String {
         let phase = match self.phase.as_str() {
