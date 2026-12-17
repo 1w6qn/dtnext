@@ -47,6 +47,8 @@ pub(crate) struct Slot {
     pub(crate) trial: Option<Trial>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     official_origins: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    imported: BTreeMap<String, i64>,
 }
 
 #[derive(Clone,Serialize,Deserialize)]
@@ -76,6 +78,10 @@ impl Slot {
 
     pub(crate) fn named_summary(&self) -> String {
         format!("「{}」 · {}", self.name, self.summary())
+    }
+
+    pub(crate) fn imported_at(&self, uid: &str) -> Option<i64> {
+        self.imported.get(uid).copied()
     }
 
     pub(crate) fn official_origin(&self, uid: &str) -> Option<&str> {
@@ -178,7 +184,7 @@ impl Profiles {
                 last_played: None,
                 chapter: None,
                 trial: None,
-                official_origins: Default::default(),
+                official_origins: Default::default(), imported: BTreeMap::new(),
             })
             .collect(),
         }
@@ -223,6 +229,8 @@ impl Profiles {
                     && s.last_played.is_none_or(|t| chrono::DateTime::from_timestamp(t, 0).is_some())
                     && s.trial.as_ref().is_none_or(|v| v.source.len()<=21 && v.backup.len()<=37
                         && crate::backend::hex64(&v.checksum) && crate::backend::hex64(&v.package))
+                    && s.imported.iter().all(|(uid, at)| s.official_origins.contains_key(uid)
+                        && *at > 0 && chrono::DateTime::from_timestamp(*at, 0).is_some())
                     && s.official_origins.len() <= 128
                     && s.official_origins.iter().all(|(local, source)| {
                         local.len() <= 64
@@ -365,10 +373,11 @@ impl Profiles {
             .find(|slot| slot.id == profile && !slot.removed)
             .context("本机存档已不在清单内")?;
         if let Some(source) = source {
-            slot.official_origins
-                .insert(uid.to_owned(), source.to_owned());
+            slot.official_origins.insert(uid.to_owned(), source.to_owned());
+            slot.imported.insert(uid.to_owned(), chrono::Utc::now().timestamp());
         } else {
             slot.official_origins.remove(uid);
+            slot.imported.remove(uid);
         }
         Ok(())
     }
@@ -433,7 +442,7 @@ impl Profiles {
             checksum:field("checksum")?,package:field("package")?,viewed:false };
         self.slots.push(Slot { id:id.to_owned(),name:format!("恢复副本 · {}", &id[id.len()-6..]),
             template:Template::Normal,removed:false,last_played:None,chapter:None,trial:Some(trial),
-            official_origins:Default::default() });
+            official_origins:Default::default(), imported: BTreeMap::new() });
         Ok(())
     }
 
@@ -462,7 +471,7 @@ impl Profiles {
             last_played: None,
             chapter: None,
             trial: None,
-            official_origins: Default::default(),
+            official_origins: Default::default(), imported: BTreeMap::new(),
         };
         ensure!(
             !slot.work_dir(repo).try_exists()?,
