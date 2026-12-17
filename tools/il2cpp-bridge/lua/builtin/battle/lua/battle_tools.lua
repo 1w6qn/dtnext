@@ -37,7 +37,8 @@ function B.controlScope(c)
     or not B.get(c,'levelId') or B.get(B.get(input,'levelData'),'levelId')~=B.get(c,'levelId') then
     return false,false,'仅手动单人作战可控制，代理与未知状态只读'
   end
-  if B.get(input,'isPractise')~=true or B.get(mode,'isInCommonGameStage')~=true then
+  if B.get(input,'isPractise')~=true or B.get(mode,'isInCommonGameStage')~=true
+    or B.enum(B.get(mode,'gameModeType'))~=0 then
     return true,false,'逐帧与帧存档仅限普通单人演习'
   end
   return true,true
