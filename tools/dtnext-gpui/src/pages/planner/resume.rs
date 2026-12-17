@@ -24,6 +24,26 @@ impl Daily {
             .collect()
     }
 
+    /// 在续排页改锁时仍从已确认的边界起算，不重发预算或重新求解昨天的动作。
+    pub(super) fn resume_for_locks(&self) -> Result<Option<Value>> {
+        let old = &self.report["continuation"];
+        if old.is_null() {
+            return Ok(None);
+        }
+        let at = old["remainingFrom"].as_i64().context("原方案缺少续排边界")?;
+        let remaining = self.visits.iter().map(|row| row.0)
+            .filter(|&visit| visit > at).collect::<Vec<_>>();
+        anyhow::ensure!(
+            !remaining.is_empty() && old["confirmed"].is_array() && old["priorSettings"].is_object(),
+            "缺少续排所需的原班次记录，请重新读取存档"
+        );
+        Ok(Some(json!({
+            "snapshotDigest": self.report["snapshotDigest"], "contentHash": self.report["contentHash"],
+            "origin": old["origin"], "at": at, "end": self.report["endTs"], "current": false,
+            "confirmed": old["confirmed"], "remaining": remaining,
+        })))
+    }
+
     fn continuation(&self, current: bool, manual: bool) -> Option<Value> {
         let report = &self.report;
         let at = self.visits.get(self.index)?.0;
