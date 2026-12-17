@@ -261,7 +261,7 @@ impl Desktop {
                 }))
             .child(secondary_menu("history-cache-menu",
                 cache_filter.map_or("全部预检结果", Readiness::label),
-                [None, Some(Readiness::Cached), Some(Readiness::Unknown), Some(Readiness::Missing)]
+                [None, Some(Readiness::Cached), Some(Readiness::Unknown), Some(Readiness::RewardsOnly), Some(Readiness::Missing)]
                     .map(|key| (key, key.map_or("全部预检结果", Readiness::label).to_owned(), true)).into(),
                 Some(cache_filter), cx, |ui, value, _, _| {
                     ui.history.cache.filter = value;
@@ -303,7 +303,7 @@ impl Desktop {
                 .child(self.row("搜索活动", Field::HistorySearch, None, cx))
                 .child(filters)
                 .child(div().text_xs().text_color(p.muted).child(
-                    "按本次最近预检排序。缓存齐备仅表示清单通过、文件尺寸相符，进入前仍需核对具体日期和存档。"))
+                    "按当前槽的预检结果排序。已就绪仅指活动期清单通过、文件尺寸相符，不代表客户端验收或已解锁。"))
                 .when(cache.failed > 0, |bar| bar.child(div().text_sm().text_color(p.warning)
                     .child(format!("{} 个期次无法完成预检，请进入详情检查。", cache.failed)))));
         if matches.is_empty() {
@@ -500,6 +500,11 @@ impl Desktop {
             launch = launch.child(div().text_color(p.text).child(format!(
                 "所选 {}（北京时间） · 历史资源 {}", date(result.time, "%Y-%m-%d %H:%M"), result.version
             )));
+            let rewards_only = result.time > row.end;
+            if rewards_only {
+                launch = launch.child(div().text_sm().text_color(p.warning).child(
+                    "所选时间只能领奖，无法进入作战。若本槽已过作战期，请另建槽从开场进入，原槽不会回退。"));
+            }
             if !game_ready {
                 launch = launch.child(self.render_game_source(cx));
             }
@@ -510,9 +515,12 @@ impl Desktop {
             }
             div().flex().flex_wrap().gap_2()
                 .child(button("history-enter",
-                    if result.availability.status == CacheStatus::Partial {
-                        "缺少资源 · 尝试按原版补齐并进入"
-                    } else { "进入活动玩法" }, true, !busy && game_ready && roster_ready)
+                    match (result.availability.status == CacheStatus::Partial, rewards_only) {
+                        (true,true) => "尝试补齐原版资源并进入领奖期",
+                        (true,false) => "缺少资源 · 尝试按原版补齐并进入",
+                        (false,true) => "进入领奖期",
+                        (false,false) => "进入活动玩法",
+                    }, true, !busy && game_ready && roster_ready)
                     .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx))))
                 .child(button("history-recheck", "重新检查", false, !busy)
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx))))
@@ -547,7 +555,10 @@ impl Desktop {
                 ] {
                     locations = locations.child(choice(id, name, self.history.standalone == standalone, !busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.history.standalone != standalone { this.history.flow.clear(); }
+                            if this.history.standalone != standalone {
+                                this.history.flow.clear();
+                                this.history.cache.change_slot();
+                            }
                             this.history.standalone = standalone;
                             cx.notify();
                         })));
