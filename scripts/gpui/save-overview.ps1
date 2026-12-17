@@ -39,7 +39,7 @@ try {
     }
     $parts = Invoke-DesktopManageReads $session @('troop','inventory','buildingOverview','rlv2Overview','shop','replayIndex','gachaHistory','strongholdOverview')
     # Keep the eight-request parallel ceiling. Old servers may not have this optional view.
-    $journey = (Invoke-DesktopManageReads $session @('journeyOverview'))['journeyOverview']
+    $journeyData = (Invoke-DesktopManageReads $session @('journeyOverview'))['journeyOverview']
     $stronghold = $parts['strongholdOverview']
     $troop = $parts['troop']
     $chars = $troop.chars
@@ -115,7 +115,7 @@ try {
     $savedReplays = if ($parts.ContainsKey('replayIndex')) { ,@($parts['replayIndex']) }
     $drawHistory = if ($parts.ContainsKey('gachaHistory')) { ,@($parts['gachaHistory']) }
     [ordered]@{
-        found=$true; journey=$journey; source='live'; uid='1'; name=$status.nickName; level=$status.level;
+        found=$true; journey=$journeyData; source='live'; uid='1'; name=$status.nickName; level=$status.level;
         gold=$status.gold; orundum=$status.diamondShard; ap=$status.ap; stage=$status.mainStageProgress;
         operatorCount=if ($null -ne $chars) {@($chars.PSObject.Properties).Count} else {$null};
         exp=$status.exp; maxAp=$status.maxAp; socialPoint=$status.socialPoint; recruitLicense=$status.recruitLicense;
