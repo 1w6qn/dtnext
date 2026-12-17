@@ -113,6 +113,7 @@ impl Model<'_> {
                     "staff change rejected"
                 );
                 let after = Self::staff_rosters(state);
+                ensure!(self.options.daily.preserves_staff(&before, &after), "locked operator moved");
                 for (id, roster) in before {
                     if after.get(&id) != Some(&roster) {
                         ensure!(
@@ -142,6 +143,7 @@ impl Model<'_> {
                 self.refresh_factory(state, &[room_slot_id], now)?;
             }
             Operation::Strategy { slot_id, strategy } => {
+                ensure!(!self.options.daily.fixed_trades.contains(&slot_id), "locked strategy changed: {slot_id}");
                 let result = rules::trading::change_strategy_with_constants(
                     state,
                     self.tick.trading,
@@ -287,6 +289,8 @@ impl Model<'_> {
             }
             let used = stats.drones_spent - spent;
             let left = drone_balance(&mut state);
+            ensure!(used == 0 || left >= self.options.daily.reserve_drones,
+                "shift {index}: crossed reserved drone stock");
             ensure!(
                 self.options
                     .max_drones_per_shift

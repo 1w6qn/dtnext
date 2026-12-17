@@ -3,6 +3,7 @@ use chrono::{DateTime, Local};
 use serde_json::Value;
 
 mod daily;
+mod locks;
 
 use daily::{Daily, PlanKey};
 
@@ -191,6 +192,10 @@ pub(crate) struct PlannerUi {
     visit: usize,
     production: usize,
     natural_drones: usize,
+    per_visit: usize,
+    reserve: usize,
+    effort: usize,
+    panel: usize,
     staffing: usize,
     morning: usize,
     evening: usize,
@@ -210,6 +215,10 @@ impl Default for PlannerUi {
             visit: 1,
             production: 2,
             natural_drones: 0,
+            per_visit: 0,
+            reserve: 0,
+            effort: 1,
+            panel: 0,
             staffing: 1,
             morning: 1,
             evening: 2,
@@ -233,7 +242,17 @@ const VISITS: &[&str] = &[
 const MORNING: &[&str] = &["06:30", "07:30", "08:00", "09:00", "10:00", "12:00"];
 const EVENING: &[&str] = &["18:00", "19:00", "20:30", "21:00", "22:00", "23:30"];
 const PRODUCTION: &[&str] = &["默认", "沿用现有", "自动分配", "赤金", "作战录像"];
-const DRONES: &[&str] = &["不使用", "只用自然恢复量"];
+const DRONES: &[&str] = &[
+    "不使用",
+    "只花已恢复量",
+    "30 架",
+    "60 架",
+    "120 架",
+    "200 架",
+];
+const PER_VISIT: &[&str] = &["由方案分配", "10 架", "30 架", "60 架"];
+const RESERVES: &[&str] = &["不预留", "10 架", "30 架", "60 架"];
+const EFFORT: &[&str] = &["仅限次数", "100 分", "500 分", "1000 分"];
 const STAFFING: &[&str] = &["收益优先", "少动一点", "不换人"];
 
 impl PlannerUi {
@@ -244,6 +263,14 @@ impl PlannerUi {
             "hours": ([24, 48, 72][self.hours]),
             "default_production": ([None, Some("keep"), Some("auto"), Some("gold"), Some("experience")][self.production]),
             "drain_natural_drones": self.natural_drones == 1,
+            "max_drones": ([0, 0, 30, 60, 120, 200][self.natural_drones]),
+            "max_drones_per_shift": if self.natural_drones > 0 {
+                [None, Some(10), Some(30), Some(60)][self.per_visit]
+            } else { None },
+            "daily": {
+                "reserve_drones": if self.natural_drones > 0 { [0, 10, 30, 60][self.reserve] } else { 0 },
+                "cost_per_room": if self.staffing == 1 { [0, 100, 500, 1000][self.effort] } else { 0 },
+            },
             "change_staff": self.staffing != 2,
         });
         if self.visit < 2 {
@@ -332,7 +359,11 @@ impl Desktop {
         let mut cmd = backend::tool_command(&self.repo, "base-plan", &["tmp", "temp"])?;
         let dir = backend::report_dir(&self.repo, "base-plan")?;
         let config = dir.join("planner-config.json");
-        std::fs::write(&config, serde_json::to_vec_pretty(&self.planner.config())?)?;
+        let mut settings = self.planner.config();
+        if let Some(plan) = self.current_daily() {
+            plan.apply_locks(&mut settings);
+        }
+        std::fs::write(&config, serde_json::to_vec_pretty(&settings)?)?;
         cmd.arg("--package")
             .arg(&release.package)
             .arg("--config")
@@ -397,6 +428,13 @@ impl Desktop {
         let state = &self.planner;
         let slot = self.planner_slot();
         let busy = self.tasks.busy();
+        let proof_available = state.options_open
+            && !self.planner_slot_running(slot)
+            && (state.staffing != 1 || state.effort == 0)
+            && (state.natural_drones == 0 || state.reserve == 0)
+            && self
+                .current_daily()
+                .is_none_or(|plan| plan.locks.is_empty());
         if state.inspect
             && let Some(plan) = self.current_daily()
         {
@@ -512,7 +550,7 @@ impl Desktop {
         .child(choice(cx, "干员换班", STAFFING, state.staffing, !busy, |s, i| s.staffing = i))
         .when(state.staffing == 1, |page| page.child(div().text_xs()
             .text_color(self.appearance.palette().muted)
-            .child("每班最多调整 1 间，全程最多 4 房次；不把额外换人当成免费收益。")))
+            .child(format!("每班最多调 1 间，全程最多 4 房次。每调一间：{}（只影响排序）。", EFFORT[state.effort]))))
         .child(div().flex().items_center().flex_wrap().gap_2()
             .child(button("planner-expand-options", if state.options_open { "收起更多设置" } else { "更多设置" }, false, !busy)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -534,12 +572,17 @@ impl Desktop {
             ))
             .child(choice(
                 cx,
-                "无人机",
+                "无人机 · 全程预算",
                 DRONES,
                 state.natural_drones,
                 !busy,
                 |s, i| s.natural_drones = i,
             ))
+            .when(state.natural_drones != 0, |page| page
+                .child(choice(cx, "单次上限", PER_VISIT, state.per_visit, !busy, |s, i| s.per_visit = i))
+                .child(choice(cx, "最低保留", RESERVES, state.reserve, !busy, |s, i| s.reserve = i)))
+            .when(state.staffing == 1, |page| page.child(
+                choice(cx, "每房次操作代价", EFFORT, state.effort, !busy, |s, i| s.effort = i)))
             .when(state.visit == 0, |page| page.child(div().text_xs()
                 .child("一天一次至少排 48 小时，才能包括两次上线之间的生产。")))
         })
@@ -562,10 +605,10 @@ impl Desktop {
             div().flex().flex_wrap().items_center().gap_2()
                 .child(button("plan", "运行规划", true, !busy && status.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Plan, cx))))
-                .when(state.options_open && !self.planner_slot_running(slot), |row| row.child(button("plan-prove", "单独核验最优性", false, !busy && status.is_none()).outline()
+                .when(proof_available, |row| row.child(button("plan-prove", "单独核验最优性", false, !busy && status.is_none()).outline()
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::ProvePlan, cx))))),
         )
-        .when(state.options_open && !self.planner_slot_running(slot), |page| page.child(div().text_xs().text_color(self.appearance.palette().muted)
+        .when(proof_available, |page| page.child(div().text_xs().text_color(self.appearance.palette().muted)
             .child("核验仅限固定布局和当前策略。软时限 30 秒、最多 2,000 次班次转移；不影响日常规划。")))
     }
 }

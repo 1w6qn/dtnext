@@ -7,11 +7,13 @@ use super::*;
 pub(super) struct PlanKey {
     slot: String,
     package: PathBuf,
+    server: Option<u32>,
 }
 
 pub(super) struct Daily {
     key: PlanKey,
-    report: Value,
+    pub(super) report: Value,
+    pub(super) locks: super::locks::Locks,
     visits: Vec<(i64, Vec<String>)>,
     index: usize,
 }
@@ -61,7 +63,7 @@ pub(super) fn workload(report: &Value) -> String {
     )
 }
 
-fn operators(list: &Value) -> Vec<i64> {
+pub(super) fn operators(list: &Value) -> Vec<i64> {
     list.as_array()
         .into_iter()
         .flatten()
@@ -145,6 +147,11 @@ impl Desktop {
         Ok(PlanKey {
             slot: self.planner_slot().id.clone(),
             package: self.release()?.package.clone(),
+            server: self
+                .service
+                .as_ref()
+                .filter(|service| service.work == self.planner_slot().work_dir(&self.repo))
+                .map(|service| service.id()),
         })
     }
 
@@ -160,17 +167,26 @@ impl Desktop {
         let shifts = report["best"]["shifts"].as_array().context("缺少排班")?;
         let visits = visits(report, shifts)?.into_iter().collect::<Vec<_>>();
         self.tasks.visual = crate::visual::Visual::planner(report);
+        let locks = self
+            .current_daily()
+            .map(|plan| plan.locks.clone())
+            .unwrap_or_default();
         self.planner.daily = Some(Daily {
             key,
+            locks,
             report: report.clone(),
             visits,
             index: 0,
         });
+        self.planner.panel = 0;
         self.planner.inspect = true;
         Ok(lines)
     }
 
     pub(super) fn render_daily(&self, plan: &Daily, cx: &mut Context<Self>) -> Div {
+        if self.planner.panel == 1 {
+            return self.render_locks(plan, cx);
+        }
         let report = &plan.report;
         let visits = &plan.visits;
         let i = plan.index;
@@ -224,21 +240,37 @@ impl Desktop {
                     ),
                 ),
         )
-        .when_some(visits.get(i), |page, (_, rows)| {
+        .when(plan.conflicts(), |page| {
             page.child(
                 div()
-                    .id(("handover", i))
-                    .max_h(px(210.))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(rows.iter().map(|row| div().text_sm().child(row.clone()))),
-                    ),
+                    .text_sm()
+                    .child("现方案与锁定冲突。请按新约束重排后再操作。"),
             )
         })
+        .when_some(
+            visits.get(i).filter(|_| !plan.conflicts()),
+            |page, (_, rows)| {
+                page.child(
+                    div()
+                        .id(("handover", i))
+                        .max_h(px(210.))
+                        .overflow_y_scroll()
+                        .child(
+                            div().flex().flex_col().gap_2().children(
+                                rows.iter().map(|row| div().text_sm().child(row.clone())),
+                            ),
+                        ),
+                )
+            },
+        )
+        .child(div().flex().flex_wrap().gap_2().child(
+            button("plan-locks", "锁人 / 房间 / 配方", false, done).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.planner.panel = 1;
+                    cx.notify();
+                },
+            )),
+        ))
         .child(div().text_sm().child(workload(report)))
         .child(
             div().flex().flex_wrap().gap_3().children(
