@@ -30,7 +30,7 @@ impl Desktop {
     }
 
     fn squad_editable(&self) -> bool {
-        !self.tasks.busy() && self.squad_scope().is_some()
+        !self.tasks.busy() && self.squad_scope().is_some() && self.live_write_guard().is_ok()
     }
 
     fn open_squad_slot(
@@ -42,6 +42,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.live_write_guard().is_err() { return; }
         let Some(scope) = self.squad_scope() else { return };
         let lib = &mut self.saves.library;
         if self.tasks.busy() || index >= squad_edit::SIZE
@@ -74,6 +75,7 @@ impl Desktop {
     }
 
     fn choose_squad_member(&mut self, pick: (u64, usize), instance: Option<u64>, cx: &mut Context<Self>) {
+        if self.live_write_guard().is_err() { return; }
         let Some(scope) = self.squad_scope() else { return };
         let lib = &mut self.saves.library;
         if self.tasks.busy()
@@ -111,6 +113,13 @@ impl Desktop {
     }
 
     fn start_squad_io(&mut self, serial: u64, verify: bool, cx: &mut Context<Self>) {
+        if !verify {
+            if let Err(reason) = self.live_write_guard() {
+                self.saves.library.squad_notice = Some(reason);
+                cx.notify();
+                return;
+            }
+        }
         let Some(scope) = self.squad_scope() else { return };
         if self.tasks.busy() { return; }
         let lib = &mut self.saves.library;
@@ -415,7 +424,7 @@ impl Desktop {
         } else if service_writable && self.tasks.busy() {
             "任务运行中，完成后可继续编辑。"
         } else if service_writable {
-            "当前是快照；点上方「刷新」读取本机服务的编队。"
+            self.live_write_guard().err().unwrap_or("请刷新本机服务的编队。")
         } else {
             "只读预览。要修改，请用「允许存档写入」启动本机服务。"
         };
@@ -440,7 +449,7 @@ impl Desktop {
                         .on_click(cx.listener(move |ui, _, _, cx| ui.start_squad_io(token, false, cx))))
                 })
                 .when(matches!(draft.phase, Phase::Review(_)), |row| {
-                    row.child(button("squad-verify", "核对当前编队", true, writable)
+                    row.child(button("squad-verify", "核对当前编队", true, !self.tasks.busy() && scope.is_some())
                         .on_click(cx.listener(move |ui, _, _, cx| ui.start_squad_io(token, true, cx))))
                 })
                 .child(button("squad-cancel", "取消草稿", false, !self.tasks.busy()).on_click(

@@ -1,5 +1,6 @@
 #requires -Version 7.0
 param(
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{64}\z')][string]$PackageHash,
     [Parameter(Mandatory)][int]$ServiceId,
     [Parameter(Mandatory)][int]$ManagePort,
     [Parameter(Mandatory)][string]$ServiceWork,
@@ -10,13 +11,14 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../lib/desktop/management.ps1')
 $session = Open-DesktopManageSession $ServiceWork $ManagePort $ServiceId
 try {
+    Assert-DesktopSavePackage $session $PackageHash
     $path = 'players/1/stronghold/save'
     $payload = ConvertFrom-Json -InputObject $RequestJson -AsHashtable
     $saved = $false
     $view = $null
     try {
-        $view = Invoke-DesktopManageRequest $session $path -Payload $payload
-        $saved = $view.saved -eq $true -and $view.uid -ceq '1'
+        $view = Invoke-DesktopManageRequest $session $path -Payload $payload -StrictEnvelope
+        $saved = $view -is [pscustomobject] -and $view.saved -is [bool] -and $view.saved -and $view.uid -is [string] -and $view.uid -ceq '1'
         $notice = if ($saved) { '卫戍协议存档已保存。返回玩法首页重新读取。' } else { '未收到保存确认，请先刷新核对。' }
     } catch {
         $notice = switch ($_.Exception.Message) {
@@ -27,5 +29,5 @@ try {
         }
         try { $view = Invoke-DesktopManageRequest $session $path } catch {}
     }
-    [ordered]@{serviceId=$ServiceId;saved=$saved;notice=$notice;stronghold=$view} | ConvertTo-Json -Compress -Depth 10
+    [ordered]@{serviceId=$ServiceId;packageHash=$PackageHash;saved=$saved;notice=$notice;stronghold=$view} | ConvertTo-Json -Compress -Depth 10
 } finally { $session.Client.Dispose() }

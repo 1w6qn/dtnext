@@ -116,8 +116,8 @@ impl Desktop {
         if !model.initialized {
             return card(cx, "基建尚未开放", "此存档还没有基建记录。");
         }
-        let write = overview.source == "live" && model.has_layout
-            && self.service.as_ref().is_some_and(|s| s.writable && !s.stopping);
+        let guard = self.live_write_guard();
+        let write = model.has_layout && guard.is_ok();
         let enabled = write && !self.tasks.busy();
         let mut floors = Vec::new();
         for room in &model.rooms {
@@ -137,7 +137,7 @@ impl Desktop {
                 .when_some(stats, |e, s| e.child(badge(p, "电力余额", s, p.accent))));
         if !write {
             output = output.child(div().text_sm().text_color(p.muted)
-                .child("只读。可在此窗口启动启用了存档写入的本机服务，再刷新管理房间。"));
+                .child(guard.err().unwrap_or("缺少房间布局，暂时只能查看。")));
         }
         if let Some((ok, notice)) = &view.notice {
             output = output.child(div().text_sm().text_color(if *ok {p.accent} else {p.danger}).child(notice.clone()));
@@ -264,12 +264,12 @@ impl Desktop {
             let service = self.service.as_ref()
                 .filter(|s| s.writable && !s.stopping)
                 .ok_or_else(|| anyhow::anyhow!("当前没有可写的本机服务"))?;
-            anyhow::ensure!(self.current_save_source() && self.saves.library.overview.as_ref()
-                .is_some_and(|v| v.source == "live"), "请先读取本机服务的存档");
+            let package = self.live_write_guard().map_err(anyhow::Error::msg)?;
             let mut cmd = backend::desktop_script(&self.repo, "gpui/save-base-room.ps1")?;
             cmd.arg("-ServiceId").arg(service.id().to_string())
                 .arg("-ManagePort").arg(service.manage_port.to_string())
                 .arg("-ServiceWork").arg(path_text(&service.work))
+                .arg("-PackageHash").arg(package)
                 .arg("-RequestJson").arg(serde_json::to_string(&plan.request)?);
             Ok(TaskCommand::mutation(cmd, backend::report_dir(&self.repo, "base-room")?)
                 .with_report(Report::OnSuccess(Self::receive_base_plan)))
@@ -281,6 +281,8 @@ impl Desktop {
     fn receive_base_plan(&mut self, value: &Value) -> anyhow::Result<Vec<String>> {
         anyhow::ensure!(self.current_save_source() && self.service.as_ref().is_some_and(|s| !s.stopping
             && value["serviceId"].as_u64() == Some(u64::from(s.id()))), "本机服务已切换，请刷新核对");
+        anyhow::ensure!(value["packageHash"].as_str() == Some(self.live_write_guard().map_err(anyhow::Error::msg)?),
+            "版本回执不符，请刷新核对，不要重复提交");
         let library = &mut self.saves.library;
         if let Some(current) = library.overview.as_mut().filter(|v| v.source == "live") {
             current.building = value.get("building").filter(|value| !value.is_null()).cloned();
@@ -293,6 +295,7 @@ impl Desktop {
         };
         library.base.notice = Some((saved, notice.into()));
         anyhow::ensure!(saved, "{notice}");
+        self.workspace.ledger.confirm(Page::SaveLibrary, "更新设施", None);
         Ok(vec![notice.into()])
     }
 }
