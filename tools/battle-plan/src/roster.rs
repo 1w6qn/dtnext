@@ -82,6 +82,7 @@ impl Roster {
                 let level = ch["level"].as_u64().context("缺少 level")?.try_into()?;
                 let mut skill_level = ch
                     .get("mainSkillLvl")
+                    .filter(|v| !v.is_null())
                     .map(|v| {
                         v.as_u64()
                             .filter(|rank| *rank <= 7)
@@ -91,6 +92,7 @@ impl Roster {
                     .map(|v| v as u8);
                 let index = ch
                     .get("defaultSkillIndex")
+                    .filter(|v| !v.is_null())
                     .map(|v| {
                         v.as_i64()
                             .filter(|i| (-1..=2).contains(i))
@@ -107,7 +109,7 @@ impl Roster {
                     skill_level = None;
                 } else if skill_level.is_some_and(|l| l > 0) {
                     skill = Some((index + 1) as u8);
-                    if let Some(slots) = ch.get("skills") {
+                    if let Some(slots) = ch.get("skills").filter(|v| !v.is_null()) {
                         let slot = slots
                             .get(index as usize)
                             .context("所选技能索引不在实际技能列表中")?;
@@ -115,7 +117,7 @@ impl Roster {
                         {
                             skill = None;
                             skill_level = None;
-                        } else if let Some(m) = slot.get("specializeLevel") {
+                        } else if let Some(m) = slot.get("specializeLevel").filter(|v| !v.is_null()) {
                             let mastery = m
                                 .as_u64()
                                 .filter(|rank| *rank <= 3)

@@ -2,11 +2,11 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, Div, FontWeight, ParentElement, Styled, div, px, prelude::FluentBuilder};
+use gpui::{Context, Div, FontWeight, ParentElement, InteractiveElement, StatefulInteractiveElement, Styled, div, px, prelude::FluentBuilder};
 use gpui_component::{Sizable, button::ButtonVariants};
 use serde_json::Value;
 
-use crate::{Desktop, appearance::Palette, window::{button, card}};
+use crate::{Desktop, appearance::Palette, window::{button, card, secondary_menu}};
 
 #[derive(Clone)]
 struct Cue {
@@ -24,6 +24,14 @@ pub(crate) struct Sheet {
     cells: Vec<Vec<u8>>,
     steps: Vec<Cue>,
     pub(crate) rechecked: bool,
+    pub(crate) editable: bool,
+    pub(crate) diff: Option<String>,
+    pub(crate) edit_error: Option<String>,
+    guide: Vec<Value>,
+    alternatives: Vec<Value>,
+    locked: Vec<(usize,usize,&'static str)>,
+    end_tick: u64,
+    diagnostic: Option<String>,
 }
 
 fn direction(s: &str) -> &'static str {
@@ -39,11 +47,18 @@ fn explanation(stop: &str) -> &'static str {
         "unsupported" => "当前模型不支持或关卡资源不完整",
         "infeasible" => "当前约束下未找到可行动作",
         "perfect" => "零漏敌后停止搜索",
+        "edited" => "单步改动已复演，未重新搜索",
         _ => "搜索已停止",
     }
 }
 
 impl Sheet {
+    pub(crate) fn len(&self) -> usize { self.steps.len() }
+
+    pub(crate) fn annotate(&mut self, source: &str) {
+        self.note = format!("{source} · {}",self.note);
+    }
+
     pub(crate) fn parse(v: &Value) -> Result<(Self, Vec<String>)> {
         ensure!(v["client_verified"] == false && v["stage"].is_string()
             && v.get("plan").is_some_and(|p| p.is_null() || p.is_object()), "不是离线规划报告");
@@ -133,8 +148,69 @@ impl Sheet {
             else if stop == "unsupported" { "未开始搜索，未执行游戏操作。请检查关卡资源与模型限制。" }
             else if plan.is_null() { "没有执行游戏操作；可调整资源或预算后重试。" }
             else { "离线模型 · 未经真实客户端复验" }.to_owned();
+        let leak = &v["review"]["first_leak"];
+        let diagnostic = leak["tick"].as_u64().map(|tick| format!(
+            "首漏 {:02}:{:02}+{:02}（第 {tick} 帧）· 费用 {} · 空位 {} · 剩余生命 {}。{}",
+            tick/fps/60,tick/fps%60,tick%fps,leak["dp"],leak["slots"],leak["hp"],
+            leak["advice"].as_str().unwrap_or("先看漏敌前的部署。")));
+        if let Some(msg) = &diagnostic {lines.insert(0,msg.clone());}
+        let locked = plan["observation"]["committed"].as_array().into_iter().flatten()
+            .filter_map(|op| Some((usize::try_from(op["row"].as_u64()?).ok()?,
+                usize::try_from(op["col"].as_u64()?).ok()?, direction(op["facing"].as_str()?))))
+            .collect::<Vec<_>>();
+        let note = if locked.is_empty() {note} else {format!("{note} · 开局锁定至 {} 帧，图上「锁」为已部署步骤",plan["observation"]["tick"])};
         Ok((Self { title, note, summary, success: matches!(quality, Some("perfect" | "cleared")),
-            cells, steps, rechecked: false }, lines))
+            cells, steps, rechecked: false, editable: false, diff: None, edit_error: None,
+            guide: v["guide"].as_array().cloned().unwrap_or_default(),
+            alternatives: v["review"]["alternatives"].as_array().filter(|arr| arr.len()<=2048).cloned().unwrap_or_default(),
+            end_tick: plan["outcome"]["tick"].as_u64().unwrap_or(0), diagnostic, locked }, lines))
+    }
+
+    fn edit_controls(&self,cue:&Cue,p:Palette,cx:&Context<Desktop>)->Div {
+        let tick=cue.tick;
+        let mut pane=div().flex().flex_col().gap_2();
+        if let Some((row,col,_))=cue.tile
+            && let Some(op)=self.guide.iter().find(|g|g["tick"]==tick)
+        {
+            let terrain=match self.cells.iter().rev().nth(row).and_then(|r|r.get(col)) {
+                Some(b'g')=>1_u64, Some(b'h')=>2, Some(b'+')=>3,_=>0,
+            };
+            let available=op["available_dp"].as_u64().unwrap_or(0);
+            let id=op["id"].as_str().unwrap_or_default();
+            let potential=op["potential_rank"].as_u64().map_or_else(||"未提供".into(),|r|r.saturating_add(1).to_string());
+            let module=op["module"]["id"].as_str().map_or_else(||"无".to_owned(),|name|format!("{} Lv.{}",name,op["module"]["level"]));
+            pane=pane.child(div().text_xs().text_color(p.muted).child(format!(
+                "点格移位 · 部署时费用 {available} / 需要 {} · 精{} Lv.{} · 潜能 {potential} · 模组 {module}",
+                op["cost"],op["phase"],op["level"])));
+            let choices:Vec<_>=self.alternatives.iter().filter_map(|candidate|{
+                let new_id=candidate["id"].as_str()?;
+                let cost=candidate["cost"].as_u64()?;
+                let valid=terrain & candidate["tile"].as_u64()? !=0;
+                let reason=if !valid {" · 站位不符"} else if cost>available {" · 费用不足"} else {""};
+                Some((new_id.to_owned(),format!("{} · {cost} 费 · 精{} Lv.{}{reason}",
+                    candidate["name"].as_str().unwrap_or(new_id),candidate["phase"],candidate["level"]),
+                    valid && cost<=available && new_id!=id))
+            }).collect();
+            let mut tools=div().flex().flex_wrap().items_center().gap_2();
+            if !choices.is_empty(){
+                tools=tools.child(secondary_menu("plan-swap","换人",choices,None,cx,move|ui,id,_,cx|{
+                    ui.move_plan_step(tick,vec!["--operator".into(),id],cx);
+                }));
+            }
+            for (key,dir) in [("plan-up","up"),("plan-left","left"),("plan-right","right"),("plan-down","down")]{
+                tools=tools.child(button(key,direction(dir),op["facing"]==dir,op["facing"]!=dir).small()
+                    .on_click(cx.listener(move|ui,_,_,cx|ui.move_plan_step(tick,vec!["--facing".into(),dir.into()],cx))));
+            }
+            pane=pane.child(tools);
+        }
+        let mut line=div().flex().flex_wrap().items_center().gap_2();
+        for (key,delta) in [("plan-less-30",-30i64),("plan-less-1",-1),("plan-more-1",1),("plan-more-30",30)]{
+            let target=tick.saturating_add_signed(delta);
+            line=line.child(button(key,format!("{delta:+} 帧"),false,target>0 && target<=self.end_tick).small().ghost()
+                .on_click(cx.listener(move|ui,_,_,cx|ui.move_plan_step(tick,vec!["--tick".into(),target.to_string()],cx))));
+        }
+        pane.child(line.child(button("plan-lock","锁到这一步续算",false,tick<self.end_tick).small().outline()
+            .on_click(cx.listener(move|ui,_,_,cx|ui.lock_plan_prefix(tick,cx)))))
     }
 
     pub(crate) fn render(&self, p: Palette, step: usize, width: f32, cx: &Context<Desktop>) -> Div {
@@ -148,7 +224,13 @@ impl Sheet {
             let columns = row.len();
             let size = ((width - 50.) / columns as f32).min(280. / self.cells.len() as f32).clamp(8., 36.);
             let mut placed = BTreeMap::new();
+            for &(row,col,arrow) in &self.locked {
+                placed.insert((row,col),(0usize,arrow,false));
+            }
             let mut n = 0;
+            let editing = self.steps.get(index).filter(|step| self.editable && step.tile.is_some())
+                .and_then(|cue| self.guide.iter().find(|entry|entry["tick"]==cue.tick)
+                    .map(|entry| (cue.tick,entry["tile"].as_u64().unwrap_or(0))));
             for (i, item) in self.steps.iter().take(index + 1).enumerate() {
                 if let Some((r, c, arrow)) = item.tile {
                     n += 1;
@@ -161,7 +243,7 @@ impl Sheet {
                 for (c, tile) in tiles.iter().enumerate() {
                     let pos = (self.cells.len() - 1 - r, c);
                     let (color, ink, label) = if let Some((order, arrow, current)) = placed.get(&pos) {
-                        let text = if size >= 27. { format!("{order}{arrow}") } else { arrow.to_string() };
+                        let text = if *order==0 {format!("锁{arrow}")} else if size >= 27. { format!("{order}{arrow}") } else { arrow.to_string() };
                         if *current { (p.primary, p.on_primary, text) } else { (p.selected, p.accent, text) }
                     } else {
                         match tile {
@@ -173,9 +255,21 @@ impl Sheet {
                             _ => (p.background, p.muted, String::new()),
                         }
                     };
-                    line = line.child(div().size(px(size)).flex_none().flex().items_center().justify_center()
+                    let cell=div().size(px(size)).flex_none().flex().items_center().justify_center()
                         .border_1().border_color(p.panel).rounded_sm().bg(color).text_color(ink)
-                        .text_size(px((size * 0.44).clamp(7., 14.))).font_weight(FontWeight::SEMIBOLD).child(label));
+                        .text_size(px((size * 0.44).clamp(7., 14.))).font_weight(FontWeight::SEMIBOLD).child(label);
+                    if let Some((frame,allowed))=editing {
+                        let terrain = match tile {b'g'=>1,b'h'=>2,b'+'=>3,_=>0};
+                        line=line.child(cell.id(("plan-cell",r*columns+c)).cursor_pointer()
+                            .hover(move |style| style.border_color(if terrain & allowed !=0 {p.accent}else{p.warning}))
+                            .on_click(cx.listener(move |ui,_,_,cx| {
+                                if terrain & allowed == 0 {
+                                    ui.reject_plan_edit("该格不可部署或站位类型不符；请选择高台、地面或两用格。",cx);
+                                    return;
+                                }
+                                ui.move_plan_step(frame,vec!["--row".into(),pos.0.to_string(),"--col".into(),pos.1.to_string()],cx);
+                            })));
+                    } else { line=line.child(cell); }
                 }
                 board = board.child(line);
             }
@@ -186,7 +280,24 @@ impl Sheet {
                     "入＝出敌点　终＝保护点　数字是部署顺序，箭头是朝向；不推断存活状态。"
                 }));
         }
+        if let Some(msg)=&self.diagnostic {
+            out = out.child(div().text_sm().text_color(p.warning).child(msg.clone()));
+        }
+        if let Some(msg)=&self.diff {
+            out=out.child(div().text_sm().text_color(p.text).child(msg.clone()))
+                .child(div().flex().flex_wrap().gap_2()
+                    .child(button("plan-adopt","设为主解",true,true).small()
+                        .on_click(cx.listener(|ui,_,_,cx|ui.choose_plan(true,cx))))
+                    .child(button("plan-original","回到主解",false,true).small()
+                        .on_click(cx.listener(|ui,_,_,cx|ui.choose_plan(false,cx)))));
+        }
         let Some(cue) = self.steps.get(index) else { return out };
+        if self.editable {
+            out=out.child(self.edit_controls(cue,p,cx));
+            if let Some(message)=&self.edit_error {
+                out=out.child(div().text_sm().text_color(p.warning).child(message.clone()));
+            }
+        }
         out.child(div().flex().flex_wrap().items_center().gap_2()
             .child(button("plan-prev", "上一步", false, index > 0).small().outline()
                 .on_click(cx.listener(move |ui, _, _, cx| {
