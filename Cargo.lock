@@ -576,6 +576,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-client-bridge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "dtnext-clock"
 version = "0.1.0"
 

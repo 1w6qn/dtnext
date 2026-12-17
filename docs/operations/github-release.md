@@ -24,7 +24,7 @@
 
 只需下载 `dtnext-<版本>-windows-x64-desktop.zip`，核对 SHA-256 后整体解压到非 C 盘的可写目录，双击 `start-gui.vbs`。无需安装 PowerShell、Git 或 Rust。运行环境为 Windows x64、x64 Visual C++ 运行库和系统图形组件。未启用 VBScript 时可直接打开 `target\gpui\x86_64-pc-windows-msvc\debug\dtnext-gpui.exe`。详见包内 [README.txt](../../tools/xtask/desktop/README.txt)。
 
-桌面包不包含游戏客户端、游戏资产、安装状态、缓存、账号、管理令牌、存档或本机配置。可以在资源库导入已有的完整资源发布。从本机游戏目录准备资源还需要与客户端匹配的 `data/schemas` 和 `config/resources.toml` 列出的必需 JSON 目录，见[资源更新](../resource-updates.md)。桌面启动器不负责安装客户端桥。
+桌面包不包含游戏客户端、游戏资产、安装状态、缓存、账号、管理令牌、存档或本机配置。可以在资源库导入已有的完整资源发布。从本机游戏目录准备资源还需要与客户端匹配的 `data/schemas` 和 `config/resources.toml` 列出的必需 JSON 目录，见[资源更新](../resource-updates.md)。完整桌面版自带客户端桥工具与代理加载器，可在检测到游戏安装后安装或更新客户端桥；不会安装或下载游戏本体和游戏资源。
 
 ## 本机管理包
 
@@ -40,8 +40,8 @@ cargo xtask release management --rust-version 1.99.1
 
 | 产物 | 内容 |
 | --- | --- |
-| `windows-x64-desktop.zip` | 服务端、资源打包器、基建规划器、[离线战斗规划器](../../tools/battle-plan/README.md)、客户端桥工具与 DLL、GPUI，以及桌面启动器、公开配置模板和使用说明。开发工具见 Core 包 |
-| `windows-x64-core.zip` | Windows GNU 构建的服务端、资源工具、基建规划器、`dtnext-planner`、客户端桥，以及 bench、APK、协议生成和元数据 CLI |
+| `windows-x64-desktop.zip` | 服务端、资源打包器、基建规划器、[离线战斗规划器](../../tools/battle-plan/README.md)、客户端桥工具、DLL 与代理加载器、GPUI，以及桌面启动器、公开配置模板和使用说明。开发工具见 Core 包 |
+| `windows-x64-core.zip` | Windows GNU 构建的服务端、资源工具、基建规划器、`dtnext-planner`、客户端桥与代理加载器，以及 bench、APK、协议生成和元数据 CLI |
 | `windows-x64-gpui.zip` | 独立 Windows MSVC 工作区构建的原生桌面 GUI |
 | `linux-x64.tar.gz` | Linux x86-64 服务端和命令行工具，不含 GPUI 或 Windows 桥 |
 

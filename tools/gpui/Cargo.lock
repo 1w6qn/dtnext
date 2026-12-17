@@ -1453,6 +1453,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
+name = "dtnext-client-bridge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "dtnext-data"
 version = "0.1.0"
 dependencies = [
@@ -1472,6 +1484,7 @@ dependencies = [
  "base64 0.22.1",
  "bcdec_rs",
  "chrono",
+ "dtnext-client-bridge",
  "dtnext-data",
  "dtnext-json",
  "dtnext-log",

@@ -9,5 +9,6 @@
   {"id":"il2cpp-metadata","package":"il2cpp-metadata","windows":"target/debug/il2cpp-metadata.exe","unix":"bin/il2cpp-metadata"},
   {"id":"bridge-cli","package":"il2cpp-bridge","windows":"target/debug/il2cpp-bridge.exe","desktop":true},
   {"id":"bridge-dll","package":"il2cpp-bridge","windows":"target/debug/il2cpp_bridge.dll","desktop":true,"checkHelp":false},
+  {"id":"loader-dll","package":"il2cpp-bridge","windows":"tools/il2cpp/bridge/loader/dist/d3dcompiler_47.dll","desktop":true,"checkHelp":false},
   {"id":"gui","package":"dtnext-gpui","windows":"target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe","desktop":true,"checkHelp":false}
 ]

@@ -80,6 +80,64 @@ fn status(game: &Path, doc: &Value) -> &'static str {
     "registered"
 }
 
+pub(super) fn artifact(repo: &Path, status: &str, doc: &Value) -> Value {
+    let bridge_dll = backend::tool_binary(repo, "bridge-dll").ok();
+    let local_bridge = bridge_dll
+        .as_ref()
+        .filter(|path| path.is_file() && os::plain(path))
+        .and_then(|path| sha(path).ok());
+    let proxy = dtnext_client_bridge::default_proxy_path(repo);
+    let proxy_ready = fs::symlink_metadata(&proxy)
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0 && meta.len() <= 128 << 20 && os::plain(&proxy));
+    let installed = doc["bridgeSha256"].as_str();
+    let update_available = status == "registered"
+        && local_bridge
+            .as_deref()
+            .zip(installed)
+            .is_some_and(|(local, installed)| !local.eq_ignore_ascii_case(installed));
+    json!({
+        "bridgeDll": bridge_dll.as_deref().map(path_text),
+        "bridgeReady": local_bridge.is_some(),
+        "proxyDll": path_text(&proxy),
+        "proxyReady": proxy_ready,
+        "updateAvailable": update_available,
+    })
+}
+
+pub(super) fn apply(args: &Args) -> Result<Value> {
+    let action = args.req("Action")?;
+    let game = super::directory(args.req("GameDir")?)
+        .context("请选择可验证的游戏目录。")?;
+    let repo = args.repo();
+    let bridge_dll = match args.get("BridgeDll").filter(|value| !value.is_empty()) {
+        Some(path) => backend::local(path)?,
+        None => backend::tool_binary(repo, "bridge-dll")?,
+    };
+    ensure!(
+        bridge_dll.is_file() && os::plain(&bridge_dll),
+        "缺少客户端桥 DLL，请先在「项目维护」构建客户端桥。"
+    );
+    let state = install(args);
+    let outcome = match action {
+        "install" => {
+            let proxy_dll = match args.get("ProxyDll").filter(|value| !value.is_empty()) {
+                Some(path) => backend::local(path)?,
+                None => dtnext_client_bridge::default_proxy_path(repo),
+            };
+            ensure!(
+                proxy_dll.is_file() && os::plain(&proxy_dll),
+                "缺少客户端桥代理加载器，请先在「项目维护」构建客户端桥。"
+            );
+            dtnext_client_bridge::install(&game, &bridge_dll, &proxy_dll, &state)?
+        }
+        "update" => dtnext_client_bridge::update(&game, &bridge_dll, &state)?,
+        _ => bail!("未知的客户端桥操作"),
+    };
+    let mut value = serde_json::to_value(&outcome)?;
+    value["status"] = json!("registered");
+    Ok(value)
+}
+
 pub(super) fn inventory(repo: &Path, game: &Path, status: &str) -> Vec<Value> {
     let mut paths = vec![
         game.join("il2cpp_bridge.dll"),

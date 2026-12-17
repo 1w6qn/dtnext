@@ -21,6 +21,7 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
         "client-inspect" => Ok(inspect(args)),
         "client-live" => live::sample(args),
         "client-plugins" => plugins::settings(args),
+        "client-bridge" => bridge::apply(args),
         "official-import" => import::run(args),
         "bridge-resolve" => {
             let purpose = args.get("Purpose").unwrap_or("solver");
@@ -175,7 +176,10 @@ fn inspect(args: &Args) -> Value {
         .err()
         .and_then(|e| e.downcast_ref::<std::io::Error>())
         .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    let status = bridge_status_at(&bridge::install(args), dir);
+    let install = bridge::install(args);
+    let doc = bridge::record(&install);
+    let status = bridge::bridge_status_at(&install, dir);
+    let bridge_artifact = bridge::artifact(args.repo(), status, &doc);
     let plugins = plugins::summary(dir);
     let processes: Vec<_> = os::processes("Arknights")
         .into_iter()
@@ -192,6 +196,7 @@ fn inspect(args: &Args) -> Value {
         "resourceVersion":res.as_ref().ok(), "resourceVersionMessage":res.as_ref().err().map(ToString::to_string),
         "resourceToolsMissing":missing, "sampledAtMs":chrono::Utc::now().timestamp_millis(),
         "bridgeStatus":status, "bridge":bridge::inventory(args.repo(),dir,status),
+        "bridgeArtifact":bridge_artifact,
         "running":!processes.is_empty(),"pid":pid, "configuredPlugins":plugins.as_ref().ok(),
         "pluginMessage":plugins.as_ref().err().map(ToString::to_string)
     })

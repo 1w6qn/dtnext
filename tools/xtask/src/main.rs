@@ -1,5 +1,6 @@
 mod artifacts;
 mod check;
+mod client_bridge;
 mod client_restore;
 mod gui;
 mod kb;
@@ -53,6 +54,7 @@ fn help() {
   run [--offline] [工具] [参数 ...]       默认 server，工具名也可直接作为子命令
   gui [--check | --build-only | --history]  构建或打开桌面端
   client-plugins [--game-dir 路径]         检查客户端插件
+  client-bridge <build|install|update> ...  构建、安装或更新客户端桥
   client-restore <loader|capture> --game-dir 路径 [--apply]  检查或恢复原始客户端文件
   kb rebuild-index [--output-path 路径]    从本地 PRTS 快照重建索引
   contract [--check | --report | --route-index]  默认重新生成契约
@@ -165,48 +167,68 @@ struct Build {
 fn build(args: &[String]) -> Result<()> {
     use clap::Parser;
     let options = Build::parse_from(args);
-    let mut cmd = cargo();
-    cmd.arg("build");
-    if let Some(dir) = options.target_dir {
-        cmd.arg("--target-dir").arg(dir);
+    let proxy = options.tools.iter().any(|id| id == "loader-dll");
+    let cargo_tools: Vec<&String> = options
+        .tools
+        .iter()
+        .filter(|id| *id != "loader-dll")
+        .collect();
+    if proxy && options.production {
+        anyhow::bail!("loader-dll 不能与 --production 同时使用");
     }
-    if options.offline {
-        cmd.arg("--offline");
-    }
-    if options.production {
-        cmd.args([
-            "--locked",
-            "--profile",
-            "production",
-            "-p",
-            "dtnext-bin",
-            "-p",
-            "data-package",
-        ]);
-    } else {
-        if options.server_only {
-            cmd.args(["-p", "dtnext-bin", "--bin", "dtnext"]);
-        } else if options.tools.is_empty() {
-            cmd.arg("--workspace");
+    if !cargo_tools.is_empty() || !proxy {
+        let mut cmd = cargo();
+        cmd.arg("build");
+        if let Some(dir) = &options.target_dir {
+            cmd.arg("--target-dir").arg(dir);
+        }
+        if options.offline {
+            cmd.arg("--offline");
+        }
+        if options.production {
+            cmd.args([
+                "--locked",
+                "--profile",
+                "production",
+                "-p",
+                "dtnext-bin",
+                "-p",
+                "data-package",
+            ]);
         } else {
-            for id in &options.tools {
-                ensure!(id != "gui", "请使用 cargo xtask gui --build-only");
-                let selected = tool(id).with_context(|| format!("未知构建目标 {id}"))?;
-                cmd.args(["-p", selected.package]);
+            if options.server_only {
+                cmd.args(["-p", "dtnext-bin", "--bin", "dtnext"]);
+            } else if options.tools.is_empty() {
+                cmd.arg("--workspace");
+            } else {
+                for id in &cargo_tools {
+                    ensure!(*id != "gui", "请使用 cargo xtask gui --build-only");
+                    let selected = tool(id).with_context(|| format!("未知构建目标 {id}"))?;
+                    cmd.args(["-p", selected.package]);
+                }
+            }
+            if options.release {
+                cmd.arg("--release");
             }
         }
-        if options.release {
-            cmd.arg("--release");
+        let bins = artifacts::build(&mut cmd, options.plan)?;
+        if options.production && !options.plan {
+            for name in ["dtnext", "data-package"] {
+                let path = bins
+                    .get(name)
+                    .with_context(|| format!("Cargo 未返回 {name} 产物"))?;
+                let (size, digest) = artifacts::digest(path)?;
+                println!("{name}  {size} B  {digest}  {}", path.display());
+            }
         }
     }
-    let bins = artifacts::build(&mut cmd, options.plan)?;
-    if options.production && !options.plan {
-        for name in ["dtnext", "data-package"] {
-            let path = bins
-                .get(name)
-                .with_context(|| format!("Cargo 未返回 {name} 产物"))?;
-            let (size, digest) = artifacts::digest(path)?;
-            println!("{name}  {size} B  {digest}  {}", path.display());
+    if proxy {
+        let repo = env::current_dir()?;
+        if options.plan {
+            let mut cmd = dtnext_client_bridge::proxy_build_command(&repo)?;
+            execute(&mut cmd, true)?;
+        } else {
+            dtnext_client_bridge::build_proxy(&repo)?;
         }
     }
     Ok(())
@@ -329,6 +351,7 @@ fn main() -> Result<()> {
         }
         "build" => build(rest),
         "check" => check::run(rest),
+        "client-bridge" => client_bridge::run(rest),
         "client-restore" => client_restore::run(rest),
         "kb" => kb::run(rest),
         "contract" => contract(rest),
@@ -341,3 +364,4 @@ fn main() -> Result<()> {
         _ => run(&args),
     }
 }
+

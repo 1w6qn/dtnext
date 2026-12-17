@@ -204,8 +204,13 @@ pub(super) fn build(
     {
         cargo.args(["-p", package]);
     }
+    let loader_proxy = matrix.iter().any(|c| c.id == "loader-dll");
     if check {
-        return crate::execute(&mut cargo, false);
+        crate::execute(&mut cargo, false)?;
+        if loader_proxy {
+            dtnext_client_bridge::build_proxy(&repo)?;
+        }
+        return Ok(());
     }
 
     let (label, commit, dirty) = provenance()?;
@@ -221,6 +226,11 @@ pub(super) fn build(
     crate::execute(cargo.args(["--profile", profile]), false)?;
     let root = dir.join(target).join(profile);
     let valid_version = Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.+-]+)?$")?;
+    let proxy = if loader_proxy {
+        Some(dtnext_client_bridge::build_proxy(&repo)?)
+    } else {
+        None
+    };
     let mut artifacts = Vec::new();
     for rule in &matrix {
         let mut matches = packages.iter().filter(|p| p["name"] == rule.package);
@@ -229,11 +239,15 @@ pub(super) fn build(
             .and_then(|p| p["version"].as_str())
             .filter(|s| valid_version.is_match(s) && matches.next().is_none())
             .with_context(|| format!("无法确定 {} 的唯一版本", rule.package))?;
-        let source = root.join(
-            Path::new(&rule.path)
-                .file_name()
-                .context("无效的发布组件路径")?,
-        );
+        let source = if rule.id == "loader-dll" {
+            proxy.clone().context("缺少代理加载器构建结果")?
+        } else {
+            root.join(
+                Path::new(&rule.path)
+                    .file_name()
+                    .context("无效的发布组件路径")?,
+            )
+        };
         check_binary(&source, rule.check_help, installed)
             .with_context(|| format!("校验失败 {}", source.display()))?;
         artifacts.push((rule, source, version));

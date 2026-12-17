@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::Disableable;
 
-use super::Inspection;
+use super::{Bridge, Inspection};
 use crate::{
     Desktop, Field, Page,
     window::{button, card, page_tabs, page_title},
@@ -90,18 +90,69 @@ impl Desktop {
         self.navigate(Page::Settings, cx);
     }
 
+    pub(crate) fn bridge_controls(&self, cx: &mut Context<Self>) -> Div {
+        let input = self.value(Field::GameDir, cx);
+        let Some(Inspection::Found(client)) = self.launch.inspection(&input) else {
+            return div();
+        };
+        let busy = self.tasks.busy();
+        let p = self.appearance.palette();
+        let status = client.bridge_status.label();
+        let artifact_ready = client.bridge_artifact_ready();
+        let update_available = client.can_update_bridge();
+        let mut controls = div().flex().flex_wrap().items_center().gap_2()
+            .child(div().text_sm().child(status));
+        match client.bridge_status {
+            Bridge::Clean => {
+                controls = controls.child(
+                    button("bridge-install", "安装客户端桥", true, !busy)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.bridge_action("install", cx))),
+                );
+            }
+            Bridge::Registered => {
+                controls = controls.child(
+                    button("bridge-update", "更新客户端桥", false, !busy)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.bridge_action("update", cx))),
+                );
+            }
+            Bridge::Unverified => {
+                controls = controls.child(div().text_sm().text_color(p.warning)
+                    .child("客户端文件与安装记录不符，请核对安装或恢复原文件。"));
+            }
+        }
+        if matches!(client.bridge_status, Bridge::Clean | Bridge::Registered) && !artifact_ready {
+            controls = controls.child(div().text_sm().text_color(p.warning)
+                .child("先在「项目维护」构建客户端桥和代理加载器。"));
+        } else if client.bridge_status == Bridge::Registered && !update_available {
+            controls = controls.child(div().text_sm().text_color(p.muted)
+                .child("本地桥与已安装版本相同。"));
+        }
+        div().flex().flex_col().gap_1().child(controls)
+    }
+
+    pub(crate) fn render_bridge_section(&self, cx: &mut Context<Self>) -> Div {
+        card(
+            cx,
+            "客户端桥",
+            "安装或更新只修改已退出游戏目录中的桥文件，并会核对摘要和保留原文件备份。",
+        )
+        .child(self.bridge_controls(cx))
+    }
+
     pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> Div {
         let tab = self.settings_tab;
         let panel = match tab {
             SettingsTab::Connections => self.render_connections(cx),
-            SettingsTab::Install => card(cx, "游戏安装", "启动游戏、剧情阅读、活动和图片共用此安装目录。")
-                .child(self.render_game_directory(cx))
-                .child(
-                    div().flex().child(
-                        button("launch-client-options", "客户端与插件", false, true)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Client, cx))),
-                    ),
-                ),
+            SettingsTab::Install => div().flex().flex_col().gap_3()
+                .child(card(cx, "游戏安装", "启动游戏、剧情阅读、活动和图片共用此安装目录。")
+                    .child(self.render_game_directory(cx))
+                    .child(
+                        div().flex().child(
+                            button("launch-client-options", "客户端与插件", false, true)
+                                .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Client, cx))),
+                        ),
+                    ))
+                .child(self.render_bridge_section(cx)),
             SettingsTab::Appearance => self.appearance_picker(cx),
             SettingsTab::Maintenance => div().grid().grid_cols(self.workspace.columns(226., 2)).gap_2()
                 .children([
@@ -306,13 +357,7 @@ impl Desktop {
             "先正常退出游戏。这里可以切换下次启动的连接配置。",
         )
         .child(self.render_game_source(cx))
-        .when_some(
-            match self.launch.inspection(&self.value(Field::GameDir, cx)) {
-                Some(Inspection::Found(client)) => Some(client.bridge_status.label()),
-                _ => None,
-            },
-            |view, bridge| view.child(div().text_sm().child(bridge)),
-        )
+        .child(self.bridge_controls(cx))
         .child(
             div()
                 .flex()
@@ -340,3 +385,4 @@ impl Desktop {
         })
     }
 }
+

@@ -175,6 +175,9 @@ pub(super) fn run(repo: &Path, kind: &str) -> Result<Value> {
         }
     }
     ensure!(child.wait()?.success(), "构建失败，请查看本次构建日志。");
+    if kind == "client-bridge" {
+        dtnext_client_bridge::build_proxy(repo)?;
+    }
     if !artifacts.is_empty() {
         let (after, changed) = source(repo);
         dirty |= changed || before != after;

@@ -4,6 +4,6 @@ DoctorateNext Windows 桌面版
 
 1. 使用 64 位 Windows，安装 Microsoft Visual C++ x64 运行库。桌面运行无需 PowerShell。
 2. 将整包解压到 D 至 Z 盘的独立可写目录，如 D:\DoctorateNext。双击 start-gui.vbs。系统未启用 VBScript 时，也可以直接运行 target\gpui\x86_64-pc-windows-msvc\debug\dtnext-gpui.exe。
-3. 在资源库导入已校验的完整资源发布。若需从本机客户端准备资源，先按 config\resources.toml 准备匹配版本的 data\schemas 和各必需 JSON 目录。客户端、游戏资产、客户端桥安装记录和账号数据均由使用者自行准备。启动桌面不会安装客户端桥。
+3. 在资源库导入已校验的完整资源发布。若需从本机客户端准备资源，先按 config\resources.toml 准备匹配版本的 data\schemas 和各必需 JSON 目录。游戏本体和游戏资产由使用者自行安装。完整桌面版自带客户端桥工具、DLL 和代理加载器，可在「设置 → 游戏安装」或「开始游戏」安装/更新到已检测的客户端；安装记录与账号数据由本机操作生成。管理版不含客户端桥。
 4. 版本和文件指纹见 build-manifest.json、SHA256SUMS.txt。需要重新构建时请另取相同版本的项目源码。
 5. 桌面设置和本机存档在 run\native-gpui，默认资源库在 data\resources。升级前退出游戏、服务和桌面，备份本机数据及自行修改的配置。不要把使用过的目录重新分发给他人。

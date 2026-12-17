@@ -552,18 +552,37 @@ ObjectTranslatorPool.Find 获取当前 Lua 状态的 translator，并使用精�
 
 编译通过不代表真实客户端或 Android 设备已经验证；部署前按对应接入文档做定向核对。
 
-## 恢复原始客户端文件
+## 安装、更新与恢复
 
-旧安装记录和备份仍保存在对应的 `loader/` 或 `capture/` 目录。仓库已移除两套代理的构建、安装、更新和界面热重载脚本。已有安装需要还原时，在仓库根目录运行下列命令之一，替换为记录中的游戏目录。
+源码目录可在游戏和启动器正常退出后运行：
 
-```text
+```sh
+cargo xtask client-bridge build
+cargo xtask client-bridge install --game-dir "<游戏目录>"
+cargo xtask client-bridge update --game-dir "<游戏目录>"
+```
+
+`build` 构建 `target/debug/il2cpp_bridge.dll`、`il2cpp-bridge.exe` 和代理加载器
+`tools/il2cpp/bridge/loader/dist/d3dcompiler_47.dll`。`install` 首次安装会把游戏目录的
+`d3dcompiler_47.dll` 备份到 `loader/backup/`，保留为 `d3dcompiler_47_orig.dll`，再原子替换
+代理和 `il2cpp_bridge.dll`，并在 `loader/install.state.json` 记录完整 SHA-256；已有记录时也会
+核对原文件与桥摘要，可重复执行。`update` 只替换桥 DLL，保留旧桥备份并更新记录，不会结束
+游戏或启动器进程。两个命令都只接受非 C 盘的本机普通目录，并在文件变化或摘要不符时停止。
+完整 Windows 桌面版也提供同样的安装和更新入口（「设置 → 游戏安装」「开始游戏」及「客户端 →
+连接配置」）；工具和代理加载器由「项目维护」构建，独立管理包不包含客户端桥。
+
+已有安装需要还原时，在仓库根目录运行下列命令之一，替换为记录中的游戏目录。
+
+```sh
 cargo xtask client-restore loader --game-dir "<游戏目录>"
 cargo xtask client-restore capture --game-dir "<游戏目录>"
 ```
 
-默认只核对路径和文件摘要，列出将恢复或移除的文件。核对无误并正常退出游戏和启动器后，在同一条命令末尾加 `--apply` 执行。恢复命令只接受非 C 盘的本机绝对路径。若现有文件与记录不匹配，请先确认游戏是否已更新，避免覆盖新版本。
-
-恢复成功后才清理已核对的副本和安装记录。保留独立备份目录及配置文件。恢复原文件后，需要客户端桥的功能将不可用。
+默认只核对路径和文件摘要，列出将恢复或移除的文件。核对无误并正常退出游戏和启动器后，
+在同一条命令末尾加 `--apply` 执行。恢复命令只接受非 C 盘的本机绝对路径。若现有文件与记录不匹配，
+请先确认游戏是否已更新，避免覆盖新版本。恢复成功后才清理已核对的副本和安装记录；保留独立备份
+目录及配置文件。恢复原文件后，需要客户端桥的功能将不可用。两套代理的旧 PowerShell 脚本已移除，
+抓包代理的安装入口不再提供，现有安装仍可用上述命令恢复。
 
 ## 真实游戏进程验证记录
 
@@ -833,3 +852,4 @@ il2cpp-bridge plugin-repo uninstall local-clock --store .\plugin-store
    ```
 
    已安装的公告会在过期后隐藏。客户端拒绝旧代次、同代次不同内容及同会话的发布者替换；变更信任公钥须重启客户端并显式用新公钥同步。客户端不跟随重定向，不向资源服发送任何游戏登录凭据。
+

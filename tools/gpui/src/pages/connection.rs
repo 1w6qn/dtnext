@@ -13,7 +13,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    Desktop, Field, pages::remote_launch::LaunchTarget, reports::preview, tasks::TaskCommand,
+    Desktop, Field, backend, pages::remote_launch::LaunchTarget,
+    reports::{Report, preview}, tasks::TaskCommand,
 };
 
 #[derive(Deserialize)]
@@ -28,6 +29,8 @@ struct Client {
     #[serde(default)]
     resource_tools_missing: bool,
     bridge_status: Bridge,
+    #[serde(default)]
+    bridge_artifact: Option<BridgeArtifact>,
     running: bool,
     pid: Option<u32>,
 }
@@ -38,6 +41,17 @@ enum Bridge {
     Clean,
     Registered,
     Unverified,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct BridgeArtifact {
+    #[serde(default)]
+    bridge_ready: bool,
+    #[serde(default)]
+    proxy_ready: bool,
+    #[serde(default)]
+    update_available: bool,
 }
 
 fn matching_resource(
@@ -63,6 +77,22 @@ impl Bridge {
             Self::Registered => "客户端桥已校验",
             Self::Unverified => "客户端桥校验未通过",
         }
+    }
+}
+
+impl Client {
+    pub(crate) fn can_update_bridge(&self) -> bool {
+        self.bridge_status == Bridge::Registered
+            && self
+                .bridge_artifact
+                .as_ref()
+                .is_some_and(|artifact| artifact.update_available)
+    }
+
+    pub(crate) fn bridge_artifact_ready(&self) -> bool {
+        self.bridge_artifact
+            .as_ref()
+            .is_some_and(|artifact| artifact.bridge_ready && artifact.proxy_ready)
     }
 }
 
@@ -163,6 +193,67 @@ enum Next {
 }
 
 impl Desktop {
+    pub(crate) fn bridge_action(&mut self, action: &'static str, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
+            return;
+        }
+        let result = (|| -> Result<TaskCommand> {
+            let game = self.require_game_directory(cx)?;
+            let runner = matches!(
+                self.launch.inspection(&self.value(Field::GameDir, cx)),
+                Some(Inspection::Found(client)) if client.running
+            );
+            ensure!(!runner, "请先正常退出游戏。");
+            let mut cmd = backend::desktop_job(&self.repo, "client-bridge")?;
+            cmd.args(["-Action", action, "-GameDir"])
+                .arg(crate::path_text(&game));
+            Ok(TaskCommand::mutation(
+                cmd,
+                backend::report_dir(&self.repo, "client-bridge")?,
+            )
+            .with_report(Report::OnSuccess(Self::receive_bridge_change)))
+        })();
+        self.start_task(result, cx);
+    }
+
+    fn receive_bridge_change(&mut self, value: &Value) -> Result<Vec<String>> {
+        let action = value["action"].as_str().context("回执缺少操作")?;
+        let changed = value["changed"].as_bool().unwrap_or(false);
+        let game_dir = value["gameDir"].as_str().context("回执缺少客户端目录")?;
+        let hash = value["bridgeSha256"]
+            .as_str()
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .context("回执缺少有效的桥摘要")?;
+        if let Some(Inspection::Found(client)) = &mut self.launch.client {
+            let same = std::path::Path::new(&client.path)
+                .canonicalize()
+                .ok()
+                == std::path::Path::new(game_dir).canonicalize().ok();
+            if same {
+                client.bridge_status = Bridge::Registered;
+                if let Some(artifact) = &mut client.bridge_artifact {
+                    artifact.bridge_ready = true;
+                    artifact.proxy_ready = true;
+                    artifact.update_available = false;
+                }
+            }
+        }
+        let message = match (action, changed) {
+            ("install", true) => "已安装客户端桥。",
+            ("install", false) => "客户端桥已是最新。",
+            ("update", true) => "已更新客户端桥。",
+            ("update", false) => "已安装的客户端桥已是最新。",
+            _ => "客户端桥操作完成。",
+        }
+        .to_owned();
+        self.launch.status = message.clone();
+        let mut lines = vec![message, format!("桥 DLL SHA-256 {hash}")];
+        if let Some(backup) = value["backup"].as_str() {
+            lines.push(format!("旧桥备份 {backup}"));
+        }
+        Ok(lines)
+    }
+
     pub(crate) fn clear_launch_target_status(&mut self) {
         self.launch.status.clear();
         self.launch.retry = None;

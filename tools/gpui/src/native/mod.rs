@@ -78,7 +78,7 @@ fn execute() -> Result<Value> {
         "history" => history::run(&args),
         "profile-copy" => profiles::run(op, &args),
         "tool-versions" | "maintenance" => versions::run(op, &args),
-        "client-inspect" | "client-live" | "client-plugins" | "bridge-resolve"
+        "client-inspect" | "client-live" | "client-plugins" | "client-bridge" | "bridge-resolve"
         | "official-import" => client::run(op, &args),
         "manage-query" | "save-action" | "save-base-room" | "save-overview" | "save-replay"
         | "save-squad" | "save-stronghold" | "friends" | "server-discover" => {

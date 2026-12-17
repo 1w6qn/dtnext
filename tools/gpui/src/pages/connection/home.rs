@@ -117,6 +117,10 @@ impl Desktop {
 
 
         let actionable = !busy && !active && !waiting;
+        let bridge_install = local
+            && client.is_some_and(|c| !c.running && c.bridge_status == Bridge::Clean);
+        let bridge_update = local
+            && client.is_some_and(|c| !c.running && c.can_update_bridge());
         let buttons = div().flex().flex_wrap().items_center().gap_2()
             .child(
                 button("launch-primary", action, true, actionable)
@@ -124,6 +128,14 @@ impl Desktop {
                     .when(actionable, |button| button.font_weight(FontWeight::BOLD).text_color(p.on_primary))
                     .on_click(cx.listener(|ui, _, _, cx| ui.launch_next(cx))),
             )
+            .when(bridge_install, |row| row.child(
+                button("launch-install-bridge", "安装客户端桥", false, actionable)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.bridge_action("install", cx))),
+            ))
+            .when(bridge_update, |row| row.child(
+                button("launch-update-bridge", "更新客户端桥", false, actionable)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.bridge_action("update", cx))),
+            ))
             .when(matches!(next, Next::Maintenance), |row| row.child(
                 button("launch-redetect", "重新检测", false, !busy)
                     .on_click(cx.listener(|ui, _, _, cx| ui.inspect_client(cx))),

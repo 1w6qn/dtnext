@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 dtnext-log = { path = "../../crates/dtnext-log" }
 dtnext-json = { path = "../../crates/dtnext-json" }
+dtnext-client-bridge = { path = "../../crates/dtnext-client-bridge" }
 bcdec_rs = "=0.2.0"
 dtnext-data = { path = "../../crates/dtnext-data" }
 dtnext-unityfs = { path = "../../crates/dtnext-unityfs" }
