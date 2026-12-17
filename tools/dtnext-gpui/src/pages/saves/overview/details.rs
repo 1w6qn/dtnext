@@ -186,6 +186,7 @@ impl Desktop {
         let directory = self.tasks.directory.as_deref().ok_or_else(|| anyhow::anyhow!("提取任务没有报告目录"))?;
         let browser = &mut self.saves.library.replay_browser;
         let ready = browser.pending(&scope, directory)?.accept_export(receipt)?;
+        self.workspace.ledger.confirm(Page::SaveLibrary, "提取录像事件", Some(ready.path()));
         browser.ready = Some(ready);
         browser.pending = None;
         Ok(vec!["已提取 Journal，可打开检查；不需要启动游戏。".into()])

@@ -311,6 +311,11 @@ impl Desktop {
         } else {
             return;
         };
+        let title=match &export {
+            Export::Events(_) => "导出事件记录",
+            Export::Video {clip:true,..} => "导出录像片段",
+            Export::Video {clip:false,..} => "导出整局录像",
+        };
         p.exporting = true;
         p.notice = Some("正在导出副本，原文件只读…".into());
         p.exported = None;
@@ -320,6 +325,8 @@ impl Desktop {
         cx.spawn(async move |weak, cx| {
             let result = executor.spawn(async move { export.write(&repo) }).await;
             let _ = weak.update(cx, |ui, cx| {
+                ui.workspace.ledger.record_export(title,&result);
+                cx.notify();
                 let p = &mut ui.battle.player;
                 if p.epoch != epoch {
                     return;
