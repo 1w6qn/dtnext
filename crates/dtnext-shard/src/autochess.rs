@@ -30,12 +30,42 @@ impl ShardWorker {
         let co_op = self.resources.autochess_rooms.as_ref()
             .map(|rooms| if rooms.has_pending_commit(uid) { Ok(true) } else { rooms.has_active_member(uid, phase_now) }).transpose()
             .map_err(|_| SaveError::Unavailable)?.unwrap_or(false);
+        let room = if edit.is_none() && co_op {
+            self.resources.autochess_rooms.as_ref().and_then(|rooms| {
+                if rooms.has_pending_commit(uid) { return None; }
+                rooms.player_diagnostics(uid, phase_now, self.resources.package.as_deref(),
+                    data.as_deref(), self.resources.autochess_season.as_deref()).ok().flatten()
+            })
+        } else { None };
+        let room_unavailable = self.resources.autochess_rooms_unavailable;
         let persistent = self.store.is_some();
         let player = &mut self.player_mut(uid).map_err(|_| SaveError::Unavailable)?.player;
         let root = player.get(&["autochessPerm"]).unwrap_or_default();
         let runs = player.get(&["dnExt", "autochess", "runs"]).unwrap_or_default();
         let Some(edit) = edit else {
             let mut view = save_inspection::view(&root, data.as_deref(), now, &runs, Some(co_op));
+            view["room"] = json!(room);
+            view["roomUnavailable"] = json!(room_unavailable);
+            if room_unavailable {
+                view["roomActive"] = Value::Null;
+                view["busy"] = Value::Null;
+            }
+            if let Some(seasons) = view["seasons"].as_array_mut() {
+                for season in seasons {
+                    let Some(id) = season["id"].as_str() else { continue; };
+                    if season["solo"].is_object() { continue; }
+                    let Some(receipt) = player.get(&["dnExt", "autochess", "settlements", id]) else { continue; };
+                    if receipt.get("roomId").is_none() && receipt["version"] == season["version"]
+                        && receipt["response"]["result"] == 0 && receipt["resumeRound"].is_u64()
+                    {
+                        season["lastResume"] = json!({
+                            "round":receipt["resumeRound"].as_u64(),
+                            "matched":receipt["resumeMatched"].as_bool(),
+                            "settledAt":receipt["settledAt"].as_i64(),
+                        });
+                    }
+                }
+            }
             view["persistent"] = json!(persistent);
             view["uid"] = json!(uid);
             return Ok(view);
@@ -645,6 +675,10 @@ impl ShardWorker {
                 let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
                 rooms.finish_room_commit(uid, &mut player.player, Some(guard))?;
             }
+        }
+        if result.is_ok() && matches!(action, "createTeam" | "joinTeam" | "startMatch" | "queryMatch"
+            | "getSceneInfo" | "multiBattleStart" | "multiBattleFinish" | "syncInfo") {
+            if let Some(rooms) = rooms.as_ref() { rooms.observe_http(uid); }
         }
         result
     }
