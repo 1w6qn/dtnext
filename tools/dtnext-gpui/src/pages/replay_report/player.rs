@@ -209,7 +209,7 @@ impl Desktop {
                 p.decoding = false;
                 match image {
                     Ok(img) => {
-                        p.image = Some(img);
+                        p.image = Some(Arc::new(RenderImage::new(smallvec::smallvec![img])));
                         p.frame = Some(n);
                         ui.request_picture(cx);
                     }
