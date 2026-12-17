@@ -12,6 +12,8 @@ pub struct DailyOptions {
     pub cost_per_room: u32,
     pub reserve_drones: i64,
     pub timeline: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 impl DailyOptions {

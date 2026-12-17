@@ -4,6 +4,7 @@ use serde_json::Value;
 
 mod daily;
 mod locks;
+mod resume;
 mod timeline;
 
 use daily::{Daily, PlanKey};
@@ -198,6 +199,7 @@ pub(crate) struct PlannerUi {
     effort: usize,
     panel: usize,
     metric: usize,
+    resume: Option<Value>,
     staffing: usize,
     morning: usize,
     evening: usize,
@@ -222,6 +224,7 @@ impl Default for PlannerUi {
             effort: 1,
             panel: 0,
             metric: 0,
+            resume: None,
             staffing: 1,
             morning: 1,
             evening: 2,
@@ -362,7 +365,24 @@ impl Desktop {
         let mut cmd = backend::tool_command(&self.repo, "base-plan", &["tmp", "temp"])?;
         let dir = backend::report_dir(&self.repo, "base-plan")?;
         let config = dir.join("planner-config.json");
-        let mut settings = self.planner.config();
+        let mut settings = if let Some(request) = &self.planner.resume {
+            let plan = self.current_daily().context("原方案已失效，请重新规划")?;
+            anyhow::ensure!(
+                !prove && plan.report["replay"]["verified"] == true,
+                "只能从已复演的日常方案续排"
+            );
+            let request_path = dir.join("resume-day.json");
+            std::fs::write(&request_path, serde_json::to_vec_pretty(request)?)?;
+            cmd.arg("--resume-day").arg(request_path);
+            let prior = &plan.report["continuation"]["priorSettings"];
+            if prior.is_object() && request["current"] != true {
+                prior.clone()
+            } else {
+                plan.report["configuration"].clone()
+            }
+        } else {
+            self.planner.config()
+        };
         settings["daily"]["timeline"] = Value::Bool(!prove);
         if let Some(plan) = self.current_daily() {
             plan.apply_locks(&mut settings);

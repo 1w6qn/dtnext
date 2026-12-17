@@ -73,7 +73,7 @@ pub(super) struct Verified {
     shifts: usize,
     actions: usize,
     deliveries: usize,
-    drones_spent: i64,
+    pub(super) drones_spent: i64,
     natural_drones_recovered: i64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     handovers: Vec<Value>,
@@ -82,7 +82,7 @@ pub(super) struct Verified {
 }
 
 impl Model<'_> {
-    fn replay_action(
+    pub(super) fn replay_action(
         &self,
         state: &mut PlayerState,
         raw: &Value,

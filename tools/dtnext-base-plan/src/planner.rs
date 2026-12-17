@@ -33,6 +33,7 @@ use report::{ShiftActions, ShiftDetail, Step};
 mod schedule;
 mod search;
 mod timeline;
+pub(crate) mod resume;
 use schedule::Shift;
 use schedule::VisitSchedule;
 
@@ -1384,9 +1385,11 @@ pub(crate) fn solve(
         start > 0 && clock.is_none_or(|saved| start >= saved),
         "start predates the saved building clock"
     );
-    let finish = start
+    let horizon = start
         .checked_add(options.hours * 3600)
         .ok_or_else(|| anyhow::anyhow!("time overflow"))?;
+    let finish = options.daily.until.unwrap_or(horizon);
+    ensure!(start < finish && finish <= horizon, "剩余时段已结束或超过计划范围");
     let shifts = schedule::shifts(&options, start, finish)?;
     let formulas = rules::load_manufact_formulas(package);
     let constants = rules::accrue::load_building_constants(package);
@@ -1504,7 +1507,7 @@ pub(crate) fn solve(
         "drainNaturalDrones": options.drain_natural_drones,
         "snapshotOpeningDrones": opening_drones, "planOpeningDrones": opening_drones,
         "goldFormulaId": model.gold_formula,
-        "baseline": baseline.json(options.hours), "best": best.json(options.hours),
+        "baseline": baseline.period_json(finish - start), "best": best.period_json(finish - start),
         "assignedNames": best.assigned_names(snapshot, package),
         "improvementLmd": best.lmd.saturating_sub(baseline.lmd),
         "improvementExp": best.exp.saturating_sub(baseline.exp),
