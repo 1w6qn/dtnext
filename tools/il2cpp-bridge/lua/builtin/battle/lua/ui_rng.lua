@@ -16,6 +16,10 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
     {id='actions',label='训练 · 战场操作',training=true,
       keys={'retreatAll','healAll','buffUnit','spawnEnemy','convertEnemy'}},
   }
+  local hud=DTNEXT_UI_HUD_LAYOUT
+  local initial=manager()
+  local hasStyle=hud and hud.statsSlots and initial and initial.battleMap and initial.battleMap.statsFontSize
+  if hasStyle then groups[#groups+1]={id='stats',label='输出统计 · 原位预览'} end
   local sourceGroup,trainingGroup={},{}
   for _,group in ipairs(groups) do
     for _,source in ipairs(group.sources or {}) do sourceGroup[source]=group.id end
@@ -35,6 +39,57 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
   end
   local function selectGroup(group)
     M.battleGroup=group; M.optionPage=0; M.feedback=nil; M.dirty=true; M.nextRefresh=0
+  end
+  local styleKeys={'statsEnabled','statsFontSize','statsDensity','statsAlign','statsPosition'}
+  local styleNames={'统计','字号','行距','对齐','停靠'}
+  local function nextStyle(key)
+    local mgr=manager()
+    if not mgr then return end
+    local rule=mgr.battleMap[key]
+    if not rule then return end
+    local value=mgr:Get('battle')[key]
+    if rule.type=='bool' then value=not value
+    elseif rule.type=='int' then value=value>=rule.max and rule.min or value+rule.step
+    else
+      for i,opt in ipairs(rule.options) do
+        if opt.value==value then value=rule.options[i%#rule.options+1].value;break end
+      end
+    end
+    local ok,why=mgr:SetOption('battle',key,value)
+    if not ok then M:Notify(why,'error') end
+    M.dirty=true;M.nextRefresh=0
+  end
+  local previewFields={'statsSurface','statsAnchor','statsTotal','statsLine'}
+  local function preview(show,cfg)
+    if not hasStyle then return end
+    for _,name in ipairs(previewFields) do active(M[name].gameObject,show) end
+    for _,b in ipairs(M.statsControls) do active(b.go,show) end
+    if not show then return end
+    local mgr=manager()
+    local style=mgr:Get('battle-stats') or {}
+    local font,line=hud.typography(style)
+    local anchor={296,104,416,138}
+    local area=hud.place(anchor,{0,0,712,174},{anchor},290,line*2+2,hud.statsSlots(style.position))
+    local a=CS.UnityEngine.TextAnchor
+    for i,t in ipairs({M.statsTotal,M.statsLine}) do
+      active(t.gameObject,area~=nil)
+      if area then
+        U.place(t.rectTransform,0,1,264+area[1]+2,-(256+174-area[4]+(i-1)*line+2),286,line)
+        t.fontSize=font-(i-1)*2
+        t.alignment=style.align=='center' and a.MiddleCenter or style.align=='right' and a.MiddleRight or a.MiddleLeft
+        t.resizeTextForBestFit=true;t.resizeTextMaxSize=t.fontSize;t.resizeTextMinSize=10
+      end
+    end
+    text(M.detailStatus,'示例数据 · 点击下方选项切换。空间不足时自动避让，不移动原生按钮。')
+    for i,key in ipairs(styleKeys) do
+      local value=cfg[key]
+      local rule=mgr.battleMap[key]
+      if rule.type=='bool' then value=value and '开启' or '关闭'
+      elseif rule.type=='enum' then
+        for _,opt in ipairs(rule.options) do if value==opt.value then value=opt.label;break end end
+      end
+      text(M.statsControls[i].label,styleNames[i]..' · '..tostring(value))
+    end
   end
   function M:RefreshRng()
     if not M.visible or M.selected~='battle' or not M.rngView or clock()<M.nextRng then return end
@@ -108,22 +163,41 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
   end
   local function reset() M.battleGroup=nil; M.rngView=false; M.rngCache=nil; M.rngError=nil; M.rngFeedback=nil; M.nextRng=0 end
   reset()
+  local owned={'rngSummaryText','rngStateText','rngLeftText','rngRightText','rngDetailBox','rngToggle','battleGroupBack'}
+  local controls={'rngButtons','battleGroupButtons'}
+  if hasStyle then
+    for _,name in ipairs(previewFields) do owned[#owned+1]=name end
+    controls[#controls+1]='statsControls'
+  end
   pages:register('battle',{
     reset=reset,
     settingsFor=settingsFor,allowReset=function() return not M.battleGroup end,
     optionCaption=function() return '本组' end,
     descriptionFor=function()
       local group=M.battleGroup
+      if M.rngView then return '假定后续使用同一流、同一方法；回退随机流不会回退战场。' end
       if not group then return '选择要调整的设置分组。' end
       if group.training then return group.label..'　·　各训练分组共用「启用战斗训练功能」开关。' end
       if group.id=='control' then return group.label..'　·　按键绑定可在「快捷键设置」中更改。' end
       return group.label
     end,
-    modeDescription='假定后续使用同一流、同一方法；PRD 与具体技能不适用。恢复只回退 RNG，不回退战场；修改需暂停并允许修改。',
-    fields={'rngSummaryText','rngStateText','rngLeftText','rngRightText','rngDetailBox','rngToggle','battleGroupBack'},
-    buttons={'rngButtons','battleGroupButtons'},
-    active=function() return M.rngView end,
+    fields=owned,buttons=controls,
+    active=function() return M.rngView or (M.battleGroup and M.battleGroup.id=='stats') end,
     build=function(X,CW,W,A)
+      if hasStyle then
+        M.statsSurface=box('StatsSurface',X,256,CW,174,'terminal')
+        M.statsAnchor=label('StatsAnchor',X+296,292,120,34,16,'yellow',A.MiddleCenter)
+        M.statsTotal=label('StatsTotal',X,340,286,24,18,'white',A.MiddleLeft)
+        M.statsLine=label('StatsLine',X,370,286,24,16,'text',A.MiddleLeft)
+        text(M.statsAnchor,'击杀  8 / 32')
+        text(M.statsTotal,'总伤 2.6k  /  总治疗 420')
+        text(M.statsLine,'DPS 80  ·  HPS 12')
+        M.statsControls={}
+        for i,key in ipairs(styleKeys) do
+          M.statsControls[i]=button('StatsStyle'..i,X+(i-1)*144,452,136,44,'',
+            function() nextStyle(key) end,{size=14,pad=4})
+        end
+      end
       M.battleGroupButtons={}
       local width=(CW-12)/2
       for i,group in ipairs(groups) do
@@ -161,9 +235,11 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
     paint=function(show,cfg,selected)
       local group=M.battleGroup
       for _,b in ipairs(M.battleGroupButtons) do active(b.go,selected and not show and not group) end
-      active(M.battleGroupBack.go,selected and not show and group~=nil)
-      if show then M:RefreshRng() end
-      M:PaintRng(show)
+      local stats=show and group and group.id=='stats' or false
+      active(M.battleGroupBack.go,selected and (not show or stats) and group~=nil)
+      if show and not stats then M:RefreshRng() end
+      M:PaintRng(show and not stats)
+      preview(stats,cfg)
     end,
   })
 end

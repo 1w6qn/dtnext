@@ -180,7 +180,16 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
             i!("cameraSpeedPercent", 100, 25, 300, 25),
         ],
     ),
-    ("battle-stats", &[b!("enabled", false)]),
+    (
+        "battle-stats",
+        &[
+            b!("enabled", false),
+            i!("fontSize", 18, 14, 24, 2),
+            choices!("density", "normal", "compact", "normal", "relaxed"),
+            choices!("align", "left", "left", "center", "right"),
+            choices!("position", "left-below", "left-below", "right-below", "left", "right"),
+        ],
+    ),
     ("battle-buffs", &[b!("enabled", false)]),
     ("battle-timeline", &[b!("enabled", false)]),
     (
