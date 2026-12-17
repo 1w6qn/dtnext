@@ -23,9 +23,13 @@ function Show-DesktopUpdateMessage([string]$Text) {
     [void][Windows.MessageBox]::Show($Text,'DoctorateNext')
 }
 function Start-CheckedDesktop {
-    $launcher = Assert-UpdatePath $root 'DoctorateNext.exe'
-    $check = Start-Process -FilePath $launcher -ArgumentList '--check' -WorkingDirectory $root -WindowStyle Hidden -PassThru -Wait
-    if ($check.ExitCode -ne 0) { throw '新版本运行环境检查未通过。' }
+    # Start-DesktopSwitch has already verified the complete installed program
+    # inventory. Do not execute the new bootstrap as a second preflight.
+    foreach ($file in 'vcruntime140.dll','msvcp140.dll') {
+        if (-not [IO.File]::Exists((Join-Path ([Environment]::SystemDirectory) $file))) {
+            throw "缺少 $file。请先安装 Microsoft Visual C++ x64 运行库。"
+        }
+    }
     $gui = Assert-UpdatePath $root 'target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe'
     # The player's requested desktop is the only interactive process.
     $app = [Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{FileName=$gui;WorkingDirectory=$root;UseShellExecute=$false})

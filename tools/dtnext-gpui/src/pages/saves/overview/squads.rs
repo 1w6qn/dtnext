@@ -13,7 +13,10 @@ impl Desktop {
     fn squad_scope(&self) -> Option<Scope> {
         let service = self.service.as_ref().filter(|s| s.writable && !s.stopping)?;
         let view = self.saves.library.overview.as_ref()?;
-        if !self.current_save_source() || view.source != "live" || view.uid.as_deref() != Some("1") {
+        if !self.current_save_source() || view.source != "live" || view.uid.as_deref() != Some("1")
+            || self.connections.target != crate::pages::remote_launch::LaunchTarget::Local
+            || !self.release().is_ok_and(|r|r.id==service.release_id)
+        {
             return None;
         }
         let source = self.save_overview_source();

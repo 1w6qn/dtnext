@@ -390,3 +390,48 @@ pub(super) fn scan_rows(
     }
     Ok(out)
 }
+
+/// Independent of the service writer. Reads a single previously committed Redb
+/// transaction; WAL replay, repairs and unrelated player/AUX data are excluded.
+pub fn committed_local_player(path: &Path) -> Result<Option<crate::PlayerSnapshot>> {
+    let Some(reader) = PlayerSnapshotReader::open(path, "1")? else {
+        return Ok(None);
+    };
+    let prefix = uid_prefix("1");
+    let mut rows = Vec::new();
+    let mut bytes = 0usize;
+    for row in reader.table.range::<&str>(prefix.as_str()..)? {
+        let (key, value) = row?;
+        let Some(name) = key.value().strip_prefix(prefix.as_str()) else { break; };
+        anyhow::ensure!(!name.is_empty() && name.len() <= 256 && rows.len() < 1024
+            && value.value().len() <= 8 * 1024 * 1024, "快照分区不符合本机备份限制");
+        let decoded = crate::codec::decode(name, value.value())?;
+        bytes = bytes.saturating_add(decoded.len());
+        anyhow::ensure!(bytes <= 8 * 1024 * 1024, "快照超过 8 MiB 本机备份限制");
+        rows.push((name.to_owned(), decoded));
+    }
+    Ok(Some((reader.seq, rows)))
+}
+
+/// Only the single-player desktop backup index and the selected backup body.
+/// The caller must validate the index checksum before using any snapshot.
+pub fn committed_local_backup(path: &Path, id: Option<&str>) -> Result<Option<Vec<u8>>> {
+    anyhow::ensure!(
+        crate::format::preflight(path, crate::format::Backend::Redb)?,
+        "player store missing"
+    );
+    let key = if let Some(id) = id {
+        anyhow::ensure!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()), "备份编号无效");
+        format!("ops-backup:{id}:1")
+    } else {
+        "ops-backup-index:1".to_owned()
+    };
+    let db = redb::ReadOnlyDatabase::open(path)?;
+    validate_open_schema(&db, None)?;
+    let tx = db.begin_read()?;
+    let aux = tx.open_table(AUX)?;
+    let Some(row) = aux.get(key.as_str())? else { return Ok(None); };
+    anyhow::ensure!(row.value().len() <= if id.is_none() { 128 * 1024 } else { 8 * 1024 * 1024 },
+        "备份数据过大，请在原服务核对");
+    Ok(Some(row.value().to_vec()))
+}

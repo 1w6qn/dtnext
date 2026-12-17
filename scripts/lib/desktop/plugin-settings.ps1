@@ -100,7 +100,86 @@ function Set-DesktopPluginSetting(
     if ((ConvertTo-Json -InputObject $Value -Compress) -ceq (ConvertTo-Json -InputObject $original -Compress)) { return $false }
     if ($null -eq $values) { $values = @{}; $before.Doc.plugins[$Id] = $values }
     $values[$Key] = $Value
+    Save-DesktopPluginConfig $Dir $before $Revision $BackupDir $Validator
+}
 
+# An offline recovery preset only affects optional top-level controls that
+# already have an editable enabled field. Preserve the battle child preferences,
+# connection, identity, diagnostics and every other option.
+function Get-DesktopOptionalModules($Schema, $Config) {
+    foreach ($id in 'friend-login-time','frame-rate','postprocess','maa','stronghold-helper','battle') {
+        $rule = $Schema.plugins[$id].enabled
+        if ($rule.type -cne 'bool' -or $null -eq $script:desktopPluginSettings[$id].options) { continue }
+        if (Get-DesktopPluginValue $Config.Doc.plugins[$id] 'enabled' $rule) { $id }
+    }
+}
+
+function Get-DesktopPauseReceiptPath([string]$Dir, [string]$BackupDir) {
+    $backupDirectory = Get-Item -LiteralPath $BackupDir -ErrorAction Stop
+    for ($parent=$backupDirectory; $parent; $parent=$parent.Parent) {
+        if (($parent -isnot [IO.DirectoryInfo]) -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw '插件配置备份目录不安全；未改写。'
+        }
+    }
+    $pathBytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Dir).TrimEnd('\').ToUpperInvariant())
+    $id = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pathBytes)).ToLowerInvariant()
+    Join-Path $BackupDir "paused-$id.json"
+}
+
+function Get-DesktopPluginRecovery($Schema, $Config, [string]$Dir, [string]$BackupDir) {
+    $active = @(Get-DesktopOptionalModules $Schema $Config)
+    if ($active.Count) { return @{ mode='pause'; ids=$active } }
+    if ($null -eq $Config.Bytes -or -not (Test-Path -LiteralPath $BackupDir -PathType Container)) { return }
+    # Only the current installation's exact post-pause revision can offer undo.
+    # Re-derive the targets from the original, verified backup, not caller input.
+    try {
+        $path = Get-DesktopPauseReceiptPath $Dir $BackupDir
+        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        if ($file.PSIsContainer -or $file.Length -gt 2048 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+        $receipt = [IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+        if ($receipt.version -ne 1 -or $receipt.after -cne (Get-DesktopPluginFingerprint $Config) -or
+            $receipt.before -isnot [string] -or $receipt.before -cnotmatch '^(default|[a-f0-9]{64})$') { return }
+        $doc = @{version=1;plugins=@{}}
+        if ($receipt.before -cne 'default') {
+            $backup = Join-Path $BackupDir ('plugins-' + $receipt.before + '.json')
+            $file = Get-Item -LiteralPath $backup -ErrorAction Stop
+            if ($file.PSIsContainer -or $file.Length -gt 512KB -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+            $bytes = [IO.File]::ReadAllBytes($backup)
+            if ((Get-DesktopPluginFingerprint @{Bytes=$bytes}) -cne $receipt.before) { return }
+            $doc = [Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xFEFF) |
+                ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+        }
+        if ($doc.version -ne $Schema.version -or $doc.plugins -isnot [Collections.IDictionary]) { return }
+        $ids = @(Get-DesktopOptionalModules $Schema @{Doc=$doc})
+        if ($ids.Count -and ($ids -join ',') -ceq $receipt.modules) { return @{mode='restore';ids=$ids} }
+    } catch { return }
+}
+
+function Set-DesktopPluginRecovery(
+    [string]$Dir, [string]$Mode, $Ids, [string]$Revision,
+    [string]$BackupDir, [string]$Validator, $Schema
+) {
+    if (Get-Process Arknights -ErrorAction SilentlyContinue) { throw '请先退出游戏；未改动插件配置。' }
+    $before = Get-DesktopPluginConfig $Dir
+    if ((Get-DesktopPluginFingerprint $before) -cne $Revision) { throw '插件配置已变化，请重新核对。' }
+    $preview = Get-DesktopPluginRecovery $Schema $before $Dir $BackupDir
+    if (-not $preview -or $Mode -cne $preview.mode -or $Ids -isnot [array] -or $Ids.Count -ne $preview.ids.Count) {
+        throw '恢复范围已变化，请重新读取插件列表。'
+    }
+    for ($i=0; $i -lt $Ids.Count; $i++) {
+        $id = $preview.ids[$i]
+        if ($Ids[$i] -isnot [string] -or $Ids[$i] -cne $id) { throw '恢复范围与预览不符；未改写。' }
+        if ($null -eq $before.Doc.plugins[$id]) { $before.Doc.plugins[$id]=@{} }
+        $before.Doc.plugins[$id].enabled = $Mode -ceq 'restore'
+    }
+    $pause = if ($Mode -ceq 'pause') { $preview.ids -join ',' }
+    Save-DesktopPluginConfig $Dir $before $Revision $BackupDir $Validator $pause
+}
+
+function Save-DesktopPluginConfig(
+    [string]$Dir, $Before, [string]$Revision, [string]$BackupDir,
+    [string]$Validator, [string]$Paused
+) {
     $temp = $before.Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         $json = ConvertTo-Json -InputObject $before.Doc -Depth 100 -WarningAction Stop
@@ -109,13 +188,8 @@ function Set-DesktopPluginSetting(
         $writer = [IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
         try { $writer.Write($bytes,0,$bytes.Length); $writer.Flush($true) } finally { $writer.Dispose() }
         $null = Invoke-DesktopPluginValidator $Validator @('--check',$temp)
+        $receiptPath = Get-DesktopPauseReceiptPath $Dir $BackupDir
         if ($null -ne $before.Bytes) {
-            $backupDirectory = Get-Item -LiteralPath $BackupDir
-            for ($parent=$backupDirectory; $parent; $parent=$parent.Parent) {
-                if (($parent -isnot [IO.DirectoryInfo]) -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                    throw '插件配置备份目录不安全；未改写。'
-                }
-            }
             $backup = Join-Path $BackupDir "plugins-$Revision.json"
             if (-not (Test-Path -LiteralPath $backup)) {
                 $writer = [IO.File]::Open($backup,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
@@ -126,6 +200,23 @@ function Set-DesktopPluginSetting(
                 $item.Length -ne $before.Bytes.Length -or (Get-FileHash -LiteralPath $backup).Hash -ine $Revision) {
                 throw '备份与原配置不符；未改写。'
             }
+        }
+        if ($Paused) {
+            $after = Get-DesktopPluginFingerprint @{Bytes=$bytes}
+            $receipt = @{version=1;before=$Revision;after=$after;modules=$Paused} | ConvertTo-Json -Compress
+            $old = Get-Item -LiteralPath $receiptPath -ErrorAction SilentlyContinue
+            if ($old -and ($old.PSIsContainer -or $old.Length -gt 2048 -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+                throw '无法验证安全模式回执；未改写。'
+            }
+            $pending = $receiptPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+            $writer = [IO.File]::Open($pending,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try {
+                try {
+                    $payload = [Text.Encoding]::UTF8.GetBytes($receipt)
+                    $writer.Write($payload,0,$payload.Length); $writer.Flush($true)
+                } finally { $writer.Dispose() }
+                [IO.File]::Move($pending,$receiptPath,$true)
+            } finally { if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) } }
         }
         if ((Get-Process Arknights -ErrorAction SilentlyContinue) -or
             (Get-DesktopPluginFingerprint (Get-DesktopPluginConfig $Dir)) -cne $Revision) {

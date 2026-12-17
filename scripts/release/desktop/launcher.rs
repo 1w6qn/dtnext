@@ -154,7 +154,10 @@ fn start(check: bool) -> Result<(), String> {
         "runtime/pwsh/hostfxr.dll",
         "target/debug/dtnext.exe",
         "target/debug/data-package.exe",
+        "target/debug/dtnext-base-plan.exe",
         "scripts/gpui/save-overview.ps1",
+        "scripts/gpui/desktop-update.ps1",
+        "scripts/lib/desktop/upgrade.ps1",
         "scripts/lib/desktop/volume.ps1",
         "build-manifest.json",
         "SHA256SUMS.txt",
@@ -166,9 +169,6 @@ fn start(check: bool) -> Result<(), String> {
         }
     }
     let system = system_dir().ok_or("未找到 Windows 系统目录。")?;
-    if !check && begin_switch(root)? {
-        return Ok(());
-    }
     for file in ["vcruntime140.dll", "msvcp140.dll"] {
         if !system.join(file).is_file() {
             if !check

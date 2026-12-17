@@ -1,7 +1,7 @@
 use super::*;
 
 impl Desktop {
-    fn inspect_stage(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn inspect_stage(&mut self, id: String, cx: &mut Context<Self>) {
         let key = format!("journeyGate{}",id.replace('#',"~"));
         let view = &mut self.saves.library.journey;
         view.reset(Section::Gate);
