@@ -51,27 +51,32 @@ impl Desktop {
         if self.service.is_some() || self.server_watch.discovery == Discovery::Searching { return; }
         let generation = self.server_watch.restart(Discovery::Searching);
         let cmd = backend::desktop_script(&self.repo, "gpui/server-discover.ps1");
+        let selection = self.server_watch.selected.clone();
         cx.notify();
         let executor = cx.background_executor().clone();
         let scan = executor.spawn(async move {
-            External::discover(cmd.map_err(|_| Discovery::Unavailable)?)
+            External::discover(cmd.map_err(|_| (Discovery::Unavailable, Vec::new()))?, selection)
         });
         cx.spawn(async move |weak, cx| {
             let discovered = scan.await;
             let Ok(Some(probe)) = weak.update(cx, |ui, cx| {
                 if ui.server_watch.generation != generation || ui.service.is_some() { return None; }
                 ui.external_server = None;
+                ui.server_watch.choices.clear();
                 cx.notify();
                 match discovered {
                     Ok((server, probe, sample)) if probe.alive() => {
                         ui.local_status = Status::new(State::Stopped);
-                        ui.service_status = "未启动".into();
+                        ui.service_status = "发现已有实例 · 只读查看".into();
                         ui.server_watch.discovery = Discovery::Idle;
                         ui.external_server = Some((server, sample));
                         Some(probe)
                     }
                     other => {
-                        ui.server_watch.discovery = other.err().unwrap_or(Discovery::NotReady);
+                        let (state, choices) = other.err().unwrap_or((Discovery::NotReady, Vec::new()));
+                        ui.server_watch.discovery = state;
+                        ui.server_watch.choices = choices;
+                        ui.server_watch.selected = None;
                         None
                     }
                 }
@@ -103,6 +108,7 @@ impl Desktop {
         if self.server_watch.generation != generation || self.service.is_some() { return false; }
         if alive { return self.external_server.is_some(); }
         self.external_server = None;
+        self.server_watch.selected = None;
         if self.showing_local_status() { self.find_existing_server(cx); }
         cx.notify();
         false

@@ -10,7 +10,13 @@ if ($LASTEXITCODE -ne 0) { throw '无法核对本机服务监听。' }
 $found = @(
     foreach ($proc in @(Get-CimInstance Win32_Process -Filter "Name='dtnext.exe'" -ErrorAction Stop)) {
         if (!$proc.ExecutablePath -or !$proc.ExecutablePath.StartsWith($repo + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
-        if ($proc.CommandLine -notmatch '(?i)(?:^|\s)--launcher-stdin(?:\s|$)' -or
+        $hostSlot = $null; $releaseId = $null
+        if ($proc.CommandLine -cmatch '(?:^|\s)--launcher-slot\s+(normal|maxed|slot-[a-f0-9]{16})(?:\s|$)') {
+            $hostSlot = $Matches[1]
+            if ($proc.CommandLine -cnotmatch '(?:^|\s)--resource-release\s+([a-f0-9]{64})(?:\s|$)') { continue }
+            $releaseId = $Matches[1]
+        }
+        if ((!$hostSlot -and $proc.CommandLine -notmatch '(?i)(?:^|\s)--launcher-stdin(?:\s|$)') -or
             $proc.CommandLine -notmatch '(?i)(?:^|\s)--config\s+(?:"([^"]+)"|(\S+))') { continue }
         $cfg = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
         if ($cfg.StartsWith('\\?\')) { $cfg = $cfg.Substring(4) }
@@ -28,7 +34,8 @@ $found = @(
         $pidPattern = [regex]::Escape([string]$proc.ProcessId)
         if (!($net -match "^\s*TCP\s+127\.0\.0\.1:${game}\s+0\.0\.0\.0:0\s+\S+\s+${pidPattern}\s*$") -or
             !($net -match "^\s*TCP\s+127\.0\.0\.1:${manage}\s+0\.0\.0\.0:0\s+\S+\s+${pidPattern}\s*$")) { continue }
-        [ordered]@{ pid=[int]$proc.ProcessId; game=$game; manage=$manage }
+        [ordered]@{ pid=[int]$proc.ProcessId; game=$game; manage=$manage
+            slot=$hostSlot; release=$releaseId; run=if ($hostSlot) { Split-Path -Leaf $folder } else { $null } }
     }
 )
 ConvertTo-Json -InputObject $found -Compress
