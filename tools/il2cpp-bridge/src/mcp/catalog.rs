@@ -135,6 +135,9 @@ pub(super) fn specs() -> Vec<Tool> {
         true,
     ));
     let auto: Vec<(&str,&str,Vec<(&str,Value)>,Vec<&str>,bool,bool,bool)> = vec![
+        ("task_catalog","Discover curated player actions, manual paths, impact and prerequisites. Does not execute actions.",vec![],vec![],true,false,true),
+        ("task_propose","Propose one catalog action for review in the in-game task queue. No execution or remote approval; reuse requestId for the same proposal only.",vec![("capability",string(48)),("requestId",string(64))],vec!["capability","requestId"],false,false,true),
+        ("task_receipts","Read human-readable task receipts. Submission and client execution are not final confirmation.",vec![("ticket",integer(1,2147483647))],vec![],true,false,true),
         ("blackstream_map","Read the current Blackstream (rogue_6) map layer, recognize its construction template, and return a marked grid, node distances and route summary. Read-only.",vec![],vec![],true,false,true),
         ("run_state","Read the current roguelike run: theme/mode, HP, shield, gold, population, level, zone/cursor, map counts, inventory/troop counts, grid-zone step, weather, vehicle and construction template. Read-only.",vec![],vec![],true,false,true),
         ("player_state","Read the local player's status, inventory summary, roster, recruitment slots and check-in availability. Read-only.",vec![("limit",integer(0,24))],vec![],true,false,true),
