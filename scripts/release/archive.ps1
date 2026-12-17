@@ -43,6 +43,16 @@ function Read-ReleasePackage([string]$Directory, [string]$Platform, [string]$Lab
     [pscustomobject]@{ Archive=$archive; Sha256=$actual; Checksum=$checksum; Manifest=$manifest }
 }
 
+function Assert-DesktopStage([string]$Stage,[string]$Platform) {
+    # The same inventory and bootstrap checks that a player will use. Never
+    # open a window, start a server or apply a queued upgrade during packaging.
+    . (Join-Path $PSScriptRoot '../lib/desktop/upgrade.ps1')
+    [void](Read-DesktopBundle $Stage $Platform -Fresh)
+    $launcher = Assert-UpdatePath $Stage 'DoctorateNext.exe'
+    $check = Start-Process -FilePath $launcher -ArgumentList '--check' -WorkingDirectory $Stage -WindowStyle Hidden -Wait -PassThru
+    if ($check.ExitCode -ne 0) { throw "Desktop bootstrap check failed: $($check.ExitCode)" }
+}
+
 function Write-ReleasePackage([System.Collections.IDictionary]$Manifest, [scriptblock]$StageFiles) {
     $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $archiveBase = "dtnext-$($Manifest.release)-$($Manifest.platform)"
@@ -63,6 +73,9 @@ function Write-ReleasePackage([System.Collections.IDictionary]$Manifest, [script
             "$((Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant())  $relative"
         }
         [IO.File]::WriteAllText((Join-Path $stage 'SHA256SUMS.txt'), (($sha | Sort-Object) -join "`n") + "`n")
+        if ($Manifest.platform -cin @('windows-x64-desktop','windows-x64-management')) {
+            Assert-DesktopStage $stage $Manifest.platform
+        }
         if ($windows) {
             $level = [IO.Compression.CompressionLevel]::SmallestSize ?? [IO.Compression.CompressionLevel]::Optimal
             [IO.Compression.ZipFile]::CreateFromDirectory($stage, $tempArchive, $level, $false)
