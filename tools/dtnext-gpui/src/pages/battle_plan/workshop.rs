@@ -235,7 +235,7 @@ impl Desktop {
         }
     }
 
-    fn show_current(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_current(&mut self, cx: &mut Context<Self>) {
         if self.tasks.busy() {
             return;
         }

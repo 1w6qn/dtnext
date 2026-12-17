@@ -7,12 +7,12 @@ use crate::{
     pages::battle_plan,
     window::{button, card},
 };
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, RenderImage, StatefulInteractiveElement,
-    Styled, div, px,
+    Styled, StyledImage, div, px,
 };
-use gpui_component::{Sizable, button::ButtonVariants};
+use gpui_component::Sizable;
 use serde_json::Value;
 use std::{
     fs::File,

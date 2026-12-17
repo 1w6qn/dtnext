@@ -210,7 +210,9 @@ impl Sheet {
                 .on_click(cx.listener(move|ui,_,_,cx|ui.move_plan_step(tick,vec!["--tick".into(),target.to_string()],cx))));
         }
         pane.child(line.child(button("plan-lock","锁到这一步续算",false,tick<self.end_tick).small().outline()
-            .on_click(cx.listener(move|ui,_,_,cx|ui.lock_plan_prefix(tick,cx)))))
+            .on_click(cx.listener(move|ui,_,_,cx|ui.lock_plan_prefix(tick,cx))))
+            .child(button("plan-practice-check","去演习核对",false,self.success).small().outline()
+                .on_click(cx.listener(|ui,_,_,cx|ui.go_to_practice(cx)))))
     }
 
     pub(crate) fn render(&self, p: Palette, step: usize, width: f32, cx: &Context<Desktop>) -> Div {

@@ -3,6 +3,8 @@
 
 
 mod workshop;
+mod practice;
+pub(crate) use practice::Practice;
 
 use std::{collections::BTreeSet, io::Write, path::PathBuf, process::Command, time::Duration};
 
