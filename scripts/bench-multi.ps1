@@ -55,6 +55,12 @@ if ($OneRequestPerPlayer -and (!$RealTime -or $Warmup -ne 0 -or $mixRequests.Cou
     $mixRequests[0].auth -eq $false -or $checked -ne 1)) {
     throw 'OneRequestPerPlayer needs -RealTime -Warmup 0 and exactly one authenticated, contract-checked operation.'
 }
+$needsWarm = $checked -gt 0 -and !$OneRequestPerPlayer
+if ($needsWarm -and ($checked -ne $mixRequests.Count -or
+    @($mixRequests | Where-Object { $_.auth -eq $false }).Count -gt 0 -or
+    $Warmup -lt 1 -or ($Rate -gt 0 -and $Warmup * $Rate -lt $Players))) {
+    throw 'A checked warm mix needs authenticated, checked operations and enough warmup time for every player.'
+}
 $readback = $null
 if ($ReadbackMix) {
     if (!$IsWindows) { throw 'Guarded write/readback in this wrapper requires Windows listener ownership verification.' }
@@ -201,6 +207,9 @@ try {
     $missed = [int64]$measurement.missed
     $warmupFailed = [int64]$reported.warmup.failed
     $warmupMissed = [int64]$reported.warmup.missed
+    if ($needsWarm -and [int64]$reported.warmup.ok -lt $Players) {
+        throw "not every player completed a read before measurement; increase warmup and repeat: $reportPath"
+    }
 
     $parts = @()
     for ($i = 0; $i -lt $mixRequests.Count; $i++) {
