@@ -130,9 +130,9 @@ impl Desktop {
             ))
             .child(div().flex().child(button("resume-custom", "补记其他换人", false,
                 enabled && count > 0 && plan.report["staffClasses"].is_object())
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(plan) = &mut this.planner.daily {
-                        plan.picker = Default::default();
+                        plan.picker = super::picker::Picker::open(window, cx);
                         plan.picker.changes = plan.checked(at);
                         this.planner.panel = 5;
                     }

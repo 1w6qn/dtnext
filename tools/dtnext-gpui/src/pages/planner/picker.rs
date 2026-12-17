@@ -1,5 +1,8 @@
 //! 只编辑离线复演的已发生换班，不向游戏提交。职业和人数来自所选存档与内容包。
 use super::*;
+use crate::search_select::SearchQuery;
+use gpui::{Entity, Window};
+use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +12,24 @@ pub(super) struct Picker {
     seat: usize,
     role: String,
     page: usize,
+    query: Option<Entity<InputState>>,
     pub(super) changes: Vec<Value>,
+}
+
+impl Picker {
+    pub(super) fn open(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
+        let query = crate::input(window, cx, "搜索干员名称或编号", String::new());
+        cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                if let Some(plan) = &mut this.planner.daily {
+                    plan.picker.page = 0;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        Self { query: Some(query), ..Self::default() }
+    }
 }
 
 const PAGE: usize = 24;
@@ -158,10 +178,13 @@ impl Desktop {
         let roles: BTreeSet<_> = std::iter::once("")
             .chain(people.iter().map(|(_, role)| *role))
             .collect();
+        let search = picker.query.as_ref()
+            .map(|field| SearchQuery::new(&field.read(cx).value()));
         let mut choices: Vec<_> = people
             .into_iter()
             .filter(|(_, role)| picker.role.is_empty() || *role == picker.role.as_str())
             .map(|(id, _)| (plan.roster_name(id), id))
+            .filter(|(name, id)| search.as_ref().is_none_or(|q| q.matches(&id.to_string(), name)))
             .collect();
         choices.sort();
         let last = choices.len().saturating_sub(1) / PAGE;
@@ -288,7 +311,13 @@ impl Desktop {
                     )))
                 });
         }
-        page.child(
+        page.when_some(picker.query.as_ref(), |page, query| {
+            page.child(div().w_full().max_w(px(360.)).child(Input::new(query).w_full().cleanable(true)))
+        })
+        .when(choices.is_empty(), |page| {
+            page.child(div().text_sm().child("没有匹配的干员，可改选职业或清空搜索。"))
+        })
+        .child(
             div()
                 .flex()
                 .flex_wrap()
