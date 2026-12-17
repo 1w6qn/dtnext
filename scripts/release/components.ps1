@@ -23,6 +23,5 @@ foreach ($id in $catalog.Keys) {
         File = [IO.Path]::GetFileName($path)
         Path = $path
         CheckHelp = $spec['CheckHelp'] -ne $false
-        Features = [string[]]@($spec['Features'] | Where-Object { $_ })
     }
 }

@@ -27,7 +27,7 @@ Import-Module (Join-Path $PSScriptRoot 'lib/ClientLaunch.psm1') -Scope Local
 $gameRunningMessage = '游戏正在运行。请正常退出后重试；本脚本不会结束游戏进程。'
 $AuthMode = $AuthMode.ToLowerInvariant()
 $repo = Split-Path -Parent $PSScriptRoot
-$loader = Join-Path $repo 'tools/il2cpp-bridge/loader'
+$loader = Join-Path $repo 'tools/il2cpp/bridge/loader'
 if ($Port -eq $ManagePort) { throw '游戏端口与管理端口必须不同。' }
 if (-not $WorkDir) { $WorkDir = Join-Path $repo 'run/client-service' }
 if (-not $BuildTargetDir) { $BuildTargetDir = Join-Path $repo 'target/client-service-build' }

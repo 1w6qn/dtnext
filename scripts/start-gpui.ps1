@@ -31,7 +31,7 @@ $env:TMP = $env:TMPDIR = $env:TEMP
 $env:CARGO_HTTP_MULTIPLEXING = 'false'
 if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
 $null = New-Item -ItemType Directory -Force -Path $env:TEMP
-$manifest = Join-Path $repo 'tools/dtnext-gpui/Cargo.toml'
+$manifest = Join-Path $repo 'tools/gpui/Cargo.toml'
 $bin = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/debug/dtnext-gpui.exe'
 foreach ($key in @('GameDir','InstallStatePath','Package','ServerExe','AssetRoot','HistoryRoot','MainWorkDir','ReleaseRoot','RegulationPath')) {
     $value = Get-Variable -Name $key -ValueOnly
@@ -54,7 +54,7 @@ try {
         Initialize-GpuiShaderCompiler
         $mode = if ($Check) { 'check' } else { 'build' }
         $opts = @($mode, '--manifest-path', $manifest, '--target', 'x86_64-pc-windows-msvc')
-        if ([IO.File]::Exists((Join-Path $repo 'tools/dtnext-gpui/Cargo.lock'))) { $opts += '--locked' }
+        if ([IO.File]::Exists((Join-Path $repo 'tools/gpui/Cargo.lock'))) { $opts += '--locked' }
         if ($Offline) { $opts += '--offline' }
         if ($Check) {
             & $cargo @opts

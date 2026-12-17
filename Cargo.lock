@@ -2585,18 +2585,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
-name = "type-map-gen"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "dtnext-json",
- "dtnext-log",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

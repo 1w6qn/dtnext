@@ -27,7 +27,7 @@ pwsh -NoProfile -File scripts/release/management.ps1 -RustVersion 1.99.1
 | 产物 | 内容 |
 | --- | --- |
 | `windows-x64-desktop.zip` | 服务端、资源打包器、基建规划器、[离线战斗规划器](../../tools/battle-plan/README.md)、客户端桥工具与 DLL、GPUI，以及桌面启动器、运行脚本、公开配置模板和使用说明。开发工具见 Core 包 |
-| `windows-x64-core.zip` | Windows GNU 构建的服务端、资源工具、基建规划器、`dtnext-planner`、客户端桥，以及 bench、APK、协议生成、元数据和卫戍环境 CLI |
+| `windows-x64-core.zip` | Windows GNU 构建的服务端、资源工具、基建规划器、`dtnext-planner`、客户端桥，以及 bench、APK、协议生成和元数据 CLI |
 | `windows-x64-gpui.zip` | 独立 Windows MSVC 工作区构建的原生桌面 GUI |
 | `linux-x64.tar.gz` | Linux x86-64 服务端和命令行工具，不含 GPUI 或 Windows 桥 |
 
@@ -35,7 +35,7 @@ pwsh -NoProfile -File scripts/release/management.ps1 -RustVersion 1.99.1
 
 开发时可将 Core、GPUI 分包解压到同一标签的源码目录，操作前退出服务和桌面。Linux 执行文件在 `bin/`，运行服务仍需已准备的本地配置和资源。标签版本、Cargo 组件版本、客户端及游戏资源版本是四个独立概念，包名中的标签不改变游戏版本。
 
-Windows Core 和 Linux 构建显式启用卫戍环境 CLI 的 Cargo 特性；其它平台及普通本地构建不改变默认特性。Linux 的元数据工具支持离线解析和 PE 检查，进程运行时子命令仅支持 Windows。
+Windows Core 和 Linux 包均使用 `contract-gen type-map` 提取客户端类型映射。Linux 的元数据工具支持离线解析和 PE 检查，进程运行时子命令仅支持 Windows。
 
 ## 版本规则
 

@@ -1,16 +1,23 @@
-//! 从按业务域维护的端点清单生成 Rust 契约。
+//! 生成 Rust 契约，或从反编译客户端提取类型映射。
 
 mod contract;
+mod type_map;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use contract::Contracts;
 
 #[derive(Debug, Parser)]
-#[command(name = "contract-gen", about = "DoctorateNext contract generator")]
+#[command(
+    name = "contract-gen",
+    about = "DoctorateNext contract generator",
+    args_conflicts_with_subcommands = true
+)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
     #[arg(long, default_value = "contracts/endpoints.json")]
     manifest: PathBuf,
     #[arg(long, default_value = "crates/dtnext-contract/src/generated.rs")]
@@ -18,7 +25,7 @@ struct Args {
     /// 客户端 ServiceCode 面清单：用于路径校验与覆盖率报告。
     #[arg(long, default_value = "contracts/service-codes.json")]
     surface: PathBuf,
-    /// 客户端路径 -> 请求/响应类映射（type-map-gen 生成）：用于类型名校验。
+    /// 客户端路径 -> 请求/响应类映射（由 type-map 子命令生成），用于类型名校验。
     #[arg(long, default_value = "contracts/type-map.json")]
     type_map: PathBuf,
     /// 统一错误响应清单（code -> HTTP status + body）：生成 dtnext_contract::errors。
@@ -38,8 +45,18 @@ struct Args {
     route_index: bool,
 }
 
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// 从反编译客户端提取服务路径对应的请求和响应类型。
+    TypeMap(type_map::Args),
+}
+
 fn main_inner() -> Result<()> {
     let args = Args::parse();
+    if let Some(Command::TypeMap(options)) = args.command {
+        return type_map::run(options);
+    }
+
     let contracts = Contracts::load(
         &args.manifest,
         &args.surface,
@@ -56,25 +73,32 @@ fn main_inner() -> Result<()> {
         return Ok(());
     }
 
-    let rendered = contracts.render();
+    write_or_check(&args.out, &contracts.render(), args.check)?;
     if args.check {
-        if std::fs::read_to_string(&args.out).unwrap_or_default() != rendered {
-            bail!(
-                "generated file is stale: {} (run without --check to regenerate)",
-                args.out.display()
-            );
-        }
         println!("contract-gen: up to date ({})", contracts.summary());
     } else {
-        if let Some(parent) = args.out.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&args.out, rendered)?;
         println!(
             "contract-gen: wrote {} ({})",
             args.out.display(),
             contracts.summary()
         );
+    }
+    Ok(())
+}
+
+fn write_or_check(out: &Path, rendered: &str, check: bool) -> Result<()> {
+    if check {
+        if std::fs::read_to_string(out).unwrap_or_default() != rendered {
+            bail!(
+                "generated file is stale: {} (run without --check to regenerate)",
+                out.display()
+            );
+        }
+    } else {
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(out, rendered)?;
     }
     Ok(())
 }

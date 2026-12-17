@@ -9,8 +9,8 @@ members = [
     "crates/dtnext-match",
     "crates/dtnext-net",
     "crates/dtnext-bin",
-    "tools/dtnext-base-plan",
-    "tools/dtnext-bench",
+    "tools/base-plan",
+    "tools/bench",
     "crates/dtnext-data",
     "crates/dtnext-json",
     "crates/dtnext-log",
@@ -27,9 +27,8 @@ members = [
     "tools/battle-plan/stream",
     "tools/contract-gen",
     "tools/data-package",
-    "tools/il2cpp-bridge",
-    "tools/il2cpp-metadata",
-    "tools/type-map-gen",
+    "tools/il2cpp/bridge",
+    "tools/il2cpp/metadata",
 ]
 
 [workspace.package]

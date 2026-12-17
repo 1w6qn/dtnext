@@ -14,7 +14,7 @@ $repo = Split-Path -Parent $root
 . (Join-Path $root 'lib/desktop/client.ps1')
 . (Join-Path $root 'lib/desktop/bridge-cli.ps1')
 . (Join-Path $root 'lib/desktop/runtime-checks.ps1')
-$install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
+$install = Join-Path $repo 'tools/il2cpp/bridge/loader/install.state.json'
 $game = if ($GameDir) { Get-DesktopArknightsDirectory $GameDir } else { (Find-DesktopArknights $install).Path }
 if (-not $game -or (Get-DesktopBridgeStatus $game $install) -ne 'registered') { throw '请先安装受信任的客户端桥，再启动官服客户端。' }
 $processes = @(Get-Process Arknights -ErrorAction SilentlyContinue)

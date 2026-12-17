@@ -42,8 +42,8 @@ try {
             throw 'RUSTC and PATH select different compilers.'
         }
     }
-    $manifest = if ($Platform -ceq 'windows-x64-gpui') { 'tools/dtnext-gpui/Cargo.toml' } else { 'Cargo.toml' }
-    $lockfile = if ($Platform -ceq 'windows-x64-gpui') { 'tools/dtnext-gpui/Cargo.lock' } else { 'Cargo.lock' }
+    $manifest = if ($Platform -ceq 'windows-x64-gpui') { 'tools/gpui/Cargo.toml' } else { 'Cargo.toml' }
+    $lockfile = if ($Platform -ceq 'windows-x64-gpui') { 'tools/gpui/Cargo.lock' } else { 'Cargo.lock' }
     if (-not (Test-Path -LiteralPath $lockfile -PathType Leaf)) {
         throw "Missing Cargo.lock for $manifest."
     }
@@ -53,10 +53,6 @@ try {
     $packages = @($matrix | ForEach-Object Package | Select-Object -Unique)
     $options = @('--locked','--manifest-path',$manifest,'--target',$target,'--target-dir',$buildDir)
     foreach ($package in $packages) { $options += @('-p',$package) }
-    $features = @(foreach ($row in $matrix) {
-        foreach ($feature in $row.Features) { "$($row.Package)/$feature" }
-    }) | Select-Object -Unique
-    if ($features) { $options += @('--features',($features -join ',')) }
     if ($Check) {
         & cargo @cargoArgs check @options
         Assert-Exit 'Cargo check'

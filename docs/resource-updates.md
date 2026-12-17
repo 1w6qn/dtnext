@@ -1,6 +1,6 @@
 # 资源自动更新
 
-若需要按 Git 提交查找旧关卡、旧表或已删除路径，见[国服资源历史索引](../tools/resource-history/README.md)。该索引仅供追溯，不参与运行时发布。
+若需要按 Git 提交查找旧关卡、旧表或已删除路径，见[国服资源历史索引](../tools/data-package/history/README.md)。该索引仅供追溯，不参与运行时发布。
 
 `data-package update` 将官方 Excel 与辅助 JSON 构建成不可变资源发布，全部校验后原子切换 `current.json`。服务端启动时更新并校验发布，再把商店、卡池等资源以一笔事务导入配置库。运行中的服务继续使用启动时的数据，重启后应用新发布。
 

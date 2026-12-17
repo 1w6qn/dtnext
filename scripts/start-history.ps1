@@ -99,7 +99,7 @@ if ($CheckActivity) {
 
 if (-not $IsWindows) { throw '历史活动图形启动器仅支持 Windows。' }
 if (-not $VerifyActivityService) {
-if (-not $InstallStatePath) { $InstallStatePath = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json' }
+if (-not $InstallStatePath) { $InstallStatePath = Join-Path $repo 'tools/il2cpp/bridge/loader/install.state.json' }
 $InstallStatePath = (Resolve-Path -LiteralPath $InstallStatePath).Path
 $install = [IO.File]::ReadAllText($InstallStatePath) | ConvertFrom-Json
 if (-not $GameDir) { $GameDir = $install.gameDir }

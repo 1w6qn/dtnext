@@ -37,11 +37,11 @@ __pycache__/
 *.py[cod]
 
 # 工具构建产物 / 注入载体备份
-/tools/il2cpp-bridge/loader/dist/
-/tools/il2cpp-bridge/loader/backup/
-/tools/il2cpp-bridge/loader/install.state.json
-/tools/il2cpp-bridge/plugins/example/*.dll
-/tools/client-capture/dist/
-/tools/client-capture/backup/
-/tools/client-capture/install.state.json
+/tools/il2cpp/bridge/loader/dist/
+/tools/il2cpp/bridge/loader/backup/
+/tools/il2cpp/bridge/loader/install.state.json
+/tools/il2cpp/bridge/plugins/example/*.dll
+/tools/il2cpp/bridge/capture/dist/
+/tools/il2cpp/bridge/capture/backup/
+/tools/il2cpp/bridge/capture/install.state.json
 /tools/apk-build/identity/

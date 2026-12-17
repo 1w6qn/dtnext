@@ -10,7 +10,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $dir = if ($GameDir) {
     Get-DesktopArknightsDirectory $GameDir
 } else {
-    (Find-DesktopArknights (Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json')).Path
+    (Find-DesktopArknights (Join-Path $repo 'tools/il2cpp/bridge/loader/install.state.json')).Path
 }
 if (-not $dir) { throw '未识别到通过签名检查的游戏目录；请用 -GameDir 指定。' }
 $config = Get-DesktopPluginConfig $dir

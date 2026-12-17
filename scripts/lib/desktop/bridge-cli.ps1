@@ -65,7 +65,7 @@ function Resolve-DesktopBridgeCli {
     )
     $expectedHash = $null
     if ($GameDir -and $Purpose -ne 'plugins') {
-        if (-not $InstallStatePath) { $InstallStatePath = Join-Path $Repo 'tools/il2cpp-bridge/loader/install.state.json' }
+        if (-not $InstallStatePath) { $InstallStatePath = Join-Path $Repo 'tools/il2cpp/bridge/loader/install.state.json' }
         if ((Get-DesktopBridgeStatus $GameDir $InstallStatePath) -ne 'registered') {
             throw '所选客户端桥未通过安装记录校验；未发送请求。'
         }

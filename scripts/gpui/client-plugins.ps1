@@ -14,7 +14,7 @@ $repo = Split-Path -Parent $root
 . (Join-Path $root 'lib/desktop/plugin-settings.ps1')
 $dir = Get-DesktopArknightsDirectory $GameDir
 if (-not $dir) { throw '请先在「设置 → 游戏安装」选择可验证的本机游戏目录。' }
-if ((Get-DesktopBridgeStatus $dir (Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json')) -ne 'registered') {
+if ((Get-DesktopBridgeStatus $dir (Join-Path $repo 'tools/il2cpp/bridge/loader/install.state.json')) -ne 'registered') {
     throw '当前游戏没有通过校验的客户端桥，不能读取或修改插件配置。'
 }
 $config = Get-DesktopPluginConfig $dir

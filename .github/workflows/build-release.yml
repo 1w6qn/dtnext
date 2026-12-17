@@ -51,7 +51,7 @@ jobs:
           - platform: windows-x64-gpui
             runner: windows-2025
             host: x86_64-pc-windows-msvc
-            workspace: tools/dtnext-gpui -> ../../target/release-ci/windows-x64-gpui
+            workspace: tools/gpui -> ../../target/release-ci/windows-x64-gpui
           - platform: linux-x64
             runner: ubuntu-24.04
             host: x86_64-unknown-linux-gnu

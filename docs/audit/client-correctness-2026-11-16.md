@@ -107,7 +107,7 @@
 
 ### 客户端自动导航修复
 
-`tools/il2cpp-bridge/lua/builtin/maa/lua/maa_navigation.lua` 修复两处原生模型兼容：
+`tools/il2cpp/bridge/lua/builtin/maa/lua/maa_navigation.lua` 修复两处原生模型兼容：
 
 - `CharacterDB` 为实例 `SimpleKVTable`，数据在受保护字典中；增加 private access，读取 `CharacterDB.instance.data`，不再按不存在的静态 `data.characters` 读取。
 - 常驻激活的 `StageBuyApView` GameObject 不等于理智恢复弹窗已打开；增加 private access，以 `m_isOpen` 判定，无法判断时仍保守阻止。
@@ -184,7 +184,7 @@ Torappu.UI.PopupFloatState:_GrabCameraBlurBackground
 
 服务未退出，失败时编队名没有改变。保留日志 `208-native-client-crash.log`；使用相同二进制重启后，原生改名成功，再连续五次打开和关闭同一弹窗均成功（`212-popup-fresh-process-recheck.json`）。不能据此声称崩溃已经修复。
 
-静态检查发现一条需后续隔离验证的调度风险：`tools/il2cpp-bridge/src/windows/lua.rs` 的 Canvas `SendWillRenderCanvases` 回调执行自动化队列，而队列可以调用原生 `Button.onClick` 打开需要相机模糊的弹窗。它可能形成渲染阶段重入；当前证据尚不足以排除长期资源累积或原生图形问题。未据此盲改 hook，也未宣称已定位内存泄漏。现有 `UnitySynchronizationContext.ExecuteTasks` hook 可作为后续对照执行点。
+静态检查发现一条需后续隔离验证的调度风险：`tools/il2cpp/bridge/src/windows/lua.rs` 的 Canvas `SendWillRenderCanvases` 回调执行自动化队列，而队列可以调用原生 `Button.onClick` 打开需要相机模糊的弹窗。它可能形成渲染阶段重入；当前证据尚不足以排除长期资源累积或原生图形问题。未据此盲改 hook，也未宣称已定位内存泄漏。现有 `UnitySynchronizationContext.ExecuteTasks` hook 可作为后续对照执行点。
 
 ## 编译、清理与证据边界
 

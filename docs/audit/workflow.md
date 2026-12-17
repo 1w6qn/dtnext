@@ -40,7 +40,7 @@
 | 组件 | 责任与限制 |
 | --- | --- |
 | 任务编排器 | 管理独占锁、启动、初态、依赖、次数与时限。一次任务可有多轮，每轮绑定一对客户端与服务端进程。换进程、换构建或换版本就新建轮次 |
-| 玩家操作器 | 用 [ClientRuntimeAudit.psm1](../../scripts/lib/ClientRuntimeAudit.psm1) 的 `Invoke-ClientAuditAutomation` 执行[原生 UI 操作](../../tools/il2cpp-bridge/docs/mcp-2026-11-15.md)。传入当前页面、容器、业务对象与控件条件，唯一命中且可交互才执行。画面遮挡、同名克隆、虚拟列表先重新定位，禁止猜坐标或盲点确认 |
+| 玩家操作器 | 用 [ClientRuntimeAudit.psm1](../../scripts/lib/ClientRuntimeAudit.psm1) 的 `Invoke-ClientAuditAutomation` 执行[原生 UI 操作](../../tools/il2cpp/bridge/docs/mcp-2026-11-15.md)。传入当前页面、容器、业务对象与控件条件，唯一命中且可交互才执行。画面遮挡、同名克隆、虚拟列表先重新定位，禁止猜坐标或盲点确认 |
 | 观察器 | 记录网络与 Unity 双游标，读取页面文本、控件状态及可用的只读模型。用 [ClientAudit.psm1](../../scripts/lib/ClientAudit.psm1) 的独立管理会话读回玩家分区。需要视觉证据时补局部截图。缺读数保留未知，禁止由预期填充实际值 |
 | 判定器 | 对照事先锁定的业务与 UI 向量、实际请求窗口、错误与动作证据给出结果。AI 只能提出归因及修复建议，不能覆盖判定、改写历史或为当前修复放宽断言 |
 | AI 修复执行器 | 读取脱敏失败证据和相关源码，定位首个偏差，产出范围受限的服务端改动与候选构建。没有足够证据时只登记缺口。执行器故障另行修复和验证 |

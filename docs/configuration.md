@@ -10,7 +10,7 @@
 | 自备资源分发配置 | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
 | [外部支付配置](operations/external-pay.md) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
 | PC 启动器生成的 `dtnext.client.toml` | `scripts/start-client-service.ps1` 生成并加载；从脚本参数调整，不手改生成物 | 启动器所选工作目录 |
-| 客户端的 `dtnext-plugins.json` | IL2CPP 桥；和服务端 TOML 独立 | 见[客户端接入](client-service-2026-11-16.md)与[桥文档](../tools/il2cpp-bridge/README.md) |
+| 客户端的 `dtnext-plugins.json` | IL2CPP 桥；和服务端 TOML 独立 | 见[客户端接入](client-service-2026-11-16.md)与[桥文档](../tools/il2cpp/bridge/README.md) |
 
 顶层键放在首个 TOML 表之前。省略可选小节使用默认值，表头不能重复。主配置、日志、管理和资源更新小节拒绝未知字段。修改后重启生效，独立历史档的时间保持不变。
 
@@ -68,7 +68,7 @@
 | `[manage]` | `listen` 不设即不监听。 `readonly` 默认 true；`token_file` 默认 `run/admin-token`；`session_ttl_sec` 默认 3600（运行时最少 60 秒）；`allowed_origins` 是逗号分隔的额外 Origin，空仍检查同源与 Host。 `enable_console`、`health_public` 默认 true，后者仅控制健康端点是否匿名；`max_body_bytes` 默认 65536。 `lua_console_write` 默认 false，授权条件见 [Lua 控制台](gui-design.md#游戏内-lua-控制台)。 |
 | `[resource_update]` | 更新器、缓存与不可变发布的接线，详见 [配置与回退](resource-updates.md)。 |
 | `[asset_distribution]` | 给客户端分发当前、历史或补丁资源；默认关闭。分发与业务内容包独立，详见 [平台和 profile](resource-updates.md#客户端资源分发与历史配置)。 |
-| `[plugin_delivery]` | 指向预先签名的公告或插件仓库：`public_key`、`catalog`、`repository`，详见[桥文档](../tools/il2cpp-bridge/README.md)。 |
+| `[plugin_delivery]` | 指向预先签名的公告或插件仓库：`public_key`、`catalog`、`repository`，详见[桥文档](../tools/il2cpp/bridge/README.md)。 |
 | `[user_accounts]` | `managed` 时必需，同时设置 `log_dir`；配置项、环境变量和短信/实名网关约束见 [账号模式](data/user-accounts.md)。 |
 | `[external_pay]` | 默认关闭；只配置获准使用的渠道，见[外部支付](operations/external-pay.md)。 |
 

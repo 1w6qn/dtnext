@@ -176,6 +176,6 @@ TOP 修复/遗留（路径 + 一句修法）：
   - `/reslock/lockConsumable` → `ItemRepoReslockConsumableRequest` / `ItemRepoReslockConsumableResponse`（envelope=delta）；
   - `/templateTrap/setTrapSquad` → `SetTemplateTrapRequest` / `SetTemplateTrapResponse`（envelope=delta），并显式列出 `trapDomainId/trapSquad` 字段（类在 `Torappu.UI.TemplateTrap/` 子目录，生成器只解析根协议类字段，类名对了但字段为空）；
   - `/performanceStory/startStory` → 仅 request `PerformanceStoryRequest`（response 保持 null；2.7.71 CS 树没有具体响应类）；
-  - 12 条 `/user/*`（login/register/sendSmsCode/changePassword/changePhone/changePhoneCheck/checkIdCard/authenticateUserIdentity/loginBySmsCode/updateAgreement/v1/guestLogin/checkIn）：切片171 手工对齐的字段没有持久化，重生成时被冲掉（QA17 MF-2）；给 `tools/type-map-gen` 的 OverrideDef 增加 `request_fields`/`response_fields` 后按 HEAD 逐项持久化，重生成后与 HEAD 语义 diff 只剩 confidence（exact→manual-override）。
+  - 12 条 `/user/*`（login/register/sendSmsCode/changePassword/changePhone/changePhoneCheck/checkIdCard/authenticateUserIdentity/loginBySmsCode/updateAgreement/v1/guestLogin/checkIn）：切片171 手工对齐的字段没有持久化，重生成时被冲掉（QA17 MF-2）；给 [类型映射生成器](../../tools/contract-gen/src/type_map.rs) 的 `OverrideDef` 增加 `request_fields`/`response_fields` 后按 HEAD 逐项持久化，重生成后与 HEAD 语义 diff 只剩 confidence（exact→manual-override）。
 - 重新生成：`scripts/type-map.ps1` → 348 paths / 192 request+response / 6 request_only / 147 unmatched / 30 manual overrides（`-Check` up to date）；`scripts/contract.ps1` → 315 endpoints / 348 service codes / 311 covered / 348 type mappings。
 - 未修（非缺陷）：`admin/getVersion` 仍无客户端类（运维面自定义响应，不映射）。

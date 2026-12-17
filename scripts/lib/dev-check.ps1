@@ -39,7 +39,7 @@ $packages = @()
 $manifests = @()
 $members = $null
 $workspace = $gui = $contracts = $qa = $false
-foreach ($file in $files) {
+:checkFile foreach ($file in $files) {
     $path = [IO.Path]::GetRelativePath($repo, [IO.Path]::GetFullPath($file, $repo)).Replace('\','/').TrimEnd('/')
     if ($Target -and $path.Contains('/') -and !(Test-Path -LiteralPath $path)) {
         throw "路径不存在「$file」。"
@@ -59,17 +59,19 @@ foreach ($file in $files) {
         continue
     }
     if ($path -in 'Cargo.toml','Cargo.lock','.cargo/config.toml','workspace') { $workspace = $true; continue }
-    if ($path -match '^tools/dtnext-gpui(/|$)|^dtnext-gpui$') { $gui = $true; continue }
+    if ($path -match '^tools/gpui(/|$)|^dtnext-gpui$') { $gui = $true; continue }
     if (!$Target -and $path -notmatch '^(crates|tools)/[^/]+/') { continue }
     if (!$members) {
         . "$repo/scripts/env.ps1"
         $members = Get-WorkspacePackages
     }
     if ($members.ContainsValue($path)) { $packages += $path; continue }
-    if ($path -match '^((crates|tools)/[^/]+)(/|$)') {
-        $dir = $Matches[1]
-        if ($members[$dir]) { $packages += $members[$dir]; continue }
-        if (Test-Path -LiteralPath "$dir/Cargo.toml") { $manifests += "$dir/Cargo.toml"; continue }
+    # 从最近的包开始匹配，嵌套工具可有独立的 Cargo 清单。
+    $dir = $path
+    while ($dir -match '^(crates|tools)/') {
+        if ($members[$dir]) { $packages += $members[$dir]; continue checkFile }
+        if (Test-Path -LiteralPath "$dir/Cargo.toml" -PathType Leaf) { $manifests += "$dir/Cargo.toml"; continue checkFile }
+        $dir = $dir.Substring(0, $dir.LastIndexOf('/'))
     }
     if ($Target) { throw "无法识别检查目标「$file」。请指定 Cargo 包、工具 ID 或源码路径。" }
 }

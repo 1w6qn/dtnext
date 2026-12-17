@@ -9,7 +9,7 @@ $targets = [ordered]@{
 }
 foreach ($target in $targets.Keys) {
     $label = $targets[$target]
-    $manifest = if ($label -eq 'GPUI') { 'tools/dtnext-gpui/Cargo.toml' } else { 'Cargo.toml' }
+    $manifest = if ($label -eq 'GPUI') { 'tools/gpui/Cargo.toml' } else { 'Cargo.toml' }
     $json = cargo metadata --locked --format-version 1 --manifest-path "$proj/$manifest" --filter-platform $target
     if ($LASTEXITCODE) { throw "无法读取 $target 依赖" }
     $metadata = $json | ConvertFrom-Json -AsHashtable

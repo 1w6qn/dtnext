@@ -94,4 +94,4 @@
 
 ## 现行源码
 
-接入已合并。切换模块与本地服务插件同目录，参见 [本地服务插件](../tools/il2cpp-bridge/lua/builtin/local-service/main.lua) 和 [切换模块](../tools/il2cpp-bridge/lua/builtin/local-service/lua/server_switch.lua)。
+接入已合并。切换模块与本地服务插件同目录，参见 [本地服务插件](../tools/il2cpp/bridge/lua/builtin/local-service/main.lua) 和 [切换模块](../tools/il2cpp/bridge/lua/builtin/local-service/lua/server_switch.lua)。

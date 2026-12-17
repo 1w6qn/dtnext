@@ -10,7 +10,7 @@ $repo = Split-Path -Parent $root
 . (Join-Path $root 'lib/desktop/bridge-cli.ps1')
 . (Join-Path $root 'lib/desktop/runtime-checks.ps1')
 Import-Module (Join-Path $root 'lib/ClientRuntimeAudit.psm1')
-$install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
+$install = Join-Path $repo 'tools/il2cpp/bridge/loader/install.state.json'
 $game = if ($GameDir) { Get-DesktopArknightsDirectory $GameDir } else { (Find-DesktopArknights $install).Path }
 $gameData = Join-Path $env:USERPROFILE 'AppData/LocalLow/Hypergryph/Arknights'
 $all = @(Get-Process -Name Arknights -ErrorAction SilentlyContinue)

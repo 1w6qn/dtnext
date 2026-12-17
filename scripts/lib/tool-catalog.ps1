@@ -10,7 +10,6 @@ function Get-DtnextToolCatalog {
         'apk-build' = @{ Package='apk-build'; WindowsPath='target/debug/apk-build.exe'; UnixPath='bin/apk-build' }
         'contract-gen' = @{ Package='contract-gen'; WindowsPath='target/debug/contract-gen.exe'; UnixPath='bin/contract-gen' }
         'il2cpp-metadata' = @{ Package='il2cpp-metadata'; WindowsPath='target/debug/il2cpp-metadata.exe'; UnixPath='bin/il2cpp-metadata' }
-        'type-map-gen' = @{ Package='type-map-gen'; WindowsPath='target/debug/type-map-gen.exe'; UnixPath='bin/type-map-gen' }
         'bridge-cli' = @{ Package='il2cpp-bridge'; WindowsPath='target/debug/il2cpp-bridge.exe'; Label='客户端桥工具'; Group=$null; Versioned=$true }
         'bridge-dll' = @{ Package='il2cpp-bridge'; WindowsPath='target/debug/il2cpp_bridge.dll'; Label='客户端桥 DLL（构建产物）'; Group=$null; Versioned=$true; CheckHelp=$false }
         'gui' = @{ Package='dtnext-gpui'; WindowsPath='target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe'; Label='Windows 桌面控制台'; Group=$null; Versioned=$true; CheckHelp=$false; Gui=$true }

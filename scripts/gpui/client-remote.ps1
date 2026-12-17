@@ -13,7 +13,7 @@ $repo = Split-Path -Parent $root
 . (Join-Path $root 'lib/desktop/client.ps1')
 . (Join-Path $root 'lib/desktop/runtime-checks.ps1')
 Import-Module (Join-Path $root 'lib/ClientLaunch.psm1')
-$install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
+$install = Join-Path $repo 'tools/il2cpp/bridge/loader/install.state.json'
 
 function Get-RemoteOrigin([string]$InputOrigin) {
     $value = $InputOrigin.Trim()

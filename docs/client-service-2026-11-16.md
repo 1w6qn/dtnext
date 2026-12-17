@@ -98,11 +98,7 @@ cargo run --offline -p dtnext-bin -- --package $pkg --history-activity act55side
 
 清单本地缺失或损坏时尝试从该版本的原 CDN 恢复，按归档记录验证 SHA-256。客户端实际请求的资源优先从同版缓存读取；小于等于 64 MiB 的缺档下载完成并核对大小后才写入共享档位 `<Platform>/CN/<resVersion>/objects`；更大的包走原 CDN 流式传输，不预拉整包。源站已撤档不会回退到别的版本。普通私服和不带 `--history-assets` 的漫游保持原行为。
 
-要增加 Windows 或 iOS 期次，使用对应平台成对保存的原始 `version.json` 与 `hot_update_list.json` 登记：
-
-```powershell
-python tools/resource-history/register_cdn_snapshot.py --root data/resource-cache/resource-history --platform Windows --version-file "<version.json>" --manifest "<hot_update_list.json>"
-```
+要增加 Windows 或 iOS 期次，使用对应平台成对保存的原始 `version.json` 与 `hot_update_list.json` [登记国服 CDN 清单](../tools/data-package/history/README.md#登记国服-cdn-清单)。
 
 PC 使用更新后的桥，版本和资源地址才会跟随 `-HistoryResources` 指定的本机服务。需要匹配原客户端版本；服务器不会安装或降级客户端程序，也不会绕过其校验。改回普通私服时，重新运行不带 `-HistoryResources` 的配置命令。
 

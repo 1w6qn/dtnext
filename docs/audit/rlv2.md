@@ -291,7 +291,7 @@ TOP 遗留（按优先级）：
    - `/reslock/lockConsumable` → `ItemRepoReslockConsumableRequest/Response`（delta）；
    - `/templateTrap/setTrapSquad` → `SetTemplateTrapRequest/SetTemplateTrapResponse`（delta），并显式列出 `trapDomainId/trapSquad` 字段（类在 `Torappu.UI.TemplateTrap/` 子目录，生成器只解析根协议类，类名对了但字段为空）；
    - `/performanceStory/startStory` → request `PerformanceStoryRequest`（响应类在 2.7.71 CS 树不存在，保持 null）。
-3. QA17 发现重生成回归（MF-2）：切片171 手工对齐的 12 条 `/user/*` 映射没有持久化到 overrides，全量重生成后被冲掉（4 条变 null、6 条 `fields=[]`、`checkIn`/`login` 字段错乱）。修法不是回退文件（回退会让 `type-map -Check` 失败），而是给 `tools/type-map-gen` 的 OverrideDef 增加 `request_fields`/`response_fields`，把这 12 条字段按 HEAD 逐项持久化（confidence 记为 manual-override），重生成后与 HEAD 语义 diff 只剩 confidence 与 4 条本切片目标。
+3. QA17 发现重生成回归（MF-2）：切片171 手工对齐的 12 条 `/user/*` 映射没有持久化到 overrides，全量重生成后被冲掉（4 条变 null、6 条 `fields=[]`、`checkIn`/`login` 字段错乱）。修法不是回退文件（回退会让 `type-map -Check` 失败），而是给 [类型映射生成器](../../tools/contract-gen/src/type_map.rs) 的 `OverrideDef` 增加 `request_fields`/`response_fields`，把这 12 条字段按 HEAD 逐项持久化（confidence 记为 manual-override），重生成后与 HEAD 语义 diff 只剩 confidence 与 4 条本切片目标。
    重新生成后 type-map：348 paths / 192 request+response / 6 request_only / 147 unmatched / 30 overrides。
 
 ## 验证与边界

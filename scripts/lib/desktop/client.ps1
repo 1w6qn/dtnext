@@ -130,7 +130,7 @@ function Get-DesktopBridgeInventory([string]$Dir,[string]$InstallPath,[string]$R
         $activeHash = (Get-FileHash -LiteralPath $installed).Hash.ToLowerInvariant()
         $items.Add([pscustomobject]@{ 名称='已安装桥'; 状态=$status; SHA256=$activeHash; 更新=$file.LastWriteTime.ToString('yyyy-MM-dd HH:mm'); 路径=$installed })
     }
-    $loaderDist = Join-Path $Repo 'tools/il2cpp-bridge/loader/dist'
+    $loaderDist = Join-Path $Repo 'tools/il2cpp/bridge/loader/dist'
     $bins = @(Get-Item -LiteralPath (Join-Path $Repo 'target/debug/il2cpp_bridge.dll') -ErrorAction SilentlyContinue)
     $bins += @(Get-ChildItem -LiteralPath $loaderDist -File -Filter 'il2cpp_bridge*.dll' -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 20)

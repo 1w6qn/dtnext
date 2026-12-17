@@ -9,7 +9,7 @@ $repo = Split-Path -Parent $scriptsRoot
 . (Join-Path $scriptsRoot 'lib/desktop/runtime-checks.ps1')
 . (Join-Path $scriptsRoot 'lib/desktop/client.ps1')
 $install = if ($InstallStatePath) { $InstallStatePath } else {
-    Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
+    Join-Path $repo 'tools/il2cpp/bridge/loader/install.state.json'
 }
 if ($GameDir) {
     $path = Get-DesktopArknightsDirectory $GameDir
