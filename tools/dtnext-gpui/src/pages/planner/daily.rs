@@ -14,8 +14,9 @@ pub(super) struct Daily {
     key: PlanKey,
     pub(super) report: Value,
     pub(super) locks: super::locks::Locks,
-    visits: Vec<(i64, Vec<String>)>,
-    index: usize,
+    pub(super) visits: Vec<(i64, Vec<String>)>,
+    pub(super) index: usize,
+    pub(super) actual: std::collections::BTreeSet<usize>,
 }
 
 pub(super) fn when(at: i64) -> String {
@@ -177,6 +178,7 @@ impl Desktop {
             report: report.clone(),
             visits,
             index: 0,
+            actual: Default::default(),
         });
         self.planner.panel = 0;
         self.planner.inspect = true;
@@ -190,6 +192,9 @@ impl Desktop {
         if self.planner.panel == 2 {
             return self.render_timeline(plan, cx);
         }
+        if self.planner.panel == 3 {
+            return self.render_resume(plan, cx);
+        }
         let report = &plan.report;
         let visits = &plan.visits;
         let i = plan.index;
@@ -201,6 +206,7 @@ impl Desktop {
         };
         let step = |this: &mut Desktop, forward: bool| {
             if let Some(plan) = &mut this.planner.daily {
+                plan.actual.clear();
                 plan.index = if forward {
                     (plan.index + 1).min(plan.visits.len().saturating_sub(1))
                 } else {
@@ -243,6 +249,18 @@ impl Desktop {
                     ),
                 ),
         )
+        .when_some(report["continuation"]["at"].as_i64(), |page, at| {
+            let mode = if report["continuation"]["current"] == true {
+                "按实际存档"
+            } else {
+                "按确认记录"
+            };
+            page.child(
+                div()
+                    .text_sm()
+                    .child(format!("{} {mode}续排；以下只计剩余时段。", when(at))),
+            )
+        })
         .when(plan.conflicts(), |page| {
             page.child(
                 div()
@@ -295,6 +313,20 @@ impl Desktop {
                             .child(super::timeline::at_visit(report, *at)),
                     )
                 }),
+        )
+        .child(
+            div().flex().flex_wrap().gap_2().child(
+                button(
+                    "plan-resume",
+                    "这次没按计划换",
+                    false,
+                    done && i + 1 < visits.len(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.planner.panel = 3;
+                    cx.notify();
+                })),
+            ),
         )
         .child(div().text_sm().child(workload(report)))
         .child(
