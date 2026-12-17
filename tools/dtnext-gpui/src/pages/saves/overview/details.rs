@@ -94,6 +94,10 @@ impl Desktop {
                     badge(p, "获得时间", time, p.text),
                 ]),
             )
+            .when_some(op.instance_id, |d, id| d.child(div().flex().child(
+                button("operator-costs","技能和模组 · 还差什么",false,true)
+                    .on_click(cx.listener(move |ui,_,_,cx| ui.inspect_operator_costs(id,cx)))
+            )))
             .child(div().child(
                 format!("模组：{}", op.current_equip.as_deref().filter(|id|!id.is_empty())
                 .map(|id|label(&lib.catalog.module_names,id)).unwrap_or("未装备")),

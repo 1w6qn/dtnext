@@ -5,7 +5,8 @@ use serde_json::json;
 
 impl ShardWorker {
     pub(super) fn read_player_journey(&mut self, uid: &str, key: &str, now: i64) -> ControlResult {
-        let package = self.resources.package.clone();
+        let resources = self.resources.clone();
+        let package = resources.package.clone();
         let catalog = package.as_deref();
         let data = if let Some(offset) = key.strip_prefix("journeyInbox") {
             let offset = offset.parse::<usize>().ok().filter(|i| *i <= 999_999)
@@ -51,6 +52,13 @@ impl ShardWorker {
             let state = &mut player.player;
             match key {
                 "journeyOverview" => journey::live(state, catalog, now),
+                _ if key.starts_with("journeyTarget") => {
+                    let instance = key["journeyTarget".len()..].parse::<i64>().ok().filter(|i| *i>0)
+                        .ok_or_else(|| ControlError::new("invalid operator"))?;
+                    let catalog = catalog.ok_or_else(|| ControlError::new("missing content package"))?;
+                    journey::target(state,catalog,now,instance,&resources.workshop_formulas)
+                        .ok_or_else(|| ControlError::new("operator not available"))?
+                }
                 _ if key.starts_with("journeyGate") => {
                     let stage = key["journeyGate".len()..].replace('~', "#");
                     if !dtnext_rules::battle::archive::valid_stage(&stage) {

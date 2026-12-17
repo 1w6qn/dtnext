@@ -1,4 +1,6 @@
 //! Player-facing projections shared by live and stopped saves. Never return raw extensions.
+mod materials;
+pub use materials::target;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use crate::ext::{ext_get, ext_get_i64, ext_write};
