@@ -3,6 +3,8 @@
 mod atlas;
 #[path = "batch.rs"]
 mod batch;
+#[path = "workshop.rs"]
+mod workshop;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, run, serve};
@@ -151,6 +153,14 @@ enum Action {
         observation: Option<PathBuf>,
         #[arg(long)]
         budget_ms: Option<u64>,
+        /// 在搜索计时之外单独复演，输出换人候选、部署前费用和首漏复盘
+        #[arg(long)]
+        review: bool,
+        /// 只从已验证、同身份方案的前缀继续，不更改锁定动作
+        #[arg(long, requires = "lock_through", conflicts_with = "observation")]
+        lock_plan: Option<PathBuf>,
+        #[arg(long, requires = "lock_plan")]
+        lock_through: Option<u32>,
         /// 首个零漏敌解通过后尝试删去多余部署与开技能，逐次重新复验
         #[arg(long)]
         compact: bool,
@@ -163,6 +173,8 @@ enum Action {
         #[command(flatten)]
         limits: Limits,
     },
+    /// 改动一条部署或技能，逐帧复演，不重新搜索或覆盖原方案
+    Adjust(workshop::Edit),
     /// 从本地资源重新加载关卡，按原时间戳严格复验单份结果
     Verify {
         #[command(flatten)]
@@ -327,6 +339,8 @@ struct Solved {
     map: Vec<String>,
     frames_per_second: u32,
     guide: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<Value>,
     plan: Option<Plan>,
 }
 impl Solved {
@@ -357,6 +371,7 @@ impl Solved {
             map: vec![],
             frames_per_second: FPS as u32,
             guide: vec![],
+            review: None,
             plan: None,
         }
     }
@@ -373,14 +388,18 @@ impl Solved {
         if let Some(v) = r.best {
             self.quality = Some(quality(v.quality));
             self.model_clear = v.quality.is_complete();
-            self.guide=v.plan.actions.iter().filter_map(|a|{
-                let op=prep.stage.ops.iter().find(|op|op.member.id==a.operator)?;
+            self.use_plan(&prep.stage, v.plan);
+        }
+    }
+    fn use_plan(&mut self, stage: &Stage, plan: Plan) {
+            self.guide=plan.actions.iter().filter_map(|a|{
+                let op=stage.ops.iter().find(|op|op.member.id==a.operator)?;
                 Some(json!({"tick":a.tick,"seconds":(a.tick as f64/FPS as f64*100.).round()/100.,
                     "name":op.name,"id":op.member.id,"phase":op.member.phase,"level":op.member.level,
+                    "potential_rank":op.member.potential_rank,"module":op.member.module,"tile":op.tile,
                     "cost":op.cost,"row":a.row,"col":a.col,"facing":a.facing,"skill":op.member.skill_level.filter(|l|*l>0).map(|_|op.member.skill.unwrap_or(1)),"skill_level":op.member.skill_level,"income_skill":op.income,"combat_skill":op.skill.as_ref().map(|v|v.id())}))
             }).collect();
-            self.plan = Some(v.plan);
-        }
+            self.plan = Some(plan);
     }
 }
 
@@ -614,6 +633,9 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         observation: None,
         budget_ms: None,
         compact: false,
+        review: false,
+        lock_plan: None,
+        lock_through: None,
         out: None,
         sheet: false,
         limits: Limits { attempts: Options::default().attempts, seed: 0 },
@@ -676,16 +698,33 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
             limits,
             compact,
             sheet,
+            review,
+            lock_plan,
+            lock_through,
         } => {
-            let solved = solve(
+            let obs = if let (Some(path), Some(tick)) = (lock_plan, lock_through) {
+                let old = load_plan(&path)?;
+                ensure!(old.identity.stage == c.stage(&stage)?.id && old.identity.variant == variant,
+                    "锁定开局与当前关卡或分支不符");
+                let budget = Budget::unlimited();
+                let s = Stage::load_variant(&c, c.stage(&stage)?, &budget, variant)?;
+                old.checkpoint(&s, tick, &budget)?
+            } else {
+                get_obs(observation.as_deref())?
+            };
+            let mut solved = solve(
                 &c,
                 c.stage(&stage)?,
                 variant,
                 limits,
                 budget_ms,
-                get_obs(observation.as_deref())?,
+                obs,
                 compact,
             )?;
+            if review && let Some(plan) = &solved.plan {
+                let s = Stage::load_variant(&c, c.stage(&plan.identity.stage)?, &Budget::unlimited(), plan.identity.variant)?;
+                workshop::review(&s, &mut solved)?;
+            }
             if let Some(path) = out {
                 write_new(&path, &solved)?
             }
@@ -708,6 +747,7 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
                 print(&v)?;
             }
         }
+        Action::Adjust(edit) => print(&edit.apply(&c)?)?,
         Action::Verify {
             plan,
             all_variants: true,
