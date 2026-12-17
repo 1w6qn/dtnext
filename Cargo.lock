@@ -835,20 +835,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dtnext-stronghold-env"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "dtnext-data",
- "dtnext-json",
- "dtnext-log",
- "dtnext-rules",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "dtnext-unityfs"
 version = "0.1.0"
 dependencies = [

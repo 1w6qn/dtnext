@@ -73,7 +73,7 @@ function M:stopSpeed32()
   if type(tick)=='number' and tick>=lease.tick and elapsed>0 then
     local ratio=type(battleTime)=='number' and battleTime>=lease.battleTime and
         (battleTime-lease.battleTime)/elapsed or nil
-    pcall(dtnext.emit,'stronghold-lab','battle-speed-32x',B.json({
+    pcall(dtnext.emit,'battle-tools','battle-speed-32x',B.json({
       round=lease.round,requestedScale=32,elapsedSeconds=elapsed,advancedTicks=tick-lease.tick,
       measuredClockRatio=ratio,
     }))

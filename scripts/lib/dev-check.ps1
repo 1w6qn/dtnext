@@ -103,11 +103,6 @@ if ($workspace -or $packages -or $manifests) {
         $options = @('check')
         if ($workspace) { $options += '--workspace' }
         else { foreach ($name in ($packages | Sort-Object -Unique)) { $options += @('-p', $name) } }
-        foreach ($spec in $catalog.Values) {
-            if ($spec.Features -and ($workspace -or $spec.Package -in $packages)) {
-                foreach ($feature in $spec.Features) { $options += @('--features', "$($spec.Package)/$feature") }
-            }
-        }
         Invoke-CheckStep cargo $options
     }
     foreach ($manifest in ($manifests | Sort-Object -Unique)) {

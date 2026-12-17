@@ -8,12 +8,8 @@ mod effects;
 mod equipment_stock;
 pub mod hidden_boss;
 pub mod invitation;
-#[cfg(feature = "stronghold-lab")]
-pub mod preparation_lab;
 mod legacy;
 pub(crate) mod regulation_missions;
-#[cfg(feature = "stronghold-lab")]
-mod lab_waves;
 mod special_preparation;
 pub mod simulation;
 pub mod season;

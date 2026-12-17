@@ -29,7 +29,6 @@ members = [
     "tools/data-package",
     "tools/il2cpp-bridge",
     "tools/il2cpp-metadata",
-    "tools/stronghold-lab",
     "tools/type-map-gen",
 ]
 

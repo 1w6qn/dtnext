@@ -14,7 +14,6 @@ if (!$spec -or $spec.Gui -or $spec.WindowsPath -notlike '*.exe') {
 
 $exe = [IO.Path]::GetFileName($spec.WindowsPath)
 $options = @('build', '-p', $spec.Package, '--bin', [IO.Path]::GetFileNameWithoutExtension($exe))
-if ($spec.Features) { $options += @('--features', ($spec.Features -join ',')) }
 if ($spec.WindowsPath -like 'target/release/*') { $options += '--release' }
 if ($tool -eq 'server' -and !($parameters -cmatch '^--config(=|$)')) {
     $parameters = @('--config', 'config/dtnext.toml') + $parameters

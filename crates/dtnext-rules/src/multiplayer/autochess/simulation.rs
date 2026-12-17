@@ -1486,7 +1486,7 @@ fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub(super) fn remaining_life(hp: i64, life_loss: i64) -> i64 {
+fn remaining_life(hp: i64, life_loss: i64) -> i64 {
     hp.saturating_sub(life_loss).max(0)
 }
 

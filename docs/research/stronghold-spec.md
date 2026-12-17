@@ -29,7 +29,7 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 | 修订期 | 调整后的个人模拟可获奖励，保持兑换。关闭联合、关键目标和蚀刻章，禁用部分策略。 |
 | 终止期 | 保持兑换，关闭模拟。下一序列开启时刷新前序列的限时兑换奖励。 |
 
-阶段以官方公告和对应客户端配置为准。截至调研日，已查官方公告未给出序列 I 的后续切换时刻。固定训练快照的 `endTime` 与 `rewardEndTime` 都是 `4092580799`，仅能证明该快照没有给出可用于运营的切换时刻。阶段与内容版本分别建模，按证据决定切换时在途模拟能否继续、结算或失效。[官方序列说明](https://ak.hypergryph.com/news/0787)、[官方玩法介绍](https://www.taptap.cn/moment/867726439129024939)、[官方常驻奖励系统前瞻](https://www.taptap.cn/moment/867727266489041790)
+阶段以官方公告和对应客户端配置为准。截至调研日，已查官方公告未给出序列 I 的后续切换时刻。[V3_1 数据快照](https://github.com/Kengxxiao/ArknightsGameData/blob/6f63c14e27b847ef74b53b00fe51fc322b3cd7ff/zh_CN/gamedata/excel/activity_table.json)的 `endTime` 与 `rewardEndTime` 都是 `4092580799`，仅能证明该快照没有给出可用于运营的切换时刻。阶段与内容版本分别建模，按证据决定切换时在途模拟能否继续、结算或失效。[官方序列说明](https://ak.hypergryph.com/news/0787)、[官方玩法介绍](https://www.taptap.cn/moment/867726439129024939)、[官方常驻奖励系统前瞻](https://www.taptap.cn/moment/867727266489041790)
 
 ## 玩法与服务端数据
 
@@ -52,7 +52,7 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 
 当前接入缺口包括 `activity_table` 的赛季嵌套字典 schema、运行期只读目录及业务调用。FBO 的共享入口为 `AutoChessData`，赛季入口为 `Activity.DefaultAutoChessData`。其中 `VersionPatchData<T>` 继承字典，其字典值直接存储向量，`Blackboard` 则继承 `List<DataPair>`，两者都需要按实际布局生成 schema。枚举通过同包的 `Package::enum_name` 解释，尤其需核对模式、难度、阶段和物品类型。
 
-启动时由 `ShardResources` 加载卫戍协议目录。独立包重建索引后可读取 26 个模式、10 张地图、61 条策略、26 条赛季盟约、465 条效果、335 条驻守、155 个商店干员和 12 个自选候选槽。具体可用内容随模式、赛段和解锁配置变化。旧发布包还需要按[内容包索引](../data/01-tables.md)和[资源发布流程](../resource-updates.md)生成新包。正式 FBO 的 `SINGLE=1`、`MULTI=2`、`FAST=5` 与 2.7.92 安装版一致，schema 生成器会修正 2.7.91 声明中的偏移。 [训练工具固定快照](../../tools/stronghold-rl/versions.json)
+启动时由 `ShardResources` 加载卫戍协议目录。独立包重建索引后可读取 26 个模式、10 张地图、61 条策略、26 条赛季盟约、465 条效果、335 条驻守、155 个商店干员和 12 个自选候选槽。具体可用内容随模式、赛段和解锁配置变化。旧发布包还需要按[内容包索引](../data/01-tables.md)和[资源发布流程](../resource-updates.md)生成新包。正式 FBO 的 `SINGLE=1`、`MULTI=2`、`FAST=5` 与 2.7.92 安装版一致，schema 生成器会修正 2.7.91 声明中的偏移。
 
 `constData.itemMaxCount` 为 6250，`periodicalRewards` 有 20 档，前 10 档各 150 认证、后 10 档各 100，每档需要 2 节点。共享 `roundScoreDataList` 在 R10、R14 给出 170、300，与帮助资料中按进度、领袖及难度描述的认证算法需要对证。两套数值各自的作用以及取整位置需用同版本开局、逐回合推进及结算样本确定。保留配置字段的原义，奖励实现由读表与实际结算差异共同决定。[固定解包快照](https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/6f63c14e27b847ef74b53b00fe51fc322b3cd7ff/zh_CN/gamedata/excel/activity_table.json)、[PRTS 规程奖励资料](https://prts.wiki/w/卫戍协议·规程?oldid=451500)
 
@@ -79,7 +79,7 @@ PC 2.8.01、V080 内容包 `bd798852` 的 V3_1 和 V3_1_1 共用 20 项关键目
 
 **客户端声明。** 本机参考 `DoctorateTs/reference/com.hypergryph.arknights_2.7.91.cs` 中，`PlayerAutoChessPerm`（36129 行起）声明 `seasons`、`latestVersion`、教程、商店和终端主题，赛段对象含 `chessSquad`、`mode`、`band`、`team`、`match`、`scene`、`farmCoin`、`trophyNum` 和 `missionPoint`。HTTP DTO（460978、546630 行起）显示 `syncInfo` 返回 `battleInfo` 摘要（无局／进行中／待结算），`getSceneInfo` 单独返回 `sceneId`、地址和票据，`multiBattleStart/Finish` 以 `activityId`、`sceneId` 关联，`settleGame` 另有 `quitBattle` 和 `gameSettleData`。SocketNetwork 的 `AutoChessTeamServer`、`AutoChessBattleServer`、`AutoChessService` 处理队伍与战斗相位，声明覆盖读条、准备、经营、站位、联防、战报、观战、暂停恢复和技能。实际在哪条传输上发生须按模式确认。[原生 SocketNetwork 抓包说明](../../tools/il2cpp-bridge/docs/tcp-capture-2026-11-14.md#原生覆盖)
 
-**实测范围。** 2026-11-14 的 PC 脱敏导出 `network-16536-1794667221336-234.json` 有 31 条请求，覆盖 8 条 `POST` 路径。可见顺序包括 `joinTeam → multiBattleStart → multiBattleFinish → syncInfo → settleGame → settleLike` 和 `getGoodList → buyGood`。记录均为 HTTP 200，请求和响应正文均未采集，业务结果码及精确序列化待核对。已检查的本机导出未记录卫戍 TCP 会话。2.7.92 的 24 个路径字符串来自安装目录 `Arknights_Data/il2cpp_data/Metadata/global-metadata.dat` 的字面量记录 #1957–1980。参考项目 [Stronghold-Protocol](03-stronghold.md) 的 HTTP 轮询仅代表其插件传输，可参考其房间回执与按席位投影设计。训练环境的支持范围另见 [规程训练核验](stronghold-rl-act3-training-2026-11-15.md)。
+**实测范围。** 2026-11-14 的 PC 脱敏导出 `network-16536-1794667221336-234.json` 有 31 条请求，覆盖 8 条 `POST` 路径。可见顺序包括 `joinTeam → multiBattleStart → multiBattleFinish → syncInfo → settleGame → settleLike` 和 `getGoodList → buyGood`。记录均为 HTTP 200，请求和响应正文均未采集，业务结果码及精确序列化待核对。已检查的本机导出未记录卫戍 TCP 会话。2.7.92 的 24 个路径字符串来自安装目录 `Arknights_Data/il2cpp_data/Metadata/global-metadata.dat` 的字面量记录 #1957–1980。参考项目 [Stronghold-Protocol](03-stronghold.md) 的 HTTP 轮询仅代表其插件传输，可参考其房间回执与按席位投影设计。
 
 ### 盟约历史赛季
 
