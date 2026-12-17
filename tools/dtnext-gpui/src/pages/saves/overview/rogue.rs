@@ -13,8 +13,22 @@ pub(super) struct RogueView {
     zone: Option<i64>,
     node: Option<(i64, i64)>,
     plan: Vec<(i64, i64)>,
+    revision: Option<u64>,
     show_journey: bool,
     journey_page: usize,
+}
+
+impl RogueView {
+    fn planned(&self, revision: u64, zone: i64) -> &[(i64,i64)] {
+        if self.revision == Some(revision) && self.zone == Some(zone) { &self.plan } else { &[] }
+    }
+
+    fn focus(&mut self, revision: u64, zone: i64, node: Option<(i64,i64)>) {
+        if self.revision != Some(revision) || self.zone != Some(zone) { self.plan.clear(); }
+        self.revision = Some(revision);
+        self.zone = Some(zone);
+        self.node = node;
+    }
 }
 
 #[derive(Deserialize)]
@@ -286,7 +300,8 @@ impl Desktop {
                 "仅在当前层地图完整、等待移动且没有版本冲突时预选路线。"));
         }
         let key = zone.key;
-        let plan = &view.plan;
+        let revision = self.saves.library.overview_revision;
+        let plan = view.planned(revision,key);
         let current = zone.nodes.iter().find(|node| node.current);
         let last = plan.last().and_then(|at| zone.nodes.iter().find(|n| (n.x, n.y) == *at)).or(current);
         let entry_x = zone.nodes.iter().map(|n| n.x).min();
@@ -310,6 +325,7 @@ impl Desktop {
             let pos = (node.x, node.y);
             let kind = node.label().1;
             let step = plan.len();
+            let previous = plan.last().copied();
             let costs = if *locked { " · 锁路，需核对消耗" } else { "" };
             let stage = node.stage.as_deref().filter(|_| !node.hidden)
                 .map(|id| format!(" · {}", label(&self.saves.library.catalog.stage_names, id)))
@@ -317,30 +333,35 @@ impl Desktop {
             Button::new(("rogue-plan", index)).label(format!("{kind} ({}, {}){costs}", node.x, node.y))
                 .tooltip(format!("{kind}{stage}{costs}"))
                 .on_click(cx.listener(move |ui, _, _, cx| {
+                    if ui.saves.library.overview_revision != revision {return;}
                     let view = &mut ui.saves.library.rogue;
-                    if view.plan.len() == step {
-                        view.zone = Some(key);
+                    let path = view.planned(revision,key);
+                    if path.len() == step && path.last().copied() == previous {
+                        view.focus(revision,key,Some(pos));
                         view.plan.push(pos);
-                        view.node = Some(pos);
                         cx.notify();
                     }
                 }))
         });
         panel
-            .child(div().text_sm().child("预选路线 · 仅显示公开连线，实际消耗和移动请在游戏内确认。"))
+            .child(div().text_sm().child("点击分支预选，地图编号表示顺序。仅使用公开连线，实际消耗和移动请回游戏确认，刷新存档将清除预选。"))
             .when(!plan.is_empty(), |panel| panel
                 .child(div().text_sm().text_color(palette.accent).child(path))
                 .child(div().flex().flex_wrap().gap_2()
                     .child(button("rogue-undo", "退一步", false, true)
-                        .on_click(cx.listener(|ui, _, _, cx| {
+                        .on_click(cx.listener(move |ui, _, _, cx| {
+                            if ui.saves.library.overview_revision != revision {return;}
                             let view = &mut ui.saves.library.rogue;
+                            if view.planned(revision,key).is_empty() {return;}
                             view.plan.pop();
                             view.node = view.plan.last().copied();
                             cx.notify();
                         })))
                     .child(button("rogue-reset", "重选", false, true)
-                        .on_click(cx.listener(|ui, _, _, cx| {
+                        .on_click(cx.listener(move |ui, _, _, cx| {
+                            if ui.saves.library.overview_revision != revision {return;}
                             let view = &mut ui.saves.library.rogue;
+                            if view.planned(revision,key).is_empty() {return;}
                             view.plan.clear();
                             view.node = None;
                             cx.notify();
@@ -419,8 +440,10 @@ impl Desktop {
                 stats.push(badge(p, name, count.to_string(), p.text));
             }
         }
+        let revision = self.saves.library.overview_revision;
         let zone = view
             .zone
+            .filter(|_| view.revision == Some(revision))
             .or(run.current_zone)
             .and_then(|key| run.zones.iter().find(|z| z.key == key))
             .or_else(|| run.zones.iter().find(|z| Some(z.key) == run.current_zone))
@@ -453,6 +476,7 @@ impl Desktop {
         let is_current = |zone: &Zone| Some(zone.key) == run.current_zone;
         let chosen = view
             .node
+            .filter(|_| view.revision == Some(revision) && view.zone == Some(zone.key))
             .and_then(|pos| zone.nodes.iter().find(|n| (n.x, n.y) == pos))
             .or_else(|| zone.nodes.iter().find(|n| n.current));
         let chosen_coords = chosen.map(|n| (n.x, n.y));
@@ -470,9 +494,8 @@ impl Desktop {
                 let b = Button::new(("rogue-zone", key as u64)).label(name);
                 let b = if key == zone.key { b.primary() } else { b };
                 b.on_click(cx.listener(move |ui, _, _, cx| {
-                    ui.saves.library.rogue.zone = Some(key);
-                    ui.saves.library.rogue.node = None;
-                    ui.saves.library.rogue.plan.clear();
+                    if ui.saves.library.overview_revision != revision {return;}
+                    ui.saves.library.rogue.focus(revision,key,None);
                     cx.notify();
                 }))
             }));
@@ -546,6 +569,9 @@ impl Desktop {
         const PAD: f32 = 17.;
         const SIZE: f32 = 36.;
         let p = self.appearance.palette();
+        let revision = self.saves.library.overview_revision;
+        let steps = self.saves.library.rogue.planned(revision,zone.key).iter().copied()
+            .enumerate().map(|(index,pos)| (pos,index+1)).collect::<BTreeMap<_,_>>();
         let xs: BTreeSet<_> = zone.nodes.iter().map(|n| n.x).collect();
         let ys: BTreeSet<_> = zone.nodes.iter().map(|n| n.y).collect();
         let width = 2. * PAD + SIZE + COL * xs.len().saturating_sub(1) as f32;
@@ -579,8 +605,13 @@ impl Desktop {
                         }
                         let from = coords(node.x, node.y)?;
                         let to = coords(edge.x, edge.y)?;
-                        let highlighted = node.current || chosen == Some((node.x, node.y));
-                        Some((from, to, highlighted, edge.key, target.hidden))
+                        let origin = (node.x, node.y);
+                        let number = steps.get(&(edge.x,edge.y)).copied();
+                        let planned = number.is_some_and(|n| {
+                            (node.current && n == 1) || steps.get(&origin).is_some_and(|i| *i + 1 == n)
+                        });
+                        let highlighted = planned || (steps.is_empty() && node.current) || chosen == Some(origin);
+                        Some((from, to, highlighted, planned, edge.key, target.hidden))
                     })
                     .collect::<Vec<_>>()
             })
@@ -588,8 +619,8 @@ impl Desktop {
         let paths = canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
-                for ((ax, ay), (bx, by), highlighted, locked, hidden) in edges {
-                    let mut stroke = PathBuilder::stroke(px(if highlighted { 2.5 } else { 1.4 }));
+                for ((ax, ay), (bx, by), highlighted, planned, locked, hidden) in edges {
+                    let mut stroke = PathBuilder::stroke(px(if planned { 3.6 } else if highlighted { 2.5 } else { 1.4 }));
                     let pt = |x, y| bounds.origin + point(px(x + SIZE / 2.), px(y + SIZE / 2.));
                     let a = pt(ax, ay);
                     let b = pt(bx, by);
@@ -632,26 +663,22 @@ impl Desktop {
                 let (x, y) = coords(n.x, n.y)?;
                 let (icon, name) = n.label();
                 let active = chosen == Some(pos);
+                let step = steps.get(&pos);
+                let marker = if n.current { "◎" } else if n.visited && !active { "✓" } else { icon };
                 let b = Button::new(("rogue-node", ((n.x + 512) * 1025 + n.y + 512) as u64))
-                    .label(if n.current {
-                        "◎"
-                    } else if n.visited && !active {
-                        "✓"
-                    } else {
-                        icon
-                    })
+                    .label(step.map_or_else(|| marker.to_owned(), |n| n.to_string()))
                     .tooltip(format!("{name} · {}, {}", n.x, n.y))
                     .w(px(SIZE))
                     .h(px(SIZE));
-                let b = if n.current || active { b.primary() } else { b };
+                let b = if n.current || active || step.is_some() { b.primary() } else { b };
                 Some(
                     div()
                         .absolute()
                         .left(px(x))
                         .top(px(y))
                         .child(b.on_click(cx.listener(move |ui, _, _, cx| {
-                            ui.saves.library.rogue.zone = Some(key);
-                            ui.saves.library.rogue.node = Some(pos);
+                            if ui.saves.library.overview_revision != revision {return;}
+                            ui.saves.library.rogue.focus(revision,key,Some(pos));
                             cx.notify();
                         }))),
                 )
