@@ -519,6 +519,10 @@ fn detect_layout(
 
 impl Catalog {
     pub fn open(settings: Settings<'_>) -> Result<Self> {
+        Self::open_with_mode(settings, false)
+    }
+    pub(crate) fn open_with_mode(settings: Settings<'_>, maxed: bool) -> Result<Self> {
+        ensure!(!maxed || settings.roster.is_none(), "满配试算与自有阵容不能同时使用");
         let r = match settings.release {
             Some(id) => resources::load_release(settings.resources, id)?,
             None => resources::load_current(settings.resources)?,
@@ -531,7 +535,7 @@ impl Catalog {
             "range_table",
             "skill_table",
         ];
-        if settings.roster.is_some() {
+        if maxed || settings.roster.is_some() {
             tables.extend(["uniequip_table", "battle_equip_table", "favor_table", "char_patch_table"]);
         }
         if settings.rogue {
@@ -719,7 +723,8 @@ impl Catalog {
                 }
             }
         }
-        let roster = OperatorPool::load(&pkg, Roster::read(settings.roster)?)?;
+        let source = if maxed { Roster::Maxed } else { Roster::read(settings.roster)? };
+        let roster = OperatorPool::load(&pkg, source)?;
         inventory.operators = roster.ops.len();
         inventory.unsupported_operators = roster.omitted.len();
         Ok(Self {

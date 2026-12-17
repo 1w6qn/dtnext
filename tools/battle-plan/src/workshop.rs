@@ -109,6 +109,7 @@ impl Edit {
         plan.check(&s, &b)?;
         result.map = board_map(&s.board);
         result.max_base = s.max_base;
+        result.maxed = c.roster().maxed;
         result.warnings = s.warnings.iter().cloned().collect();
         result.stop = "edited";
         result.use_plan(&s, plan);

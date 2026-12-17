@@ -1,4 +1,4 @@
-use super::battle_support::{finish_battle_reply, resolve_battle_assist, resolve_legacy_battle_assist};
+use super::battle_support::{finish_battle_reply, resolve_battle_assist};
 use super::*;
 use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
@@ -140,10 +140,11 @@ pub(crate) async fn campaign_v2_battle_start(
 ) -> PlayerResponse {
     let player = ctx.player();
     let assist =
-        match resolve_legacy_battle_assist(&ctx.state, &ctx.uid, player.now, &req.assist_friend).await {
+        match resolve_battle_assist(&ctx.state, &ctx.uid, player.now, &req.assist_friend).await {
             Ok(assist) => assist,
             Err(response) => return response,
         };
+    if assist.native_assist.as_ref().is_some_and(|a| a.stale) { return bad_request(); }
     let is_replay = req.is_replay.unwrap_or(false);
     player
         .execute(player_ops::campaign::CampaignV2BattleStart {

@@ -185,9 +185,11 @@ impl Sheet {
             let available=op["available_dp"].as_u64().unwrap_or(0);
             let id=op["id"].as_str().unwrap_or_default();
             let potential=op["potential_rank"].as_u64().map_or_else(||"未提供".into(),|r|r.saturating_add(1).to_string());
+            let skill=op["skill"].as_u64().map_or_else(||"无技能".to_owned(),|n|format!("S{n} Lv.{}",op["skill_level"]));
+            let favor=op["favor_points"].as_u64().map_or_else(||"未提供".to_owned(),|n|n.to_string());
             let module=op["module"]["id"].as_str().map_or_else(||"无".to_owned(),|name|format!("{} Lv.{}",name,op["module"]["level"]));
             pane=pane.child(div().text_xs().text_color(p.muted).child(format!(
-                "点格移位 · 部署时费用 {available} / 需要 {} · 精{} Lv.{} · 潜能 {potential} · 模组 {module}",
+                "点格移位 · 部署时费用 {available} / 需要 {} · 精{} Lv.{} · {skill} · 潜能 {potential} · 信赖点 {favor} · 模组 {module}",
                 op["cost"],op["phase"],op["level"])));
             let choices:Vec<_>=self.alternatives.iter().filter_map(|candidate|{
                 let new_id=candidate["id"].as_str()?;

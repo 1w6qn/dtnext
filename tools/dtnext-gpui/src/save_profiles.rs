@@ -43,19 +43,30 @@ pub(crate) struct Slot {
     pub(crate) last_played: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chapter: Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) trial: Option<Trial>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     official_origins: std::collections::BTreeMap<String, String>,
 }
 
+#[derive(Clone,Serialize,Deserialize)]
+pub(crate) struct Trial {
+    pub(crate) source:String,
+    pub(crate) backup:String,
+    pub(crate) checksum:String,
+    pub(crate) package:String,
+    #[serde(default)]
+    pub(crate) viewed:bool,
+}
 impl Slot {
     pub(crate) fn short_id(&self) -> &str {
         self.id.get(self.id.len().saturating_sub(6)..).unwrap_or(&self.id)
     }
 
     pub(crate) fn summary(&self) -> String {
-        let origin = self.official_origin("1").map(|uid|
+        let origin = if self.trial.is_some() { "测试恢复副本".to_owned() } else { self.official_origin("1").map(|uid|
             format!("官服副本 {}", crate::pages::official::masked_uid(uid))
-        ).unwrap_or_else(|| "本机".into());
+        ).unwrap_or_else(|| "本机".into()) };
         let at = self.last_played.and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
             .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
             .unwrap_or_else(|| "暂无记录".into());
@@ -166,6 +177,7 @@ impl Profiles {
                 removed: false,
                 last_played: None,
                 chapter: None,
+                trial: None,
                 official_origins: Default::default(),
             })
             .collect(),
@@ -209,6 +221,8 @@ impl Profiles {
                     && Self::valid_name(&s.name)
                     && s.chapter.as_deref().is_none_or(Self::valid_name)
                     && s.last_played.is_none_or(|t| chrono::DateTime::from_timestamp(t, 0).is_some())
+                    && s.trial.as_ref().is_none_or(|v| v.source.len()<=21 && v.backup.len()<=37
+                        && crate::backend::hex64(&v.checksum) && crate::backend::hex64(&v.package))
                     && s.official_origins.len() <= 128
                     && s.official_origins.iter().all(|(local, source)| {
                         local.len() <= 64
@@ -386,6 +400,38 @@ impl Profiles {
         Ok(())
     }
 
+    pub(crate) fn trial_id(&self) -> Result<String> {
+        ensure!(self.slots.len()<128, "存档库已满");
+        Ok(format!("slot-{:016x}", self.revision.checked_add(1).context("存档库修订超限")?))
+    }
+
+    pub(crate) fn add_trial(&mut self, id:&str, receipt:&serde_json::Value) -> Result<()> {
+        ensure!(id == format!("slot-{:016x}",self.revision) && self.active().id == receipt["source"],
+            "原档选择已变更");
+        let field=|key:&str| receipt[key].as_str().map(str::to_owned).context("缺少副本来源");
+        let trial=Trial { source:field("source")?,backup:field("backup")?,
+            checksum:field("checksum")?,package:field("package")?,viewed:false };
+        self.slots.push(Slot { id:id.to_owned(),name:format!("恢复副本 · {}", &id[id.len()-6..]),
+            template:Template::Normal,removed:false,last_played:None,chapter:None,trial:Some(trial),
+            official_origins:Default::default() });
+        Ok(())
+    }
+
+    pub(crate) fn reviewed(&self, backup:&str, checksum:&str, package:&str) -> bool {
+        self.slots.iter().any(|slot| !slot.removed && slot.trial.as_ref().is_some_and(|t|
+            t.viewed && t.source==self.selected && t.backup==format!("live-{backup}")
+            && t.checksum==checksum && t.package==package))
+    }
+
+    pub(crate) fn mark_trial_read(&mut self, repo:&Path) -> Result<()> {
+        if self.active().trial.as_ref().is_none_or(|t|t.viewed) { return Ok(()); }
+        self.update(repo,|next| {
+            let slot=next.slots.iter_mut().find(|s|s.id==next.selected).context("副本已不在目录")?;
+            slot.trial.as_mut().context("来源已变更")?.viewed=true;
+            Ok(())
+        })
+    }
+
     pub(crate) fn create(&mut self, repo: &Path, template: Template) -> Result<()> {
         ensure!(self.slots.len() < 128, "存档库已达到 128 个条目");
         let slot = Slot {
@@ -395,6 +441,7 @@ impl Profiles {
             removed: false,
             last_played: None,
             chapter: None,
+            trial: None,
             official_origins: Default::default(),
         };
         ensure!(

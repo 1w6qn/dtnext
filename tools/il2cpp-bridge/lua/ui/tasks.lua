@@ -10,6 +10,7 @@ function DTNEXT_UI_TASKS(M,U,C,pages)
     notice=text;M.dirty=true;M.nextRefresh=0
   end
   local function select(delta)
+    displayed=nil
     local list=T.receipts().rows
     local at=#list
     for i,row in ipairs(list) do if row.ticket==ticket then at=i;break end end
@@ -71,6 +72,9 @@ function DTNEXT_UI_TASKS(M,U,C,pages)
       local btn=M.queueControls
       for _,b in ipairs(btn) do U.active(b.go,show) end
       if not show then displayed=nil;notice=nil;return end
+      if M.openTaskTicket then
+        ticket=M.openTaskTicket;M.openTaskTicket=nil;showCatalog=false;notice=nil
+      end
       local result=T.receipts()
       local rows=result.rows
       local list=showCatalog and T.catalog().actions or rows
@@ -89,7 +93,7 @@ function DTNEXT_UI_TASKS(M,U,C,pages)
       U.active(btn[4].go,(showCatalog or pending or awaiting) and true or false)
       U.active(btn[5].go,(pending or awaiting) and true or false)
       U.text(btn[4].label,showCatalog and '生成草案' or awaiting and '已核对结果'
-        or (r and r.kind=='handoff') and '查看下一步' or '确认提交')
+        or (r and r.kind=='handoff') and '查看下一步' or (r and r.id=='recruit') and '原生页确认' or '确认提交')
       U.text(btn[5].label,awaiting and '无法核对' or '取消')
       if r then
         local source=showCatalog and '动作目录' or ('#'..r.ticket..'  '..r.source..' / '..(labels[r.status] or r.status))

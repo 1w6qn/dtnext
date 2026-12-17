@@ -2,12 +2,16 @@
 use super::*;
 mod ledger;
 mod preflight;
+mod materials;
+mod exchange;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Section {
     #[default]
     Progress,
     Gate,
+    Materials,
+    Exchange,
     Inbox,
     Ledger,
 }
@@ -17,10 +21,13 @@ pub(super) struct JourneyView {
     pub(super) page: usize,
     section: Section,
     selected: Option<usize>,
+    quantity: i64,
     stage: Option<String>,
+    target: Option<u64>,
     filter: Option<&'static str>,
     epoch: u64,
     loading: bool,
+    request: Option<(String,u64)>,
     response: Option<Value>,
     issue: Option<&'static str>,
 }
@@ -58,6 +65,31 @@ fn amounts(catalog: &DisplayCatalog, rows: &Value) -> String {
 }
 
 impl Desktop {
+    pub(super) fn inspect_exchange(&mut self, cx: &mut Context<Self>) {
+        self.saves.library.tab = Tab::Journey;
+        self.saves.library.journey.reset(Section::Exchange);
+        self.request_player_view("journeyShop".into(),cx);
+        cx.notify();
+    }
+
+    pub(super) fn inspect_operator_costs(&mut self, instance: u64, cx: &mut Context<Self>) {
+        self.saves.library.tab = Tab::Journey;
+        let v = &mut self.saves.library.journey;
+        v.reset(Section::Materials);
+        v.target = Some(instance);
+        self.request_player_view(format!("journeyTarget{instance}"), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_player_borrow(&mut self, cx: &mut Context<Self>) {
+        if self.block_squad_exit("核对助战",cx) { return; }
+        self.saves.library.tab = Tab::Journey;
+        self.saves.library.journey.reset(Section::Progress);
+        self.open_save_overview(cx);
+        if !self.tasks.busy() { self.read_save_overview(true,cx); }
+        cx.notify();
+    }
+
     fn player_view_available(&self) -> bool {
         self.current_save_source() && self.service.is_some()
             && self.connections.target == crate::pages::remote_launch::LaunchTarget::Local
@@ -75,9 +107,11 @@ impl Desktop {
         let revision = self.saves.library.overview_revision;
         let view = &mut self.saves.library.journey;
         view.loading = true;
+        view.request = Some((key.clone(),revision));
         view.response = None;
         view.issue = None;
         view.selected = None;
+        view.quantity = 1;
         view.epoch = view.epoch.wrapping_add(1);
         let epoch = view.epoch;
         let pid = service.id();
@@ -96,9 +130,10 @@ impl Desktop {
         cx.spawn(async move |weak, cx| {
             let data = task.await;
             let _ = weak.update(cx, |ui, cx| {
-                if ui.save_overview_source() != origin || ui.saves.library.overview_revision != revision
-                    || ui.saves.library.journey.epoch != epoch { return; }
-                let valid = ui.player_view_available();
+                let view = &ui.saves.library.journey;
+                if ui.save_overview_source() != origin || view.epoch != epoch
+                    || !view.request.as_ref().is_some_and(|(_,n)| *n == revision) { return; }
+                let valid = ui.player_view_available() && ui.saves.library.overview_revision == revision;
                 let v = &mut ui.saves.library.journey;
                 v.loading = false;
                 v.response = data.filter(|_| valid);
@@ -122,15 +157,28 @@ impl Desktop {
         main = main.child(div().flex().flex_wrap().gap_2().children([
             ("journey-progress", "进度与跨日", Section::Progress),
             ("journey-gate", "开战检查", Section::Gate),
+            ("journey-cost", "还差什么", Section::Materials),
+            ("journey-exchange", "活动兑换", Section::Exchange),
             ("journey-mail", "我的邮件", Section::Inbox),
             ("journey-ledger", "核对回执", Section::Ledger),
         ].into_iter().map(|(id, title, section)| {
             button(id, title, section == v.section, true).on_click(cx.listener(move |ui, _, _, cx| {
                 ui.saves.library.journey.reset(section);
                 if section == Section::Inbox { ui.request_player_view("journeyInbox0".into(), cx); }
+                if section == Section::Exchange { ui.request_player_view("journeyShop".into(), cx); }
                 cx.notify();
             }))
         })));
+        // Refreshing the same save must neither strand an old spinner nor show stale mail or prices.
+        if let Some((key,revision)) = &v.request {
+            if *revision != lib.overview_revision {
+                let key = key.clone();
+                return main.child(div().flex().flex_wrap().items_center().gap_2()
+                    .child("存档已刷新，旧详情已收起。")
+                    .child(button("journey-renew","重新核对",false,self.player_view_available())
+                        .on_click(cx.listener(move |ui,_,_,cx| ui.request_player_view(key.clone(),cx)))));
+            }
+        }
         if v.loading {
             return main.child(div().text_sm().child("正在读取当前存档…"));
         }
@@ -140,6 +188,8 @@ impl Desktop {
         main.child(match v.section {
             Section::Progress => self.player_progress(overview, data, cx),
             Section::Gate => self.player_preflight(overview, cx),
+            Section::Materials => self.player_materials(overview,cx),
+            Section::Exchange => self.player_exchange(cx),
             Section::Inbox => self.player_inbox(cx),
             Section::Ledger => self.player_ledger(data, cx),
         })
@@ -183,6 +233,26 @@ impl Desktop {
                 "已换登录会话。不能凭服务记录恢复原帧；请先在游戏内核对上局处理结果。"
             } else { "未核实是否仍可续战。先回原客户端查看。" };
             view = view.child(format!("最近一场 · {name} · {message}"));
+            if let Some(id) = pending["assist"].as_str().filter(|id| !id.is_empty()) {
+                let build = &pending["borrowed"];
+                let who = caption(&lib.catalog,id);
+                let relation = match pending["providerFriend"].as_bool() {
+                    Some(true) => "好友", Some(false) => "非好友", None => "关系未记录",
+                };
+                view = view.child(format!("开战记录 · {relation}助战 {who}"));
+                if build.is_object() {
+                    let skill = build["skillIndex"].as_i64().filter(|v| *v >= 0)
+                        .map(|v| format!("技能 {} · 等级 {} · 专精 {}",v + 1,count(&build["skillLevel"]),count(&build["mastery"])))
+                        .unwrap_or_else(|| "未选择技能".into());
+                    let module = build["module"].as_str()
+                        .map(|id| format!("{} Lv.{}",label(&lib.catalog.module_names,id),count(&build["moduleLevel"])))
+                        .unwrap_or_else(|| "无模组".into());
+                    view = view.child(format!("提供方核对：精英 {} Lv.{} · {skill} · {module}",count(&build["phase"]),count(&build["level"])))
+                        .child(div().text_xs().text_color(p.muted).child("显示开战时核对的助战配置。客户端若有等级压制，实际进图以游戏为准。"));
+                } else {
+                    view = view.child("此记录没有可核验的练度，未按现在的名片补填。");
+                }
+            }
             if pending["settled"] == false {
                 let cost = pending["failureCost"].as_i64().map_or_else(
                     || "此模式按专属规则结算，请以游戏确认为准。".into(),

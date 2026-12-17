@@ -116,6 +116,10 @@ impl LocalService {
         regulation: Option<&Path>,
         writable: bool,
     ) -> Result<Self> {
+        if let Some(trial) = &selected.trial {
+            ensure!(release.package.file_name().and_then(|n| n.to_str()) == Some(&trial.package),
+                "测试副本仅可在原内容包使用：{}", trial.package);
+        }
         let maxed = selected.template.maxed();
         let profile = selected.id.as_str();
         ensure!(

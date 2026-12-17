@@ -28,6 +28,11 @@ enum Action { Start, Verify, Status, Stop }
 struct State {
     status: String,
     plan_id: Option<String>,
+    source: Option<String>,
+    team: Option<u8>,
+    planned_actions: Option<usize>,
+    planned_res_version: Option<String>,
+    client_version: Option<String>,
     attempt_id: Option<String>,
     first_divergence: Option<serde_json::Value>,
     goal_met: Option<bool>,

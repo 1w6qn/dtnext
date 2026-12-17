@@ -17,6 +17,7 @@ pub(super) struct Daily {
     pub(super) visits: Vec<(i64, Vec<String>)>,
     pub(super) index: usize,
     detailed: bool,
+    pub(super) picker: super::picker::Picker,
     pub(super) actual: std::collections::BTreeSet<usize>,
 }
 
@@ -200,6 +201,7 @@ impl Desktop {
             visits,
             index: 0,
             detailed: false,
+            picker: Default::default(),
             actual: Default::default(),
         });
         self.planner.panel = 0;
@@ -219,6 +221,9 @@ impl Desktop {
         }
         if self.planner.panel == 4 {
             return self.render_orundum(plan, cx);
+        }
+        if matches!(self.planner.panel, 5 | 6) {
+            return self.render_staff_picker(plan, self.planner.panel == 5, cx);
         }
         let report = &plan.report;
         let visits = &plan.visits;

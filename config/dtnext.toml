@@ -38,7 +38,7 @@ max_hot_players_per_shard = 1   # 0 不限制热缓存数量
 [resource_update]
 config = "config/resources.toml"
 root = "data/resources"
-on_start = true              # 需要固定发布时用 --resource-release 或关掉启动更新
+on_start = false             # 先在 resources.toml 配置信任公钥与签名源，再按需设为 true
 required = false              # 更新失败可继续用更新前已验证的发布；已损坏指针仍报错
 
 # 可选模块。省略各段时沿用代码默认值。

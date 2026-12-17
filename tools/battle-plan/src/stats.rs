@@ -36,6 +36,10 @@ impl Bonus {
 
     pub fn read(pkg: &Package, row: Record<'_>, m: &Member) -> Result<Self> {
         let mut bonus = Self::default();
+        if let Some(points) = m.favor_points {
+            let (_, phase) = favor(pkg, points)?;
+            favor_bonus(row, phase, &mut bonus)?;
+        }
         for rank in row
             .records("PotentialRanks")
             .take(usize::from(m.potential_rank.unwrap_or(0)))
@@ -85,6 +89,54 @@ impl Bonus {
         Ok(bonus)
     }
 }
+/// FavorFrames map actual points to display percent and battle rank.
+/// Per-character FavorKeyFrames clamp by their own last level (not 200%).
+pub(crate) fn favor(pkg: &Package, points: u32) -> Result<(i64, i64)> {
+    let root = pkg
+        .root_record("favor_table", "clz_Torappu_FavorTable")
+        .context("缺少信赖表")?;
+    let selected = root
+        .records("FavorFrames")
+        .filter_map(|frame| frame.table("Data"))
+        .filter(|data| data.i64("FavorPoint").unwrap_or_default() <= i64::from(points))
+        .max_by_key(|data| data.i64("FavorPoint").unwrap_or_default())
+        .context("无法确定信赖档位")?;
+    Ok((
+        selected.i64("Percent").unwrap_or_default(),
+        selected.i64("BattlePhase").unwrap_or_default(),
+    ))
+}
+
+fn favor_bonus(row: Record<'_>, phase: i64, bonus: &mut Bonus) -> Result<()> {
+    let frames = row.records("FavorKeyFrames");
+    let level = |r: &Record<'_>| r.i64("Level").unwrap_or_default();
+    let before = frames
+        .clone()
+        .filter(|f| level(f) <= phase)
+        .max_by_key(level)
+        .context("缺少信赖属性起点")?;
+    let after = frames
+        .filter(|f| level(f) >= phase)
+        .min_by_key(level)
+        .unwrap_or(before);
+    let (lo, hi) = (level(&before), level(&after));
+    let a = before.table("Data").context("缺少起始信赖属性")?;
+    let b = after.table("Data").context("缺少终止信赖属性")?;
+    let ratio = if hi == lo {
+        0.0
+    } else {
+        (phase - lo) as f64 / (hi - lo) as f64
+    };
+    for (key, attr) in [("MaxHp", "MAX_HP"), ("Atk", "ATK"), ("Def_", "DEF")] {
+        let (x, y) = (
+            a.i64(key).unwrap_or_default() as f64,
+            b.i64(key).unwrap_or_default() as f64,
+        );
+        bonus.record(attr, (x + (y - x) * ratio).round() as f32)?;
+    }
+    Ok(())
+}
+
 impl Module {
     pub(crate) fn advanced(&self, pkg: &Package) -> Result<bool> {
         let data = pkg

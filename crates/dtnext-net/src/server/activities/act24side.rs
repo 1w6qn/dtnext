@@ -48,6 +48,7 @@ pub(crate) async fn battle_start(
         Ok(assist) => assist,
         Err(response) => return response,
     };
+    if assist.native_assist.as_ref().is_some_and(|a| a.stale) { return bad_request(); }
     player
         .execute(Act24Side {
             activity_id: req.activity_id,

@@ -1,4 +1,6 @@
 mod preview;
+mod recovery;
+mod workshop;
 
 use std::time::Duration;
 
@@ -27,6 +29,8 @@ use crate::{
 pub(super) struct PluginPage {
     selected: Option<String>,
     view: Option<PluginView>,
+    workshop_error: Option<String>,
+    review_recovery: bool,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +42,13 @@ struct PluginView {
     revision: String,
     rows: Vec<PluginRow>,
     change: String,
+    recovery: Option<recovery::Preset>,
+    undo: Option<recovery::Undo>,
+}
+
+enum PluginChange {
+    Setting(String, String, Value, String),
+    Recovery(recovery::Mode, Vec<String>, String),
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -145,7 +156,7 @@ impl Desktop {
 
     fn plugin_task(
         &mut self,
-        change: Option<(String, String, Value, String)>,
+        change: Option<PluginChange>,
         cx: &mut Context<Self>,
     ) {
         if self.tasks.busy() {
@@ -157,16 +168,22 @@ impl Desktop {
             cmd.args(["-GameDir", &path]);
             let report = Report::OnSuccess(Self::apply_plugin_view);
             let dir = backend::report_dir(&self.repo, "client-plugins")?;
-            if let Some((id, key, value, revision)) = change {
+            if let Some(change) = change {
                 let backup =
                     backend::subdirs(&self.repo, &["run", "native-gpui", "plugin-backups"])?;
+                let (value, revision) = match change {
+                    PluginChange::Setting(id, key, value, revision) => {
+                        cmd.args(["-PluginId", &id, "-Key", &key]);
+                        (value.to_string(), revision)
+                    }
+                    PluginChange::Recovery(mode, ids, revision) => {
+                        cmd.args(["-Recovery", mode.argument()]);
+                        (serde_json::to_string(&ids)?, revision)
+                    }
+                };
                 cmd.args([
-                    "-PluginId",
-                    &id,
-                    "-Key",
-                    &key,
                     "-ValueJson",
-                    &value.to_string(),
+                    &value,
                     "-Revision",
                     &revision,
                     "-BackupDir",
@@ -195,6 +212,7 @@ impl Desktop {
         {
             page.selected = view.rows.first().map(|row| row.id.clone());
         }
+        page.review_recovery = false;
         page.view = Some(view);
         Ok(lines)
     }
@@ -203,20 +221,40 @@ impl Desktop {
         let page = &self.launch.plugins;
         let path = self.game_directory(cx);
         let p = self.appearance.palette();
+        let workshop = button("plugin-offline-workshop", "技能工坊 · 离线", false, true).on_click(
+            cx.listener(|ui, _, _, cx| {
+                let error = match workshop::prepare(&ui.repo) {
+                    Ok(index) => {
+                        cx.open_with_system(&index);
+                        None
+                    }
+                    Err(e) => Some(format!("技能工坊未打开，可检查本地目录写入权限：{e:#}")),
+                };
+                ui.launch.plugins.workshop_error = error;
+                cx.notify();
+            }),
+        );
         let mut body = div().min_w_0().flex().flex_col().gap_3();
+        if let Some(error) = &page.workshop_error {
+            body = body.child(div().text_sm().text_color(p.warning).child(error.clone()));
+        }
         let Some(path) = path else {
             return body
                 .child(
-                    div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child("选择游戏安装后即可查看它的插件配置。"),
+                    div().text_sm().text_color(p.muted).child(
+                        "选择游戏安装后即可查看插件配置。技能工坊可直接离线试放，不连接游戏。",
+                    ),
                 )
                 .child(
-                    div().flex().child(
-                        button("plugin-game-settings", "选择游戏安装", true, true)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))),
-                    ),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            button("plugin-game-settings", "选择游戏安装", true, true)
+                                .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))),
+                        )
+                        .child(workshop),
                 );
         };
         let can_read = !self.tasks.busy();
@@ -247,17 +285,19 @@ impl Desktop {
                         .child(hint),
                 )
                 .child(
-                    button(
-                        "refresh-client-plugins",
-                        if view.is_some() {
-                            "刷新"
-                        } else {
-                            "读取配置"
-                        },
-                        false,
-                        can_read,
-                    )
-                    .on_click(cx.listener(|ui, _, _, cx| ui.read_plugin_settings(cx))),
+                    div().flex().flex_wrap().gap_2().child(workshop).child(
+                        button(
+                            "refresh-client-plugins",
+                            if view.is_some() {
+                                "刷新"
+                            } else {
+                                "读取配置"
+                            },
+                            false,
+                            can_read,
+                        )
+                        .on_click(cx.listener(|ui, _, _, cx| ui.read_plugin_settings(cx))),
+                    ),
                 ),
         );
         let Some(view) = view else { return body };
@@ -269,6 +309,22 @@ impl Desktop {
                     .child(view.change.clone()),
             )
         });
+        let input = self.value(crate::Field::GameDir, cx);
+        let mut mismatch = false;
+        if let Some(super::Inspection::Found(client)) = self.launch.inspection(&input) {
+            mismatch = client.bridge_version_mismatch;
+            if !client.bridge_compatibility.is_empty() {
+                body = body.child(
+                    div()
+                        .text_xs()
+                        .text_color(if mismatch { p.warning } else { p.muted })
+                        .child(client.bridge_compatibility.clone()),
+                );
+            }
+        }
+        if let Some(safety) = recovery::controls(page, view, can_read && !running, mismatch, p, cx) {
+            body = body.child(safety);
+        }
         let Some(row) = view
             .rows
             .iter()
@@ -401,7 +457,7 @@ impl Desktop {
                     view,
                     row,
                     field,
-                    can_read && !running,
+                    can_read && !running && !mismatch,
                     cx,
                 ));
                 if field.key == "enabled" {
@@ -469,7 +525,12 @@ impl Desktop {
                         .is_some_and(|dir| dir.eq_ignore_ascii_case(&path))
                     {
                         ui.plugin_task(
-                            Some((id.clone(), key.clone(), desired.clone(), revision.clone())),
+                            Some(PluginChange::Setting(
+                                id.clone(),
+                                key.clone(),
+                                desired.clone(),
+                                revision.clone(),
+                            )),
                             cx,
                         );
                     }
@@ -533,6 +594,11 @@ impl Desktop {
                         cx,
                     ));
                 }
+            }
+        }
+        if let Some(undo) = &view.undo {
+            if undo.id == row.id && undo.key == field.key && undo.value != field.value {
+                controls = controls.child(action("undo", "撤销本次", undo.value.clone(), true, cx));
             }
         }
         div()

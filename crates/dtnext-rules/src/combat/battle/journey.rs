@@ -1,4 +1,6 @@
 //! Player-facing projections shared by live and stopped saves. Never return raw extensions.
+mod materials;
+pub use materials::target;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use crate::ext::{ext_get, ext_get_i64, ext_write};
@@ -45,6 +47,8 @@ fn pending_view(row: &Value) -> Option<Value> {
         "practice": row["isPractice"].as_bool(), "replay": row["isReplay"].as_i64(),
         "ordinary": standard, "charged": paid, "failureCost": loss,
         "assist": row["assistFriend"].as_str().map(short),
+        "providerFriend": row["providerIsFriend"].as_bool(),
+        "borrowed": serde_json::from_value::<BorrowedOperator>(row["verifiedBorrow"].clone()).ok(),
     }))
 }
 
@@ -261,4 +265,71 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     };
     view["multi"] = json!(multi);
     view
+}
+
+/// Keep only gameplay details validated against the provider's offered slot. Never carry the
+/// provider's profile, name or account identifier into a player-facing inspection result.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct BorrowedOperator {
+    pub base: String,
+    pub phase: i64,
+    pub level: i64,
+    pub skill_level: i64,
+    pub skill_index: i64,
+    pub mastery: Option<i64>,
+    pub module: Option<String>,
+    pub module_level: Option<i64>,
+}
+
+impl BorrowedOperator {
+    pub fn checked(offered: &Value, request: &Value) -> Option<Self> {
+        let base = offered["charId"].as_str()?;
+        if request["charId"].as_str()? != base { return None; }
+        // Omitted native optional fields are not evidence of a conflict. An explicit changed
+        // level, selected skill, mastery or module, however, must lead back to the chooser.
+        for key in ["level","evolvePhase","mainSkillLvl","potentialRank"] {
+            if request.get(key).is_some_and(|v| !v.is_null() && *v != offered[key]) { return None; }
+        }
+        let template = offered["currentTmpl"].as_str().unwrap_or_default();
+        if template != request["currentTmpl"].as_str().unwrap_or_default() { return None; }
+        let (build, requested) = if template.is_empty() {
+            (offered, request)
+        } else {
+            let view = offered["tmpl"].get(template).filter(|row| row.is_object())?;
+            let selected = request["tmpl"].get(template).unwrap_or(&Value::Null);
+            (view, selected)
+        };
+        let index = build["skillIndex"].as_i64().unwrap_or(0);
+        if index < -1 || requested.get("skillIndex").is_some_and(|v| !v.is_null() && v.as_i64()!=Some(index)) {
+            return None;
+        }
+        let mastery = if index < 0 { None } else {
+            let i = usize::try_from(index).ok()?;
+            let skill = build["skills"].get(i)?;
+            if skill["unlock"].as_i64() != Some(1) { return None; }
+            if let Some(picked) = requested["skills"].get(i) {
+                for key in ["skillId","specializeLevel","unlock"] {
+                    if picked.get(key).is_some_and(|v| !v.is_null() && *v != skill[key]) { return None; }
+                }
+            }
+            skill["specializeLevel"].as_i64()
+        };
+        let module = build["currentEquip"].as_str().filter(|id| !id.is_empty());
+        if requested.get("currentEquip").is_some_and(|v| v.as_str().filter(|id| !id.is_empty()) != module) {
+            return None;
+        }
+        let module_level = if let Some(id) = module {
+            let equip = &build["equip"][id];
+            if equip["locked"].as_i64() != Some(0) { return None; }
+            let level = equip["level"].as_i64();
+            if requested["equip"][id].get("level").is_some_and(|v| v.as_i64() != level) { return None; }
+            level
+        } else { None };
+        Some(Self {
+            base: short(base), phase: offered["evolvePhase"].as_i64()?,
+            level: offered["level"].as_i64()?, skill_level: offered["mainSkillLvl"].as_i64()?,
+            skill_index: index, mastery, module: module.map(short), module_level,
+        })
+    }
 }
