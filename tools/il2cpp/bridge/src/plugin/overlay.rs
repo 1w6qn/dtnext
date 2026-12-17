@@ -418,7 +418,6 @@ fn run(host: Arc<PluginHost>, stop: Arc<AtomicBool>) {
     }
     clear_error();
 
-    // Lua 脚本由 `runtime::lua` 在第一次 Tick 时注册 API + 排队加载。
     host.emit(
         "overlay",
         "status",

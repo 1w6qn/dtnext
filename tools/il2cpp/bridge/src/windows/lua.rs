@@ -5,7 +5,7 @@
 //! `XLua.LuaEnv.DoString`（它有 `string` / `byte[]` 两个 3 参重载，按名字取
 //! MethodInfo 分不清），而是直接走 Lua C API：
 //!
-//! 1. hook `XLua.LuaEnv.Tick()`：每帧由 `Torappu.Lua.LuaManager.Update` 调用，
+//! 1. hook `XLua.LuaEnv.Tick()`：由 `Torappu.Lua.LuaManager.Update` 调用，
 //!    实例方法入口 `rcx` 就是 `LuaEnv`，从 `rawL` 读出 `lua_State*`；
 //! 2. 在**游戏主线程**里执行队列中的源码：`xLua.dll` 导出的
 //!    `luaL_loadbufferx` + `lua_pcallk`。chunk 在游戏真实的 Lua 全局环境里跑
@@ -21,7 +21,7 @@
 
 #![cfg(any(windows, target_os = "android"))]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -91,8 +91,10 @@ extern "system" {
 static FFI: Mutex<Option<LuaFfi>> = Mutex::new(None);
 /// `rawL` 字段偏移（0 = 还没解析）。
 static STATE_OFFSET: AtomicUsize = AtomicUsize::new(0);
-/// 最近一次 hook 回调里看到的 `LuaEnv` 指针。
+/// 当前插件宿主所属的 LuaEnv。
 static ENV: AtomicUsize = AtomicUsize::new(0);
+// 只比较地址，不从候选记录解引用。PC 2.8.01 启动时曾在 2.6 秒内初始化两次。
+static STARTING_ENVS: Mutex<BTreeMap<(usize, usize), Instant>> = Mutex::new(BTreeMap::new());
 static HOOK_CODE: AtomicUsize = AtomicUsize::new(0);
 static FRAME_CODE: AtomicUsize = AtomicUsize::new(0);
 static LUA_THREAD: AtomicUsize = AtomicUsize::new(0);
@@ -908,6 +910,7 @@ fn invalidate_runtime() {
     FRAME_CODE.store(0, Ordering::SeqCst);
     LUA_THREAD.store(0, Ordering::SeqCst);
     *ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    STARTING_ENVS.lock().unwrap_or_else(|p| p.into_inner()).clear();
     *LAST_FRAME.lock().unwrap_or_else(|p| p.into_inner()) = None;
     ENV.store(0, Ordering::SeqCst);
     ACTIVE_STATE.store(0, Ordering::SeqCst);
@@ -954,6 +957,34 @@ pub fn status() -> Status {
     }
 }
 
+fn host_ready(env: usize, state: usize, offset: usize) -> bool {
+    let owner = ACTIVE_STATE.load(Ordering::SeqCst);
+    if owner != 0 {
+        if owner == state && ENV.load(Ordering::SeqCst) == env {
+            return true;
+        }
+        // A secondary LuaEnv must not install a second set of process-wide plugins.
+        let root = ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(root) = root {
+            let previous = unsafe { (root.ffi.gchandle_target)(root.handle) };
+            if state_of(previous, offset) as usize == owner {
+                return false;
+            }
+        }
+    }
+    if !cfg!(windows) || std::env::var_os("DTNEXT_STANDALONE").is_some() {
+        return true;
+    }
+    // Interleaved ticks must not reset each other's observation windows.
+    let mut candidates = STARTING_ENVS.lock().unwrap_or_else(|p| p.into_inner());
+    let since = candidates.entry((env, state)).or_insert_with(Instant::now);
+    if since.elapsed() < Duration::from_secs(3) {
+        return false;
+    }
+    candidates.clear();
+    true
+}
+
 unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
     let env = a as Ptr;
     if env.is_null() || !RUNNING.load(Ordering::SeqCst) {
@@ -966,8 +997,25 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
         IN_CALLBACK.store(false, Ordering::SeqCst);
         return;
     }
-    ENV.store(a, Ordering::Relaxed);
     TICKS.fetch_add(1, Ordering::Relaxed);
+    let offset = STATE_OFFSET.load(Ordering::SeqCst);
+    let state = state_of(env, offset);
+    if state.is_null() {
+        STARTING_ENVS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|&(env, _), _| env != a);
+        if ENV.load(Ordering::SeqCst) == a {
+            release_active_state();
+        }
+        IN_CALLBACK.store(false, Ordering::SeqCst);
+        return;
+    }
+    if !host_ready(a, state as usize, offset) {
+        IN_CALLBACK.store(false, Ordering::SeqCst);
+        return;
+    }
+    ENV.store(a, Ordering::SeqCst);
     LUA_THREAD.store(current_thread_id(), Ordering::SeqCst);
     if FRAME_CODE.load(Ordering::SeqCst) != 0 {
         let mut root = ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner());
@@ -983,37 +1031,35 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
             }
         }
     }
-    let offset = STATE_OFFSET.load(Ordering::SeqCst);
-    if offset != 0 {
-        let state = state_of(env, offset);
-        if !state.is_null() {
-            LUA_STARTED.store(true, Ordering::SeqCst);
-            let previous = ACTIVE_STATE.swap(state as usize, Ordering::SeqCst);
-            if previous != state as usize {
-                crate::plugin::hotkeys::release_ui();
-                crate::plugin::automation::cancel_owner(previous);
-            }
-            if let Err(err) = ensure_plugins(state) {
-                EVERY_FRAME.store(false, Ordering::Relaxed);
-                if let Err(reset) = mark_state(state, "DTNEXT_MANAGER_READY", 0) {
-                    report_dispatch_error(format!("清除 Lua 管理器状态失败：{reset:#}"));
-                }
-                report_dispatch_error(format!("Lua 插件初始化失败：{err:#}"));
-            }
-            if FRAME_CODE.load(Ordering::SeqCst) == 0 {
-                dispatch_frame(state, true);
-            } else {
-                drain(state);
-            }
-        } else {
-            let previous = ACTIVE_STATE.swap(0, Ordering::SeqCst);
-            if previous != 0 {
-                crate::plugin::hotkeys::release_ui();
-                crate::plugin::automation::cancel_owner(previous);
-            }
+    LUA_STARTED.store(true, Ordering::SeqCst);
+    let previous = ACTIVE_STATE.swap(state as usize, Ordering::SeqCst);
+    if previous != state as usize {
+        crate::plugin::hotkeys::release_ui();
+        crate::plugin::automation::cancel_owner(previous);
+    }
+    if let Err(err) = ensure_plugins(state) {
+        EVERY_FRAME.store(false, Ordering::Relaxed);
+        if let Err(reset) = mark_state(state, "DTNEXT_MANAGER_READY", 0) {
+            report_dispatch_error(format!("清除 Lua 管理器状态失败：{reset:#}"));
         }
+        report_dispatch_error(format!("Lua 插件初始化失败：{err:#}"));
+    }
+    if FRAME_CODE.load(Ordering::SeqCst) == 0 {
+        dispatch_frame(state, true);
+    } else {
+        drain(state);
     }
     IN_CALLBACK.store(false, Ordering::SeqCst);
+}
+
+fn release_active_state() {
+    let previous = ACTIVE_STATE.swap(0, Ordering::SeqCst);
+    if previous != 0 {
+        ENV.store(0, Ordering::SeqCst);
+        EVERY_FRAME.store(false, Ordering::Relaxed);
+        crate::plugin::hotkeys::release_ui();
+        crate::plugin::automation::cancel_owner(previous);
+    }
 }
 
 // Canvas invokes on the Unity main thread. A GC root keeps the managed env valid;
@@ -1052,11 +1098,7 @@ unsafe extern "C" fn frame_callback(_: usize, _: usize, _: usize, _: usize) {
             dispatch_frame(state, slow_frame);
         }
     } else {
-        let previous = ACTIVE_STATE.swap(0, Ordering::SeqCst);
-        if previous != 0 {
-            crate::plugin::hotkeys::release_ui();
-            crate::plugin::automation::cancel_owner(previous);
-        }
+        release_active_state();
     }
     IN_CALLBACK.store(false, Ordering::SeqCst);
 }
@@ -2312,7 +2354,7 @@ unsafe extern "C" fn api_capabilities(state: LuaState) -> c_int {
     1
 }
 
-/// 每个 LuaEnv 的首次 Tick / 显式重装时注册 API 和配置。
+/// 确认宿主归属后注册当前运行时代的 API 和配置。
 fn register_api(state: LuaState) -> Result<()> {
     let ffi = resolve_ffi()?;
     unsafe {

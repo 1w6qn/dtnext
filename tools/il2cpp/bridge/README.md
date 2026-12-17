@@ -91,7 +91,7 @@ DLL 加载入口只创建桥线程，随后用统一日志模块写入游戏目�
 （`since` 传上次的 `lastSeq` 即可）。
 
 - **Lua 插件**：`unity-log`、`enemy-hp`、`friend-login-time` 和叠加层脚本编进桥 DLL，
-  在每个 LuaEnv 首次 Tick 时加载。共享运行时独立启动，叠加层关闭不影响其他插件。
+  在宿主选定 LuaEnv 后加载。共享运行时独立启动，叠加层关闭不影响其他插件。
 - **Rust 驱动器**：实现 `BuiltinPlugin`，负责叠加层输入与日志投递。
 - **动态插件**：把 `.dll` 放进插件目录（`DTNEXT_PLUGIN_DIR`，默认是游戏/exe 目录下的
   `plugins`），桥启动时 `LoadLibrary` 并调用约定的 C ABI。插件可以用任意语言写：
@@ -410,13 +410,15 @@ cargo run -q -p il2cpp-bridge -- lua-uninstall
 实现（`src/windows/lua.rs`）：
 
 1. `XLua.LuaEnv` 的私有字段 `rawL`（`IntPtr`，offset 0x10）就是 `lua_State*`；
-2. 在 `XLua.LuaEnv.Tick()`（每帧由 `Torappu.Lua.LuaManager.Update` 调用）上装 trace hook，
+2. 在 `XLua.LuaEnv.Tick()`（由 `Torappu.Lua.LuaManager.Update` 调用）上装 trace hook，
    回调里 `rcx` 就是 `LuaEnv`，读出 `lua_State*`；
 3. 队列里的源码在主线程用 `luaL_loadbufferx` + `lua_pcallk` 执行（`xlua.dll` 导出）——
    `lua_State` 同时只允许一个线程碰，所以绝不从管道线程直接调；
 4. Lua 结果与错误进入插件事件环。`lua-uninstall` 先在游戏主线程停用插件、关闭叠加层，再停止投递并撤销该运行时拥有的原生回调。清理失败或超时会返回错误并保留主线程调度。已经开始本地登录时，需正常退出客户端以结束该会话。
 
-初始化标记保存在各 LuaEnv 内；新状态或显式重装会重新注册 API/插件，协程注册归一到
+PC 2.8.01 的一次冷启动中，桥在约 2.6 秒内初始化了两次，第二次本地服务报告配置已被占用。Windows 游戏进程按 LuaEnv 与 Lua 状态分别计时，首次观测至少 3 秒后仍收到该状态的 Tick 才启动插件。等待期间队列保留，`lua-status` 的 Tick 计数可以先于宿主就绪。Canvas 驱动持有的原环境仍有效时，其他环境不接管宿主。独立宿主和 Android 不增加等待。
+
+初始化标记保存在各 LuaEnv 内。新状态或显式重装会重新注册 API 和插件，协程注册归一到
 同一 Lua 主状态。共享运行时不依赖叠加层，`DTNEXT_OVERLAY=0` 不会加载画布脚本。
 字符串参数在原生回调现场复制，其余托管对象通过 GCHandle 保活到消费/丢弃为止；
 自定义值类型（含 by-ref）在入口装箱复制，GCHandle 保活到消费；裸指针、引用类型的 by-ref、
