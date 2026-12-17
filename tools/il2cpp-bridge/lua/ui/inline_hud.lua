@@ -120,8 +120,40 @@ function H:validScene(ctx)
   if ctx.kind=='home' then return homeReady() and stateLive(ctx.home,true) end
   return stateLive(ctx.map) and self.M.runCurrent~=nil and not self.M.runStale
 end
+-- Stronger than the local shortcut gate. Report only a positively identified,
+-- interactable native home button from a fresh HUD pass, never a scene-name guess.
+function H:verifiedInput()
+  local m=self.M
+  if self.kind~='home' or not self.scope or not self.enabled or self.error or m.inputError
+    or self.settingsOpen or self.waitSettings or self.lease or m.visible or m.capture or m.importOpen
+    or m.battleEdit or m.drag or self.layout.press or B.context() then return false end
+  local age=B.clock()-(self.lastLayout or -math.huge)
+  if not (age>=0 and age<=.55) then return false end
+  local e=CS.UnityEngine
+  local event=e.EventSystems.EventSystem.current
+  if get(e.Application,'isFocused')~=true or get(event,'isActiveAndEnabled')~=true
+    or get(get(event,'currentInputModule'),'isActiveAndEnabled')~=true
+    or get(event,'alreadySelecting')~=false then return false end
+  local controller=CS.Torappu.UI.UIPageController
+  local page=get(controller,'activePage')
+  if get(controller,'activePageName')~='home' or get(controller,'isTransiting')~=false
+    or not B.alive(page) or page:IsInitialState()~=true or page:IsStateTransiting()~=false
+    or not stateLive(self.scope,true) or get(self.scope,'page')~=page
+    or get(get(get(self.scope,'gameObject'),'scene'),'isLoaded')~=true then return false end
+  local args=page:GetArguments()
+  if args and get(args,'isPreview')~=false then return false end
+  if DTNEXT_MAA_MALL.blocked()~=false then return false end
+  local slot=self.layout.slots['hud-entry']
+  if not slot or not self.view['hud-entry'] or not self.layout:visibility(slot.anchor,true) then return false end
+  local track=get(get(self.scope,'_settingTrackPoint'),'transform')
+  local button=track:GetComponentInParent(typeof(e.UI.Button))
+  return stateLive(button) and get(button,'transform')==slot.anchor
+    and get(button,'isActiveAndEnabled')==true and get(button,'interactable')==true
+    and button:IsInteractable()==true
+end
 function H:status()
-  return {enabled=self.enabled,context=self.kind,active=self.view,error=self.error or self.M.inputError,
+  local ok,ready=pcall(self.verifiedInput,self)
+  return {inputReady=ok and ready==true,enabled=self.enabled,context=self.kind,active=self.view,error=self.error or self.M.inputError,
     settingsPending=self.waitSettings~=nil or (self.settingsOpen~=nil and not self.M.visible)}
 end
 function H:flash(message)
@@ -844,6 +876,7 @@ function H:update(stamp)
     end
   end
   self.layout:finish()
+  self.lastLayout=stamp
 end
 function H:destroy()
   self:closeSettings()
