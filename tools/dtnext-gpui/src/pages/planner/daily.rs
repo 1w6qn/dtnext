@@ -1,0 +1,258 @@
+//! 一次上线合并前一班的收货和下一班的换人；班次卡与工具报告共用同一份复演数据。
+use std::{collections::BTreeMap, path::PathBuf};
+
+use super::*;
+
+#[derive(PartialEq)]
+pub(super) struct PlanKey {
+    slot: String,
+    package: PathBuf,
+}
+
+pub(super) struct Daily {
+    key: PlanKey,
+    report: Value,
+    visits: Vec<(i64, Vec<String>)>,
+    index: usize,
+}
+
+pub(super) fn when(at: i64) -> String {
+    DateTime::from_timestamp(at, 0)
+        .map(|t| t.with_timezone(&Local).format("%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| at.to_string())
+}
+
+pub(super) fn period(report: &Value) -> String {
+    let date = |key: &str| {
+        report[key]
+            .as_i64()
+            .map(when)
+            .unwrap_or_else(|| "未知".into())
+    };
+    format!(
+        "存档时钟 {} · 计划 {} 至 {}",
+        date("savedBuildingTs"),
+        date("startTs"),
+        date("endTs")
+    )
+}
+
+pub(super) fn confidence(report: &Value) -> &'static str {
+    if report["replay"]["verified"] == true && report["replay"]["scope"] == "offline_building_rules"
+    {
+        "离线复演可行 · 产出是估算，未证明最优"
+    } else {
+        "仅估算 · 尚未通过离线复演"
+    }
+}
+
+pub(super) fn workload(report: &Value) -> String {
+    let counts = &report["best"]["workload"];
+    format!(
+        "上线操作 {} 次 · 换班 {} 房次 · 共 {} 步",
+        label(&counts["visitsWithActions"]),
+        label(&counts["staffRoomChanges"]),
+        label(&report["replay"]["best"]["actions"])
+    )
+}
+
+fn operators(list: &Value) -> Vec<i64> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .filter(|id| *id > 0)
+        .collect()
+}
+
+fn handover(item: &Value, names: &Value) -> String {
+    let before = operators(&item["before"]);
+    let after = operators(&item["after"]);
+    let room = label(&item["slot"]);
+    let diff = |ids: &[i64], skip: &[i64]| {
+        ids.iter()
+            .filter(|id| !skip.contains(id))
+            .map(|id| {
+                names
+                    .get(id.to_string())
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("干员 #{id}"))
+            })
+            .collect::<Vec<_>>()
+            .join("、")
+    };
+    let enter = diff(&after, &before);
+    let leave = diff(&before, &after);
+    match (enter.is_empty(), leave.is_empty()) {
+        (true, true) => format!("{room} · 调整站位：{}", diff(&after, &[])),
+        (true, false) => format!("{room} · 下岗 {leave}"),
+        (false, true) => format!("{room} · 上岗 {enter}"),
+        _ => format!("{room} · 下岗 {leave} → 上岗 {enter}"),
+    }
+}
+
+pub(super) fn visits(report: &Value, shifts: &[Value]) -> Result<BTreeMap<i64, Vec<String>>> {
+    let mut visits: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    let changes = &report["replay"]["best"]["handovers"];
+    let names = &report["assignedNames"];
+    for shift in shifts {
+        for (time, actions, flag) in [
+            ("from", "actionsAtStart", "visitAtStart"),
+            ("through", "operationsAtEnd", "visitAtEnd"),
+        ] {
+            let at = shift[time].as_i64().context("缺少规划时间")?;
+            let actions = shift[actions].as_array().context("缺少换班操作")?;
+            if shift[flag] != true && actions.is_empty() {
+                continue;
+            }
+            let entries = visits.entry(at).or_default();
+            let handovers = changes
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|item| time == "from" && item["at"].as_i64() == Some(at))
+                .map(|item| handover(item, names))
+                .collect::<Vec<_>>();
+            let mut replaced = false;
+            for action in actions {
+                if action["route"] == "/building/assignChar" && !handovers.is_empty() {
+                    if !replaced {
+                        entries.extend(handovers.iter().cloned());
+                        replaced = true;
+                    }
+                } else {
+                    entries.push(action_line(action, names));
+                }
+            }
+        }
+    }
+    for entries in visits.values_mut() {
+        if entries.is_empty() {
+            entries.push("本次无需操作，沿用当前排班。".into());
+        }
+    }
+    Ok(visits)
+}
+
+impl Desktop {
+    pub(super) fn plan_key(&self) -> Result<PlanKey> {
+        Ok(PlanKey {
+            slot: self.planner_slot().id.clone(),
+            package: self.release()?.package.clone(),
+        })
+    }
+
+    pub(super) fn current_daily(&self) -> Option<&Daily> {
+        let key = self.plan_key().ok()?;
+        self.planner.daily.as_ref().filter(|plan| plan.key == key)
+    }
+
+    pub(super) fn receive_daily(&mut self, report: &Value) -> Result<Vec<String>> {
+        let key = self.planner.pending.take().context("基建请求已经失效")?;
+        anyhow::ensure!(self.plan_key()? == key, "存档或资源已切换，请重新生成方案");
+        let lines = result(report)?;
+        let shifts = report["best"]["shifts"].as_array().context("缺少排班")?;
+        let visits = visits(report, shifts)?.into_iter().collect::<Vec<_>>();
+        self.tasks.visual = crate::visual::Visual::planner(report);
+        self.planner.daily = Some(Daily {
+            key,
+            report: report.clone(),
+            visits,
+            index: 0,
+        });
+        self.planner.inspect = true;
+        Ok(lines)
+    }
+
+    pub(super) fn render_daily(&self, plan: &Daily, cx: &mut Context<Self>) -> Div {
+        let report = &plan.report;
+        let visits = &plan.visits;
+        let i = plan.index;
+        let muted = self.appearance.palette().muted;
+        let done = !self.tasks.busy();
+        let title = match visits.get(i) {
+            Some((at, _)) => format!("{} · {} / {} 次上线", when(*at), i + 1, visits.len()),
+            None => "本时段没有安排上线".to_owned(),
+        };
+        let step = |this: &mut Desktop, forward: bool| {
+            if let Some(plan) = &mut this.planner.daily {
+                plan.index = if forward {
+                    (plan.index + 1).min(plan.visits.len().saturating_sub(1))
+                } else {
+                    plan.index.saturating_sub(1)
+                };
+            }
+        };
+        card(
+            cx,
+            title,
+            format!("{} · {}", self.planner_slot().name, period(report)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    button("plan-back", "调整计划", false, done).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.planner.inspect = false;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    button("plan-prev", "上一次", false, i > 0).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            step(this, false);
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    button("plan-next", "下一次", true, i + 1 < visits.len()).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            step(this, true);
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        )
+        .when_some(visits.get(i), |page, (_, rows)| {
+            page.child(
+                div()
+                    .id(("handover", i))
+                    .max_h(px(210.))
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(rows.iter().map(|row| div().text_sm().child(row.clone()))),
+                    ),
+            )
+        })
+        .child(div().text_sm().child(workload(report)))
+        .child(
+            div().flex().flex_wrap().gap_3().children(
+                [
+                    ("龙门币", "netLmd"),
+                    ("经验", "netExp"),
+                    ("合成玉", "netOrundum"),
+                ]
+                .into_iter()
+                .map(|(title, key)| {
+                    let net = report["best"][key].as_i64().unwrap_or_default();
+                    let baseline = report["baseline"][key].as_i64().unwrap_or_default();
+                    div().text_sm().child(format!(
+                        "{title} {net}（比原排班 {:+}）",
+                        net.saturating_sub(baseline)
+                    ))
+                }),
+            ),
+        )
+        .child(div().text_xs().text_color(muted).child(confidence(report)))
+    }
+}

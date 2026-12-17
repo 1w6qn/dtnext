@@ -1467,6 +1467,13 @@ pub(crate) fn solve(
         "provenOptimal": proof.as_ref().is_some_and(|p| p.complete),
         "replay": {"verified":true, "scope":"offline_building_rules", "best":replay},
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
+        "savedBuildingTs": clock,
+        "droneCapacity": opening.fork().get_i64(&["building", "status", "labor", "maxValue"]),
+        "openingRooms": model.rooms.iter().map(|room| json!({
+            "slot": room.id, "kind": room.kind,
+            "occupants": room_ids(&mut opening.fork(), &room.id),
+            "formula": current_formula(&mut opening.fork(), &room.id)
+        })).collect::<Vec<_>>(),
         "contentHash": package.content_hash,
         "evaluatedCandidates": evaluated, "openingGoldBars": starting_bars, "openingGoldReserve": model.reserve,
         "maxDrones": (!options.drain_natural_drones).then_some(options.max_drones), "refineRounds": options.refine_rounds,
