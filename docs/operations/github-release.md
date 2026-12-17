@@ -1,6 +1,10 @@
 # GitHub 自动构建与发布
 
-[Build and release](../../.github/workflows/build-release.yml) 在拉取请求、手动运行或推送 `v*` 标签时，使用固定版本的 Rust 与两个 `Cargo.lock` 分三路构建，再用两个 Windows 包组装独立桌面版。只有验证通过的包会上传到本次 Actions 记录。普通分支推送不触发构建。非发布构建没有写仓库或发布的权限，也不会访问游戏、玩家存档或本机服务。
+[Check and release](../../.github/workflows/build-release.yml) 仅在推送新建的稳定版本标签 `vMAJOR.MINOR.PATCH` 时进行生产构建、打包和发布。Windows Core 和 Linux 使用 `production` 配置，GPUI 使用独立工作区的 `release` 配置。
+
+分支推送、拉取请求、手动运行（包括选择已有标签）、更新标签和新建其他标签时，只在上述三个平台运行 `cargo check --locked`。检查沿用各平台的发布组件和特性，不生成或上传发行包，也没有写仓库或发布的权限。删除分支或标签时跳过任务。
+
+工作流使用固定版本的 Rust 和两个工作区各自的 `Cargo.lock`，按平台和工具链缓存依赖。标签任务只读取可用缓存。
 
 ## Windows 桌面版
 
