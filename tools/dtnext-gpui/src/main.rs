@@ -287,7 +287,7 @@ impl Desktop {
             official_replay: None,
             pending_resource: None,
             versions: Default::default(),
-            replay: input(window, cx, "部署方案、Journal 或原生报告 JSON", empty.clone()),
+            replay: input(window, cx, "录屏 AVI、部署方案、Journal 或原生报告 JSON", empty.clone()),
             planner: pages::planner::PlannerUi::default(),
             client_solver: pages::client_solver::Ui::default(),
             tasks: Tasks::default(),
@@ -653,6 +653,7 @@ impl Desktop {
         if self.tasks.busy() {
             return;
         }
+        if self.open_recorded_video(cx) { return; }
         let input = backend::local(&self.value(Field::Replay, cx)).and_then(|p| {
             let value = backend::read_json(&p, 16 * 1024 * 1024)?;
             Ok((p, value))
@@ -664,6 +665,7 @@ impl Desktop {
         self.tasks.origin = Some(Page::Replay);
         self.tasks.directory = input.as_ref().ok().and_then(|(p, _)| p.parent()).map(Path::to_owned);
         self.tasks.visual = None;
+        self.battle.open_journal(input.as_ref().ok().map(|(_, v)| v));
         match input.and_then(|(_, v)| {
             ensure!(v.is_object(), "请选择部署方案、Journal 或原生报告 JSON");
             if v.get("plan").is_some() && v.get("frames_per_second").is_some() {
@@ -686,6 +688,7 @@ impl Desktop {
             }
         }
         self.remember_result();
+        if self.battle.has_journal() { self.workspace.report = None; }
         cx.notify();
     }
     fn local_service(&mut self, cx: &mut Context<Self>) {
