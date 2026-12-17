@@ -323,6 +323,7 @@ impl Desktop {
         if page == Page::Solve {
             self.load_save_display_catalog(cx);
         }
+        if self.page == Page::Official && page != Page::Official { self.official.hide_legacy(); }
         if self.page == Page::Backups && page != Page::Backups {
             self.saves.invalidate_backup_preview();
         }
@@ -581,6 +582,7 @@ impl Desktop {
             Ok(command) => command,
             Err(e) => {
                 self.tasks.reject(self.page, format!("{e:#}"));
+                self.finish_official_read();
                 cx.notify();
                 return;
             }
@@ -625,6 +627,7 @@ impl Desktop {
                     if !running {
                         ui.finish_squad_job();
                         ui.finish_save_write();
+                        ui.finish_official_read();
                         ui.remember_result();
                         ui.match_startup_resource(cx);
                         ui.ensure_history_catalog(cx);

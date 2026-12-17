@@ -660,6 +660,10 @@ impl Desktop {
     pub(crate) fn finish_save_write(&mut self) {
         // 成功的回执已由 apply_save_receipt 消费；进程故障或回执无效时保留原目标。
         if let Some(pending) = self.saves.pending_write.take() {
+            if pending.target.uid == "1" && pending.plan.official_source.is_some() {
+                self.official.copy_result(&self.profiles.active().id,
+                    Some("未能核对导入回执；请先刷新私服存档，不要重复覆盖。"));
+            }
             self.saves.receipt = Some(format!(
                 "{}  ·  UID {}  ·  {}未确认，请刷新核对后再操作。{}",
                 self.profiles.active().name, pending.target.uid, pending.plan.operation.label(),
@@ -679,7 +683,8 @@ impl Desktop {
             _ => return None,
         };
         let slot = self.profiles.active();
-        if slot.official_origin(&pending.target.uid) == source.as_deref() {
+        if pending.target.uid == "1" { self.official.copy_result(&slot.id, None); }
+        if slot.official_origin(&pending.target.uid).is_none() && source.is_none() {
             return None;
         }
         let profile = slot.id.clone();
@@ -688,7 +693,12 @@ impl Desktop {
         {
             Ok(()) if source.is_some() => Some("。已标记为官服导入的独立副本".into()),
             Ok(()) => Some("。已清除旧的官服来源标记".into()),
-            Err(error) => Some(format!("。存档已更新，但来源标记未保存：{error}")),
+            Err(error) => {
+                if pending.target.uid == "1" {
+                    self.official.copy_result(&profile, Some("档案已更新，但来源记录未能保存，原有标记可能已过期。"));
+                }
+                Some(format!("。存档已更新，但来源标记未保存：{error}"))
+            },
         }
     }
 }
