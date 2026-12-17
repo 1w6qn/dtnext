@@ -1,4 +1,5 @@
 mod preview;
+mod workshop;
 
 use std::time::Duration;
 
@@ -27,6 +28,7 @@ use crate::{
 pub(super) struct PluginPage {
     selected: Option<String>,
     view: Option<PluginView>,
+    workshop_error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -203,20 +205,40 @@ impl Desktop {
         let page = &self.launch.plugins;
         let path = self.game_directory(cx);
         let p = self.appearance.palette();
+        let workshop = button("plugin-offline-workshop", "技能工坊 · 离线", false, true).on_click(
+            cx.listener(|ui, _, _, cx| {
+                let error = match workshop::prepare(&ui.repo) {
+                    Ok(index) => {
+                        cx.open_with_system(&index);
+                        None
+                    }
+                    Err(e) => Some(format!("技能工坊未打开，可检查本地目录写入权限：{e:#}")),
+                };
+                ui.launch.plugins.workshop_error = error;
+                cx.notify();
+            }),
+        );
         let mut body = div().min_w_0().flex().flex_col().gap_3();
+        if let Some(error) = &page.workshop_error {
+            body = body.child(div().text_sm().text_color(p.warning).child(error.clone()));
+        }
         let Some(path) = path else {
             return body
                 .child(
-                    div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child("选择游戏安装后即可查看它的插件配置。"),
+                    div().text_sm().text_color(p.muted).child(
+                        "选择游戏安装后即可查看插件配置。技能工坊可直接离线试放，不连接游戏。",
+                    ),
                 )
                 .child(
-                    div().flex().child(
-                        button("plugin-game-settings", "选择游戏安装", true, true)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))),
-                    ),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            button("plugin-game-settings", "选择游戏安装", true, true)
+                                .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))),
+                        )
+                        .child(workshop),
                 );
         };
         let can_read = !self.tasks.busy();
@@ -247,17 +269,19 @@ impl Desktop {
                         .child(hint),
                 )
                 .child(
-                    button(
-                        "refresh-client-plugins",
-                        if view.is_some() {
-                            "刷新"
-                        } else {
-                            "读取配置"
-                        },
-                        false,
-                        can_read,
-                    )
-                    .on_click(cx.listener(|ui, _, _, cx| ui.read_plugin_settings(cx))),
+                    div().flex().flex_wrap().gap_2().child(workshop).child(
+                        button(
+                            "refresh-client-plugins",
+                            if view.is_some() {
+                                "刷新"
+                            } else {
+                                "读取配置"
+                            },
+                            false,
+                            can_read,
+                        )
+                        .on_click(cx.listener(|ui, _, _, cx| ui.read_plugin_settings(cx))),
+                    ),
                 ),
         );
         let Some(view) = view else { return body };
