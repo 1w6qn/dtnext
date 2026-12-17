@@ -304,6 +304,7 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
         .and_then(|ext| ext.pointer_mut("/autochess/runs"))
         .map(Value::take)
         .unwrap_or(Value::Null);
+    let journey = history.as_mut().and_then(|ext| ext.pointer_mut("/rlv2/journey")).map(Value::take);
     drop((history, dungeon));
     overview["shopStatus"] = optional("shop").filter(Value::is_object).unwrap_or(Value::Null);
     if let Some(mission) = optional("mission") {
@@ -318,7 +319,9 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
     }
     overview["progress"] = progress;
     if let Some(rogue) = optional("rlv2") {
-        overview["rogue"] = dtnext_rules::rlv2::inspection::project(&rogue["current"]);
+        overview["rogue"] = dtnext_rules::rlv2::inspection::project_with_journey(
+            &rogue["current"], journey, None,
+        );
     }
     if let Some(root) = optional("autochessPerm") {
         overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(&root, None, 0, &solo_runs, None);
