@@ -70,7 +70,7 @@ struct BridgeTool {
 }
 
 fn resolve_tool(repo: &Path, game_dir: &str) -> Result<BridgeTool> {
-    let output = backend::desktop_script(repo, "gpui/bridge-resolve.ps1")?
+    let output = backend::desktop_job(repo, "bridge-resolve")?
         .args(["-GameDir", game_dir, "-Purpose", "solver"])
         .output()
         .context("无法核对客户端桥工具版本")?;

@@ -33,7 +33,7 @@
 
 - 在 [crates/](../crates/) 按活动 ID 查找[网络路由](../crates/dtnext-net/src/server/activities/)、[分片执行](../crates/dtnext-shard/src/activities/)和[玩法规则](../crates/dtnext-rules/src/activities/)。
 - 管理面分为[命令和回执](../crates/dtnext-ops/src/)、[启动装配](../crates/dtnext-bin/src/management/)和[插件协议](../crates/dtnext-plugins/src/)。
-- 桌面入口在 [tools/gpui/](../tools/gpui/)，[桌面脚本](../scripts/gpui/)由根目录入口调用。[压测配置](../config/bench/)与服务配置分开。
+- 桌面入口在 [tools/gpui/](../tools/gpui/)，[桌面后台任务](../tools/gpui/src/native/)随 EXE 构建。[压测配置](../config/bench/)与服务配置分开。
 
 ## 新文件放在哪里
 

@@ -53,7 +53,7 @@
 | [avif-serialize 0.8.9](https://crates.io/crates/avif-serialize/0.8.9) | `BSD-3-Clause` | GPUI |
 | [base62 2.2.6](https://crates.io/crates/base62/2.2.6) | `MIT` | GPUI |
 | [base64 0.22.1](https://crates.io/crates/base64/0.22.1) | `MIT OR Apache-2.0` | Windows、Linux、GPUI |
-| [base64 0.23.1](https://crates.io/crates/base64/0.23.1) | `MIT OR Apache-2.0` | Windows、Linux |
+| [base64 0.23.1](https://crates.io/crates/base64/0.23.1) | `MIT OR Apache-2.0` | Windows、Linux、GPUI |
 | [base64ct 1.8.3](https://crates.io/crates/base64ct/1.8.3) | `Apache-2.0 OR MIT` | Windows、Linux |
 | [bcdec_rs 0.2.0](https://crates.io/crates/bcdec_rs/0.2.0) | `MIT` | GPUI |
 | [bit_field 0.10.4](https://crates.io/crates/bit_field/0.10.4) | `MIT OR Apache-2.0` | GPUI |
@@ -290,7 +290,7 @@
 | [markup5ever 0.12.1](https://crates.io/crates/markup5ever/0.12.1) | `MIT OR Apache-2.0` | GPUI |
 | [matchers 0.2.0](https://crates.io/crates/matchers/0.2.0) | `MIT` | Windows、Linux、GPUI |
 | [maybe-rayon 0.1.1](https://crates.io/crates/maybe-rayon/0.1.1) | `MIT` | GPUI |
-| [md-5 0.10.6](https://crates.io/crates/md-5/0.10.6) | `MIT OR Apache-2.0` | Windows、Linux |
+| [md-5 0.10.6](https://crates.io/crates/md-5/0.10.6) | `MIT OR Apache-2.0` | Windows、Linux、GPUI |
 | [memchr 2.8.3](https://crates.io/crates/memchr/2.8.3) | `Unlicense OR MIT` | Windows、Linux、GPUI |
 | [memmap2 0.9.12](https://crates.io/crates/memmap2/0.9.12) | `MIT OR Apache-2.0` | Windows、Linux、GPUI |
 | [mime_guess 2.0.5](https://crates.io/crates/mime_guess/2.0.5) | `MIT` | GPUI |
@@ -390,7 +390,7 @@
 | [regex-syntax 0.8.11](https://crates.io/crates/regex-syntax/0.8.11) | `MIT OR Apache-2.0` | Windows、Linux |
 | [regex-syntax 0.8.12](https://crates.io/crates/regex-syntax/0.8.12) | `MIT OR Apache-2.0` | GPUI |
 | [regex 1.13.2](https://crates.io/crates/regex/1.13.2) | `MIT OR Apache-2.0` | GPUI |
-| [reqwest 0.12.28](https://crates.io/crates/reqwest/0.12.28) | `MIT OR Apache-2.0` | Windows、Linux |
+| [reqwest 0.12.28](https://crates.io/crates/reqwest/0.12.28) | `MIT OR Apache-2.0` | Windows、Linux、GPUI |
 | [resvg 0.45.1](https://crates.io/crates/resvg/0.45.1) | `Apache-2.0 OR MIT` | GPUI |
 | [rgb 0.8.53](https://crates.io/crates/rgb/0.8.53) | `MIT` | GPUI |
 | [ring 0.17.14](https://crates.io/crates/ring/0.17.14) | `Apache-2.0 AND ISC` | Windows、Linux、GPUI |
@@ -525,7 +525,7 @@
 | [toml_writer 1.2.0+spec-1.1.0](https://crates.io/crates/toml_writer/1.2.0+spec-1.1.0) | `MIT OR Apache-2.0` | GPUI |
 | [toml 0.8.23](https://crates.io/crates/toml/0.8.23) | `MIT OR Apache-2.0` | Windows、Linux、GPUI |
 | [toml 1.2.3+spec-1.1.0](https://crates.io/crates/toml/1.2.3+spec-1.1.0) | `MIT OR Apache-2.0` | GPUI |
-| [tower-http 0.6.11](https://crates.io/crates/tower-http/0.6.11) | `MIT` | Windows、Linux |
+| [tower-http 0.6.11](https://crates.io/crates/tower-http/0.6.11) | `MIT` | Windows、Linux、GPUI |
 | [tower-layer 0.3.3](https://crates.io/crates/tower-layer/0.3.3) | `MIT` | Windows、Linux、GPUI |
 | [tower-service 0.3.3](https://crates.io/crates/tower-service/0.3.3) | `MIT` | Windows、Linux、GPUI |
 | [tower 0.5.3](https://crates.io/crates/tower/0.5.3) | `MIT` | Windows、Linux、GPUI |
@@ -640,11 +640,11 @@
 | [zerotrie 0.2.5](https://crates.io/crates/zerotrie/0.2.5) | `Unicode-3.0` | Windows、Linux、GPUI |
 | [zerovec-derive 0.11.7](https://crates.io/crates/zerovec-derive/0.11.7) | `Unicode-3.0` | Windows、Linux、GPUI |
 | [zerovec 0.11.9](https://crates.io/crates/zerovec/0.11.9) | `Unicode-3.0` | Windows、Linux、GPUI |
-| [zip 2.6.1](https://crates.io/crates/zip/2.6.1) | `MIT` | Windows、Linux |
+| [zip 2.6.1](https://crates.io/crates/zip/2.6.1) | `MIT` | Windows、Linux、GPUI |
 | [zlib-rs 0.6.8](https://crates.io/crates/zlib-rs/0.6.8) | `Zlib` | Windows、Linux |
 | [zlib-rs 0.6.9](https://crates.io/crates/zlib-rs/0.6.9) | `Zlib` | GPUI |
 | [zmij 1.0.23](https://crates.io/crates/zmij/1.0.23) | `MIT` | Windows、Linux、GPUI |
-| [zopfli 0.8.4](https://crates.io/crates/zopfli/0.8.4) | `Apache-2.0` | Windows、Linux |
+| [zopfli 0.8.4](https://crates.io/crates/zopfli/0.8.4) | `Apache-2.0` | Windows、Linux、GPUI |
 | [zune-core 0.5.4](https://crates.io/crates/zune-core/0.5.4) | `MIT OR Apache-2.0 OR Zlib` | GPUI |
 | [zune-inflate 0.2.54](https://crates.io/crates/zune-inflate/0.2.54) | `MIT OR Apache-2.0 OR Zlib` | GPUI |
 | [zune-jpeg 0.5.15](https://crates.io/crates/zune-jpeg/0.5.15) | `MIT OR Apache-2.0 OR Zlib` | GPUI |

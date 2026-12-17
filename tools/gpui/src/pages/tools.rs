@@ -86,7 +86,7 @@ impl Desktop {
             return;
         }
         let prepared = (|| -> anyhow::Result<_> {
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/official-import.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "official-import")?;
             let dir = backend::report_dir(&self.repo, "official-import")?;
             cmd.args(["-Kind", kind, "-OutputDir"]).arg(crate::path_text(&dir));
             let game = self.require_game_directory(cx)?;

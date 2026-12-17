@@ -3,7 +3,6 @@
 param(
     [string]$GameDir, [string]$InstallStatePath, [string]$Package, [string]$ServerExe,
     [string]$AssetRoot, [string]$HistoryRoot, [string]$MainWorkDir,
-    [switch]$DesktopLaunch, [int]$ServiceId, [int]$ManagePort, [string]$ServiceWork,
     [ValidateRange(5,180)][int]$StartupTimeoutSeconds = 45,
     [switch]$List, [string]$CheckActivity, [string]$EnterActivity, [string]$VerifyActivityService,
     [switch]$UseStartingRoster, [string]$ExpectedResourceVersion, [long]$ExpectedHistoryTime,
@@ -14,7 +13,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/ClientLaunch.psm1') -Scope Local
-. (Join-Path $PSScriptRoot 'lib/desktop/runtime-checks.ps1')
+function Get-DesktopClientVersion([string]$GameDir) {
+    $path = Join-Path $GameDir 'Arknights_Data/globalgamemanagers'
+    if ((Get-Item -LiteralPath $path).Length -gt 16MB) { throw '无法识别游戏版本。' }
+    $raw = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($path))
+    $versions = @([regex]::Matches($raw,
+        '\x01\x00\x01\x01\x01\x00\x00\x00(?<len>[\x05-\x10])\x00\x00\x00(?<ver>[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5})\x00*\x01\x00\x00\x00') |
+        Where-Object { $_.Groups['ver'].Length -eq [int][char]$_.Groups['len'].Value } |
+        ForEach-Object { $_.Groups['ver'].Value } | Sort-Object -Unique)
+    if ($versions.Count -ne 1) { throw '无法识别唯一的游戏版本，已取消私服启动。' }
+    return $versions[0]
+}
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not ($List -or $CheckActivity -or $EnterActivity -or $VerifyActivityService)) {
     $gpui = @{ History = $true }
@@ -26,7 +35,7 @@ if (-not ($List -or $CheckActivity -or $EnterActivity -or $VerifyActivityService
 }
 if (-not $AssetRoot) { $AssetRoot = Join-Path $repo 'data/resource-cache/resource-history' }
 if (-not $HistoryRoot) { $HistoryRoot = Join-Path $repo 'run/activity-history' }
-if (-not $MainWorkDir -and -not $DesktopLaunch) { $MainWorkDir = Join-Path $repo 'run/client-service' }
+if (-not $MainWorkDir) { $MainWorkDir = Join-Path $repo 'run/client-service' }
 $AssetRoot = [IO.Path]::GetFullPath($AssetRoot)
 $HistoryRoot = [IO.Path]::GetFullPath($HistoryRoot)
 if (-not $ServerExe) {
@@ -36,7 +45,7 @@ if (-not $ServerExe) {
 }
 if (-not $ServerExe) { throw '找不到 dtnext.exe，请先构建 dtnext-bin。' }
 $ServerExe = (Resolve-Path -LiteralPath $ServerExe).Path
-. (Join-Path $PSScriptRoot 'lib/desktop/content-package.ps1')
+. (Join-Path $PSScriptRoot 'lib/content-package.ps1')
 if (-not $Package) { $Package = Get-CurrentHistoryContentPackage $repo }
 if (-not $Package) { throw '找不到内容包，请先准备资源或用 -Package 指定内容包。' }
 $Package = (Resolve-Path -LiteralPath $Package).Path
@@ -115,15 +124,6 @@ function Assert-Client($Plan) {
 }
 
 function Get-MainTroop {
-    if ($DesktopLaunch -and -not $MainWorkDir) {
-        if (-not $ServiceWork -or -not $ManagePort -or -not $ServiceId) {
-            throw '请从本窗口启动所选存档的本机服务，或选择初始干员。'
-        }
-        . (Join-Path $PSScriptRoot 'lib/desktop/management.ps1')
-        $session = Open-DesktopManageSession $ServiceWork $ManagePort $ServiceId
-        try { return (Invoke-DesktopManageRequest $session 'players/1/partitions/troop').json }
-        finally { $session.Client.Dispose() }
-    }
     $launch = [IO.File]::ReadAllText((Join-Path $MainWorkDir 'launch.state.json')) | ConvertFrom-Json
     $base = [uri]$launch.manageUrl
     if ($launch.authMode -ne 'single' -or $base.Scheme -ne 'http' -or $base.Host -ne '127.0.0.1' -or

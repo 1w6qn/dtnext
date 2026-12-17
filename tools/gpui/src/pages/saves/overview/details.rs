@@ -149,12 +149,10 @@ impl Desktop {
             let req = self.replay_request("save-replay", replay_browser::Action::Export)?;
             let output = req.directory.join("journal.json");
             let mut cmd = if let Some(service) = &self.service {
-                let exe = backend::tool_binary(&self.repo, "server")?;
-                let mut cmd = backend::desktop_script(&self.repo, "gpui/save-replay.ps1")?;
+                let mut cmd = backend::desktop_job(&self.repo, "save-replay")?;
                 cmd.arg("-ServiceId").arg(service.id().to_string())
                     .arg("-ManagePort").arg(service.manage_port.to_string())
                     .arg("-ServiceWork").arg(path_text(&req.scope.path))
-                    .arg("-ServerExe").arg(path_text(&exe))
                     .arg("-StageId").arg(&req.key.stage)
                     .arg("-RecordId").arg(&req.key.record)
                     .arg("-OutputPath").arg(path_text(&output));

@@ -134,6 +134,10 @@ fn profile(name: &str, input: &str) -> Result<Profile> {
         !name.is_empty() && name.chars().count() <= 32 && !name.chars().any(char::is_control),
         "名称须为 1–32 个可见字符"
     );
+    Ok(Profile { name: name.to_owned(), origin: checked_origin(input)? })
+}
+
+pub(crate) fn checked_origin(input: &str) -> Result<String> {
     let error = "请输入第三方服 HTTPS 域名，可带端口，不要带路径、账号或密钥";
     let authority = input.trim().strip_prefix("https://").context(error)?;
     let authority = authority.strip_suffix('/').unwrap_or(authority);
@@ -178,10 +182,8 @@ fn profile(name: &str, input: &str) -> Result<Profile> {
         Some(p) if p != 443 => format!("https://{host}:{p}"),
         _ => format!("https://{host}"),
     };
-    Ok(Profile {
-        name: name.to_owned(),
-        origin,
-    })
+    ensure!(reqwest::Url::parse(&origin)?.domain() == Some(host.as_str()), "{error}");
+    Ok(origin)
 }
 
 impl Desktop {
@@ -441,7 +443,7 @@ impl Desktop {
         self.launch.cancel_guided();
         let job = (|| -> Result<_> {
             let game = self.require_game_directory(cx)?;
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/client-remote.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "client-remote")?;
             cmd.args(["-Origin", &target]);
             cmd.arg("-GameDir").arg(path_text(&game));
             Ok(

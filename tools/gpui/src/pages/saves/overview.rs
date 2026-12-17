@@ -794,7 +794,7 @@ impl Desktop {
         let prepared = (|| {
             if let Some(service) = &self.service {
                 anyhow::ensure!(self.current_save_source(), "本机服务与所选档位不符");
-                let mut cmd = backend::desktop_script(&self.repo, "gpui/save-overview.ps1")?;
+                let mut cmd = backend::desktop_job(&self.repo, "save-overview")?;
                 cmd.arg("-ServiceId")
                     .arg(service.id().to_string())
                     .arg("-ManagePort")

@@ -3,7 +3,7 @@ mod view;
 use crate::{
     Desktop, Field, backend, history_key, path_text,
     reports::{Report, preview},
-    service::ManageScript,
+    service::ManageJob,
     tasks::TaskCommand,
 };
 use anyhow::{Context as _, Result, ensure};
@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::{path::Path, process::Command};
 
 fn client_inspection_command(repo: &Path, path: &str) -> Result<Command> {
-    let mut cmd = backend::desktop_script(repo, "gpui/client-inspect.ps1")?;
+    let mut cmd = backend::desktop_job(repo, "client-inspect")?;
     if !path.is_empty() {
         cmd.arg("-GameDir").arg(path_text(&backend::local(path)?));
     }
@@ -76,7 +76,7 @@ impl Desktop {
                 .as_ref()
                 .filter(|s| !s.stopping)
                 .context("请先启动本窗口的本机服务")?;
-            let mut cmd = service.manage_command(&self.repo, ManageScript::Query, kind)?;
+            let mut cmd = service.manage_command(&self.repo, ManageJob::Query, kind)?;
             if let Some(key) = key {
                 ensure!(history_key(&key), "请输入有效的房间号或 UID");
                 cmd.args(["-Key", &key]);

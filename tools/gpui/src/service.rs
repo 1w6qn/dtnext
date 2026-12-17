@@ -81,7 +81,7 @@ pub(crate) fn old_saves(repo: &Path, maxed: bool) -> Result<Vec<OldSave>> {
     Ok(found)
 }
 
-pub(crate) enum ManageScript {
+pub(crate) enum ManageJob {
     Query,
     Save,
 }
@@ -121,7 +121,7 @@ impl LocalService {
         let mut command = backend::tool_command(repo, "server", &["tmp", "gpui-build"])?;
         let slot = selected.work_dir(repo);
         if selected.legacy() && !slot.is_dir() {
-            let mut migration = backend::desktop_script(repo, "gpui/profile-copy.ps1")?;
+            let mut migration = backend::desktop_job(repo, "profile-copy")?;
             migration.arg("-Auto").arg("-InitializeEmpty");
             if maxed {
                 migration.arg("-Maxed");
@@ -231,14 +231,14 @@ health_public = true
     pub(crate) fn manage_command(
         &self,
         repo: &Path,
-        script: ManageScript,
+        script: ManageJob,
         kind: &str,
     ) -> Result<Command> {
         let name = match script {
-            ManageScript::Query => "gpui/manage-query.ps1",
-            ManageScript::Save => "gpui/save-action.ps1",
+            ManageJob::Query => "manage-query",
+            ManageJob::Save => "save-action",
         };
-        let mut cmd = backend::desktop_script(repo, name)?;
+        let mut cmd = backend::desktop_job(repo, name)?;
         cmd.args(["-Kind", kind]);
         self.bind_manage_command(&mut cmd);
         Ok(cmd)

@@ -28,7 +28,7 @@ if ($plan) {
 }
 
 . "$repo/scripts/env.ps1"
-. "$PSScriptRoot/desktop/tool-build.ps1"
+. "$PSScriptRoot/tool-build.ps1"
 $artifacts = @{}
 $code = Invoke-VersionedCargo -Repo $repo -CargoArguments $options -BuiltArtifacts ([ref]$artifacts)
 if ($code -ne 0) { exit $code }

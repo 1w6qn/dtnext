@@ -2,6 +2,7 @@
 
 mod appearance;
 mod backend;
+mod native;
 mod commands;
 mod game_ui;
 mod assets;
@@ -818,12 +819,16 @@ fn find_repo() -> Result<PathBuf> {
         .ancestors()
         .skip(1)
         .chain(here.iter().flat_map(|p| p.ancestors()))
-        .find(|p| p.join("start-gui.vbs").is_file())
-        .context("找不到 start-gui.vbs，请完整解压桌面包或从源码目录启动")?;
+        .find(|p| p.join("start-gui.vbs").is_file()
+            || (p.join("build-manifest.json").is_file() && p.join("config/dtnext.toml").is_file()))
+        .context("找不到安装根目录，请完整解压桌面包或从源码目录启动")?;
     backend::local(&path_text(dir))
 }
 
 fn main() -> Result<()> {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == native::JOB) {
+        std::process::exit(native::entry());
+    }
     let diagnostic = std::env::args()
         .nth(1)
         .is_some_and(|arg| arg.starts_with("--smoke-"));

@@ -85,7 +85,7 @@ $voucherSource = if ($VoucherPath) {
 $resourceRoot = Join-Path $repo 'data/resources'
 $useResourceRelease = -not $Package -and (Test-Path -LiteralPath (Join-Path $resourceRoot 'current.json') -PathType Leaf)
 if (-not $Package -and -not $useResourceRelease) {
-    . (Join-Path $PSScriptRoot 'lib/desktop/content-package.ps1')
+    . (Join-Path $PSScriptRoot 'lib/content-package.ps1')
     $Package = Get-LegacyDesktopContentPackage $repo
     if (-not $Package) { throw '没有可用内容包，请指定 Package。' }
 }

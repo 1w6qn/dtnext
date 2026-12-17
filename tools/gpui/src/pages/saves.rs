@@ -21,7 +21,7 @@ use serde_json::Value;
 use crate::{
     Desktop, Field, Page, backend, history_key, input, path_text,
     reports::Report,
-    service::{LocalService, ManageScript},
+    service::{LocalService, ManageJob},
     tasks::TaskCommand,
     window::{button, card, page_tabs},
 };
@@ -205,15 +205,15 @@ impl Plan {
         );
         let (script, kind) = match (&self.operation, confirm) {
             (Operation::Create(_) | Operation::Delete(_), false) => {
-                (ManageScript::Query, "backups")
+                (ManageJob::Query, "backups")
             }
-            (Operation::Restore(_), false) => (ManageScript::Save, "backup-preview"),
-            (Operation::Import(_), false) => (ManageScript::Save, "import-preview"),
-            (Operation::Create(_), true) => (ManageScript::Save, "backup-create"),
-            (Operation::Restore(_), true) => (ManageScript::Save, "backup-restore"),
-            (Operation::Delete(_), true) => (ManageScript::Save, "backup-delete"),
+            (Operation::Restore(_), false) => (ManageJob::Save, "backup-preview"),
+            (Operation::Import(_), false) => (ManageJob::Save, "import-preview"),
+            (Operation::Create(_), true) => (ManageJob::Save, "backup-create"),
+            (Operation::Restore(_), true) => (ManageJob::Save, "backup-restore"),
+            (Operation::Delete(_), true) => (ManageJob::Save, "backup-delete"),
             (Operation::Import(_), true) => (
-                ManageScript::Save,
+                ManageJob::Save,
                 if self.replace {
                     "import-replace"
                 } else {
@@ -415,7 +415,7 @@ impl SavesPage {
     ) -> Result<TaskCommand> {
         if matches!(action, Action::Players) {
             self.players_owner = Some(service.id());
-            let cmd = service.manage_command(repo, ManageScript::Query, "players")?;
+            let cmd = service.manage_command(repo, ManageJob::Query, "players")?;
             return Ok(TaskCommand::json(
                 cmd,
                 backend::report_dir(repo, "backups")?,
@@ -435,7 +435,7 @@ impl SavesPage {
         let operation = match action {
             Action::List => {
                 self.backups = None;
-                let mut cmd = service.manage_command(repo, ManageScript::Query, "backups")?;
+                let mut cmd = service.manage_command(repo, ManageJob::Query, "backups")?;
                 cmd.args(["-Key", &uid]);
                 return Ok(TaskCommand::json(
                     cmd,

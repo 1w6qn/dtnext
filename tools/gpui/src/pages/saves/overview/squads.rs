@@ -117,7 +117,7 @@ impl Desktop {
             _ => return,
         };
         let prepared = (|| -> anyhow::Result<TaskCommand> {
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/save-squad.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "save-squad")?;
             cmd.arg("-ServiceId").arg(scope.pid.to_string())
                 .arg("-ManagePort").arg(scope.port.to_string())
                 .arg("-ServiceWork").arg(path_text(&scope.work))

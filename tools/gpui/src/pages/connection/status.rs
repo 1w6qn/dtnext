@@ -50,7 +50,7 @@ impl Desktop {
     pub(crate) fn find_existing_server(&mut self, cx: &mut Context<Self>) {
         if self.service.is_some() || self.server_watch.discovery == Discovery::Searching { return; }
         let generation = self.server_watch.restart(Discovery::Searching);
-        let cmd = backend::desktop_script(&self.repo, "gpui/server-discover.ps1");
+        let cmd = backend::desktop_job(&self.repo, "server-discover");
         cx.notify();
         let executor = cx.background_executor().clone();
         let scan = executor.spawn(async move {

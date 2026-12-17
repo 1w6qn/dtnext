@@ -1,10 +1,8 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('list','archive','activate','default','resolve','stamp')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('resolve','stamp')][string]$Action,
     [ValidateSet('server','data-package','base-plan','battle-plan','bridge-cli','bridge-dll','gui')][string]$Component,
-    [ValidatePattern('^[a-f0-9]{64}$')][string]$BuildId,
-    [ValidatePattern('^(?:[a-f0-9]{64}|none)$')][string]$ExpectedActiveId,
     [string]$Artifact,
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$')][string]$Version,
     [ValidatePattern('^[a-f0-9]{40}(?:[a-f0-9]{24})?$')][string]$Commit,
@@ -148,53 +146,6 @@ function Active-Build([string]$Group,$Stock) {
     if(-not $p){return $Stock}
     Archived-Build $Group $p.buildId -Verify
 }
-function Catalogue {
-    $stock=@{};$active=@{};$archives=@{};$issues=@{};$selected=@{};$selectionId=@{}
-    foreach($g in 'server','base-plan','battle-plan') {
-        $stock[$g]=Default-Build $g
-        try {
-            $selected[$g]=[IO.File]::Exists((Assert-LocalPath (Join-Path $store "active/$g.json")))
-            $p=Active-Pointer $g
-            $selectionId[$g]=if($p){$p.buildId}elseif($stock[$g]){$stock[$g].manifest.buildId}else{'none'}
-            $active[$g]=if($p){Archived-Build $g $p.buildId -Verify}else{$stock[$g]}
-        } catch { $active[$g]=$null; $issues[$g]=$_.Exception.Message }
-        $dir=Assert-LocalPath (Join-Path $store "archives/$g")
-        $archives[$g]=@(if([IO.Directory]::Exists($dir)){
-            foreach($folder in Get-ChildItem -LiteralPath $dir -Directory -Force | Sort-Object Name){
-                if($folder.Name -cnotmatch '^[a-f0-9]{64}$'){continue}
-                try { (Archived-Build $g $folder.Name).manifest }
-                catch { [Console]::Error.WriteLine("已跳过归档 $($folder.Name)：$($_.Exception.Message)") }
-            }
-        })
-    }
-    $rows=@(foreach($id in $bins.Keys){
-        $s=$bins[$id];$g=$s.group
-        if($g){
-            $a=$active[$g];$f=if($a){$a.files | Where-Object id -CEQ $id}
-            [ordered]@{
-                id=$id;label=$s.label;group=$g;managed=($g -ceq $id);selected=[bool]$selected[$g];selectionId=$selectionId[$g]
-                activePath=$(if($f){$f.path});active=$(if($a){$a.manifest})
-                installed=$(if($stock[$g]){$stock[$g].manifest});defaultArtifact=$(if($stock[$g]){$stock[$g].files | Where-Object id -CEQ $id}else{Artifact-Info $id})
-                archives=$archives[$g];issue=$issues[$g]
-            }
-        } else {
-            $f=Artifact-Info $id;$m=if($f){Make-Manifest $id @($f)}
-            [ordered]@{
-                id=$id;label=$s.label;group=$null;managed=$false;selected=$false;activePath=$(if($f){$f.path})
-                active=$m;installed=$m;defaultArtifact=$f;archives=@();issue=$null
-            }
-        }
-    })
-    [ordered]@{schema=1;components=$rows}
-}
-function Assert-Expected([string]$Group) {
-    if(-not $ExpectedActiveId){throw '需要先刷新并确认当前版本 ID。'}
-    $p=Active-Pointer $Group
-    $current=if(-not $p){Default-Build $Group}
-    $actual=if($p){$p.buildId}elseif($current){$current.manifest.buildId}else{'none'}
-    if($actual -cne $ExpectedActiveId){throw '当前版本已变化。请刷新后重新确认。'}
-}
-if($Action -eq 'list'){Catalogue | ConvertTo-Json -Depth 16 -Compress;return}
 if(-not $Component){throw '请选择工具组件。'}
 $definition=$bins[$Component];$group=$definition.group
 if($Action -eq 'resolve'){
@@ -230,51 +181,3 @@ if($Action -eq 'stamp'){
     $stamp | ConvertTo-Json -Compress
     return
 }
-if($group -cne $Component){throw '此组件不可独立切换；服务端和资源打包器应一起切换。'}
-$lockPath=Assert-LocalPath (Join-Path $store 'catalogue.lock')
-[void][IO.Directory]::CreateDirectory($store)
-try {$lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
-catch {throw '另一个版本管理操作正在运行，请稍后重试。'}
-try {
-    $pointer=Assert-LocalPath (Join-Path $store "active/$group.json")
-    switch($Action){
-        'archive' {
-            $b=Default-Build $group
-            if(-not $b){throw '缺少此版本所需的本机工具；请先完整构建。'}
-            if($BuildId -and $BuildId -cne $b.manifest.buildId){throw '构建产物已变化，请刷新后重试。'}
-            $b.manifest.createdAt=[DateTime]::UtcNow.ToString('o')
-            $dir=Assert-LocalPath (Join-Path $store "archives/$group/$($b.manifest.buildId)")
-            if(-not [IO.Directory]::Exists($dir)){
-                $stage=$dir+'.stage-'+[guid]::NewGuid().ToString('N')
-                [void][IO.Directory]::CreateDirectory($stage)
-                try {
-                    foreach($f in $b.files){
-                        $dest=Join-Path $stage $f.name
-                        [IO.File]::Copy($f.path,$dest)
-                        $copy=Artifact-Digest $dest
-                        if($f.sha256 -cne $copy.sha256 -or $f.size -ne $copy.size){throw '归档时构建产物已变化。'}
-                    }
-                    Write-Object (Join-Path $stage 'manifest.json') $b.manifest
-                    [IO.Directory]::Move($stage,$dir)
-                } finally {
-                    if([IO.Directory]::Exists($stage)){
-                        foreach($name in @($b.files.name)+'manifest.json'){[IO.File]::Delete((Join-Path $stage $name))}
-                        [IO.Directory]::Delete($stage)
-                    }
-                }
-            } else {$null=Archived-Build $group $b.manifest.buildId -Verify}
-        }
-        'activate' {
-            Assert-Expected $group
-            if(-not $BuildId){throw '请选择一个已归档版本。'}
-            $null=Archived-Build $group $BuildId -Verify
-            Write-Object $pointer @{schema=1;component=$group;buildId=$BuildId}
-        }
-        'default' {
-            Assert-Expected $group
-            if(-not (Default-Build $group)){throw '默认构建不完整，无法恢复。'}
-            [IO.File]::Delete($pointer)
-        }
-    }
-} finally {$lock.Dispose()}
-Catalogue | ConvertTo-Json -Depth 16 -Compress

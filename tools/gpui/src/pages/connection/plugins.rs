@@ -141,7 +141,7 @@ impl Desktop {
         }
         let result = (|| -> Result<TaskCommand> {
             let path = self.game_directory(cx).context("请先选择游戏安装")?;
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/client-plugins.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "client-plugins")?;
             cmd.args(["-GameDir", &path]);
             let report = Report::OnSuccess(Self::apply_plugin_view);
             let dir = backend::report_dir(&self.repo, "client-plugins")?;

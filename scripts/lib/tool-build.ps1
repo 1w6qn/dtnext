@@ -6,7 +6,7 @@ function Invoke-VersionedCargo {
         [Parameter(Mandatory)][string[]]$CargoArguments, [ref]$BuiltArtifacts
     )
     $repo = [IO.Path]::GetFullPath($Repo)
-    $manager = Join-Path $repo 'scripts/gpui/tool-versions.ps1'
+    $manager = Join-Path $repo 'scripts/lib/tool-versions.ps1'
     $safe = 'safe.directory=' + ($repo -replace '\\','/')
     $commit = $null
     $dirty = $true

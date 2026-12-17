@@ -261,7 +261,7 @@ impl Desktop {
                 .ok_or_else(|| anyhow::anyhow!("当前没有可写的本机服务"))?;
             anyhow::ensure!(self.current_save_source() && self.saves.library.overview.as_ref()
                 .is_some_and(|v| v.source == "live"), "请先读取本机服务的存档");
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/save-base-room.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "save-base-room")?;
             cmd.arg("-ServiceId").arg(service.id().to_string())
                 .arg("-ManagePort").arg(service.manage_port.to_string())
                 .arg("-ServiceWork").arg(path_text(&service.work))

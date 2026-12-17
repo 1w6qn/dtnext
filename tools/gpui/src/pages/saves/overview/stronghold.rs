@@ -482,7 +482,7 @@ impl Desktop {
                 .as_ref()
                 .filter(|s| s.writable && !s.stopping)
                 .ok_or_else(|| anyhow::anyhow!("当前没有可写的本机服务"))?;
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/save-stronghold.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "save-stronghold")?;
             cmd.arg("-ServiceId")
                 .arg(service.id().to_string())
                 .arg("-ManagePort")

@@ -32,7 +32,7 @@ fn resolve_history_package(release: Result<PathBuf>) -> Result<PathBuf> {
     release
 }
 
-fn history_server(repo: &Path) -> Result<PathBuf> {
+pub(crate) fn history_server(repo: &Path) -> Result<PathBuf> {
     let exe = match launch_path("SERVEREXE")? {
         Some(exe) => exe,
         None => backend::tool_binary(repo, "server")?,
@@ -255,9 +255,8 @@ impl Desktop {
             ensure!(verified.availability.status != crate::flows::history_launch::CacheStatus::InvalidObjects,
                 "本地历史对象存在异常，请补回原版本后重新核对");
             let game = self.require_game_directory(cx)?;
-            let mut cmd = backend::desktop_script(&self.repo, "start-history.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "history")?;
             cmd.args([
-                "-DesktopLaunch",
                 "-EnterActivity",
                 &p.activity,
                 "-Slot",
@@ -273,8 +272,6 @@ impl Desktop {
             ])
             .arg("-Package")
             .arg(path_text(&p.package))
-            .arg("-ServerExe")
-            .arg(path_text(&history_server(&self.repo)?))
             .arg("-HistoryRoot")
             .arg(path_text(&p.root));
             cmd.arg("-AssetRoot").arg(path_text(&p.asset_root));

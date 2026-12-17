@@ -76,7 +76,7 @@ impl Desktop {
             return;
         }
         let prepared = (|| -> Result<_> {
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/tool-versions.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "tool-versions")?;
             cmd.args(["-Action", action]);
             if let Some(c) = component { cmd.args(["-Component", c]); }
             if let Some(id) = build_id { cmd.args(["-BuildId", id]); }

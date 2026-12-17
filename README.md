@@ -20,7 +20,7 @@ DoctorateNext 是用 Rust 编写的明日方舟（Arknights）本机工具箱和
 
 ## Windows 桌面与 PC 客户端
 
-完整解压[独立桌面包](docs/operations/github-release.md#windows-桌面版)，或在源码仓库根目录双击 [start-gui.vbs](start-gui.vbs)。完整版先打开工具箱；管理版只提供管理功能。首次编译、游戏安装和资源准备见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
+完整解压[独立桌面包](docs/operations/github-release.md#windows-桌面版)，双击 `start-gui.vbs` 或直接打开 `target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe`，运行无需 PowerShell。源码仓库的 [start-gui.vbs](start-gui.vbs) 在缺少 EXE 时通过 PowerShell 构建。完整版先打开工具箱；管理版只提供管理功能。首次编译、游戏安装和资源准备见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
 
 | 想做什么 | 从工具箱进入 |
 | --- | --- |

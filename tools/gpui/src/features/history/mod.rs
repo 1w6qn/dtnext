@@ -1,4 +1,5 @@
 mod actions;
+pub(crate) use actions::history_server;
 mod slots;
 mod state;
 mod view;

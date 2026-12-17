@@ -96,7 +96,7 @@ impl Desktop {
                 if visible {
                     let (repo, path) = (repo.clone(), path.clone());
                     let state = executor.spawn(async move {
-                        let mut cmd = backend::desktop_script(&repo, "gpui/client-live.ps1").ok()?;
+                        let mut cmd = backend::desktop_job(&repo, "client-live").ok()?;
                         let out = cmd.arg("-ConnectionOnly").arg("-GameDir").arg(path).output().ok()?;
                         if !out.status.success() || out.stdout.len() > 16384 { return None; }
                         let state: Snapshot = dtnext_json::from_slice(&out.stdout).ok()?;
@@ -148,7 +148,7 @@ impl Desktop {
         self.client_live.snapshot = None;
         self.client_live.source = Some(input);
         let task = (|| -> Result<_> {
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/client-live.ps1")?;
+            let mut cmd = backend::desktop_job(&self.repo, "client-live")?;
             cmd.arg("-GameDir").arg(path_text(&game?));
             Ok(TaskCommand::json(cmd, backend::report_dir(&self.repo, "client-live")?,
                 Report::OnSuccess(Self::receive_client_live)))

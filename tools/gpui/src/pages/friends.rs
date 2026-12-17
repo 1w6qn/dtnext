@@ -171,7 +171,7 @@ impl Desktop {
             ),
             "备注最多 32 字，不能包含控制字符"
         );
-        let mut cmd = backend::desktop_script(&self.repo, "gpui/friends.ps1")?;
+        let mut cmd = backend::desktop_job(&self.repo, "friends")?;
         cmd.args(["-Kind", kind, "-Uid", UID, "-ServiceId"])
             .arg(server.id().to_string())
             .arg("-ManagePort")
@@ -181,14 +181,8 @@ impl Desktop {
         if let Some(target) = target {
             cmd.arg("-Target").arg(target);
         }
-        // Pass nickname as data, not script source; explicit empty alias is represented by omission.
         if let Some(alias) = alias.filter(|alias| !alias.is_empty()) {
-            let hex: String = alias
-                .as_bytes()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            cmd.arg("-AliasHex").arg(hex);
+            cmd.arg("-Alias").arg(alias);
         }
         let output = backend::report_dir(&self.repo, "friends")?;
         Ok(TaskCommand::json(

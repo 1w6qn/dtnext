@@ -1,7 +1,6 @@
-# Desktop scripts select paths; data-package authenticates and parses content.
 function Invoke-DesktopContentPackage([string]$Repo, [string[]]$Arguments) {
     # Resolve through the paired service/tools catalog, including an archived build.
-    $versionTool = Join-Path $Repo 'scripts/gpui/tool-versions.ps1'
+    $versionTool = Join-Path $Repo 'scripts/lib/tool-versions.ps1'
     $resolved = & $versionTool -Action resolve -Component data-package -AllowMissing
     if (-not $resolved) { throw '无法读取所选工具，请在「构建版本」检查服务端和资源打包器。' }
     $tool = $resolved | ConvertFrom-Json -AsHashtable
@@ -22,14 +21,6 @@ function Invoke-DesktopContentPackage([string]$Repo, [string[]]$Arguments) {
     }
     ($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join [Environment]::NewLine |
         ConvertFrom-Json -AsHashtable
-}
-
-function Get-InstalledResourceVersion([string]$Repo, [string]$GameDir) {
-    $result = Invoke-DesktopContentPackage $Repo @('inspect-installed', '--game-dir', $GameDir)
-    if (-not $result -or $result.resVersion -cnotmatch '\A[A-Za-z0-9_-]{1,96}\z') {
-        throw '资源打包器未返回有效的游戏资源版本。'
-    }
-    [string]$result.resVersion
 }
 
 # Only standalone command-line launches use this legacy fallback. Never guess

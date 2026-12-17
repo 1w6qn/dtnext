@@ -8,7 +8,7 @@ param(
     [switch]$Offline
 )
 . (Join-Path $PSScriptRoot 'env.ps1')
-. (Join-Path $PSScriptRoot 'lib/desktop/tool-build.ps1')
+. (Join-Path $PSScriptRoot 'lib/tool-build.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
