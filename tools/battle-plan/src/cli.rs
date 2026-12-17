@@ -61,6 +61,9 @@ struct Cli {
     /// 自有干员列表或已脱敏的 troop.chars 快照；不传则使用基础属性满级池
     #[arg(long, global = true)]
     roster: Option<PathBuf>,
+    /// 显式满配试算：满级、满潜、满信赖，满级一技能及排序最前的满级常规模组
+    #[arg(long, global = true, conflicts_with = "roster")]
+    maxed: bool,
     /// 额外读取集成战略静态地图，不套用当局藏品、难度或主题加成
     #[arg(long, global = true)]
     rogue: bool,
@@ -335,6 +338,7 @@ struct Solved {
     name: String,
     warnings: Vec<String>,
     max_base: bool,
+    maxed: bool,
     placements: usize,
     preparation_us: u64,
     elapsed_us: u64,
@@ -369,6 +373,7 @@ impl Solved {
             name: e.name.clone(),
             warnings: vec![],
             max_base: false,
+            maxed: false,
             placements: 0,
             preparation_us: 0,
             elapsed_us: 0,
@@ -413,6 +418,7 @@ impl Solved {
                 Some(json!({"tick":a.tick,"seconds":(a.tick as f64/FPS as f64*100.).round()/100.,
                     "name":op.name,"id":op.member.id,"phase":op.member.phase,"level":op.member.level,
                     "potential_rank":op.member.potential_rank,"module":op.member.module,"tile":op.tile,
+                    "favor_points":op.member.favor_points,"attack":op.attack,"hp":op.hp,"defense":op.defense,
                     "cost":op.cost,"row":a.row,"col":a.col,"facing":a.facing,"skill":op.member.skill_level.filter(|l|*l>0).map(|_|op.member.skill.unwrap_or(1)),"skill_level":op.member.skill_level,"income_skill":op.income,"combat_skill":op.skill.as_ref().map(|v|v.id())}))
             }).collect();
             self.plan = Some(plan);
@@ -432,6 +438,7 @@ fn solve(
     let b = budget(start, ms)?;
     let mut out = Solved::empty(e);
     out.max_base = c.roster().max_base;
+    out.maxed = c.roster().maxed;
     let prepared = Stage::load_variant(c, e, &b, variant).and_then(|s| Prepared::new(s, &b));
     let job = match prepared {
         Ok(p) => {
@@ -638,14 +645,14 @@ fn stream(prep: Arc<Prepared>, limits: Limits) -> Result<()> {
 pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
     let cli = Cli::parse_from(args);
     let started = Instant::now();
-    let c = Catalog::open(Settings {
+    let c = Catalog::open_with_mode(Settings {
         resources: &cli.resources,
         cache: &cli.cache,
         release: cli.release.as_deref(),
         game: cli.game.as_deref(),
         roster: cli.roster.as_deref(),
         rogue: cli.rogue,
-    })?;
+    }, cli.maxed)?;
     let cold = micros(started.elapsed());
     let action = cli.action.unwrap_or_else(|| Action::Solve {
         stage: DEFAULT_STAGE.into(),
@@ -667,7 +674,7 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         Action::Catalog { prefix, operators } => {
             let mut v = json!({"model":MODEL,"scope":DISCLAIMER,"catalog_us":cold,
                 "release":c.release,"version":c.version,"package":c.package_hash(),"coverage":c.inventory,
-                "roster_hash":c.roster().hash,"max_base":c.roster().max_base});
+                "roster_hash":c.roster().hash,"max_base":c.roster().max_base,"maxed":c.roster().maxed});
             if let Some(prefix) = prefix {
                 v["stages"] = json!(
                     c.entries

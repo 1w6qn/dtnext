@@ -98,6 +98,7 @@ impl Request {
             }
             cmd.arg("--roster").arg(path_text(roster));
         }
+        if self.pool == Pool::Max { cmd.arg("--maxed"); }
         if self.rogue { cmd.arg("--rogue"); }
         if let Some(file) = verify {
             cmd.arg("verify").arg("--plan").arg(path_text(file));
@@ -209,7 +210,7 @@ impl Desktop {
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(div().text_sm().text_color(p.muted).child("阵容"))
                 .child(page_tabs([(Pool::Save, "plan-save", "所选存档"), (Pool::Imported, "plan-roster", "导入名单"),
-                    (Pool::Max, "plan-pool", "满级基础池试算")],
+                    (Pool::Max, "plan-pool", "满配试算")],
                     ui.roster, ready, cx, |ui, roster, cx| {
                         if roster == Pool::Imported && ui.official_roster.is_none() {
                             ui.battle.tab = Tab::Import;
@@ -223,6 +224,8 @@ impl Desktop {
                 .child(div().text_xs().text_color(p.muted).child("按已刷新的档内干员与当前技能规划；缺档时不会改成满级。"))
                 .child(button("plan-open-save", "打开存档", false, ready).small().ghost()
                     .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::SaveLibrary, cx))))))
+            .when(ui.roster == Pool::Max, |d| d.child(div().text_xs().text_color(p.warning)
+                .child("试算不写档：满级、满潜、满信赖，满级一技能及排序最前的满级常规模组。只计已支持的效果。")))
             .when(ui.rogue, |d| d.child(div().text_sm().text_color(p.warning)
                 .child("只读主题静态地图，不包含本局藏品和难度加成；含随机组的关卡需要显式选择分支。")));
         if let Some(message) = &ui.issue {
@@ -270,7 +273,7 @@ impl Desktop {
                     (Some(path), label, Some(bytes))
                 }
                 Pool::Imported => (Some(self.official_roster.clone().context("请先导入干员名单。")?), "导入名单".to_owned(), None),
-                Pool::Max => (None, "满级基础池试算".to_owned(), None),
+                Pool::Max => (None, "满配试算".to_owned(), None),
             };
             let release = self.release()?;
             let request = Request {
@@ -295,6 +298,8 @@ impl Desktop {
         let (mut sheet, mut lines) = Sheet::parse(v)?;
         ensure!(v["stage"] == request.stage || v["code"].as_str().is_some_and(|code| code.eq_ignore_ascii_case(&request.stage)),
             "返回关卡与请求不符，已丢弃");
+        ensure!(v["maxed"] == (request.pool == Pool::Max) && v["max_base"] == false,
+            "规划工具返回的阵容模式不符，请更新配套工具后重试。");
         if v["plan"].is_object() {
             let plan = &v["plan"];
             ensure!(plan["identity"]["release"] == request.release && plan["identity"]["stage"] == v["stage"],

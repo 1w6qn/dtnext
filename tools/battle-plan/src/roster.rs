@@ -1,5 +1,8 @@
 #[path = "stats.rs"]
 mod stats;
+#[path = "maxed.rs"]
+mod maxed;
+pub(crate) use stats::favor;
 use crate::source::read_file;
 use anyhow::{Context, Result, bail, ensure};
 use dtnext_data::{Package, Record, resources::sha256};
@@ -44,6 +47,9 @@ pub struct Member {
     pub potential_rank: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<Module>,
+    /// Whole favor points, not the displayed percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favor_points: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,8 +61,17 @@ pub struct Module {
 
 pub enum Roster {
     MaxBase,
+    Maxed,
     Selected(Vec<Member>),
 }
+pub(crate) fn favor_points(ch: &Value) -> Result<Option<u32>> {
+    ch.get("favorPoint").filter(|v| !v.is_null()).map(|v|{
+        let points = v.as_f64().filter(|n| n.is_finite() && *n >= 0. && *n <= f64::from(u32::MAX))
+            .context("信赖点数不可用")?;
+        Ok(points.floor() as u32)
+    }).transpose()
+}
+
 impl Roster {
     pub fn read(path: Option<&Path>) -> Result<Self> {
         let Some(p) = path else {
@@ -152,6 +167,7 @@ impl Roster {
                     skill,
                     potential_rank,
                     module,
+                    favor_points: favor_points(ch)?,
                 });
             }
         }
@@ -208,6 +224,7 @@ pub struct OperatorPool {
     pub omitted: BTreeMap<String, String>,
     pub hash: String,
     pub max_base: bool,
+    pub maxed: bool,
 }
 
 #[derive(Deserialize)]
@@ -228,9 +245,11 @@ impl OperatorPool {
             .context("missing_range_table")?;
         let ranges: BTreeMap<String, Range> = dtnext_json::from_slice(table)?;
         let max_base = matches!(roster, Roster::MaxBase);
+        let maxed = matches!(roster, Roster::Maxed);
+        let trial = maxed.then(|| maxed::Maxed::load(pkg)).transpose()?;
         let mut requested = BTreeMap::new();
         match roster {
-            Roster::MaxBase => {
+            Roster::MaxBase | Roster::Maxed => {
                 for id in pkg
                     .keys("character_table", "Characters")
                     .context("missing_character_table")?
@@ -260,6 +279,7 @@ impl OperatorPool {
                             skill: None,
                             potential_rank: None,
                             module: None,
+                            favor_points: None,
                         },
                     );
                 }
@@ -272,7 +292,7 @@ impl OperatorPool {
         }
         let mut omitted = BTreeMap::new();
         let mut ops = Vec::new();
-        for (id, m) in requested {
+        for (id, mut m) in requested {
             let row = pkg
                 .record("character_table", "Characters", &id)
                 .or_else(||pkg.record("char_patch_table", "PatchChars", &id))
@@ -281,6 +301,9 @@ impl OperatorPool {
                 id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true),
                 "不可用的干员: {id}"
             );
+            if let Some(trial) = &trial {
+                trial.apply(row, &mut m).with_context(|| format!("满配试算配置不完整: {id}"))?;
+            }
             if !max_base {
                 validate_slot(pkg, &row, &m).with_context(|| format!("技能配置无效: {id}"))?
             }
@@ -293,12 +316,17 @@ impl OperatorPool {
             }
         }
         ensure!(!ops.is_empty() && ops.len() <= 2048, "没有能建模的可选干员");
-        let hash = sha256(&serde_json::to_vec(&(max_base, &ops, &omitted))?);
+        let hash = if maxed {
+            sha256(&serde_json::to_vec(&("maxed", &ops, &omitted))?)
+        } else {
+            sha256(&serde_json::to_vec(&(max_base, &ops, &omitted))?)
+        };
         Ok(Self {
             ops,
             omitted,
             hash,
             max_base,
+            maxed,
         })
     }
 }
