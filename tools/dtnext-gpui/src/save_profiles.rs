@@ -62,7 +62,22 @@ impl Slot {
         })
     }
 
+    pub(crate) fn ensure_not_hosted(&self, repo: &Path) -> Result<()> {
+        let host = self.work_dir(repo).join("host.lock");
+        if host.try_exists()? {
+            ensure!(host.canonicalize()? == host && host.is_file(), "托管锁路径异常");
+            let mut opts = OpenOptions::new();
+            opts.read(true);
+            #[cfg(windows)]
+            opts.share_mode(0);
+            let file = opts.open(host).context("此档仍在托管中，请在服务页接回后正常停服")?;
+            file.try_lock().context("此档仍有服务占用")?;
+        }
+        Ok(())
+    }
+
     fn idle_lease(&self, repo: &Path) -> Result<Option<fs::File>> {
+        self.ensure_not_hosted(repo)?;
         let lock_path = self.work_dir(repo).join("launcher.lock");
         if !lock_path.try_exists()? {
             return Ok(None);

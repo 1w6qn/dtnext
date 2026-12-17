@@ -494,7 +494,7 @@ impl Desktop {
         let mut auto_match = None;
         if self.connections.target == LaunchTarget::Local {
             if self.external_server.is_some() {
-                return (Next::ExistingServer, "查看已有服务器", "本机服务已在其他窗口运行。要更换服务，请先在原窗口正常停服。".into());
+                return (Next::ExistingServer, "查看已有服务器", "本机服务已在运行。可查看所属存档与版本，或接回匹配的托管实例。".into());
             }
             if self.service.as_ref().is_some_and(|s| s.stopping) {
                 return (Next::StopService, "正在停服…", self.service_status.clone());

@@ -696,13 +696,8 @@ impl Desktop {
         if self.tasks.busy() {
             return;
         }
-        if let Some(service) = &mut self.service {
-            service.stop();
-            self.saves.invalidate_preview();
-            self.local_status = service_status::Status::new(service_status::State::Stopping);
-            self.discard_inactive_server_query();
-            self.service_status = "正在正常停服并保存快照…".into();
-            cx.notify();
+        if self.service.is_some() {
+            self.preview_service_stop(cx);
             return;
         }
         let result = (|| -> Result<_> {
@@ -735,15 +730,21 @@ impl Desktop {
                 self.allow_save_writes,
             )
         })();
+        self.watch_local_service(result, cx);
+    }
+
+    fn watch_local_service(&mut self, result: Result<service::LocalService>, cx: &mut Context<Self>) {
         match result {
             Ok(service) => {
                 self.saves.invalidate_preview();
                 self.set_service_log(&service);
                 self.service_status = format!(
-                    "进程已启动 · 游戏端口 {} · 管理端口 {}",
-                    self.value(Field::GamePort, cx),
-                    self.value(Field::ManagePort, cx)
+                    "正在核对服务 · 游戏端口 {} · 管理端口 {}。关闭工具箱后仍将托管。",
+                    service.game_port, service.manage_port,
                 );
+                self.external_server = None;
+                self.server_watch.choices.clear();
+                self.server_watch.selected = None;
                 let service_id = service.id();
                 self.server_watch.restart(service_status::Discovery::Idle);
                 self.local_status = service_status::Status::new(service_status::State::Starting);
@@ -760,14 +761,14 @@ impl Desktop {
                             if service.id() != service_id { return false; }
                             match service.status() {
                                 Ok(None) => true,
-                                Ok(Some(state)) => {
-                                    ui.service_status = if service.stopping && state.success() {
-                                        "已停服；服务已正常退出。".into()
+                                Ok(Some(clean)) => {
+                                    ui.service_status = if clean {
+                                        "已完成存档落盘并停服。".into()
                                     } else {
-                                        format!("服务已退出：{state}。请查看服务日志。")
+                                        "进程已退出，没有收到完整保存回执。请检查服务日志。".into()
                                     };
                                     ui.local_status = service_status::Status::new(
-                                        if service.stopping && state.success() { service_status::State::Stopped } else { service_status::State::Failed }
+                                        if clean { service_status::State::Stopped } else { service_status::State::Failed }
                                     );
                                     ui.service = None;
                                     ui.discard_inactive_server_query();
@@ -971,15 +972,8 @@ fn run() -> Result<()> {
                                     cx.notify();
                                     return false;
                                 }
-                                if let Some(service) = &mut ui.service {
-                                    service.stop();
-                                    ui.local_status = service_status::Status::new(service_status::State::Stopping);
-                                    ui.discard_inactive_server_query();
-                                    ui.service_status =
-                                        "正在保存快照。服务退出后再关闭窗口。".into();
-                                    cx.notify();
-                                    return false;
-                                }
+                                // Owned server holds its own lease. Only an explicit, confirmed
+                                // stop asks it to flush; closing the window simply releases UI control.
                                 true
                             })
                             .unwrap_or(true)
