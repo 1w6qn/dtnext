@@ -16,6 +16,8 @@ use dtnext_rules::building_timeline::{self as building, BuildingTickResources, C
 
 mod boost;
 mod candidates;
+mod daily;
+pub use daily::DailyOptions;
 mod history;
 use history::History;
 mod model;
@@ -64,6 +66,8 @@ pub struct Options {
     pub room_production: BTreeMap<String, Production>,
     pub change_staff: bool,
     pub locked_rooms: BTreeSet<String>,
+    #[serde(skip_serializing_if = "DailyOptions::is_empty")]
+    pub daily: DailyOptions,
     pub max_staff_rooms_per_shift: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_total_staff_room_changes: Option<usize>,
@@ -97,6 +101,7 @@ impl Default for Options {
             room_production: BTreeMap::new(),
             change_staff: true,
             locked_rooms: BTreeSet::new(),
+            daily: DailyOptions::default(),
             max_staff_rooms_per_shift: None,
             max_total_staff_room_changes: None,
             orundum: None,
@@ -405,10 +410,14 @@ impl Model<'_> {
     }
 
     fn rank(&self, node: &Node, terminal: bool) -> candidates::Rank {
+        let effort = i128::from(self.options.daily.cost_per_room) * node.staff_room_changes as i128;
         if terminal {
-            return self.terminal_rank(node.lmd, node.exp, node.drones, node.changes, node.bars);
+            let mut rank = self.terminal_rank(node.lmd, node.exp, node.drones, node.changes, node.bars);
+            rank.0 -= effort;
+            return rank;
         }
         let (main, secondary, tertiary) = self.score(node.lmd, node.exp);
+        let main = main - effort;
         // 相同目标收益时，仍优先缩小最低收益缺口。
         let remaining = -i128::from(self.options.min_exp.saturating_sub(node.exp).max(0))
             - i128::from(self.options.min_lmd.saturating_sub(node.lmd).max(0));
@@ -449,7 +458,7 @@ impl Model<'_> {
         let strategies: Vec<_> = self
             .rooms
             .iter()
-            .filter(|r| r.kind == "TRADING")
+            .filter(|r| r.kind == "TRADING" && !self.options.daily.fixed_trades.contains(&r.id))
             .filter(|r| {
                 self.options
                     .orundum
@@ -533,6 +542,9 @@ impl Model<'_> {
                 .filter(|id| !occupied.contains_key(id));
             if r.kind != "DORMITORY" {
                 for place in &mut fresh {
+                    if self.options.daily.locked_staff.contains(place) {
+                        continue;
+                    }
                     let low_mood = *place < 0
                         || state
                             .get_f64(&["building", "chars", &place.to_string(), "ap"])
@@ -557,7 +569,9 @@ impl Model<'_> {
                     }
                 }
             }
-            let mut positions: Vec<_> = (0..team.len()).collect();
+            let mut positions: Vec<_> = (0..team.len())
+                .filter(|&pos| !self.options.daily.locked_staff.contains(&team[pos]))
+                .collect();
             positions.sort_by_key(|&pos| {
                 let id = team[pos];
                 (
@@ -592,7 +606,8 @@ impl Model<'_> {
                     row[index].push(actions);
                 }
             }
-            if r.kind == "TRADING" && team.len() >= 2 && team[0] > 0 && team[1] > 0 {
+            if r.kind == "TRADING" && team.len() >= 2 && team[0] > 0 && team[1] > 0
+                && !team[..2].iter().any(|id| self.options.daily.locked_staff.contains(id)) {
                 team.swap(0, 1);
                 row[index].push(vec![Action::Assign(r.id.clone(), team)]);
             }
@@ -828,6 +843,9 @@ impl Model<'_> {
                 applied.push(action.json(self.input_capacity));
                 if let Some(before) = before {
                     let after = Self::staff_rosters(state);
+                    if !self.options.daily.preserves_staff(&before, &after) {
+                        return Ok(false);
+                    }
                     staff_rooms.extend(
                         before
                             .into_iter()
@@ -986,7 +1004,7 @@ impl Model<'_> {
             };
             let available = allowance
                 .saturating_sub(next.drones)
-                .min(drone_balance(state))
+                .min(drone_balance(state).saturating_sub(self.options.daily.reserve_drones).max(0))
                 .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
             let mut used = 0;
             if available > 0
@@ -1346,6 +1364,8 @@ pub(crate) fn solve(
     check: Check,
 ) -> Result<SolvedPlan> {
     options.validate()?;
+    ensure!(options.daily.is_empty() || matches!(&check, Check::None),
+        "日常锁定、无人机保留量和操作权重不参与最优性核验");
     let mut state = snapshot.fork();
     ensure!(
         state.contains(&["building"]) && state.get_str(&["status", "uid"]).is_some(),
@@ -1463,6 +1483,8 @@ pub(crate) fn solve(
     let objective = model.rank(&best, true).0;
     let mut details = with_details.then(|| json!({
         "objectiveValue": objective,
+        "grossObjective": model.score(best.lmd, best.exp).0,
+        "roomChangePenalty": i128::from(options.daily.cost_per_room) * best.staff_room_changes as i128,
         "method": if proof.is_some() { "joint_schedule_enumeration" } else { "bounded_beam_real_rules" },
         "provenOptimal": proof.as_ref().is_some_and(|p| p.complete),
         "replay": {"verified":true, "scope":"offline_building_rules", "best":replay},
