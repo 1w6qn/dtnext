@@ -2042,6 +2042,14 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
+    if !campaign_entry
+        && matches!(pending["entry"].as_str(), Some("quest" | "standard"))
+        && archive::origin_matches(&pending["replayOrigin"], package) == Some(false)
+    {
+        return Err(RuleError::bad_request(
+            "当前内容与开战版本不同，未结算或发奖。请恢复开战时的资源和自定义内容，再提交本场。",
+        ));
+    }
     if crate::boss_rush::stage_belongs(package, &stage_id)
         || crate::act_dp::stage_belongs(package, &stage_id)
         || crate::football::stage_belongs(package, &stage_id)

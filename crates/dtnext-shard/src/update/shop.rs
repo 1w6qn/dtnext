@@ -26,6 +26,15 @@ impl PlayerUpdate<TemplateShopPurchase, TemplateShopBuyOutcome> {
 }
 
 impl ShardWorker {
+    fn require_shop_release(&self) -> Result<(), ShardError> {
+        if self.resources.shop_release_match == Some(false) {
+            return Err(dtnext_rules::RuleError::bad_request(
+                "商店配置库和服务内容包不属于同一发布，未扣款。请恢复同版资源与配置后重新读取货架。",
+            ).into());
+        }
+        Ok(())
+    }
+
     fn purchase_shop_good(
         &mut self,
         uid: &str,
@@ -51,6 +60,11 @@ impl ShardWorker {
             }
         }
         command.check_goods(|id| self.require_purchase_allowed(uid, id, false))?;
+        if matches!(&command, ShopPurchase::Store { .. } | ShopPurchase::FurniGood { .. }
+            | ShopPurchase::FurniGroup { .. } | ShopPurchase::Skin { .. })
+        {
+            self.require_shop_release()?;
+        }
         let shop = self.resources.shop.clone().unwrap_or_default();
         let gacha = self.resources.gacha.clone();
         let voucher = self.resources.voucher.clone();
@@ -77,6 +91,7 @@ impl ShardWorker {
         project: Project<TemplateShopBuyOutcome>,
     ) -> ShardResult {
         self.require_purchase_allowed(uid, &command.good_id, false)?;
+        self.require_shop_release()?;
         let tables = self.resources.template_shop.clone()
             .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
         self.commit_update(uid, now, operation, project, |player, package| {
