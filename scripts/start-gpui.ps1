@@ -5,7 +5,7 @@ param(
     [string]$GameDir, [string]$InstallStatePath, [string]$Package, [string]$ServerExe,
     [string]$AssetRoot, [string]$HistoryRoot, [string]$MainWorkDir,
     [ValidateRange(5,180)][int]$StartupTimeoutSeconds = 45,
-    [string]$ReleaseRoot, [switch]$Maxed = $true, [string]$RegulationPath,
+    [string]$ReleaseRoot, [switch]$Maxed, [string]$RegulationPath,
     [ValidateRange(1024,65535)][int]$GamePort = 18443,
     [ValidateRange(1024,65535)][int]$ManagePort = 18444
 )
