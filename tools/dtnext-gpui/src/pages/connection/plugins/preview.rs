@@ -71,7 +71,7 @@ fn chip(p: Palette, title: &'static str) -> Div {
         .child(title)
 }
 
-fn anchored(p: Palette, native: Div, label: Div, side: &str) -> Div {
+fn anchored(native: Div, label: Div, side: &str) -> Div {
     let root = div().min_w_0().flex().flex_wrap().gap_1();
     match side {
         "left" | "left-middle" => root.items_center().child(label).child(native),
@@ -116,7 +116,6 @@ pub(super) fn sample(view: &PluginView, row: &PluginRow, p: Palette) -> Option<D
                         .child("DPS 80 · HPS 12"),
                 );
             anchored(
-                p,
                 chip(p, "击杀  8 / 32"),
                 annotation,
                 row.option("position", "left-below"),
@@ -136,7 +135,6 @@ pub(super) fn sample(view: &PluginView, row: &PluginRow, p: Palette) -> Option<D
                 .child("800 / 1200");
             if row.id == "enemy-inspector" {
                 anchored(
-                    p,
                     hp,
                     chip(p, "攻击 290 · 防御 80"),
                     row.option("position", "right-top"),

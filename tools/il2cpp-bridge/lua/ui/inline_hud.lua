@@ -766,6 +766,7 @@ local function stillHidden(entry)
 end
 function H:closeSettings()
   local old=self.lease; self.lease=nil
+  if self.M.CaptureGameBindings then self.M:CaptureGameBindings(nil) end
   self.settingsOpen=nil;self.waitSettings=nil;self.settingDeadline=nil;self.requestedPage=nil
   self.next=0
   if self.M.root or self.M.visible then self.M:Unmount() end
@@ -810,7 +811,10 @@ function H:settings()
     local kind=typeAt('UI.Setting.PCKeySettingView')
     local view=kind and host.gameObject:GetComponentInChildren(typeof(kind),true)
     local go=get(view,'gameObject')
-    if B.alive(go) and go~=host.gameObject and go.activeSelf then contents[1]=go end
+    if B.alive(go) and go~=host.gameObject and go.activeSelf then
+      if self.M.CaptureGameBindings then self.M:CaptureGameBindings(view) end
+      contents[1]=go
+    end
   end
   if #contents==0 then
     if now>self.settingDeadline then self:closeSettings() end
