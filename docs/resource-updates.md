@@ -2,7 +2,7 @@
 
 若需要按 Git 提交查找旧关卡、旧表或已删除路径，见[国服资源历史索引](../tools/resource-history/README.md)。该索引仅供追溯，不参与运行时发布。
 
-`data-package update` 将官方 Excel 与辅助 JSON 构建成不可变资源发布，验签并核对所有引用后原子切换 `current.json`。服务端启动时更新并校验发布，再把商店、卡池等资源以一笔事务导入配置库。运行中的服务继续使用启动时的数据，重启后应用新发布。
+`data-package update` 将官方 Excel 与辅助 JSON 构建成不可变资源发布，验签并核对所有引用后原子切换 `current.json`。服务端默认使用模板中指定的本机资源库，启动时校验已有发布，再把商店、卡池等资源以一笔事务导入配置库。运行中的服务继续使用启动时的数据，重启后应用新发布。
 
 ## 发布发现与内容包读取
 
@@ -87,19 +87,21 @@ $plan | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 run/resource-plan.
 
 `--resource-release <ID>` 从同一资源库直接读取并完整验证候选或旧发布，不读取或替换 `current.json`，也不运行启动更新器。沿用该参数运行 `--check-asset-distribution` 可以对固定发布再次做离线验证。只需生成候选、无需按服务配置检查分发时，可直接调用 `data-package prepare --config ...`。原 `data-package update` 仍会更新磁盘指针，只在确实要走指针式发布时使用。
 
-运行配置中的 `[resource_update]`：
+模板显式关闭启动更新（`on_start = false`）。没有可信签名源时，用以上准备命令和 `--resource-release` 选择已核验的版本。需要在服务启动时自动更新的维护者，先按[信任配置](#候选与信任边界)填好发布者公钥和签名来源，再在自己的 `[resource_update]` 中设 `on_start = true`。升级不会覆盖已有配置。
+
+运行配置中的 `[resource_update]`（下表为字段省略时的默认值）：
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `config` | `config/resources.toml` | 传给更新器的配置路径 |
 | `root` | `data/resources` | 服务端读取发布的位置，须与更新器输出一致 |
-| `on_start` | `true` | 启动时执行更新器；设为 false 仅加载现有发布 |
+| `on_start` | `true` | 启动时执行更新器；当前模板显式为 `false`，仅加载已有发布 |
 | `required` | `false` | true 时更新失败或没有发布则拒绝启动 |
 | `updater` | 服务端同目录 `data-package(.exe)` | 可显式指定更新器路径 |
 
 删除 `[resource_update]` 则保持原有加载行为。配置中的路径按服务端工作目录解析；更新器 TOML 内的路径按该 TOML 所在目录解析。
 
-默认更新失败会继续使用调用更新器前已校验的发布；首次无发布则使用原 `package` 和迁移源。已经存在但损坏的发布会明确阻止启动。显式 `--package` 必须与发布包指向同一目录，避免把新商店／卡池配置搭配旧表；要固定旧包可禁用整个资源发布接线。
+开启启动更新但没有设为必需时，更新失败会继续使用调用更新器前已校验的发布；首次无发布则使用原 `package` 和迁移源。已经存在但损坏的发布会明确阻止启动。显式 `--package` 必须与发布包指向同一目录，避免把新商店／卡池配置搭配旧表；要固定旧包可禁用整个资源发布接线。
 
 ## Excel 来源与校验
 
