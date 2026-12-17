@@ -15,7 +15,16 @@ impl Daily {
             .collect()
     }
 
-    fn continuation(&self, current: bool) -> Option<Value> {
+    fn checked(&self, at: i64) -> Vec<Value> {
+        self.assignments(at)
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| self.actual.contains(index))
+            .map(|(_, action)| action.clone())
+            .collect()
+    }
+
+    fn continuation(&self, current: bool, manual: bool) -> Option<Value> {
         let report = &self.report;
         let at = self.visits.get(self.index)?.0;
         let remaining = self
@@ -53,13 +62,11 @@ impl Daily {
                     }
                 }
             }
-            let actual = self
-                .assignments(at)
-                .into_iter()
-                .enumerate()
-                .filter(|(i, _)| self.actual.contains(i))
-                .map(|(_, action)| action)
-                .collect::<Vec<_>>();
+            let actual = if manual {
+                self.picker.changes.clone()
+            } else {
+                self.checked(at)
+            };
             frames.insert(at, json!({"at":at, "settle":[], "start":actual}));
         }
         Some(json!({
@@ -71,13 +78,13 @@ impl Daily {
 }
 
 impl Desktop {
-    fn continue_daily(&mut self, current: bool, cx: &mut Context<Self>) {
+    pub(super) fn continue_daily(&mut self, current: bool, cx: &mut Context<Self>) {
         if self.tasks.busy() {
             return;
         }
         let Some(request) = self
             .current_daily()
-            .and_then(|plan| plan.continuation(current))
+            .and_then(|plan| plan.continuation(current, self.planner.panel == 5))
         else {
             return;
         };
@@ -121,7 +128,17 @@ impl Desktop {
                     }))
                 }))
             ))
-            .child(div().text_sm().child("如果换的是其他人、已经交单或游戏存档已更新，用最新存档续排。为避免重复花费，不重发固定无人机和搓玉预算。"))
+            .child(div().flex().child(button("resume-custom", "补记其他换人", false,
+                enabled && count > 0 && plan.report["staffClasses"].is_object())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(plan) = &mut this.planner.daily {
+                        plan.picker = Default::default();
+                        plan.picker.changes = plan.checked(at);
+                        this.planner.panel = 5;
+                    }
+                    cx.notify();
+                }))))
+            .child(div().text_sm().child("已经交单、收货或游戏存档已更新时，用最新存档续排。为避免重复花费，不重发固定无人机和搓玉预算。"))
             .child(div().flex().child(button("resume-current", "以实际存档续排", false, enabled && count > 0)
                 .on_click(cx.listener(|this, _, _, cx| this.continue_daily(true, cx)))))
     }

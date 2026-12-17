@@ -1501,6 +1501,7 @@ pub(crate) fn solve(
             .map_err(|e| anyhow::anyhow!("baseline failed offline replay: {e:#}"))?;
     }
     let objective = model.rank(&best, true).0;
+    let roster = (with_details && options.daily.timeline).then(|| model.staff_classes(&opening));
     let mut details = with_details.then(|| json!({
         "objectiveValue": objective,
         "grossObjective": model.score(best.lmd, best.exp).0,
@@ -1512,7 +1513,7 @@ pub(crate) fn solve(
         "savedBuildingTs": clock.or_else(|| snapshot.fork().get_i64(&["status", "lastRefreshTs"])),
         "droneCapacity": opening.fork().get_i64(&["building", "status", "labor", "maxValue"]),
         "openingRooms": model.rooms.iter().map(|room| json!({
-            "slot": room.id, "kind": room.kind,
+            "slot": room.id, "kind": room.kind, "seats": room.seats,
             "occupants": room_ids(&mut opening.fork(), &room.id),
             "formula": current_formula(&mut opening.fork(), &room.id)
         })).collect::<Vec<_>>(),
@@ -1524,13 +1525,16 @@ pub(crate) fn solve(
         "snapshotOpeningDrones": opening_drones, "planOpeningDrones": opening_drones,
         "goldFormulaId": model.gold_formula,
         "baseline": baseline.period_json(finish - start), "best": best.period_json(finish - start),
-        "assignedNames": best.assigned_names(snapshot, package),
+        "assignedNames": best.assigned_names(snapshot, package, roster.iter().flat_map(|r| r.keys().copied())),
         "improvementLmd": best.lmd.saturating_sub(baseline.lmd),
         "improvementExp": best.exp.saturating_sub(baseline.exp),
         "improvementOrundum": best.orundum.saturating_sub(baseline.orundum),
         "experienceFormulaId": model.exp_formula, "configuration": &options
     }));
     if let Some(report) = details.as_mut() {
+        if let Some(roles) = roster {
+            report["staffClasses"] = json!(roles);
+        }
         if options.daily.timeline || options.orundum.is_some() {
             report["orundumCatalog"] = model.orundum_catalog(&opening, &best);
         }

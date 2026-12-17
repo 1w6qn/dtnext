@@ -5,6 +5,7 @@ use serde_json::Value;
 mod daily;
 mod jade;
 mod locks;
+mod picker;
 mod resume;
 mod timeline;
 
