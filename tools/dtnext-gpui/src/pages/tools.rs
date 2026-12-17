@@ -14,16 +14,17 @@ impl Desktop {
         );
         div().flex().flex_col().gap_3().child(nav)
             .child(if self.replay_import { self.official_import_card(false, cx) } else { self.render_local_replay(cx) })
+            .when(!self.replay_import, |view| view.child(self.event_player(cx)))
     }
 
     fn render_local_replay(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        card(cx, "战斗回放检查",
-            "读取本机规划、Journal 或原生报告；只展示已保存结果，不重放、不提交结算。",
+        card(cx, "本机回放",
+            "播放 DTNext 无声录屏，或按事件浏览已保存的作战记录。无需启动游戏，不提交结算。",
         )
-        .child(self.row("JSON 文件", Field::Replay, Some(("pick-replay", false)), cx))
+        .child(self.row("JSON / AVI", Field::Replay, Some(("pick-replay", false)), cx))
         .child(
-            button("replay", "读取并分析", true, !busy)
+            button("replay", "打开回放", true, !busy)
                 .on_click(cx.listener(|this, _, _, cx| this.replay(cx))),
         )
     }
