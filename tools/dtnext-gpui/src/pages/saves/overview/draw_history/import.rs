@@ -4,7 +4,7 @@ use super::{DrawBatch, DrawOperator};
 use crate::{backend, path_text};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PULLS: usize = 20_000;
@@ -13,16 +13,21 @@ const MAX_GAPS: usize = 128;
 
 pub(super) struct Import {
     pub(super) history: Vec<DrawBatch>,
+    pub(super) pools: BTreeMap<String, String>,
+    pub(super) details: Vec<String>,
     pub(super) coverage: Option<(i64, i64)>,
     pub(super) gaps: Vec<(i64, i64)>,
     pub(super) uncertain_order: bool,
 }
 
+// Reject out-of-range timestamps before consulting the system time zone.
+pub(super) fn valid(value: i64) -> bool {
+    (1..=253_402_214_399).contains(&value)
+}
+
 pub(super) fn time(value: i64) -> Option<chrono::DateTime<chrono::Local>> {
-    (value > 0).then_some(())?;
-    let t = chrono::DateTime::from_timestamp(value, 0)?;
-    // Keep conversion into local civil time away from chrono's extremes.
-    (value <= 253_402_214_399).then(|| t.with_timezone(&chrono::Local))
+    valid(value).then_some(())?;
+    chrono::DateTime::from_timestamp(value, 0).map(|t| t.with_timezone(&chrono::Local))
 }
 
 fn stamp(v: &Value) -> Result<i64> {
@@ -35,7 +40,7 @@ fn stamp(v: &Value) -> Result<i64> {
     } else {
         n
     };
-    ensure!(time(seconds).is_some(), "时间超出范围");
+    ensure!(valid(seconds), "时间超出范围");
     Ok(seconds)
 }
 
@@ -175,7 +180,7 @@ pub(super) fn read(path: &Path) -> Result<Import> {
     }
     let mut history = Vec::with_capacity(rows.len());
     let mut pulls = 0;
-    let mut pools = std::collections::BTreeSet::new();
+    let mut pools = BTreeMap::new();
     for (index, v) in rows.iter().enumerate() {
         let entry = batch(v).with_context(|| format!("第 {} 批格式不正确", index + 1))?;
         pulls += entry.chars.len();
@@ -186,7 +191,9 @@ pub(super) fn read(path: &Path) -> Result<Import> {
             "第 {} 批与声明的时间范围或缺失区间冲突",
             index + 1
         );
-        pools.insert(super::pool_key(&entry));
+        pools
+            .entry(super::pool_key(&entry))
+            .or_insert_with(|| entry.pool_name.clone());
         ensure!(pools.len() <= MAX_POOLS, "卡池数量超限");
         history.push(entry);
     }
@@ -194,10 +201,14 @@ pub(super) fn read(path: &Path) -> Result<Import> {
     // cannot establish their order, so do not derive a streak from them.
     history.sort_by_key(|row| row.ts);
     let uncertain_order = history.windows(2).any(|pair| pair[0].ts == pair[1].ts);
-    Ok(Import {
+    let mut loaded = Import {
         history,
+        pools,
         coverage,
         gaps,
         uncertain_order,
-    })
+        details: Vec::new(),
+    };
+    loaded.details = super::coverage::details(&loaded.history, Some(&loaded));
+    Ok(loaded)
 }

@@ -179,6 +179,9 @@ impl Desktop {
                 );
             }
             Source::Local => {
+                if lib.reader.active() {
+                    return panel.child(card(cx, "本机寻访", "正在读取所选存档。"));
+                }
                 let Some(v) = lib.overview.as_ref() else {
                     return panel.child(card(
                         cx,
@@ -298,14 +301,19 @@ impl Desktop {
         let lib = &self.saves.library;
         let state = &lib.draw_sources;
         let p = self.appearance.palette();
-        let mut pools = BTreeMap::new();
-        for entry in history {
-            pools
-                .entry(pool_key(entry))
-                .or_insert_with(|| entry.pool_name.clone());
-        }
+        let mut local = BTreeMap::new();
+        let pools = if let Some(src) = file {
+            &src.pools
+        } else {
+            for entry in history {
+                local
+                    .entry(pool_key(entry))
+                    .or_insert_with(|| entry.pool_name.clone());
+            }
+            &local
+        };
         let mut options = vec![(None, "全部卡池".to_owned(), true)];
-        for (key, name) in &pools {
+        for (key, name) in pools {
             let label = key.strip_prefix("id:").map_or_else(
                 || format!("{name} · 无池编号"),
                 |id| format!("{name} · {id}"),
@@ -330,10 +338,13 @@ impl Desktop {
                     .is_none_or(|n| entry.ts > now - n * 86400 && entry.ts <= now)
             })
             .filter(|entry| {
-                state
-                    .pool
-                    .as_ref()
-                    .is_none_or(|pool| pool == &pool_key(entry))
+                state.pool.as_ref().is_none_or(|pool| {
+                    if entry.pool_id.is_empty() {
+                        pool.strip_prefix("name:") == Some(entry.pool_name.as_str())
+                    } else {
+                        pool.strip_prefix("id:") == Some(entry.pool_id.as_str())
+                    }
+                })
             })
             .collect();
         let pulls: usize = selected.iter().map(|entry| entry.chars.len()).sum();
@@ -342,7 +353,8 @@ impl Desktop {
             .iter()
             .copied()
             .filter(|entry| {
-                matches_query(&query, &entry.pool_id, &entry.pool_name)
+                query.trim().is_empty()
+                    || matches_query(&query, &entry.pool_id, &entry.pool_name)
                     || entry
                         .chars
                         .iter()
@@ -415,7 +427,10 @@ impl Desktop {
                 coverage::extent(history)
             )));
         if state.details {
-            let rows = coverage::details(history, file);
+            let rows = file.map_or_else(
+                || coverage::details(history, None),
+                |src| src.details.clone(),
+            );
             return panel.child(bounded_results(
                 ("draw-coverage-lines", 0),
                 div()
@@ -426,12 +441,16 @@ impl Desktop {
             ));
         }
         let scope = coverage::estimate(&selected, file, now);
+        let period = state.days.map_or_else(
+            || "范围内".to_owned(),
+            |d| format!("{} 起", coverage::label(now - d * 86400)),
+        );
         panel = panel
             .child(
                 div()
                     .text_sm()
                     .text_color(p.muted)
-                    .child(format!("范围内 {pulls} 抽 · {scope}")),
+                    .child(format!("{period} {pulls} 抽 · {scope}")),
             )
             .child(div().w_full().child(Input::new(&lib.draw_query).w_full()));
         let mut list = div().flex().flex_col().gap_2();
