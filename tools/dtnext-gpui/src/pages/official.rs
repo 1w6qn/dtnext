@@ -20,7 +20,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use serde_json::Value;
 
-const OFFICIAL_GACHA_HISTORY: &str = "https://ak.hypergryph.com/user/headhunting";
+pub(crate) const OFFICIAL_GACHA_HISTORY: &str = "https://ak.hypergryph.com/user/headhunting";
 
 use crate::{
     Desktop, Field, Page, backend, path_text,
@@ -465,9 +465,9 @@ impl Desktop {
         if let Some(pools) = value["gacha"].as_array() {
             for pool in pools.iter().filter(|pool| pool["open"] == true).take(3) {
                 lines.push(format!(
-                    "卡池 {} · 已抽 {}{}",
+                    "卡池 {} · {}{}",
                     pool["name"].as_str().unwrap_or("—"),
-                    count(pool, "pulls"),
+                    draw_count(pool),
                     pity(pool)
                 ));
             }
@@ -627,8 +627,8 @@ impl Desktop {
         }
         let view = view.when(tab == OfficialTab::Gacha, |v| v.child(card(
             cx,
-            "历史寻访记录",
-            "在鹰角官网登录后，可查询近 90 天的逐抽记录，最近 30 分钟的结果可能尚未显示。",
+            "外部查询 · 官服网页",
+            "近 90 天是查询窗口，不是完整历史。更早记录未知，最近 30 分钟可能延迟。网页结果不会并入本机或导入记录。",
         )
         .child(
             button("official-gacha-history", "查询官服寻访记录 ↗", true, true)
@@ -706,8 +706,8 @@ impl Desktop {
         if tab == OfficialTab::Gacha {
             let pools = card(
                 cx,
-                "卡池",
-                "本区显示保底计数，逐抽记录请用上方官网入口。导出的卡池详情可用于本机私服资源准备。",
+                "官服同步 · 卡池计数快照",
+                "仅列本次同步的前 6 个卡池，保障计数只适用对应池的规则，不是逐抽记录，也不预测下次六星。",
             );
             let pools = match account["gacha"].as_array() {
                 Some(list) if !list.is_empty() => {
@@ -727,13 +727,13 @@ impl Desktop {
                                         .child(pool["name"].as_str().unwrap_or("—").to_owned()),
                                 )
                                 .child(div().text_sm().text_color(p.muted).child(format!(
-                                    "{}已抽 {}{}",
+                                    "{}{}{}",
                                     match pool["open"].as_bool() {
                                         Some(true) => "开放中 · ",
                                         Some(false) => "已结束 · ",
                                         None => "",
                                     },
-                                    count(pool, "pulls"),
+                                    draw_count(pool),
                                     pity(pool)
                                 ))),
                         );
@@ -744,7 +744,7 @@ impl Desktop {
                     div()
                         .text_sm()
                         .text_color(p.muted)
-                        .child("这次同步没有卡池保底记录。"),
+                        .child("本次同步没有卡池计数，不能据此认定零抽。"),
                 ),
             };
             let pools = pools.child(
@@ -808,9 +808,13 @@ impl Desktop {
     }
 }
 
+fn draw_count(pool: &Value) -> String {
+    pool["pulls"].as_u64().map_or_else(|| "次数未知".into(), |n| format!("已抽 {n}"))
+}
+
 fn pity(pool: &Value) -> String {
-    match pool["attain6Count"].as_i64() {
-        Some(count) => format!(" · 首六星保障已计入 {count} 次"),
+    match pool["attain6Count"].as_u64() {
+        Some(count) => format!(" · 本池首六星保障计数 {count}"),
         None => String::new(),
     }
 }
