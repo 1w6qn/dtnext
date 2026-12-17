@@ -30,7 +30,12 @@ pub(super) fn period(report: &Value) -> String {
             .unwrap_or_else(|| "未知".into())
     };
     format!(
-        "存档时钟 {} · 计划 {} 至 {}",
+        "{} {} · 计划 {} 至 {}",
+        if report["liveStateVersion"].is_u64() {
+            "在线快照"
+        } else {
+            "存档时钟"
+        },
         date("savedBuildingTs"),
         date("startTs"),
         date("endTs")
