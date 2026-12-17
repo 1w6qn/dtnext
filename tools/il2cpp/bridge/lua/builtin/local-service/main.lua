@@ -303,9 +303,12 @@ function M:checkRouteOwnership()
   end
   return true
 end
-function M:disable()
+function M:checkCanDisable()
   if self.loginStarted then error('本地会话已开始；请正常退出客户端后切换服务，避免混用登录态',0) end
   self:checkRouteOwnership()
+end
+function M:disable()
+  self:checkCanDisable()
   self.enabled=false; self.ready=false
   self:releaseLocalIdentity()
   self.storyMedalsPending=nil; self.storyMedalsShown=nil; self.storyMedalToastError=nil

@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 
-use crate::plugin::{BuiltinPlugin, EventFilter, PluginHost};
+use crate::plugin::{BuiltinPlugin, PluginHost};
 
 /// 窗口前台时，快捷键与指针使用相同的输入轮询。
 const TICK_MS: u64 = 16;
@@ -374,39 +374,21 @@ impl InputState {
 
 /// 把新事件喂给叠加层。
 fn feed_events(host: &PluginHost, seq: &mut u64) {
-    let (events, _last_seq, _dropped, _emitted) = host.events(EventFilter {
-        since: Some(*seq),
-        limit: Some(MAX_FEED_PER_TICK * 2),
-        ..Default::default()
+    let (events, cursor, _, _) = host.event_page(Some(*seq), MAX_FEED_PER_TICK, |event| {
+        !event.plugin.eq_ignore_ascii_case("overlay")
+            && matches!(
+                event.kind.as_str(),
+                "log" | "warning" | "error" | "status" | "lua"
+            )
     });
-    let mut fed = 0usize;
-    let mut fed_seq = *seq;
-    let mut batch = Vec::new();
+    let mut batch = Vec::with_capacity(events.len());
     for event in &events {
-        if event.plugin.eq_ignore_ascii_case("overlay") {
-            fed_seq = event.seq;
-            continue;
-        }
-        if !matches!(
-            event.kind.as_str(),
-            "log" | "warning" | "error" | "status" | "lua"
-        ) {
-            fed_seq = event.seq;
-            continue;
-        }
-        if fed >= MAX_FEED_PER_TICK {
-            break;
-        }
         batch.push(format!(
             "{{{}, {}}}",
             lua_quote(&event.kind),
             lua_quote(&truncate_line(&event.text))
         ));
-        fed += 1;
-        fed_seq = event.seq;
     }
-    // 只推进到「真正喂过」的事件：被 MAX_FEED_PER_TICK 截断的那些下一轮再喂，
-    // 否则开启瞬间的一批日志会永远丢掉。
     if !batch.is_empty() {
         if !enqueue_internal(
             format!(
@@ -417,9 +399,9 @@ fn feed_events(host: &PluginHost, seq: &mut u64) {
         ) {
             return;
         }
-        FED.fetch_add(fed as u64, Ordering::Relaxed);
+        FED.fetch_add(batch.len() as u64, Ordering::Relaxed);
     }
-    *seq = fed_seq;
+    *seq = cursor;
 }
 
 fn run(host: Arc<PluginHost>, stop: Arc<AtomicBool>) {

@@ -30,19 +30,19 @@ local function changed(self)
   self.revision=self.revision+1
 end
 
-local function active(p)
-  return p and not p.busy and not p.cleanupPending and not p.error
+local function available(p,forCleanup)
+  return p and not p.busy and not p.cleanupPending and (forCleanup or not p.error)
 end
 
 -- Keep the instance and its dependency edges until stop has actually succeeded.
 local function stopLocal(self,id)
   local p=self.localPlugins[id]
   if p.busy then return false,'local plugin lifecycle in progress: '..id end
-  p.busy=true
+  p.busy='stop'
   local ok,err=self:Invoke(p.instance,'stop')
   p.busy=nil
   if ok then
-    self.localPlugins[id]=nil
+    self.localPlugins[id],self.polling[id]=nil,nil
     self.localOrder=nil
   else
     p.cleanupPending=true
@@ -63,7 +63,7 @@ local function startLocal(self,id,p)
   if self.localPlugins[id] then return false,'local plugin is still registered: '..id end
   self.localPlugins[id]=p
   self.localOrder=nil
-  p.busy=true
+  p.busy='start'
   local ok,result=self:Invoke(p.instance,'start')
   if ok then ok,result=self:Call(readExports,p.instance) end
   p.busy=nil
@@ -95,7 +95,12 @@ end
 M.StopLocalPlugins=lifecycle(stopLocalPlugins)
 
 local function shutdown(self)
-  -- A local session cannot safely switch its routes after login starts.
+  -- A refusal before cleanup must leave the live session and its polling intact.
+  local service=self.instances['local-service']
+  if service then
+    local allowed,reason=self:Invoke(service,'checkCanDisable')
+    if not allowed then return false,'local-service: '..reason end
+  end
   local ok,err=self:StopBuiltin('local-service')
   if not ok then return false,'local-service: '..err end
   ok,err=stopLocalPlugins(self)
@@ -166,7 +171,7 @@ M.ReplaceBuiltin=lifecycle(function(self,id,source)
   ok,err=self:Apply(id)
   if ok then return true end
   self.rollback[id]=previous
-  if self.cleanup[id] then return false,err end
+  if self:CleanupPending(id) then return false,err end
   local stopped,detail=self:StopBuiltin(id)
   if not stopped then return false,err..'；清理失败：'..detail end
   local restored,reason=self:Apply(id)
@@ -194,19 +199,23 @@ M.ReloadLocalPackage=lifecycle(function(self,id,version,digest,source,modules,de
     if count>8 or not local_id(name) or name==id or type(want)~='string' or #want>32
       or not want:match('^%d+%.%d+%.%d+$') then return false,'invalid local package dependency' end
     local p=self.localPlugins[name]
-    if not active(p) or p.version~=want then
+    if not available(p) or p.version~=want then
       return false,id..' requires active '..name..' '..want
     end
     required[name],providers[name]=want,p
   end
   -- A generation owns its globals, module cache and lifecycle. This is not a
   -- security sandbox: explicitly trusted packages can still use the game SDK.
+  local candidate={version=version,sha256=digest,dependencies=required}
   local env=setmetatable({}, {__index=_G})
   env._G=env
   env.dependency=function(name)
     local p=providers[name]
     if not p then error('undeclared local package dependency: '..tostring(name),2) end
-    if self.localPlugins[name]~=p or not active(p) then error('local package dependency is unavailable: '..name,2) end
+    -- A failed update stops polling, but dependants may still need to unsubscribe.
+    if self.localPlugins[name]~=p or not available(p,candidate.busy=='stop') then
+      error('local package dependency is unavailable: '..name,2)
+    end
     return p.exports
   end
   local compiled,loaded,busy={},{},{}
@@ -251,9 +260,8 @@ M.ReloadLocalPackage=lifecycle(function(self,id,version,digest,source,modules,de
     if not stopped then return false,stopError end
     previous=previous.rollback or previous
   end
-  local started,startError=startLocal(self,id,{
-    instance=new,version=version,sha256=digest,dependencies=required,rollback=previous,
-  })
+  candidate.instance,candidate.rollback=new,previous
+  local started,startError=startLocal(self,id,candidate)
   if not started and previous and not self.localPlugins[id] then
     local restored,restoreError=startLocal(self,id,previous)
     if not restored then return false,startError..'; rollback: '..restoreError end
@@ -299,7 +307,7 @@ function M:LocalPanel(id)
   if p.cleanupPending then
     return fallback(p.rollback and '插件清理失败，请重载以恢复旧版，或卸载插件。' or '插件清理失败，请重试卸载。')
   end
-  if not active(p) then return fallback('插件已停止刷新，请检查 Lua 日志。') end
+  if not available(p) then return fallback('插件已停止刷新，请检查 Lua 日志。') end
   local ok,panel=self:Invoke(p.instance,'panel')
   if not ok then return fallback('插件面板读取失败。') end
   if type(panel)~='table' then return fallback('插件面板数据不符合规范。') end
@@ -344,13 +352,14 @@ function M:UpdateLocal(deadline)
   -- Resume by ID so a load or unload between ticks cannot shift the cursor.
   for _,id in ipairs(localOrder(self)) do
     local p=self.localPlugins[id]
-    if (not self.localResume or id>=self.localResume) and active(p) and p.instance.update and stamp>=p.nextRun then
+    if (not self.localResume or id>=self.localResume) and available(p) and p.instance.update and stamp>=p.nextRun then
       if self:Due(deadline) then
         self.localResume=id
         return false
       end
-      p.nextRun=stamp+math.max(0.05,math.min(60,(tonumber(p.instance.intervalMs) or 500)/1000))
-      local ok,err=self:Invoke(p.instance,'update')
+      local interval=math.max(50,math.min(60000,tonumber(p.instance.intervalMs) or 500))
+      local ok,err,delay=self:Poll(id,p.instance,interval)
+      p.nextRun=stamp+delay
       if not ok then
         p.error=err
         changed(self)
@@ -372,7 +381,8 @@ function M:AppendLocalSnapshot(result)
   result.localPlugins={}
   for _,id in ipairs(localOrder(self)) do
     local p=self.localPlugins[id]
-    local entry=packageInfo(p)
+    local entry=self:DescribePoll(id,packageInfo(p))
+    entry.phase=p.cleanupPending and 'cleanup' or p.busy and 'transition' or p.error and 'error' or 'running'
     entry.id,entry.format=id,1
     entry.error,entry.cleanupPending=p.error,p.cleanupPending
     if p.rollback then entry.rollback=packageInfo(p.rollback) end

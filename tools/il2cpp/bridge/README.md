@@ -87,8 +87,8 @@ DLL 加载入口只创建桥线程，随后用统一日志模块写入游戏目�
 ## 插件系统
 
 桥核心只做 IL2CPP 读写，采集/观测类功能都放进插件，插件往一个**有界事件环**
-（默认 512 条，`DTNEXT_PLUGIN_EVENTS` 可调）里发事件，客户端用 `events` 操作增量读取
-（`since` 传上次的 `lastSeq` 即可）。
+（默认 512 条，`DTNEXT_PLUGIN_EVENTS` 可调，最少 1 条）里发事件。`plugins.eventCapacity` 返回实际容量。
+`events` 省略 `since` 时返回最近一页。增量读取从 `since=0` 或上次的 `lastSeq` 开始，保持过滤条件不变，按序号从小到大分页。满页时 `lastSeq` 只推进到最后交付的事件，`emitted` 是全局累计发布数。`dropped` 统计环满后被覆盖的事件，不能通过分页找回。
 
 - **Lua 插件**：`unity-log`、`enemy-hp`、`friend-login-time` 和叠加层脚本编进桥 DLL，
   在宿主选定 LuaEnv 后加载。共享运行时独立启动，叠加层关闭不影响其他插件。
@@ -414,7 +414,8 @@ cargo run -q -p il2cpp-bridge -- lua-uninstall
    回调里 `rcx` 就是 `LuaEnv`，读出 `lua_State*`；
 3. 队列里的源码在主线程用 `luaL_loadbufferx` + `lua_pcallk` 执行（`xlua.dll` 导出）——
    `lua_State` 同时只允许一个线程碰，所以绝不从管道线程直接调；
-4. Lua 结果与错误进入插件事件环。`lua-uninstall` 先在游戏主线程停用插件、关闭叠加层，再停止投递并撤销该运行时拥有的原生回调。清理失败或超时会返回错误并保留主线程调度。已经开始本地登录时，需正常退出客户端以结束该会话。
+4. Lua 结果与错误进入插件事件环。`lua-uninstall` 先在游戏主线程停用插件、关闭叠加层，再停止投递并撤销该运行时拥有的原生回调。本地登录开始后会在停用前拒绝卸载，保留原有轮询和切服入口。清理失败时保留调度，可重试卸载。
+   等待超过 3 秒时，尚未开始的请求取消。已开始的清理继续执行，期间 `lua_status.uninstalling` 为真，暂停接受新任务和安装请求。通过 `events --plugin lua` 查看最终结果。卸载成功或 LuaEnv 释放后，`plugins` 移除该环境的 Lua 入口，保留原生插件。
 
 PC 2.8.01 曾在一次冷启动中重复初始化插件。Windows 游戏进程在同一 LuaEnv 和 Lua 状态再次收到 Tick 时启动宿主，等待期间保留排队命令。候选记录最多 16 项，交替 Tick 互不重置。宿主持有的 LuaEnv 仍有效时，其他环境不接管。环境失效会撤销原状态的回调绑定，取消该代命令并报告原因。独立宿主和 Android 无需等待第二次 Tick。
 
@@ -487,7 +488,7 @@ ObjectTranslatorPool.Find 获取当前 Lua 状态的 translator，并使用精�
 | `enemy_hp` | — | 安装敌方血量 hook（hook `UIHudEnemyHpSlider.OnAttach`），返回 `{code,patched,failed}`；失败时 `error` 说明原因 |
 | `enemy_hp_uninstall` | — | 卸载敌方血量 hook、恢复入口字节，返回 `{restored,patched,failed}` |
 | `lua_eval` | `code`,`chunk?`,`now?`,`object?` | 队列执行 Lua（`now=true` 时在调用线程立即执行，仅独立宿主调试）；返回 `{mode,pending}` 或 `{mode,results}` |
-| `lua_status` | — | `{installed,hookCode,luaEnv,luaState,executed,ticks,failed,pending,dropped,lastError}`；installed 核对实际原生回调 |
+| `lua_status` | — | `{installed,uninstalling,hookCode,luaEnv,luaState,executed,ticks,failed,pending,dropped,lastError}`；installed 核对实际原生回调 |
 | `lua_uninstall` | — | 主线程停用插件并关闭叠加层，随后清空队列并撤销 Lua 所属的原生 hook，返回 `{restored}` |
 | `trace_hooks` | — | 列出当前所有 trace hook：`{count, hooks:[{code,label,trampoline,originalBytes,callOriginal}]}`（unity-log / enemy-hp / lua / capture-this 可同时存在） |
 | `trace_unhook_all` | — | 摘掉全部 trace hook、恢复所有入口字节，返回 `{restored}` |
@@ -655,6 +656,8 @@ Lua 的 hook 各自独立登记、互不影响，可以同时存在于同一个�
 
 在 `plugin_list` 的 `plugins` 中，`enabled` 是配置开关，`running` 是实例启用状态，`applied` 表示配置应用成功，`cleanupPending` 表示仍需清理。应用失败会向调用方报告原因，已写盘的设置保留，重复提交同值可重试。战斗子模块各自隔离故障，`runtime` 逐项显示错误。重试停用不会重新启动失败的子模块。
 
+`plugins`、`runtime` 和 `localPlugins` 的 `phase` 标识运行阶段，取值为 `unloaded`、`stopped`、`transition`、`running`、`error` 或 `cleanup`。宿主和实例中任一方仍需清理时，该实例暂停调度并显示 `cleanup`。战斗子模块单独报告，其他可用子模块继续运行。
+
 ### 插件配置规范
 
 内置配置文件继续使用 `dtnext-plugins.json` v1：`version`、`plugins`、`ui`、`hotkeys`。
@@ -689,7 +692,9 @@ il2cpp-bridge plugin-config --check .\dtnext-plugins.json
 
 `lua/runtime/plugins/host.lua` 负责实例注册、回调错误、启停和调度。`manager.lua` 负责配置和工具箱目录，连接切换由独立控制器处理。`lifecycle.lua` 负责重载、依赖、公告和关闭顺序。内置入口返回提供 `enable/disable` 的实例，本地包提供 `start/stop`，两者回调抛错或显式返回 `false, reason` 都表示失败。
 
-队列和周期轮询每轮共享 4 毫秒协作预算。宿主约每 100 毫秒轮询一次，按游标续跑，交替优先处理内置和本地插件。本轮轮询用完预算且有任务等待时，下一轮优先处理队列。已开始的回调无法抢占，`plugin_list.metrics.budgetOverruns` 记录达到预算的轮数。逐帧和 UI 回调单独调度，Canvas 不可用或 100 毫秒内未收到有效帧时由 Tick 接管，`framePump` 表示 Canvas 当前是否活跃。一个 LuaEnv 在同一代运行时只初始化一次。核心模块失败后停止调度，修复后需重新安装运行时或重建 LuaEnv。
+队列和周期轮询每轮共享 4 毫秒协作预算。宿主约每 100 毫秒轮询一次，按游标续跑，交替优先处理内置和本地插件。本轮轮询用完预算且有任务等待时，下一轮优先处理队列。已开始的回调无法抢占，`plugin_list.metrics.updateBudgetMs` 给出预算，`budgetOverruns` 记录达到预算的轮数。
+
+插件的 `costMs`、`overruns`、`backoffMs` 分别记录最近一次轮询耗时、达到预算的次数和附加等待时间。连续三次达到预算后，每次增加 100 毫秒等待时间，最多 400 毫秒。一次低于预算即恢复。战斗辅助只对各子模块单独降频，本地服务与 MAA 保持原定周期。逐帧和 UI 回调单独调度，Canvas 不可用或 100 毫秒内未收到有效帧时由 Tick 接管，`framePump` 表示 Canvas 当前是否活跃。一个 LuaEnv 在同一代运行时只初始化一次。核心模块失败后停止调度，修复后需重新安装运行时或重建 LuaEnv。
 
 `lua/builtin/<id>/main.lua` 是一个内置插件的入口；同一插件的辅助模块放在
 `lua/builtin/<id>/lua/`。“战斗辅助”的功能子模块和训练适配器由 `battle`
@@ -727,7 +732,7 @@ local-clock/
 - `main.lua` 是唯一入口。返回包含 `start(self)`、`stop(self)` 的表，可选 `update(self)` 和 `intervalMs`。顶层只构造对象，运行效果由 `start` 创建、`stop` 完整清理。
 - 私有模块在 `modules` 显式声明（无模块填 `[]`，不需要 `lua/`）。每个模块是 `lua/<name>.lua`，名称最多 32 字节、以小写字母开头，余下可用小写字母、数字、下划线；保留名不可用。入口及模块可用 `require("clock")`，只解析已声明模块、按本次加载缓存，不跟随全局搜索路径；模块须返回非 nil。最多 16 个模块，全部源码加起来不超过 64 KiB。只接受普通文件、UTF-8 文本，不跟随包内链接，不支持压缩包。
 - 可选 `dependencies` 是本地插件 ID → 精确版本的对象，例如 `"dependencies":{"local-clock":"1.0.0"}`。最多 8 项，不能依赖自身。仓库安装会自动拉取依赖；运行时仍需先显式加载所需版本，再加载依赖它的插件。未声明该字段的包照常使用。
-- 插件可在返回表中提供 `exports` 表；依赖方使用 `dependency("local-clock")` 读取它。`require()` 仍只解析本包模块。已加载插件依赖某包时，宿主拒绝重载或卸载该包；整体结束时先停依赖方。
+- 插件可在返回表中提供 `exports` 表；依赖方使用 `dependency("local-clock")` 读取它。`require()` 仍只解析本包模块。已加载插件依赖某包时，宿主拒绝重载或卸载该包；整体结束时先停依赖方。提供方 `update` 报错后，仅依赖方的 `stop` 可继续使用该代仍在注册且无需清理的导出表，以便解除订阅。
 - 初次安装和热更新都先编译全部源文件、检查入口，然后才停止旧版。新版启动失败时先清理新版，清理成功后尝试恢复旧版并刷新导出表。清理失败会暂停更新并保留待清理实例，`plugin_list.localPlugins` 中的 `cleanupPending` 为真。有旧版时，`rollback` 列出其版本、摘要与依赖，两版依赖都保留。运行 `plugin-reload <id>` 可重试清理并恢复旧版。运行 `plugin-unload <id>` 只清理并卸载。列表也提供版本和内容 SHA-256。只运行信任的源码，包独立环境不能隔离权限。
 
 ```powershell

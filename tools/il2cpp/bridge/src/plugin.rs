@@ -96,7 +96,7 @@ pub struct PluginHost {
     api: PluginApi,
     dir: PathBuf,
     capacity: usize,
-    builtin: Mutex<Vec<&'static str>>,
+    lua_names: Mutex<Vec<&'static str>>,
     dynamic: Mutex<Vec<String>>,
     stop: Arc<AtomicBool>,
     started: AtomicBool,
@@ -140,6 +140,7 @@ pub fn start_once(dir: impl Into<PathBuf>) -> &'static Arc<PluginHost> {
 
 impl PluginHost {
     pub fn new(dir: PathBuf, capacity: usize) -> PluginHost {
+        let capacity = capacity.max(1);
         PluginHost {
             inner: Mutex::new(Inner {
                 events: VecDeque::with_capacity(capacity.min(64)),
@@ -153,7 +154,7 @@ impl PluginHost {
             },
             dir,
             capacity,
-            builtin: Mutex::new(Vec::new()),
+            lua_names: Mutex::new(Vec::new()),
             dynamic: Mutex::new(Vec::new()),
             stop: Arc::new(AtomicBool::new(false)),
             started: AtomicBool::new(false),
@@ -163,6 +164,10 @@ impl PluginHost {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub fn event_capacity(&self) -> usize {
+        self.capacity
     }
 
     /// 启动内置插件，然后扫描插件目录里的动态原生插件。
@@ -231,12 +236,12 @@ impl PluginHost {
     /// 登记一个 Lua 插件（名字来自 `runtime::lua` 的脚本表），只影响 `plugins`
     /// 列表的展示，不启动 Rust 线程。
     pub fn register_lua_name(&self, name: &'static str) {
-        let mut builtin = self
-            .builtin
+        let mut names = self
+            .lua_names
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if !builtin.contains(&name) {
-            builtin.push(name);
+        if !names.contains(&name) {
+            names.push(name);
         }
     }
 
@@ -290,34 +295,57 @@ impl PluginHost {
     }
 
     pub fn events(&self, filter: EventFilter) -> (Vec<Event>, u64, u64, u64) {
+        let limit = filter.limit.unwrap_or(100).min(1000);
+        self.event_page(filter.since, limit, |event| {
+            filter
+                .plugin
+                .as_deref()
+                .map_or(true, |plugin| event.plugin.eq_ignore_ascii_case(plugin))
+                && filter
+                    .kind
+                    .as_deref()
+                    .map_or(true, |kind| event.kind.eq_ignore_ascii_case(kind))
+        })
+    }
+
+    fn event_page(
+        &self,
+        since: Option<u64>,
+        limit: usize,
+        matches: impl Fn(&Event) -> bool,
+    ) -> (Vec<Event>, u64, u64, u64) {
         let inner = self
             .inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let limit = filter.limit.unwrap_or(100).min(1000);
+        if let Some(since) = since {
+            let start = inner.events.partition_point(|event| event.seq <= since);
+            let events: Vec<Event> = inner
+                .events
+                .range(start..)
+                .filter(|event| matches(event))
+                .take(limit)
+                .cloned()
+                .collect();
+            // 满页时后面可能还有匹配项，不能把游标推进到环尾。
+            let cursor = if events.len() == limit {
+                events.last().map_or(since, |event| event.seq)
+            } else {
+                inner.seq
+            };
+            return (events, cursor, inner.dropped, inner.seq);
+        }
+
         let mut out: Vec<Event> = inner
             .events
             .iter()
             .rev()
-            .take_while(|event| filter.since.map_or(true, |since| event.seq > since))
-            .filter(|event| {
-                filter
-                    .plugin
-                    .as_deref()
-                    .map_or(true, |plugin| event.plugin.eq_ignore_ascii_case(plugin))
-            })
-            .filter(|event| {
-                filter
-                    .kind
-                    .as_deref()
-                    .map_or(true, |kind| event.kind.eq_ignore_ascii_case(kind))
-            })
+            .filter(|event| matches(event))
             .take(limit)
             .cloned()
             .collect();
         let (seq, dropped) = (inner.seq, inner.dropped);
         drop(inner);
-        // 选最新的匹配项，交付时仍按序号递增。每次发布恰好递增一次序号。
         out.reverse();
         (out, seq, dropped, seq)
     }
@@ -325,7 +353,7 @@ impl PluginHost {
     pub fn plugin_list(&self) -> Vec<(String, &'static str, u64)> {
         let mut out = Vec::new();
         for name in self
-            .builtin
+            .lua_names
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .iter()
@@ -443,5 +471,14 @@ pub fn emit_host(host: &PluginHost, kind: &str, text: impl AsRef<str>) {
 pub fn register_lua(name: &'static str) {
     if let Some(host) = global() {
         host.register_lua_name(name);
+    }
+}
+
+pub fn clear_lua_names() {
+    if let Some(host) = global() {
+        host.lua_names
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clear();
     }
 }

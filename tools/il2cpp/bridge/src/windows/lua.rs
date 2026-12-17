@@ -24,12 +24,17 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 
 use super::{api, cstr, install_static4_trace_hook, unhook_trace_hook, Ptr};
+
+#[path = "../lua/shutdown.rs"]
+mod shutdown;
+pub use shutdown::uninstall;
+use shutdown::ShutdownRequest;
 
 const ENV_NAMESPACE: &str = "XLua";
 const ENV_CLASS: &str = "LuaEnv";
@@ -41,7 +46,8 @@ const HOOK_METHOD: &str = "Tick";
 const LUA_MULTRET: c_int = -1;
 const MAX_RESULTS: c_int = 32;
 /// 每帧最多执行几条（防止一次排队太多卡住画面）。
-const DRAIN_PER_TICK: usize = 8;
+const DRAIN_PER_TICK: usize = 64;
+const UPDATE_BUDGET_MS: u64 = 4;
 const MAX_PENDING_JOBS: usize = 4096;
 // Native callbacks can retain up to four managed objects per entry. Keep
 // headroom for explicit automation/control jobs even during a callback burst.
@@ -111,7 +117,6 @@ static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static QUEUE: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 static LAST_PLUGIN_UPDATE: Mutex<Option<Instant>> = Mutex::new(None);
 static CONTROL: Mutex<()> = Mutex::new(());
-static UNINSTALLING: Mutex<()> = Mutex::new(());
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_STATE: AtomicUsize = AtomicUsize::new(0);
@@ -141,21 +146,6 @@ enum Job {
         battle_time: Option<f64>,
         args: [CapturedArg; 4],
     },
-}
-
-#[derive(Default)]
-struct ShutdownRequest {
-    progress: Mutex<ShutdownProgress>,
-    ready: Condvar,
-}
-
-#[derive(Default)]
-enum ShutdownProgress {
-    #[default]
-    Queued,
-    Started,
-    Finished(Result<()>),
-    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +404,7 @@ fn push_managed(state: LuaState, object: Ptr) -> Result<()> {
 /// `lua_status` 的快照。
 pub struct Status {
     pub installed: bool,
+    pub uninstalling: bool,
     pub hook_code: u64,
     pub env: u64,
     pub state: u64,
@@ -603,12 +594,14 @@ fn report_dispatch_error(text: String) {
 /// `Tick` 入口地址。
 pub fn install(call_original: bool) -> Result<Option<u64>> {
     let _control = CONTROL.lock().unwrap_or_else(|poison| poison.into_inner());
-    if UNINSTALLING.try_lock().is_err() {
+    if shutdown::in_progress() {
         bail!("Lua 运行时正在卸载");
     }
     let existing = HOOK_CODE.load(Ordering::SeqCst) as u64;
     if existing != 0 && super::trace_hook_matches(existing, tick_callback) {
-        RUNNING.store(true, Ordering::SeqCst);
+        if !RUNNING.load(Ordering::SeqCst) {
+            bail!("上次 Lua 卸载尚未完成，请重试卸载");
+        }
         return Ok(Some(existing));
     }
     invalidate_runtime();
@@ -680,6 +673,9 @@ fn pending_count() -> usize {
 /// Lua 代码入队；返回当前待执行条数。
 pub fn enqueue_user(code: String, chunk: String) -> Result<usize> {
     let mut queue = QUEUE.lock().unwrap_or_else(|poison| poison.into_inner());
+    if shutdown::in_progress() {
+        bail!("Lua 运行时正在卸载");
+    }
     if !RUNNING.load(Ordering::SeqCst) {
         bail!("Lua 运行时已卸载");
     }
@@ -712,6 +708,9 @@ pub fn automation(action: &str, payload: serde_json::Value) -> Result<serde_json
     install(true)?;
     let _control = CONTROL.lock().unwrap_or_else(|poison| poison.into_inner());
     let mut queue = QUEUE.lock().unwrap_or_else(|poison| poison.into_inner());
+    if shutdown::in_progress() {
+        bail!("Lua 运行时正在卸载");
+    }
     if !RUNNING.load(Ordering::SeqCst) {
         bail!("Lua 运行时已卸载");
     }
@@ -753,157 +752,9 @@ pub fn eval_now(env: Ptr, code: &str, chunk: &str) -> Result<Vec<String>> {
     exec_on_state(state, code, chunk)
 }
 
-/// 在游戏主线程清理 Lua 插件，随后撤销原生 hook。
-pub fn uninstall() -> Result<bool> {
-    let _uninstalling = UNINSTALLING
-        .try_lock()
-        .map_err(|_| anyhow!("Lua 运行时正在卸载"))?;
-    let shutdown = {
-        let _control = CONTROL.lock().unwrap_or_else(|poison| poison.into_inner());
-        if RUNNING.load(Ordering::SeqCst) && !stop_before_lua_start() {
-            let request = Arc::new(ShutdownRequest::default());
-            QUEUE
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .push_front(Job::Shutdown(Arc::clone(&request)));
-            Some(request)
-        } else {
-            None
-        }
-    };
-    // 插件的 disable 会调用需要 CONTROL 的原生 API。
-    if let Some(request) = shutdown {
-        wait_for_shutdown(&request)?;
-    }
-    let _control = CONTROL.lock().unwrap_or_else(|poison| poison.into_inner());
-    let code = HOOK_CODE.load(Ordering::SeqCst) as u64;
-    let frame = FRAME_CODE.load(Ordering::SeqCst) as u64;
-    let owned: Vec<u64> = HOOK_SLOTS
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .iter()
-        .enumerate()
-        .filter_map(|(index, slot)| {
-            slot.as_ref()
-                .filter(|slot| super::trace_hook_matches(slot.code as u64, SLOT_DISPATCHERS[index]))
-                .map(|slot| slot.code as u64)
-        })
-        .collect();
-    invalidate_runtime();
-    let mut restored = false;
-    let mut failures = Vec::new();
-    for target in owned
-        .into_iter()
-        .chain((code != 0 && super::trace_hook_matches(code, tick_callback)).then_some(code))
-        .chain((frame != 0 && super::trace_hook_matches(frame, frame_callback)).then_some(frame))
-    {
-        match unhook_trace_hook(target) {
-            Ok(value) => restored |= value,
-            Err(err) => {
-                // Keep the addresses of driver hooks whose restoration can be retried.
-                if target == code {
-                    HOOK_CODE.store(code as usize, Ordering::SeqCst);
-                }
-                if target == frame {
-                    FRAME_CODE.store(frame as usize, Ordering::SeqCst);
-                }
-                failures.push(format!("{target:#x}：{err:#}"));
-            }
-        }
-    }
-    if !failures.is_empty() {
-        bail!("Lua 调度已停止，以下原生 hook 未撤销：{}", failures.join("；"));
-    }
-    Ok(restored)
-}
-
-fn stop_before_lua_start() -> bool {
-    if IN_CALLBACK.swap(true, Ordering::SeqCst) {
-        return false;
-    }
-    // A disposed LuaEnv can leave Unity objects behind. Only skip cleanup if
-    // this generation has never entered a Lua state.
-    let can_stop = !LUA_STARTED.load(Ordering::SeqCst);
-    if can_stop {
-        RUNNING.store(false, Ordering::SeqCst);
-    }
-    IN_CALLBACK.store(false, Ordering::SeqCst);
-    can_stop
-}
-
-fn wait_for_shutdown(request: &Arc<ShutdownRequest>) -> Result<()> {
-    let progress = request.progress.lock().unwrap_or_else(|p| p.into_inner());
-    let (mut progress, _) = request
-        .ready
-        .wait_timeout_while(progress, Duration::from_secs(3), |value| {
-            matches!(value, ShutdownProgress::Queued | ShutdownProgress::Started)
-        })
-        .unwrap_or_else(|p| p.into_inner());
-    let result = std::mem::replace(&mut *progress, ShutdownProgress::Cancelled);
-    drop(progress);
-    match result {
-        ShutdownProgress::Finished(result) => {
-            result.context("Lua 主线程清理失败，原生 hook 仍在运行")
-        }
-        ShutdownProgress::Started => {
-            bail!("Lua 主线程清理超时，清理可能仍在进行，原生 hook 仍在运行");
-        }
-        ShutdownProgress::Queued | ShutdownProgress::Cancelled => {
-            QUEUE
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .retain(|job| !matches!(job, Job::Shutdown(queued) if Arc::ptr_eq(queued, request)));
-            bail!("未等到有效 LuaEnv 执行主线程清理，原生 hook 仍在运行");
-        }
-    }
-}
-
-fn shutdown_on_main_thread(state: LuaState, request: &ShutdownRequest) -> bool {
-    {
-        let mut progress = request.progress.lock().unwrap_or_else(|p| p.into_inner());
-        if !matches!(*progress, ShutdownProgress::Queued) {
-            return false;
-        }
-        *progress = ShutdownProgress::Started;
-    }
-    let result = if ACTIVE_STATE.load(Ordering::SeqCst) != state as usize {
-        Err(anyhow!("当前帧的 LuaEnv 已更换，请重试"))
-    } else {
-        cleanup_lua(state)
-    };
-    let mut progress = request.progress.lock().unwrap_or_else(|p| p.into_inner());
-    if matches!(*progress, ShutdownProgress::Started) {
-        if result.is_ok() {
-            RUNNING.store(false, Ordering::SeqCst);
-        }
-        *progress = ShutdownProgress::Finished(result);
-        request.ready.notify_one();
-    }
-    true
-}
-
-fn cleanup_lua(state: LuaState) -> Result<()> {
-    exec_on_state(
-        state,
-        r#"
-            if DTNEXT_MANAGER and DTNEXT_MANAGER.Shutdown then
-                local ok, err = DTNEXT_MANAGER:Shutdown()
-                if not ok then error(err, 0) end
-            elseif next(DTNEXT_PLUGINS or {}) or (DTNEXT_MANAGER and next(DTNEXT_MANAGER.localPlugins or {})) then
-                error('插件管理器不可用', 0)
-            end
-            if DTNEXT_OVERLAY then
-                DTNEXT_OVERLAY:Destroy()
-                DTNEXT_OVERLAY = nil
-            end
-        "#,
-        "shutdown",
-    )
-    .map(|_| ())
-}
-
 fn invalidate_runtime() {
     RUNNING.store(false, Ordering::SeqCst);
+    crate::plugin::clear_lua_names();
     crate::plugin::hotkeys::release_ui();
     crate::plugin::automation::cancel_all("Lua 运行时已卸载或重新安装，未完成的自动化任务已取消");
     let _ = super::tcp::stop();
@@ -961,6 +812,7 @@ pub fn status() -> Status {
     let state = ACTIVE_STATE.load(Ordering::SeqCst);
     Status {
         installed,
+        uninstalling: shutdown::in_progress(),
         hook_code: if installed { code } else { 0 },
         env: env as u64,
         state: state as u64,
@@ -1079,6 +931,7 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
 fn release_active_state() {
     let previous = ACTIVE_STATE.swap(0, Ordering::SeqCst);
     if previous != 0 {
+        crate::plugin::clear_lua_names();
         GENERATION.fetch_add(1, Ordering::SeqCst);
         ENV.store(0, Ordering::SeqCst);
         *ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -1241,7 +1094,7 @@ fn monotonic_seconds() -> f64 {
 fn drain(state: LuaState) {
     // Reserve progress for periodic work under sustained queue pressure. A shutdown
     // request always takes precedence. Running callbacks cannot be preempted.
-    let deadline = monotonic_seconds() + 0.004;
+    let deadline = monotonic_seconds() + UPDATE_BUDGET_MS as f64 / 1000.0;
     let stopping = matches!(
         QUEUE.lock().unwrap_or_else(|p| p.into_inner()).front(),
         Some(Job::Shutdown(_))
@@ -1251,7 +1104,7 @@ fn drain(state: LuaState) {
         update_plugins(state, deadline);
     }
     let mut handled = 0usize;
-    while handled < DRAIN_PER_TICK * 8 {
+    while handled < DRAIN_PER_TICK {
         if !RUNNING.load(Ordering::SeqCst) {
             break;
         }
@@ -1268,7 +1121,7 @@ fn drain(state: LuaState) {
         handled += 1;
         let result = match job {
             Job::Shutdown(request) => {
-                if shutdown_on_main_thread(state, &request) {
+                if request.run(state) {
                     return;
                 }
                 continue;
@@ -2235,6 +2088,7 @@ unsafe extern "C" fn api_metrics(state: LuaState) -> c_int {
         "callbackBackpressure": CALLBACK_BACKPRESSURE.load(Ordering::Relaxed),
         "retiredCallbacks": RETIRED_CALLBACKS.load(Ordering::Relaxed),
         "framePump": canvas_active(),
+        "updateBudgetMs": UPDATE_BUDGET_MS,
         "budgetOverruns": BUDGET_OVERRUNS.load(Ordering::Relaxed),
     });
     push_json(&ffi, state, &value);

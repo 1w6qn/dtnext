@@ -227,6 +227,7 @@ impl<H: Host> Bridge<H> {
             let status = crate::runtime::lua::status();
             Ok(json!({
                 "installed": status.installed,
+                "uninstalling": status.uninstalling,
                 "hookCode": format!("{:#x}", status.hook_code),
                 "luaEnv": format!("{:#x}", status.env),
                 "luaState": format!("{:#x}", status.state),
@@ -396,7 +397,7 @@ impl<H: Host> Bridge<H> {
             "platform": std::env::consts::OS,
             "plugins": list,
             "count": list.len(),
-            "eventCapacity": crate::plugin::DEFAULT_EVENT_CAPACITY,
+            "eventCapacity": host.event_capacity(),
         }))
     }
 

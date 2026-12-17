@@ -99,15 +99,13 @@ end
 handlers.plugin_list=function(p)
   fields(p,{})
   local mgr=manager(); local result=snapshot(); result.runtime=array()
-  local names={}; for name in pairs(DTNEXT_PLUGINS or {}) do names[#names+1]=name end; table.sort(names)
+  local names={}; for name in pairs(mgr.instances) do names[#names+1]=name end; table.sort(names)
   for _,name in ipairs(names) do
-    local item=DTNEXT_PLUGINS[name]
-    local battle=DTNEXT_PLUGINS.battle
-    local fault=mgr:Blocked(name) or (name=='battle' and battle and battle.error)
-    result.runtime[#result.runtime+1]={id=name,enabled=get(item,'enabled')==true,
-      installed=get(item,'installed')==true,cleanupPending=mgr.cleanup[name]==true or (battle and battle.pending and battle.pending[name]~=nil) or false,
-      error=fault or mgr.errors[name] or get(item,'error') or mgr.updateErrors[name],config=mgr:Get(name),
-      hasView=type(item.view)=='function',hasAction=type(item.action)=='function'}
+    local item=mgr.instances[name]
+    local row=mgr:RuntimeState(name)
+    row.enabled,row.config=row.running,mgr:Get(name)
+    row.hasView,row.hasAction=type(item.view)=='function',type(item.action)=='function'
+    result.runtime[#result.runtime+1]=row
   end
   result.hotkeySettings=mgr.hotkeySettings; result.uiSettings=mgr.uiSettings
   return result

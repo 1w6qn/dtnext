@@ -365,18 +365,17 @@ function M:Reset(id)
   self.revision=self.revision+1
   return applySaved(self,id)
 end
+local phaseLabels={cleanup='待清理',transition='切换中',error='运行异常',unloaded='等待加载',running='已启用',stopped='已停用'}
 function M:Snapshot()
   local rows = {}
   for _, def in ipairs(self.catalog) do
-    local plugin = self.instances[def.id]
-    local cfg = self:Get(def.id)
-    local runtimeError=plugin and plugin.enabled and plugin.error
-    local err=(def.id=='battle' and runtimeError) or self.errors[def.id] or runtimeError or self.updateErrors[def.id]
-    rows[#rows+1] = {id=def.id,name=def.name,description=def.description,enabled=cfg and cfg.enabled or false,settings=def.settings,
-      running=plugin and plugin.enabled==true or false,applied=self.applied[def.id]==true,
-      cleanupPending=self.cleanup[def.id] or false,rollbackPending=self.rollback[def.id]~=nil,
-      status=self.cleanup[def.id] and '待清理' or err and '运行异常' or (plugin and (plugin.enabled and '已启用' or '已停用') or '等待加载'),
-      error=err,config=cfg or {},costMs=self.costs[def.id] or 0}
+    local row=self:RuntimeState(def.id)
+    row.name,row.description,row.settings=def.name,def.description,def.settings
+    row.config=self:Get(def.id) or {}
+    row.enabled=row.config.enabled==true
+    row.applied=not row.cleanupPending and self.applied[def.id]==true
+    row.status=phaseLabels[row.phase]
+    rows[#rows+1]=row
   end
   local result={plugins=rows,ui=self.config.ui,hotkeys=self:Get('hotkeys'),message=self.message,revision=self.revision,metrics=dtnext.metrics()}
   self:AppendLocalSnapshot(result)

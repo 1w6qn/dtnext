@@ -5,7 +5,7 @@ Host.__index=Host
 function Host.new()
   return setmetatable({
     revision=1, instances={}, controllers={}, busy={}, rollback={}, callbackDepth=0, applied={}, errors={}, cleanup={}, updateErrors={},
-    costs={}, nextRun={}, framePlugins={}, frameFault={}, cursor=1,
+    polling={}, budgetMs=dtnext.metrics().updateBudgetMs, nextRun={}, framePlugins={}, frameFault={}, cursor=1,
   },Host)
 end
 
@@ -35,6 +35,39 @@ function Host:Invoke(plugin,method,...)
   return self:Call(callMethod,plugin,method,...)
 end
 
+-- Measure each leaf separately. Throttling the battle group would delay healthy siblings.
+function Host:Poll(id,plugin,interval,...)
+  if type(interval)~='number' or not (interval>=0 and interval<math.huge) then
+    return false,'无效的更新间隔',1
+  end
+  local sample=self.polling[id]
+  if not sample then
+    sample={overruns=0,streak=0,backoffMs=0}
+    self.polling[id]=sample
+  end
+  local started=self:Now()
+  local ok,err=self:Invoke(plugin,'update',...)
+  sample.costMs=(self:Now()-started)*1000
+  if sample.costMs>=self.budgetMs then
+    sample.overruns=sample.overruns+1
+    sample.streak=sample.streak+1
+  else
+    sample.streak=0
+  end
+  -- Login and automation have their own deadlines. Frame callbacks never use this delay.
+  local throttle=id~='battle' and id~='local-service' and id~='maa' and sample.streak>=3
+  sample.backoffMs=throttle and math.min(400,100*(sample.streak-2)) or 0
+  return ok,err,(interval+sample.backoffMs)/1000
+end
+
+function Host:DescribePoll(id,row)
+  local sample=self.polling[id]
+  row.costMs=sample and sample.costMs or 0
+  row.overruns=sample and sample.overruns or 0
+  row.backoffMs=sample and sample.backoffMs or 0
+  return row
+end
+
 function Host:Register(plugin,expected)
   assert(self.callbackDepth==0 and not self.inLifecycle,'切换或回调中不能注册插件')
   local id=plugin.name
@@ -60,21 +93,40 @@ function Host:Busy(id)
     or (owner=='battle' and group and group.transitioning and group:transitioning())
 end
 
+function Host:CleanupPending(id)
+  local plugin=self.instances[id]
+  if self.cleanup[id] or (plugin and plugin.cleanupPending) then return true end
+  local group=self.instances.battle
+  return self:IsBattleChild(id) and group~=nil and group.pending~=nil and group.pending[id]~=nil
+end
+
 function Host:Blocked(id)
   local owner=self:Owner(id)
   if self:Busy(id) or self.inLifecycle=='shutdown' then return '插件正在切换：'..owner end
-  if self.cleanup[owner] then return self.errors[owner] or '插件等待清理：'..owner end
+  if self:CleanupPending(owner) then return self.errors[owner] or '插件等待清理：'..owner end
   if owner~=id then
     local group=self.instances[owner]
     if group and group.faults and group.faults[id] then return group.faults[id] end
-    if group and group.pending and group.pending[id] then return '子模块等待清理：'..id end
+    if self:CleanupPending(id) then return '子模块等待清理：'..id end
   end
+end
+
+function Host:RuntimeState(id)
+  local plugin=self.instances[id]
+  local pending=self:CleanupPending(id)
+  local running=plugin and plugin.enabled==true or false
+  local fault=plugin and (running or pending) and plugin.error
+  local err=(id=='battle' and fault) or self.errors[id] or fault or self.updateErrors[id] or self:Blocked(id)
+  local phase=pending and 'cleanup' or self:Busy(id) and 'transition' or err and 'error'
+    or not plugin and 'unloaded' or running and 'running' or 'stopped'
+  return self:DescribePoll(id,{id=id,phase=phase,running=running,installed=plugin and plugin.installed==true or false,
+    cleanupPending=pending,rollbackPending=self.rollback[id]~=nil,error=err})
 end
 
 local function stop(self,id,force)
   local plugin=self.instances[id]
   if not plugin then return true end
-  if force or plugin.enabled or plugin.installed or plugin.cleanupPending or self.cleanup[id] then
+  if force or plugin.enabled or plugin.installed or self:CleanupPending(id) then
     local ok,err=self:Invoke(plugin,'disable')
     if not ok or plugin.enabled or plugin.installed or plugin.cleanupPending then
       self.cleanup[id]=true
@@ -90,7 +142,7 @@ local function stop(self,id,force)
 end
 
 local function start(self,id,settings)
-  if self.cleanup[id] or self.instances[id].cleanupPending or self.rollback[id] then
+  if self:CleanupPending(id) or self.rollback[id] then
     local ok,err=stop(self,id)
     if not ok then return false,err end
   end
@@ -99,8 +151,8 @@ local function start(self,id,settings)
   local ok,err=true,nil
   if plugin.configure then ok,err=self:Invoke(plugin,'configure',settings) end
   if ok and not plugin.enabled then ok,err=self:Invoke(plugin,'enable') end
-  if ok and plugin.enabled then return true end
-  local reason=not ok and err or '插件未进入启用状态'
+  if ok and plugin.enabled and not self:CleanupPending(id) then return true end
+  local reason=not ok and err or (plugin.cleanupPending and '插件仍待清理' or '插件未进入启用状态')
   -- A failed first configuration can already own resources. Live reconfiguration
   -- and a partially active group must keep their healthy callbacks running.
   if not (plugin.enabled and (running or (plugin.faults and next(plugin.faults)))) then
@@ -128,7 +180,7 @@ local function transition(self,id,apply)
   self.applied[id]=apply and ok or nil
   self.errors[id]=not ok and err or nil
   self.updateErrors[id],self.frameFault[id]=nil,nil
-  self.nextRun[id]=0
+  self.nextRun[id],self.polling[id]=0,nil
   self.revision=self.revision+1
   local refreshed,detail=pcall(self.RefreshFrames,self)
   self.busy[id]=nil
@@ -180,7 +232,7 @@ function Host:RefreshFrames()
   for _,def in ipairs(self.catalog) do
     local id=def.id
     local plugin=self.instances[id]
-    if plugin and not self.cleanup[id] and not self.frameFault[id] then
+    if plugin and not self:CleanupPending(id) and not self.frameFault[id] then
       local ok,kind=self:Call(frameSubscription,plugin)
       if not ok then frameError(self,plugin,kind)
       elseif kind then
@@ -203,7 +255,7 @@ function Host:Frame()
   local input=self.needsInput and dtnext.input() or {}
   local changed=false
   for _,plugin in ipairs(self.framePlugins) do
-    if plugin.enabled and not self.frameFault[plugin.name] and not self.cleanup[plugin.name] then
+    if plugin.enabled and not self.frameFault[plugin.name] and not self:CleanupPending(plugin.name) then
       local success,err=self:Invoke(plugin,'frame',input)
       if not success then
         frameError(self,plugin,err)
@@ -235,12 +287,12 @@ function Host:UpdateBuiltins(deadline)
     end
     self.resumeAfterPoll=nil
     local plugin=self.instances[id]
-    if plugin and plugin.enabled and plugin.update and not self.cleanup[id] then
+    if plugin and plugin.enabled and plugin.update and not self:CleanupPending(id) then
       local now=self:Now()
       if now>=(self.nextRun[id] or 0) then
-        self.nextRun[id]=now+(plugin.intervalMs or self:Get(id).scanIntervalMs or 2000)/1000
-        local ok,err=self:Invoke(plugin,'update',deadline)
-        self.costs[id]=(self:Now()-now)*1000
+        local interval=plugin.intervalMs or self:Get(id).scanIntervalMs or 2000
+        local ok,err,delay=self:Poll(id,plugin,interval,deadline)
+        self.nextRun[id]=now+delay
         local nextError=not ok and err or nil
         if self.updateErrors[id]~=nextError then
           self.updateErrors[id]=nextError
