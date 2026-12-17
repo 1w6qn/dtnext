@@ -21,7 +21,7 @@ pub(super) struct AutoSync {
     generation: u64,
     pub(super) reading: bool,
     pub(super) last_success: Option<i64>,
-    notice: Option<String>,
+    pub(super) notice: Option<String>,
 }
 
 impl AutoSync {

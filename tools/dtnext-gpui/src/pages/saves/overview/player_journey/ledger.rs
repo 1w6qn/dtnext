@@ -82,6 +82,7 @@ impl Desktop {
             .child(div().flex().flex_wrap().gap_2().children([
                 ("receipt-all", "全部", None), ("receipt-battle", "作战", Some("battle")),
                 ("receipt-draw", "寻访", Some("draw")), ("receipt-shop", "兑换", Some("shop")),
+                ("receipt-squad", "编队", Some("squad")),
             ].into_iter().map(|(id,title,kind)| {
                 button(id,title,view.filter == kind,true).on_click(cx.listener(move |ui,_,_,cx| {
                     let v = &mut ui.saves.library.journey;
@@ -89,33 +90,63 @@ impl Desktop {
                     cx.notify();
                 }))
             })));
+        panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
+            .child("查回执编号、商品或编队确认号")
+            .child(button("receipt-refresh","刷新",false,!self.tasks.busy())
+                .on_click(cx.listener(|ui,_,_,cx| ui.read_save_overview(true,cx)))))
+            .child(Input::new(&lib.journey_query));
+        let query = crate::search_select::SearchQuery::new(&lib.journey_query.read(cx).value().to_string());
         let rows = list(&data["receipts"]).iter().rev().filter(|row| {
             view.filter.is_none_or(|kind| row["kind"] == kind || (kind == "shop" && row["kind"] == "store"))
+        }).filter(|row| {
+            if query.is_empty() { return true; }
+            let id = row["subject"].as_str().unwrap_or_default();
+            let action = row["action"].as_str().unwrap_or_default();
+            let text = format!("#{} {id} {action} {}",count(&row["seq"]),instant(&row["at"]));
+            let names = format!("{} {} {}",label(&lib.catalog.stage_names,id),
+                amounts(&lib.catalog,&row["gifts"]),amounts(&lib.catalog,&row["first"]));
+            query.matches(&text,&names)
         }).collect::<Vec<_>>();
         if rows.is_empty() {
-            return panel.child("暂无对应回执。仅记录启用此功能后成功提交的作战、寻访和兑换，不推算旧账。");
+            return panel.child("暂无匹配回执。只显示启用后记录的作战、寻访、兑换和编队提交，不推算旧账。");
         }
         let mut scroll = div().flex().flex_col().gap_1();
         for (i,row) in rows.iter().enumerate() {
             let subject = row["subject"].as_str().unwrap_or("—");
-            let subject = if row["kind"] == "battle" { label(&lib.catalog.stage_names,subject) } else { subject };
-            let selected = view.selected == Some(i);
+            let subject = match row["kind"].as_str() {
+                Some("battle") => label(&lib.catalog.stage_names,subject).to_owned(),
+                Some("squad") => format!("编队 {subject}"),
+                Some("draw") => format!("寻访 · {subject}"),
+                _ => format!("兑换 · {subject}"),
+            };
+            let Some(seq) = row["seq"].as_u64().and_then(|n| usize::try_from(n).ok()) else {continue};
+            let selected = view.selected == Some(seq);
             let heading = format!("#{} · {} · {}",count(&row["seq"]),instant(&row["at"]),subject);
             let toggle = Button::new(("receipt-open",i)).compact().label(heading);
             scroll = scroll.child(div().flex().child(
                 (if selected {toggle.primary()} else {toggle}).on_click(cx.listener(move |ui,_,_,cx| {
-                    ui.saves.library.journey.selected = (!selected).then_some(i);
+                    ui.saves.library.journey.selected = (!selected).then_some(seq);
                     cx.notify();
                 }))));
             if !selected {continue}
-            let mut receipt = div().flex().flex_col().gap_1().p_2().rounded_md().bg(p.surface)
-                .child(row["action"].as_str().unwrap_or("未记录").to_owned());
+            let action = row["action"].as_str().unwrap_or("未记录");
+            let mut receipt = div().flex().flex_col().gap_1().p_2().rounded_md().bg(p.surface);
+            if row["kind"] == "squad" && action.len()==32 && action.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let code = action.to_owned();
+                receipt = receipt.child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(format!("操作确认号：{action}"))
+                    .child(button("receipt-squad-copy","复制确认号",false,true)
+                        .on_click(cx.listener(move |_,_,_,cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()))))));
+            } else { receipt = receipt.child(action.to_owned()); }
             for change in list(&row["amounts"]) {
                 let sep = if row["kind"] == "battle" {" / "} else {" → "};
-                receipt = receipt.child(format!("{}：{}{sep}{}",change[0].as_str().unwrap_or(""),count(&change[1]),count(&change[2])));
+                let wallet = caption(&lib.catalog,change[0].as_str().unwrap_or(""));
+                receipt = receipt.child(format!("{wallet}：{}{sep}{}",count(&change[1]),count(&change[2])));
             }
-            if row["kind"] == "draw" && list(&row["amounts"]).is_empty() {
-                receipt = receipt.child("常规合成玉和寻访券无变化，活动专券等未在此统计。");
+            if matches!(row["kind"].as_str(), Some("store" | "draw")) {
+                receipt = receipt.child(div().text_xs().text_color(p.muted).child(
+                    if list(&row["amounts"]).is_empty() { "本次未记录可核对的净扣减，不代表标价为零。" }
+                    else { "余额按本次提交前后核对，包含当次刷新与返还，可能不同于标价。" }));
             }
             if !list(&row["first"]).is_empty() {
                 receipt = receipt.child(format!("首通：{}",amounts(&lib.catalog,&row["first"])));

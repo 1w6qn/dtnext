@@ -23,7 +23,12 @@ pub(super) fn read(state: &mut PlayerState, resources: &ShardResources) -> Resul
     let Some(layout) = state.get(&["building"]) else {
         return Ok(None);
     };
-    if !layout["roomSlots"].is_object() {
+    if !layout["roomSlots"].as_object().is_some_and(|rooms| {
+        rooms.values().any(|room| {
+            room["state"].as_i64() == Some(2)
+                && matches!(room["roomId"].as_str(), Some("TRADING" | "MANUFACTURE"))
+        })
+    }) {
         return Ok(None);
     }
     let package = resources

@@ -17,29 +17,38 @@ local function dependant(self,id)
   return found
 end
 
+local failure
 local function run(plugin, method)
-  local ok, result, reason=pcall(plugin[method],plugin)
+  local ok, result, reason=pcall(function() return plugin[method](plugin) end)
   if not ok then return false,tostring(result) end
   if result==false then return false,tostring(reason or method..' refused') end
   return true
 end
 
-function M:StopLocalPlugins(strict)
+function M:StopLocalPlugins(strict,isolate)
+  local failed,first={},nil
   while next(self.localPlugins) do
     local leaf
     for id in pairs(self.localPlugins) do
-      if not dependant(self,id) and (not leaf or id<leaf) then leaf=id end
+      if not failed[id] and not dependant(self,id) and (not leaf or id<leaf) then leaf=id end
     end
-    -- The normal load path cannot create a cycle. Do not loop if trusted code altered the registry.
+    -- A failing package retains its providers. In safe mode still shut down
+    -- unrelated leaves instead of letting the first error keep all packages live.
+    if not leaf and isolate then return false,first or '本地插件依赖异常，请退出客户端后检查' end
     leaf=leaf or next(self.localPlugins)
     local old=self.localPlugins[leaf]
     local ok,err=run(old.instance,'stop')
-    if not ok then
-      if strict then return false,leaf..': '..err end
-      if dtnext.emit then dtnext.emit(leaf,'error',err) end
+    if not ok and isolate then
+      failed[leaf]=true;first=first or (leaf..': '..err)
+      failure(self,leaf,err)
+    else
+      if not ok then
+        if strict then return false,leaf..': '..err end
+        if dtnext.emit then dtnext.emit(leaf,'error',err) end
+      end
+      self.localPlugins[leaf]=nil
+      self.revision=self.revision+1
     end
-    self.localPlugins[leaf]=nil
-    self.revision=self.revision+1
   end
   return true
 end
@@ -154,7 +163,7 @@ function M:SetLocalSafeMode(value)
   self.localReview={};self.localPrevious={}
   changed(self)
   if value then
-    local ok,err=self:StopLocalPlugins(true)
+    local ok,err=self:StopLocalPlugins(true,true)
     if not ok then return false,'已暂停刷新，停用未完成：'..err end
   end
   return true,value and '已进入安全模式，本地包均已停用' or '已退出安全模式，未自动启用任何包'
@@ -268,7 +277,7 @@ local function reload(self,id, version, digest, source, modules, dependencies, a
   return true
 end
 
-local function failure(self,id,reason)
+failure=function(self,id,reason)
   local message=tostring(reason):gsub('%c',' ')
   if not utf8.len(message) then message='插件错误，文本编码无效'
   elseif utf8.len(message)>100 then message=message:sub(1,utf8.offset(message,101)-1)..'…' end
@@ -354,9 +363,12 @@ function M:LocalPanel(id)
   local p=self.localPlugins[id]
   if self.localSafe or not p or type(p.instance.panel)~='function' then return nil end
   local function fallback(reason) return {title=p.version,lines={reason}} end
-  if p.error then return fallback('插件已停止刷新，请检查 Lua 日志。') end
+  if p.error or p.panelFault then return fallback('插件面板已停止刷新，请查看权限与错误。') end
   local ok,panel=pcall(p.instance.panel,p.instance)
-  if not ok then return fallback('插件面板读取失败。') end
+  if not ok then
+    if not p.panelFault then p.panelFault=true;failure(self,id,'面板：'..tostring(panel)) end
+    return fallback('插件面板读取失败。')
+  end
   if type(panel)~='table' then return fallback('插件面板数据不符合规范。') end
   local title,raw=rawget(panel,'title'),rawget(panel,'lines')
   if not panelText(title,96) or title=='' or type(raw)~='table' or rawlen(raw)>10 then

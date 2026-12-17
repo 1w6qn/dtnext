@@ -1,4 +1,6 @@
+#requires -Version 7.0
 # Load test: 500 dev players on one server, mixed endpoints.
+# Each invocation gets a fresh child of -LogDir. Existing directories are never emptied.
 #
 # Two modes:
 # - frozen (default): server clock frozen at 1700000000, so responses cache per
@@ -17,7 +19,7 @@
 param(
     [string]$Exe = "target/release/dtnext.exe",
     [string]$BenchExe = "target/release/dtnext-bench.exe",
-    [int]$Port = 19130,
+    [ValidateRange(1024,65535)][int]$Port = 19130,
     [int]$Players = 500,
     [int]$Warmup = 5,
     [int]$Duration = 10,
@@ -42,10 +44,24 @@ if (-not (Test-Path $BenchExe)) { throw "bench exe not found: $BenchExe" }
 if (-not (Test-Path $Mix)) { throw "mix spec not found: $Mix" }
 if ([string]::IsNullOrWhiteSpace($SeedSave) -or -not (Test-Path -LiteralPath $SeedSave -PathType Leaf)) { throw 'Pass -SeedSave with an explicit disposable test save; no personal save is selected automatically.' }
 $mixRequests = @((Get-Content -Raw -Encoding UTF8 -LiteralPath $Mix | ConvertFrom-Json).requests)
-New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
-Get-ChildItem $LogDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue | Out-Null
-
-$configPath = "tmp/bench-multi.toml"
+if ([string]::IsNullOrWhiteSpace($LogDir)) { throw 'Choose a disposable benchmark folder.' }
+if ($env:DTNEXT_LOG_FILE) { throw 'Use a separate shell without DTNEXT_LOG_FILE.' }
+if ($IsWindows) { . (Join-Path $PSScriptRoot 'lib/desktop/runtime-checks.ps1') }
+$parent = [IO.Path]::GetFullPath($LogDir,$root)
+if ([IO.Directory]::Exists($parent)) {
+    foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($parent)) {
+        if ([IO.Path]::GetFileName($entry) -cnotmatch '^run-[0-9a-f]{32}$') {
+            throw 'LogDir is not an empty or dedicated benchmark folder. Choose a new one. No files were deleted.'
+        }
+    }
+}
+$LogDir = Join-Path $parent ("run-" + [Guid]::NewGuid().ToString('N'))
+$playerDir = Join-Path $LogDir 'players'
+$null = [IO.Directory]::CreateDirectory($playerDir)
+$configPath = Join-Path $LogDir 'bench-multi.toml'
+function Toml-Path([string]$Path) {
+    return ConvertTo-Json -InputObject ([IO.Path]::GetFullPath($Path,$root).Replace('\','/')) -Compress
+}
 $frozenLine = if ($RealTime) { "" } else { "frozen_time = 1700000000" }
 $config = @"
 listen = "127.0.0.1:$Port"
@@ -56,11 +72,15 @@ dev_secret = "1"
 major_version = "446"
 $frozenLine
 max_players_per_shard = $MaxPlayersPerShard
-log_dir = "$LogDir"
-seed_save = "$SeedSave"
+log_dir = $(Toml-Path $playerDir)
+config_path = $(Toml-Path (Join-Path $LogDir 'config.redb'))
+social_path = $(Toml-Path (Join-Path $LogDir 'social.redb'))
+pay_orders_path = $(Toml-Path (Join-Path $LogDir 'orders.json'))
+mail_path = $(Toml-Path (Join-Path $LogDir 'mails.json'))
+seed_save = $(Toml-Path $SeedSave)
 snapshot_interval_ms = 0
 "@
-[System.IO.File]::WriteAllText((Join-Path $root $configPath), $config, (New-Object System.Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
 
 $modeText = if ($RealTime) { "real-time (passive accrual on, caches expire per second)" } else { "frozen (cache-hit gate)" }
 Write-Output "> exe: $Exe"
@@ -69,9 +89,16 @@ Write-Output "> players: $Players  connections: $Connections  warmup: $($Warmup)
 Write-Output "> mix: $Mix  seed: $SeedSave"
 if ($Rate -gt 0) { Write-Output "> rate: $Rate req/s" }
 
-$outLog = Join-Path $root "$LogDir/server.out"
-$errLog = Join-Path $root "$LogDir/server.err"
-$proc = Start-Process -FilePath (Join-Path $root $Exe) -ArgumentList @("--config", (Join-Path $root $configPath)) -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+Write-Output "> isolated report: $LogDir"
+$start = @{
+    FilePath = [IO.Path]::GetFullPath($Exe,$root)
+    ArgumentList = @('--config', ('"{0}"' -f $configPath))
+    RedirectStandardOutput = Join-Path $LogDir 'server.out'
+    RedirectStandardError = Join-Path $LogDir 'server.err'
+    PassThru = $true
+}
+if ($IsWindows) { $start.WindowStyle = 'Hidden' }
+$proc = Start-Process @start
 try {
     $ready = $false
     $url = "http://127.0.0.1:$Port/general/v1/server_time"
@@ -80,7 +107,8 @@ try {
         Start-Sleep -Milliseconds 100
         if ($proc.HasExited) { throw "server exited early (code $($proc.ExitCode)); see $errLog" }
         try {
-            $resp = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 1
+            if ($IsWindows -and -not (Test-DesktopListener $Port $proc.Id)) { continue }
+            $resp = Invoke-WebRequest -Uri $url -NoProxy -MaximumRedirection 0 -TimeoutSec 1
             if ($resp.StatusCode -eq 200) { $ready = $true; break }
         } catch { }
     }
@@ -90,7 +118,10 @@ try {
     $reportPath = Join-Path $LogDir 'bench.json'
     $benchArgs = @("--mix", $Mix, "--json-out", $reportPath, "--base-url", "http://127.0.0.1:$Port", "--uid-count", $Players, "--uid-prefix", "p", "--secret", "1", "--warmup", $Warmup, "--duration", $Duration, "--connections", $Connections)
     if ($Rate -gt 0) { $benchArgs += @("--rate", $Rate) }
-    $benchOut = & (Join-Path $root $BenchExe) @benchArgs 2>&1
+    if ($proc.HasExited -or ($IsWindows -and -not (Test-DesktopListener $Port $proc.Id))) {
+        throw 'The isolated server does not own this loopback port. Benchmark cancelled.'
+    }
+    $benchOut = & ([IO.Path]::GetFullPath($BenchExe,$root)) @benchArgs 2>&1
     $benchExit = $LASTEXITCODE
     $benchText = ($benchOut | Out-String)
     Write-Output "--- bench ---"
@@ -138,7 +169,7 @@ try {
     }
 } finally {
     if ($proc -and -not $proc.HasExited) {
-        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Stop-Process -InputObject $proc -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 300
     }
 }
