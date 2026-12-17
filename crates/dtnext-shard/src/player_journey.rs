@@ -8,7 +8,14 @@ impl ShardWorker {
         let resources = self.resources.clone();
         let package = resources.package.clone();
         let catalog = package.as_deref();
-        let data = if let Some(offset) = key.strip_prefix("journeyInbox") {
+        let data = if let Some(selection) = key.strip_prefix("journeyShop") {
+            let tables = resources.template_shop.as_deref().ok_or_else(|| ControlError::new("shop unavailable"))?;
+            let catalog = catalog.ok_or_else(|| ControlError::new("missing content package"))?;
+            let state = self.player_mut(uid).map_err(|_| ControlError::new("player unavailable"))?.player.fork();
+            tables.player_exchange(&state,catalog,now,selection,|good| {
+                self.require_purchase_allowed(uid,good,false).is_ok()
+            }).ok_or_else(|| ControlError::new("shop closed or unavailable"))?
+        } else if let Some(offset) = key.strip_prefix("journeyInbox") {
             let offset = offset.parse::<usize>().ok().filter(|i| *i <= 999_999)
                 .ok_or_else(|| ControlError::new("invalid inbox offset"))?;
             let list = self.mail_row(uid).map_err(|_| ControlError::new("mailbox unavailable"))?;

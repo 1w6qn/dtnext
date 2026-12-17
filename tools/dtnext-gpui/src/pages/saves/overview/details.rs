@@ -368,12 +368,14 @@ impl Desktop {
     ) -> Div {
         let lib = &self.saves.library;
         let p = self.appearance.palette();
+        let exchange = button("save-exchange", "活动商店 · 可换多少", false, true)
+            .on_click(cx.listener(|ui,_,_,cx| ui.inspect_exchange(cx)));
         let Some(stores) = overview.shop_status.as_ref().and_then(Value::as_object) else {
             return card(
                 cx,
                 "商店状态",
                 "未取得当前存档的商店状态。请刷新；旧版服务可能没有此数据。",
-            );
+            ).child(exchange);
         };
         let mut options: Vec<_> = stores
             .keys()
@@ -381,7 +383,7 @@ impl Desktop {
             .collect();
         options.sort_by(|a, b| a.1.cmp(&b.1));
         options.insert(0, (None, "全部商店".into()));
-        let mut panel = card(cx, "商店状态", source)
+        let mut panel = card(cx, "商店状态", source).child(exchange)
             .child(
                 div()
                     .text_sm()

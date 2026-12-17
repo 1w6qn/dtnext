@@ -3,6 +3,7 @@ use super::*;
 mod ledger;
 mod preflight;
 mod materials;
+mod exchange;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -10,6 +11,7 @@ enum Section {
     Progress,
     Gate,
     Materials,
+    Exchange,
     Inbox,
     Ledger,
 }
@@ -19,11 +21,13 @@ pub(super) struct JourneyView {
     pub(super) page: usize,
     section: Section,
     selected: Option<usize>,
+    quantity: i64,
     stage: Option<String>,
     target: Option<u64>,
     filter: Option<&'static str>,
     epoch: u64,
     loading: bool,
+    request: Option<(String,u64)>,
     response: Option<Value>,
     issue: Option<&'static str>,
 }
@@ -61,6 +65,13 @@ fn amounts(catalog: &DisplayCatalog, rows: &Value) -> String {
 }
 
 impl Desktop {
+    pub(super) fn inspect_exchange(&mut self, cx: &mut Context<Self>) {
+        self.saves.library.tab = Tab::Journey;
+        self.saves.library.journey.reset(Section::Exchange);
+        self.request_player_view("journeyShop".into(),cx);
+        cx.notify();
+    }
+
     pub(super) fn inspect_operator_costs(&mut self, instance: u64, cx: &mut Context<Self>) {
         self.saves.library.tab = Tab::Journey;
         let v = &mut self.saves.library.journey;
@@ -96,9 +107,11 @@ impl Desktop {
         let revision = self.saves.library.overview_revision;
         let view = &mut self.saves.library.journey;
         view.loading = true;
+        view.request = Some((key.clone(),revision));
         view.response = None;
         view.issue = None;
         view.selected = None;
+        view.quantity = 1;
         view.epoch = view.epoch.wrapping_add(1);
         let epoch = view.epoch;
         let pid = service.id();
@@ -117,9 +130,10 @@ impl Desktop {
         cx.spawn(async move |weak, cx| {
             let data = task.await;
             let _ = weak.update(cx, |ui, cx| {
-                if ui.save_overview_source() != origin || ui.saves.library.overview_revision != revision
-                    || ui.saves.library.journey.epoch != epoch { return; }
-                let valid = ui.player_view_available();
+                let view = &ui.saves.library.journey;
+                if ui.save_overview_source() != origin || view.epoch != epoch
+                    || !view.request.as_ref().is_some_and(|(_,n)| *n == revision) { return; }
+                let valid = ui.player_view_available() && ui.saves.library.overview_revision == revision;
                 let v = &mut ui.saves.library.journey;
                 v.loading = false;
                 v.response = data.filter(|_| valid);
@@ -144,15 +158,27 @@ impl Desktop {
             ("journey-progress", "进度与跨日", Section::Progress),
             ("journey-gate", "开战检查", Section::Gate),
             ("journey-cost", "还差什么", Section::Materials),
+            ("journey-exchange", "活动兑换", Section::Exchange),
             ("journey-mail", "我的邮件", Section::Inbox),
             ("journey-ledger", "核对回执", Section::Ledger),
         ].into_iter().map(|(id, title, section)| {
             button(id, title, section == v.section, true).on_click(cx.listener(move |ui, _, _, cx| {
                 ui.saves.library.journey.reset(section);
                 if section == Section::Inbox { ui.request_player_view("journeyInbox0".into(), cx); }
+                if section == Section::Exchange { ui.request_player_view("journeyShop".into(), cx); }
                 cx.notify();
             }))
         })));
+        // Refreshing the same save must neither strand an old spinner nor show stale mail or prices.
+        if let Some((key,revision)) = &v.request {
+            if *revision != lib.overview_revision {
+                let key = key.clone();
+                return main.child(div().flex().flex_wrap().items_center().gap_2()
+                    .child("存档已刷新，旧详情已收起。")
+                    .child(button("journey-renew","重新核对",false,self.player_view_available())
+                        .on_click(cx.listener(move |ui,_,_,cx| ui.request_player_view(key.clone(),cx)))));
+            }
+        }
         if v.loading {
             return main.child(div().text_sm().child("正在读取当前存档…"));
         }
@@ -163,6 +189,7 @@ impl Desktop {
             Section::Progress => self.player_progress(overview, data, cx),
             Section::Gate => self.player_preflight(overview, cx),
             Section::Materials => self.player_materials(overview,cx),
+            Section::Exchange => self.player_exchange(cx),
             Section::Inbox => self.player_inbox(cx),
             Section::Ledger => self.player_ledger(data, cx),
         })
