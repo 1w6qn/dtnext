@@ -755,6 +755,46 @@ impl Desktop {
         }
     }
 
+    /// Only the roster of the selected, committed local save can become a planning input.
+    /// No credentials, player identifiers, inventory or unrelated character payloads leave the view.
+    pub(crate) fn local_planning_roster(&self) -> Option<(String, Value)> {
+        use serde_json::{Map, json};
+        if !self.current_save_source() || self.profile_error.is_some() || self.release().is_err()
+            || self.connections.target != crate::pages::remote_launch::LaunchTarget::Local
+        {
+            return None;
+        }
+        let view = self.saves.library.overview.as_ref()?;
+        if !view.found || view.uid.as_deref() != Some("1")
+            || !matches!(view.source.as_str(), "live" | "snapshot")
+            || view.snapshot_issue(&["troop"]).is_some()
+            || view.operators.is_empty() || view.operator_count != Some(view.operators.len())
+        {
+            return None;
+        }
+        let mut chars = Map::new();
+        for op in &view.operators {
+            let key = op.instance_id.filter(|id| *id > 0)?.to_string();
+            let mut equip = Map::new();
+            if let Some(id) = op.current_equip.as_deref().filter(|s| !s.is_empty()) {
+                equip.insert(id.to_owned(), json!({"level":op.equip_level, "locked":op.equip_locked}));
+            }
+            let skills: Vec<_> = op.skills.iter().map(|skill| json!({
+                "skillId": skill.id, "unlock": skill.unlock,
+                "specializeLevel": skill.specialize_level,
+            })).collect();
+            let row = json!({
+                "charId":op.active_id(), "level":op.level?, "evolvePhase":op.phase?,
+                "mainSkillLvl":op.skill_level, "defaultSkillIndex":op.default_skill_index,
+                "skills":skills, "potentialRank":op.potential, "favorPoint":op.favor_point,
+                "currentEquip":op.current_equip, "equip":equip,
+            });
+            if chars.insert(key, row).is_some() { return None; }
+        }
+        let slot = self.profiles.active();
+        Some((format!("{} · {}", slot.name, slot.id), json!({"troop":{"chars":chars}})))
+    }
+
     pub(crate) fn ensure_save_overview(&mut self, cx: &mut Context<Self>) {
         self.read_save_overview(false, cx);
     }
@@ -767,7 +807,9 @@ impl Desktop {
     }
 
     fn read_save_overview(&mut self, refresh: bool, cx: &mut Context<Self>) {
-        if self.page != Page::SaveLibrary || self.profile_error.is_some() {
+        let planning = self.page == Page::Solve
+            && self.connections.target == crate::pages::remote_launch::LaunchTarget::Local;
+        if (self.page != Page::SaveLibrary && !planning) || self.profile_error.is_some() {
             return;
         }
         let source = self.save_overview_source();
