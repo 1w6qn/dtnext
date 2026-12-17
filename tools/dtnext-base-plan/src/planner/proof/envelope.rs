@@ -184,6 +184,26 @@ fn legacy_coupon_first_cases(required: i64, last: i64, first: i64, first_floor: 
     Some(cases)
 }
 
+fn restrict_legacy_cases_to_station(cases: Vec<(i64, bool, bool)>, same_station: bool) -> Vec<(i64, bool, bool)> {
+    cases.into_iter().filter(|&(_, _, early)| !early || same_station).collect()
+}
+
+/// The same whole-plan legacy/carry disjunction used for opening footprints,
+/// now conditioned on the actual chosen station of the unique holder.
+pub(super) fn legacy_cases_for_fixed_station(
+    opening: &super::gold_requirement::OpeningPremium,
+    long: &rules::trading::LongOrderBound,
+    station: &str,
+) -> Option<Vec<(i64, bool, bool)>> {
+    let ((legacy_slot, cap, _), &last) = long.legacy_premium_terminal_cap.as_ref()
+        .zip(long.full_orders.get(1))?;
+    if *cap >= last { return None; }
+    let required = opening.legacy_coupon_floor?;
+    let first = *long.full_orders.first()?;
+    Some(restrict_legacy_cases_to_station(legacy_coupon_first_cases(required, last, first,
+        opening.first_new_required, opening.must_earn_legacy_first)?, legacy_slot == station))
+}
+
 fn period_whole_premiums_needed(
     goal: i64, current: i64, bars: i64, price: i64, bonus: i64, active: i64, first: i64, other: i128,
 ) -> Option<i64> {
@@ -1646,6 +1666,16 @@ impl Envelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_disjunction_at_another_station_keeps_the_no_early_case() {
+        let cases = super::legacy_coupon_first_cases(11, 6, 4, 3, false).unwrap();
+        assert_eq!(super::restrict_legacy_cases_to_station(cases.clone(), true),
+            vec![(4, true, false), (4, false, true), (3, true, true)]);
+        assert_eq!(super::restrict_legacy_cases_to_station(cases, false), vec![(4, true, false)]);
+        let must_earn_early = super::legacy_coupon_first_cases(12, 6, 4, 4, true).unwrap();
+        assert!(super::restrict_legacy_cases_to_station(must_earn_early, false).is_empty());
+    }
 
     #[test]
     fn ranking_only_uses_experience_from_bands_that_can_tie() {

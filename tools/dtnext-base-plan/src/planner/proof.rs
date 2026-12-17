@@ -1068,8 +1068,20 @@ impl Frame {
                                     let excludes = if let Some(&known) = self.trade_clock_cut_by_teams.get(&key) { known }
                                     else {
                                         let excludes = bound.crew_order_clock_with_trade_rosters(&mut self.node.state, start, seconds, Some(&key.0))
-                                            .and_then(|clock| bound.crew_orders_at_most_with_boundary(&clock, &mut self.node.state, slot,
-                                                initial, crew, *old, requires_fresh_boundary_lock)).is_some_and(|cap| cap < *need);
+                                            .is_some_and(|clock| {
+                                                if bound.crew_orders_at_most_with_boundary(&clock, &mut self.node.state, slot,
+                                                    initial, crew, *old, requires_fresh_boundary_lock).is_some_and(|cap| cap < *need) {
+                                                    return true;
+                                                }
+                                                self.opening_gold.as_ref().and_then(|gold| gold.first_premium.as_ref())
+                                                    .and_then(|opening| envelope::legacy_cases_for_fixed_station(opening, bound, slot))
+                                                    .is_some_and(|cases| cases.into_iter().all(|(needed, carry, early)| {
+                                                        let mut case_clock = clock.clone();
+                                                        if early { bound.require_legacy_premium_mode(&mut case_clock); }
+                                                        bound.crew_orders_at_most_with_boundary(&case_clock, &mut self.node.state, slot,
+                                                            initial, crew, *old, carry).is_some_and(|cap| cap < needed)
+                                                    }))
+                                            });
                                         if self.trade_clock_cut_by_teams.len() >= 64 { self.trade_clock_cut_by_teams.clear(); }
                                         self.trade_clock_cut_by_teams.insert(key, excludes);
                                         excludes
