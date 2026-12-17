@@ -192,6 +192,61 @@ $report = & $qa Report @run
 5. **中断时先 Verify**，查 `attemptId/next/state` 和事件。已 armed 且操作可能生效时绝不重做；仍有完整窗口可 Observe 一次。无法确认时 `& $qa Abort @run -AttemptId $a.attemptId`，保留未决状态；隔离不影响无依赖的其他组。先独立回读确认是否已生效，再 `& $qa Resolve @run -AttemptId $a.attemptId -InputFile "$base\readback.json"`，文件仅需 `business`、`ui` 两个完整实际向量。解除隔离不补判通过，不自动重试。误拒、漏读、超时同样保留。窗口外发现迟到问题，用 `& $qa Supplement @run @op -InputFile "$base\late.json"`，文件如 `{"incident":"unity","ref":"local-note-17"}`（另可用 business/ui/network）；既有通过降为待复核，历史事件不变。
 6. **Report / Verify** 可重跑。报告含逐次尝试、证据文件清单、优先级及待复核队列，缺陷按分支、步骤、类别及差异位置聚合，保留首次/末次、每次事件及后续复核。同一指纹跨轮可对照；`sameSpec` 仅指同一预期摘要，不能自动认定已修复。报告是本地派生快照，以上次报告替代当前轮会漏掉迟报。数字序号的 `.event` 和报告文件名带内容 SHA256；独占写锁、刷新后同目录原子发布、前向摘要和提交水位用于发现断裂与恢复最后一条已提交事件。未发布的 `.part` 只计数、不采信；发现缺失/校验失败，保留原目录核对，勿重写或重放。摘要链不是外部签名或物理断电保证。
 
+## 常用路由 P95：先建基线，再定目标
+
+先在独立普通/中期档中从玩家入口观察三段：冷启后首次进大厅或基建、已同步后重复打开、实际换一班并独立回读。记录客户端/资源/构建、合成种子、路线、次数和窗口长度；写入必须有前后变化，HTTP 200、空 delta、重复 no-op 不是成功。在原生入口中确认真正阻塞页面的路径，再按实际流量改负载配比。优先看 `syncData`（整份状态）、`building/sync`（岗表与进度）与真实 `assignChar`，不把简单轮询刷出的总均值写成玩家体验。
+
+### 只在批准的隔离副本压测
+
+先用[基建独立演示](../../tools/dtnext-base-plan/usage.md#独立演示小样本换班和临时改人)生成八人合成档，确保 `slot_20` 是空制造站、4 号存在，回读不需要真实账号。实时压力要把合成样本的 `status.lastRefreshTs`、`status.lastApAddTime`、`dnExt.building.elapsedThrough`、`building.status.labor.lastUpdateTime`、房间里的 `lastUpdateTime`、干员的 `lastApAddTime/warmupTs` 一致设置为近期过去的同一秒，例如启动前 120 秒。另存**合成副本**，不要把演示的固定未来时钟直接带进实时采样。使用同一份种子和内容包做前后对照，记录采样日期；永不连接当前客户端的服务或把其存档当种子。
+
+```powershell
+# Windows PowerShell 7.5+。$pkg、$seed、$server 和 $bench 指向单独核准的本地资产与构建；
+# $rate 来自上一步隔离客户端的请求分布，$port 是独立未占用的回环端口。
+$common = @{Exe=$server; BenchExe=$bench; Package=$pkg; SeedSave=$seed; Players=100
+    Connections=8; Port=$port; Rate=$rate; Duration=60; RealTime=$true
+    LogDir='D:\qa\route-bench'}
+& ./scripts/bench-multi.ps1 @common -Warmup 0 -OneRequestPerPlayer -Mix config/bench/route-cold.json
+& ./scripts/bench-multi.ps1 @common -Warmup 5 -Mix config/bench/route-read.json
+& ./scripts/bench-multi.ps1 @common -Warmup 0 -OneRequestPerPlayer -Mix config/bench/route-write.json -ReadbackMix config/bench/route-readback.json
+```
+
+冷读每个 UID 只请求一次；进程启动至就绪的 `serverReadyMs` 是单独的 100ms 轮询粗测，不进入路由 P95，也不是清空磁盘缓存的冷启。热读在预热后计量，不冻结时钟、不只取缓存命中；示例权重是复测起点，不是实测比例。一次写入每 UID 只写一次，必须收到 4 号实际入驻的非空 delta；随后读回同一批 UID，回读另记到 `readback.json`，不并入写入 P95，也不声称重启后耐久性。确保 `Rate × Duration ≥ Players` 且每个重点路由有足够样本，否则延长观测或保留「样本不足」，不能提速刷次数冒充真实负载。
+
+每轮新目录中的 `context.json` 存模式、摘要、压力级别和就绪耗时；`bench.json` 记录预热/测量、成功/HTTP/传输/超时/业务失败、漏发、P95/P99。定速时另见 `requestLatency.p95Us`（发送至读完）和 `dispatchDelay.p95Us`（发压器等待）；主 `p95Us` 包括排队，不能用两个分位数相减来推导。JSON 契约检查支持原始和 gzip 响应、限制解码大小；业务校验在收完响应计时之后，仍消耗发压机 CPU。旧的无断言配方和冻钟 p99 闸门只作传输/缓存回归，不算真实负载报告。
+
+### 从隔离原生客户端窗口统计
+
+复用现有 `Get-ClientAuditBatch`，不用把存档或完整抓包交给统计器。开始前读基线，玩家做完目标动作后用同一进程、同一回环 Origin 读后一批；有 pending 则等该批结束。按事先计划的路由截取 `routes`，只导出 method/path、两个网络序号、状态、毫秒、长度与时计类型。不要导出 query、headers、正文、凭据、用户身份、Origin、完整桥 JSON 或导出 HAR。业务验收用同版客户端页面及独立读回判定；只有真实非空读结果标 `verified-read`，确认了变化才标 `verified-write`，事先计划的拒绝且确认没变化才标 `verified-rejection`。没有把握用 `unverified`。
+
+```powershell
+# $bridge 和 $origin 必须是该隔离客户端的同一桥二进制和回环 URL。
+Import-Module ./scripts/lib/ClientRuntimeAudit.psm1
+$before = Get-ClientAuditBatch -BridgeExe $bridge -Origin $origin
+# 手动执行本轮方案，并用隔离读回核对业务；这里不要批量重发动作。
+$after = Get-ClientAuditBatch -BridgeExe $bridge -Origin $origin -Cursor $before.cursor
+$planned = @{'POST /building/sync'=@{success=1;rejection=0}}
+$verdict = @{}  # 仅将已核对身份和业务的观察序号设为 verified-read、verified-write 或 verified-rejection
+$rows = @(foreach ($r in $after.network.routes) {
+    $route = "$($r.method) $($r.path)"
+    if (!$planned.ContainsKey($route)) { continue }
+    @{route=$route; seq=$r.seq; updatedSeq=$r.updatedSeq; status=$r.status; state=$r.state
+      timing=$r.timing; durationMs=$r.durationMs; responseBytes=$r.responseBytes
+      expected='success'; business=$verdict["$($r.seq)"] ?? 'unverified'}
+})
+$window = @{session=1; phase='warm-read'; before=$before.cursor.networkSeq; after=$after.cursor.networkSeq
+    enabled=$after.network.enabled; dropped=$after.network.dropped
+    possiblyTruncated=$after.network.possiblyTruncated; planned=$planned; rows=$rows}
+# 多窗口必须同构建、同内容包、同合成种子；session 是本次报告内匿名编号，每重启一份新号。
+$reportInput = @{schema=1; source='native-client'; build=$commit; package=$contentHash; seed=$seedSha; batches=@($window)}
+$reportInput | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $anonymousInput -Encoding utf8NoBOM
+(& ./scripts/bench-route-report.ps1 -InputFile $anonymousInput).routes | Format-Table
+```
+
+`phase` 只能为 `cold-read`、`warm-read` 或 `write`；冷读每会话每路由只计一次。计划拒绝要显式登记 `planned.rejection` 和该行的 `expected='rejection'`。窗口重叠、缺行、重复、旧请求跨窗完成、抓取上限、身份重置或丢包都不能当作通过。有失败的组仍显示成功样本 P95，但标记 `incomplete`；轮询观测（`observed-poll`）只供粗看，不和原生时计混算。脚本用最近秩分别算每条路由每阶段 P95，默认至少 100 个有效原生样本才比较临时 10ms 门槛；按实测超额时间排行只是排查顺序，不是整体页面耗时。若慢的是 UI 而不是路由，回到页面渲染/端到端观测，不做无效服务端改动。
+
+既有八人隔离样本只验证过基建投影和规划，不含这些常用路由的原生性能分布。四类纯合成窗口验证了分组与错误归类，不能作为真实性能数据。现有资料不足以宣称 10ms 已满足或据此改造生产路由。
+
 ## 设计路由验收用例
 
 用 `方法 + 实际路径 + 业务分支` 标识用例，记下服务构建、目标客户端及资源版本、内容包和决定结果的存档前值。执行前分别写下两项预期及其依据。
