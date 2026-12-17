@@ -34,8 +34,6 @@ impl Desktop {
     fn route_map(&self, client: Option<&Client>, local: bool, next: Next, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let installed = client.and_then(|c| c.version.as_ref());
-        let game = installed.map_or_else(|| if self.launch.startup_inspecting { "检测中" } else { "待检测" }.to_owned(),
-            |version| format!("PC {version}"));
         let selected = match next {
             Next::PlayMatched(index) => self.releases.get(index),
             _ => self.releases.get(self.selected),
@@ -43,32 +41,56 @@ impl Desktop {
         let compatible = selected.zip(client).is_some_and(|(r, c)| {
             c.version.as_ref() == Some(&r.client) && c.resource_version.as_ref() == Some(&r.assets)
         });
-        let (resource, color) = match (self.launch.resource_pinned, compatible) {
-            (true, true) => ("已固定 · 匹配", p.good),
-            (true, false) => ("已固定 · 待核对", p.warning),
-            (_, true) => ("自动匹配", p.good),
-            (_, false) if installed.is_some() => ("待准备", p.warning),
-            _ => ("待检测", p.muted),
+        let install = match client {
+            Some(_) if installed.is_some() => "已就绪",
+            Some(_) => "版本待核对",
+            None if self.launch.startup_inspecting => "识别中",
+            None => "选择目录",
         };
-        let link = || div().h(px(1.)).w(px(18.)).bg(p.border.opacity(0.7)).flex_none();
-        let node = |id: &'static str, name: &'static str, value: String, color: gpui::Hsla, context: &'static str| {
-            Button::new(id).ghost().compact().h(px(32.)).px_2().tooltip(context)
-                .child(div().size(px(7.)).rounded_full().bg(color))
-                .child(div().text_xs().text_color(p.muted).child(name))
-                .child(div().text_sm().text_color(color).child(value))
+        let resource = if compatible { "已就绪" }
+            else if self.launch.resource_pinned { "固定版本不符" }
+            else if matches!(next, Next::Maintenance) { "缺准备工具" }
+            else if installed.is_some() { "待准备" } else { "待检测" };
+        let official = self.connections.target == LaunchTarget::Official;
+        let bridge = match client {
+            _ if official => "官服不需要",
+            None => "待检测",
+            Some(c) if c.bridge_version_mismatch => "版本不符",
+            Some(c) if c.bridge_status == Bridge::Unverified => "待修复",
+            Some(c) if c.bridge_status == Bridge::Clean => "未登记",
+            Some(_) => "已登记",
         };
-        let wide = self.workspace.content_width() > 660.;
+        let slot = if self.profile_error.is_some() { "目录异常" }
+            else if self.service.as_ref().is_some_and(|s| s.work != self.profiles.active().work_dir(&self.repo)) {
+                "服务占用其他档"
+            } else { "已选" };
+        let chip = |id: &'static str, title: &'static str, value: &'static str, ok: bool, hint: &'static str| {
+            let ink = if ok { p.good } else { p.warning };
+            Button::new(id).ghost().compact().h(px(32.)).px_2().tooltip(hint)
+                .child(div().text_xs().text_color(p.muted).child(title))
+                .child(div().text_sm().text_color(ink).child(value))
+        };
         div().flex().flex_wrap().items_center().gap_1().min_w_0()
-            .child(node("home-game", "游戏", game, if installed.is_some() { p.good } else { p.muted }, "管理游戏目录")
+            .child(chip("home-game", "游戏", install, installed.is_some(), "选择安装位置或重查版本")
                 .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))))
-            .when(local, |row| row
-                .when(wide, |row| row.child(link()))
-                .child(node("home-resources", "资源", resource.to_owned(), color, "管理本机资源")
-                    .on_click(cx.listener(|ui, _, _, cx| {
-                        ui.resource_tab = crate::pages::releases::ResourceTab::Versions;
-                        ui.navigate(Page::Releases, cx);
+            .when(local, |row| row.child(
+                chip("home-resources", "资源", resource, compatible, "只准备资源，不启动游戏")
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        if ui.tasks.busy() { return; }
+                        if ui.resource_installation(cx).is_some() && ui.automatic_resources(cx)
+                            && !compatible && !matches!(next, Next::Maintenance) {
+                            ui.run(crate::commands::Tool::PrepareResources, cx);
+                        } else {
+                            ui.resource_tab = crate::pages::releases::ResourceTab::Versions;
+                            ui.navigate(Page::Releases, cx);
+                        }
                     }))))
-            .when(wide, |row| row.child(link()))
+            .child(chip("home-bridge", "桥", bridge, official || client.is_some_and(|c|
+                c.bridge_status == Bridge::Registered && !c.bridge_version_mismatch), "核对版本、查看修复或还原影响")
+                .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))))
+            .when(local, |row| row.child(
+                chip("home-slot", "存档", slot, slot == "已选", "检查当前存档")
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_save_section(Section::Status, cx)))))
             .child(self.render_home_server_status(cx))
     }
 
@@ -83,7 +105,7 @@ impl Desktop {
         let action = if active {
             "处理中…"
         } else if matches!(next, Next::PickResources) && self.automatic_resources(cx) {
-            "准备并启动"
+            "开始游戏"
         } else {
             label
         };
@@ -137,13 +159,13 @@ impl Desktop {
                     .on_click(cx.listener(|ui, _, _, cx| ui.select_launch_target(LaunchTarget::Official, cx))),
             ));
 
-        let compact = self.workspace.content_width() < 690.;
+        let compact = self.workspace.content_width() < 790. || self.workspace.height < 690.;
         let title = if self.connections.origin().is_some() { "第三方服" } else { "官方客户端" };
         let hero = div().relative().min_w_0().overflow_hidden().bg(p.selected)
             .when(!compact, |d| d.child(gpui::svg().absolute().right_0().bottom_0()
                 .w(px(355.)).h(px(148.)).path("game-ui/orbit.svg").text_color(p.accent.opacity(0.74))))
             .child(div().relative().flex().flex_col().items_start().gap_2().px_4().py_3()
-                .when(!compact, |d| d.mr(px(244.)))
+                .when(!compact, |d| d.mr(px(350.)))
                 .child(div().flex().flex_wrap().items_center().gap_3()
                     .child(div().min_w_0().max_w_full().text_2xl().font_weight(FontWeight::BOLD)
                         .child(self.connections.label().to_owned()))
@@ -178,6 +200,15 @@ impl Desktop {
             }) );
         div().flex().flex_col().min_w_0().gap_4()
             .child(play)
-            .children(self.featured_history(cx))
+            .child(div().flex().items_center().flex_wrap().gap_2()
+                .child(button("quick-save", "我的存档", false, true).ghost()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))))
+                .child(button("quick-history", "活动", false, true).ghost()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::History, cx))))
+                .child(button("quick-base", "今晚换班", false, true).ghost()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Planner, cx))))
+                .child(button("quick-records", "找回放", false, true).ghost()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_save_section(Section::Replays, cx)))))
+            .when(!compact && self.workspace.height >= 770., |row| row.children(self.featured_history(cx)))
     }
 }

@@ -221,7 +221,7 @@ impl Desktop {
             stories: pages::story::Stories::new(window, cx),
             friends: pages::friends::FriendsPage::new(window, cx),
             management_only,
-            page: if management_only { Page::Releases } else { Page::Tools },
+            page: if management_only { Page::Releases } else { Page::Launch },
             workspace: workspace::Workspace::default(),
             finder: finder::Finder::new(&repo, window, cx),
             repo,
@@ -320,8 +320,6 @@ impl Desktop {
         self.search_select.close();
         self.finder.close();
         self.workspace.enter(self.page, page);
-        if page == Page::Replay && self.page != page { self.replay_import = false; }
-        if page == Page::Solve && self.page != page { self.battle.tab = pages::battle_plan::Tab::Offline; }
         if page == Page::Solve {
             self.load_save_display_catalog(cx);
         }
