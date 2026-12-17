@@ -77,12 +77,13 @@ impl Desktop {
         let Some(costs) = goal["costs"].as_array() else {return panel.child("本档位的材料数量无法核对。")};
         if costs.is_empty() {return panel.child("此档位未列出材料费用，仍需满足游戏内解锁条件。")}
         let mut rows = div().flex().flex_col().gap_2();
+        let mut input_button = 0;
         for (i,row) in costs.iter().enumerate() {
             let Some(id) = row["id"].as_str() else {continue};
             let missing = row["left"].as_i64().unwrap_or_default();
             let mut item = div().flex().flex_col().gap_1().rounded_md().bg(p.surface).p_2()
                 .child(div().text_color(if missing > 0 {p.warning} else {p.text}).child(format!(
-                    "{} · 持有 {} / 需 {} · 可合成 {} · 还差 {missing}",caption(catalog,id),
+                    "{} · 持有 {} / 需 {} · 库存可合成 {} · 还差 {missing}",caption(catalog,id),
                     count(&row["owned"]),count(&row["need"]),count(&row["craft"]))));
             if let Some(inputs) = row["inputs"].as_object().filter(|map| !map.is_empty()) {
                 let text = inputs.iter().map(|(id,n)| format!("{} × {}",caption(catalog,id),count(n)))
@@ -104,10 +105,23 @@ impl Desktop {
                 }
                 item = item.child(links);
             }
+            for input in list(&row["nextInputs"]) {
+                let Some(id) = input["id"].as_str() else {continue};
+                let mut more = div().flex().flex_wrap().items_center().gap_1().child(format!(
+                    "单独再合一批还缺：{} × {}",caption(catalog,id),count(&input["missing"])));
+                for source in list(&input["stages"]).iter().filter_map(Value::as_str) {
+                    let stage = source.to_owned();
+                    input_button += 1usize;
+                    more = more.child(Button::new(("goal-ingredient",input_button)).compact()
+                        .label(label(&catalog.stage_names,source).to_owned())
+                        .on_click(cx.listener(move |ui,_,_,cx| ui.inspect_stage(stage.clone(),cx))));
+                }
+                item = item.child(more);
+            }
             rows = rows.child(item);
         }
         panel.child(bounded_results(("goal-materials",index),rows))
             .child(div().text_xs().text_color(p.muted).child(
-                "先留足直用材料，再按已解锁配方和基础手续费分配库存。只算一层，不计心情、折扣和副产物。点关卡可复查，掉落不保证。"))
+                "先留足直用材料，再按已解锁配方和基础手续费分配库存。只算一层，不计心情、折扣和副产物。每项最多列 4 关，按基础理智从低到高，不保证掉落。"))
     }
 }
