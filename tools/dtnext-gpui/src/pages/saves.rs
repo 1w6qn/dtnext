@@ -1,4 +1,5 @@
 mod overview;
+mod recovery;
 pub(crate) use overview::Tab as Section;
 
 
@@ -39,6 +40,8 @@ struct Backup {
     created_at: i64,
     label: String,
     rescue: bool,
+    #[serde(default)]
+    checksum: String,
     size: u64,
     package_hash: Option<String>,
 }
@@ -99,6 +102,7 @@ pub(crate) struct SavesPage {
     tab: SaveTab,
     selected_backup: Option<String>,
     library: overview::Library,
+    recovery: recovery::Recovery,
     pub(crate) import_file: Entity<InputState>,
     players_owner: Option<u32>,
     players: Option<Vec<String>>,
@@ -371,6 +375,7 @@ impl SavesPage {
             tab: SaveTab::default(),
             selected_backup: None,
             library: overview::Library::new(window, cx),
+            recovery: Default::default(),
             players_owner: None,
             players: None,
             target: None,
@@ -548,6 +553,7 @@ impl Desktop {
             return;
         }
         let uid = self.value(Field::PlayerUid, cx);
+        let active_release=self.release().ok().map(|v|v.id.clone());
         let command = self
             .service
             .as_ref()
@@ -555,6 +561,21 @@ impl Desktop {
             .context("请先启动本窗口的本机服务")
             .and_then(|s| {
                 ensure!(s.work == self.profiles.active().work_dir(&self.repo), "服务档位已变化，请重新打开存档");
+                if !matches!(action,Action::List|Action::Players) {
+                    ensure!(self.connections.target == crate::pages::remote_launch::LaunchTarget::Local
+                        && active_release.as_deref()==Some(&s.release_id), "仅在匹配本机档位和资源时可写，请重新核对");
+                }
+                let id=match &action {
+                    Action::Restore(id)=>Some(id),
+                    Action::Confirm=>self.saves.plan.as_ref().and_then(|p| match &p.operation {
+                        Operation::Restore(id)=>Some(id),_=>None }),
+                    _=>None
+                };
+                if let Some(id)=id.filter(|_|uid=="1") {
+                    let row=self.saves.backups.as_ref().and_then(|v|v.find(id)).context("请重新读取备份")?;
+                    ensure!(self.profiles.reviewed(id,&row.checksum,row.package_hash.as_deref().unwrap_or("")),
+                        "请先停服，将该备份恢复到新副本并查看概览，再决定是否替换原档。");
+                }
                 self.saves.prepare(action, &self.repo, s, uid, cx)
             });
         self.start_task(command, cx);
@@ -834,7 +855,10 @@ impl Desktop {
                 let matching = plan.filter(|p| matches!(&p.operation, Operation::Restore(id) | Operation::Delete(id) if id == &row.id));
                 let compatible = row.package_hash == backups.current_package_hash;
                 let pack = row.package_hash.as_deref().unwrap_or("无内容包");
-                let hint = if compatible {
+                let reviewed=uid!="1" || self.profiles.reviewed(&row.id,&row.checksum,pack);
+                let hint = if compatible && !reviewed {
+                    "先正常停服，在这里选「查看可恢复备份」→「恢复到新副本」。查看副本概览后，可切回原档再决定是否替换。".to_owned()
+                } else if compatible {
                     "内容包匹配，可预览恢复。".to_owned()
                 } else if row.package_hash.is_none() {
                     "该备份创建时未加载内容包，请在原实例配置下恢复。".to_owned()
@@ -857,7 +881,7 @@ impl Desktop {
                             .flex_wrap()
                             .gap_2()
                             .child(
-                                button("save-restore-selected", "预览恢复", false, writable && compatible)
+                                button("save-restore-selected", "预览替换原档", false, writable && compatible && reviewed)
                                     .on_click(cx.listener(move |ui, _, _, cx| {
                                         ui.save_action(Action::Restore(restore_id.clone()), cx)
                                     })),
@@ -969,6 +993,7 @@ impl Desktop {
                             .flex()
                             .flex_col()
                             .gap_3()
+                            .when(tab==SaveTab::Backups && service.is_none(),|d|d.child(self.render_recovery(cx)))
                             .child(controls)
                             .children(
                                 self.saves.receipt.as_ref()
