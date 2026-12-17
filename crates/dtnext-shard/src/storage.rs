@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use std::time::{Duration, Instant};
+use dtnext_ops::read_timing::Phase;
 
 use anyhow::{Context, Result};
 use dtnext_state::{ChangedPartitions, PlayerState};
@@ -179,7 +180,12 @@ impl ShardStore {
 
     /// 判定是否已有恢复来源，不物化玩家。
     pub(super) fn has_player(&self, uid: &str) -> Result<bool> {
-        Ok(self.pending.contains_key(uid) || self.db.has_player(uid)?)
+        self.has_player_timed(uid, None)
+    }
+
+    pub(super) fn has_player_timed(&self, uid: &str, database: Option<&mut Phase>) -> Result<bool> {
+        if self.pending.contains_key(uid) { return Ok(true); }
+        Phase::observe(database, || self.db.has_player(uid))
     }
 
     /// 非玩家数据读取（邮件行等）。
@@ -358,12 +364,12 @@ impl ShardStore {
     }
 
     // The row is a handoff for this service run, not a delta for a later login.
-    pub(super) fn take_evicted_deletes(&self, uid: &str) -> Result<Option<dtnext_state::PendingDeletes>> {
+    fn take_evicted_deletes(&self, uid: &str, mut database: Option<&mut Phase>) -> Result<Option<dtnext_state::PendingDeletes>> {
         let key = format!("pending-delta:{uid}");
-        let Some(row) = self.db.aux_get(&key)? else { return Ok(None) };
+        let Some(row) = Phase::observe(database.as_deref_mut(), || self.db.aux_get(&key))? else { return Ok(None) };
         let deletes = row.strip_prefix(self.delete_epoch.as_slice())
             .map(dtnext_state::PendingDeletes::decode).transpose()?;
-        self.db.aux_apply_durable(&[], &[key])?;
+        Phase::observe(database, || self.db.aux_apply_durable(&[], &[key]))?;
         Ok(deletes)
     }
 
@@ -423,7 +429,7 @@ impl ShardStore {
                         .with_context(|| format!("save player {uid} partitions"))?;
                 } else if self.dirty.contains(&uid) || self.pending.contains_key(&uid) {
                     // 期间已被逐出并 durable 保存的玩家不必重新物化。
-                    let state = self.rebuild_player(seed, context, &uid)?;
+                    let state = self.rebuild_player(seed, context, &uid, None)?;
                     self.write_snapshot_player(&uid, &state, &mut written)
                         .with_context(|| format!("save pending player {uid} partitions"))?;
                 }
@@ -525,9 +531,10 @@ impl ShardStore {
         seed: &PlayerSeed,
         context: &replay::Context<'_>,
         uid: &str,
+        mut database: Option<&mut Phase>,
     ) -> Result<PlayerState> {
-        let mut state = self.rebuild_player(seed, context, uid)?;
-        if let Some(deletes) = self.take_evicted_deletes(uid)? {
+        let mut state = self.rebuild_player(seed, context, uid, database.as_deref_mut())?;
+        if let Some(deletes) = self.take_evicted_deletes(uid, database)? {
             state.restore_pending_deletes(deletes);
         }
         self.pending.remove(uid);
@@ -565,8 +572,10 @@ impl ShardStore {
         seed: &PlayerSeed,
         context: &replay::Context<'_>,
         uid: &str,
+        database: Option<&mut Phase>,
     ) -> Result<PlayerState> {
-        let loaded = self.db.load_player(uid).with_context(|| format!("load state rows for uid {uid}"))?;
+        let loaded = Phase::observe(database, || self.db.load_player(uid))
+            .with_context(|| format!("load state rows for uid {uid}"))?;
         let records = self.pending.get(uid).map(Vec::as_slice).unwrap_or_default();
         let (base_seq, state) = match loaded {
             Some((base_seq, parts)) => {

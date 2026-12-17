@@ -1,10 +1,13 @@
 //! Read-only player views. Never seed an inbox, refresh a shop or settle a battle here.
 use crate::{ControlError, ControlReply, ControlResult, ShardWorker};
+use dtnext_ops::read_timing::Phase;
 use dtnext_rules::battle::journey;
 use serde_json::json;
 
 impl ShardWorker {
-    pub(super) fn read_player_journey(&mut self, uid: &str, key: &str, now: i64) -> ControlResult {
+    pub(super) fn read_player_journey(
+        &mut self, uid: &str, key: &str, now: i64, database: Option<&mut Phase>, rules: Option<&mut Phase>,
+    ) -> ControlResult {
         let resources = self.resources.clone();
         let package = resources.package.clone();
         let catalog = package.as_deref();
@@ -54,11 +57,11 @@ impl ShardWorker {
                 items.iter().filter(|m| m.uid == uid && !m.is_survey()).count()
             })})
         } else {
-            let player = self.player_mut(uid)
+            let player = self.player_mut_timed(uid, database)
                 .map_err(|_| ControlError::new("player unavailable"))?;
             let state = &mut player.player;
             match key {
-                "journeyOverview" => journey::live(state, catalog, now),
+                "journeyOverview" => Phase::observe(rules, || journey::live(state, catalog, now)),
                 _ if key.starts_with("journeyTarget") => {
                     let instance = key["journeyTarget".len()..].parse::<i64>().ok().filter(|i| *i>0)
                         .ok_or_else(|| ControlError::new("invalid operator"))?;
