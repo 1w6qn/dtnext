@@ -24,6 +24,7 @@ pub(crate) struct ClientLive {
     problems_only: bool,
     observed_pid: Option<u32>,
     observed: Option<Snapshot>,
+    observed_at: Option<std::time::Instant>,
     preview: Option<gpui::WindowHandle<gpui_component::Root>>,
     preview_error: Option<String>,
 }
@@ -44,6 +45,7 @@ struct Runtime {
     state: String,
     reason: Option<String>,
     scene: Option<String>,
+    interactive: Option<bool>,
     connection: Option<Connection>,
     battle: Option<Battle>,
 }
@@ -116,6 +118,7 @@ impl Desktop {
                             return false;
                         }
                         ui.client_live.observed = state.filter(|s| s.running && s.pid == Some(pid));
+                        ui.client_live.observed_at = Some(std::time::Instant::now());
                         cx.notify();
                         true
                     }) else { break; };
@@ -128,17 +131,32 @@ impl Desktop {
 
     pub(crate) fn running_client_status(&self, cx: &gpui::App) -> Option<String> {
         let (pid, _) = self.inspected_running_client(cx)?;
-        let state = self.client_live.observed.as_ref().filter(|s| s.pid == Some(pid));
+        use crate::pages::remote_launch::LaunchTarget;
+        let state = self.client_live.observed.as_ref()
+            .filter(|s| s.pid == Some(pid) && self.client_live.observed_at.is_some_and(|t| t.elapsed().as_secs() < 24));
         let connection = state.and_then(|s| s.runtime.connection.as_ref());
-        if let Some(c) = connection.filter(|c| c.enabled == Some(true)) {
-            let server = if c.remote == Some(true) { "第三方服" } else { "本机私服" };
-            return Some(match c.synced {
-                Some(true) => format!("当前游戏 · 已同步{server}"),
-                _ if c.ready == Some(true) => format!("当前游戏 · {server}未同步"),
-                _ => format!("当前游戏 · {server}未就绪"),
-            });
-        }
-        Some("已识别运行中的游戏 · 只读".into())
+        let local_endpoint = self.service.as_ref().map(|s| s.game_port)
+            .or_else(|| self.external_server.as_ref().map(|(s, _)| s.game))
+            .map(|port| format!("http://127.0.0.1:{port}"));
+        let target = match self.connections.target {
+            LaunchTarget::Local => "本机私服",
+            LaunchTarget::Official => "官服",
+            LaunchTarget::Custom(_) => "第三方服",
+        };
+        let routed = connection.is_some_and(|c| {
+            c.enabled == Some(true) && c.ready == Some(true) && c.error.as_deref().is_none_or(str::is_empty)
+                && match self.connections.target {
+                    LaunchTarget::Local => c.remote == Some(false) && local_endpoint.is_some() && c.endpoint == local_endpoint,
+                    // The read-only bridge only reports the route kind, not an authenticated remote identity.
+                    LaunchTarget::Custom(_) | LaunchTarget::Official => false,
+                }
+        });
+        let loaded = routed && connection.is_some_and(|c| c.synced == Some(true));
+        let active = loaded && state.is_some_and(|s| s.runtime.interactive == Some(true));
+        let connected = if routed { "已连接" } else { "待确认" };
+        let save = if loaded { "存档已同步" } else { "存档待确认" };
+        let play = if active { "可操作" } else { "操作待游戏确认" };
+        Some(format!("进程已启动  ›  {target}{connected}  ›  {save}  ›  {play}"))
     }
 
     pub(crate) fn refresh_client_live(&mut self, cx: &mut Context<Self>) {
