@@ -6,7 +6,7 @@ use super::*;
 
 #[derive(Clone, Default)]
 pub(super) struct Locks {
-    staff: BTreeSet<i64>,
+    pub(super) staff: BTreeSet<i64>,
     rooms: BTreeSet<String>,
     recipes: BTreeSet<String>,
     room_index: usize,
@@ -126,6 +126,21 @@ impl Desktop {
                             cx.notify();
                         }),
                     ))
+                    .child(
+                        button(
+                            "locks-idle",
+                            "锁空闲干员",
+                            false,
+                            enabled && plan.report["staffClasses"].is_object(),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(plan) = &mut this.planner.daily {
+                                plan.picker = Default::default();
+                                this.planner.panel = 6;
+                            }
+                            cx.notify();
+                        })),
+                    )
                     .child(
                         button(
                             "locks-clear",
