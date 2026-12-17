@@ -151,7 +151,7 @@ fn entries() -> impl Iterator<Item = Entry> {
         ("client-log", "客户端日志", "游戏运行日志", "log", Client(ClientPanel::Logs)),
         ("preview", "游戏画面", "客户端预览", "窗口 输入", Client(ClientPanel::Preview)),
         ("bridge", "连接配置", "客户端连接设置", "桥 恢复官服", Client(ClientPanel::Connection)),
-        ("plugins", "插件", "开关与内置选项", "模块 lua 设定 plugins", Client(ClientPanel::Plugins)),
+        ("plugins", "插件", "开关、原位预览与技能工坊", "模块 lua 设定 plugins 技能工坊 自定义技能 积木 试放 skill graph", Client(ClientPanel::Plugins)),
         ("versions", "构建版本", "归档与切换工具", "版本号 回退", Target::Page(Page::Versions)),
         ("project", "项目维护", "本机构建工具", "打包 编译", Target::Page(Page::Maintenance)),
     ].into_iter().map(|(id, title, hint, aliases, target)| Entry { id, title, hint, aliases, target })
