@@ -10,14 +10,20 @@ publish = false
 anyhow = "1"
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
+flate2 = "1"
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.dev]
 debug = 0
 incremental = false
 
 [profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
 opt-level = 3

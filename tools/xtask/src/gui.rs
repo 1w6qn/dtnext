@@ -42,7 +42,7 @@ fn local_path(path: &Path, label: &str) -> Result<String> {
 }
 
 // GPUI 0.2.2 默认只探测一个固定的 Windows SDK 版本。
-fn shader_compiler() -> Option<PathBuf> {
+pub(crate) fn shader_compiler() -> Option<PathBuf> {
     if let Some(path) = env::var_os("GPUI_FXC_PATH")
         .map(PathBuf::from)
         .filter(|p| p.is_file())
@@ -77,15 +77,19 @@ fn shader_compiler() -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
-fn cargo(action: &str, offline: bool, plan: bool) -> Result<Command> {
-    let repo = env::current_dir()?;
-    let toolchain = env::var_os("DTNEXT_GPUI_TOOLCHAIN")
+pub(crate) fn toolchain() -> PathBuf {
+    env::var_os("DTNEXT_GPUI_TOOLCHAIN")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default())
                 .join(format!(".rustup/toolchains/stable-{TARGET}/bin"))
-        });
+        })
+}
+
+fn cargo(action: &str, offline: bool, plan: bool) -> Result<Command> {
+    let repo = env::current_dir()?;
+    let toolchain = toolchain();
     let cargo = toolchain.join("cargo.exe");
     let rustc = toolchain.join("rustc.exe");
     let scratch = repo.join("tmp/gpui-build");

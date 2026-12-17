@@ -1,0 +1,239 @@
+use crate::artifacts::digest;
+use anyhow::{Context, Result, bail, ensure};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use serde_json::Value;
+use std::{
+    fs::{self, File},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::{NamedTempFile, tempdir_in};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+const MANIFEST: &str = "build-manifest.json";
+const MANIFEST_LIMIT: u64 = 1024 * 1024;
+const SUMS: &str = "SHA256SUMS.txt";
+
+pub(super) struct Package {
+    pub(super) path: PathBuf,
+    pub(super) sha256: String,
+    pub(super) manifest: Value,
+    checksum: String,
+}
+
+fn package_name(platform: &str, label: &str) -> String {
+    let ext = if platform.starts_with("windows-") {
+        "zip"
+    } else {
+        "tar.gz"
+    };
+    format!("dtnext-{label}-{platform}.{ext}")
+}
+
+fn collect_files(stage: &Path, dir: &Path, files: &mut Vec<String>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            collect_files(stage, &path, files)?;
+        } else {
+            ensure!(kind.is_file(), "发布目录含非常规文件 {}", path.display());
+            let name = path
+                .strip_prefix(stage)?
+                .to_str()
+                .context("发布路径不是 UTF-8")?;
+            files.push(name.replace(std::path::MAIN_SEPARATOR, "/"));
+        }
+    }
+    Ok(())
+}
+
+fn write_zip(output: &mut File, stage: &Path, files: &[String]) -> Result<()> {
+    let mut zip = ZipWriter::new(output);
+    let options = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .compression_level(Some(9));
+    for name in files {
+        zip.start_file(name, options)?;
+        io::copy(&mut File::open(stage.join(name))?, &mut zip)?;
+    }
+    zip.finish()?;
+    Ok(())
+}
+
+fn write_tar(output: &mut File, stage: &Path, files: &[String], manifest: &Value) -> Result<()> {
+    let mut tar = tar::Builder::new(GzEncoder::new(output, Compression::default()));
+    let components = manifest["components"]
+        .as_array()
+        .context("缺少发布组件清单")?;
+    for name in files {
+        let file = File::open(stage.join(name))?;
+        let mut header = tar::Header::new_ustar();
+        header.set_path(name)?;
+        // set_path 会移除开头的 ./，使用 ustar 前缀保留发行包内的原路径。
+        let prefix = &mut header.as_ustar_mut().unwrap().prefix;
+        if prefix[0] == 0 {
+            prefix[0] = b'.';
+        }
+        header.set_metadata(&file.metadata()?);
+        let executable = components.iter().any(|row| row["file"] == name.as_str());
+        header.set_mode(if executable { 0o755 } else { 0o644 });
+        header.set_cksum();
+        tar.append(&header, file)?;
+    }
+    tar.into_inner()?.finish()?;
+    Ok(())
+}
+
+pub(super) fn write(
+    manifest: &mut Value,
+    stage_files: impl FnOnce(&Path, &mut Value) -> Result<()>,
+) -> Result<()> {
+    let out = std::env::current_dir()?.join("target/release-out");
+    let staging = Path::new("target/release-staging");
+    fs::create_dir_all(&out)?;
+    fs::create_dir_all(staging)?;
+    let stage = tempdir_in(staging)?;
+    let root = stage.path();
+    stage_files(root, manifest)?;
+    let platform = manifest["platform"].as_str().context("缺少发布平台")?;
+    let label = manifest["release"].as_str().context("缺少发布版本")?;
+    let name = package_name(platform, label);
+    writeln!(File::create_new(root.join(MANIFEST))?, "{manifest:#}")?;
+
+    let mut files = Vec::new();
+    collect_files(root, root, &mut files)?;
+    let mut sums = Vec::new();
+    for path in &files {
+        sums.push(format!("{}  {path}\n", digest(&root.join(path))?.1));
+    }
+    sums.sort_unstable();
+    File::create_new(root.join(SUMS))?.write_all(sums.concat().as_bytes())?;
+    files.push(SUMS.to_owned());
+    files.sort_unstable();
+
+    let mut archive = NamedTempFile::new_in(&out)?;
+    if platform.starts_with("windows-") {
+        write_zip(archive.as_file_mut(), root, &files)?;
+    } else {
+        write_tar(archive.as_file_mut(), root, &files, manifest)?;
+    }
+    let checksum = digest(archive.path())?.1;
+    let path = out.join(&name);
+    archive.persist(&path)?;
+    fs::write(
+        out.join(format!("{name}.sha256")),
+        format!("{checksum}  {name}\n"),
+    )?;
+    println!("{}", path.display());
+    Ok(())
+}
+
+fn parse_manifest(size: u64, reader: impl Read) -> Result<Value> {
+    ensure!(size <= MANIFEST_LIMIT, "发布清单超过 1 MiB");
+    let mut data = Vec::new();
+    reader.take(size + 1).read_to_end(&mut data)?;
+    ensure!(data.len() as u64 == size, "发布清单大小不符");
+    Ok(serde_json::from_slice(&data)?)
+}
+
+pub(super) fn zip_index(zip: &ZipArchive<File>, path: &str) -> Result<usize> {
+    match (
+        zip.index_for_name(path),
+        zip.index_for_name(&format!("./{path}")),
+    ) {
+        (Some(i), None) | (None, Some(i)) => Ok(i),
+        (None, None) => bail!("发布包缺少 {path}"),
+        (Some(_), Some(_)) => bail!("发布包重复包含 {path}"),
+    }
+}
+
+fn zip_manifest(file: File) -> Result<Value> {
+    let mut zip = ZipArchive::new(file)?;
+    let index = zip_index(&zip, MANIFEST)?;
+    let entry = zip.by_index(index)?;
+    ensure!(entry.is_file(), "发布清单必须是常规文件");
+    let manifest = parse_manifest(entry.size(), entry)?;
+
+    // zip 2 会合并同名条目，与 ZIP 目录尾记录中的原始条目数比对。
+    let count = zip.len();
+    let footer_len = 22 + zip.comment().len() as i64;
+    let mut file = zip.into_inner();
+    file.seek(SeekFrom::End(-footer_len))?;
+    let mut footer = [0; 22];
+    file.read_exact(&mut footer)?;
+    ensure!(
+        footer.starts_with(b"PK\x05\x06")
+            && usize::from(u16::from_le_bytes([footer[10], footer[11]])) == count,
+        "ZIP 目录含重复文件或条目数不符"
+    );
+    Ok(manifest)
+}
+
+fn tar_manifest(file: File) -> Result<Value> {
+    let mut archive = tar::Archive::new(GzDecoder::new(BufReader::new(file)));
+    let mut manifest = None;
+    for entry in archive.entries()? {
+        let entry = entry?;
+        let name = entry.path_bytes();
+        if name.strip_prefix(b"./").unwrap_or(&name) == MANIFEST.as_bytes() {
+            ensure!(manifest.is_none(), "发布清单重复");
+            ensure!(
+                entry.header().entry_type().is_file(),
+                "发布清单必须是常规文件"
+            );
+            manifest = Some(parse_manifest(entry.size(), entry)?);
+        }
+    }
+    io::copy(&mut archive.into_inner(), &mut io::sink())?;
+    manifest.context("缺少发布清单")
+}
+
+pub(super) fn read(dir: &Path, platform: &str, label: &str, commit: &str) -> Result<Package> {
+    let name = package_name(platform, label);
+    let path = dir.join(&name);
+    let checksum = fs::read_to_string(dir.join(format!("{name}.sha256")))
+        .with_context(|| format!("读取 {name}.sha256 失败"))?;
+    let sha256 = digest(&path)?.1;
+    let expected = format!("{sha256}  {name}");
+    ensure!(checksum.trim() == expected, "SHA-256 不符 {name}");
+    let file = File::open(&path)?;
+    let manifest = if platform.starts_with("windows-") {
+        zip_manifest(file)
+    } else {
+        tar_manifest(file)
+    }
+    .with_context(|| format!("读取 {name} 发布清单失败"))?;
+    ensure!(
+        manifest["schema"] == 1
+            && manifest["release"] == label
+            && manifest["commit"] == commit
+            && manifest["dirty"] == false
+            && manifest["platform"] == platform,
+        "构建来源不符 {name}"
+    );
+    Ok(Package {
+        path,
+        sha256,
+        manifest,
+        checksum: expected,
+    })
+}
+
+pub(super) fn verify(dir: &Path, tag: &str, commit: &str) -> Result<()> {
+    let desktop = read(dir, "windows-x64-desktop", tag, commit)?;
+    let mut sums = Vec::new();
+    for platform in ["windows-x64-core", "windows-x64-gpui"] {
+        let part = read(dir, platform, tag, commit)?;
+        ensure!(
+            desktop.manifest["sources"][platform]["sha256"] == part.sha256,
+            "桌面包来源与 {platform} 发布包不符"
+        );
+        sums.push(part.checksum);
+    }
+    sums.push(desktop.checksum);
+    sums.push(read(dir, "linux-x64", tag, commit)?.checksum);
+    fs::write(dir.join(SUMS), sums.join("\n") + "\n")?;
+    Ok(())
+}

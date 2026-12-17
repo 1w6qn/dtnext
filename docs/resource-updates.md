@@ -210,7 +210,7 @@ data/resources/releases/<sha256>/
 
 - `GET/HEAD /assetbundle/official/{platform}/version`（也支持 `/config/prod/official/{platform}/version`）返回选定的客户端与资源版本。
 - `GET/HEAD /assetbundle/official/{platform}/assets/{resVersion}/hot_update_list.json` 返回该版本清单，同目录的 `.dat` 可按清单下载。支持整件下载、`HEAD` 和单段 `Range`；本地不匹配文件报错，不会从另一版本找同名文件。没有本地副本时从固定官方 CDN 请求对应平台和来源版本。历史清单存在不代表 CDN 仍留有全部 `.dat`。
-- 要让客户端使用本服务，客户端已信任的接入配置必须将资源 `hu` 和版本 `hv` 指向此入口。可选 `network_config` 指向已有的签名文件，服务原样提供给 `/config/prod/official/network_config`，不生成签名，也不替客户端修改信任。TLS 按现有接入/反代部署；现有 PC 本机接入脚本不重定向资源。旧版本若需要旧客户端或旧后端契约，必须另行匹配，不能靠热更降级可执行文件。
+- 要让客户端使用本服务，客户端已信任的接入配置必须将资源 `hu` 和版本 `hv` 指向此入口。可选 `network_config` 指向已有的签名文件，服务原样提供给 `/config/prod/official/network_config`，不生成签名，也不替客户端修改信任。TLS 按现有接入/反代部署；普通 PC 本机接入默认保留原资源更新通道。旧版本若需要旧客户端或旧后端契约，必须另行匹配，不能靠热更降级可执行文件。
 
 将配置保存在主配置的 `[asset_distribution]`，或单独存为 TOML 并通过 `--asset-profile <路径>` 加载。后者覆盖主配置中的分发区段。通过 `--check-asset-distribution` 离线校验清单和补丁、显示将生效的版本；切换文件后重启服务生效。所有路径相对于进程工作目录。保持同一进程为同一地区和平台，Windows 仅支持国服。
 

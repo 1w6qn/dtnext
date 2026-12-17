@@ -2,9 +2,9 @@ mod artifacts;
 mod check;
 mod gui;
 mod maintenance;
-mod qa;
+mod release;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::Path, process::Command};
 
 struct Tool {
@@ -12,6 +12,9 @@ struct Tool {
     package: &'static str,
     windows: &'static Path,
     desktop: bool,
+    service: bool,
+    unix: Option<&'static str>,
+    check_help: bool,
 }
 
 impl Tool {
@@ -30,6 +33,9 @@ fn tools() -> impl Iterator<Item = Tool> {
         package: row["package"].as_str().expect("缺少 Cargo 包名"),
         windows: Path::new(row["windows"].as_str().expect("缺少 Windows 产物路径")),
         desktop: row["desktop"] == true,
+        service: row["service"] == true,
+        unix: row["unix"].as_str(),
+        check_help: row["checkHelp"] != false,
     })
 }
 
@@ -47,11 +53,9 @@ fn help() {
   client-plugins [--game-dir 路径]         检查客户端插件
   contract [--check | --report | --route-index]  默认重新生成契约
   contract type-map [--reference 目录] [--check]  默认读取 ARKNIGHTS_REF
-  qa [用例 ID、分组或路由]                查看手工验收步骤及前置用例
   bench-multi | autochess-schema          使用 --help 查看参数
-  audit <qa|client|service|history|import> [脚本参数 ...]
-  release <build|desktop|management|third-party|verify-assets> [脚本参数 ...]
-构建和运行支持 --plan 预览与 --offline 离线构建。专项审计和发布调用 pwsh。
+  release <build|desktop|management|third-party|verify-assets> [参数 ...]
+构建和运行支持 --plan 预览与 --offline 离线构建。发布参数见 cargo xtask release --help。
 工具  {}",
         tools()
             .filter(|t| t.windows.extension().is_some_and(|e| e == "exe"))
@@ -286,31 +290,6 @@ fn run(args: &[String]) -> Result<()> {
     execute(program.args(forwarded), plan)
 }
 
-fn specialist(group: &str, args: &[String]) -> Result<()> {
-    let (task, args) = args
-        .split_first()
-        .context("请指定专项子命令，运行 cargo xtask help 查看用法")?;
-    let name = match (group, task.as_str()) {
-        ("audit", "qa") => "client-qa",
-        ("audit", "client") => "start-client",
-        ("audit", "service") => "start-client-service",
-        ("audit", "history") => "start-history",
-        ("audit", "import") => "import-official-save",
-        (
-            "release",
-            name @ ("build" | "desktop" | "management" | "third-party" | "verify-assets"),
-        ) => name,
-        _ => bail!("未知专项命令 {group} {task}"),
-    };
-    let mut cmd = Command::new("pwsh");
-    cmd.args(["-NoProfile", "-File"])
-        .arg(format!("scripts/{group}/{name}.ps1"));
-    execute(
-        cmd.args(args.iter().filter(|s| *s != "--plan")),
-        has(args, "--plan"),
-    )
-}
-
 fn client_plugins(args: &[String]) -> Result<()> {
     let plan = has(args, "--plan");
     let mut cmd = Command::new(gui::executable());
@@ -347,11 +326,10 @@ fn main() -> Result<()> {
         "build" => build(rest),
         "check" => check::run(rest),
         "contract" => contract(rest),
-        "qa" => qa::run(rest),
         "gui" => gui::run(rest),
         "bench-multi" => maintenance::bench_multi(rest),
         "autochess-schema" => maintenance::autochess_schema(rest),
-        "audit" | "release" => specialist(task, rest),
+        "release" => release::run(rest),
         "client-plugins" => client_plugins(rest),
         "run" => run(rest),
         _ => run(&args),

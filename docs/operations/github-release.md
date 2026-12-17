@@ -4,20 +4,34 @@
 
 分支推送、手动运行（包括选择已有标签）、更新标签和新建其他标签时，只在上述三个平台运行 `cargo check --locked`。创建或更新拉取请求不会额外触发检查。检查沿用各平台的发布组件和特性，不生成或上传发行包，也没有写仓库或发布的权限。删除分支或标签时跳过任务。
 
-工作流使用固定版本的 Rust 和两个工作区各自的 `Cargo.lock`，按平台和工具链缓存依赖。标签任务只读取可用缓存。
+工作流使用固定版本的 Rust，主工作区、GPUI 和 xtask 各自使用已提交的 `Cargo.lock`。依赖按平台和工具链缓存，标签任务只读取可用缓存。
+
+## 在本地复用发布命令
+
+工作流和本地构建使用同一套 `cargo xtask release` 命令。运行 `cargo xtask release build --platform <平台> --toolchain <工具链>` 生成对应分包。只检查编译时追加 `--check`。在对应系统上选择与工作流匹配的工具链。
+
+| 平台 | Rust 工具链 |
+| --- | --- |
+| `windows-x64-core` | `1.99.1-x86_64-pc-windows-gnu` |
+| `windows-x64-gpui` | `1.99.1-x86_64-pc-windows-msvc` |
+| `linux-x64` | `1.99.1-x86_64-unknown-linux-gnu` |
+
+- `cargo xtask release desktop --directory <分包目录>` 从 Windows Core 和 GPUI 分包组装桌面包。组装管理包时使用对应的管理组件分包并加 `--management-only`。
+- `cargo xtask release third-party` 生成第三方依赖说明。
+- `cargo xtask release verify-assets --directory <发行目录> --tag <版本标签> --commit <提交哈希>` 核对四个压缩包、校验和与构建清单。
 
 ## Windows 桌面版
 
-只需下载 `dtnext-<版本>-windows-x64-desktop.zip`，核对 SHA-256 后整体解压到非 C 盘的可写目录，双击 `start-gui.vbs`。无需安装 PowerShell、Git 或 Rust。运行环境为 Windows x64、x64 Visual C++ 运行库和系统图形组件。未启用 VBScript 时可直接打开 `target\gpui\x86_64-pc-windows-msvc\debug\dtnext-gpui.exe`。详见包内 [README.txt](../../scripts/release/desktop/README.txt)。
+只需下载 `dtnext-<版本>-windows-x64-desktop.zip`，核对 SHA-256 后整体解压到非 C 盘的可写目录，双击 `start-gui.vbs`。无需安装 PowerShell、Git 或 Rust。运行环境为 Windows x64、x64 Visual C++ 运行库和系统图形组件。未启用 VBScript 时可直接打开 `target\gpui\x86_64-pc-windows-msvc\debug\dtnext-gpui.exe`。详见包内 [README.txt](../../tools/xtask/desktop/README.txt)。
 
 桌面包不包含游戏客户端、游戏资产、安装状态、缓存、账号、管理令牌、存档或本机配置。可以在资源库导入已有的完整资源发布。从本机游戏目录准备资源还需要与客户端匹配的 `data/schemas` 和 `config/resources.toml` 列出的必需 JSON 目录，见[资源更新](../resource-updates.md)。桌面启动器不负责安装客户端桥。
 
 ## 本机管理包
 
-只需要本机资源、服务端、存档、备份与导入及基建规划时，可在 Windows 的干净源码目录运行以下命令。它使用项目的 GNU 工具链和桌面 MSVC 工具链，核对宿主和版本，按两个工作区的锁文件构建。默认从本机 Windows SDK 定位 x64 着色器编译器，也可设置 `GPUI_FXC_PATH`。依赖已缓存时可加 `-Offline`。
+只需要本机资源、服务端、存档、备份与导入及基建规划时，可在 Windows 的干净源码目录运行以下命令。它使用项目的 GNU 工具链和桌面 MSVC 工具链，核对宿主和版本，按两个工作区的锁文件构建。默认从本机 Windows SDK 定位 x64 着色器编译器，也可设置 `GPUI_FXC_PATH`。依赖已缓存时可加 `--offline`。
 
 ```powershell
-cargo xtask release management -RustVersion 1.99.1
+cargo xtask release management --rust-version 1.99.1
 ```
 
 取 `target/release-out` 中的 `dtnext-<版本>-windows-x64-management.zip` 和相邻的 `.sha256`，整包解压后双击 `start-gui.vbs`。首次启动在「本机资源」导入完整发布。管理包只打入服务端、资源打包器、基建规划器、GPUI 和所需运行文件，不附游戏资源或客户端桥，也不启动游戏。管理包和构建它的服务组件包仅供本地生成，GitHub 的四项发行清单保持不变。
@@ -31,7 +45,7 @@ cargo xtask release management -RustVersion 1.99.1
 | `windows-x64-gpui.zip` | 独立 Windows MSVC 工作区构建的原生桌面 GUI |
 | `linux-x64.tar.gz` | Linux x86-64 服务端和命令行工具，不含 GPUI 或 Windows 桥 |
 
-所有包保留编译产物、对应的 `.version.json`、`build-manifest.json`、逐文件 SHA-256 和许可证说明。[桌面组装脚本](../../scripts/release/desktop.ps1) 核对两个输入包的哈希、提交、版本及组件指纹，从同一 Git 提交按文件清单提取运行文件，独立生成合并清单和校验和。包内保留 `target/` 布局，以兼容工具版本管理。
+所有包保留编译产物、对应的 `.version.json`、`build-manifest.json`、逐文件 SHA-256 和许可证说明。`cargo xtask release desktop` 核对两个输入包的哈希、提交、版本及组件指纹，从同一 Git 提交按文件清单提取运行文件，独立生成合并清单和校验和。包内保留 `target/` 布局，以兼容工具版本管理。
 
 开发时可将 Core、GPUI 分包解压到同一标签的源码目录，操作前退出服务和桌面。Linux 执行文件在 `bin/`，运行服务仍需已准备的本地配置和资源。标签版本、Cargo 组件版本、客户端及游戏资源版本是四个独立概念，包名中的标签不改变游戏版本。
 

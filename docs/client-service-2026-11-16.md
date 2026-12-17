@@ -8,56 +8,17 @@
 
 可从[鹰角官网下载页](https://ak.hypergryph.com/download)安装国服 PC 游戏。完整版打开后进入工具箱，按 `Ctrl+K` 搜「开始游戏」即可选择服务器与存档。程序会在后台自动检测安装目录。检测依次查看已登记安装、运行中的游戏、鹰角启动器注册信息和常见非 C 盘路径，仅接受文件完整且主程序签名有效的安装。在「设置 → 游戏安装」可查看命中结果、重新检测或选目录；同一来源命中多个安装时不会擅自选择。
 
-客户端审计命令需要 PowerShell 7。先正常退出游戏，再在仓库根目录执行。PC 客户端需要匹配的运行时桥与代理。例如，指定内容包和种子存档后启动私服：
-
-```powershell
-cargo xtask audit client -Mode Private -SeedSave "<player.json>" -Package "data/pkg/<content_hash>"
-```
-
-`Private` 复用同一套服务启动脚本：构建服务与桥、备份配置、启动隔离服务，就绪后启动游戏。游戏端口默认 8443，管理端口默认 8444，监听本机回环；已有合适产物可追加 `-SkipBuild` 复用。
-
-省略 `-Package` 时优先使用 `data/resources/current.json` 指向的已发布内容包及配套配置。没有发布时从 `data/pkg` 选择最近修改的内容包。显式指定 `-Package` 可使用独立内容包。
-
-可通过 `cargo xtask audit service` 直接启动隔离服务。未指定 `-SeedSave` 时，新建档使用内置初始进度；仅在需要导入指定进度时显式传入种子，不会自动读取其它仓库的个人存档。
+接入本机服务需要匹配的[客户端桥](../tools/il2cpp/bridge/README.md)和资源。在「开始游戏」选择本机私服和独立存档，按提示检查安装与服务状态。只运行服务时，可按[配置说明](configuration.md)指定内容包、种子和监听地址。
 
 ## 游戏内切换与恢复官服
 
 游戏已运行时，按 F8（或自定义快捷键）打开插件面板，进入“官服／私服切换”，在允许切换的空闲状态选择模式；私服须预先就绪。具体场景限制见[切换说明](client-server-switching.md)。
 
-游戏关闭时可用：
-
-```powershell
-cargo xtask audit client -Mode Official
-```
-
-`-ConfigureOnly` 只保存下次启动使用的模式。例如 `cargo xtask audit client -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用 F8 面板。
-
-## 常用参数
-
-| 参数 | 用途 |
-| --- | --- |
-| `SeedSave`、`Package` | 可选玩家种子和内容包；省略种子时，新建档使用内置初始进度。未指定包时优先使用当前资源发布，缺少发布时从 `data/pkg` 选择 |
-| `CustomContent` | 为本机私服加载[自定义干员、关卡和剧情](data/01-tables.md#自定义内容)，使用配套客户端资产 |
-| `VoucherPath` | 凭证配置源文件，在新配置库首次导入。调试自定义凭证时可与显式 `Package` 一起使用，当前资源发布会覆盖发布中同名的配置 |
-| `WorkDir` | 隔离目录，默认 `run/client-service`；切换到另一份存档时使用新目录 |
-| `Port`、`ManagePort` | 不同的可用本机端口 |
-| `AuthMode` | 默认 `single`。用 `dev` 为同一隔离服务准备多个测试账号 |
-| `ServiceOnly` | 只启动隔离服务的游戏 API 和管理面，用于准备场景夹具 |
-| `FrozenTime` | 固定隔离服务的时间，传 Unix 秒。核对历史开放窗口时同时指定新的 `WorkDir` 和对应种子。 |
-| `AutoChessRegulationPath` | 传给 `cargo xtask audit service` 的可选 V3_1 活动表 JSON。当发布包未映射规程活动结构时，只补充服务器的规程数据，不替换客户端资源或旧盟约数据。 |
-| `EnableSaveImport` | 开启管理面的[存档导入](data/02-player-state.md#官服存档导入)。未传 `SeedSave` 时，新建档使用内置初始进度 |
-| `GameDir`、`InstallStatePath` | 匹配的游戏目录与桥安装状态 |
-| `BuildTargetDir` | 构建输出，默认 `target/client-service-build` |
-| `SkipBuild`、`ServerExe`、`BridgeDll`、`BridgeExe` | 复用指定产物 |
-
-其余参数见[客户端脚本](../scripts/audit/start-client.ps1)和[隔离服务脚本](../scripts/audit/start-client-service.ps1)的 `param`。
-
-准备好友互操作时，可先在独立 `WorkDir` 用 `-AuthMode dev -ServiceOnly` 启动服务，调用 `New-ClientAuditSession -Uid` 为每个测试账号建立本机会话。夹具就绪后用 `Stop-ClientAuditServer` 正常停服。沿用目录、种子和时钟参数，以默认 `single` 启动 PC，主账号即为 UID `1`。需要数字发件人 UID 的线索投递可以复用这套流程。
-
+游戏关闭时，可在桌面端「开始游戏」选择官服并启动。详见[开始游戏与服务](gui-design.md#开始游戏与服务)。
 
 ## 漫游历史活动
 
-Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI 的「历史活动」页进入。运行 `cargo xtask gui --history` 可直接打开历史页。客户端联调也可用 `cargo xtask audit client -Mode History`，或用 `cargo xtask audit history -List` 列出期次。页面自动读取所选发布的活动目录。按名称或 ID 搜索，选中原版或复刻，再选择存档槽和时段。自动模式使用新槽首日或已有槽上次停留的时间，也可指定作战日或领奖期。找不到期次时可用 `-Package <目录>` 打开另一内容包。
+Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI 的「历史活动」页进入。运行 `cargo xtask gui --history` 可直接打开历史页。页面自动读取所选发布的活动目录。按名称或 ID 搜索，选中原版或复刻，再选择存档槽和时段。自动模式使用新槽首日或已有槽上次停留的时间，也可指定作战日或领奖期。找不到期次时可用 `cargo xtask gui --history --package <目录>` 打开另一内容包。
 
 在「历史活动 → 已有存档」按来源、活动期次、槽名、内容哈希和上次业务时间辨认原档。默认只读查找 `run/activity-history` 和 `run/native-gui/history`，显式指定历史根目录时只查该目录。缺少原包时，点「打开本机资源」恢复或导入对应发布，返回「历史活动」会自动刷新已有存档。在外部补回文件后，点「刷新存档与原包」。时钟不可读时先检查存档占用和完整性。「选回原包」只核对期次和原档时钟，不会启动游戏或改写存档。
 
@@ -67,7 +28,7 @@ Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI �
 
 选择尝试进入时固定预检的期次、时钟和版本，并检查已安装 PC 游戏。漫游服务启动时还会复核内容包哈希和资源清单 SHA-256。未知布局、版本不匹配或归档缺失时不会改客户端。游戏需要的 bundle 在请求时加载，不使用别版同名对象。
 
-首次进入新槽，默认从当前窗口所选档位的本机服务读取拥有的干员名单。显式提供 `-MainWorkDir` 时按指定目录读取命令行私服的阵容。主档不可用时可选择初始干员。名单用于初始化旧内容包所含干员的基础养成。新槽在服务就绪时一次保存阵容和时钟，启动中断后可以用同样的选择重试。已有槽继续原进度。正常退出游戏后，启动器会停服保存并还原进入前的插件配置；游戏运行时请保持启动器打开。如果配置已被外部修改，不覆盖它。漫游不改主服存档与发布指针。
+首次进入新槽，默认从当前窗口所选档位的本机服务读取拥有的干员名单。显式提供 `--main-work-dir` 时按指定目录读取命令行私服的阵容。主档不可用时可选择初始干员。名单用于初始化旧内容包所含干员的基础养成。新槽在服务就绪时一次保存阵容和时钟，启动中断后可以用同样的选择重试。已有槽继续原进度。正常退出游戏后，启动器会停服保存并还原进入前的插件配置；游戏运行时请保持启动器打开。如果配置已被外部修改，不覆盖它。漫游不改主服存档与发布指针。
 
 漫游使用独立的本机服务和历史时钟，不修改普通私服的时钟、账号存档、社交库或支付配置。准备所选期次的内容包，在仓库根目录运行：
 
@@ -81,7 +42,7 @@ cargo xtask run --offline server --package $pkg --history-activity act29sre
 
 同一内容包、活动 ID 和存档槽共用 `run/activity-history/<content_hash>/act-<activity_id>/slot-<slot>` 下的独立进度。默认槽只允许向前推进；想从更早节点重玩，加 `--history-slot <新名称>`，不会覆盖原槽。可加 `--seed-save <旧存档.json>` 新建同一期的种子档，种子刷新时间不得晚于所选时刻。不同包之间不自动迁移存档。
 
-PC 客户端已安装桥时，关闭游戏后运行 `cargo xtask audit client -Mode Private -ConfigureOnly -Port 18444`，然后手动启动匹配该期的客户端。漫游服务默认监听 `127.0.0.1:18444`；选择其他端口时，`--listen` 和上述 `-Port` 保持一致。退出客户端后可用相同命令把 `-Port` 改回普通私服端口，或按上文恢复官服。
+命令行启动的漫游服务默认监听 `127.0.0.1:18444`，可用 `--listen` 调整。需要联动 PC 客户端时，使用上文的桌面「历史活动」入口。
 
 时间表来自所选内容包，不是玩法完成度清单。已移除的旧玩法仍需规则实现及对应客户端和资源。手动分发仍可用 `--asset-profile <文件.toml>`，不能与自动匹配同时启用。
 
@@ -91,7 +52,6 @@ PC 客户端已安装桥时，关闭游戏后运行 `cargo xtask audit client -M
 
 ```powershell
 cargo xtask run --offline server --package $pkg --history-activity act55side --history-assets windows
-cargo xtask audit client -Mode Private -ConfigureOnly -Port 18444 -HistoryResources
 ```
 
 服务器使用 `data/resource-cache/resource-history/<Platform>/index.csv`。可用 `--history-asset-root` 指定另一份归档。自动选择只考虑同平台国服、原活动开场前七天到所选时间（领奖期不越过原作战截止）的已验证清单，且清单必须包含该活动的资源标识。已有原版只需归档一次；可通过 `--history-resource-version` 精确指定已登记版本，但不能越过所选时点。没有合适版本时明确失败，不混用其他平台、不拼接其他活动、不伪造资源。
@@ -100,20 +60,14 @@ cargo xtask audit client -Mode Private -ConfigureOnly -Port 18444 -HistoryResour
 
 要增加 Windows 或 iOS 期次，使用对应平台成对保存的原始 `version.json` 与 `hot_update_list.json` [登记国服 CDN 清单](../tools/data-package/history/README.md#登记国服-cdn-清单)。
 
-PC 使用更新后的桥，版本和资源地址才会跟随 `-HistoryResources` 指定的本机服务。需要匹配原客户端版本；服务器不会安装或降级客户端程序，也不会绕过其校验。改回普通私服时，重新运行不带 `-HistoryResources` 的配置命令。
-
+PC 端需要匹配的原客户端版本和支持历史资源的桥。服务器不会安装或降级客户端程序，也不会绕过其校验。
 
 ## 存档、日志和接入状态
 
-- `run/client-service/dtnext.client.toml`：生成的服务配置。
-- `launch.state.json`：本次进程、构建、配置和日志位置。
-- `state/`：隔离的状态库、WAL 与管理认证文件。
-- `logs/`、`backups/`、`bin/`：服务日志、修改前配置与构建副本。
-
-种子只参与首次初始化，原文件只读；目录已有状态会继续使用本地进度。端口被占用或配置归属不符时脚本拒绝继续，不结束无关进程。
+在桌面端查看[存档与恢复](gui-design.md#存档与恢复)和服务日志。启动失败时，按[日志配置](configuration.md)区分桌面、服务和客户端桥的诊断信息。
 
 服务就绪、游戏进程已启动和客户端已完成登录是不同状态。仅在排查接入时查看 `game_state.localService` 的 phase、synced、endpoint、error 以及服务日志，不把完整进大厅检查设为每次启动的附加步骤。
 
 密录首次授章仍由服务端发送 `medalFinish`。无官服 SDK 身份的本机登录无法把此提示放进原生队列；本机接入插件仅在当前存档确认章已获得后，用原生组件显示密录章提示。切回官服不启用该补偿，不改 SDK 身份或授章记录。
 
-管理凭据从本次生成配置定位，勿将 token 或完整认证抓包写入公开记录。切回官服保留其它插件配置，必要时从 `backups/` 找回原配置。
+不要将管理令牌或完整认证抓包写入公开记录。

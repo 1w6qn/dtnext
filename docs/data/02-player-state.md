@@ -81,19 +81,9 @@ data-package official pools  --session run/native-gpui/official/session.json --p
 data-package official replay --session run/native-gpui/official/session.json --stage 1-7 --package <同上> --out run/native-gpui/official/replays/1-7
 ```
 
-这些命令只发只读请求：不结算、不领奖、不改账号状态。协议与端点依据 checkin 的三段登录（手机号密码 → OAuth → u8 getToken → `/account/login`）。此入口支持手机号密码登录；扫码或短信验证码登录仍需下面的客户端桥路径。
+这些命令只发只读请求：不结算、不领奖、不改账号状态。协议与端点依据 checkin 的三段登录（手机号密码 → OAuth → u8 getToken → `/account/login`）。此入口支持手机号密码登录。
 
-### 用客户端桥导入（游戏内登录）
-
-先用 `cargo xtask audit client -Mode Private -EnableSaveImport` 启动本机私服和装有本项目桥的 PC 客户端。首次使用须让脚本构建新版桥。用 F8 切换到官服，停在原生登录界面，然后在仓库根目录运行：
-
-```powershell
-cargo xtask audit import -Uid 1
-```
-
-看到登录提示后，在游戏的官方登录界面输入账号密码，完成客户端要求的验证并进入大厅。脚本预览本次登录取得的玩家存档，输入 `IMPORT` 后写入所选私服 UID。切回私服并登录即可加载。密码和验证只在官方客户端处理，脚本通过本机管理面提交玩家存档。使用其他 `WorkDir` 启动私服时，通过 `-LaunchPath` 指定对应的 `launch.state.json`。
-
-「战斗规划 → 导入干员」与「回放检查」的官服导入卡片走同一条桥路径，用于扫码登录，或需要读取本次刚在游戏中打开的那份录像时。
+若只需当前已登录客户端的干员或已打开的录像，可用桌面端的「战斗规划 → 导入干员」或「回放检查」。这两种操作都不会覆盖整档。
 
 ### 从已有 JSON 导入
 

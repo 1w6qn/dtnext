@@ -1,4 +1,4 @@
-use crate::{cargo, contract, execute, gui, qa, tool};
+use crate::{cargo, contract, execute, gui, tool};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -94,10 +94,8 @@ struct Checks {
     workspace: bool,
     gui: bool,
     contracts: bool,
-    qa: bool,
     packages: BTreeSet<String>,
     manifests: BTreeSet<String>,
-    scripts: BTreeSet<String>,
 }
 
 impl Checks {
@@ -111,23 +109,6 @@ impl Checks {
             let path = Path::new(&file);
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
             if matches!(ext, "md" | "txt" | "rst") {
-                continue;
-            }
-            if matches!(
-                file.as_str(),
-                "qa" | qa::CATALOG
-                    | "scripts/audit/ClientQaCoverage.psm1"
-                    | "docs/audit/client-route-index.csv"
-            ) {
-                checks.qa = true;
-                if ext != "psm1" {
-                    continue;
-                }
-            }
-            if path.starts_with("scripts/audit") || path.starts_with("scripts/release") {
-                if matches!(ext, "ps1" | "psm1" | "psd1") && path.is_file() {
-                    checks.scripts.insert(file);
-                }
                 continue;
             }
             if file == "contract-gen"
@@ -189,44 +170,11 @@ impl Checks {
         Ok(checks)
     }
 
-    fn scripts(&self, plan: bool) -> Result<()> {
-        for script in &self.scripts {
-            println!("> PowerShell 语法检查 {script}");
-        }
-        if self.qa {
-            println!("> 校验客户端验收目录");
-        }
-        if plan || (self.scripts.is_empty() && !self.qa) {
-            return Ok(());
-        }
-        let status = Command::new("pwsh")
-            .args(["-NoProfile", "-NonInteractive", "-Command", r#"
-                $ErrorActionPreference = 'Stop'
-                foreach ($file in ($env:XTASK_PS_FILES | ConvertFrom-Json)) {
-                    $errors = $null
-                    $path = (Resolve-Path -LiteralPath $file).Path
-                    $null = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors)
-                    if ($errors) { throw ($errors -join [Environment]::NewLine) }
-                }
-                if ($env:XTASK_CHECK_QA -eq 'true') {
-                    Import-Module ./scripts/audit/ClientQaCoverage.psm1
-                    $null = Get-ClientQaPlan
-                }
-            "#])
-            .env("XTASK_PS_FILES", serde_json::to_string(&self.scripts)?)
-            .env("XTASK_CHECK_QA", self.qa.to_string())
-            .status()
-            .context("审计和发布脚本检查需要 pwsh，完整验收目录校验需要 PowerShell 7.2+。")?;
-        ensure!(status.success(), "专项检查失败。");
-        Ok(())
-    }
-
     fn run(&self, offline: bool, plan: bool) -> Result<()> {
         if self == &Self::default() {
             println!("没有匹配的检查项。");
             return Ok(());
         }
-        self.scripts(plan)?;
         if self.contracts {
             let mut args = vec!["--check".to_owned()];
             if offline {

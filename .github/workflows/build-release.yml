@@ -23,15 +23,15 @@ jobs:
       mode: ${{ steps.select.outputs.mode }}
     steps:
       - id: select
-        shell: pwsh
+        shell: bash
         env:
           NEW_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.event.created }}
         run: |
-          $mode = 'Check'
-          if ($env:NEW_TAG -eq 'true' -and $env:GITHUB_REF_NAME -cmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-            $mode = 'Build'
-          }
-          "mode=$mode" >> $env:GITHUB_OUTPUT
+          mode=Check
+          if [[ "$NEW_TAG" == true && "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            mode=Build
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
   build:
     name: ${{ needs.plan.outputs.mode }} ${{ matrix.platform }}
@@ -61,44 +61,37 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust toolchain
-        shell: pwsh
+        shell: bash
         env:
           RUST_HOST: ${{ matrix.host }}
         run: |
-          $toolchain = "$env:RUST_VERSION-$env:RUST_HOST"
-          rustup toolchain install $toolchain --profile minimal
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+          toolchain="$RUST_VERSION-$RUST_HOST"
+          rustup toolchain install "$toolchain" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
       - name: Configure MinGW linker
         if: matrix.platform == 'windows-x64-core'
-        shell: pwsh
+        shell: bash
         run: |
-          $root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
-          $bin = Join-Path $root 'mingw64\bin'
-          $gcc = Join-Path $bin 'gcc.exe'
-          if (-not (Test-Path -LiteralPath $gcc -PathType Leaf)) {
-            $bash = Join-Path $root 'usr\bin\bash.exe'
-            if (-not (Test-Path -LiteralPath $bash -PathType Leaf)) { throw 'MSYS2 is missing from the Windows runner.' }
-            & $bash -lc 'pacman --noconfirm --needed -S mingw-w64-x86_64-gcc'
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $gcc -PathType Leaf)) {
-              throw "The runner is missing its 64-bit MinGW toolchain: $gcc"
-            }
-          }
-          $bin >> $env:GITHUB_PATH
-          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$gcc" >> $env:GITHUB_ENV
+          root=$(cygpath -u "${MSYS2_ROOT:-C:/msys64}")
+          bin="$root/mingw64/bin"
+          if [[ ! -f "$bin/gcc.exe" ]]; then
+            "$root/usr/bin/bash.exe" -lc 'pacman --noconfirm --needed -S mingw-w64-x86_64-gcc'
+          fi
+          test -f "$bin/gcc.exe"
+          cygpath -w "$bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(cygpath -w "$bin/gcc.exe")" >> "$GITHUB_ENV"
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: ${{ matrix.workspace }}
+          workspaces: |
+            ${{ matrix.workspace }}
+            tools/xtask -> target
           key: ${{ matrix.platform }}
           save-if: ${{ github.ref_type != 'tag' }}
       - name: ${{ needs.plan.outputs.mode }} platform components
-        shell: pwsh
-        env:
-          DTNEXT_RELEASE_PLATFORM: ${{ matrix.platform }}
-          MODE: ${{ needs.plan.outputs.mode }}
+        shell: bash
         run: |
-          ./scripts/release/build.ps1 -Platform $env:DTNEXT_RELEASE_PLATFORM -Toolchain $env:RUSTUP_TOOLCHAIN -Check:($env:MODE -cne 'Build')
+          cargo xtask release build --platform "${{ matrix.platform }}" --toolchain "$RUSTUP_TOOLCHAIN" ${{ needs.plan.outputs.mode == 'Check' && '--check' || '' }}
       - name: Upload verified build
         if: needs.plan.outputs.mode == 'Build'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -130,8 +123,10 @@ jobs:
           path: release-parts
           merge-multiple: true
       - name: Combine verified Windows packages with the desktop runtime
-        shell: pwsh
-        run: ./scripts/release/desktop.ps1 -Directory release-parts
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          cargo +"$RUST_VERSION" xtask release desktop --directory release-parts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dtnext-windows-x64-desktop
@@ -156,49 +151,37 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify release tag is on the default branch
-        shell: pwsh
+        shell: bash
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-            throw 'Release tags must be stable vMAJOR.MINOR.PATCH.'
-          }
-          $target = git rev-list -1 "refs/tags/$env:RELEASE_TAG"
-          if ($LASTEXITCODE -ne 0) { throw 'Missing release tag target.' }
-          $head = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $target -cne $head) { throw 'Tag target does not match checkout.' }
-          git merge-base --is-ancestor $target "refs/remotes/origin/$env:DEFAULT_BRANCH"
-          if ($LASTEXITCODE -ne 0) { throw 'The tag target must be reachable from the default branch.' }
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          target=$(git rev-list -1 "refs/tags/$GITHUB_REF_NAME")
+          test "$target" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor "$target" "refs/remotes/origin/$DEFAULT_BRANCH"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: dtnext-*
           path: release-assets
           merge-multiple: true
       - name: Validate release assets
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
         run: |
-          $head = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { throw "Could not identify the release commit." }
-          ./scripts/release/verify-assets.ps1 -Directory release-assets -Tag $env:RELEASE_TAG -Commit $head
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          cargo +"$RUST_VERSION" xtask release verify-assets \
+            --directory release-assets --tag "$GITHUB_REF_NAME" --commit "$(git rev-parse HEAD)"
       - name: Create and publish GitHub release
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
           GH_REPO: ${{ github.repository }}
         run: |
-          $names = @(
-            "dtnext-$env:RELEASE_TAG-windows-x64-desktop.zip"
-            "dtnext-$env:RELEASE_TAG-windows-x64-core.zip"
-            "dtnext-$env:RELEASE_TAG-windows-x64-gpui.zip"
-            "dtnext-$env:RELEASE_TAG-linux-x64.tar.gz"
-            'SHA256SUMS.txt'
-          )
-          $files = @($names | ForEach-Object { Join-Path 'release-assets' $_ })
-          gh release create $env:RELEASE_TAG @files --repo $env:GH_REPO --verify-tag --generate-notes --draft --title "DoctorateNext $env:RELEASE_TAG"
-          if ($LASTEXITCODE -ne 0) { throw 'Could not create the release draft and upload all assets.' }
-          gh release edit $env:RELEASE_TAG --repo $env:GH_REPO --draft=false
-          if ($LASTEXITCODE -ne 0) { throw 'Release assets are uploaded to the draft, but publication failed.' }
+          tag="$GITHUB_REF_NAME"
+          gh release create "$tag" \
+            "release-assets/dtnext-$tag-windows-x64-desktop.zip" \
+            "release-assets/dtnext-$tag-windows-x64-core.zip" \
+            "release-assets/dtnext-$tag-windows-x64-gpui.zip" \
+            "release-assets/dtnext-$tag-linux-x64.tar.gz" \
+            release-assets/SHA256SUMS.txt \
+            --repo "$GH_REPO" --verify-tag --generate-notes --draft --title "DoctorateNext $tag"
+          gh release edit "$tag" --repo "$GH_REPO" --draft=false

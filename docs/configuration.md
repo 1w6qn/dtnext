@@ -9,7 +9,6 @@
 | [resources.toml](../config/resources.toml) | `data-package update / prepare`，也由主配置的 `[resource_update].config` 指定 | 更新器 TOML 所在目录 |
 | 自备资源分发配置 | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
 | [外部支付配置](operations/external-pay.md) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
-| PC 启动器生成的 `dtnext.client.toml` | `cargo xtask audit service` 生成并加载；从启动参数调整，不手改生成物 | 启动器所选工作目录 |
 | 客户端的 `dtnext-plugins.json` | IL2CPP 桥；和服务端 TOML 独立 | 见[客户端接入](client-service-2026-11-16.md)与[桥文档](../tools/il2cpp/bridge/README.md) |
 
 顶层键放在首个 TOML 表之前。省略可选小节使用默认值，表头不能重复。主配置、日志、管理和资源更新小节拒绝未知字段。修改后重启生效，独立历史档的时间保持不变。
@@ -100,7 +99,7 @@ queue_capacity = 1024   # 文件队列上限 1..65536
 
 文件通过有界后台队列写入；拥塞不阻塞业务线程，丢弃数可通过 Guard 查询且会在 stderr 限频报告。正常退出会停止接收、排空已接受队列并 flush 后等待写线程结束。flush 不是 fsync，断电或强杀不保证最后一批诊断日志。轮转失败会保留活动文件、可写时继续追加并延后重试；I/O 失败会报告，不会把文件问题当成业务 WAL 成功。
 
-GPUI 自身写 `run/native-gpui/logs/gui-<pid>.log`，日志不可写时提示并继续启动；服务页继续读本次服务的 stderr 文件。启动脚本的 `diagnosticLog` 指向 `server.stderr.log`，stdout 单独保留。客户端桥和插件诊断共用游戏目录 `dtnext-recordings/logs/bridge-<pid>.log`；Android 使用应用私有日志目录，logcat 也使用相同脱敏文本。桥内不安装宿主全局 subscriber，也不遗留额外日志线程。各文件最多保留上述数量的轮转归档，**不代表所有 PID、运行会话或旧运行报告的全局数量上限**。
+GPUI 自身写 `run/native-gpui/logs/gui-<pid>.log`，日志不可写时提示并继续启动；服务页继续读本次服务的 stderr 文件。客户端桥和插件诊断共用游戏目录 `dtnext-recordings/logs/bridge-<pid>.log`；Android 使用应用私有日志目录，logcat 也使用相同脱敏文本。桥内不安装宿主全局 subscriber，也不遗留额外日志线程。各文件最多保留上述数量的轮转归档，**不代表所有 PID、运行会话或旧运行报告的全局数量上限**。
 
 结构化敏感字段会替换为 `[REDACTED]`；消息中的凭据赋值、Bearer/Basic、JWT 形态、URL 用户信息也会隐藏，控制序列和换行会清理，超长记录截断。GUI 复用同一日志解析、等级与脱敏规则，兼容旧文本以及 JSON 行。此保护不是任意秘密识别器，调用方仍不得记录密码、令牌、请求正文或完整账号响应。
 
