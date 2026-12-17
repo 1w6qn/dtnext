@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 mod activity_history;
+mod clock_sandbox;
 mod listeners;
 mod launcher_host;
 mod version_test_account;
@@ -433,6 +434,15 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.asset_distribution.as_ref(),
         ).await;
     }
+    // Historical slots have their own package/time validation and their own storage tree.
+    let _clock_lease = if history_dir.is_none() && !args.check_asset_distribution
+        && !args.asset_conflicts && test_root.is_none() {
+        clock_sandbox::prepare(&mut cfg, frozen, &listen, args.launcher_slot.is_some())?
+    } else {
+        anyhow::ensure!(test_root.is_none() || frozen.is_none(),
+            "不能把测试时钟用于版本测试账号；请使用独立的空 log_dir");
+        None
+    };
     // Refuse an incompatible instance before opening mutable config/account stores.
     // Asset-only checks and release preparation do not open the player store.
     if !args.check_asset_distribution && test_root.is_none() {
@@ -656,7 +666,7 @@ async fn run_server() -> anyhow::Result<()> {
     let mut social = dtnext_social::SocialStore::open(&social_path, router.clone())
         .with_context(|| format!("open social state: {social_path}"))?;
     // 首次导入 social.json 时遇到读取或解析错误须中止启动，避免丢失社交关系。
-    let imported = if history.is_none() && test_root.is_none() {
+    let imported = if history.is_none() && test_root.is_none() && frozen.is_none() {
         social.import_legacy("data/social.json").context("import legacy social state: data/social.json")?
     } else {
         false
