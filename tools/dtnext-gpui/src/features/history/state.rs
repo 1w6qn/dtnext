@@ -5,7 +5,6 @@ use gpui::{Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde::Deserialize;
 use super::slots::SavedSlots;
-use crate::flows::history_launch::CacheStatus;
 use std::collections::HashMap;
 
 /// Only an index of the most recent offline receipts. The launch flow always
@@ -14,13 +13,15 @@ use std::collections::HashMap;
 pub(super) enum Readiness {
     Cached,
     Unknown,
+    RewardsOnly,
     Missing,
 }
 impl Readiness {
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Cached => "缓存齐备 · 玩法未验",
+            Self::Cached => "活动期缓存已就绪",
             Self::Unknown => "尚未验过",
+            Self::RewardsOnly => "本槽仅剩领奖期",
             Self::Missing => "缺资源或校验异常",
         }
     }
@@ -30,16 +31,17 @@ impl Readiness {
 pub(super) struct CacheIndex {
     pub(super) filter: Option<Readiness>,
     pub(super) checking: bool,
-    pub(super) entries: HashMap<String, CacheStatus>,
+    pub(super) entries: HashMap<String, Readiness>,
+    pub(super) epoch: u64,
     pub(super) failed: usize,
 }
 impl CacheIndex {
     pub(super) fn state(&self, id: &str) -> Readiness {
-        match self.entries.get(id) {
-            Some(CacheStatus::Complete) => Readiness::Cached,
-            Some(_) => Readiness::Missing,
-            None => Readiness::Unknown,
-        }
+        self.entries.get(id).copied().unwrap_or(Readiness::Unknown)
+    }
+
+    pub(super) fn change_slot(&mut self) {
+        *self = Self { epoch: self.epoch.wrapping_add(1), ..Self::default() };
     }
 }
 
@@ -234,10 +236,11 @@ impl HistoryPage {
             }
         })
         .detach();
-        for field in [&page.slot, &page.day] {
-            cx.subscribe(field, |ui, _, event: &InputEvent, cx| {
+        for (field,slot) in [(&page.slot,true), (&page.day,false)] {
+            cx.subscribe(field, move |ui, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     ui.history.flow.clear();
+                    if slot { ui.history.cache.change_slot(); }
                     cx.notify();
                 }
             })

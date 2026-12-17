@@ -15,6 +15,8 @@ use crate::template_shop::act38side as firework_exchange;
 use crate::{GrantedItem, RuleError};
 
 mod purchase;
+mod transaction;
+pub use transaction::net_debits;
 pub use purchase::{purchase_shop_good, ShopInputs, ShopPurchase};
 
 /// 购买结果：`accepted = false` 表示业务拒绝且未提交状态；调用方必须返回明确错误。

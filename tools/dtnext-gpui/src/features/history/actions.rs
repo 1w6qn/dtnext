@@ -1,4 +1,4 @@
-use super::state::{Activity, Catalog, Phase};
+use super::state::{Activity, Catalog, Phase, Readiness};
 use crate::{
     Desktop, Field, Page, backend, history_key, launch_path, launch_value, path_text,
     flows::history_launch::{CacheStatus, HistoryLaunchFlow, HistorySelection, Verification},
@@ -106,19 +106,26 @@ fn history_check_args(cmd: &mut Command, selection: &HistorySelection) -> Result
     Ok(())
 }
 
-fn cache_receipt(flow: &HistoryLaunchFlow) -> Option<(&HistorySelection, CacheStatus)> {
+fn cache_receipt(flow: &HistoryLaunchFlow) -> Option<(&HistorySelection, Readiness)> {
     match flow {
-        HistoryLaunchFlow::Ready { selection, verification } =>
-            Some((selection, verification.availability.status)),
-        HistoryLaunchFlow::Unavailable { selection, availability } =>
-            Some((selection, availability.status)),
+        HistoryLaunchFlow::Ready { selection, verification } => {
+            let readiness = if verification.availability.status != CacheStatus::Complete {
+                Readiness::Missing
+            } else if verification.time > selection.window[1] {
+                Readiness::RewardsOnly
+            } else {
+                Readiness::Cached
+            };
+            Some((selection,readiness))
+        }
+        HistoryLaunchFlow::Unavailable { selection, .. } => Some((selection,Readiness::Missing)),
         _ => None,
     }
 }
 
 /// One offline process at a time, for the visible cards only. Verifies exactly
 /// the same receipt fields as a manual preflight without reusing its launch token.
-fn read_cache_status(repo: &Path, selection: HistorySelection) -> Result<CacheStatus> {
+fn read_cache_status(repo: &Path, selection: HistorySelection) -> Result<Readiness> {
     let mut cmd = history_command(repo)?;
     history_check_args(&mut cmd, &selection)?;
     let output = cmd.output().context("无法读取历史资源")?;
@@ -154,6 +161,7 @@ impl Desktop {
         let repo = self.repo.clone();
         self.history.cache.checking = true;
         self.history.cache.failed = 0;
+        let epoch = self.history.cache.epoch;
         // While running, don't move the cards underneath the user's cursor.
         let task = cx.background_executor().spawn(async move {
             selections.into_iter().map(|selection| {
@@ -164,7 +172,7 @@ impl Desktop {
         cx.spawn(async move |weak, cx| {
             let results = task.await;
             let _ = weak.update(cx, |ui, cx| {
-                if ui.history.catalog_generation != generation { return; }
+                if ui.history.catalog_generation != generation || ui.history.cache.epoch != epoch { return; }
                 let cache = &mut ui.history.cache;
                 cache.checking = false;
                 for (id, result) in results {
@@ -299,7 +307,7 @@ impl Desktop {
         let mut cmd = history_command(&self.repo)?;
         let selection = self.history_selection(cx)?;
         history_check_args(&mut cmd, &selection)?;
-        if self.history.saved.is_none() {
+        if self.history.saved.is_none() && selection.day.is_empty() && !selection.rewards {
             self.history.cache.entries.remove(&selection.activity);
         }
         let dir = backend::report_dir(&self.repo, "history")?;
@@ -316,6 +324,8 @@ impl Desktop {
         self.history.flow.verify(r, directory)?;
         if self.history.saved.is_none()
             && let Some((selection, status)) = cache_receipt(&self.history.flow)
+            // List entries always describe the slot's resume time, never an uncommitted day preview.
+            && selection.day.is_empty() && !selection.rewards
             && let Catalog::Ready { package, hash, .. } = &self.history.catalog
             && package == &selection.package && hash == &selection.content_hash
         {
@@ -398,6 +408,10 @@ impl Desktop {
             ))
         })();
         if result.is_ok() {
+            // A launched activity may have advanced the saved clock; never reuse its old index entry.
+            if let Some((selection,_)) = cache_receipt(&self.history.flow) {
+                self.history.cache.entries.remove(&selection.activity);
+            }
             self.history.flow.clear();
         }
         self.start_task(result, cx);

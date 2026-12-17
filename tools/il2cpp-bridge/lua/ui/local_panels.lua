@@ -1,6 +1,6 @@
 -- Trusted, explicitly activated Lua packages may supply text for this standard view.
 function DTNEXT_UI_LOCAL(M,U,C,pages)
-  local current,rows,view=1,{},nil
+  local current,rows,view,displayed=1,{},nil,nil
   local nextRefresh,details,feedback=0,false,nil
   local function sync(force)
     local now=U.clock()
@@ -17,6 +17,7 @@ function DTNEXT_UI_LOCAL(M,U,C,pages)
     view=panel and not panel.review and not details and manager:LocalPanel(panel.id) or nil
   end
   local function move(delta)
+    displayed=nil
     if delta~=0 then details=false;feedback=nil end
     current=math.max(1,math.min(#rows,current+delta))
     sync(true)
@@ -24,7 +25,8 @@ function DTNEXT_UI_LOCAL(M,U,C,pages)
   end
   local function perform(action)
     local manager,row=C.manager(),rows[current]
-    if not manager then return end
+    if not manager or not M.visible or M.selected~='local-panels' then return end
+    if action~='safe' and displayed~=row then return end
     if not manager.SetLocalSafeMode then feedback='请更新本地插件运行时后重试';move(0);return end
     local ok,message
     if action=='safe' then
@@ -33,6 +35,7 @@ function DTNEXT_UI_LOCAL(M,U,C,pages)
     elseif action=='info' then
       details=not details;feedback=nil;move(0);return
     elseif row.review then
+      if action=='primary' and (details or row.review.permitted) then return end
       ok,message=manager:ReviewLocal(row.id,row.review.digest,action=='primary')
     elseif action=='primary' then
       ok,message=manager:UnloadLocal(row.id,row.digest)
@@ -44,9 +47,14 @@ function DTNEXT_UI_LOCAL(M,U,C,pages)
   end
   local function disclosure(row)
     local request=row.review
-    local a=request and request.access or row.access
+    local compare=request and row.access and details
+    local a=request and not compare and request.access or row.access
     local lines={}
-    if request then
+    if compare then
+      lines[#lines+1]='正在查看当前版本的声明，返回新权限后才可允许。'
+      lines[#lines+1]='当前版本：'..row.version
+      lines[#lines+1]=row.digest
+    elseif request then
       lines[#lines+1]=request.permitted and '仅允许这份摘要，请在 5 分钟内重新提交原包。'
         or '待确认 · 新代码尚未执行。请先核对发布者和完整摘要。'
       lines[#lines+1]='新版本：'..request.version..'　当前：'..row.version
@@ -58,13 +66,16 @@ function DTNEXT_UI_LOCAL(M,U,C,pages)
       lines[#lines+1]='兼容：'..a.compatibility
       lines[#lines+1]='读取：'..a.reads
       lines[#lines+1]='写入：'..a.writes
-      if request and row.access then
-        if row.access.reads~=a.reads then lines[#lines+1]='原读取：'..row.access.reads end
-        if row.access.writes~=a.writes then lines[#lines+1]='原写入：'..row.access.writes end
+      if request and row.access and not compare then
+        local changed={}
+        if row.access.compatibility~=a.compatibility then changed[#changed+1]='兼容版本' end
+        if row.access.reads~=a.reads then changed[#changed+1]='读取' end
+        if row.access.writes~=a.writes then changed[#changed+1]='写入' end
+        if #changed>0 then lines[#lines+1]='声明已变更：'..table.concat(changed,'、')..'。可对照旧版。' end
       end
       lines[#lines+1]='以上为作者声明，不是沙箱限制。仅允许自己信任的本地代码。'
     end
-    if row.error then lines[#lines+1]='异常：'..row.error end
+    if row.error and not request then lines[#lines+1]='异常：'..row.error end
     return table.concat(lines,'\n')
   end
   pages:register('local-panels',{
@@ -94,18 +105,21 @@ function DTNEXT_UI_LOCAL(M,U,C,pages)
     paint=function(show)
       for _,widget in ipairs({M.localPanelBox,M.localPanelTitle,M.localPanelText}) do U.active(widget.gameObject,show) end
       for _,btn in ipairs(M.localPanelButtons) do U.active(btn.go,show) end
-      if not show then nextRefresh=0; return end
+      if not show then nextRefresh=0;displayed=nil;return end
       sync(false)
       local panel=rows[current]
       local manager,buttons=C.manager(),M.localPanelButtons
       local request=panel and panel.review
+      if request and not panel.access then details=false end
+      displayed=panel
       U.active(buttons[1].go,current>1)
       U.active(buttons[2].go,current<#rows)
-      U.active(buttons[3].go,panel~=nil and not request and manager.SetLocalSafeMode~=nil)
+      U.active(buttons[3].go,panel~=nil and (not request or panel.access~=nil) and manager.SetLocalSafeMode~=nil)
       U.active(buttons[6].go,manager and manager.SetLocalSafeMode~=nil or false)
-      U.active(buttons[4].go,panel~=nil and (request and not request.permitted or (not request and panel.digest~=nil)))
+      U.active(buttons[4].go,panel~=nil and (request and not details and not request.permitted or (not request and panel.digest~=nil)))
       U.active(buttons[5].go,request~=nil or (panel and panel.rollback~=nil) or false)
-      U.text(buttons[3].label,details and '插件面板' or '权限与错误')
+      U.text(buttons[3].label,request and (details and '返回新权限' or '对照旧版')
+        or (details and '插件面板' or '权限与错误'))
       U.text(buttons[4].label,request and '允许此包' or '停用')
       U.text(buttons[5].label,request and '拒绝' or '回滚上一版')
       U.text(buttons[6].label,manager and manager.localSafe and
@@ -115,7 +129,7 @@ function DTNEXT_UI_LOCAL(M,U,C,pages)
       local body=panel and (view and not panel.error and table.concat(view.lines,'\n') or disclosure(panel))
         or '手动提交本地包后，可在此进行权限确认、故障排查和回滚。'
       U.text(M.localPanelTitle,title)
-      U.text(M.localPanelText,feedback and (feedback..'\n'..body) or body)
+      U.text(M.localPanelText,feedback and not request and (feedback..'\n'..body) or body)
     end,
   })
 end

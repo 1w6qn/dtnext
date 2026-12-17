@@ -6,6 +6,7 @@ use read_model::*;
 mod details;
 mod catalog_jobs;
 mod replay_browser;
+mod draw_history;
 mod squad_edit;
 mod squads;
 mod rogue;
@@ -88,6 +89,7 @@ pub(super) struct Library {
     operator_page: usize,
     draw_query: Entity<InputState>,
     draw_page: usize,
+    draw_sources: draw_history::View,
     item_kind: Option<&'static str>,
     item_sort: ItemSort,
     item_scroll: ScrollHandle,
@@ -98,6 +100,7 @@ pub(super) struct Library {
     ascending: bool,
     squad_query: Entity<InputState>,
     squad_picker_page: usize,
+    squad_index: usize,
     squad_draft: Option<squad_edit::Draft>,
     squad_serial: u64,
     squad_notice: Option<&'static str>,
@@ -156,6 +159,7 @@ impl Library {
             operator_page: 0,
             draw_query: input(window, cx, "搜索卡池或干员", String::new()),
             draw_page: 0,
+            draw_sources: Default::default(),
             item_kind: None,
             item_sort: ItemSort::default(),
             item_scroll: ScrollHandle::new(),
@@ -166,6 +170,7 @@ impl Library {
             ascending: false,
             squad_query: input(window, cx, "搜索已拥有的干员", String::new()),
             squad_picker_page: 0,
+            squad_index: 0,
             squad_draft: None,
             squad_serial: 0,
             squad_notice: None,
@@ -278,6 +283,8 @@ impl Library {
         self.set_detail_page(Tab::Items, 0);
         self.set_detail_page(Tab::Operators, 0);
         self.draw_page = 0;
+        self.draw_sources = Default::default();
+        self.squad_index = 0;
         const RETIRED: &str = "原存档或服务已切换，旧编队草稿不再可提交；如曾提交，请回原存档查看。";
         if self.squad_draft.take().is_some_and(|draft| draft.dirty()) {
             self.squad_notice = Some(RETIRED);
@@ -1359,8 +1366,8 @@ impl Desktop {
     }
 
     fn render_save_detail(&self, cx: &mut Context<Self>) -> Div {
-        let p = self.appearance.palette();
         let lib = &self.saves.library;
+        if lib.tab == Tab::DrawHistory { return self.render_draw_history(cx); }
         let Some(v) = &lib.overview else {
             return card(cx, "存档内容", if lib.reader.active() {
                 "正在读取当前存档，仍可使用其他页面。"
@@ -1381,7 +1388,6 @@ impl Desktop {
                 )));
         }
         let section: Option<(&str, &[&str])> = match lib.tab {
-            Tab::DrawHistory => Some(("寻访记录", &["dnExt"])),
             Tab::Replays => Some(("录像", &["dungeon", "dnExt"])),
             Tab::Shop => Some(("商店", &["shop"])),
             Tab::Rogue => Some(("集成战略", &["rlv2"])),
@@ -1403,97 +1409,7 @@ impl Desktop {
             Tab::Status => self.save_dashboard(v, source, cx),
             Tab::Items => self.inventory_collection(v, source, cx),
             Tab::Operators => self.operator_collection(v, source, cx),
-            Tab::DrawHistory => {
-                let panel = card(
-                    cx,
-                    "寻访记录",
-                    "仅记录本机服升级后的成功寻访，最多保留最近 2,000 抽。",
-                );
-                let Some(history) = &v.draw_history else {
-                    return panel.child(if v.source == "template" {
-                        "尚未开始寻访。"
-                    } else {
-                        "未读到寻访记录；请使用新版服务并刷新。"
-                    });
-                };
-                let query = lib.draw_query.read(cx).value().to_lowercase();
-                let matches: Vec<_> = history
-                    .iter()
-                    .rev()
-                    .filter(|entry| {
-                        matches_query(&query, &entry.pool_id, &entry.pool_name)
-                            || entry
-                                .chars
-                                .iter()
-                                .any(|row| matches_query(&query, &row.id, &row.name))
-                    })
-                    .collect();
-                let pages = matches.len().div_ceil(16).max(1);
-                let page = lib.draw_page.min(pages - 1);
-                panel
-                    .child(div().w_full().child(Input::new(&lib.draw_query).w_full()))
-                    .child(bounded_results(("save-draw-results", page), div().flex().flex_col().gap_2()
-                    .children(matches.is_empty().then(|| {
-                        div().child(if history.is_empty() {
-                            "本机服暂无已记录的寻访。"
-                        } else {
-                            "没有匹配的寻访记录。"
-                        })
-                    }))
-                    .children(matches.iter().copied().skip(page * 16).take(16).map(|entry| {
-                        let time = chrono::DateTime::from_timestamp(entry.ts, 0)
-                            .map(|ts| {
-                                ts.with_timezone(&chrono::Local)
-                                    .format("%Y-%m-%d %H:%M:%S")
-                                    .to_string()
-                            })
-                            .unwrap_or_else(|| "时间未知".into());
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .p_2()
-                            .rounded_md()
-                            .bg(p.surface)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap_2()
-                                    .child(entry.pool_name.clone())
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(p.muted)
-                                            .child(format!("{time} · {} 抽", entry.chars.len())),
-                                    ),
-                            )
-                            .child(div().flex().flex_wrap().gap_2().children(
-                                entry.chars.iter().map(|row| {
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(crate::game_ui::operator_thumb(
-                                            self.operator_art(&row.id, None),
-                                            p,
-                                            25.,
-                                        ))
-                                        .child(div().text_sm().child(format!("{}{}{}", row.name,
-                                        row.stars.map_or_else(String::new, |n| format!(" · {n}★")),
-                                        if row.is_new { " · 新" } else { "" })))
-                                }),
-                            ))
-                    }))))
-                    .child(self.save_page_controls(
-                        Tab::DrawHistory,
-                        page,
-                        pages,
-                        matches.len(),
-                        history.len(),
-                        cx,
-                    ))
-            }
+            Tab::DrawHistory => self.render_draw_history(cx),
             Tab::Squads => self.render_squad_overview(v, source, cx),
             Tab::Replays => self.render_saved_replays(v, source, cx),
             Tab::Shop => self.render_shop_status(v, source, cx),
