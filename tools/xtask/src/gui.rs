@@ -19,10 +19,7 @@ const PATH_FLAGS: &[&str] = &[
 ];
 
 pub(crate) fn executable() -> PathBuf {
-    crate::tool("gui")
-        .expect("缺少桌面工具")
-        .windows
-        .to_path_buf()
+    crate::tool_catalog::required("gui").windows.to_path_buf()
 }
 
 fn local_path(path: &Path, label: &str) -> Result<String> {
@@ -201,7 +198,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         let mut artifacts = crate::artifacts::build(&mut cargo("build", offline, plan)?, plan)?;
         if !plan {
             bin = artifacts
-                .remove("dtnext-gpui")
+                .remove(crate::tool_catalog::required("gui").bin())
                 .context("未找到 dtnext-gpui 构建产物")?;
         }
     } else if !plan {

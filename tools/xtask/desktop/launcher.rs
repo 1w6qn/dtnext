@@ -12,7 +12,7 @@ use std::{
     ptr,
 };
 
-const GUI: &str = "target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe";
+const GUI: &str = env!("DTNEXT_GUI_PATH");
 const VC_HELP: &str = "https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist";
 
 #[link(name = "user32")]
@@ -135,14 +135,10 @@ fn start(check: bool) -> Result<(), String> {
     if !check && begin_switch(root)? {
         return Ok(());
     }
-    for file in [
-        GUI,
-        "target/debug/dtnext.exe",
-        "target/debug/data-package.exe",
-        "target/debug/dtnext-base-plan.exe",
-        "build-manifest.json",
-        "SHA256SUMS.txt",
-    ] {
+    for file in env!("DTNEXT_SERVICE_PATHS")
+        .split('|')
+        .chain([GUI, "build-manifest.json", "SHA256SUMS.txt"])
+    {
         if !root.join(file).is_file() {
             return Err(format!(
                 "桌面包缺少 {file}。\n请重新解压整个桌面包，保留原目录结构。"

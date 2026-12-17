@@ -16,7 +16,7 @@
 
 ## 生成链
 
-按[契约生成命令](../../AGENTS.md#契约生成)运行 `cargo xtask contract`。`tools/contract-gen` 合并各域清单，检查方法与路径组合的唯一性及客户端类型，排序后生成 `crates/dtnext-contract/src/generated.rs`。更新客户端类型映射时，用 `cargo xtask contract type-map --reference <目录>` 读取外部反编译目录。
+按[契约生成命令](../../AGENTS.md#契约生成)运行 `cargo xtask contract`。`tools/contract-gen` 合并各域清单，检查方法与路径组合的唯一性及客户端类型，排序后生成 `crates/dtnext-contract/src/generated.rs`。CI 的 Linux 构建在检查和发布前运行 `cargo xtask contract --check`，核对生成文件时忽略 CRLF 与 LF 的差异。更新客户端类型映射时，用 `cargo xtask contract type-map --reference <目录>` 读取外部反编译目录。
 
 ## 请求体与路由
 

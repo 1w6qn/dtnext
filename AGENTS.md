@@ -43,7 +43,7 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 
 ## 按需构建与检查
 
-在仓库根目录运行 [cargo xtask](tools/xtask/src/main.rs)。`cargo xtask help` 列出任务和工具。入口由系统 Cargo 编译，Windows 主工作区优先使用 `tmp/rust` 下的 GNU 工具链，GPUI 使用 MSVC。换机器时先核对 `.cargo/config.toml` 的 MinGW 链接器路径。
+在仓库根目录运行 [cargo xtask](tools/xtask/src/main.rs)。`cargo xtask help` 列出任务和工具。入口由系统 Cargo 编译，Windows 主工作区优先使用 `tmp/rust` 下的 GNU 工具链，GPUI 使用 MSVC。未安装仓库工具链时沿用宿主 Cargo。MinGW 链接器优先读取 `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER`，再查找 `MSYS2_ROOT` 和 `PATH` 所指安装目录下的 `mingw64/bin/gcc.exe`，否则沿用系统搜索路径。
 
 ```sh
 cargo xtask check --plan                  # 预览相对 HEAD 的改动及未跟踪文件涉及的检查

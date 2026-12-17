@@ -29,7 +29,7 @@
 
 ## 从源码运行
 
-安装 Rust 后，在仓库根目录运行 [cargo xtask](tools/xtask/src/main.rs)。Windows 主工作区优先使用 `tmp/rust` 下的 GNU 工具链，换机器时请核对 [MinGW 路径](.cargo/config.toml)。桌面端的 MSVC 工具链见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
+安装 Rust 后，在仓库根目录运行 [cargo xtask](tools/xtask/src/main.rs)。Windows 主工作区优先使用 `tmp/rust` 下的 GNU 工具链，配置见[工具链说明](AGENTS.md#按需构建与检查)。桌面端的 MSVC 工具链见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
 
 ```sh
 cargo xtask gui

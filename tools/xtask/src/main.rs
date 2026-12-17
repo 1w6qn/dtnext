@@ -6,45 +6,16 @@ mod gui;
 mod kb;
 mod maintenance;
 mod release;
+#[path = "shared/catalog.rs"]
+pub mod tool_catalog;
+#[path = "shared/toolchain.rs"]
+mod toolchain;
 
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::Path, process::Command};
 
-struct Tool {
-    id: &'static str,
-    package: &'static str,
-    windows: &'static Path,
-    desktop: bool,
-    service: bool,
-    unix: Option<&'static str>,
-    check_help: bool,
-}
-
-impl Tool {
-    fn bin(&self) -> &'static str {
-        self.windows.file_stem().unwrap().to_str().unwrap()
-    }
-}
-
-fn tools() -> impl Iterator<Item = Tool> {
-    use std::sync::LazyLock;
-    static CATALOG: LazyLock<Vec<serde_json::Value>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../catalog.json")).expect("工具清单格式错误")
-    });
-    CATALOG.iter().map(|row| Tool {
-        id: row["id"].as_str().expect("缺少工具 ID"),
-        package: row["package"].as_str().expect("缺少 Cargo 包名"),
-        windows: Path::new(row["windows"].as_str().expect("缺少 Windows 产物路径")),
-        desktop: row["desktop"] == true,
-        service: row["service"] == true,
-        unix: row["unix"].as_str(),
-        check_help: row["checkHelp"] != false,
-    })
-}
-
-fn tool(id: &str) -> Option<Tool> {
-    tools().find(|t| t.id == id)
-}
+use tool_catalog::{tool, tools};
+use toolchain::Workspace;
 
 fn help() {
     println!(
@@ -71,45 +42,16 @@ fn help() {
     );
 }
 
-// Cargo 启动 xtask 时会继承宿主 rustup 的选择。只给工作区子进程切换工具链。
-fn workspace_env(cmd: &mut Command) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let home = root.join("tmp/rust/cargo");
-    if cfg!(windows) && home.join("bin/cargo.exe").is_file() {
-        let temp = root.join("tmp/temp");
-        let mut paths = vec![
-            home.join("bin"),
-            r"D:\Program Files\msys64\mingw64\bin".into(),
-        ];
-        paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
-        cmd.env("PATH", env::join_paths(paths).expect("无效的 PATH"))
-            .env("CARGO_HOME", &home)
-            .env("RUSTUP_HOME", root.join("tmp/rust/rustup"))
-            .env("CARGO", home.join("bin/cargo.exe"))
-            .env_remove("RUSTUP_TOOLCHAIN")
-            .env_remove("RUSTC")
-            .env("TMP", &temp)
-            .env("TEMP", temp);
-    }
-}
-
 fn host_cargo() -> Command {
     Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
-fn cargo() -> Command {
-    let local = Path::new("tmp/rust/cargo/bin/cargo.exe");
-    let mut cmd = if cfg!(windows) && local.is_file() {
-        Command::new(local)
-    } else {
-        host_cargo()
-    };
-    workspace_env(&mut cmd);
-    cmd
+fn cargo() -> Result<Command> {
+    let repo = env::current_dir()?;
+    let workspace = Workspace::discover(&repo);
+    let mut cmd = Command::new(&workspace.cargo);
+    workspace.configure(&mut cmd)?;
+    Ok(cmd)
 }
 
 fn execute(cmd: &mut Command, plan: bool) -> Result<()> {
@@ -165,6 +107,7 @@ struct Build {
 }
 
 fn build(args: &[String]) -> Result<()> {
+    const PRODUCTION: [&str; 2] = ["server", "data-package"];
     use clap::Parser;
     let options = Build::parse_from(args);
     let proxy = options.tools.iter().any(|id| id == "loader-dll");
@@ -177,7 +120,7 @@ fn build(args: &[String]) -> Result<()> {
         anyhow::bail!("loader-dll 不能与 --production 同时使用");
     }
     if !cargo_tools.is_empty() || !proxy {
-        let mut cmd = cargo();
+        let mut cmd = cargo()?;
         cmd.arg("build");
         if let Some(dir) = &options.target_dir {
             cmd.arg("--target-dir").arg(dir);
@@ -186,18 +129,14 @@ fn build(args: &[String]) -> Result<()> {
             cmd.arg("--offline");
         }
         if options.production {
-            cmd.args([
-                "--locked",
-                "--profile",
-                "production",
-                "-p",
-                "dtnext-bin",
-                "-p",
-                "data-package",
-            ]);
+            cmd.args(["--locked", "--profile", "production"]);
+            for id in PRODUCTION {
+                cmd.args(["-p", tool_catalog::required(id).package]);
+            }
         } else {
             if options.server_only {
-                cmd.args(["-p", "dtnext-bin", "--bin", "dtnext"]);
+                let server = tool_catalog::required("server");
+                cmd.args(["-p", server.package, "--bin", server.bin()]);
             } else if options.tools.is_empty() {
                 cmd.arg("--workspace");
             } else {
@@ -213,7 +152,8 @@ fn build(args: &[String]) -> Result<()> {
         }
         let bins = artifacts::build(&mut cmd, options.plan)?;
         if options.production && !options.plan {
-            for name in ["dtnext", "data-package"] {
+            for id in PRODUCTION {
+                let name = tool_catalog::required(id).bin();
                 let path = bins
                     .get(name)
                     .with_context(|| format!("Cargo 未返回 {name} 产物"))?;
@@ -235,7 +175,7 @@ fn build(args: &[String]) -> Result<()> {
 }
 
 fn contract(args: &[String]) -> Result<()> {
-    let mut cmd = cargo();
+    let mut cmd = cargo()?;
     cmd.args(["run", "-q", "-p", "contract-gen"]);
     if has(args, "--offline") {
         cmd.arg("--offline");
@@ -287,7 +227,7 @@ fn run(args: &[String]) -> Result<()> {
     }
     let selected =
         tool(id).with_context(|| format!("未知工具「{id}」。运行 cargo xtask help 查看用法。"))?;
-    let mut cmd = cargo();
+    let mut cmd = cargo()?;
     ensure!(
         selected.windows.extension().is_some_and(|e| e == "exe"),
         "{id} 只能构建，不能运行"
@@ -305,7 +245,7 @@ fn run(args: &[String]) -> Result<()> {
             .with_context(|| format!("Cargo 未返回 {bin} 产物"))?
     };
     let mut program = Command::new(path);
-    workspace_env(&mut program);
+    Workspace::discover(&env::current_dir()?).configure(&mut program)?;
     if id == "server"
         && !forwarded
             .iter()
@@ -336,7 +276,7 @@ fn client_plugins(args: &[String]) -> Result<()> {
 
 fn main() -> Result<()> {
     env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
-    if cfg!(windows) && Path::new("tmp/rust/cargo/bin/cargo.exe").is_file() {
+    if Workspace::discover(&env::current_dir()?).local {
         fs::create_dir_all("tmp/temp")?;
     }
     let args: Vec<_> = env::args().skip(1).collect();

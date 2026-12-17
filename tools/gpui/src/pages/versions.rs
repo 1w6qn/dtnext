@@ -152,7 +152,7 @@ impl Desktop {
     fn desktop_update(&mut self, action: &'static str, cx: &mut Context<Self>) {
         if self.tasks.busy() || self.page != Page::Versions || self.service.is_some() { return; }
         let prepared = (|| -> Result<_> {
-            ensure!(self.repo.join("DoctorateNext.exe").is_file(), "此操作仅适用于独立桌面包。");
+            ensure!(self.repo.join(crate::tool_catalog::LAUNCHER).is_file(), "此操作仅适用于独立桌面包。");
             let mut cmd = backend::desktop_job(&self.repo, "desktop-update")?;
             cmd.args(["-Action", action]);
             if matches!(action, "preview" | "queue") {
@@ -225,7 +225,7 @@ impl Desktop {
             "显示本机实际可用的构建。构建版本不是游戏资源版本。切换只影响下次启动，不修改存档。",
         ).child(button("refresh-tool-versions", "刷新版本清单", true, idle)
             .on_click(cx.listener(|ui, _, _, cx| ui.load_versions(cx))));
-        if self.repo.join("DoctorateNext.exe").is_file() {
+        if self.repo.join(crate::tool_catalog::LAUNCHER).is_file() {
             body = body.child(self.desktop_switch_card(editable, cx));
         }
         if !editable && idle {

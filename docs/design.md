@@ -37,7 +37,7 @@
 | 只读内容包、协议契约 | `dtnext-data`、`dtnext-contract` |
 | 社交与邮件 | [好友关系和红点投递](../crates/dtnext-social/src/lib.rs)、[社交规则](../crates/dtnext-rules/src/social.rs)、[邮件规则](../crates/dtnext-rules/src/mail.rs)，玩家分区写入由 `dtnext-shard` 执行 |
 | 管理 HTTP 与 Web 控制台 | [dtnext-manage](../crates/dtnext-manage)，通过分片控制通道访问玩家 |
-| 内容打包、契约生成、基准与本机启动 | [tools](../tools)、[scripts](../scripts) |
+| 内容打包、契约生成、基准与本机启动 | [cargo xtask](../tools/xtask/src/main.rs)、[工具清单](../tools/xtask/catalog.json) |
 
 管理命令及回执从 `dtnext-ops` 引入；抓包 DTO 属于 `dtnext-capture`，插件目录与签名属 `dtnext-plugins`。管理适配仍由 `dtnext-bin` 装配，HTTP 与数据库各自独立。`dtnext-state` 的路径访问、候选态和快照编码分属 `path.rs`、`transaction.rs` 和 `snapshot.rs`，共享现有脏位与底层槽，不将数据库或玩法事务引入状态 crate。
 
@@ -57,7 +57,7 @@
 
 ### 玩家执行器
 
-[分片句柄](../crates/dtnext-shard/src/router.rs)的 `execute(uid, now, operation)` 返回操作声明的结果。[领域操作](../crates/dtnext-shard/src/player_ops)定义参数、返回类型和周期策略。[执行器](../crates/dtnext-shard/src/execution.rs)按策略准备玩家，再调用领域规则。
+[分片句柄](../crates/dtnext-shard/src/router.rs)的 `execute(uid, now, operation)` 返回操作声明的结果。[领域操作](../crates/dtnext-shard/src/player_ops)定义参数、返回类型和周期策略。[执行器](../crates/dtnext-shard/src/execution.rs)按策略准备玩家，再调用领域规则。领域内的 `worker.rs` 负责分片侧提交与回包。[玩家驻留](../crates/dtnext-shard/src/resident.rs)管理物化和淘汰，[管理命令](../crates/dtnext-shard/src/control.rs)负责控制通道。
 
 | 周期策略 | 前置处理 |
 | --- | --- |
@@ -85,7 +85,7 @@
 
 1. 网络层按契约鉴权并解析请求，再投递到玩家所属分片。`execute` 异步等待有界队列容量。卫戍 TCP 用 `enqueue_operation` 在同一截止时间内分别等待入队和回执。ArkHub 交换用 `try_execute` 区分队列拒收与受理后丢失回执。基建同步、制造、贸易与回收共用基建命令。[基建路由](../crates/dtnext-net/src/server/building.rs) · [基建命令](../crates/dtnext-shard/src/player_ops/building/commands.rs)
 2. 分片按需物化玩家并执行周期策略。[候选态](../crates/dtnext-shard/src/player.rs)通过 `fork_request` 创建。规则或回包编码失败时丢弃候选态，已独立提交的前置刷新仍有效。
-3. [提交入口](../crates/dtnext-shard/src/commit.rs)按实际分区变化追加 DTL3。普通追加用 `Flush`，同步落盘用 `Sync`。操作声明是否允许内存模式。写入或同步失败时停用故障写入端，保留已发布状态。本次追加只有截回原文件尾并同步成功后才可确认未提交。回滚未获确认时返回结果未知，存档导入使用 `ADMIN_SAVE_OUTCOME_UNKNOWN`，恢复后核对再决定是否重试。成功后发布状态与缓存，再交付回包。只消费待发增量时仍发布消费结果，可跳过空 WAL。
+3. [提交入口](../crates/dtnext-shard/src/commit.rs)按实际分区变化追加 DTL3。普通追加用 `Flush`，同步落盘用 `Sync`。操作声明是否允许内存模式。写入或同步失败时停用故障写入端，保留已发布状态。本次追加只有截回原文件尾并同步成功后才可确认未提交。回滚未获确认时返回结果未知，存档导入使用 `ADMIN_SAVE_OUTCOME_UNKNOWN`，恢复后核对再决定是否重试。成功后发布状态与缓存，再交付回包。只消费待发增量时仍发布消费结果，可跳过空 WAL。社交命令和危机合约归档使用 `commit_required_request`，存在变更时必须有日志。社交命令在候选态生成增量字段，网络层直接用这些字节组装响应。
 4. 账号全量、在线状态与推送同步共用[推送汇集与提交](../crates/dtnext-shard/src/sync.rs)。分片在请求候选态收集各入口对应的通知。三个入口都读取报纸解锁，全量和推送同步还读取基建、保全及系统通知。分片编码响应，再将本次分区变更写入 WAL 并发布。编码或 WAL 失败可重取待发通知。普通与集成战略助战按请求玩家串行刷新，成功获取并组装候选后才推进冷却与轮换。候选共用有序账号目录，启动从分片库和 WAL 恢复，物化、导入及内存模式淘汰即时更新；只有成员变化后才重建共享快照。候选轮换仍按原来的全局顺序，陌生人先按索引截取，不为每次查询扫描分片库。见[玩家响应](../crates/dtnext-shard/src/player)。
 
 队列拒收表示未受理，入队后丢失回执则结果待确认。可重复购买且无请求级收据的商品应先查订单或同步状态，直接重试可能再次扣款。GET、POST 分发与请求限制见[请求体与路由](data/03-protocol.md#请求体与路由)。
@@ -127,7 +127,7 @@
 - 钱包、顶层库存与待结算战斗数据在库内采用各自的版本化投影；其他分区也有明确的行版本。客户端全量、增量与人工 JSON 导入、导出仍走原有 JSON 边界，不能把磁盘行直接发给客户端。
 - 玩家写操作在候选态执行。应用 WAL 使用 `DTL3` 帧和版本化结果。首次物化的玩家先记录初始化快照，其后记录变更分区。恢复只应用快照和分区结果，不调用当前规则、不重抽随机数、不查询当前内容包，也不从当前种子补旧局。旧帧与未知版本不进入恢复。普通追加和强制落盘保持各提交入口指定的耐久级别。写入玩家基线（包括逐出、收据与恢复）或推进检查点前，先同步尚未落盘的应用 WAL；同一日志尾只需同步一次。冷启续写前也同步未被检查点覆盖的旧段。
 - 持久化分片在种子和内容包固定的生命周期内，可复用一份已校验的建档快照。仅无存档且无待恢复日志的账号可用。每次独立编码 `status.uid`，种子原 UID 本人单独修复，避免生成多余的原值备份。若初始化引入其他账号相关数据、时间或随机结果，须同步调整模板边界。
-- 分区比较跳过共享的槽树，按 JSON 值判断差异。变更视图持有候选态的分区根，生成客户端 delta 不影响视图。分片复用 JSON 和 LZ4 缓冲区，按存档键序写入已规范化的字段名前缀和简单值。含转义的字符串、非规范数字和非空数组按 JSON 值重新编码，不能直接拼接原始分区。钱包与库存沿用恢复校验，编码时计入外层容器和数组的嵌套深度。分区解析或编码失败时不追加日志、不发布状态。
+- 分区比较跳过共享的槽树。对象写入和 WAL 分区筛选共用有序槽值比较，保留规则可观察的键序、值类型与浮点位模式。变更视图持有候选态的分区根，生成客户端 delta 不影响视图。分片复用 JSON 和 LZ4 缓冲区，按存档键序写入已规范化的字段名前缀和简单值。含转义的字符串、非规范数字和非空数组按 JSON 值重新编码，不能直接拼接原始分区。钱包与库存沿用恢复校验，编码时计入外层容器和数组的嵌套深度。分区解析或编码失败时不追加日志、不发布状态。
 - DTL3 帧内的结果可为 JSON 原文或 `LZ4\0`、小端 u32 原文长度和 LZ4 块。仅在压缩后连同头部更小且原文大小处于编码器限定范围内时压缩。两种缓冲区都按 UID 字节数预留帧头，存储层原地补齐后整帧追加。当前帧标识为 `DTL3HDR1`。44 字节固定头包含 UID 和实际载荷各自的 CRC32，末尾的 CRC32 校验前 40 字节。先验证固定头再使用长度，分别核对 UID 和载荷。压缩判定排除预留区。预检与恢复共用长度检查、解压和结果解码。含旧帧的日志不能直接续写，按[生产切换说明](operations/production.md#检查与切换)隔离旧数据。
 - Windows 上持续增长的 WAL 段按需预留磁盘空间。预留只调整物理分配量，逻辑文件尾仍由追加写入推进。预留失败时该段继续普通追加，写入与刷盘的失败处理保持不变。
 - 从检查点验证连续序号及完整帧校验，按玩家惰性恢复。只接受规范的 `wal-<起始序号>.log` 普通文件。逐出与增量快照可使玩家基线领先于分片检查点；若最高玩家基线超过检查点与完整日志能确认的下一序号，启动在裁尾、回收及续写前拒绝恢复，须还原一致备份。快照按脏分区写入，同批覆盖序号落盘后才回收已覆盖的日志；未覆盖部分和原始坏日志均不当作成功。见 [应用帧](../crates/dtnext-store/src/wal.rs)、[分片快照](../crates/dtnext-shard/src/storage.rs)、[结果编解码](../crates/dtnext-shard/src/partition_wal.rs)。
@@ -291,6 +291,8 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 ### 活动基础层
 
+- **战报与勋章。** [关卡归属](../crates/dtnext-rules/src/activities/shared/battle.rs)集中声明普通战报的统计方式、勋章使用的时间和窗口、未达标进度的记录策略。开战凭证留在战斗入口，勋章组和具体模板条件留在勋章模块。
+- **固定商店与关卡。** [Side Story 登记表](../crates/dtnext-rules/src/activities/shared/sidestory.rs)集中维护关卡归属、开放与进入条件、记录修复资格、信赖加成和钱包。代币发放、购买和余额镜像查找共用这份登记。故事集仍按内容包动态构造钱包。
 - **时间窗。** [ActivityPeriod](../crates/dtnext-rules/src/activities/shared/window.rs) 按 `Play` 或 `Claim` 读取秒级闭区间，要求正起点的入口使用 `*_with_positive_start`。`ActivityWindow::from_fields` 只读三个字段，`validated` 另校验 `0 < start <= end <= reward_end`。
 - **期次。** 显式 ID 须校验类型和资格，首开与复刻分开保存。自动选择时，[act38side](../crates/dtnext-rules/src/activities/side_story/act38side/content.rs) 按首开、复刻顺序取首个匹配，[act44side](../crates/dtnext-rules/src/activities/side_story/act44side/content.rs) 取 `(开放时间, ID)` 最大者。战斗按开战凭证锁定期次，过期结算由各玩法决定。跨期共用的关卡进度不得自动清理。
 - **内容与刷新。** [活动表](../crates/dtnext-rules/src/activities/shared/tables.rs)区分首个键命中与遍历有效行。[分片刷新](../crates/dtnext-shard/src/activities/refresh.rs)缺包或预检无需刷新时跳过。`commit_activity_refresh` 沿用入口的 WAL 操作号，只返回成功或错误。依赖解锁结果生成通知的入口单独处理。登录、同步和战斗各自保留刷新顺序，同一时刻重复刷新不得重复发奖或解锁。

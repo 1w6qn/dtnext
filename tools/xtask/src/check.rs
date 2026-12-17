@@ -41,7 +41,7 @@ fn changed_files() -> Result<Vec<String>> {
 }
 
 fn workspace_packages() -> Result<HashMap<PathBuf, String>> {
-    let output = cargo()
+    let output = cargo()?
         .args([
             "metadata",
             "--offline",
@@ -133,6 +133,9 @@ impl Checks {
                 continue;
             }
             if file == "xtask" || path.starts_with("tools/xtask") {
+                if path.starts_with("tools/xtask/src/shared") || file == "tools/xtask/catalog.json" {
+                    checks.gui = true;
+                }
                 checks.manifests.insert("tools/xtask/Cargo.toml".into());
                 continue;
             }
@@ -185,16 +188,16 @@ impl Checks {
             }
             contract(&args)?;
         }
-        let check = || {
-            let mut cmd = cargo();
+        let check = || -> Result<Command> {
+            let mut cmd = cargo()?;
             cmd.arg("check");
             if offline {
                 cmd.arg("--offline");
             }
-            cmd
+            Ok(cmd)
         };
         if self.workspace || !self.packages.is_empty() {
-            let mut cmd = check();
+            let mut cmd = check()?;
             if self.workspace {
                 cmd.arg("--workspace");
             } else {
@@ -213,7 +216,7 @@ impl Checks {
                 }
                 cmd
             } else {
-                check()
+                check()?
             };
             execute(cmd.arg("--manifest-path").arg(manifest), plan)?;
         }

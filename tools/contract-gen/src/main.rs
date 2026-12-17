@@ -88,7 +88,9 @@ fn main_inner() -> Result<()> {
 
 fn write_or_check(out: &Path, rendered: &str, check: bool) -> Result<()> {
     if check {
-        if std::fs::read_to_string(out).unwrap_or_default() != rendered {
+        // Git 在 Windows 检出时可能将生成器的 LF 转为 CRLF。
+        let existing = std::fs::read_to_string(out).unwrap_or_default();
+        if existing != rendered && existing.replace("\r\n", "\n") != rendered {
             bail!(
                 "generated file is stale: {} (run without --check to regenerate)",
                 out.display()

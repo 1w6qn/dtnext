@@ -1,17 +1,17 @@
 use std::{
-    env, fs,
+    fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::Stdio,
     sync::LazyLock,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
 
 use super::{GROUPS, STORE, Tool, digest, no_links, write};
-use crate::{backend, path_text};
+use crate::{backend, path_text, tool_catalog, toolchain::Workspace};
 
 pub(super) fn valid_version(version: &str) -> bool {
     static VERSION: LazyLock<Regex> =
@@ -78,62 +78,24 @@ pub(super) fn run(repo: &Path, kind: &str) -> Result<Value> {
         repo.join("Cargo.toml").is_file(),
         "请从完整源码目录构建服务与工具。"
     );
-    let rust = repo.join("tmp/rust");
-    let bin = rust.join("cargo/bin");
-    let mut cargo = backend::command(&bin.join("cargo.exe"), repo);
+    let root = PathBuf::from(path_text(repo));
+    let workspace = Workspace::discover(&root);
+    let mut cargo = backend::command(&workspace.cargo, repo);
     cargo.args([
         "build",
         "--offline",
         "--locked",
         "--message-format=json-render-diagnostics",
     ]);
-    match kind {
-        "tools" => cargo.args([
-            "-p",
-            "dtnext-bin",
-            "-p",
-            "dtnext-base-plan",
-            "-p",
-            "dtnext-planner",
-            "-p",
-            "data-package",
-            "--bin",
-            "dtnext",
-            "--bin",
-            "dtnext-base-plan",
-            "--bin",
-            "dtnext-planner",
-            "--bin",
-            "data-package",
-        ]),
-        "client-bridge" => cargo.args(["-p", "il2cpp-bridge", "--lib", "--bin", "il2cpp-bridge"]),
-        _ => bail!("未知构建目标"),
-    };
-    // 主工作区使用仓库内的 GNU 工具链，不继承桌面 MSVC 工作区的编译覆盖项。
-    for key in [
-        "RUSTC",
-        "RUSTC_WRAPPER",
-        "RUSTC_WORKSPACE_WRAPPER",
-        "CARGO_BUILD_TARGET",
-    ] {
-        cargo.env_remove(key);
-    }
-    let mut paths = vec![
-        PathBuf::from(path_text(&bin)),
-        PathBuf::from(r"D:\Program Files\msys64\mingw64\bin"),
-    ];
-    paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
-    cargo
-        .env("PATH", env::join_paths(paths)?)
-        .env("CARGO_HOME", path_text(&rust.join("cargo")))
-        .env("RUSTUP_HOME", path_text(&rust.join("rustup")))
-        .env("CARGO_TARGET_DIR", path_text(&repo.join("target")));
+    tool_catalog::desktop_targets(&mut cargo, kind)?;
+    workspace.configure(&mut cargo)?;
+    cargo.env("CARGO_TARGET_DIR", root.join("target"));
     backend::scratch_environment(&mut cargo, &backend::subdirs(repo, &["tmp", "temp"])?);
     let (before, mut dirty) = source(repo);
     let mut child = cargo
         .stdout(Stdio::piped())
         .spawn()
-        .context("无法启动项目本地 Cargo，请检查开发工具链")?;
+        .context("无法启动 Cargo，请检查开发工具链")?;
     let reader = BufReader::new(child.stdout.take().context("无法读取 Cargo 输出")?);
     let mut artifacts = Vec::new();
     for line in reader.lines() {
@@ -164,7 +126,7 @@ pub(super) fn run(repo: &Path, kind: &str) -> Result<Value> {
             let path = Path::new(path);
             let Some(tool) = GROUPS.iter().flat_map(|g| g.tools).find(|tool| {
                 path.file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(tool.name))
+                    .is_some_and(|name| name.eq_ignore_ascii_case(tool.name()))
             }) else {
                 continue;
             };

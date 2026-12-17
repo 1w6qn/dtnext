@@ -88,6 +88,9 @@ jobs:
             tools/xtask -> target
           key: ${{ matrix.platform }}
           save-if: ${{ github.ref_type != 'tag' }}
+      - name: Check generated contracts
+        if: matrix.platform == 'linux-x64'
+        run: cargo xtask contract --check
       - name: ${{ needs.plan.outputs.mode }} platform components
         shell: bash
         run: |

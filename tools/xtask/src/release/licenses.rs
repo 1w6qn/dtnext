@@ -9,7 +9,7 @@ pub(super) fn write(offline: bool) -> Result<()> {
         ("Linux", "x86_64-unknown-linux-gnu", "Cargo.toml"),
         ("GPUI", "x86_64-pc-windows-msvc", "tools/gpui/Cargo.toml"),
     ] {
-        let mut cmd = crate::cargo();
+        let mut cmd = crate::cargo()?;
         cmd.args([
             "metadata",
             "--locked",

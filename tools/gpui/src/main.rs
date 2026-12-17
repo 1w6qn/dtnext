@@ -2,6 +2,10 @@
 
 mod appearance;
 mod backend;
+#[path = "../../xtask/src/shared/catalog.rs"]
+pub mod tool_catalog;
+#[path = "../../xtask/src/shared/toolchain.rs"]
+mod toolchain;
 mod native;
 mod commands;
 mod game_ui;
@@ -839,7 +843,7 @@ fn find_repo() -> Result<(PathBuf, bool, String)> {
             let label = workspace::feedback_build(&info).unwrap_or_else(|| "发行版本未核实".into());
             return Ok((backend::local(&path_text(dir))?, management, label));
         }
-        ensure!(!dir.join("DoctorateNext.exe").is_file(),
+        ensure!(!dir.join(crate::tool_catalog::LAUNCHER).is_file(),
             "发行包缺少 build-manifest.json，请修复当前版本");
         if dir.join("Cargo.toml").is_file() && dir.join("tools/gpui/Cargo.toml").is_file()
             && dir.join("start-gui.vbs").is_file()

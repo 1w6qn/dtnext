@@ -48,8 +48,9 @@ enum Action {
 }
 
 fn build_bridge(repo: &std::path::Path, offline: bool, plan: bool) -> Result<()> {
-    let mut cmd = crate::cargo();
-    cmd.args(["build", "-p", "il2cpp-bridge", "--lib", "--bin", "il2cpp-bridge"]);
+    let mut cmd = crate::cargo()?;
+    cmd.arg("build");
+    crate::tool_catalog::desktop_targets(&mut cmd, "client-bridge")?;
     if offline {
         cmd.arg("--offline");
     }

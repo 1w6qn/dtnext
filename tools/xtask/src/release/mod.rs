@@ -115,8 +115,8 @@ fn components(platform: &str, desktop_only: bool) -> Result<Vec<Component>> {
         // 原生启动器只随发行包构建，不注册为开发工具。
         components.push(Component {
             id: "launcher".into(),
-            package: "dtnext-gpui".into(),
-            path: "DoctorateNext.exe".into(),
+            package: crate::tool_catalog::required("gui").package.into(),
+            path: crate::tool_catalog::LAUNCHER.into(),
             check_help: false,
         });
     }

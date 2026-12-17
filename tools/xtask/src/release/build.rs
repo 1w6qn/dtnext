@@ -26,26 +26,24 @@ fn rust_command(program: &str, toolchain: &str, installed: bool, gpui: bool) -> 
         return Ok(cmd);
     }
     let repo = env::current_dir()?;
-    let home = repo.join("tmp/rust/cargo");
-    let bin = if gpui {
-        crate::gui::toolchain()
-    } else {
-        home.join("bin")
-    };
+    if !gpui {
+        let workspace = crate::Workspace::discover(&repo);
+        let exe = workspace.cargo.with_file_name(format!("{program}.exe"));
+        let mut cmd = Command::new(exe);
+        workspace.configure(&mut cmd)?;
+        return Ok(cmd);
+    }
+    let bin = crate::gui::toolchain();
     let exe = bin.join(format!("{program}.exe"));
     ensure!(exe.is_file(), "缺少本机工具链文件 {}", exe.display());
     let mut cmd = Command::new(exe);
-    if gpui {
-        let path = env::var_os("PATH").unwrap_or_default();
-        cmd.env("CARGO_HOME", home)
-            .env("RUSTC", bin.join("rustc.exe"))
-            .env(
-                "PATH",
-                env::join_paths(std::iter::once(bin).chain(env::split_paths(&path)))?,
-            );
-    } else {
-        crate::workspace_env(&mut cmd);
-    }
+    let path = env::var_os("PATH").unwrap_or_default();
+    cmd.env("CARGO_HOME", repo.join("tmp/rust/cargo"))
+        .env("RUSTC", bin.join("rustc.exe"))
+        .env(
+            "PATH",
+            env::join_paths(std::iter::once(bin).chain(env::split_paths(&path)))?,
+        );
     Ok(cmd)
 }
 
@@ -77,7 +75,7 @@ fn check_binary(path: &Path, check_help: bool, installed: bool) -> Result<()> {
     if check_help {
         let mut cmd = Command::new(path);
         if installed {
-            crate::workspace_env(&mut cmd);
+            crate::Workspace::discover(&env::current_dir()?).configure(&mut cmd)?;
         }
         let status = cmd.arg("--help").stdout(Stdio::null()).status()?;
         ensure!(status.success(), "--help 失败，{status}");
@@ -208,6 +206,18 @@ pub(super) fn build(
     if gpui {
         // 启动器要能在动态 VC++ 运行库缺失时显示修复指引。
         let mut launcher = command("rustc")?;
+        // 启动器由 rustc 单独构建，清单路径在编译时写入，无需随包读取 JSON。
+        let service_paths = crate::tools()
+            .filter(|tool| tool.service)
+            .map(|tool| tool.windows_path())
+            .collect::<Vec<_>>()
+            .join("|");
+        launcher
+            .env("DTNEXT_SERVICE_PATHS", service_paths)
+            .env(
+                "DTNEXT_GUI_PATH",
+                crate::tool_catalog::required("gui").windows_path(),
+            );
         launcher.args([
             "--edition=2024",
             "--target",
@@ -224,7 +234,7 @@ pub(super) fn build(
         } else {
             let root = dir.join(target).join(profile);
             fs::create_dir_all(&root)?;
-            launcher.arg("-o").arg(root.join("DoctorateNext.exe"));
+            launcher.arg("-o").arg(root.join(crate::tool_catalog::LAUNCHER));
         }
         crate::execute(&mut launcher, false)?;
     }

@@ -51,7 +51,7 @@ impl Process {
             && path
                 .file_name()?
                 .to_str()?
-                .eq_ignore_ascii_case("dtnext.exe"))
+                .eq_ignore_ascii_case(crate::tool_catalog::required("server").name()))
         .then_some(process)
     }
 

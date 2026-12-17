@@ -15,7 +15,10 @@ use std::{
 };
 use uuid::Uuid;
 
-const GUI: &str = "target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe";
+fn gui_path() -> &'static str {
+    crate::tool_catalog::required("gui").windows_path()
+}
+
 const SUMS: &str = "SHA256SUMS.txt";
 const MANIFEST: &str = "build-manifest.json";
 const MIB: u64 = 1024 * 1024;
@@ -52,19 +55,17 @@ fn digest(mut file: File) -> Result<String> {
 }
 
 fn entries(platform: &str) -> Result<BTreeMap<String, String>> {
-    let group = match platform {
-        "windows-x64-desktop" => "desktop",
-        "windows-x64-management" => "service",
+    let management = match platform {
+        "windows-x64-desktop" => false,
+        "windows-x64-management" => true,
         _ => bail!("需要同类型的 Windows 桌面包"),
     };
-    let mut components = BTreeMap::from([("launcher".to_owned(), "DoctorateNext.exe".to_owned())]);
-    let catalog: Vec<Value> = serde_json::from_str(include_str!("../../../xtask/catalog.json"))?;
-    for tool in catalog {
-        if tool[group] == true || tool["id"] == "gui" {
-            components.insert(
-                tool["id"].as_str().unwrap().into(),
-                tool["windows"].as_str().unwrap().into(),
-            );
+    let mut components =
+        BTreeMap::from([("launcher".to_owned(), crate::tool_catalog::LAUNCHER.to_owned())]);
+    for tool in crate::tool_catalog::tools() {
+        let included = if management { tool.service } else { tool.desktop };
+        if tool.id == "gui" || included {
+            components.insert(tool.id.into(), tool.windows_path().into());
         }
     }
     Ok(components)
@@ -346,7 +347,7 @@ fn start(root: &Path) -> Result<bool> {
         }
         1
     }
-    let mut app = backend::command(&path(root, GUI)?, root).spawn()?;
+    let mut app = backend::command(&path(root, gui_path())?, root).spawn()?;
     let deadline = Instant::now() + Duration::from_secs(25);
     while Instant::now() < deadline {
         ensure!(app.try_wait()?.is_none(), "新版桌面在打开窗口前退出");
@@ -371,9 +372,13 @@ fn apply(root: &Path, vault: &Path, launcher: u32) -> Result<()> {
         }
     }
     ensure!(
-        ["dtnext", "dtnext-gpui", "Arknights"]
-            .iter()
-            .all(|n| os::processes(n).is_empty()),
+        [
+            crate::tool_catalog::required("server").bin(),
+            crate::tool_catalog::required("gui").bin(),
+            "Arknights",
+        ]
+        .iter()
+        .all(|n| os::processes(n).is_empty()),
         "请正常退出游戏、服务端和其他桌面窗口后再打开。"
     );
     let pending = path(vault, "pending.json")?;
@@ -446,7 +451,7 @@ pub(super) fn run(tokens: impl Iterator<Item = String>) -> Result<Value> {
         ensure!(
             backend::safe_path(root)
                 && !root.join(".git").try_exists()?
-                && root.join("DoctorateNext.exe").is_file(),
+                && root.join(crate::tool_catalog::LAUNCHER).is_file(),
             "升级仅适用于解压的本机桌面包"
         );
         let vault = path(root, ".desktop-update")?;
@@ -537,9 +542,9 @@ fn prepare(args: &Args, vault: &Path, action: &str) -> Result<Value> {
     };
     if queue {
         copy_verified(
-            &path(root, GUI)?,
+            &path(root, gui_path())?,
             &path(vault, "worker.exe")?,
-            &current.files[GUI],
+            &current.files[gui_path()],
         )?;
         save(
             &pending,

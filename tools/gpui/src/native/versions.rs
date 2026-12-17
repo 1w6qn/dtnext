@@ -23,18 +23,20 @@ const STORE: &str = "run/native-gpui/tool-versions";
 
 struct Tool {
     id: &'static str,
-    name: &'static str,
     label: &'static str,
 }
 
 impl Tool {
+    fn entry(&self) -> crate::tool_catalog::Tool {
+        crate::tool_catalog::required(self.id)
+    }
+
+    fn name(&self) -> &'static str {
+        self.entry().name()
+    }
+
     fn installed(&self, repo: &Path) -> PathBuf {
-        let dir = if self.id == "gui" {
-            "target/gpui/x86_64-pc-windows-msvc/debug"
-        } else {
-            "target/debug"
-        };
-        repo.join(dir).join(self.name)
+        repo.join(self.entry().windows)
     }
 }
 
@@ -50,12 +52,10 @@ const GROUPS: &[Group] = &[
         tools: &[
             Tool {
                 id: "server",
-                name: "dtnext.exe",
                 label: "服务端",
             },
             Tool {
                 id: "data-package",
-                name: "data-package.exe",
                 label: "资源打包器",
             },
         ],
@@ -64,7 +64,6 @@ const GROUPS: &[Group] = &[
         managed: true,
         tools: &[Tool {
             id: "base-plan",
-            name: "dtnext-base-plan.exe",
             label: "基建规划器",
         }],
     },
@@ -72,7 +71,6 @@ const GROUPS: &[Group] = &[
         managed: true,
         tools: &[Tool {
             id: "battle-plan",
-            name: "dtnext-planner.exe",
             label: "离线战斗规划器",
         }],
     },
@@ -80,7 +78,6 @@ const GROUPS: &[Group] = &[
         managed: false,
         tools: &[Tool {
             id: "bridge-cli",
-            name: "il2cpp-bridge.exe",
             label: "客户端桥工具",
         }],
     },
@@ -88,7 +85,6 @@ const GROUPS: &[Group] = &[
         managed: false,
         tools: &[Tool {
             id: "bridge-dll",
-            name: "il2cpp_bridge.dll",
             label: "客户端桥 DLL（构建产物）",
         }],
     },
@@ -96,7 +92,6 @@ const GROUPS: &[Group] = &[
         managed: false,
         tools: &[Tool {
             id: "gui",
-            name: "dtnext-gpui.exe",
             label: "Windows 桌面控制台",
         }],
     },
@@ -170,7 +165,7 @@ fn artifact(repo: &Path, tool: &Tool) -> Result<Option<Artifact>> {
     let (sha256, size) = digest(&path)?;
     let mut file = Artifact {
         id: tool.id.into(),
-        name: tool.name.into(),
+        name: tool.name().into(),
         sha256,
         size,
         version: None,
@@ -274,26 +269,26 @@ impl Group {
         );
         for (file, tool) in manifest.files.iter().zip(self.tools) {
             ensure!(
-                file.name == tool.name
+                file.name == tool.name()
                     && file.id == tool.id
                     && file.size > 0
                     && hex64(&file.sha256),
                 "归档包含不受支持的文件。"
             );
-            let path = dir.join(tool.name);
+            let path = dir.join(tool.name());
             no_links(&path)?;
             let meta = path.metadata()?;
             ensure!(
                 meta.is_file() && meta.len() == file.size,
                 "归档文件大小不匹配：{}",
-                tool.name
+                tool.name()
             );
             if verify {
                 let (hash, size) = digest(&path)?;
                 ensure!(
                     hash == file.sha256 && size == file.size,
                     "归档文件哈希不匹配：{}",
-                    tool.name
+                    tool.name()
                 );
             }
         }
@@ -344,7 +339,7 @@ impl Group {
             .prefix(".stage-")
             .tempdir_in(root)?;
         for (tool, file) in self.tools.iter().zip(&stock.files) {
-            let dest = stage.path().join(tool.name);
+            let dest = stage.path().join(tool.name());
             fs::copy(tool.installed(repo), &dest)?;
             let (hash, size) = digest(&dest)?;
             ensure!(
@@ -393,7 +388,7 @@ pub(crate) fn tool_binary(repo: &Path, id: &str) -> Result<PathBuf> {
     let (group, tool) = component(id)?;
     if let Some(build) = group.selected(repo)? {
         group.archived(repo, &build, true)?;
-        return Ok(group.archives(repo).join(build).join(tool.name));
+        return Ok(group.archives(repo).join(build).join(tool.name()));
     }
     let path = tool.installed(repo);
     no_links(&path)?;
