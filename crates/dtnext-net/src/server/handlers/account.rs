@@ -15,8 +15,11 @@ pub(crate) async fn login(
     ctx: PostContext<'_>,
     req: Result<request::LoginRequest, BodyError>,
 ) -> PlayerResponse {
-    let token = req.ok().and_then(|r| r.token).unwrap_or_default();
-    json_ok(ctx.state.login_body(&token))
+    let request = req.unwrap_or_default();
+    json_ok(ctx.state.login_with_build(
+        request.token.as_deref().unwrap_or_default(),
+        request.client_version.as_deref(), request.assets_version.as_deref(),
+    ))
 }
 
 pub(crate) async fn captcha_register(_ctx: PostContext<'_>, _: ()) -> PlayerResponse {
