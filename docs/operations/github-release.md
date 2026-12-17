@@ -2,6 +2,10 @@
 
 [Build and release](../../.github/workflows/build-release.yml) 在拉取请求、手动运行或推送 `v*` 标签时，使用固定版本的 Rust 与两个 `Cargo.lock` 分三路构建，再用两个 Windows 包组装独立桌面版。只有验证通过的包会上传到本次 Actions 记录。普通分支推送不触发构建。非发布构建没有写仓库或发布的权限，也不会访问游戏、玩家存档或本机服务。
 
+拉取请求的 Windows Core 和 Linux 包使用 `ci` 配置，关闭链接时优化、增加并行代码生成单元并降低优化级别。性能对比请用手动构建或标签发布的 `production` 包。GPUI 始终使用独立工作区的 `release` 配置。
+
+工作流按平台、工具链和构建配置分别缓存 Cargo 依赖。标签构建只读取可用缓存。每次运行都会重新打包并校验。
+
 ## Windows 桌面版
 
 只需下载 `dtnext-<版本>-windows-x64-desktop.zip`，核对 SHA-256 后整体解压到非 C 盘的可写目录，双击 `start-gui.vbs`。不需要 Git、Rust 或源码。运行环境为 Windows x64、PowerShell 7 或以上版本（PATH 中有 `pwsh.exe`）、x64 Visual C++ 运行库和系统图形组件。未启用 VBScript 时可直接打开 `target\gpui\x86_64-pc-windows-msvc\debug\dtnext-gpui.exe`。详见包内 [README.txt](../../scripts/release/desktop/README.txt)。
