@@ -59,7 +59,7 @@ Write-ReleasePackage $manifest {
         'tools/dtnext-gpui/vendor/proc-macro-error2/DTNEXT-PATCH.md'
         'tools/dtnext-gpui/vendor/proc-macro-error2/LICENSE-APACHE'
         'tools/dtnext-gpui/vendor/proc-macro-error2/LICENSE-MIT'
-        'scripts/lib/tool-catalog.ps1', 'scripts/lib/desktop/management.ps1', 'scripts/lib/desktop/runtime-checks.ps1'
+        'scripts/lib/tool-catalog.ps1', 'scripts/lib/desktop/volume.ps1', 'scripts/lib/desktop/management.ps1', 'scripts/lib/desktop/runtime-checks.ps1'
         'scripts/gpui/manage-query.ps1'
         'scripts/gpui/profile-copy.ps1', 'scripts/gpui/save-action.ps1', 'scripts/gpui/save-base-room.ps1'
         'scripts/gpui/save-overview.ps1', 'scripts/gpui/save-replay.ps1', 'scripts/gpui/save-squad.ps1'

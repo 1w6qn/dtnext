@@ -22,7 +22,7 @@ if ($processes.Count -ne 1 -or $processes[0].Path -ine (Join-Path $game 'Arknigh
 $cli = (Resolve-DesktopBridgeCli -Repo $repo -GameDir $game -InstallStatePath $install).Path
 $parent = [IO.Path]::GetFullPath((Join-Path $repo 'run/native-gpui/reports')) + [IO.Path]::DirectorySeparatorChar
 $out = (Resolve-Path -LiteralPath $OutputDir).Path
-if ($out -notmatch '^[D-Z]:\\' -or -not $out.StartsWith($parent,[StringComparison]::OrdinalIgnoreCase) -or
+if (-not (Test-DesktopLocalVolume $out) -or -not $out.StartsWith($parent,[StringComparison]::OrdinalIgnoreCase) -or
     [IO.Path]::GetDirectoryName($out) -ine $parent.TrimEnd([IO.Path]::DirectorySeparatorChar) -or
     (Get-Item -LiteralPath $out).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw '导入目录不属于 DTNext 的本地报告目录。' }
 $capture = Join-Path $out ('capture-' + [guid]::NewGuid().ToString('N'))
