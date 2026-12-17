@@ -37,6 +37,18 @@ pub struct Member {
     /// One-based data slot. Omitted in the original S1-only format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<u8>,
+    /// Zero-based owned potential upgrades, not the displayed rank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub potential_rank: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<Module>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Module {
+    pub id: String,
+    pub level: u8,
 }
 
 pub enum Roster {
@@ -117,12 +129,25 @@ impl Roster {
                         }
                     }
                 }
+                let potential_rank = ch.get("potentialRank").filter(|v| !v.is_null())
+                    .map(|v| v.as_u64().filter(|n| *n <= 5).map(|n| n as u8)
+                        .context("potentialRank 必须为 0–5")).transpose()?;
+                let module = ch["currentEquip"].as_str().filter(|id| !id.is_empty())
+                    .map(|id| -> Result<Module> {
+                        let equip = &ch["equip"][id];
+                        ensure!(equip["locked"] != true && equip["locked"] != 1, "模组尚未解锁：{id}");
+                        let level = equip["level"].as_u64().filter(|n| *n <= 3)
+                            .with_context(|| format!("已选模组 {id} 缺少有效等级，请刷新存档"))?;
+                        Ok(Module { id: id.into(), level: level as u8 })
+                    }).transpose()?;
                 selected.push(Member {
                     id: id.into(),
                     phase,
                     level,
                     skill_level,
                     skill,
+                    potential_rank,
+                    module,
                 });
             }
         }
@@ -229,6 +254,8 @@ impl OperatorPool {
                             level: level.try_into()?,
                             skill_level: Some(7),
                             skill: None,
+                            potential_rank: None,
+                            module: None,
                         },
                     );
                 }
@@ -286,6 +313,13 @@ fn eligible(row: &Record<'_>, m: &Member) -> bool {
 }
 
 fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
+    ensure!(m.potential_rank.is_none_or(|rank| rank <= 5), "潜能等级不正确");
+    if let Some(module) = &m.module {
+        let entry = pkg.record("uniequip_table", "EquipDict", &module.id)
+            .context("所选模组不在当前发布中")?;
+        ensure!(module.level <= 3 && [entry.str("CharId"), entry.str("TmplId")].contains(&Some(m.id.as_str())),
+            "所选模组与干员或等级不符");
+    }
     let rank = m.skill_level.unwrap_or_default();
     ensure!(rank <= 10, "技能等级必须为 0–10");
     if rank == 0 {
@@ -674,7 +708,7 @@ impl Traits {
         let mut vars = BTreeMap::new();
         if let Some(t) = row.table("Trait") {
             for c in t.records("Candidates") {
-                if c.i64("RequiredPotentialRank").unwrap_or_default() > 0 {
+                if c.i64("RequiredPotentialRank").unwrap_or_default() > i64::from(m.potential_rank.unwrap_or(0)) {
                     continue;
                 }
                 if let Some(u) = c.table("UnlockCondition") {
