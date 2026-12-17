@@ -114,10 +114,10 @@ fn truncate_line(text: &str) -> String {
 
 fn enqueue_internal(code: String, chunk: &str) -> bool {
     if let Err(err) = crate::runtime::lua::enqueue_user(code, chunk.into()) {
-        // 队列拥塞时仅更新状态，避免错误事件再次进入待投递日志。
         set_error(format!("{chunk} 入队失败：{err:#}"));
         return false;
     }
+    clear_error();
     true
 }
 
@@ -196,7 +196,8 @@ extern "system" {
 #[cfg(windows)]
 #[derive(Default)]
 struct InputState {
-    focused: bool,
+    // None 表示上次投递失败或尚未同步，下一次采样按当前焦点重置指针。
+    focused: Option<bool>,
     left: bool,
     x: i32,
     y: i32,
@@ -262,13 +263,13 @@ pub fn battle_input() -> serde_json::Value {
 impl InputState {
     fn blur(&mut self) {
         super::hotkeys::sample_native(false);
-        if self.focused {
-            enqueue_internal(
+        if self.focused != Some(false) {
+            self.focused = enqueue_internal(
                 "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:CancelPointer() end".into(),
                 "overlay:blur",
-            );
+            )
+            .then_some(false);
         }
-        self.focused = false;
         self.left = false;
     }
     fn pressed(key: i32) -> bool {
@@ -277,7 +278,7 @@ impl InputState {
     }
 
     /// 轮询一次；只把「有变化」的输入排成 Lua 调用，避免刷爆队列。
-    fn poll(&mut self) {
+    fn poll(&mut self, host: &PluginHost) {
         let window = unsafe { GetForegroundWindow() };
         if window.is_null() {
             self.blur();
@@ -320,26 +321,38 @@ impl InputState {
         super::hotkeys::sample_native(true);
         let command = super::hotkeys::take_overlay_action();
         let left = Self::pressed(VK_LBUTTON);
-        if !self.focused {
-            self.focused = true;
-            self.left = left;
-            enqueue_internal(
+        let resync = self.focused != Some(true);
+        if resync {
+            self.focused = enqueue_internal(
                 format!("if DTNEXT_OVERLAY then DTNEXT_OVERLAY:CancelPointer({left}) end"),
                 "overlay:focus",
-            );
+            )
+            .then_some(true);
         }
         if let Some(command) = command {
-            enqueue_internal(
-                format!(
-                    "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Shortcut({}) end",
-                    lua_quote(command)
-                ),
-                "overlay:hotkey",
-            );
+            // 按下沿不能跨焦点或场景重放。overlay 自身的事件不会被 feed_events 回灌。
+            if self.focused.is_none()
+                || !enqueue_internal(
+                    format!(
+                        "assert(DTNEXT_OVERLAY, '叠加层未就绪'):Shortcut({})",
+                        lua_quote(command)
+                    ),
+                    "overlay:hotkey",
+                )
+            {
+                host.emit(
+                    "overlay",
+                    "warning",
+                    format!("快捷键 {command} 未能入队，已丢弃"),
+                );
+            }
+        }
+        if self.focused.is_none() {
+            return;
         }
 
         let moved = x != self.x || y != self.y;
-        if left != self.left || (left && moved) {
+        if !resync && (left != self.left || (left && moved)) {
             if !enqueue_internal(
                 format!(
                     "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Pointer({x}, {y}, {}, {client_width}, {client_height}) end",
@@ -347,6 +360,8 @@ impl InputState {
                 ),
                 "overlay:pointer",
             ) {
+                self.focused = None;
+                host.emit("overlay", "warning", "指针输入未能入队，已取消本次操作");
                 return;
             }
         }
@@ -445,6 +460,11 @@ fn run(host: Arc<PluginHost>, stop: Arc<AtomicBool>) {
         if !crate::runtime::lua::status().installed {
             if !lua_warned {
                 lua_warned = true;
+                #[cfg(windows)]
+                if input_enabled {
+                    input = InputState::default();
+                    super::hotkeys::sample_native(false);
+                }
                 set_error("共享 Lua 运行时已卸载，叠加层驱动暂停".into());
                 host.emit("overlay", "warning", "Lua 注入 hook 不可用，叠加层驱动暂停");
             }
@@ -460,7 +480,7 @@ fn run(host: Arc<PluginHost>, stop: Arc<AtomicBool>) {
         // F8 是按下沿，轮询慢了会漏掉短按。
         #[cfg(windows)]
         if input_enabled {
-            input.poll();
+            input.poll(&host);
         }
 
         if tick % FEED_EVERY == 0 {
@@ -489,7 +509,7 @@ pub fn toggle() -> Result<()> {
         anyhow::bail!("叠加层未启用（独立宿主或 DTNEXT_OVERLAY=0）");
     }
     crate::runtime::lua::enqueue_user(
-        "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Toggle() end".to_string(),
+        "assert(DTNEXT_OVERLAY, '叠加层未就绪'):Toggle()".into(),
         "overlay:toggle".into(),
     )?;
     Ok(())
@@ -501,7 +521,7 @@ pub fn clear() -> Result<()> {
         anyhow::bail!("叠加层未启用（独立宿主或 DTNEXT_OVERLAY=0）");
     }
     crate::runtime::lua::enqueue_user(
-        "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Clear() end".to_string(),
+        "assert(DTNEXT_OVERLAY, '叠加层未就绪'):Clear()".into(),
         "overlay:clear".into(),
     )?;
     Ok(())

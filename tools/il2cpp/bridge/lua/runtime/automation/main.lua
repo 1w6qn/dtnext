@@ -50,6 +50,8 @@ local function manager()
   return DTNEXT_MANAGER
 end
 local function plugin(id,method)
+  local blocked=manager():Blocked(id)
+  if blocked then fail(blocked) end
   local result=(DTNEXT_PLUGINS or {})[id]
   if not result or (method and type(result[method])~='function') then fail(id..' is not available') end
   return result
@@ -101,9 +103,10 @@ handlers.plugin_list=function(p)
   for _,name in ipairs(names) do
     local item=DTNEXT_PLUGINS[name]
     local battle=DTNEXT_PLUGINS.battle
-    local fault=battle and battle.faults and battle.faults[name]
+    local fault=mgr:Blocked(name) or (name=='battle' and battle and battle.error)
     result.runtime[#result.runtime+1]={id=name,enabled=get(item,'enabled')==true,
-      installed=get(item,'installed')==true,error=fault or mgr.errors[name] or get(item,'error') or mgr.updateErrors[name],config=mgr:Get(name),
+      installed=get(item,'installed')==true,cleanupPending=mgr.cleanup[name]==true or (battle and battle.pending and battle.pending[name]~=nil) or false,
+      error=fault or mgr.errors[name] or get(item,'error') or mgr.updateErrors[name],config=mgr:Get(name),
       hasView=type(item.view)=='function',hasAction=type(item.action)=='function'}
   end
   result.hotkeySettings=mgr.hotkeySettings; result.uiSettings=mgr.uiSettings

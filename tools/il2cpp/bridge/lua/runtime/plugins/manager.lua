@@ -280,16 +280,17 @@ local function applySaved(self,id)
 end
 
 function M:SetOption(id,key,value)
+  if self:Busy(id) or self.inLifecycle=='shutdown' then return false,'插件正在切换：'..id end
   if self.controllers[id] then return self.controllers[id]:change(key,value) end
   local setting=id=='battle' and self.battleMap[key]
   if setting and setting.type=='action' then return false,'一次性操作不能保存为配置' end
   local cfg=self:Get(id)
   if not cfg then return false,'未知插件' end
   if cfg[key]==value then
-    local owner=self:IsBattleChild(id) and 'battle' or id
+    local owner=self:Owner(id)
     local item=self.instances[owner]
     if id=='ui' or id=='hotkeys' then return true end
-    if item and self.applied[owner] and not self.errors[owner] and not item.error
+    if item and self.applied[owner] and not self:Blocked(id) and not self.errors[owner] and not item.error
       and (not self:IsBattleChild(id) or not item.enabled or
         (self.instances[id] and self.instances[id].enabled==cfg.enabled))
       and not self.updateErrors[owner] and item.enabled==self:Get(owner).enabled then return true end
@@ -305,6 +306,8 @@ function M:SetOption(id,key,value)
 end
 function M:SetEnabled(id,value) return self:SetOption(id,'enabled',value) end
 function M:Action(id,key,payload)
+  local blocked=self:Blocked(id)
+  if blocked then return false,blocked end
   if self.controllers[id] then return self.controllers[id]:action(key,payload) end
   if id=='maa' then
     if not maaActions[key] then return false,'未知 MAA 操作' end
@@ -326,6 +329,8 @@ function M:Action(id,key,payload)
     end end
   end
   if not setting or setting.type~='action' then return false,'未知操作' end
+  blocked=self:Blocked(setting.source)
+  if blocked then return false,blocked end
   local plugin=self.instances[setting.source]
   if id=='stronghold-helper' then
     if not plugin or not plugin.enabled or not (self:Get(id) or {}).enabled then return false,'请先启用卫戍协议辅助' end
@@ -351,6 +356,7 @@ function M:Action(id,key,payload)
   return success,self.message
 end
 function M:Reset(id)
+  if self:Busy(id) or self.inLifecycle=='shutdown' then return false,'插件正在切换：'..id end
   if self.controllers[id] then return self.controllers[id]:change(nil,nil,true) end
   local config, err = dtnext.config_reset(id)
   if not config then self.message = tostring(err); self.revision = self.revision + 1; return false, err end
@@ -364,10 +370,11 @@ function M:Snapshot()
   for _, def in ipairs(self.catalog) do
     local plugin = self.instances[def.id]
     local cfg = self:Get(def.id)
-    local err=self.errors[def.id] or (plugin and plugin.enabled and plugin.error) or self.updateErrors[def.id]
+    local runtimeError=plugin and plugin.enabled and plugin.error
+    local err=(def.id=='battle' and runtimeError) or self.errors[def.id] or runtimeError or self.updateErrors[def.id]
     rows[#rows+1] = {id=def.id,name=def.name,description=def.description,enabled=cfg and cfg.enabled or false,settings=def.settings,
       running=plugin and plugin.enabled==true or false,applied=self.applied[def.id]==true,
-      cleanupPending=self.cleanup[def.id] or false,
+      cleanupPending=self.cleanup[def.id] or false,rollbackPending=self.rollback[def.id]~=nil,
       status=self.cleanup[def.id] and '待清理' or err and '运行异常' or (plugin and (plugin.enabled and '已启用' or '已停用') or '等待加载'),
       error=err,config=cfg or {},costMs=self.costs[def.id] or 0}
   end

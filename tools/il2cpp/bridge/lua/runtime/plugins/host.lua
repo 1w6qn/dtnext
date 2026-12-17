@@ -4,7 +4,7 @@ Host.__index=Host
 
 function Host.new()
   return setmetatable({
-    revision=1, instances={}, controllers={}, applied={}, errors={}, cleanup={}, updateErrors={},
+    revision=1, instances={}, controllers={}, busy={}, rollback={}, callbackDepth=0, applied={}, errors={}, cleanup={}, updateErrors={},
     costs={}, nextRun={}, framePlugins={}, frameFault={}, cursor=1,
   },Host)
 end
@@ -12,20 +12,35 @@ end
 function Host:Now() return dtnext.monotonic() end
 function Host:Due(deadline) return deadline~=nil and self:Now()>=deadline end
 
--- Legacy callbacks return nothing. An explicit false is a refusal, even under pcall.
+function Host:ErrorText(err)
+  local ok,text=pcall(tostring,err)
+  return ok and text or '插件异常（错误对象无法显示）'
+end
+
+-- Methods may return nothing. Explicit refusal and exceptions carry the same error contract.
+function Host:Call(fn,...)
+  self.callbackDepth=self.callbackDepth+1
+  local ok,value,reason=pcall(fn,...)
+  if not ok then value=self:ErrorText(value)
+  elseif value==false then ok=false; value=self:ErrorText(reason or 'callback refused') end
+  self.callbackDepth=self.callbackDepth-1
+  return ok,value
+end
+
+local function callMethod(plugin,method,...)
+  return plugin[method](plugin,...)
+end
+
 function Host:Invoke(plugin,method,...)
-  local ok,value,reason=pcall(plugin[method],plugin,...)
-  if not ok then return false,tostring(value) end
-  if value==false then return false,tostring(reason or method..' refused') end
-  return true,value
+  return self:Call(callMethod,plugin,method,...)
 end
 
 function Host:Register(plugin,expected)
+  assert(self.callbackDepth==0 and not self.inLifecycle,'切换或回调中不能注册插件')
   local id=plugin.name
   assert(not expected or id==expected,'入口与插件 ID 不匹配')
   assert(self.config.plugins[id],'未声明的插件：'..tostring(id))
-  local old=self.instances[id]
-  if old and old~=plugin then assert(self:StopBuiltin(id)) end
+  assert(not self.instances[id],'插件已注册：'..id)
   self.instances[id]=plugin
   if not self:IsBattleChild(id) or self.instances.battle then
     local ok,err=self:Apply(id)
@@ -34,96 +49,148 @@ function Host:Register(plugin,expected)
   return plugin
 end
 
-function Host:StopBuiltin(id)
+function Host:Owner(id)
+  return self:IsBattleChild(id) and 'battle' or id
+end
+
+function Host:Busy(id)
+  local owner=self:Owner(id)
+  local group=self.instances.battle
+  return self.busy[owner] or self.refreshing or (self.inLifecycle and self.callbackDepth>0)
+    or (owner=='battle' and group and group.transitioning and group:transitioning())
+end
+
+function Host:Blocked(id)
+  local owner=self:Owner(id)
+  if self:Busy(id) or self.inLifecycle=='shutdown' then return '插件正在切换：'..owner end
+  if self.cleanup[owner] then return self.errors[owner] or '插件等待清理：'..owner end
+  if owner~=id then
+    local group=self.instances[owner]
+    if group and group.faults and group.faults[id] then return group.faults[id] end
+    if group and group.pending and group.pending[id] then return '子模块等待清理：'..id end
+  end
+end
+
+local function stop(self,id,force)
   local plugin=self.instances[id]
   if not plugin then return true end
-  if plugin.enabled or plugin.installed or plugin.cleanupPending or self.cleanup[id] then
+  if force or plugin.enabled or plugin.installed or plugin.cleanupPending or self.cleanup[id] then
     local ok,err=self:Invoke(plugin,'disable')
     if not ok or plugin.enabled or plugin.installed or plugin.cleanupPending then
       self.cleanup[id]=true
-      self.errors[id]=not ok and err or '插件未完成停用'
-      self.applied[id]=nil
-      self.revision=self.revision+1
-      self:RefreshFrames()
-      return false,self.errors[id]
+      return false,not ok and err or '插件未完成停用'
     end
   end
-  self.cleanup[id],self.applied[id],self.frameFault[id]=nil,nil,nil
-  self.errors[id],self.updateErrors[id]=nil,nil
-  self.revision=self.revision+1
-  self:RefreshFrames()
+  self.cleanup[id]=nil
+  if self.rollback[id] then
+    self.instances[id]=self.rollback[id]
+    self.rollback[id]=nil
+  end
   return true
 end
 
-local function start(self,id,plugin,settings)
-  if self.cleanup[id] or plugin.cleanupPending then
-    local ok,err=self:StopBuiltin(id)
+local function start(self,id,settings)
+  if self.cleanup[id] or self.instances[id].cleanupPending or self.rollback[id] then
+    local ok,err=stop(self,id)
     if not ok then return false,err end
   end
-  if plugin.configure then
-    local ok,err=self:Invoke(plugin,'configure',settings)
-    if not ok then return false,err end
-  end
-  if plugin.enabled then return true end
-  local ok,err=self:Invoke(plugin,'enable')
+  local plugin=self.instances[id]
+  local running=plugin.enabled
+  local ok,err=true,nil
+  if plugin.configure then ok,err=self:Invoke(plugin,'configure',settings) end
+  if ok and not plugin.enabled then ok,err=self:Invoke(plugin,'enable') end
   if ok and plugin.enabled then return true end
   local reason=not ok and err or '插件未进入启用状态'
-  -- A partially active group keeps its healthy children running.
-  if not (plugin.enabled and plugin.faults and next(plugin.faults)) then
-    self.cleanup[id]=true
-    local stopped,detail=self:StopBuiltin(id)
+  -- A failed first configuration can already own resources. Live reconfiguration
+  -- and a partially active group must keep their healthy callbacks running.
+  if not (plugin.enabled and (running or (plugin.faults and next(plugin.faults)))) then
+    local stopped,detail=stop(self,id,true)
     if not stopped then reason=reason..'；清理失败：'..detail end
   end
   return false,reason
 end
 
-function Host:Apply(id)
-  local controller=self.controllers[id]
-  if controller and controller:deferApply() then return true end
-  if self:IsBattleChild(id) then id='battle' end
-  local plugin,settings=self.instances[id],self:Get(id)
-  if not plugin or not settings then return false,'插件尚未加载：'..tostring(id) end
-  local ok,err
-  if settings.enabled then
-    ok,err=start(self,id,plugin,settings)
-  else
-    ok,err=self:StopBuiltin(id)
+local function transition(self,id,apply)
+  if self:Busy(id) then return false,'插件正在切换：'..id end
+  if not self.instances[id] then
+    if not apply then return true end
+    return false,'插件尚未加载：'..tostring(id)
   end
-  self.applied[id]=ok or nil
+  local settings=apply and self:Get(id)
+  if apply and not settings then return false,'插件缺少配置：'..id end
+  self.busy[id]=true
+  local ok,err
+  if settings and settings.enabled then
+    ok,err=self:Call(start,self,id,settings)
+  else
+    ok,err=self:Call(stop,self,id)
+  end
+  self.applied[id]=apply and ok or nil
   self.errors[id]=not ok and err or nil
-  self.updateErrors[id]=nil
-  self.frameFault[id]=nil
+  self.updateErrors[id],self.frameFault[id]=nil,nil
   self.nextRun[id]=0
   self.revision=self.revision+1
-  self:RefreshFrames()
+  local refreshed,detail=pcall(self.RefreshFrames,self)
+  self.busy[id]=nil
+  if not refreshed then
+    self.errors[id]=self:ErrorText(detail)
+    self.applied[id]=nil
+    return false,self.errors[id]
+  end
   if self.frameFault[id] then return false,self.errors[id] end
-  return ok,err
+  local group=self.instances.battle
+  if ok and id=='battle' and group and group.faults and next(group.faults) then
+    self.applied[id]=nil
+    self.errors[id]=group.error or '战斗子模块异常'
+    return false,self.errors[id]
+  end
+  if not ok then return false,err end
+  return true
+end
+
+function Host:StopBuiltin(id)
+  return transition(self,self:Owner(id),false)
+end
+
+function Host:Apply(id)
+  if self.inLifecycle=='shutdown' then return false,'插件正在关闭' end
+  local controller=self.controllers[id]
+  if controller and controller:deferApply() then return true end
+  return transition(self,self:Owner(id),true)
 end
 
 local function frameError(self,plugin,err)
   local id=plugin.name
   self.frameFault[id]=true
   self.applied[id]=nil
-  self.errors[id]=tostring(err)
+  self.errors[id]=self:ErrorText(err)
   self.revision=self.revision+1
 end
 
+local function frameSubscription(plugin)
+  if plugin and plugin.enabled and plugin.frame and (not plugin.wantsFrame or plugin:wantsFrame()) then
+    return plugin.needsInput and 'input' or 'frame'
+  end
+end
+
 function Host:RefreshFrames()
+  if self.refreshing then return end
+  self.refreshing=true
   local frames,needsInput={},false
   for _,def in ipairs(self.catalog) do
     local id=def.id
     local plugin=self.instances[id]
-    if plugin and plugin.enabled and plugin.frame and not self.cleanup[id] and not self.frameFault[id] then
-      local ok,wants=true,true
-      if plugin.wantsFrame then ok,wants=pcall(plugin.wantsFrame,plugin) end
-      if not ok then frameError(self,plugin,wants)
-      elseif wants then
+    if plugin and not self.cleanup[id] and not self.frameFault[id] then
+      local ok,kind=self:Call(frameSubscription,plugin)
+      if not ok then frameError(self,plugin,kind)
+      elseif kind then
         frames[#frames+1]=plugin
-        needsInput=needsInput or plugin.needsInput==true
+        needsInput=needsInput or kind=='input'
       end
     end
   end
   self.framePlugins,self.needsInput=frames,needsInput
+  self.refreshing=nil
   dtnext.frame_enabled(#frames>0)
 end
 
@@ -153,15 +220,20 @@ function Host:UpdateBuiltins(deadline)
     local id=self.catalog[self.cursor].id
     self.cursor=self.cursor%#self.catalog+1
     local controller=self.controllers[id]
-    if controller then
+    if controller and not self.resumeAfterPoll then
       local ok,err=self:Invoke(controller,'poll')
       local fault=not ok and err or nil
       if controller.pollError~=fault then
         controller.pollError=fault
         self.revision=self.revision+1
       end
-      if self:Due(deadline) then return false end
+      if self:Due(deadline) then
+        self.resumeAfterPoll=true
+        self.cursor=(self.cursor-2)%#self.catalog+1
+        return false
+      end
     end
+    self.resumeAfterPoll=nil
     local plugin=self.instances[id]
     if plugin and plugin.enabled and plugin.update and not self.cleanup[id] then
       local now=self:Now()

@@ -21,7 +21,7 @@
 
 #![cfg(any(windows, target_os = "android"))]
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -93,8 +93,10 @@ static FFI: Mutex<Option<LuaFfi>> = Mutex::new(None);
 static STATE_OFFSET: AtomicUsize = AtomicUsize::new(0);
 /// 当前插件宿主所属的 LuaEnv。
 static ENV: AtomicUsize = AtomicUsize::new(0);
-// 只比较地址，不从候选记录解引用。PC 2.8.01 启动时曾在 2.6 秒内初始化两次。
-static STARTING_ENVS: Mutex<BTreeMap<(usize, usize), Instant>> = Mutex::new(BTreeMap::new());
+// 只比较候选地址，不解引用。允许多个 LuaEnv 交替 Tick。
+static STARTING_ENVS: Mutex<VecDeque<(usize, usize)>> = Mutex::new(VecDeque::new());
+static QUEUE_FIRST: AtomicBool = AtomicBool::new(false);
+static BUDGET_OVERRUNS: AtomicU64 = AtomicU64::new(0);
 static HOOK_CODE: AtomicUsize = AtomicUsize::new(0);
 static FRAME_CODE: AtomicUsize = AtomicUsize::new(0);
 static LUA_THREAD: AtomicUsize = AtomicUsize::new(0);
@@ -126,6 +128,7 @@ enum Job {
         id: u64,
     },
     Code {
+        generation: u64,
         code: String,
         chunk: String,
     },
@@ -691,7 +694,11 @@ pub fn enqueue_user(code: String, chunk: String) -> Result<usize> {
             bail!("Lua 任务队列已满（{MAX_PENDING_JOBS}）");
         }
     }
-    queue.push_back(Job::Code { code, chunk });
+    queue.push_back(Job::Code {
+        generation: GENERATION.load(Ordering::SeqCst),
+        code,
+        chunk,
+    });
     Ok(queue.len())
 }
 
@@ -910,7 +917,10 @@ fn invalidate_runtime() {
     FRAME_CODE.store(0, Ordering::SeqCst);
     LUA_THREAD.store(0, Ordering::SeqCst);
     *ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    STARTING_ENVS.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    STARTING_ENVS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clear();
     *LAST_FRAME.lock().unwrap_or_else(|p| p.into_inner()) = None;
     ENV.store(0, Ordering::SeqCst);
     ACTIVE_STATE.store(0, Ordering::SeqCst);
@@ -924,10 +934,19 @@ fn invalidate_runtime() {
         slot.bindings.clear();
         slot.managed.clear();
     }
-    QUEUE
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .clear();
+    QUEUE_FIRST.store(false, Ordering::Relaxed);
+    let pending = std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|p| p.into_inner()));
+    let cancelled = pending
+        .iter()
+        .filter(|job| matches!(job, Job::Code { .. }))
+        .count();
+    if cancelled > 0 {
+        DROPPED.fetch_add(cancelled as u64, Ordering::Relaxed);
+        emit(
+            "warning",
+            format!("Lua 运行时重置，已取消 {cancelled} 条排队命令"),
+        );
+    }
     *LAST_PLUGIN_UPDATE
         .lock()
         .unwrap_or_else(|poison| poison.into_inner()) = None;
@@ -965,20 +984,32 @@ fn host_ready(env: usize, state: usize, offset: usize) -> bool {
         }
         // A secondary LuaEnv must not install a second set of process-wide plugins.
         let root = ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        if let Some(root) = root {
-            let previous = unsafe { (root.ffi.gchandle_target)(root.handle) };
-            if state_of(previous, offset) as usize == owner {
-                return false;
+        let still_active = match root {
+            Some(root) => {
+                let previous = unsafe { (root.ffi.gchandle_target)(root.handle) };
+                state_of(previous, offset) as usize == owner
             }
+            // Without a handle, only a new rawL on the original env proves disposal.
+            None => ENV.load(Ordering::SeqCst) != env,
+        };
+        if still_active {
+            return false;
         }
+        release_active_state();
     }
+    candidate_ready(env, state)
+}
+
+fn candidate_ready(env: usize, state: usize) -> bool {
     if !cfg!(windows) || std::env::var_os("DTNEXT_STANDALONE").is_some() {
         return true;
     }
-    // Interleaved ticks must not reset each other's observation windows.
     let mut candidates = STARTING_ENVS.lock().unwrap_or_else(|p| p.into_inner());
-    let since = candidates.entry((env, state)).or_insert_with(Instant::now);
-    if since.elapsed() < Duration::from_secs(3) {
+    if !candidates.contains(&(env, state)) {
+        if candidates.len() >= 16 {
+            candidates.pop_front();
+        }
+        candidates.push_back((env, state));
         return false;
     }
     candidates.clear();
@@ -1004,7 +1035,7 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
         STARTING_ENVS
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|&(env, _), _| env != a);
+            .retain(|&(env, _)| env != a);
         if ENV.load(Ordering::SeqCst) == a {
             release_active_state();
         }
@@ -1017,12 +1048,9 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
     }
     ENV.store(a, Ordering::SeqCst);
     LUA_THREAD.store(current_thread_id(), Ordering::SeqCst);
-    if FRAME_CODE.load(Ordering::SeqCst) != 0 {
+    {
         let mut root = ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner());
-        let same = root
-            .as_ref()
-            .is_some_and(|r| (r.ffi.gchandle_target)(r.handle) == env);
-        if !same {
+        if root.is_none() {
             if let Ok(ffi) = managed_ffi() {
                 let handle = (ffi.gchandle_new)(env, false);
                 if handle != 0 {
@@ -1032,11 +1060,7 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
         }
     }
     LUA_STARTED.store(true, Ordering::SeqCst);
-    let previous = ACTIVE_STATE.swap(state as usize, Ordering::SeqCst);
-    if previous != state as usize {
-        crate::plugin::hotkeys::release_ui();
-        crate::plugin::automation::cancel_owner(previous);
-    }
+    ACTIVE_STATE.store(state as usize, Ordering::SeqCst);
     if let Err(err) = ensure_plugins(state) {
         EVERY_FRAME.store(false, Ordering::Relaxed);
         if let Err(reset) = mark_state(state, "DTNEXT_MANAGER_READY", 0) {
@@ -1044,7 +1068,7 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
         }
         report_dispatch_error(format!("Lua 插件初始化失败：{err:#}"));
     }
-    if FRAME_CODE.load(Ordering::SeqCst) == 0 {
+    if !canvas_active() {
         dispatch_frame(state, true);
     } else {
         drain(state);
@@ -1055,11 +1079,33 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
 fn release_active_state() {
     let previous = ACTIVE_STATE.swap(0, Ordering::SeqCst);
     if previous != 0 {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
         ENV.store(0, Ordering::SeqCst);
+        *ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *LAST_FRAME.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *LAST_PLUGIN_UPDATE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        QUEUE_FIRST.store(false, Ordering::Relaxed);
+        for slot in HOOK_SLOTS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter_mut()
+            .flatten()
+        {
+            slot.bindings.remove(&previous);
+            slot.managed.remove(&previous);
+        }
         EVERY_FRAME.store(false, Ordering::Relaxed);
         crate::plugin::hotkeys::release_ui();
         crate::plugin::automation::cancel_owner(previous);
     }
+}
+
+fn canvas_active() -> bool {
+    FRAME_CODE.load(Ordering::SeqCst) != 0
+        && LAST_FRAME
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(100))
 }
 
 // Canvas invokes on the Unity main thread. A GC root keeps the managed env valid;
@@ -1068,37 +1114,30 @@ unsafe extern "C" fn frame_callback(_: usize, _: usize, _: usize, _: usize) {
     if !RUNNING.load(Ordering::SeqCst) || current_thread_id() != LUA_THREAD.load(Ordering::SeqCst) {
         return;
     }
-    let slow_frame = {
-        let mut last = LAST_FRAME.lock().unwrap_or_else(|p| p.into_inner());
-        let due = !last.is_some_and(|at| at.elapsed() < Duration::from_millis(33));
-        if due {
-            *last = Some(Instant::now());
-        }
-        due
-    };
-    if !slow_frame && !EVERY_FRAME.load(Ordering::Relaxed) {
-        return;
-    }
     if IN_CALLBACK.swap(true, Ordering::SeqCst) {
         return;
     }
-    if !RUNNING.load(Ordering::SeqCst) {
-        IN_CALLBACK.store(false, Ordering::SeqCst);
-        return;
-    }
     let root = ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    let state = root.as_ref().map(|r| {
-        state_of(
-            (r.ffi.gchandle_target)(r.handle),
+    if let Some(root) = root.filter(|_| RUNNING.load(Ordering::SeqCst)) {
+        let state = state_of(
+            (root.ffi.gchandle_target)(root.handle),
             STATE_OFFSET.load(Ordering::SeqCst),
-        )
-    });
-    if let Some(state) = state.filter(|s| !s.is_null()) {
-        if state as usize == ACTIVE_STATE.load(Ordering::SeqCst) {
-            dispatch_frame(state, slow_frame);
+        );
+        if state.is_null() || state as usize != ACTIVE_STATE.load(Ordering::SeqCst) {
+            release_active_state();
+        } else {
+            let slow_frame = {
+                let mut last = LAST_FRAME.lock().unwrap_or_else(|p| p.into_inner());
+                let due = !last.is_some_and(|at| at.elapsed() < Duration::from_millis(33));
+                if due {
+                    *last = Some(Instant::now());
+                }
+                due
+            };
+            if slow_frame || EVERY_FRAME.load(Ordering::Relaxed) {
+                dispatch_frame(state, slow_frame);
+            }
         }
-    } else {
-        release_active_state();
     }
     IN_CALLBACK.store(false, Ordering::SeqCst);
 }
@@ -1207,7 +1246,8 @@ fn drain(state: LuaState) {
         QUEUE.lock().unwrap_or_else(|p| p.into_inner()).front(),
         Some(Job::Shutdown(_))
     );
-    if !stopping {
+    let queue_first = stopping || QUEUE_FIRST.swap(false, Ordering::Relaxed);
+    if !queue_first {
         update_plugins(state, deadline);
     }
     let mut handled = 0usize;
@@ -1215,7 +1255,7 @@ fn drain(state: LuaState) {
         if !RUNNING.load(Ordering::SeqCst) {
             break;
         }
-        if (handled > 0 || !stopping) && monotonic_seconds() >= deadline {
+        if (handled > 0 || !queue_first) && monotonic_seconds() >= deadline {
             break;
         }
         let next = {
@@ -1246,7 +1286,17 @@ fn drain(state: LuaState) {
                 EXECUTED.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            Job::Code { code, chunk } => exec_on_state(state, &code, &chunk),
+            Job::Code {
+                generation,
+                code,
+                chunk,
+            } => {
+                if generation != GENERATION.load(Ordering::SeqCst) {
+                    Err(anyhow!("Lua 环境已切换，取消旧环境的排队命令"))
+                } else {
+                    exec_on_state(state, &code, &chunk)
+                }
+            }
             Job::Callback {
                 slot,
                 owner,
@@ -1286,6 +1336,15 @@ fn drain(state: LuaState) {
                 set_last_error(Some(text.clone()));
                 emit("error", text);
             }
+        }
+    }
+    if queue_first && !stopping && monotonic_seconds() < deadline {
+        update_plugins(state, deadline);
+    }
+    if monotonic_seconds() >= deadline {
+        BUDGET_OVERRUNS.fetch_add(1, Ordering::Relaxed);
+        if handled == 0 && pending_count() > 0 {
+            QUEUE_FIRST.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -1923,6 +1982,9 @@ fn register_hook(
         bail!("Lua 运行时已卸载");
     }
     let state = main_state(state)?;
+    if ACTIVE_STATE.load(Ordering::SeqCst) != state as usize {
+        bail!("非当前 Lua 宿主不能注册回调");
+    }
     let (code, kinds) = hook_signature(class, method, argc, call_original)?;
     let mut slots = HOOK_SLOTS
         .lock()
@@ -1961,7 +2023,6 @@ fn register_hook(
     });
     meta.bindings
         .insert(state as usize, BINDING_ID.fetch_add(1, Ordering::SeqCst));
-    ACTIVE_STATE.store(state as usize, Ordering::SeqCst);
     Ok((slot, installed))
 }
 
@@ -2173,7 +2234,8 @@ unsafe extern "C" fn api_metrics(state: LuaState) -> c_int {
         "callbackBacklogLimit": CALLBACK_BACKLOG_LIMIT,
         "callbackBackpressure": CALLBACK_BACKPRESSURE.load(Ordering::Relaxed),
         "retiredCallbacks": RETIRED_CALLBACKS.load(Ordering::Relaxed),
-        "framePump": FRAME_CODE.load(Ordering::SeqCst) != 0,
+        "framePump": canvas_active(),
+        "budgetOverruns": BUDGET_OVERRUNS.load(Ordering::Relaxed),
     });
     push_json(&ffi, state, &value);
     1
