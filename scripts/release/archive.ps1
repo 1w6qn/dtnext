@@ -44,13 +44,10 @@ function Read-ReleasePackage([string]$Directory, [string]$Platform, [string]$Lab
 }
 
 function Assert-DesktopStage([string]$Stage,[string]$Platform) {
-    # The same inventory and bootstrap checks that a player will use. Never
-    # open a window, start a server or apply a queued upgrade during packaging.
+    # Validate the same inventory as the updater. A staged executable may
+    # trigger a publisher prompt, so packaging must not run the bootstrap.
     . (Join-Path $PSScriptRoot '../lib/desktop/upgrade.ps1')
     [void](Read-DesktopBundle $Stage $Platform -Fresh)
-    $launcher = Assert-UpdatePath $Stage 'DoctorateNext.exe'
-    $check = Start-Process -FilePath $launcher -ArgumentList '--check' -WorkingDirectory $Stage -WindowStyle Hidden -Wait -PassThru
-    if ($check.ExitCode -ne 0) { throw "Desktop bootstrap check failed: $($check.ExitCode)" }
 }
 
 function Write-ReleasePackage([System.Collections.IDictionary]$Manifest, [scriptblock]$StageFiles) {
