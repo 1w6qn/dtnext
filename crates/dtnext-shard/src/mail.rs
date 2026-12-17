@@ -551,6 +551,11 @@ impl ShardWorker {
                 )
                 .map_err(anyhow_to_shard)?;
         }
+        if matches!(kind, MailReplyKind::Batch) && !claim.batch_rows.is_empty() {
+            let rows: Vec<_> = claim.batch_rows.iter().rev().take(1000).collect();
+            dtnext_rules::ext::ext_set(&mut prepared, &["playerJourney", "mailBatch"],
+                serde_json::json!({"at": now, "rows": rows}))?;
+        }
         let extra = Self::mail_collection_extra(&mut prepared, archive_source, &history);
         if !extra.is_empty() {
             prepared
