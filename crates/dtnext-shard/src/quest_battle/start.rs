@@ -84,10 +84,16 @@ impl ShardWorker {
             }
         }
         if stale_assist {
-            return Err(RuleError::bad_request("助战已失效，请刷新助战列表").into());
+            return Err(RuleError::bad_request("助战栏位、关系或练度已变化，请刷新列表重新选择").into());
         }
         let (outcome, mut prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            if let Some(build) = native_assist.and_then(|a| a.build.as_ref()) {
+                if dtnext_rules::battle::squad_char_stats(&mut player.player, squad)
+                    .iter().any(|(id,_,_)| *id == build.base) {
+                    return Err(RuleError::bad_request("与本次编队干员重复，请重新选择助战").into());
+                }
+            }
             let mut prepared = player.player.fork();
             if let Some(id) = act24_id {
                 let package = package
@@ -198,6 +204,10 @@ impl ShardWorker {
                     )?;
                 }
                 if let Some(assist) = native_assist {
+                    if let Some(build) = &assist.build {
+                        dtnext_rules::ext::ext_write(&mut prepared,
+                            &["battle","pendingBattle","verifiedBorrow"], build)?;
+                    }
                     dtnext_rules::ext::ext_set(
                         &mut prepared,
                         &["battle", "pendingBattle", "startAssistKey"],

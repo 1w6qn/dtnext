@@ -1,6 +1,7 @@
 pub struct NativeQuestAssist {
     pub request_key: String,
     pub stale: bool,
+    pub build: Option<dtnext_rules::battle::journey::BorrowedOperator>,
 }
 
 player_operation! {
