@@ -233,13 +233,21 @@ impl Desktop {
                 if pending["receipt"] == true { "已结算，同场同一请求可复取原回执。" }
                 else { "已结算，请到回执核对。" }
             } else if pending["samePackage"] == false {
-                "资源与原局不同。请先切回原内容包，勿尝试重复开战。"
+                "当前资源与开战时不同。请切回原发布与自定义内容，再刷新核对，不要重复开战。"
             } else if pending["sameSession"] == true && pending["settled"] == false {
                 "同次登录仍有开战凭证。先回原客户端尝试继续；凭证不包含战斗画面和帧状态。"
             } else if pending["sameSession"] == false {
                 "已换登录会话。不能凭服务记录恢复原帧；请先在游戏内核对上局处理结果。"
             } else { "未核实是否仍可续战。先回原客户端查看。" };
             view = view.child(format!("最近一场 · {name} · {message}"));
+            if pending["settled"] == false && pending["samePackage"] != false {
+                let version_note = if pending["samePackage"] == true {
+                    "开战内容与当前服务一致。"
+                } else {
+                    "开战时的版本信息不完整，不能核实内容是否一致。"
+                };
+                view = view.child(div().text_xs().text_color(p.muted).child(version_note));
+            }
             if let Some(id) = pending["assist"].as_str().filter(|id| !id.is_empty()) {
                 let build = &pending["borrowed"];
                 let who = caption(&lib.catalog,id);

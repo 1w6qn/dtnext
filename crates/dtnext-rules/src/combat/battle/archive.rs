@@ -45,6 +45,38 @@ pub(super) fn origin(package: Option<&Package>) -> Value {
     })
 }
 
+/// None 是缺少可比来源，并非版本一致。老凭证没有来源时沿用原有结算规则；
+/// 两个已知版本冲突时才拒绝。定制内容明确为空和历史上未记录该字段不同。
+pub(super) fn origin_matches(recorded: &Value, package: &Package) -> Option<bool> {
+    let content = recorded["contentHash"].as_str().filter(|id| valid_hash(id))?;
+    if !valid_hash(&package.content_hash) {
+        return None;
+    }
+    if content != package.content_hash.as_str() {
+        return Some(false);
+    }
+
+    let custom_match = match recorded.get("customContentHash") {
+        Some(Value::Null) => Some(package.custom_content_summary().is_none()),
+        Some(Value::String(hash)) if valid_hash(hash) => {
+            Some(package.custom_content_summary().is_some_and(|(current, _)| current == hash.as_str()))
+        }
+        _ => None,
+    };
+    let release_match = match (recorded.get("release"), package.release.as_ref()) {
+        (Some(Value::Null), None) => Some(true),
+        (Some(recorded), Some(current)) => recorded["releaseId"].as_str()
+            .filter(|id| valid_hash(id) && valid_hash(&current.release_id))
+            .map(|id| id == current.release_id.as_str()),
+        _ => None,
+    };
+    if custom_match == Some(false) || release_match == Some(false) {
+        Some(false)
+    } else {
+        custom_match.zip(release_match).map(|(custom, release)| custom && release)
+    }
+}
+
 pub struct Journal {
     pub bytes: Vec<u8>,
     pub stage: String,

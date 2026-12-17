@@ -27,6 +27,15 @@ impl Desktop {
         {
             return panel.child("未取得与当前资源一致的货架，请刷新存档。").child(reload);
         }
+        match data["shopReleaseMatch"].as_bool() {
+            Some(false) => return panel.child(div().text_color(p.warning).child(
+                "商店配置库和服务内容包不属于同一发布，已暂停兑换。请恢复同版配置和资源后重读货架。",
+            )).child(reload),
+            None => panel = panel.child(div().text_xs().text_color(p.muted).child(
+                "服务缺少完整发布标记，暂不能核实货架配置与内容包是否同版。",
+            )),
+            Some(true) => {}
+        }
         let at = instant(&data["serverTime"]);
         let Some(shop) = data["id"].as_str() else {
             panel = panel.child(div().flex().flex_wrap().items_center().gap_2().child(reload)
