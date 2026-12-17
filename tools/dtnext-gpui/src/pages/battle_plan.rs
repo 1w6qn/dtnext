@@ -62,6 +62,8 @@ struct Request {
     snapshot: Option<std::sync::Arc<Vec<u8>>>,
     round: u64,
     lock: Option<(PathBuf, u32)>,
+    resume: Option<PathBuf>,
+    pause_file: PathBuf,
     edit: Option<workshop::Change>,
     rogue: bool,
     stage: String,
@@ -104,8 +106,13 @@ impl Request {
         } else {
             cmd.arg("solve").arg("--stage").arg(&self.stage).arg("--review")
                 .arg("--seed").arg(self.round.to_string());
+            cmd.arg("--pause-file").arg(path_text(&self.pause_file));
             if let Some((file, tick)) = &self.lock {
                 cmd.arg("--lock-plan").arg(path_text(file)).arg("--lock-through").arg(tick.to_string());
+            } else if let Some(file) = &self.resume {
+                cmd.arg("--resume-plan").arg(path_text(file));
+            } else {
+                cmd.arg("--first-clear");
             }
             if let Some(ms) = self.budget {
                 cmd.arg("--budget-ms").arg(ms.to_string()).args(["--attempts", "100000"]);
@@ -163,7 +170,7 @@ impl Desktop {
         let note = if ui.budget.is_some() {
             "预算从关卡准备算起，不含加载资源和启动进程。只返回本轮通过模型校验的方案。"
         } else {
-            "最多搜索 4096 个候选。找到零漏敌方案后精简操作，再按原帧复演。"
+            "先交第一份模型通过的方案，最多尝试 4096 次。继续搜索会保留主解并比较新候选。"
         };
         let mut pane = card(cx, "战斗规划", "使用本机资源离线推演，不启动游戏，也不写入存档。")
             .child(div().flex().flex_wrap().items_center().gap_2()
@@ -233,6 +240,8 @@ impl Desktop {
 
     fn start_battle_plan(&mut self, verify: bool, cx: &mut Context<Self>) {
         if self.tasks.busy() { return; }
+        self.battle.pending = None;
+        self.battle.issue = None;
         let prepared = (|| -> Result<TaskCommand> {
             let repo = self.repo.clone();
             if verify {
@@ -269,7 +278,7 @@ impl Desktop {
                 release: release.id.clone(),
                 game: self.game_directory(cx).and_then(|path| backend::local(&path).ok()),
                 roster, pool: self.battle.roster, source, owned, snapshot,
-                round: 0, lock: None, edit: None,
+                round: 0, lock: None, resume: None, pause_file: dir.join("pause.request"), edit: None,
                 rogue: self.battle.rogue, stage, budget: self.battle.budget,
             };
             self.battle.pending = Some(request.clone());
