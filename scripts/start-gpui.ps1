@@ -5,16 +5,15 @@ param(
     [string]$GameDir, [string]$InstallStatePath, [string]$Package, [string]$ServerExe,
     [string]$AssetRoot, [string]$HistoryRoot, [string]$MainWorkDir,
     [ValidateRange(5,180)][int]$StartupTimeoutSeconds = 45,
-    [string]$ReleaseRoot, [switch]$Maxed = $true, [string]$RegulationPath,
+    [string]$ReleaseRoot, [switch]$Maxed, [string]$RegulationPath,
     [ValidateRange(1024,65535)][int]$GamePort = 18443,
     [ValidateRange(1024,65535)][int]$ManagePort = 18444
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-if (-not $IsWindows -or $repo -notmatch '^[D-Zd-z]:[\\/]') {
-    throw 'GPUI 桌面版需要 Windows 和非 C 盘的仓库。'
-}
+. (Join-Path $PSScriptRoot 'lib/desktop/volume.ps1')
+if (-not (Test-DesktopLocalVolume $repo)) { throw 'GPUI 桌面版需要 Windows 本机磁盘。' }
 $tc = if ($env:DTNEXT_GPUI_TOOLCHAIN) { $env:DTNEXT_GPUI_TOOLCHAIN } else {
     Join-Path $HOME '.rustup/toolchains/stable-x86_64-pc-windows-msvc/bin'
 }
@@ -36,8 +35,9 @@ $bin = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/debug/dtnext-gpui
 foreach ($key in @('GameDir','InstallStatePath','Package','ServerExe','AssetRoot','HistoryRoot','MainWorkDir','ReleaseRoot','RegulationPath')) {
     $value = Get-Variable -Name $key -ValueOnly
     if ($value) {
-        $resolved = (Resolve-Path -LiteralPath $value).Path
-        if ($resolved -notmatch '^[D-Zd-z]:[\\/]') { throw "$key 需要非 C 盘的本机路径。" }
+        $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)
+        if (-not (Test-DesktopLocalVolume $resolved)) { throw "$key 需要本机磁盘路径。" }
+        $resolved = (Resolve-Path -LiteralPath $resolved).Path
         [Environment]::SetEnvironmentVariable("DTNEXT_GUI_$($key.ToUpperInvariant())", $resolved)
     } else {
         [Environment]::SetEnvironmentVariable("DTNEXT_GUI_$($key.ToUpperInvariant())", $null)

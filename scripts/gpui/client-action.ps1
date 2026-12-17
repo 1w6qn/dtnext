@@ -16,7 +16,7 @@ $repo = Split-Path -Parent $scriptsRoot
 . (Join-Path $scriptsRoot 'lib/desktop/content-package.ps1')
 $install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
 $dir = if ($GameDir) { Get-DesktopArknightsDirectory $GameDir } else { (Find-DesktopArknights $install).Path }
-if (-not $dir) { throw '未唯一识别到签名通过的非 C 盘国服游戏，请选择目录。' }
+if (-not $dir) { throw '未唯一识别到签名通过的本机国服游戏，请选择目录。' }
 $registered = Get-DesktopBridgeStatus $dir $install
 $isPrivate = $Action -in 'private','configure-private'
 $configure = $Action.StartsWith('configure-')

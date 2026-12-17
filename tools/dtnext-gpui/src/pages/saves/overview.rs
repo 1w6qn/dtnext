@@ -905,14 +905,14 @@ impl Desktop {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            button("save-new-normal", "普通开局", false, can_edit).on_click(
+                            button("save-new-normal", "普通开局", true, can_edit).on_click(
                                 cx.listener(|ui, _, window, cx| {
                                     ui.edit_profiles(window, cx, |p, repo| p.create(repo, Template::Normal))
                                 }),
                             ),
                         )
                         .child(
-                            button("save-new-maxed", "满配测试开局", false, can_edit).on_click(
+                            button("save-new-maxed", "演习 · 满配测试档", false, can_edit).on_click(
                                 cx.listener(|ui, _, window, cx| {
                                     ui.edit_profiles(window, cx, |p, repo| p.create(repo, Template::Maxed))
                                 }),

@@ -58,6 +58,63 @@ function readProject(raw){check(typeof raw==='string'&&raw.length<=65536,'工程
  for(const [i,k] of [...m.keys()].entries()){const v=isProject&&own(p.layout,k)?p.layout[k]:null;layout[k]=Array.isArray(v)&&v.length===2&&int(v[0],0,3200)&&int(v[1],0,2000)?v:[50+(i%4)*245,50+Math.floor(i/4)*185]}
  return {workflow:w,layout}
 }
-return {defs,template,shape,validate,readProject,emit}
+// Derive the trace from the exact graph accepted by the exporter. This is a dry run:
+// target selection uses a miniature snapshot; native effects are never evaluated.
+const presets={
+ recovery:{title:'低血自疗，否则回技', nodes:[
+   {id:'start',kind:'cast'}, {id:'check',kind:'ifHp'}, {id:'threshold',kind:'number',value:40},
+   {id:'self',kind:'units',side:'self',limit:1,order:'id'}, {id:'hp',kind:'number',value:300},
+   {id:'energy',kind:'number',value:5}, {id:'heal',kind:'heal'}, {id:'sp',kind:'sp'}],
+   links:[['start','go','check','go'],['threshold','value','check','threshold'],
+    ['check','yes','heal','go'],['check','no','sp','go'],['hp','value','heal','amount'],
+    ['energy','value','sp','amount'],['self','targets','heal','targets'],['self','targets','sp','targets']],
+   layout:{start:[25,28],check:[240,28],threshold:[25,210],self:[240,210],hp:[25,385],
+    energy:[240,385],heal:[455,28],sp:[455,210]}},
+ burst:{title:'连续两次群攻',nodes:[
+   {id:'start',kind:'cast'}, {id:'twice',kind:'repeatN',count:2}, {id:'power',kind:'number',value:120},
+   {id:'targets',kind:'units',side:'enemies',limit:3,order:'lowestHp'}, {id:'hit',kind:'attack',damageType:'PHYSICAL'}],
+   links:[['start','go','twice','go'],['twice','body','hit','go'],['power','value','hit','amount'],['targets','targets','hit','targets']],
+   layout:{start:[25,28],twice:[240,28],power:[25,210],targets:[240,210],hit:[455,28]}}
+};
+function rehearse(w,hp=35,enemies=3){
+ const bounds=validate(w);
+ check(int(hp,1,100)&&int(enemies,0,12),'施放者 HP 为 1–100%，敌人数为 0–12');
+ const nodes=new Map(w.nodes.map(n=>[n.id,n])),ins=new Map,outs=new Map,trace=[];
+ const key=(a,b)=>a+'|'+b;
+ for(const [a,o,b,i] of w.links){ins.set(key(b,i),a);outs.set(key(a,o),b)}
+ const src=(n,p)=>nodes.get(ins.get(key(n.id,p))),cache=new Map;
+ function num(n){
+   if(!cache.has(n.id))cache.set(n.id,n.kind==='number'?n.value:
+     n.kind==='add'?num(src(n,'a'))+num(src(n,'b')):num(src(n,'a'))*num(src(n,'b')));
+   return cache.get(n.id)
+ }
+ const self={id:1,label:'自己',hp},allies=[self,{id:2,label:'友 A',hp:60},{id:3,label:'友 B',hp:20}];
+ const foes=Array.from({length:enemies},(_,i)=>({id:i+1,label:'敌 '+(i+1),hp:100-6*i}));
+ let steps=0,writes=0;
+ function run(id){
+   if(!id)return;
+   const n=nodes.get(id),next=p=>run(outs.get(key(id,p)));
+   check(++steps<=bounds.steps,'演习步数越界');
+   if(n.kind==='cast')return next('go');
+   if(n.kind==='sequence'){next('first');return next('second')}
+   if(n.kind==='repeatN'){for(let i=0;i<n.count;i++)next('body');return next('after')}
+   if(n.kind==='ifHp'){
+     const threshold=num(src(n,'threshold')),yes=hp<threshold;
+     trace.push({id,text:'生命 '+hp+'% < '+threshold+'%？'+(yes?'是':'否')});
+     return next(yes?'yes':'no')
+   }
+   const t=src(n,'targets'),pool=t.side==='self'?[self]:t.side==='allies'?allies:foes;
+   const selected=pool.slice().sort((a,b)=>(t.order==='lowestHp'?a.hp-b.hp:0)||a.id-b.id).slice(0,t.limit);
+   writes+=selected.length;check(writes<=bounds.writes,'演习目标数越界');
+   const amount=n.kind==='buff'?n.buffId:num(src(n,'amount'));
+   const action=n.kind==='attack'?({PHYSICAL:'物理',MAGICAL:'法术',PURE:'真实'})[n.damageType]+' '+amount+'%':
+     defs[n.kind][0]+' '+amount;
+   trace.push({id,text:action+' · '+(selected.length?selected.map(x=>x.label).join('、'):'无目标，跳过')});
+   next('next')
+ }
+ run(w.nodes.find(n=>n.kind==='cast').id);
+ return {steps,writes,trace}
+}
+return {defs,template,shape,validate,readProject,emit,presets,rehearse}
 })();
 if(typeof module==='object'&&module.exports)module.exports=SkillGraph;

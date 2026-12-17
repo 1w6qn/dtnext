@@ -1,8 +1,10 @@
+. (Join-Path $PSScriptRoot 'volume.ps1')
+
 function Get-DesktopArknightsDirectory([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path)) { return }
     try {
         $full = [IO.Path]::GetFullPath($Path.Trim().Trim('"'))
-        if (-not [IO.Path]::IsPathFullyQualified($Path.Trim().Trim('"')) -or $full -notmatch '^[D-Zd-z]:\\') { return }
+        if (-not (Test-DesktopLocalVolume $Path.Trim().Trim('"'))) { return }
         $exe = Join-Path $full 'Arknights.exe'
         $required = @($exe, (Join-Path $full 'Arknights_Data/globalgamemanagers'),
             (Join-Path $full 'UnityPlayer.dll'), (Join-Path $full 'GameAssembly.dll'))
@@ -31,9 +33,6 @@ function Read-DesktopBridgeRecord([string]$Path) {
 
 function Find-DesktopArknights([string]$InstallPath) {
     $record = Read-DesktopBridgeRecord $InstallPath
-    $known = Get-DesktopArknightsDirectory $record.gameDir
-    if ($known) { return [pscustomobject]@{ Path=$known; Candidates=@($known); Source='现有客户端安装记录' } }
-
     $running = @(Get-Process Arknights -ErrorAction SilentlyContinue | ForEach-Object {
         if ($_.Path) { Split-Path -Parent $_.Path }
     })
@@ -52,7 +51,7 @@ function Find-DesktopArknights([string]$InstallPath) {
     })
     $common = @(
         foreach ($drive in [IO.DriveInfo]::GetDrives()) {
-            if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady -or $drive.Name -ieq 'C:\') { continue }
+            if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady) { continue }
             foreach ($parent in @('','Game','Games','Program Files','Program Files (x86)')) {
                 foreach ($name in @('Hypergryph Launcher','Arknights')) {
                     $root = if ($parent) { Join-Path $drive.Name $parent } else { $drive.Name }
@@ -62,37 +61,36 @@ function Find-DesktopArknights([string]$InstallPath) {
         }
     )
 
+    $candidates = [ordered]@{}
+    $checked = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($group in @(
+        @{ Hints=@($record.gameDir); Source='现有客户端安装记录' },
         @{ Hints=$running; Source='运行中的游戏' },
         @{ Hints=$registered; Source='鹰角启动器安装记录' },
         @{ Hints=$common; Source='常见安装目录' }
     )) {
-        $candidates = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        $checked = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($hint in ($group.Hints | Select-Object -Unique -First 100)) {
+        foreach ($hint in ($group.Hints | Select-Object -Unique -First 300)) {
+            if (-not $hint) { continue }
+            $base = $hint.Trim().Trim('"')
+            if (-not (Test-DesktopLocalVolume $base)) { continue }
             foreach ($suffix in @('','games/Arknights','Arknights')) {
                 try {
-                    $base = $hint.Trim().Trim('"')
-                    if (-not [IO.Path]::IsPathFullyQualified($base) -or $base -notmatch '^[D-Zd-z]:[\\/]') { continue }
-                    $path = if ($suffix) { Join-Path $base $suffix } else { $base }
+                    $path = if ($suffix) { [IO.Path]::Combine($base, $suffix) } else { $base }
                     if (-not $checked.Add([IO.Path]::GetFullPath($path).TrimEnd('\'))) { continue }
+                    if (-not [IO.File]::Exists([IO.Path]::Combine($path,'Arknights.exe'))) { continue }
                     $match = Get-DesktopArknightsDirectory $path
                 } catch { continue }
-                if ($match) { [void]$candidates.Add($match) }
-            }
-        }
-        $found = @($candidates | Sort-Object)
-        if ($found.Count) {
-            return [pscustomobject]@{
-                Path = if ($found.Count -eq 1) { $found[0] }
-                Candidates = $found
-                Source = $group.Source
+                if ($match) { $candidates[$match] = $group.Source }
             }
         }
     }
-    [pscustomobject]@{ Path=$null; Candidates=@(); Source=$null }
+    $found = @($candidates.Keys)
+    [pscustomobject]@{
+        Path = if ($found.Count -eq 1) { $found[0] }
+        Candidates = $found
+        Source = if ($found.Count -eq 1) { $candidates[$found[0]] }
+    }
 }
-
 function Get-DesktopBridgeStatus([string]$Dir,[string]$InstallPath) {
     $record = Read-DesktopBridgeRecord $InstallPath
     $spec = [ordered]@{

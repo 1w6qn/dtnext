@@ -75,6 +75,8 @@ pub(super) struct Verified {
     deliveries: usize,
     drones_spent: i64,
     natural_drones_recovered: i64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    handovers: Vec<Value>,
 }
 
 impl Model<'_> {
@@ -237,6 +239,9 @@ impl Model<'_> {
                 .collect::<BTreeMap<_, _>>();
             let drones = drone_balance(&mut state);
             let spent = stats.drones_spent;
+            // 取复演前后的真实岗位，连同跨房调动隐式腾出的座位一起显示。
+            let initial_staff = (self.with_details && enforce && step.staff_rooms_changed > 0)
+                .then(|| Self::staff_rosters(&mut state));
             for (i, raw) in actions.actions_at_start.iter().enumerate() {
                 self.replay_action(&mut state, raw, shift.start, true, &mut changed, &mut stats)
                     .with_context(|| format!("shift {index} start action {}", i + 1))?;
@@ -249,6 +254,18 @@ impl Model<'_> {
                         .is_none_or(|limit| changed.len() <= limit),
                 "shift {index}: staff count mismatch"
             );
+            if let Some(initial) = initial_staff {
+                let final_staff = Self::staff_rosters(&mut state);
+                for room in &changed {
+                    let before = &initial[room];
+                    let after = &final_staff[room];
+                    if before != after {
+                        stats.handovers.push(json!({
+                            "at": shift.start, "slot": room, "before": before, "after": after
+                        }));
+                    }
+                }
+            }
             staff_rooms += changed.len();
             if enforce && shift.can_plan() {
                 for room in &self.rooms {

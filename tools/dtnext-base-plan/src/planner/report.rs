@@ -73,7 +73,7 @@ impl Node {
         package: &Package,
     ) -> BTreeMap<i64, String> {
         let mut state = snapshot.fork();
-        let ids: BTreeSet<_> = self
+        let mut ids: BTreeSet<_> = self
             .steps
             .iter()
             .flat_map(|step| &step.actions.actions_at_start)
@@ -82,6 +82,10 @@ impl Node {
             .filter_map(Value::as_i64)
             .filter(|&id| id > 0)
             .collect();
+        // 下岗人员不一定出现在任一进驻命令中。
+        for roster in super::Model::staff_rosters(&mut state).values() {
+            ids.extend(roster.iter().copied().filter(|&id| id > 0));
+        }
         ids.into_iter()
             .filter_map(|id| {
                 let character = state.get_str(&["troop", "chars", &id.to_string(), "charId"])?;
@@ -129,6 +133,7 @@ impl Node {
             "netOrundum": self.orundum, "orundumMaterialsSpent": self.orundum_materials_spent,
             "endGoldBars": self.bars, "ordersDelivered": self.orders,
             "decisionActions": self.changes, "dronesSpent": self.drones,
+            "workload": self.metrics(),
             "naturalDronesRecovered": self.recovered, "shifts": self.steps
         })
     }

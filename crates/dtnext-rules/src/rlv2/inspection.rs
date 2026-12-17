@@ -2,6 +2,93 @@
 use serde_json::{Value, json};
 
 use super::event_kind as kind;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+const JOURNEY_LIMIT: usize = 180;
+pub const JOURNEY: &[&str] = &["rlv2", "journey"];
+
+/// A bounded, typed list of *observed* actions, never unchosen options, RNG,
+/// battle reports, source-account details or the private map.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    Start, Move, EnterBattle, Victory, Defeat, Reward, Event, Branch, Dice,
+    Shop, Zone, RecruitSet, Recruit, Temporary, Assist, Band, Relic, LostRelic,
+    Leave, Finish,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    number: u64,
+    at: i64,
+    kind: Action,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    point: Option<(i64, i64, i64)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Journey {
+    theme: String,
+    start: i64,
+    package: String,
+    #[serde(default)]
+    partial: bool,
+    #[serde(default)]
+    ended: bool,
+    entries: VecDeque<Entry>,
+}
+
+fn token(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 120 &&
+        id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+}
+
+impl Journey {
+    fn belongs_to(&self, game: &Value) -> bool {
+        game["theme"].as_str() == Some(self.theme.as_str())
+            && game["start"].as_i64() == Some(self.start)
+    }
+}
+
+pub fn project_with_journey(current: &Value, stored: Option<Value>, package: Option<&str>) -> Value {
+    let mut view = project(current);
+    let Some(data) = stored else { return view; };
+    let Ok(mut log) = serde_json::from_value::<Journey>(data) else {
+        view["journeyStatus"] = json!("invalid");
+        return view;
+    };
+    let active = view["active"] == true;
+    if !token(&log.theme) || log.entries.len() > JOURNEY_LIMIT
+        || log.package.len() != 64 || !log.package.bytes().all(|b| b.is_ascii_hexdigit())
+        || (active && (!log.belongs_to(&current["game"]) || log.ended))
+        || (!active && !log.ended)
+    {
+        view["journeyStatus"] = json!("mismatch");
+        return view;
+    }
+    view["journeyStatus"] = json!(match package {
+        Some(hash) if hash != log.package => "versionMismatch",
+        Some(_) if !log.partial => "matched",
+        Some(_) => "partial",
+        None => "offline",
+    });
+    // Deserializing the fixed shape and serializing it again is intentional.
+    // Never splice an untrusted dnExt object into the public projection.
+    log.entries.retain(|entry| entry.item.as_deref().map_or(true, token));
+    view["journey"] = json!({
+        "theme":log.theme, "partial":log.partial, "ended":log.ended,
+        "package":&log.package[..12], "entries":log.entries,
+    });
+    if !serde_json::to_vec(&view).is_ok_and(|bytes| bytes.len() <= MAX_BYTES) {
+        view["journey"] = Value::Null;
+        view["journeyStatus"] = json!("tooLarge");
+    }
+    view
+}
+
 
 const MAX_BYTES: usize = 240 * 1024;
 

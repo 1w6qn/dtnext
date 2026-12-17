@@ -5,9 +5,47 @@ use gpui::{Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde::Deserialize;
 use super::slots::SavedSlots;
+use crate::flows::history_launch::CacheStatus;
+use std::collections::HashMap;
+
+/// Only an index of the most recent offline receipts. The launch flow always
+/// checks the exact slot, version and date again; this index never authorizes it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Readiness {
+    Cached,
+    Unknown,
+    Missing,
+}
+impl Readiness {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Cached => "缓存齐备 · 玩法未验",
+            Self::Unknown => "尚未验过",
+            Self::Missing => "缺资源或校验异常",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct CacheIndex {
+    pub(super) filter: Option<Readiness>,
+    pub(super) checking: bool,
+    pub(super) entries: HashMap<String, CacheStatus>,
+    pub(super) failed: usize,
+}
+impl CacheIndex {
+    pub(super) fn state(&self, id: &str) -> Readiness {
+        match self.entries.get(id) {
+            Some(CacheStatus::Complete) => Readiness::Cached,
+            Some(_) => Readiness::Missing,
+            None => Readiness::Unknown,
+        }
+    }
+}
 
 pub(crate) struct HistoryPage {
     pub(super) catalog: Catalog,
+    pub(super) cache: CacheIndex,
     pub(super) catalog_generation: u64,
     pub(super) slot_generation: u64,
     pub(super) page: usize,
@@ -171,6 +209,7 @@ impl HistoryPage {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
         let page = Self {
             catalog: Catalog::Idle,
+            cache: CacheIndex::default(),
             catalog_generation: 0,
             slot_generation: 0,
             page: 0,
@@ -209,6 +248,7 @@ impl HistoryPage {
 
     pub(crate) fn invalidate_catalog(&mut self) {
         self.catalog = Catalog::Idle;
+        self.cache = CacheIndex::default();
         self.catalog_generation += 1;
         self.slot_generation += 1;
         self.selected = None;
@@ -221,11 +261,12 @@ impl HistoryPage {
 
     pub(super) fn matching_activities<'a>(&'a self, query: &'a str) -> impl Iterator<Item = &'a Activity> + 'a {
         let query = crate::search_select::SearchQuery::new(query);
-        self.catalog
-            .rows()
-            .into_iter()
-            .flatten()
-            .filter(move |row| row.matches_filters(&query, self.category, self.edition, self.year))
+        let mut rows = self.catalog.rows().into_iter().flatten()
+            .filter(|row| self.cache.filter.is_none_or(|key| self.cache.state(&row.id) == key))
+            .filter(|row| row.matches_filters(&query, self.category, self.edition, self.year))
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|row| self.cache.state(&row.id));
+        rows.into_iter()
     }
 
     pub(crate) fn search_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
