@@ -132,7 +132,7 @@ fn active_activity_zone(package: &Package, zone: &str, now: i64) -> bool {
     activity_id.is_some_and(|id| activity_open(package, id, now))
 }
 
-fn eligible_stage(package: &Package, stage_id: &str, now: i64) -> bool {
+pub(super) fn eligible_stage(package: &Package, stage_id: &str, now: i64) -> bool {
     let Some(row) = stage_record_at(package, stage_id, now) else {
         return false;
     };

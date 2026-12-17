@@ -171,3 +171,94 @@ pub fn record_finish(
         amounts, gifts: rewards, first, ..Default::default()
     })
 }
+
+/// Match the business package, player prerequisites and actual resource balances. This does
+/// not claim a map is startable: final squad, route-specific rules and settlement remain in game.
+pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> Value {
+    let mut view = json!({"serverTime":now, "contentHash":package.content_hash, "id":id});
+    let Some(stage) = super::resolve_stage_at(package, id, now) else {
+        view["issue"] = json!("服务所用内容包没有此关，先到版本与资源核对。");
+        return view;
+    };
+    let rule = super::stage_record_at(package, id, now);
+    let flag = |name| rule.as_ref().and_then(|r| r.bool(name)) == Some(true);
+    let rank = state.get_i64(&["dungeon","stages",id,"state"]).unwrap_or(0);
+    let missing: Vec<_> = stage.unlock_conditions.iter().filter(|(pre, need)| {
+        state.get_i64(&["dungeon","stages",pre.as_str(),"state"]).unwrap_or(0) < *need
+    }).collect();
+    view["prerequisites"] = json!(missing);
+    view["rank"] = json!(rank);
+    view["requirements"] = json!(super::stage_start_cond(package, id)
+        .filter(|cond| !(cond.is_not_pass && rank >= 2)).map(|cond| cond.require_chars));
+    let ap = crate::item::current_ap(state, now);
+    view["ap"] = json!(ap);
+    let pending = ext_get(state, &["battle", super::PENDING_BATTLE]);
+    let login = super::report::login_time_of(state);
+    if let Some(row) = pending.filter(|row| row["entry"] == "quest" && row["settled"] != 1
+        && row.pointer("/act24side/activityId").is_none() && row["loginTime"].as_i64() == Some(login))
+    {
+        view["busy"] = json!(row["stageId"].as_str().map(short));
+    }
+    if stage.is_campaign() {
+        view["campaign"] = json!(true);
+        view["sweep"] = json!(crate::campaign::sweep_preview(state,package,now,id));
+        return view;
+    }
+    if flag("IsStoryOnly") {
+        view["issue"] = json!("这是剧情节点，请从剧情进入，不走普通战斗入口。");
+        return view;
+    }
+    if super::paradox_meta(package,id).is_some() {
+        view["issue"] = json!("这是悖论模拟，请从对应干员档案进入。");
+        return view;
+    }
+    if super::stage_not_open_yet(package, id, now) {
+        view["issue"] = json!("此关不在当前服务的开放期，请核对活动和服务时间。");
+        return view;
+    }
+    let resolved = super::resolve_player_stage_at(state, package, id, now);
+    if resolved.is_none() || crate::act13side::stage_available(state, package,now,id) == Some(false)
+        || !crate::open_server::v3::resource_zone_available(state,package,&stage.zone_id,now) {
+        view["issue"] = json!("当前档未满足玩法入口、区域开放或活动进度条件，请先到对应章节或活动确认。");
+        return view;
+    }
+    if let Some((_, Some(entry))) = resolved {
+        if !super::obsidian::can_pay(state, &entry) {
+            view["issue"] = json!("活动入场券不足，请先查看活动补给。");
+        }
+    }
+    let Ok(policy) = super::policy::at_start(package, now) else {
+        view["issue"] = json!("当前版本的理智规则不完整，暂不能估算。");
+        return view;
+    };
+    let fee = super::battle_fee(state,package,now,&stage,&policy,false,false,super::ApMode::Standard);
+    let charged = fee.ap_charged.max(0);
+    view["cost"] = json!(charged);
+    view["fail"] = json!(charged - fee.ap_fail_return.clamp(0,charged));
+    let ticket = if policy.free_practice {0} else {stage.practice_ticket_cost.max(0)};
+    let held = state.get_i64(&["status","practiceTicket"]).unwrap_or(0);
+    view["practice"] = json!(if !flag("CanPractice") { "此关不支持演习".to_owned() }
+        else if held < ticket { format!("还差 {} 张演习券",ticket - held) }
+        else { format!("演习券 {ticket} 张，不消耗理智") });
+    let replay = !super::load_battle_replay(state,id).is_empty();
+    let single = if !flag("CanBattleReplay") { "此关不支持代理" }
+        else if rank < 2 { "还未通关，请先手动作战并保存代理" }
+        else if !replay { "没有可读取的代理记录，请手动完成并保存" }
+        else { "有代理记录，请核对录像版本和原编队" };
+    view["replay"] = json!(single);
+    let multi = if !super::continuous::eligible_stage(package,id,now) {
+        "本关或当前活动期不支持连续代理".to_owned()
+    } else if state.get_i64(&["dungeon","stages","tr_06","state"]).unwrap_or(0) < 2 {
+        "请先完成 TR-6 教学".to_owned()
+    } else if rank != super::COMPLETE_STATE {
+        "需要三星通关".to_owned()
+    } else if !replay || !flag("CanBattleReplay") {
+        single.to_owned()
+    } else {
+        let times = ap.checked_div(stage.ap_cost).unwrap_or(0).min(super::continuous::MAX_ROUNDS);
+        if times < 2 { "理智不够连续两场".to_owned() }
+        else { format!("理智可支撑 {times} 场；不能带助战或使用演习券") }
+    };
+    view["multi"] = json!(multi);
+    view
+}
