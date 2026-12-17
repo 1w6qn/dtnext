@@ -437,6 +437,14 @@ function H:controls(ctx,speed,pause)
   local key=self.wanted.quickBattle
   local target=speed or pause
   local solo,practice,why=controlScope(ctx)
+  if DTNEXT_TASKS and plugin('maa') and plugin('maa').enabled and self.C.manager() then
+    local ok,job=pcall(plugin('maa').clientOwner,plugin('maa'))
+    if ok and job then
+      self:dock(ctx,'task-control',target,{},{{'接管',function()
+        local _,message=DTNEXT_TASKS.takeover();return message
+      end}},{w=100,where={'above','left','right','below'},state='warn'})
+    end
+  end
   if key and not solo then
     self:dock(ctx,'battle',target,{why},{{'收起',function() self:toggle('quickBattle') end}},
       {w=356,where={'right-below','below','left'},state='warn'})
@@ -659,7 +667,13 @@ function H:home(ctx)
     end
     local buttons={}
     if wanted or self.M.touchEnabled then buttons[1]={wanted and '收起' or '作业进度',function() self:toggle('quickMaa') end} end
-    if wanted then buttons[#buttons+1]={'管理',function() self:requestSettings('maa') end} end
+    if wanted then
+      buttons[#buttons+1]={'管理',function() self:requestSettings('maa') end}
+      if DTNEXT_TASKS then buttons[#buttons+1]={'任务队列',function() self:requestSettings('task-queue') end} end
+    end
+    if DTNEXT_TASKS and (infraLive or fightLive or recruitLive) then
+      buttons[#buttons+1]={'接管',function()local _,msg=DTNEXT_TASKS.takeover();return msg end}
+    end
     local where=self.wanted.quickDaily and {'left','below','above'} or {'below','above','left'}
     self:dock(ctx,'maa',building,rows,buttons,{w=wanted and 330 or 276,where=where,state='live'})
   elseif self.M.touchEnabled then

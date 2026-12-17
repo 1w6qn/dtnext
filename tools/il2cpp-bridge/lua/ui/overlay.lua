@@ -34,7 +34,7 @@ local clock,text,active,tint,restyle,box,label,button=U.clock,U.text,U.active,U.
 
 local CATEGORIES={
   {id='home',name='总览',pages={'home','player'}},
-  {id='daily',name='日常',pages={'maa','friend-login-time'}},
+  {id='daily',name='日常',pages={'task-queue','maa','friend-login-time'}},
   {id='combat',name='战斗',pages={'battle','combat-stats','combat-buffs','combat-timeline','combat-video'}},
   {id='tools',name='工具',pages={'stronghold-helper','blackstream','runjournal','local-panels'}},
   {id='diagnostics',name='连接与诊断',extraWidth=48,pages={'local-service','network-monitor','unity-log','logs','server-console'}},
@@ -144,7 +144,7 @@ end
 local function automation(command,params)
   local api=DTNEXT_AUTOMATION
   if not api or type(api.dispatch)~='function' then return nil,'自动化模块尚未就绪' end
-  local ok,result=pcall(api.dispatch,command,params or {})
+  local ok,result=pcall(api.dispatch,command,params or {},true)
   if not ok then return nil,tostring(result) end
   return result
 end
@@ -516,6 +516,7 @@ DTNEXT_UI_BATTLE_VIDEO(M,U,context,pages)
 DTNEXT_UI_MAA(M,U,context,pages)
 DTNEXT_UI_STRONGHOLD(M,U,context,pages)
 DTNEXT_UI_LOCAL(M,U,context,pages)
+if DTNEXT_UI_TASKS and DTNEXT_TASKS then DTNEXT_UI_TASKS(M,U,context,pages) end
 DTNEXT_UI_SERVER_CONSOLE(M,U,context,pages)
 pages:register('ui',{name='界面设置',
   description=TOUCH and '工具箱嵌入「其他」设置。触屏端通过场景按钮操作，不提供键位录制和窗口调整。'
