@@ -195,6 +195,9 @@ impl Desktop {
         if self.planner.panel == 3 {
             return self.render_resume(plan, cx);
         }
+        if self.planner.panel == 4 {
+            return self.render_orundum(plan, cx);
+        }
         let report = &plan.report;
         let visits = &plan.visits;
         let i = plan.index;
@@ -284,49 +287,36 @@ impl Desktop {
                 )
             },
         )
-        .child(div().flex().flex_wrap().gap_2().child(
-            button("plan-locks", "锁人 / 房间 / 配方", false, done).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.planner.panel = 1;
-                    cx.notify();
-                },
-            )),
-        ))
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    button("plan-timeline", "库存曲线", false, done).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.planner.panel = 2;
+            div().flex().flex_wrap().gap_2().children(
+                [
+                    ("plan-locks", "锁人 / 房间 / 配方", 1, true),
+                    ("plan-timeline", "库存曲线", 2, true),
+                    ("plan-resume", "这次没按计划换", 3, i + 1 < visits.len()),
+                    ("plan-jade", "搓玉成本", 4, true),
+                ]
+                .into_iter()
+                .map(|(id, title, page, available)| {
+                    button(id, title, false, done && available).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.planner.panel = page;
                             cx.notify();
                         },
-                    )),
-                )
-                .when_some(visits.get(i), |row, (at, _)| {
-                    row.child(
-                        div()
-                            .text_sm()
-                            .child(super::timeline::at_visit(report, *at)),
-                    )
+                    ))
                 }),
-        )
-        .child(
-            div().flex().flex_wrap().gap_2().child(
-                button(
-                    "plan-resume",
-                    "这次没按计划换",
-                    false,
-                    done && i + 1 < visits.len(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.planner.panel = 3;
-                    cx.notify();
-                })),
             ),
+        )
+        .when_some(visits.get(i), |page, (at, _)| {
+            page.child(
+                div()
+                    .text_sm()
+                    .child(super::timeline::at_visit(report, *at)),
+            )
+        })
+        .children(
+            super::jade::costs(report)
+                .into_iter()
+                .map(|v| div().text_sm().child(v)),
         )
         .child(div().text_sm().child(workload(report)))
         .child(

@@ -842,6 +842,9 @@ impl Model<'_> {
                 }
             };
             if changed {
+                if !self.options.daily.funds_available(state) {
+                    return Ok(false);
+                }
                 applied.push(action.json(self.input_capacity));
                 if let Some(before) = before {
                     let after = Self::staff_rosters(state);
@@ -1105,6 +1108,9 @@ impl Model<'_> {
             }
         }
         next.bars = state.inventory_count(GOLD_BAR);
+        if manage_orundum && !self.options.daily.funds_available(state) {
+            return Ok(None);
+        }
         if next.bars < self.reserve {
             return Ok(None);
         }
@@ -1361,7 +1367,7 @@ pub(crate) enum Check {
 pub(crate) fn solve(
     snapshot: &PlayerState,
     package: &Package,
-    options: Options,
+    mut options: Options,
     with_details: bool,
     check: Check,
 ) -> Result<SolvedPlan> {
@@ -1428,6 +1434,16 @@ pub(crate) fn solve(
                     .is_none_or(|cap| cap >= opening_drones),
             "snapshot needs a valid drone inventory"
         );
+    }
+    if !options.daily.material_floor.is_empty() {
+        let plan = options.orundum.as_mut().ok_or_else(|| anyhow::anyhow!("库存保留线需要选定搓玉配方"))?;
+        for (id, &floor) in &options.daily.material_floor {
+            let stock = state.inventory_count(id);
+            ensure!((0..=stock).contains(&floor), "材料 {id} 现存 {stock}，无法保留 {floor}，请刷新后调整");
+            let available = stock - floor;
+            let cap = plan.material_budget.entry(id.clone()).or_insert(available);
+            *cap = (*cap).min(available);
+        }
     }
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
     let mut model =
@@ -1514,6 +1530,27 @@ pub(crate) fn solve(
         "improvementOrundum": best.orundum.saturating_sub(baseline.orundum),
         "experienceFormulaId": model.exp_formula, "configuration": &options
     }));
+    if let Some(report) = details.as_mut() {
+        if options.daily.timeline || options.orundum.is_some() {
+            report["orundumCatalog"] = model.orundum_catalog(&opening, &best);
+        }
+        if options.orundum.is_some() && options.daily.compare_regular {
+            // 同一份状态、时钟、锁定和无人机额度。取消搓玉这一项，不把原排班当正常优化收益。
+            let mut regular = options.clone();
+            regular.orundum = None;
+            regular.daily.compare_regular = false;
+            regular.daily.timeline = false;
+            regular.daily.material_floor.clear();
+            regular.min_lmd = regular.min_lmd.max(0);
+            report["regularPlan"] = match solve(snapshot, package, regular, false, Check::None) {
+                Ok(other) => json!({
+                    "verified":true, "summary":other.summary, "change":best.metrics().minus(&other.summary),
+                    "startTs":other.start, "endTs":other.end
+                }),
+                Err(error) => json!({"verified":false, "reason":error.to_string()}),
+            };
+        }
+    }
     if let (Some(proof), Some(report)) = (proof, details.as_mut()) {
         report["optimalityProof"] = proof.report;
     }
