@@ -2,12 +2,14 @@
 use super::*;
 mod ledger;
 mod preflight;
+mod materials;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Section {
     #[default]
     Progress,
     Gate,
+    Materials,
     Inbox,
     Ledger,
 }
@@ -18,6 +20,7 @@ pub(super) struct JourneyView {
     section: Section,
     selected: Option<usize>,
     stage: Option<String>,
+    target: Option<u64>,
     filter: Option<&'static str>,
     epoch: u64,
     loading: bool,
@@ -58,6 +61,15 @@ fn amounts(catalog: &DisplayCatalog, rows: &Value) -> String {
 }
 
 impl Desktop {
+    pub(super) fn inspect_operator_costs(&mut self, instance: u64, cx: &mut Context<Self>) {
+        self.saves.library.tab = Tab::Journey;
+        let v = &mut self.saves.library.journey;
+        v.reset(Section::Materials);
+        v.target = Some(instance);
+        self.request_player_view(format!("journeyTarget{instance}"), cx);
+        cx.notify();
+    }
+
     pub(crate) fn open_player_borrow(&mut self, cx: &mut Context<Self>) {
         if self.block_squad_exit("核对助战",cx) { return; }
         self.saves.library.tab = Tab::Journey;
@@ -131,6 +143,7 @@ impl Desktop {
         main = main.child(div().flex().flex_wrap().gap_2().children([
             ("journey-progress", "进度与跨日", Section::Progress),
             ("journey-gate", "开战检查", Section::Gate),
+            ("journey-cost", "还差什么", Section::Materials),
             ("journey-mail", "我的邮件", Section::Inbox),
             ("journey-ledger", "核对回执", Section::Ledger),
         ].into_iter().map(|(id, title, section)| {
@@ -149,6 +162,7 @@ impl Desktop {
         main.child(match v.section {
             Section::Progress => self.player_progress(overview, data, cx),
             Section::Gate => self.player_preflight(overview, cx),
+            Section::Materials => self.player_materials(overview,cx),
             Section::Inbox => self.player_inbox(cx),
             Section::Ledger => self.player_ledger(data, cx),
         })

@@ -318,13 +318,13 @@ pub(crate) fn initial_template_profile(
     }).as_object()?.clone())
 }
 
-struct SkillUpgradePlan {
-    costs: Vec<CharCostItem>,
+pub(crate) struct SkillUpgradePlan {
+    pub(crate) costs: Vec<CharCostItem>,
     /// (目的等级, 需要的精英化档位)；取自 AllSkillLvlup[level-2].UnlockCond.Phase。
-    phase_needs: Vec<(i64, i64)>,
+    pub(crate) phase_needs: Vec<(i64, i64)>,
 }
 
-fn skill_upgrade_plan(
+pub(crate) fn skill_upgrade_plan(
     package: &Package,
     char_id: &str,
     from_level: i64,
