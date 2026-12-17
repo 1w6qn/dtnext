@@ -374,7 +374,7 @@ function M:PollHotkey()
     if not mgr or type(mgr.SetOption)~='function' then
       M.hotkeyFeedback='插件管理器尚未就绪，请重新录制'; M:CancelHotkey(); M.nextRefresh=0; return
     end
-    local ok,value,message=pcall(mgr.SetOption,mgr,'hotkeys',key,result.binding)
+    local ok,value,message=pcall(M.SaveBinding,M,mgr,key,result.binding)
     M.hotkeyFeedback=ok and value and ('已保存快捷键：'..tostring(result.binding)) or tostring(not ok and value or message or mgr.message or '保存失败')
     M:CancelHotkey(); M.nextRefresh=0
   elseif result.status=='cancelled' then
@@ -464,6 +464,9 @@ end
 function M:Adjust(index,direction,control)
   local row=M.rows[index]; local setting=row and row.setting; local mgr=manager()
   if not setting then return end
+  if setting.type=='reference' then
+    M.hotkeyFeedback='此行只供对照，游戏原键请在原生按键页修改';M.dirty=true;return
+  end
   if M.selected=='window' and WINDOW then
     local ok,value,err=pcall(WINDOW.action,M.windowSession,setting.key,clock())
     M.windowSession.message=tostring(ok and (value or err) or value)
@@ -475,7 +478,7 @@ function M:Adjust(index,direction,control)
     if control=='minus' or control=='plus' then
       if control=='minus' and setting.required then M.hotkeyFeedback='插件入口快捷键不能禁用'
       else
-        local ok,value,err=pcall(mgr.SetOption,mgr,'hotkeys',setting.key,control=='minus' and 'None' or setting.default)
+        local ok,value,err=pcall(M.SaveBinding,M,mgr,setting.key,control=='minus' and 'None' or setting.default)
         M.hotkeyFeedback=ok and value and '快捷键已保存' or tostring(not ok and value or err or mgr.message or '保存失败')
       end
     else
@@ -520,8 +523,14 @@ pages:register('ui',{name='界面设置',
 if WINDOW then pages:register('window',{name='游戏窗口',
   description='仅调整当前游戏。无需重启；全屏时请先在游戏设置切换到窗口模式。'}) end
 if not TOUCH then pages:register('hotkeys',{name='快捷键设置',
-  optionCaption=function() return M.optionPage>=(M.directKeyPage or math.huge) and '插件直达' or '通用与战斗' end,
-  description='点击键位录制新组合，支持 Ctrl / Alt / Shift。Esc 取消，冲突时保留原绑定。'}) end
+  settingsFor=function(settings) return M:BindingRows(settings) end,
+  optionCaption=function()
+    if M.optionPage>=(M.nativeKeyPage or math.huge) then return '原键对照' end
+    return M.optionPage>=(M.directKeyPage or math.huge) and '插件直达' or '通用与战斗'
+  end,
+  descriptionFor=function()
+    return string.format('点击录制，Esc 取消。末页对照当前可识别的 %d 个游戏键与固定相机键；原生设置不由插件改写。',#M.nativeKeys)
+  end}) end
 local function value_style(setting,value)
   if setting.type=='bool' then return value and 'primary' or 'off' end
   return 'normal'
@@ -627,6 +636,7 @@ function M:Refresh(force)
   if windowPage then text(M.detailStatus,WINDOW.status(M.windowSession))
   elseif keyPage and not (dtnext and dtnext.hotkeys) then text(M.detailStatus,'当前桥不支持快捷键录制，请退出游戏并更新桥。')
   elseif keyPage then text(M.detailStatus,M.capture and '按下新快捷键，可带 Ctrl / Alt / Shift；Esc 取消' or M.hotkeyFeedback or
+    (M.optionPage>=(M.nativeKeyPage or math.huge) and '仅显示本次可识别的游戏键位，未识别不代表没有冲突。' or nil) or
     (M.optionPage>=(M.directKeyPage or math.huge) and '直达键只展开或收起工具，不执行任务、录像或读档。' or '战斗快捷键需要先开启对应功能。'))
   elseif uiPage then text(M.detailStatus,'设置即时生效。缩放受原生设置区大小和最小可读尺寸限制。')
   elseif not custom and not fullPage then text(M.detailStatus,plugin and plugin.status or '') end
@@ -656,7 +666,8 @@ function M:Refresh(force)
     if setting then
       text(row.label,setting.label); local value=cfg[setting.key]
       restyle(row.value,value_style(setting,value))
-      if setting.type=='hotkey' then value=M.capture and M.capture.key==setting.key and '正在录制…' or (value=='None' and '未绑定' or value or setting.default)
+      if setting.type=='reference' then value=setting.binding
+      elseif setting.type=='hotkey' then value=M.capture and M.capture.key==setting.key and '正在录制…' or (value=='None' and '未绑定' or value or setting.default)
       elseif setting.type=='action' then value=setting.button or '执行一次'
       elseif setting.type=='bool' then value=value and '开启' or '关闭'
       elseif setting.type=='enum' then for _,o in ipairs(setting.options) do if o.value==value then value=o.label; break end end
