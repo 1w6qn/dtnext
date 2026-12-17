@@ -12,6 +12,8 @@ pub struct DailyOptions {
     pub cost_per_room: u32,
     pub reserve_drones: i64,
     pub timeline: bool,
+    pub material_floor: BTreeMap<String, i64>,
+    pub compare_regular: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<i64>,
 }
@@ -36,6 +38,12 @@ impl DailyOptions {
         }
         ensure!(self.reserve_drones >= 0, "无人机保留量不能为负");
         Ok(())
+    }
+
+    pub(super) fn funds_available(&self, state: &mut PlayerState) -> bool {
+        self.material_floor
+            .iter()
+            .all(|(id, floor)| state.inventory_count(id) >= *floor)
     }
 
     pub(super) fn preserves_staff(

@@ -3,6 +3,7 @@ use chrono::{DateTime, Local};
 use serde_json::Value;
 
 mod daily;
+mod jade;
 mod locks;
 mod resume;
 mod timeline;
@@ -156,6 +157,7 @@ pub(crate) fn result(report: &Value) -> Result<Vec<String>> {
     }
     lines.insert(0, daily::workload(report));
     lines.insert(0, daily::period(report));
+    lines.extend(jade::costs(report));
     let visits = daily::visits(report, shifts)?;
     if visits.is_empty() {
         lines.push("此规划区间内没有安排上线。".into());
@@ -200,6 +202,8 @@ pub(crate) struct PlannerUi {
     panel: usize,
     metric: usize,
     resume: Option<Value>,
+    jade: jade::Selection,
+    quote: bool,
     staffing: usize,
     morning: usize,
     evening: usize,
@@ -225,6 +229,8 @@ impl Default for PlannerUi {
             panel: 0,
             metric: 0,
             resume: None,
+            jade: Default::default(),
+            quote: false,
             staffing: 1,
             morning: 1,
             evening: 2,
@@ -386,6 +392,11 @@ impl Desktop {
         settings["daily"]["timeline"] = Value::Bool(!prove);
         if let Some(plan) = self.current_daily() {
             plan.apply_locks(&mut settings);
+            if self.planner.quote {
+                self.planner.jade.apply(plan, &mut settings)?;
+            }
+        } else {
+            anyhow::ensure!(!self.planner.quote, "存档已切换，请先运行日常排班");
         }
         std::fs::write(&config, serde_json::to_vec_pretty(&settings)?)?;
         cmd.arg("--package")

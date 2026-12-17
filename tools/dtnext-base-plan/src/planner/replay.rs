@@ -252,6 +252,8 @@ impl Model<'_> {
             for (i, raw) in actions.actions_at_start.iter().enumerate() {
                 self.replay_action(&mut state, raw, shift.start, true, &mut changed, &mut stats)
                     .with_context(|| format!("shift {index} start action {}", i + 1))?;
+                ensure!(!enforce || self.options.daily.funds_available(&mut state),
+                    "shift {index}: crossed material floor at opening");
             }
             ensure!(
                 changed.len() == step.staff_rooms_changed
@@ -295,6 +297,8 @@ impl Model<'_> {
             for (i, raw) in actions.operations_at_end.iter().enumerate() {
                 self.replay_action(&mut state, raw, shift.end, false, &mut changed, &mut stats)
                     .with_context(|| format!("shift {index} end action {}", i + 1))?;
+                ensure!(!enforce || self.options.daily.funds_available(&mut state),
+                    "shift {index}: crossed material floor at settlement");
             }
             let used = stats.drones_spent - spent;
             let left = drone_balance(&mut state);

@@ -95,6 +95,8 @@ pub(crate) fn prepare(
         }
         // 不知道实际已消耗的材料，绝不为剩余时段重新发一份预算。
         options.orundum = None;
+        options.daily.material_floor.clear();
+        options.daily.compare_regular = false;
         options.min_lmd = options.min_lmd.max(0);
         prior_settings = serde_json::to_value(&*options)?;
         clock
@@ -187,6 +189,8 @@ pub(crate) fn prepare(
             }
             if plan.min <= 0 {
                 options.orundum = None;
+                options.daily.material_floor.clear();
+                options.daily.compare_regular = false;
             }
         }
         let gain = state
