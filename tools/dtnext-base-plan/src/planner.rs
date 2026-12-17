@@ -32,6 +32,7 @@ pub(crate) use report::SolvedPlan;
 use report::{ShiftActions, ShiftDetail, Step};
 mod schedule;
 mod search;
+mod timeline;
 use schedule::Shift;
 use schedule::VisitSchedule;
 

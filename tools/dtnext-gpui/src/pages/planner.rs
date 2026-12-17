@@ -4,6 +4,7 @@ use serde_json::Value;
 
 mod daily;
 mod locks;
+mod timeline;
 
 use daily::{Daily, PlanKey};
 
@@ -196,6 +197,7 @@ pub(crate) struct PlannerUi {
     reserve: usize,
     effort: usize,
     panel: usize,
+    metric: usize,
     staffing: usize,
     morning: usize,
     evening: usize,
@@ -219,6 +221,7 @@ impl Default for PlannerUi {
             reserve: 0,
             effort: 1,
             panel: 0,
+            metric: 0,
             staffing: 1,
             morning: 1,
             evening: 2,
@@ -360,6 +363,7 @@ impl Desktop {
         let dir = backend::report_dir(&self.repo, "base-plan")?;
         let config = dir.join("planner-config.json");
         let mut settings = self.planner.config();
+        settings["daily"]["timeline"] = Value::Bool(!prove);
         if let Some(plan) = self.current_daily() {
             plan.apply_locks(&mut settings);
         }

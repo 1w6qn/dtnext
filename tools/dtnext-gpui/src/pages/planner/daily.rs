@@ -187,6 +187,9 @@ impl Desktop {
         if self.planner.panel == 1 {
             return self.render_locks(plan, cx);
         }
+        if self.planner.panel == 2 {
+            return self.render_timeline(plan, cx);
+        }
         let report = &plan.report;
         let visits = &plan.visits;
         let i = plan.index;
@@ -271,6 +274,28 @@ impl Desktop {
                 },
             )),
         ))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    button("plan-timeline", "库存曲线", false, done).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.planner.panel = 2;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .when_some(visits.get(i), |row, (at, _)| {
+                    row.child(
+                        div()
+                            .text_sm()
+                            .child(super::timeline::at_visit(report, *at)),
+                    )
+                }),
+        )
         .child(div().text_sm().child(workload(report)))
         .child(
             div().flex().flex_wrap().gap_3().children(
