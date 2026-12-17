@@ -100,6 +100,7 @@ pub(super) struct Library {
     ascending: bool,
     squad_query: Entity<InputState>,
     squad_picker_page: usize,
+    squad_index: usize,
     squad_draft: Option<squad_edit::Draft>,
     squad_serial: u64,
     squad_notice: Option<&'static str>,
@@ -169,6 +170,7 @@ impl Library {
             ascending: false,
             squad_query: input(window, cx, "搜索已拥有的干员", String::new()),
             squad_picker_page: 0,
+            squad_index: 0,
             squad_draft: None,
             squad_serial: 0,
             squad_notice: None,
@@ -282,6 +284,7 @@ impl Library {
         self.set_detail_page(Tab::Operators, 0);
         self.draw_page = 0;
         self.draw_sources = Default::default();
+        self.squad_index = 0;
         const RETIRED: &str = "原存档或服务已切换，旧编队草稿不再可提交；如曾提交，请回原存档查看。";
         if self.squad_draft.take().is_some_and(|draft| draft.dirty()) {
             self.squad_notice = Some(RETIRED);

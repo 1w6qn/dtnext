@@ -634,7 +634,10 @@ impl Desktop {
                         }
                         let entity = cx.entity().downgrade();
                         cx.defer(move |app| {
-                            let _ = entity.update(app, |ui, cx| ui.continue_guided_launch(cx));
+                            let _ = entity.update(app, |ui, cx| {
+                                ui.check_unconfirmed_squad(cx);
+                                if !ui.tasks.busy() { ui.continue_guided_launch(cx); }
+                            });
                         });
                     }
                     running
