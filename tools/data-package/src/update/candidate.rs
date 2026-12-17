@@ -104,8 +104,8 @@ fn stage_package(
         let schemas = relative(base, &cfg.schemas);
         if !schemas.join("gacha_table.json").is_file() {
             bail!(
-                "missing FBS schemas at {}; configure schemas before updating Excel",
-                schemas.display()
+                "缺少客户端表结构：{}。请选择匹配版本的完整资源发布，或补齐 schemas 目录。",
+                schemas.join("gacha_table.json").display()
             );
         }
         let version: Value = if let Some(game) = installed {
@@ -247,18 +247,12 @@ fn cache_bundles(
         let dest = bundle_dir.join(&file);
         let stamp = resources::sha256(&serde_json::to_vec(bundle)?);
         if !valid_bundle(&dest, size, &stamp)? {
-            let bytes = get(
-                client,
-                &format!("{}/{file}", assets.trim_end_matches('/')),
-                MAX_BUNDLE,
-                retries,
-            )?;
-            validate_bundle_bytes(&bytes, bundle)?;
-            write_atomic(&dest, &bytes)?;
+            let url = format!("{}/{file}", assets.trim_end_matches('/'));
+            let digest = transfer::download(client, &url, &dest, bundle, size, &stamp, retries)?;
             write_atomic(
                 &dest.with_extension("json"),
                 &serde_json::to_vec(&serde_json::json!({
-                    "metadata": stamp, "sha256": resources::sha256(&bytes)
+                    "metadata": stamp, "sha256": digest
                 }))?,
             )?;
             count += 1;
@@ -286,7 +280,7 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
                 continue;
             }
             result => result
-                .with_context(|| format!("read resource source directory {}", dir.display()))?,
+                .with_context(|| format!("无法读取必需的资源目录 {}", dir.display()))?,
         };
         let mut count = 0;
         for entry in entries {
@@ -310,7 +304,7 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
             count += 1;
         }
         if count == 0 && !source.optional {
-            bail!("empty resource source directory: {}", dir.display());
+            bail!("资源目录缺少 JSON 文件：{}", dir.display());
         }
     }
     // 已结束的池不再出现在官服同步结果里；以此前校验发布继承它们。

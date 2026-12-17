@@ -6,7 +6,10 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 mod activity_history;
+mod clock_sandbox;
 mod listeners;
+mod launcher_host;
+mod desktop_recovery;
 mod version_test_account;
 mod management;
 mod resources;
@@ -48,6 +51,9 @@ async fn launcher_input_closed(enabled: bool) {
 #[derive(Debug, Parser)]
 #[command(name = "dtnext", version, about = "DoctorateNext game server (M1)")]
 struct Args {
+    /// 桌面私有命令：只读已提交分区、创建备份或写入全新测试副本。不会覆盖任何已有档。
+    #[arg(long, hide = true, exclusive = true)]
+    desktop_snapshot: Option<String>,
     /// 只读指定 redb 快照中的玩家概览；不启动服务或重放 WAL。
     #[arg(long, conflicts_with_all = ["config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
     inspect_save_snapshot: Option<std::path::PathBuf>,
@@ -88,7 +94,7 @@ struct Args {
     /// 覆盖监听地址（如 127.0.0.1:8443）
     #[arg(long)]
     listen: Option<String>,
-    /// 冻结业务时钟（Unix 秒），用于对比/回放
+    /// 冻结业务时钟（Unix 秒）：仅独立回环实例和空 log_dir，数据与管理令牌位于 .dtnext-clock-lab
     #[arg(long, conflicts_with = "history_activity")]
     frozen_time: Option<i64>,
     /// 导入的旧存档 JSON（user 全量对象）作为每个玩家的初始状态模板
@@ -173,6 +179,13 @@ struct Args {
     /// 普通服务由本机启动器托管；输入管道关闭后写快照并正常停服。
     #[arg(long, requires = "config", conflicts_with_all = ["check_config", "prepare_resources", "check_asset_distribution"])]
     launcher_stdin: bool,
+    /// 独立桌面托管：绑定当前档位和唯一运行目录；关闭 GUI 不停服。
+    #[arg(long, requires_all = ["config", "resource_release"], conflicts_with_all = [
+        "launcher_stdin", "history_activity", "history_parent_stdin", "history_list",
+        "listen", "seed_save", "check_config", "prepare_resources", "check_asset_distribution",
+        "frozen_time", "package",
+    ])]
+    launcher_slot: Option<String>,
     /// 准备并检查候选资源发布，输出 JSON；不切 current、不启动服务。
     #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
     prepare_resources: bool,
@@ -248,6 +261,12 @@ impl std::fmt::Display for LoggedFailure {
 #[tokio::main]
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
+    if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
+    let desktop_host = args.launcher_slot.as_deref().map(|slot| -> anyhow::Result<_> {
+        launcher_host::Host::start(slot,
+            args.config.as_deref().context("missing desktop config")?.as_ref(),
+            args.resource_release.as_deref().context("missing desktop release")?)
+    }).transpose()?;
     anyhow::ensure!(
         args.snapshot_uid.is_none() || args.inspect_save_snapshot.is_some() || args.export_save_replay.is_some(),
         "--snapshot-uid 只可用于读取存档快照",
@@ -295,6 +314,8 @@ async fn run_server() -> anyhow::Result<()> {
         eprintln!("配置提示：{warning}");
     }
     if args.provision_account {
+        anyhow::ensure!(args.frozen_time.is_none() && cfg.frozen_time.is_none(),
+            "测试时钟不能创建或更改正式账号");
         anyhow::ensure!(validate_auth(&cfg)? == dtnext_net::AuthMode::Managed, "provisioning requires managed auth");
         let accounts = cfg.user_accounts.as_ref().context("missing account config")?;
         let uid = dtnext_net::provision_user_from_reader(accounts, std::io::stdin().lock())?;
@@ -420,6 +441,15 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.asset_distribution.as_ref(),
         ).await;
     }
+    // Historical slots have their own package/time validation and their own storage tree.
+    let _clock_lease = if history_dir.is_none() && !args.check_asset_distribution
+        && !args.asset_conflicts && test_root.is_none() {
+        clock_sandbox::prepare(&mut cfg, frozen, &listen, args.launcher_slot.is_some())?
+    } else {
+        anyhow::ensure!(test_root.is_none() || frozen.is_none(),
+            "不能把测试时钟用于版本测试账号；请使用独立的空 log_dir");
+        None
+    };
     // Refuse an incompatible instance before opening mutable config/account stores.
     // Asset-only checks and release preparation do not open the player store.
     if !args.check_asset_distribution && test_root.is_none() {
@@ -590,6 +620,8 @@ async fn run_server() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| "data/pay/orders.json".to_string());
     let shop_free_cash = cfg.shop_free_cash_purchase;
+    let desktop_stamp = desktop_host.as_ref().and_then(|_| package.as_ref())
+        .map(|pack| (test_root.is_some(), pack.content_hash.clone()));
     let manage_package = package.clone();
     let options = dtnext_shard::ShardOptions {
         log_dir,
@@ -643,7 +675,7 @@ async fn run_server() -> anyhow::Result<()> {
     let mut social = dtnext_social::SocialStore::open(&social_path, router.clone())
         .with_context(|| format!("open social state: {social_path}"))?;
     // 首次导入 social.json 时遇到读取或解析错误须中止启动，避免丢失社交关系。
-    let imported = if history.is_none() && test_root.is_none() {
+    let imported = if history.is_none() && test_root.is_none() && frozen.is_none() {
         social.import_legacy("data/social.json").context("import legacy social state: data/social.json")?
     } else {
         false
@@ -780,6 +812,10 @@ async fn run_server() -> anyhow::Result<()> {
             tracing::info!("shutdown signal received");
             Ok(())
         }
+        _ = launcher_host::Host::stop_request(desktop_host.as_ref()) => {
+            tracing::info!("confirmed desktop shutdown");
+            Ok(())
+        }
         _ = launcher_input_closed(args.history_parent_stdin || args.launcher_stdin) => {
             tracing::info!("launcher closed its input pipe");
             Ok(())
@@ -800,6 +836,17 @@ async fn run_server() -> anyhow::Result<()> {
             Ok(()) => Err(error),
             Err(http) => Err(error.context(format!("HTTP server also failed: {http:#}"))),
         };
+    }
+    if http_result.is_ok() {
+        if let Some(host) = &desktop_host {
+            if let Some((maxed, package)) = desktop_stamp.as_ref() {
+                if let Err(error) = desktop_recovery::stamp(&std::env::current_dir()?.canonicalize()?,
+                    *maxed, args.resource_release.as_deref().unwrap_or_default(), package) {
+                    tracing::warn!(%error, "snapshot saved; no matching offline package marker");
+                }
+            }
+            host.record("stopped.json")?;
+        }
     }
     tracing::info!("dtnext stopped");
     http_result

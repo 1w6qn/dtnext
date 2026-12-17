@@ -359,11 +359,22 @@ function Host:ApplyControlled(id,settings)
   return transition(self,id,true,settings)
 end
 
-local function frameError(self,plugin,err)
-  local r=self.records[plugin.name]
-  r.frameError=self:ErrorText(err)
+-- A callback fault suspends this worker until Apply. Never tear down a live
+-- service route here. Battle child faults are already handled by the group.
+local function pauseWorker(self,r,err)
+  if r.id~='local-service' then
+    local ok=stop(self,r,true,err)
+    if ok then r:finish('error',err) end
+  end
   r.applied=false
   self:Changed()
+end
+
+local function frameError(self,plugin,err)
+  local r=self.records[plugin.name]
+  local message=self:ErrorText(err)
+  pauseWorker(self,r,message)
+  r.frameError=message
 end
 
 local function frameSubscription(plugin)
@@ -378,8 +389,9 @@ function Host:RefreshFrames()
   local frames,needsInput={},false
   for _,def in ipairs(self.catalog) do
     local id=def.id
-    local plugin=self:Instance(id)
-    if plugin and not self:CleanupPending(id) and not self:FrameFailed(id) then
+    local r=self.records[id]
+    local plugin=r and r.instance
+    if plugin and not r:pending() and not r.frameError and not r.updateError then
       local ok,kind=self:Call(frameSubscription,plugin)
       if not ok then frameError(self,plugin,kind)
       elseif kind then
@@ -435,9 +447,14 @@ function Host:UpdateBuiltins(deadline)
     end
     self.resumeAfterPoll=nil
     local plugin=r and r.instance
-    if plugin and plugin.enabled and plugin.update and r:ready(self:Now()) then
-      local interval=plugin.intervalMs or self:Get(id).scanIntervalMs or 2000
-      self:Poll(id,interval,deadline)
+    if plugin and plugin.enabled and plugin.update and not r.updateError and not r.frameError and r:ready(self:Now()) then
+      local interval=tonumber(plugin.intervalMs or self:Get(id).scanIntervalMs) or 2000
+      if not (interval>=0 and interval<math.huge) then interval=2000 end
+      local ok,err=self:Poll(id,interval,deadline)
+      if not ok then
+        pauseWorker(self,r,err)
+        self:RefreshFrames()
+      end
     end
   end
   return true

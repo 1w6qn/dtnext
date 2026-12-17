@@ -92,6 +92,7 @@ pub(crate) const LUA_SOURCES: &[Source] = &[
         "plugin-lifecycle",
         "lua/runtime/plugins/lifecycle.lua"
     ),
+    source!(Core, "player-tasks", "lua/runtime/plugins/tasks.lua"),
     source!(
         Module,
         "stronghold-source",
@@ -193,6 +194,7 @@ pub(crate) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/stronghold-helper/lua/ui_stronghold.lua"
     ),
     source!(Module, "ui-local", "lua/ui/local_panels.lua"),
+    source!(Module, "ui-player-tasks", "lua/ui/tasks.lua"),
     source!(Module, "ui-server-console", "lua/ui/server_console.lua"),
     source!(Module, "ui-window", "lua/ui/window.lua"),
     source!(Overlay, "overlay", "lua/ui/overlay.lua"),

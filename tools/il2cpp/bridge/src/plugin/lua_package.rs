@@ -1,5 +1,5 @@
 //! Explicit, trusted local Lua directory packages. Never used by server plugin sync.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,6 +14,29 @@ const MODULE_LIMIT: usize = 16;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct Access {
+    compatibility: String,
+    reads: String,
+    writes: String,
+}
+
+impl Access {
+    fn validate(&self) -> Result<()> {
+        for text in [&self.compatibility, &self.reads, &self.writes] {
+            ensure!(
+                !text.trim().is_empty()
+                    && text.chars().count() <= 50
+                    && !text.chars().any(|c| c.is_control()
+                        || matches!(c, '<' | '>' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+                "invalid local package access text (1-50 printable characters)"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Manifest {
     format: u32,
     id: String,
@@ -21,6 +44,8 @@ struct Manifest {
     modules: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     dependencies: dtnext_plugins::repository::Dependencies,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access: Option<Access>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -64,6 +89,9 @@ impl Manifest {
         );
         dtnext_plugins::repository::validate_dependencies(&self.id, &self.dependencies)
             .map_err(anyhow::Error::msg)?;
+        if let Some(access) = &self.access {
+            access.validate()?;
+        }
         let mut seen = BTreeSet::new();
         for name in &self.modules {
             ensure!(module_name(name), "invalid Lua module name: {name:?}");
@@ -207,6 +235,7 @@ impl Bundle {
     pub fn info(&self) -> Result<serde_json::Value> {
         Ok(serde_json::json!({
             "format": self.manifest.format, "id": self.manifest.id, "version": self.manifest.version,
+            "access": self.manifest.access,
             "modules": self.manifest.modules, "dependencies":self.manifest.dependencies, "sourceBytes": self.bytes(), "sha256": self.digest()?
         }))
     }
@@ -227,14 +256,24 @@ impl Bundle {
             write!(dependencies, "[{}]={},", quote(name), quote(version))?;
         }
         dependencies.push('}');
+        let access = match &self.manifest.access {
+            Some(info) => format!(
+                "{{compatibility={},reads={},writes={}}}",
+                quote(&info.compatibility),
+                quote(&info.reads),
+                quote(&info.writes)
+            ),
+            None => "nil".to_owned(),
+        };
         Ok(format!(
-            "assert(DTNEXT_MANAGER_READY==1, '插件管理器尚未就绪'); local m=assert(DTNEXT_MANAGER); local ok,err=m:ReloadLocalPackage({},{},{},{},{},{}); assert(ok,err); return 'plugin action completed'",
+            "assert(DTNEXT_MANAGER_READY==1, '插件管理器尚未就绪'); local m=assert(DTNEXT_MANAGER); local ok,err=m:ReloadLocalPackage({},{},{},{},{},{},{}); assert(ok,err); return 'plugin action completed'",
             quote(id),
             quote(&self.manifest.version),
             quote(&self.digest()?),
             quote(&self.main),
             modules,
-            dependencies
+            dependencies,
+            access
         ))
     }
 }

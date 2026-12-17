@@ -109,6 +109,9 @@ pub enum ControlRequest {
     ReadPartition {
         uid: String,
         key: String,
+        /// Only supplied for business-time player projections by the authenticated read handler.
+        now: Option<i64>,
+        trace: Option<(String, std::time::Instant)>,
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
     StrongholdAdmin {
@@ -192,6 +195,10 @@ pub enum ControlReply {
     Players { uids: Vec<String>, total: usize },
     PlayerMeta(Option<ControlPlayerMeta>),
     Partition(Option<Vec<u8>>),
+    TimedPartition {
+        bytes: Option<Vec<u8>>,
+        timing: dtnext_ops::read_timing::PartitionTiming,
+    },
     Replay(Option<String>),
 }
 

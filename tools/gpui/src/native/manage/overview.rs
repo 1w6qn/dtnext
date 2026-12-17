@@ -2,7 +2,7 @@ use super::{STRONGHOLD, Session, save, status};
 use anyhow::{Result, ensure};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use std::thread;
+use std::{thread, time::Instant};
 
 fn operator(key: &str, row: &Value) -> Option<Value> {
     let id = row["charId"].as_str().filter(|s| !s.is_empty())?;
@@ -19,6 +19,9 @@ fn operator(key: &str, row: &Value) -> Option<Value> {
             .filter(|v| !v.is_null())
             .unwrap_or(&row[k])
     };
+    let equipment = field("currentEquip")
+        .as_str()
+        .and_then(|id| field("equip").get(id));
     let skills: Vec<_> = field("skills")
         .as_array()
         .into_iter()
@@ -37,6 +40,9 @@ fn operator(key: &str, row: &Value) -> Option<Value> {
         "id":id, "instanceId":instance, "level":row["level"], "phase":row["evolvePhase"],
         "gainTime":row["gainTime"], "favorPoint":row["favorPoint"], "potential":row["potentialRank"],
         "skillLevel":row["mainSkillLvl"], "exp":row["exp"], "currentTmpl":row["currentTmpl"],
+        "defaultSkillIndex":field("defaultSkillIndex"),
+        "equipLevel":equipment.and_then(|e| e.get("level")),
+        "equipLocked":equipment.and_then(|e| e["locked"].as_bool().or_else(|| e["locked"].as_i64().map(|n| n != 0))),
         "skills":skills, "currentEquip":field("currentEquip"), "skin":field("skin"),
     }))
 }
@@ -97,10 +103,25 @@ fn projection(session: &Session, key: &str) -> Result<Value> {
 }
 
 pub(super) fn read(session: &Session) -> Result<Value> {
+    let started = Instant::now();
+    let finish = |mut view: Value, projection: Option<Instant>| {
+        if let Some((_, trace)) = &session.trace {
+            let mut trace = trace.lock().unwrap();
+            trace["httpWallUs"] = json!(
+                projection
+                    .unwrap_or_else(Instant::now)
+                    .duration_since(started)
+                    .as_micros() as u64
+            );
+            trace["projectionUs"] = json!(projection.map(|t| t.elapsed().as_micros() as u64));
+            view["readTrace"] = trace.take();
+        }
+        view
+    };
     let status = match session.partition("status") {
         Ok(value) => value,
         Err(e) if status(&e) == Some(StatusCode::NOT_FOUND) => {
-            return Ok(json!({"found":false, "source":"live"}));
+            return Ok(finish(json!({"found":false, "source":"live"}), None));
         }
         Err(e) => return Err(e),
     };
@@ -128,6 +149,8 @@ pub(super) fn read(session: &Session) -> Result<Value> {
         .map(|key| scope.spawn(move || projection(session, key)))
         .map(|job| job.join().ok().and_then(Result::ok))
     });
+    let journey = session.partition("journeyOverview").ok();
+    let projection_started = Instant::now();
     ensure!(session.ready(), "请求期间服务已停止。");
     let roster = troop.as_ref().and_then(|v| v["chars"].as_object());
     let operators: Vec<_> = roster
@@ -136,8 +159,8 @@ pub(super) fn read(session: &Session) -> Result<Value> {
         .take(600)
         .filter_map(|(key, row)| operator(key, row))
         .collect();
-    Ok(json!({
-        "found":true, "source":"live", "uid":"1", "name":status["nickName"], "level":status["level"],
+    let view = json!({
+        "journey":journey, "found":true, "source":"live", "uid":"1", "name":status["nickName"], "level":status["level"],
         "gold":status["gold"], "orundum":status["diamondShard"], "ap":status["ap"],
         "stage":status["mainStageProgress"], "operatorCount":roster.map(|map| map.len()),
         "exp":status["exp"], "maxAp":status["maxAp"], "socialPoint":status["socialPoint"],
@@ -145,5 +168,6 @@ pub(super) fn read(session: &Session) -> Result<Value> {
         "items":inventory.as_ref().map(items), "squads":troop.as_ref().map(squads),
         "drawHistory":history, "replays":replays, "shopStatus":shop, "rogue":rogue,
         "building":building, "stronghold":stronghold,
-    }))
+    });
+    Ok(finish(view, Some(projection_started)))
 }

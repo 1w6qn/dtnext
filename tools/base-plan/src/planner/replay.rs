@@ -73,12 +73,16 @@ pub(super) struct Verified {
     shifts: usize,
     actions: usize,
     deliveries: usize,
-    drones_spent: i64,
+    pub(super) drones_spent: i64,
     natural_drones_recovered: i64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    handovers: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeline: Option<timeline::Timeline>,
 }
 
 impl Model<'_> {
-    fn replay_action(
+    pub(super) fn replay_action(
         &self,
         state: &mut PlayerState,
         raw: &Value,
@@ -111,6 +115,7 @@ impl Model<'_> {
                     "staff change rejected"
                 );
                 let after = Self::staff_rosters(state);
+                ensure!(self.options.daily.preserves_staff(&before, &after), "locked operator moved");
                 for (id, roster) in before {
                     if after.get(&id) != Some(&roster) {
                         ensure!(
@@ -126,6 +131,11 @@ impl Model<'_> {
                 target_formula_id,
                 solution_count,
             } => {
+                if matches!(self.options.room_production.get(&room_slot_id),
+                    Some(Production::Mode(ProductionMode::Keep))) {
+                    ensure!(current_formula(state, &room_slot_id).as_ref() == Some(&target_formula_id),
+                        "锁定房间 {room_slot_id} 的配方发生了变化");
+                }
                 let result = rules::change_manufacture_solution(
                     state,
                     self.tick.package,
@@ -140,6 +150,7 @@ impl Model<'_> {
                 self.refresh_factory(state, &[room_slot_id], now)?;
             }
             Operation::Strategy { slot_id, strategy } => {
+                ensure!(!self.options.daily.fixed_trades.contains(&slot_id), "locked strategy changed: {slot_id}");
                 let result = rules::trading::change_strategy_with_constants(
                     state,
                     self.tick.trading,
@@ -201,6 +212,9 @@ impl Model<'_> {
     ) -> Result<Verified> {
         let mut state = opening.fork();
         let mut stats = Verified::default();
+        if enforce && self.with_details && self.options.daily.timeline {
+            stats.timeline = Some(timeline::Timeline::default());
+        }
         let mut staff_rooms = 0;
         let mut materials = BTreeMap::<String, i64>::new();
         let balances = |s: &mut PlayerState| {
@@ -237,9 +251,14 @@ impl Model<'_> {
                 .collect::<BTreeMap<_, _>>();
             let drones = drone_balance(&mut state);
             let spent = stats.drones_spent;
+            // 取复演前后的真实岗位，连同跨房调动隐式腾出的座位一起显示。
+            let initial_staff = (self.with_details && enforce && step.staff_rooms_changed > 0)
+                .then(|| Self::staff_rosters(&mut state));
             for (i, raw) in actions.actions_at_start.iter().enumerate() {
                 self.replay_action(&mut state, raw, shift.start, true, &mut changed, &mut stats)
                     .with_context(|| format!("shift {index} start action {}", i + 1))?;
+                ensure!(!enforce || self.options.daily.funds_available(&mut state),
+                    "shift {index}: crossed material floor at opening");
             }
             ensure!(
                 changed.len() == step.staff_rooms_changed
@@ -249,6 +268,18 @@ impl Model<'_> {
                         .is_none_or(|limit| changed.len() <= limit),
                 "shift {index}: staff count mismatch"
             );
+            if let Some(initial) = initial_staff {
+                let final_staff = Self::staff_rosters(&mut state);
+                for room in &changed {
+                    let before = &initial[room];
+                    let after = &final_staff[room];
+                    if before != after {
+                        stats.handovers.push(json!({
+                            "at": shift.start, "slot": room, "before": before, "after": after
+                        }));
+                    }
+                }
+            }
             staff_rooms += changed.len();
             if enforce && shift.can_plan() {
                 for room in &self.rooms {
@@ -260,16 +291,27 @@ impl Model<'_> {
                     }
                 }
             }
+            let trace_opening = stats.timeline.as_ref().map(|_| state.fork());
             self.tick(&mut state, shift.end)?;
+            if let (Some(trace), Some(opening)) = (&mut stats.timeline, trace_opening) {
+                trace.before_settlement(self, opening, &mut state, shift);
+            }
             let recovered = drone_balance(&mut state).saturating_sub(drones).max(0);
             stats.natural_drones_recovered =
                 stats.natural_drones_recovered.saturating_add(recovered);
             for (i, raw) in actions.operations_at_end.iter().enumerate() {
                 self.replay_action(&mut state, raw, shift.end, false, &mut changed, &mut stats)
                     .with_context(|| format!("shift {index} end action {}", i + 1))?;
+                ensure!(!enforce || self.options.daily.funds_available(&mut state),
+                    "shift {index}: crossed material floor at settlement");
             }
             let used = stats.drones_spent - spent;
             let left = drone_balance(&mut state);
+            if let Some(trace) = &mut stats.timeline {
+                trace.after_settlement(self, &mut state, shift, used);
+            }
+            ensure!(used == 0 || left >= self.options.daily.reserve_drones,
+                "shift {index}: crossed reserved drone stock");
             ensure!(
                 self.options
                     .max_drones_per_shift

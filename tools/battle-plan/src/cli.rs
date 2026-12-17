@@ -3,9 +3,15 @@
 mod atlas;
 #[path = "batch.rs"]
 mod batch;
+#[path = "workshop.rs"]
+mod workshop;
+#[path = "practice.rs"]
+mod practice;
+#[path = "session.rs"]
+mod session;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
-use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, run, serve};
+use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, serve};
 use crate::{
     Catalog, DISCLAIMER, Engine, Entry, FPS, Job, MODEL, Observation, Options, Plan, Prepared,
     Settings, Stage, World, read_file,
@@ -55,6 +61,9 @@ struct Cli {
     /// 自有干员列表或已脱敏的 troop.chars 快照；不传则使用基础属性满级池
     #[arg(long, global = true)]
     roster: Option<PathBuf>,
+    /// 显式满配试算：满级、满潜、满信赖，满级一技能及排序最前的满级常规模组
+    #[arg(long, global = true, conflicts_with = "roster")]
+    maxed: bool,
     /// 额外读取集成战略静态地图，不套用当局藏品、难度或主题加成
     #[arg(long, global = true)]
     rogue: bool,
@@ -151,6 +160,23 @@ enum Action {
         observation: Option<PathBuf>,
         #[arg(long)]
         budget_ms: Option<u64>,
+        /// 在搜索计时之外单独复演，输出换人候选、部署前费用和首漏复盘
+        #[arg(long)]
+        review: bool,
+        /// 首个模型可行解复验通过后即返回，未清场的近似解仍只用于诊断
+        #[arg(long)]
+        first_clear: bool,
+        /// 读取上一次的已验证方案；保留已有开局，在同阵容、同关卡尝试改进
+        #[arg(long, conflicts_with_all=["observation","lock_plan"])]
+        resume_plan: Option<PathBuf>,
+        /// 出现此标记文件时在候选边界停下并返回已复验的最好方案；不会修改标记
+        #[arg(long)]
+        pause_file: Option<PathBuf>,
+        /// 只从已验证、同身份方案的前缀继续，不更改锁定动作
+        #[arg(long, requires = "lock_through", conflicts_with = "observation")]
+        lock_plan: Option<PathBuf>,
+        #[arg(long, requires = "lock_plan")]
+        lock_through: Option<u32>,
         /// 首个零漏敌解通过后尝试删去多余部署与开技能，逐次重新复验
         #[arg(long)]
         compact: bool,
@@ -163,6 +189,8 @@ enum Action {
         #[command(flatten)]
         limits: Limits,
     },
+    /// 改动一条部署或技能，逐帧复演，不重新搜索或覆盖原方案
+    Adjust(workshop::Edit),
     /// 从本地资源重新加载关卡，按原时间戳严格复验单份结果
     Verify {
         #[command(flatten)]
@@ -170,6 +198,9 @@ enum Action {
         /// 不信任原报告，在同一模型下重新枚举并验证每个分支
         #[arg(long)]
         all_variants: bool,
+        /// 从已验证的本机存档方案生成普通演习输入，不连接或启动游戏
+        #[arg(long, conflicts_with = "all_variants")]
+        practice: bool,
     },
     /// 严格复验并在终端显示部署图与按帧操作表
     Show {
@@ -307,6 +338,7 @@ struct Solved {
     name: String,
     warnings: Vec<String>,
     max_base: bool,
+    maxed: bool,
     placements: usize,
     preparation_us: u64,
     elapsed_us: u64,
@@ -327,6 +359,8 @@ struct Solved {
     map: Vec<String>,
     frames_per_second: u32,
     guide: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<Value>,
     plan: Option<Plan>,
 }
 impl Solved {
@@ -339,6 +373,7 @@ impl Solved {
             name: e.name.clone(),
             warnings: vec![],
             max_base: false,
+            maxed: false,
             placements: 0,
             preparation_us: 0,
             elapsed_us: 0,
@@ -357,6 +392,7 @@ impl Solved {
             map: vec![],
             frames_per_second: FPS as u32,
             guide: vec![],
+            review: None,
             plan: None,
         }
     }
@@ -373,14 +409,19 @@ impl Solved {
         if let Some(v) = r.best {
             self.quality = Some(quality(v.quality));
             self.model_clear = v.quality.is_complete();
-            self.guide=v.plan.actions.iter().filter_map(|a|{
-                let op=prep.stage.ops.iter().find(|op|op.member.id==a.operator)?;
+            self.use_plan(&prep.stage, v.plan);
+        }
+    }
+    fn use_plan(&mut self, stage: &Stage, plan: Plan) {
+            self.guide=plan.actions.iter().filter_map(|a|{
+                let op=stage.ops.iter().find(|op|op.member.id==a.operator)?;
                 Some(json!({"tick":a.tick,"seconds":(a.tick as f64/FPS as f64*100.).round()/100.,
                     "name":op.name,"id":op.member.id,"phase":op.member.phase,"level":op.member.level,
+                    "potential_rank":op.member.potential_rank,"module":op.member.module,"tile":op.tile,
+                    "favor_points":op.member.favor_points,"attack":op.attack,"hp":op.hp,"defense":op.defense,
                     "cost":op.cost,"row":a.row,"col":a.col,"facing":a.facing,"skill":op.member.skill_level.filter(|l|*l>0).map(|_|op.member.skill.unwrap_or(1)),"skill_level":op.member.skill_level,"income_skill":op.income,"combat_skill":op.skill.as_ref().map(|v|v.id())}))
             }).collect();
-            self.plan = Some(v.plan);
-        }
+            self.plan = Some(plan);
     }
 }
 
@@ -390,19 +431,20 @@ fn solve(
     variant: Option<u64>,
     limits: Limits,
     ms: Option<u64>,
-    obs: Observation,
+    input: session::Input,
     compact: bool,
 ) -> Result<Solved> {
     let start = Instant::now();
     let b = budget(start, ms)?;
     let mut out = Solved::empty(e);
     out.max_base = c.roster().max_base;
+    out.maxed = c.roster().maxed;
     let prepared = Stage::load_variant(c, e, &b, variant).and_then(|s| Prepared::new(s, &b));
     let job = match prepared {
         Ok(p) => {
             out.warnings = p.stage.warnings.iter().cloned().collect();
             out.placements = p.placements();
-            Job::new(Arc::new(p), obs, limits.into(), &b)
+            Job::new(Arc::new(p), input.observation, limits.into(), &b)
         }
         Err(err) => {
             out.elapsed_us = micros(start.elapsed());
@@ -443,8 +485,11 @@ fn solve(
     };
     let prep = Arc::clone(job.prepared());
     out.preparation_us = micros(start.elapsed());
-    let mut engine = Engine::build(job, None, 0);
-    let mut r = run(&mut engine, &b, |_| {});
+    // Perfect plans would immediately stop the engine at the first replay.
+    // For comparison rounds keep those as the GUI baseline and try fresh seeds.
+    let prior = input.prior.as_ref().filter(|p|p.outcome.end != crate::End::Perfect);
+    let mut engine = Engine::build(job, prior, limits.seed);
+    let (mut r, reason) = session::search(&mut engine, &b, input.first_clear, input.pause);
     if compact
         && r.stop == Stop::Perfect
         && let Some(best) = &mut r.best
@@ -458,6 +503,7 @@ fn solve(
         r.overrun = b.deadline().map_or(Duration::ZERO, |d| d.elapsed());
     }
     out.finish(r, &prep);
+    if let Some(reason) = reason {out.stop=reason;}
     out.attempts = u64::from(engine.attempts());
     if let Some(err) = engine.last_error {
         out.reason = Some(err)
@@ -599,14 +645,14 @@ fn stream(prep: Arc<Prepared>, limits: Limits) -> Result<()> {
 pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
     let cli = Cli::parse_from(args);
     let started = Instant::now();
-    let c = Catalog::open(Settings {
+    let c = Catalog::open_with_mode(Settings {
         resources: &cli.resources,
         cache: &cli.cache,
         release: cli.release.as_deref(),
         game: cli.game.as_deref(),
         roster: cli.roster.as_deref(),
         rogue: cli.rogue,
-    })?;
+    }, cli.maxed)?;
     let cold = micros(started.elapsed());
     let action = cli.action.unwrap_or_else(|| Action::Solve {
         stage: DEFAULT_STAGE.into(),
@@ -614,6 +660,12 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         observation: None,
         budget_ms: None,
         compact: false,
+        review: false,
+        first_clear: false,
+        pause_file: None,
+        resume_plan: None,
+        lock_plan: None,
+        lock_through: None,
         out: None,
         sheet: false,
         limits: Limits { attempts: Options::default().attempts, seed: 0 },
@@ -622,7 +674,7 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         Action::Catalog { prefix, operators } => {
             let mut v = json!({"model":MODEL,"scope":DISCLAIMER,"catalog_us":cold,
                 "release":c.release,"version":c.version,"package":c.package_hash(),"coverage":c.inventory,
-                "roster_hash":c.roster().hash,"max_base":c.roster().max_base});
+                "roster_hash":c.roster().hash,"max_base":c.roster().max_base,"maxed":c.roster().maxed});
             if let Some(prefix) = prefix {
                 v["stages"] = json!(
                     c.entries
@@ -676,16 +728,42 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
             limits,
             compact,
             sheet,
+            review,
+            first_clear,
+            pause_file,
+            resume_plan,
+            lock_plan,
+            lock_through,
         } => {
-            let solved = solve(
+            let prior = resume_plan.as_deref().map(load_plan).transpose()?;
+            let obs = if let Some(plan)=&prior {
+                ensure!(plan.identity.stage == c.stage(&stage)?.id && plan.identity.variant==variant,
+                    "继续搜索时关卡或分支不符");
+                c.verify(plan, &Budget::unlimited())?;
+                plan.observation.clone()
+            } else if let (Some(path), Some(tick)) = (lock_plan, lock_through) {
+                let old = load_plan(&path)?;
+                ensure!(old.identity.stage == c.stage(&stage)?.id && old.identity.variant == variant,
+                    "锁定开局与当前关卡或分支不符");
+                let budget = Budget::unlimited();
+                let s = Stage::load_variant(&c, c.stage(&stage)?, &budget, variant)?;
+                old.checkpoint(&s, tick, &budget)?
+            } else {
+                get_obs(observation.as_deref())?
+            };
+            let mut solved = solve(
                 &c,
                 c.stage(&stage)?,
                 variant,
                 limits,
                 budget_ms,
-                get_obs(observation.as_deref())?,
+                session::Input {observation:obs, prior, first_clear, pause:pause_file},
                 compact,
             )?;
+            if review && let Some(plan) = &solved.plan {
+                let s = Stage::load_variant(&c, c.stage(&plan.identity.stage)?, &Budget::unlimited(), plan.identity.variant)?;
+                workshop::review(&s, &mut solved)?;
+            }
             if let Some(path) = out {
                 write_new(&path, &solved)?
             }
@@ -708,9 +786,10 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
                 print(&v)?;
             }
         }
+        Action::Adjust(edit) => print(&edit.apply(&c)?)?,
         Action::Verify {
             plan,
-            all_variants: true,
+            all_variants: true, ..
         } => {
             let p = plan.read(&c)?;
             let cert = crate::variants::verify_all(&c, &p, &Budget::unlimited())?;
@@ -720,16 +799,19 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         }
         Action::Verify {
             plan,
-            all_variants: false,
+            all_variants: false, practice,
         } => {
             let p = plan.read(&c)?;
             let b = Budget::unlimited();
             let s = c.verify(&p, &b)?;
-            print(
-                &json!({"verified":true,"client_verified":false,"scope":DISCLAIMER,
+            let mut result = json!({"verified":true,"client_verified":false,"scope":DISCLAIMER,
                 "identity":p.identity,"warnings":s.warnings,"actions":p.actions.len(),"skills":p.skills.len(),
-                "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())}),
-            )?
+                "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())});
+            if practice {
+                result["practice"] = practice::seal(&c, &s, &p,
+                    cli.roster.as_deref().context("演习需指定所选存档的 --roster 快照")?)?;
+            }
+            print(&result)?
         }
         Action::Show { plan } => {
             let p = plan.read(&c)?;

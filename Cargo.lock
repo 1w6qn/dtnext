@@ -436,6 +436,7 @@ dependencies = [
  "fs2",
  "md-5",
  "reqwest",
+ "ring",
  "rustix",
  "serde",
  "serde_json",
@@ -509,6 +510,7 @@ name = "dtnext-base-plan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "dtnext-data",
  "dtnext-json",
@@ -516,6 +518,7 @@ dependencies = [
  "dtnext-rules",
  "dtnext-state",
  "dtnext-store",
+ "flate2",
  "serde",
  "serde_json",
  "sha2",
@@ -530,6 +533,7 @@ dependencies = [
  "clap",
  "dtnext-json",
  "dtnext-log",
+ "flate2",
  "hdrhistogram",
  "http-body-util",
  "hyper",

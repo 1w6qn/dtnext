@@ -726,6 +726,9 @@ fn run_tool(
     transport: &dyn Transport,
     cancelled: Arc<AtomicBool>,
 ) -> Result<Value> {
+    if !tool.player_allowed(&arguments) {
+        bail!("此入口仅允许读取或预览。请通过 task_catalog → task_propose 生成草案，由玩家在本机工具箱确认。");
+    }
     let timeout = arguments["timeout_ms"].as_u64().unwrap_or(15000);
     arguments
         .as_object_mut()

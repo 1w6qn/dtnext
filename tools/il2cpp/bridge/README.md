@@ -28,8 +28,8 @@ Android 客户端已有 ARM64 兼容层：共享 IL2CPP/xLua 运行时、原生�
 编译和宿主测试通过不代表 Android 真机已通过；设备验收状态由该说明单独记录。
 
 支持本地 stdio MCP：`il2cpp-bridge.exe mcp`；`mcp --list-tools` 可离线查看工具目录。
-通过结构化接口读取游戏／插件／原生 UI 状态，管理配置与快捷键，操作现有战斗、MAA、RNG、
-公招和网络功能，并覆盖底层 IL2CPP 能力。接入配置与调用边界见 [MCP 说明](docs/mcp-2026-11-15.md)。
+通过结构化接口读取状态或预览；写操作只接受目录内的草案，由玩家在日常 → 任务队列核对。
+如需改设置或快捷键，请使用本机工具箱。接入配置与调用边界见 [MCP 说明](docs/mcp-2026-11-15.md)。
 
 网络监控已接入 HGSDK 使用的原生 Qt HTTP：配置开关、脱敏详情及 HAR/JSON 导出
 复用现有入口，CLI/MCP 可按 hgsdk-qt 筛选。正文与进程覆盖边界见
@@ -293,6 +293,8 @@ UIFollowSlider → Torappu.UI.UITextSlider`，所以 `UIUnitHUD` 上已经没有
 
 ### 游戏内原位信息与插件工具箱
 
+「战斗辅助 → 输出统计 · 原位预览」用原位布局算法演示字号、行距、对齐及相对击杀区的停靠；可直接点选。桌面插件页另提供按安装配置绘制的示意。统计依附击杀区，调速依附原按钮，选敌信息跟随血条；不可见时只允许退到原生敌人计数区。部署区底部 20% 预留，找不到安全位置则不显示，不移动原生按钮。单帧、双帧、按住、松开与推进只在确认的普通单人演习中开放；在线、代理、状态不明时原位控制只读，帧存档另需本机演习检查。
+
 **F8** 只显示或隐藏当前场景的插件信息。需要管理插件时，在游戏主页的设置入口旁点「工具箱」。
 工具箱使用原生设置里的内容区（电脑端「按键」、触屏端「其他」）；返回或切换分类即交还原有控件。
 不新增单独画布，也不再提供指令环、可拖动入口或计时器抽屉。
@@ -382,11 +384,11 @@ SocketNetwork 的覆盖范围与协议头见 [TCP 抓包说明](docs/tcp-capture
 数据来源、时间边界与验证范围见
 [公招辅助实现记录](docs/recruit-helper-2026-11-15.md)。
 
-自动公招由 `recruit_auto` automation／MCP 命令显式触发，默认 `dryRun=true`；
+`recruit_auto` 在 MCP 只能预览；本地 automation 默认 `dryRun=true`；
 只处理当前打开的一个普通公招槽位，不选特殊标签、不刷新、不使用加急许可。
 流程、失败模式与证据见[自动公招说明](docs/recruit-auto-2026-11-18.md)。
 
-`story_skip` automation／MCP 命令把运行中的原生剧情控制器切到 `QUICK_PLAY`，
+`story_skip` 本地 automation 命令把运行中的原生剧情控制器切到 `QUICK_PLAY`，
 关闭时恢复调用前模式；它只加速对白，不替玩家选择分支。
 `mission_claim` 与 `mail_action` 分别调用原生任务自动确认请求和邮件全部领取/删除入口；
 `checkin_claim` 在签到界面打开时提交原生签到请求。后者使用私有入口，版本变化时可能失效；
@@ -727,6 +729,7 @@ il2cpp-bridge plugin-config --check .\dtnext-plugins.json
 | [host.lua](lua/runtime/plugins/host.lua) | 每个实例一条记录，集中管理阶段、故障、资源清理与轮询时间 |
 | [catalog.lua](lua/runtime/plugins/catalog.lua) 和 [manager.lua](lua/runtime/plugins/manager.lua) | 绑定配置规范、工具箱目录与动作，保存设置并生成快照 |
 | [lifecycle.lua](lua/runtime/plugins/lifecycle.lua) | 入口替换、目录包依赖、回滚和关闭顺序 |
+| [tasks.lua](lua/runtime/plugins/tasks.lua) | 任务预演、执行互斥、玩家接管与回执 |
 
 新增内置插件时，在 `lua/builtin/<id>/main.lua` 返回实现 `enable/disable` 的实例。在源码清单登记入口及其辅助模块，在 [配置规范](src/plugin/config_schema.rs) 和工具箱目录登记设置。战斗子模块也只返回实例，加载器统一核对 ID 并注册，启停顺序由 `battleChildren` 决定。本地包实现 `start/stop`。回调抛错或显式返回 `false, reason` 均表示失败。停用失败时保留实例与依赖，清理成功后才允许下一代接管。
 
@@ -746,6 +749,11 @@ il2cpp-bridge plugin-config --check .\dtnext-plugins.json
 `builtin/battle/replay/` 是操作重放，`checkpoints/` 是会话内帧检查点与预览，
 `telemetry/` 是观测事件和统计，`capture/` 是导出视频，`presentation/` 只管相应界面。
 
+### 玩家入口
+
+- 桌面「插件」可预览布局、逐项撤销，或直接打开[离线技能工坊](lua/plugins/local-skill-graph/README.md)。若游戏无法进入设置，先看[桌面安全模式与恢复范围](docs/overlay-ux-2026-11-18.md#启动异常时的桌面恢复)。
+- 游戏「工具箱 → 日常 → 任务队列」支持手动生成预览、确认、取消与接管。参见[任务回执与核对位置](docs/overlay-ux-2026-11-18.md#日常--任务队列)及 [MCP 权限边界](docs/mcp-2026-11-15.md)。
+
 ### 本地 Lua 包 v1
 
 ```text
@@ -759,7 +767,7 @@ local-clock/
 `plugin.json`（UTF-8 JSON）：
 
 ```json
-{"format":1,"id":"local-clock","version":"1.0.0","modules":["clock"]}
+{"format":1,"id":"local-clock","version":"1.0.0","modules":["clock"],"access":{"compatibility":"V080","reads":"本地时间","writes":"仅面板文字"}}
 ```
 
 - `id` 必须以 `local-` 开头，最多 48 字节，只用小写字母、数字、短横线。内置 ID `local-service` 为保留名。重载命令中的 ID 必须一致。`version` 为无前导零的三段整数。
@@ -767,7 +775,9 @@ local-clock/
 - 私有模块在 `modules` 显式声明（无模块填 `[]`，不需要 `lua/`）。每个模块是 `lua/<name>.lua`，名称最多 32 字节、以小写字母开头，余下可用小写字母、数字、下划线；保留名不可用。入口及模块可用 `require("clock")`，只解析已声明模块、按本次加载缓存，不跟随全局搜索路径；模块须返回非 nil。最多 16 个模块，全部源码加起来不超过 64 KiB。只接受普通文件、UTF-8 文本，不跟随包内链接，不支持压缩包。
 - 可选 `dependencies` 是本地插件 ID → 精确版本的对象，例如 `"dependencies":{"local-clock":"1.0.0"}`。最多 8 项，不能依赖自身。仓库安装会自动拉取依赖；运行时仍需先显式加载所需版本，再加载依赖它的插件。未声明该字段的包照常使用。
 - 插件可在返回表中提供 `exports` 表；依赖方使用 `dependency("local-clock")` 读取它。`DTNEXT_CONTEXT.plugin()` 和管理器的 `Instance()` 只返回内置插件或战斗子模块，本地包之间必须声明依赖。`require()` 仍只解析本包模块。已加载插件依赖某包时，宿主拒绝重载或卸载该包；整体结束时先停依赖方。提供方 `update` 报错后，仅依赖方的 `stop` 可继续使用该代仍在注册且无需清理的导出表，以便解除订阅。
-- 初次安装和热更新都先编译全部源文件、检查入口，然后才停止旧版。新版启动失败时先清理新版，清理成功后尝试恢复旧版并刷新导出表。清理失败会暂停更新并保留待清理实例，`plugin_list.localPlugins` 中的 `cleanupPending` 为真。有旧版时，`rollback` 列出其版本、摘要与依赖，两版依赖都保留。运行 `plugin-reload <id>` 可重试清理并恢复旧版。运行 `plugin-unload <id>` 只清理并卸载。列表也提供版本和内容 SHA-256。只运行信任的源码，包独立环境不能隔离权限。
+- 可选 `access` 的三个字段分别说明兼容范围、读取数据和写入影响，每项 1–50 个可打印字符；缺失按未知权限显示。声明不是沙箱。初次加载或**任何摘要变化**（包括版本、权限或代码变化）时只收取申请，不运行入口。先用 `plugin-check` 核对摘要，再到游戏设置 → 工具 → 本地插件确认。允许后 5 分钟内重新提交同一包，确认只消费一次，拒绝不影响当前版本。旧版桥不支持这一确认流程，需要同步更新本地运行时和 UI。
+- 本地插件页支持逐个停用、查看权限与错误、回滚到当前会话保留的上一版。依赖方未停用或旧版依赖已换代时不会强行回滚。安全模式停止本地包并清空待确认与回滚记录，退出不自动启用；不卸载原生 DLL、不切换服务。内置刷新异常暂停该项，不在后台反复执行。
+- 获得确认后，初次安装和热更新都先编译全部源文件、检查入口，然后才停止旧版。新版启动失败时先清理新版，清理成功后尝试恢复旧版并刷新导出表。清理失败会暂停更新并保留待清理实例，`plugin_list.localPlugins` 中的 `cleanupPending` 为真。有旧版时，`rollback` 列出其版本、摘要与依赖，两版依赖都保留。运行 `plugin-reload <id>` 可重试清理并恢复旧版。运行 `plugin-unload <id>` 只清理并卸载。列表也提供版本和内容 SHA-256。只运行信任的源码，包独立环境不能隔离权限。
 
 ```powershell
 il2cpp-bridge plugin-check .\local-clock

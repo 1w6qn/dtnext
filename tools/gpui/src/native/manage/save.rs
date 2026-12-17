@@ -10,6 +10,7 @@ pub(super) fn action(session: &Session, args: &Args) -> Result<Value> {
     let uid = args.req("Key")?;
     ensure!(identifier(uid, 64), "玩家 UID 无效。");
     let kind = args.req("Kind")?;
+    let hash = session.check_package(args)?;
     let route = format!("players/{uid}/backups");
     let mut data = match kind {
         "import-preview" | "import-create" | "import-replace" => {
@@ -49,6 +50,7 @@ pub(super) fn action(session: &Session, args: &Args) -> Result<Value> {
         _ => bail!("未知存档操作。"),
     };
     if !kind.ends_with("-preview") {
+        data["checkedPackage"] = json!(hash);
         data["saveAction"] = json!(kind);
         match session.get(&route) {
             Ok(list) => data["backupList"] = list,
@@ -79,9 +81,11 @@ fn rescue_backup(session: &Session, uid: &str) -> Result<String> {
 }
 
 fn import(session: &Session, args: &Args, uid: &str, mode: &str) -> Result<Value> {
+    let source = std::path::Path::new(args.req("SaveFile")?);
+    ensure!(os::plain(source), "请选择本机磁盘上的存档 JSON。");
     let path = backend::local(args.req("SaveFile")?)?;
     let bytes = backend::read_limit(&path, 8 * 1024 * 1024)
-        .context("请选择非 C 盘不超过 8 MiB 的存档 JSON。")?;
+        .context("请选择本机不超过 8 MiB 的存档 JSON。")?;
     ensure!(!bytes.is_empty(), "存档为空，请重新选择。");
     let hash = format!("{:x}", Sha256::digest(&bytes));
     let apply = mode != "preview";
@@ -188,17 +192,38 @@ pub(super) fn valid_slots(slots: &Value, full: bool) -> bool {
     })
 }
 
-fn squad_request(args: &Args, id: &str, verify: bool) -> Result<Value> {
+fn squad_request(
+    args: &Args,
+    id: &str,
+    verify: bool,
+    operation: &str,
+    hash: &str,
+) -> Result<(Value, bool)> {
     let session = Session::open(args, false)?;
     if verify {
+        let journal = session.partition("journeyOverview")?;
+        ensure!(
+            journal["contentHash"] == hash,
+            "不能确认本机服务版本，请刷新。"
+        );
+        let receipts = journal["receipts"]
+            .as_array()
+            .context("未能确认操作记录，请刷新。")?;
+        let committed = receipts
+            .iter()
+            .filter(|r| r["kind"] == "squad" && r["subject"] == id && r["action"] == operation)
+            .count()
+            == 1;
         let mut troop = session.partition("troop")?;
         ensure!(
             valid_slots(&troop["squads"][id]["slots"], false),
             "未找到可读的编队成员。"
         );
-        return Ok(troop["squads"][id]["slots"].take());
+        return Ok((troop["squads"][id]["slots"].take(), committed));
     }
-    let request = payload(args)?;
+    let mut request = payload(args)?;
+    request["operationId"] = json!(operation);
+    request["packageHash"] = json!(hash);
     ensure!(
         ["slots", "expectedMemberIds"].iter().all(|field| {
             request[*field]
@@ -209,14 +234,15 @@ fn squad_request(args: &Args, id: &str, verify: bool) -> Result<Value> {
     );
     let reply = session.post(&format!("players/1/squads/{id}"), &request)?;
     ensure!(
-        reply["squadId"]
-            .as_u64()
-            .is_some_and(|n| n.to_string() == id)
+        reply["operationId"] == operation
+            && reply["squadId"]
+                .as_u64()
+                .is_some_and(|n| n.to_string() == id)
             && reply["changed"] == true
             && valid_slots(&reply["slots"], true),
         "编队回执结构不正确。"
     );
-    Ok(reply)
+    Ok((reply, true))
 }
 
 pub(super) fn squad(args: &Args) -> Result<Value> {
@@ -228,17 +254,29 @@ pub(super) fn squad(args: &Args) -> Result<Value> {
         digits(id, 10) && digits(request, 20),
         "编队或请求标识无效。"
     );
+    let operation = args.req("OperationId")?;
+    let hash = args.req("PackageHash")?;
+    ensure!(
+        backend::hex64(hash)
+            && operation.len() == 32
+            && operation
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        "编队操作标识或内容包无效。"
+    );
     let verify = args.flag("Verify");
     ensure!(
         verify == args.get("RequestJson").is_none_or(|s| s.trim().is_empty()),
         "编队操作必须为提交或只读核对之一。"
     );
     // 请求中断时，服务端可能已提交，交给界面只读核对。
-    let (outcome, data) = match squad_request(args, id, verify) {
-        Ok(data) => (if verify { "read" } else { "saved" }, data),
-        Err(_) if verify => ("read-failed", Value::Null),
-        Err(e) if status(&e) == Some(StatusCode::CONFLICT) => ("conflict", Value::Null),
-        Err(_) => ("uncertain", Value::Null),
+    let (outcome, data, committed) = match squad_request(args, id, verify, operation, hash) {
+        Ok((data, committed)) => (if verify { "read" } else { "saved" }, data, committed),
+        Err(_) if verify => ("read-failed", Value::Null, false),
+        Err(e) if status(&e) == Some(StatusCode::CONFLICT) => ("conflict", Value::Null, false),
+        Err(_) => ("uncertain", Value::Null, false),
     };
-    Ok(json!({"requestId":request, "squadId":id, "outcome":outcome, "data":data}))
+    Ok(
+        json!({"requestId":request, "operationId":operation, "committed":committed, "squadId":id, "outcome":outcome, "data":data}),
+    )
 }

@@ -1,0 +1,31 @@
+{
+  "requests": [
+    {
+      "name": "readCommittedRoom",
+      "method": "POST",
+      "path": "/account/syncData",
+      "body": {
+        "platform": 2
+      },
+      "headers": [
+        "Accept-Encoding: gzip"
+      ],
+      "assertions": [
+        {
+          "kind": "equals",
+          "pointer": "/result",
+          "value": 0
+        },
+        {
+          "kind": "equals",
+          "pointer": "/user/building/roomSlots/slot_20/charInstIds",
+          "value": [
+            4,
+            -1,
+            -1
+          ]
+        }
+      ]
+    }
+  ]
+}

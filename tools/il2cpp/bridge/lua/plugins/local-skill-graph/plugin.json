@@ -6,5 +6,10 @@
     "graph",
     "native",
     "workflow"
-  ]
+  ],
+  "access": {
+    "compatibility": "V080 · 本机普通单人战斗",
+    "reads": "当前干员、技能、生命与可选目标",
+    "writes": "本机技能实例与战斗效果，可能影响正常结算"
+  }
 }

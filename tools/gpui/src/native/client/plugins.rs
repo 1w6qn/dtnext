@@ -213,9 +213,90 @@ fn rows(schema: &Value, config: &Config) -> Vec<Value> {
     rows
 }
 
-fn save(args: &Args, path: &Path, cli: &Path, schema: &Value) -> Result<bool> {
-    let id = args.req("PluginId")?;
-    let key = args.req("Key")?;
+fn active_modules(schema: &Value, doc: &Value) -> Vec<&'static str> {
+    [
+        "friend-login-time",
+        "frame-rate",
+        "postprocess",
+        "maa",
+        "stronghold-helper",
+        "battle",
+    ]
+    .into_iter()
+    .filter(|&id| {
+        let rule = &schema["plugins"][id]["enabled"];
+        rule["type"] == "bool" && current(&doc["plugins"][id], "enabled", rule) == true
+    })
+    .collect()
+}
+
+fn pause_receipt(path: &Path, backup: &Path) -> Result<std::path::PathBuf> {
+    ensure!(
+        backup.is_dir() && os::plain(backup) && backup.canonicalize()? == backup,
+        "插件配置备份目录不安全，未改写。"
+    );
+    let dir = path.parent().context("插件目录无效")?;
+    let digest = Sha256::digest(path_text(dir).to_uppercase().as_bytes());
+    Ok(backup.join(format!("paused-{digest:x}.json")))
+}
+
+fn recovery(schema: &Value, config: &Config, path: &Path, backup: &Path) -> Option<Value> {
+    let active = active_modules(schema, &config.doc);
+    if !active.is_empty() {
+        return Some(json!({"mode":"pause","ids":active}));
+    }
+    // 仅允许恢复同一安装、同一次停用的模块，范围从校验过的原配置重新推导。
+    let receipt = pause_receipt(path, backup).ok()?;
+    if !os::plain(&receipt) {
+        return None;
+    }
+    let receipt = backend::read_json(&receipt, 2048).ok()?;
+    if receipt["version"] != 1 || receipt["after"] != config.revision {
+        return None;
+    }
+    let before = receipt["before"].as_str()?;
+    let doc = if before == "default" {
+        json!({"version":1,"plugins":{}})
+    } else {
+        if !backend::hex64(before) {
+            return None;
+        }
+        let file = backup.join(format!("plugins-{before}.json"));
+        if !os::plain(&file) {
+            return None;
+        }
+        let bytes = backend::read_limit(&file, MAX).ok()?;
+        if format!("{:x}", Sha256::digest(&bytes)) != before {
+            return None;
+        }
+        dtnext_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()?
+    };
+    if doc["version"] != schema["version"] || !doc["plugins"].is_object() {
+        return None;
+    }
+    let ids = active_modules(schema, &doc);
+    (!ids.is_empty() && receipt["modules"] == ids.join(","))
+        .then(|| json!({"mode":"restore","ids":ids}))
+}
+
+fn set_option(group: &mut Value, key: &str, value: Value) -> Result<()> {
+    if let Some(enabled) = group.as_bool() {
+        *group = json!({"enabled":enabled});
+    }
+    ensure!(
+        group.is_null() || group.is_object(),
+        "插件配置格式不支持编辑。"
+    );
+    group[key] = value;
+    Ok(())
+}
+
+fn save(
+    args: &Args,
+    path: &Path,
+    cli: &Path,
+    schema: &Value,
+) -> Result<(&'static str, Option<Value>)> {
     let value: Value = dtnext_json::from_str(args.req("ValueJson")?)?;
     let revision = args.req("Revision")?;
     let backup = args.repo().join("run/native-gpui/plugin-backups");
@@ -223,19 +304,6 @@ fn save(args: &Args, path: &Path, cli: &Path, schema: &Value) -> Result<bool> {
         (revision == "default" || backend::hex64(revision))
             && same_path(Path::new(args.req("BackupDir")?), &backup),
         "插件配置请求无效。"
-    );
-    ensure!(
-        PLUGINS
-            .iter()
-            .any(|&(plugin, _, hint, options)| plugin == id
-                && hint.is_empty()
-                && (key == "enabled" || options.iter().any(|&(k, _)| k == key))),
-        "只能修改本页列出的插件选项。"
-    );
-    let rule = &schema["plugins"][id][key];
-    ensure!(
-        schema["plugins"][id]["enabled"]["type"] == "bool" && supported(rule),
-        "当前客户端桥不支持此选项。"
     );
     ensure!(
         os::processes("Arknights").is_empty(),
@@ -246,18 +314,59 @@ fn save(args: &Args, path: &Path, cli: &Path, schema: &Value) -> Result<bool> {
         before.revision == revision,
         "配置已变化。请重新读取插件列表再修改。"
     );
-    let group = &mut before.doc["plugins"][id];
-    if current(group, key, rule) == &value {
-        return Ok(false);
-    }
-    if let Some(enabled) = group.as_bool() {
-        *group = json!({"enabled":enabled});
-    }
-    ensure!(
-        group.is_null() || group.is_object(),
-        "插件配置格式不支持编辑。"
-    );
-    group[key] = value;
+
+    let receipt = pause_receipt(path, &backup)?;
+    let mut paused = None;
+    let result = if let Some(mode) = args.get("Recovery") {
+        ensure!(
+            args.get("PluginId").is_none() && args.get("Key").is_none(),
+            "安全模式不能混合其他配置修改。"
+        );
+        let expected = recovery(schema, &before, path, &backup)
+            .context("恢复范围已变化，请重新读取插件列表。")?;
+        ensure!(
+            expected["mode"] == mode && expected["ids"] == value,
+            "恢复范围与预览不符，未改写。"
+        );
+        let ids: Vec<String> = serde_json::from_value(value)?;
+        for id in &ids {
+            set_option(
+                &mut before.doc["plugins"][id],
+                "enabled",
+                json!(mode == "restore"),
+            )?;
+        }
+        if mode == "pause" {
+            paused = Some(ids.join(","));
+            ("已停用所列可选模块，下次启动生效，可在此恢复。", None)
+        } else {
+            ("已恢复此前暂停的模块，下次启动生效。", None)
+        }
+    } else {
+        let id = args.req("PluginId")?;
+        let key = args.req("Key")?;
+        ensure!(
+            PLUGINS
+                .iter()
+                .any(|&(plugin, _, hint, options)| plugin == id
+                    && hint.is_empty()
+                    && (key == "enabled" || options.iter().any(|&(k, _)| k == key))),
+            "只能修改本页列出的插件选项。"
+        );
+        let rule = &schema["plugins"][id][key];
+        ensure!(
+            schema["plugins"][id]["enabled"]["type"] == "bool" && supported(rule),
+            "当前客户端桥不支持此选项。"
+        );
+        let group = &mut before.doc["plugins"][id];
+        let old = current(group, key, rule);
+        if old == &value {
+            return Ok(("配置没有变化。", None));
+        }
+        let undo = json!({"id":id, "key":key, "value":old});
+        set_option(group, key, value)?;
+        ("已保存，下次启动游戏时生效。", Some(undo))
+    };
     ensure!(
         dtnext_json::fits_depth(&before.doc, 100),
         "插件配置嵌套层数超过上限。"
@@ -282,6 +391,21 @@ fn save(args: &Args, path: &Path, cli: &Path, schema: &Value) -> Result<bool> {
             "备份与原配置不符，未改写。"
         );
     }
+
+    if let Some(ids) = paused {
+        ensure!(
+            !receipt.try_exists()?
+                || (receipt.is_file() && os::plain(&receipt) && receipt.metadata()?.len() <= 2048),
+            "无法验证安全模式回执，未改写。"
+        );
+        let after = format!("{:x}", Sha256::digest(&bytes));
+        crate::native::atomic(
+            &receipt,
+            &serde_json::to_vec(
+                &json!({"version":1,"before":revision,"after":after,"modules":ids}),
+            )?,
+        )?;
+    }
     ensure!(
         os::processes("Arknights").is_empty() && read(path)?.revision == revision,
         "配置或客户端状态已变化，未改写。"
@@ -292,7 +416,7 @@ fn save(args: &Args, path: &Path, cli: &Path, schema: &Value) -> Result<bool> {
         temp.persist_noclobber(path)
     }
     .map_err(|e| e.error)?;
-    Ok(true)
+    Ok(result)
 }
 
 pub(super) fn settings(args: &Args) -> Result<Value> {
@@ -319,21 +443,31 @@ pub(super) fn settings(args: &Args) -> Result<Value> {
     if config.bytes.is_some() {
         validate(&cli, &path)?;
     }
-    let mut change = "";
-    if ["PluginId", "Key", "ValueJson", "Revision", "BackupDir"]
-        .iter()
-        .any(|k| args.get(k).is_some())
+    let (change, undo) = if [
+        "PluginId",
+        "Key",
+        "ValueJson",
+        "Revision",
+        "BackupDir",
+        "Recovery",
+    ]
+    .iter()
+    .any(|k| args.get(k).is_some())
     {
         let changed = with_plugin_lock(&path, || save(args, &path, &cli, &schema))?;
         config = read(&path)?;
-        change = if changed {
-            "已保存，下次启动游戏时生效。"
-        } else {
-            "配置没有变化。"
-        };
-    }
+        changed
+    } else {
+        ("", None)
+    };
+    let preset = recovery(
+        &schema,
+        &config,
+        &path,
+        &args.repo().join("run/native-gpui/plugin-backups"),
+    );
     Ok(
         json!({"path":path_text(&game),"running":!os::processes("Arknights").is_empty(),
-        "rows":rows(&schema,&config),"revision":config.revision,"change":change}),
+        "recovery":preset,"undo":undo,"rows":rows(&schema,&config),"revision":config.revision,"change":change}),
     )
 }

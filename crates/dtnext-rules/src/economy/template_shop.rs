@@ -24,6 +24,7 @@ mod act44side;
 mod act45side;
 pub(crate) mod act46side;
 mod mainss;
+mod preview;
 
 pub use act38side::refresh_firework_exchange;
 
@@ -370,9 +371,7 @@ pub fn purchase_template_shop_good(
     now: i64,
     purchase: &TemplateShopPurchase,
 ) -> Result<BuyOutcome, RuleError> {
-    tables.buy_good(
-        player.state, package, now, &purchase.shop_id, &purchase.good_id, purchase.count,
-    )
+    tables.buy_good(player.state, package, now, purchase, None)
 }
 
 impl TemplateShopTables {
@@ -381,10 +380,12 @@ impl TemplateShopTables {
         state: &mut PlayerState,
         package: Option<&Package>,
         now: i64,
-        shop_id: &str,
-        good_id: &str,
-        count: i64,
+        purchase: &TemplateShopPurchase,
+        mut preview: Option<&mut preview::Quote>,
     ) -> Result<BuyOutcome, RuleError> {
+        let shop_id = purchase.shop_id.as_str();
+        let good_id = purchase.good_id.as_str();
+        let count = purchase.count;
         if !(1..=i64::from(i32::MAX)).contains(&count) {
             return Err(purchase_rejected());
         }
@@ -539,6 +540,13 @@ impl TemplateShopTables {
         }
         let entry = shop_entry(&mut root, shop_id);
         if !group_unlocked(entry, shop, group_id, now) {
+            if let Some(view) = preview.as_deref_mut() {
+                view.status = if group["endTime"].as_i64().is_some_and(|t| t > 0 && now > t) {
+                    "分组已结束"
+                } else if group["startTime"].as_i64().is_some_and(|t| t > now) {
+                    "分组未开放"
+                } else { "先兑完前一组" };
+            }
             return Err(purchase_rejected());
         }
         let currency = crate::act44side::currency_for_shop(shop_id);
@@ -563,6 +571,10 @@ impl TemplateShopTables {
             coin
         };
         let mut rewards = Vec::new();
+        if let Some(view) = preview.as_deref_mut() {
+            view.balance = Some(coin);
+            view.status = "条件未满足";
+        }
         let (price, progress, bought) = match good.get("goodType").and_then(Value::as_str) {
             Some("PROGRESS") => {
                 // 原生阶梯详情每次只购买一档；info 不记录阶梯次数。
@@ -592,6 +604,13 @@ impl TemplateShopTables {
                 }
                 let (mut order, consumed) = progress_state(entry, progress_id);
                 if consumed != 0 {
+                    if consumed == 1 {
+                        if let Some(view) = preview.as_deref_mut() {
+                            view.status = "已兑完";
+                            view.redeemed = Some(tiers.len() as i64);
+                            view.limit = view.redeemed;
+                        }
+                    }
                     return Err(purchase_rejected());
                 }
                 if firework_edition == Some(crate::act38side::ORIGINAL)
@@ -622,6 +641,12 @@ impl TemplateShopTables {
                     .next()
                     .copied();
                 let price = configured_price(tier)?;
+                if let Some(view) = preview.as_deref_mut() {
+                    view.redeemed = Some(orders.range(..order).count() as i64);
+                    view.limit = Some(orders.len() as i64);
+                    view.item = tier["item"]["id"].as_str().map(str::to_owned);
+                    view.units = tier["item"]["count"].as_i64();
+                }
                 rewards
                     .push(item_bundle(tier.get("item").ok_or_else(|| {
                         RuleError::internal("模板商店阶梯奖励缺失")
@@ -638,6 +663,11 @@ impl TemplateShopTables {
             }
             Some("NORMAL") => {
                 let bought = bought_count(entry, good_id);
+                if let Some(view) = preview.as_deref_mut() {
+                    view.redeemed = Some(bought);
+                    view.limit = good["availCount"].as_i64().filter(|v| *v > 0);
+                    if view.limit.is_some_and(|n| bought >= n) { view.status = "已兑完"; }
+                }
                 let Some(total) = bought
                     .checked_add(count)
                     .filter(|total| bought >= 0 && *total <= i64::from(i32::MAX))
@@ -662,6 +692,7 @@ impl TemplateShopTables {
                     .as_ref()
                     .is_some_and(|shop| shop.owned(state, &reward))
                 {
+                    if let Some(view) = preview.as_deref_mut() { view.status = "已经拥有"; }
                     return Err(purchase_rejected());
                 }
                 if shop_id == act42side_economy::ORIGINAL_SHOP
@@ -669,21 +700,27 @@ impl TemplateShopTables {
                     && state
                         .get_i64(&["skin", "characterSkins", &reward.id])
                         .is_some_and(|owned| owned > 0)
-
                 {
+                    if let Some(view) = preview.as_deref_mut() { view.status = "已经拥有"; }
                     return Err(purchase_rejected());
                 }
-                if (matches!(shop_id, act44side::ORIGINAL_SHOP | crate::arkodc::SHOP_ID | crate::act55side::SHOP)
+                let unique_skin = (matches!(shop_id, act44side::ORIGINAL_SHOP | crate::arkodc::SHOP_ID | crate::act55side::SHOP)
                     || (firework_edition == Some(crate::act38side::ORIGINAL)
                         && reward.id == act38side::PERFUMER_SKIN))
-                    && reward.item_type == "CHAR_SKIN"
-                    && (count != 1
+                    && reward.item_type == "CHAR_SKIN";
+                if unique_skin && (count != 1
                         || state
                             .get_i64(&["skin", "characterSkins", &reward.id])
                             .unwrap_or_default()
                             > 0)
                 {
+                    if let Some(view) = preview.as_deref_mut() { view.status = "已经拥有"; }
                     return Err(purchase_rejected());
+                }
+                if let Some(view) = preview.as_deref_mut() {
+                    let bound = i64::from(i32::MAX);
+                    let cap = if avail > 0 { avail.min(bound) } else { bound };
+                    view.maximum = if unique_skin { 1 } else { (cap - bought).min(bound / reward.count) };
                 }
                 let Some(amount) = reward
                     .count
@@ -709,7 +746,12 @@ impl TemplateShopTables {
             }
             _ => return Err(RuleError::internal("模板商店商品类型无效")),
         };
+        if let Some(view) = preview.as_deref_mut() {
+            view.price = Some(price);
+            if price > 0 { view.maximum = view.maximum.min(coin / price); }
+        }
         let Some(remaining) = coin.checked_sub(price).filter(|coin| *coin >= 0) else {
+            if let Some(view) = preview.as_deref_mut() { view.status = "余额不足"; }
             return Err(purchase_rejected());
         };
         if let [reward] = rewards.as_slice() {
@@ -818,6 +860,11 @@ impl TemplateShopTables {
                 })
                 .collect();
         }
+        // A quote never grants items, updates stock, records medals or writes a receipt.
+        if let Some(view) = preview {
+            view.status = "可兑换";
+            return Ok(BuyOutcome { items: Vec::new() });
+        }
         let mainss_items = match (&mainss_rewards, package, rewards.as_slice()) {
             (Some(shop), Some(package), [reward]) => shop.grant(state, package, now, reward)?,
             _ => None,
@@ -867,6 +914,15 @@ impl TemplateShopTables {
         if let (Some(package), Some(activity_id)) = (package, story_shop) {
             crate::system_push::settle_activity_medals(state, package, now, activity_id)?;
         }
+        crate::battle::journey::record(state, crate::battle::journey::Receipt {
+            at: now, kind: "shop".into(), subject: format!("{shop_id}/{good_id}"),
+            action: format!("兑换 {count} 份 · 消耗 {price}"),
+            amounts: vec![("活动代币".into(),coin,remaining)],
+            gifts: items.iter().filter_map(|row| Some((
+                row["id"].as_str()?.to_owned(), row["count"].as_i64()?,
+            ))).collect(),
+            ..Default::default()
+        })?;
         Ok(BuyOutcome { items })
     }
 

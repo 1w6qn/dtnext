@@ -4,6 +4,8 @@
 
 ## 怎样使用
 
+玩家反馈先按[完整任务复现与归类](player-feedback.md)处理。
+
 先找到目标域的报告，复用已有依据，读取本轮涉及的问题即可。用户要求审计或客户端联调时，再按[按需流程](workflow.md)选择最短操作路径。历史报告提到的 PowerShell 联调工具已移除，复核时参照[手工用例设计](workflow.md#设计路由验收用例)。
 
 [PC 2.7.91 路由索引](client-route-index.csv)是历史取证表：原生方法和 RVA 只对应当时的客户端，Rust 行号也不是现行源码定位。查现行实现时，用路由路径在 [端点清单](../../contracts/endpoints/) 找到处理器名，再在 [服务端分发目录](../../crates/dtnext-net/src/server/) 搜索该处理器。

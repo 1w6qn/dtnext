@@ -66,14 +66,36 @@ pub(crate) struct Metrics {
     orundum_materials_spent: BTreeMap<String, i64>,
 }
 
+impl super::Model<'_> {
+    /// 手工补记可使用在可排班房间内或空闲的干员，不能调走训练室等计划外房间的成员。
+    pub(super) fn staff_classes(&self, opening: &PlayerState) -> BTreeMap<i64, String> {
+        let mut state = opening.fork();
+        let excluded: BTreeSet<_> = Self::staff_rosters(&mut state)
+            .into_iter()
+            .filter(|(slot, _)| !self.rooms.iter().any(|room| &room.id == slot))
+            .flat_map(|(_, ids)| ids)
+            .collect();
+        state.object_keys(&["building", "chars"]).unwrap_or_default()
+            .into_iter()
+            .filter_map(|key| {
+                let id = key.parse::<i64>().ok()?;
+                if id <= 0 || excluded.contains(&id) { return None; }
+                let ch = state.get_str(&["troop", "chars", &key, "charId"])?;
+                let role = dtnext_rules::char_profession(self.package, &ch).unwrap_or_default();
+                Some((id, role))
+            }).collect()
+    }
+}
+
 impl Node {
     pub(super) fn assigned_names(
         &self,
         snapshot: &PlayerState,
         package: &Package,
+        selectable: impl Iterator<Item = i64>,
     ) -> BTreeMap<i64, String> {
         let mut state = snapshot.fork();
-        let ids: BTreeSet<_> = self
+        let mut ids: BTreeSet<_> = self
             .steps
             .iter()
             .flat_map(|step| &step.actions.actions_at_start)
@@ -82,6 +104,11 @@ impl Node {
             .filter_map(Value::as_i64)
             .filter(|&id| id > 0)
             .collect();
+        ids.extend(selectable);
+        // 下岗人员不一定出现在任一进驻命令中。
+        for roster in super::Model::staff_rosters(&mut state).values() {
+            ids.extend(roster.iter().copied().filter(|&id| id > 0));
+        }
         ids.into_iter()
             .filter_map(|id| {
                 let character = state.get_str(&["troop", "chars", &id.to_string(), "charId"])?;
@@ -123,12 +150,18 @@ impl Node {
     }
 
     pub(super) fn json(&self, hours: i64) -> Value {
+        self.period_json(hours * 3600)
+    }
+
+    pub(super) fn period_json(&self, seconds: i64) -> Value {
+        let hours = seconds as f64 / 3600.;
         json!({
-            "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours as f64,
-            "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours as f64,
+            "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours,
+            "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours,
             "netOrundum": self.orundum, "orundumMaterialsSpent": self.orundum_materials_spent,
             "endGoldBars": self.bars, "ordersDelivered": self.orders,
             "decisionActions": self.changes, "dronesSpent": self.drones,
+            "workload": self.metrics(),
             "naturalDronesRecovered": self.recovered, "shifts": self.steps
         })
     }

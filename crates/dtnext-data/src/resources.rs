@@ -1,4 +1,7 @@
 //! 不可变资源发布。current.json 只保存 release.json 的 SHA-256，校验后才供启动使用。
+mod storage;
+pub use storage::share_candidate_files;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};

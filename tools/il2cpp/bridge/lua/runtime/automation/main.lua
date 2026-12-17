@@ -272,6 +272,7 @@ handlers.battle_action=function(p)
   if not controller or not alive(controller) then fail('no active battle') end
   if (p.action=='speed3' and get(item.options,'allow3x')~=true) or (p.action=='speed16' and get(item.options,'allow16x')~=true) then fail('requested custom speed is not enabled') end
   local accepted,err=safeCall('battle action',item.action,item,p.action)
+  if accepted==false then fail(err or 'battle control unavailable in current scene') end
   if p.action=='speed32' and accepted~=true then fail(err or '32x was not accepted') end
   return {accepted=true,action=p.action,state=handlers.battle_state({})}
 end
@@ -647,6 +648,48 @@ local function playerRoot()
   if not ok then return nil,'玩家数据读取失败：'..tostring(root) end
   if not root then return nil,'玩家数据尚未就绪' end
   return root
+end
+-- Local-only object identity binds a reviewed task to its current player.
+-- This context is never returned by an automation command.
+function A.taskContext(id)
+  local root,why=playerRoot()
+  if not root then fail(why) end
+  local status=get(root,'status')
+  local uid=get(status,'uid') or get(get(get(get(CS.Torappu,'Network'),'Networker'),'instance'),'uid')
+  if not status or uid==nil or tostring(uid)=='' then fail('当前档案身份不可确认') end
+  local context={root=root,uid=uid}
+  if id=='mail' or id=='checkin' then
+    local state=activeState(id=='mail' and CS.Torappu.UI.Home.HomeMailState or CS.Torappu.UI.Home.HomeCheckInState)
+    if state and get(state,'isResumed')==true then context.page=state
+    else
+      context.handoff=id=='mail' and '打开原生邮箱，核对附件后手动点「全部领取」'
+        or '打开原生签到界面，核对当天奖励后手动签到'
+    end
+  elseif id=='recruit' then
+    local slot=recruitContext()
+    if not slot then
+      context.handoff='打开原生公招槽位，设为 9 小时，在费用旁点击公招预演'
+      return context
+    end
+    local preview=recruitAuto({dryRun=true,durationSeconds=32400,minRarity=4},slot)
+    if not slot.owner or not slot.bean or not preview.minRarity or #preview.offeredSpecialTagIds~=0
+      or slot.slotId~=preview.slotId then fail('特殊标签、无可用组合或公招槽已变化，请手动选择') end
+    context.owner=slot.owner;context.bean=slot.bean;context.slotId=slot.slotId
+    context.offered=table.concat(preview.offeredTagIds,',')
+    table.sort(preview.targetTagIds)
+    context.tags=table.concat(preview.targetTagIds,',')
+    context.labels=table.concat(preview.targetTagNames,' / ')
+    context.selection=table.concat(preview.selectedTagIds,',')
+    context.duration=preview.currentDurationSeconds
+    context.balance=get(status,'gold')
+    if type(slot.slotId)~='number' or context.duration~=32400 then fail('请先将原生公招时长设为 9 小时，核对费用再试') end
+    if #preview.targetTagNames~=#preview.targetTagIds or not utf8.len(context.labels)
+      or utf8.len(context.labels)>32 or context.labels:find('[%c<>]') then fail('无法完整显示标签，请手动核对') end
+    context.licenses=get(status,'recruitLicense')
+    if type(context.licenses)~='number' or context.licenses<1 then fail('招聘许可不足或不可确认') end
+    if #context.labels==0 then context.labels='无标签' end
+  end
+  return context
 end
 local function recruitSlotCounts(recruit)
   local normal=recruit and get(recruit,'normal')
@@ -1756,6 +1799,11 @@ local function target(p,extra,kinds)
   if #found.nodes~=1 then fail('UI selector must match exactly one object; matched '..#found.nodes) end
   local node=found.nodes[1]; if not node.active then fail('UI target is inactive') end
   local go=node.go
+  local overlay=DTNEXT_OVERLAY
+  if overlay and ((overlay.visible and (overlay.selected=='task-queue' or overlay.selected=='local-panels'))
+    or (overlay.inline and overlay.inline.view and overlay.inline.view['task-recruit'])) then
+    fail('请由玩家本人在工具箱核对，自动化不能操作授权与任务确认页')
+  end
   for _=1,25 do
     for _,kind in ipairs(kinds) do
       local item=component(go,uiKind(kind))
@@ -1865,12 +1913,31 @@ handlers.ui_check=function(p)
   end
   return out
 end
+handlers.task_catalog=function(p)
+  fields(p,{})
+  return assert(DTNEXT_TASKS,'任务模块未就绪').catalog()
+end
+handlers.task_propose=function(p)
+  fields(p,{capability=true,requestId=true})
+  stringValue(p.capability,'capability',48);stringValue(p.requestId,'requestId',64)
+  local draft,why=assert(DTNEXT_TASKS,'任务模块未就绪').propose(p.capability,p.requestId)
+  if not draft then fail(why) end
+  return draft
+end
+handlers.task_receipts=function(p)
+  fields(p,{ticket=true})
+  return assert(DTNEXT_TASKS,'任务模块未就绪').receipts(integer(p.ticket,1,2147483647,'ticket'))
+end
 handlers.capabilities=function(p) fields(p,{}); return {commands=array(A.commands),structured=true,screenshots=false} end
 A.commands={}; for name in pairs(handlers) do A.commands[#A.commands+1]=name end; table.sort(A.commands)
-function A.dispatch(command,params)
+function A.dispatch(command,params,manual)
   local handler=handlers[command]
   if not handler then fail('unknown automation command: '..tostring(command)) end
-  local result=handler(params or {})
+  local args=params or {}
+  local result
+  if DTNEXT_TASKS then
+    result=DTNEXT_TASKS.dispatch(command,args,function() return handler(args) end,manual==true)
+  else result=handler(args) end
   return data(result)
 end
 DTNEXT_AUTOMATION=A

@@ -1,5 +1,7 @@
 //! The shell owns only navigation and presentation. A shortcut always opens the
 //! same page as its full route; never let it submit a job or change a save.
+mod receipts;
+pub(crate) use receipts::feedback_build;
 use gpui::{
     Context, Div, FontWeight, ParentElement, Pixels,
     Styled, Window, div, prelude::FluentBuilder, px,
@@ -25,7 +27,10 @@ pub(crate) enum Bar {
 
 #[derive(Default)]
 pub(crate) struct Workspace {
+    pub(crate) ledger: receipts::Ledger,
     trail: Vec<Page>,
+    last: std::collections::BTreeMap<Page, Page>,
+    pub(crate) scrolls: std::collections::BTreeMap<usize, gpui::ScrollHandle>,
     pub(crate) report: Option<Page>,
     pub(crate) bar: Bar,
     pub(crate) width: f32,
@@ -35,7 +40,9 @@ pub(crate) struct Workspace {
 impl Workspace {
     pub(crate) fn enter(&mut self, from: Page, to: Page) {
         self.report = None;
+        self.ledger.close();
         if from == to { return; }
+        if from != Page::Tools { self.last.insert(from.section(), from); }
         if let Some(index) = self.trail.iter().position(|&page| page == to) {
             self.trail.truncate(index);
         } else {
@@ -94,32 +101,63 @@ impl Page {
 }
 
 impl Desktop {
-    pub(crate) fn sections(&self) -> [Page; 5] {
+    pub(crate) fn sections(&self) -> &'static [Page] {
         if self.management_only {
-            [Page::Releases, Page::Server, Page::SaveLibrary, Page::Backups, Page::Planner]
+            &[Page::Releases, Page::Server, Page::SaveLibrary, Page::Backups, Page::Planner]
         } else {
-            [Page::Tools, Page::Launch, Page::SaveLibrary, Page::History, Page::Official]
+            &[Page::Launch, Page::Planner, Page::Replay, Page::Settings]
         }
     }
 
-    fn choose_root(&mut self, page: Page, cx: &mut Context<Self>) {
+    fn scene_name(&self, page: Page) -> &'static str {
+        if self.management_only { return page.title(); }
+        match page {
+            Page::Launch => "玩",
+            Page::Planner => "规划",
+            Page::Replay => "记录",
+            Page::Settings => "设置",
+            _ => page.title(),
+        }
+    }
+
+    fn scene_pages(&self) -> &'static [Page] {
+        match self.page.section() {
+            Page::Launch => &[Page::Launch, Page::SaveLibrary, Page::History, Page::Story, Page::Friends],
+            Page::Planner => &[Page::Planner, Page::Solve],
+            Page::Replay => &[Page::Replay, Page::Official, Page::Backups],
+            _ => &[Page::Settings, Page::Client, Page::Releases, Page::Server, Page::Versions, Page::Maintenance],
+        }
+    }
+
+    fn choose_root(&mut self, scene: Page, cx: &mut Context<Self>) {
+        let page = if self.management_only || scene == self.page.section() || scene == Page::Launch {
+            scene
+        } else {
+            self.workspace.last.get(&scene).copied().filter(|p| p.section() == scene).unwrap_or(scene)
+        };
         self.finder.close();
         self.workspace.report = None;
-        if page == Page::SaveLibrary {
-            self.open_save_section(crate::pages::saves::Section::Status, cx);
-        } else {
-            self.navigate(page, cx);
-        }
+        self.navigate(page, cx);
         self.workspace.trail.clear();
         cx.notify();
     }
 
     pub(crate) fn active_section(&self) -> Page {
-        if self.management_only || self.page == self.page.section() {
-            return self.page;
+        if self.management_only { self.page } else { self.page.section() }
+    }
+
+    fn target_caption(&self) -> String {
+        use crate::pages::remote_launch::LaunchTarget;
+        let slot = self.profiles.active();
+        if self.management_only || self.connections.target == LaunchTarget::Local {
+            if self.profile_error.is_some() { return "本机 · 存档不可读".into(); }
+            let kind = if slot.official_origin("1").is_some() { "官服副本" }
+                else if slot.template.maxed() { "演习档" } else { "普通档" };
+            if self.workspace.width < 485. { return format!("本机 · {kind}"); }
+            return format!("本机私服 · {kind}");
         }
-        self.workspace.trail.iter().rev().copied().find(|page| page.section() == *page)
-            .unwrap_or_else(|| self.page.section())
+        if self.connections.target == LaunchTarget::Official { "官服 · 原客户端".into() }
+        else { "第三方服".into() }
     }
 
     fn navigation_tab(&self, page: Page, cx: &Context<Self>) -> Button {
@@ -134,7 +172,7 @@ impl Desktop {
             .child(div().whitespace_nowrap().text_sm()
                 .text_color(ink)
                 .when(selected, |t| t.font_weight(FontWeight::BOLD))
-                .child(page.title()))
+                .child(self.scene_name(page)))
             .on_click(cx.listener(move |ui, _, _, cx| ui.choose_root(page, cx)))
     }
 
@@ -156,7 +194,7 @@ impl Desktop {
         let menu = self.workspace.bar == Bar::Menu;
         let wide = self.workspace.bar == Bar::Wide;
         let short = self.workspace.height < 510.;
-        let entry = if self.management_only { Page::Releases } else { Page::Tools };
+        let entry = if self.management_only { Page::Releases } else { Page::Launch };
         let brand = if self.management_only { "本机管理" } else { "DTNext" };
         let body = div().flex().w_full().max_w(px(1320.)).min_w_0().items_center().gap_1()
             .px(px(if wide { 22. } else { 10. }))
@@ -168,11 +206,11 @@ impl Desktop {
                     .child(div().text_base().font_weight(FontWeight::BOLD).text_color(p.text).child(brand)))
                 .on_click(cx.listener(move |ui, _, _, cx| ui.choose_root(entry, cx))))
             .when(!menu, |bar| bar.child(div().mx_2().h(px(18.)).w(px(1.)).bg(p.border.opacity(0.45)))
-                .children(self.sections().map(|page| self.navigation_tab(page, cx))))
+                .children(self.sections().iter().map(|&page| self.navigation_tab(page, cx))))
             .when(menu, |bar| {
-                let choices = self.sections().into_iter().map(|p| (p, p.title().to_owned(), true)).collect();
+                let choices = self.sections().iter().map(|&p| (p, self.scene_name(p).to_owned(), true)).collect();
                 let active = self.active_section();
-                bar.child(secondary_menu("sections", format!("{} ▾", active.title()), choices, Some(active), cx,
+                bar.child(secondary_menu("sections", format!("{} ▾", self.scene_name(active)), choices, Some(active), cx,
                     |ui, page, _, cx| ui.choose_root(page, cx)))
             })
             .child(div().flex_1().min_w_0())
@@ -186,13 +224,21 @@ impl Desktop {
                 .on_click(cx.listener(|ui, _, window, cx| {
                     if ui.finder.open { ui.close_finder(window, cx); } else { ui.open_finder(window, cx); }
                 })))
-            .when(!self.management_only, |bar| bar.child(
-                Button::new("open-settings").ghost().compact().tooltip("设置")
-                    .when(self.active_section() == Page::Settings, |b| b.bg(p.selected))
-                    .child(glyph("game-ui/settings.svg", p.text, 19.))
-                    .when(wide, |b| b.child(div().text_sm().text_color(p.text).child("设置")))
-                    .on_click(cx.listener(|ui, _, _, cx| ui.choose_root(Page::Settings, cx))),
+            .when(!self.management_only && (!menu || self.workspace.width >= 480.), |bar| bar.child(
+                Button::new("open-tools").ghost().compact().tooltip("全部工具")
+                    .child(glyph(Page::Tools.icon(), p.text, 18.))
+                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Tools, cx))),
             ))
+            .child(Button::new("scope-always-visible").ghost().compact()
+                .tooltip(if self.management_only || self.connections.target == crate::pages::remote_launch::LaunchTarget::Local {
+                    format!("{} · {}", self.profiles.active().name, self.profiles.active().id)
+                } else { "切换连接目标".to_owned() })
+                .child(div().text_xs().text_color(p.accent).child(self.target_caption()))
+                .on_click(cx.listener(|ui, _, _, cx| {
+                    if ui.management_only || ui.connections.target == crate::pages::remote_launch::LaunchTarget::Local {
+                        ui.open_save_overview(cx);
+                    } else { ui.navigate(Page::Launch, cx); }
+                })))
             .child(self.light_switch(cx));
         div().flex().flex_none().justify_center().items_center().w_full()
             .h(px(if short { 44. } else { 56. })).bg(p.panel)
@@ -200,6 +246,7 @@ impl Desktop {
     }
 
     pub(crate) fn remember_result(&mut self) {
+        self.end_receipt();
         let visual = self.tasks.visual.is_some();
         self.tasks.remember_tool_result();
         if self.tasks.origin == Some(self.page)
@@ -223,6 +270,7 @@ impl Desktop {
 
     fn return_label(&self) -> Option<&'static str> {
         if self.finder.open { return Some(self.page.title()); }
+        if self.workspace.ledger.open { return Some("返回"); }
         if self.showing_report() { return Some("操作"); }
         if self.page == Page::History && let Some(label) = self.history_return_label() {
             return Some(label);
@@ -236,6 +284,9 @@ impl Desktop {
     pub(crate) fn workspace_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.finder.open {
             self.close_finder(window, cx);
+        } else if self.workspace.ledger.open {
+            self.workspace.ledger.close();
+            cx.notify();
         } else if self.showing_report() {
             self.workspace.report = None;
             cx.notify();
@@ -251,11 +302,8 @@ impl Desktop {
     pub(crate) fn workspace_header(&self, cx: &Context<Self>) -> Option<Div> {
         let p = self.appearance.palette();
         let show_back = self.return_label();
-        if show_back.is_none() && self.page.section() == self.page && !self.report_available() {
-            return None;
-        }
-        let title = if self.finder.open { "查找功能" } else if self.showing_report() { "最近结果" } else { self.page.title() };
-        let disable_back = !self.finder.open && self.page == Page::History
+        let title = if self.finder.open { "查找功能" } else if self.workspace.ledger.open { "操作记录" } else if self.showing_report() { "最近结果" } else { self.page.title() };
+        let disable_back = !self.finder.open && !self.workspace.ledger.open && self.page == Page::History
             && self.history_return_label().is_some() && self.tasks.busy();
         Some(div().flex_none().flex().items_center().gap_2().min_w_0()
             .h(px(if self.workspace.height < 520. { 36. } else { 44. }))
@@ -267,9 +315,19 @@ impl Desktop {
                     .on_click(cx.listener(|ui, _, window, cx| ui.workspace_back(window, cx))),
             ))
             .when(show_back.is_some(), |row| row.child(div().flex_none().w(px(1.)).h(px(14.)).bg(p.border)))
+            .when(!self.management_only && !self.finder.open && !self.workspace.ledger.open, |row| {
+                let pages = self.scene_pages().iter().copied().map(|page| (page, page.title().to_owned(), true)).collect();
+                row.child(secondary_menu("select-scene-page", format!("{} ▾", self.page.title()),
+                    pages, Some(self.page), cx, |ui, page, _, cx| ui.navigate(page, cx)))
+            })
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text).child(title))
-            .when(!self.finder.open && self.report_available() && !self.showing_report(), |row| row.child(
+                .text_color(p.text).child(if self.management_only || self.finder.open || self.workspace.ledger.open || self.showing_report() { title } else { "" }))
+            .when(!self.finder.open && !self.workspace.ledger.open, |row| row.child(
+                button("open-receipts", if self.workspace.width < 530. { "记录" } else { "操作记录" }, false, true)
+                    .small().ghost().tooltip("操作记录与脱敏诊断 · Ctrl + J")
+                    .on_click(cx.listener(|ui, _, _, cx| ui.toggle_ledger(cx))),
+            ))
+            .when(!self.finder.open && !self.workspace.ledger.open && self.report_available() && !self.showing_report(), |row| row.child(
                 button("open-tool-result", "最近结果", false, true).small().outline()
                     .on_click(cx.listener(|ui, _, _, cx| {
                         ui.workspace.report = Some(ui.page);
@@ -279,6 +337,7 @@ impl Desktop {
     }
 
     pub(crate) fn workspace_scroll_key(&self) -> usize {
+        if self.workspace.ledger.open { return 64 * self.page as usize + 62; }
         let tab = match self.page {
             Page::SaveLibrary => self.save_workspace_section(),
             Page::History => self.history_workspace_section(),

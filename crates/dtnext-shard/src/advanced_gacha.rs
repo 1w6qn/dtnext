@@ -168,6 +168,7 @@ impl ShardWorker {
             |staged, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+                let before = staged.player.fork();
                 let outcome = tickets.draw(
                     &mut staged.player,
                     package,
@@ -179,6 +180,13 @@ impl ShardWorker {
                 )?;
                 let history = history_entry(package, now, pool_id, &outcome);
                 append_history(&mut staged.player, history.clone())?;
+                let amounts = dtnext_rules::shop_buy::net_debits(before,&mut staged.player,Some(pool_id));
+                dtnext_rules::battle::journey::record(&mut staged.player, dtnext_rules::battle::journey::Receipt {
+                    at: now, kind: "draw".into(), subject: pool_id.to_owned(),
+                    action: format!("寻访 {} 次", outcome.chars.len()), amounts,
+                    gifts: outcome.chars.iter().map(|c| (c.char_id.clone(),1)).collect(),
+                    ..Default::default()
+                })?;
                 let delta = staged.take_delta_part();
                 let encode = |value: Value| {
                     serde_json::to_vec(&value)

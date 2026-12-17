@@ -1,4 +1,5 @@
-use std::{path::{Path, PathBuf}, time::{Duration, SystemTime}};
+mod practice;
+use std::{io::Write, path::{Path, PathBuf}, process::Stdio, time::{Duration, SystemTime}};
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, Div, ParentElement, Styled, div};
@@ -8,6 +9,7 @@ use crate::{Desktop, Field, Page, backend, window::{button, card}};
 
 #[derive(Default)]
 pub(crate) struct Ui {
+    bound: Option<practice::Bound>,
     hard: bool,
     skip_story: bool,
     speed: Option<u8>,
@@ -25,6 +27,16 @@ enum Action { Start, Verify, Status, Stop }
 #[serde(rename_all = "camelCase")]
 struct State {
     status: String,
+    plan_id: Option<String>,
+    source: Option<String>,
+    team: Option<u8>,
+    planned_actions: Option<usize>,
+    planned_res_version: Option<String>,
+    client_version: Option<String>,
+    attempt_id: Option<String>,
+    first_divergence: Option<serde_json::Value>,
+    goal_met: Option<bool>,
+    verified: Option<bool>,
     stage: Option<String>,
     tick: Option<u64>,
     life: Option<u64>,
@@ -88,15 +100,24 @@ fn resolve_tool(repo: &Path, game_dir: &str) -> Result<BridgeTool> {
     Ok(BridgeTool { path: binary, size: metadata.len(), modified: metadata.modified()? })
 }
 
-fn command(repo: &Path, binary: &BridgeTool, pid: u32, args: &[String]) -> Result<State> {
+fn command(repo: &Path, binary: &BridgeTool, pid: u32, args: &[String], payload: Option<&[u8]>) -> Result<State> {
     let metadata = binary.path.metadata().context("已选客户端桥工具不存在，请重新操作")?;
     ensure!(metadata.len() == binary.size && metadata.modified()? == binary.modified,
         "客户端桥工具已变化，请重新操作以校验版本。");
-    let output = backend::command(&binary.path, repo)
-        .args(["client-solver", "--expected-pid", &pid.to_string()])
-        .args(args)
-        .output()
-        .context("无法启动本机客户端桥工具")?;
+    let mut command = backend::command(&binary.path, repo);
+    command.args(["client-solver", "--expected-pid", &pid.to_string()]).args(args);
+    let output = if let Some(input) = payload {
+        ensure!(input.len()<=262144, "原方案超过演习上限");
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().context("无法启动本机演习核对工具")?;
+        let sent = child.stdin.take().context("无法传送演习方案")
+            .and_then(|mut pipe|pipe.write_all(input).context("演习输入未完整送达"));
+        let output = child.wait_with_output()?;
+        if output.status.success() {sent?;}
+        output
+    } else {
+        command.output().context("无法启动本机客户端桥工具")?
+    };
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr);
         let short = message.chars().take(460).collect::<String>();
@@ -110,6 +131,10 @@ fn command(repo: &Path, binary: &BridgeTool, pid: u32, args: &[String]) -> Resul
 
 impl Desktop {
     pub(crate) fn refresh_client_solver_if_connected(&mut self, cx: &mut Context<Self>) {
+        if self.client_solver.bound.is_some() {
+            self.refresh_bound(cx);
+            return;
+        }
         if self.inspected_running_client(cx).is_some() {
             self.client_solver_action(Action::Status, cx);
         }
@@ -153,7 +178,7 @@ impl Desktop {
                 let (repo, game_dir, input, cached) = (repo.clone(), game_dir.clone(), args.clone(), tool.clone());
                 let result: Result<(State, BridgeTool)> = executor.spawn(async move {
                     let tool = match cached { Some(tool) => tool, None => resolve_tool(&repo, &game_dir)? };
-                    Ok((command(&repo, &tool, pid, &input)?, tool))
+                    Ok((command(&repo, &tool, pid, &input, None)?, tool))
                 }).await;
                 if let Ok((_, resolved)) = &result { tool = Some(resolved.clone()); }
                 let Ok(keep) = weak.update(cx, |ui, cx| {
@@ -194,6 +219,9 @@ impl Desktop {
 
     pub(crate) fn render_client_solver(&self, cx: &mut Context<Self>) -> Div {
         let ui = &self.client_solver;
+        if let Some(binding) = &ui.bound {
+            return self.render_bound(binding, cx);
+        }
         let pid = self.inspected_running_client(cx).map(|(pid, _)| pid);
         let connected = pid.is_some();
         let state = ui.state.as_ref().filter(|_| ui.pid == pid);

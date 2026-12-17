@@ -27,6 +27,7 @@ pub(super) fn discover(repo: &Path) -> Result<Value> {
         ProcessRefreshKind::new().with_cmd(UpdateKind::Always),
     );
     let directory = Regex::new(r"^service-[0-9]+-[0-9]+$")?;
+    let slot_pattern = Regex::new(r"^(normal|maxed|slot-[a-f0-9]{16})$")?;
     let game = Regex::new(r#"\Alisten\s*=\s*"127\.0\.0\.1:([0-9]{4,5})""#)?;
     let manage = Regex::new(r#"(?m)^\[manage\]\s*\r?\nlisten\s*=\s*"127\.0\.0\.1:([0-9]{4,5})""#)?;
     let found = system
@@ -36,7 +37,10 @@ pub(super) fn discover(repo: &Path) -> Result<Value> {
             let pid = id.as_u32();
             let handle = os::Process::server(&repo, pid)?;
             let args = process.cmd();
-            if !args.iter().any(|arg| arg == "--launcher-stdin") {
+            let argument = |key: &str| args.windows(2).find(|pair| pair[0] == key).and_then(|pair| pair[1].to_str());
+            let slot = argument("--launcher-slot").filter(|s| slot_pattern.is_match(s));
+            let release = if slot.is_some() { Some(argument("--resource-release").filter(|id| backend::hex64(id))?) } else { None };
+            if slot.is_none() && !args.iter().any(|arg| arg == "--launcher-stdin") {
                 return None;
             }
             let config = Path::new(&args.windows(2).find(|pair| pair[0] == "--config")?[1]);
@@ -56,7 +60,7 @@ pub(super) fn discover(repo: &Path) -> Result<Value> {
                 && handle.running()
                 && os::listening(game, pid)
                 && os::listening(manage, pid))
-            .then(|| json!({"pid":pid, "game":game, "manage":manage}))
+            .then(|| json!({"pid":pid, "game":game, "manage":manage, "slot":slot, "release":release, "run":slot.and_then(|_| parent.file_name()?.to_str())}))
         })
         .collect();
     Ok(Value::Array(found))

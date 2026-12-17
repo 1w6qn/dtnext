@@ -19,6 +19,7 @@ use bytes::Bytes;
 use dtnext_ops::backup::{BackupAction, BackupError, BackupOperation};
 use dtnext_ops::gold::{GoldEdit, GoldError};
 use dtnext_ops::mail::{MailDraft, MailError, MailOperation};
+use dtnext_ops::read_timing;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE, SET_COOKIE};
@@ -800,6 +801,22 @@ async fn player_detail<B: Backend>(
     ))
 }
 
+const SAVE_TRACE_HEADER: &str = "x-dtnext-save-trace";
+
+fn save_trace_id<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
+    // Do not let caller-supplied keys or arbitrary header text enter diagnostics.
+    if !matches!(key, "status" | "troop" | "inventory" | "shop" | "buildingOverview"
+        | "rlv2Overview" | "replayIndex" | "gachaHistory" | "journeyOverview") {
+        return None;
+    }
+    let headers_for_trace = headers.get_all(SAVE_TRACE_HEADER);
+    let mut values = headers_for_trace.iter();
+    let id = values.next()?.to_str().ok()?;
+    (values.next().is_none() && id.len() == 16
+        && id.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')))
+        .then_some(id)
+}
+
 async fn partition<B: Backend>(
     state: &State<B>,
     headers: &HeaderMap,
@@ -807,9 +824,16 @@ async fn partition<B: Backend>(
     key: &str,
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    require_read(state, headers)?;
-    let bytes = backend_call(state.ctx.backend.read_partition(uid, key)).await?;
-    let Some(bytes) = bytes else {
+    let caller = require_read(state, headers)?;
+    let trace = (state.local_listener && caller.bearer).then(|| save_trace_id(headers, key)).flatten();
+    let call = backend_call(state.ctx.backend.read_partition(
+        uid, key, state.ctx.clock.server_time_seconds(), trace,
+    )).await;
+    if let Some(id) = trace.filter(|_| call.is_err()) {
+        tracing::debug!(trace_id = %id, partition = key, "desktop save reply unavailable");
+    }
+    let mut read = call?;
+    let Some(bytes) = read.bytes else {
         return Err(ApiError::not_found("分区不存在"));
     };
     let raw_len = bytes.len();
@@ -818,7 +842,10 @@ async fn partition<B: Backend>(
             "分区内容超过 256 KiB，请用导出工具查看",
         ));
     }
-    let data = match dtnext_json::from_slice::<Value>(&bytes) {
+    let started = read.timing.as_ref().map(|_| Instant::now());
+    let decoded = dtnext_json::from_slice::<Value>(&bytes);
+    let json_us = started.map(|start| read_timing::micros(start.elapsed()));
+    let mut data = match decoded {
         Ok(value) => json!({
             "uid": uid,
             "key": key,
@@ -838,6 +865,12 @@ async fn partition<B: Backend>(
             })
         }
     };
+    if let Some(timing) = read.timing.as_mut().filter(|timing| trace == Some(timing.id.as_str())) {
+        timing.response_json_us = json_us;
+        tracing::debug!(trace_id = %timing.id, partition = key, response_json_us = ?json_us,
+            "desktop save response decoding");
+        data["readTiming"] = json!(timing);
+    }
     Ok(json_ok(rid, data))
 }
 

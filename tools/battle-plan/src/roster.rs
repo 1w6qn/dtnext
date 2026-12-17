@@ -1,3 +1,8 @@
+#[path = "stats.rs"]
+mod stats;
+#[path = "maxed.rs"]
+mod maxed;
+pub(crate) use stats::favor;
 use crate::source::read_file;
 use anyhow::{Context, Result, bail, ensure};
 use dtnext_data::{Package, Record, resources::sha256};
@@ -37,12 +42,36 @@ pub struct Member {
     /// One-based data slot. Omitted in the original S1-only format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<u8>,
+    /// Zero-based owned potential upgrades, not the displayed rank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub potential_rank: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<Module>,
+    /// Whole favor points, not the displayed percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favor_points: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Module {
+    pub id: String,
+    pub level: u8,
 }
 
 pub enum Roster {
     MaxBase,
+    Maxed,
     Selected(Vec<Member>),
 }
+pub(crate) fn favor_points(ch: &Value) -> Result<Option<u32>> {
+    ch.get("favorPoint").filter(|v| !v.is_null()).map(|v|{
+        let points = v.as_f64().filter(|n| n.is_finite() && *n >= 0. && *n <= f64::from(u32::MAX))
+            .context("信赖点数不可用")?;
+        Ok(points.floor() as u32)
+    }).transpose()
+}
+
 impl Roster {
     pub fn read(path: Option<&Path>) -> Result<Self> {
         let Some(p) = path else {
@@ -70,6 +99,7 @@ impl Roster {
                 let level = ch["level"].as_u64().context("缺少 level")?.try_into()?;
                 let mut skill_level = ch
                     .get("mainSkillLvl")
+                    .filter(|v| !v.is_null())
                     .map(|v| {
                         v.as_u64()
                             .filter(|rank| *rank <= 7)
@@ -79,6 +109,7 @@ impl Roster {
                     .map(|v| v as u8);
                 let index = ch
                     .get("defaultSkillIndex")
+                    .filter(|v| !v.is_null())
                     .map(|v| {
                         v.as_i64()
                             .filter(|i| (-1..=2).contains(i))
@@ -95,7 +126,7 @@ impl Roster {
                     skill_level = None;
                 } else if skill_level.is_some_and(|l| l > 0) {
                     skill = Some((index + 1) as u8);
-                    if let Some(slots) = ch.get("skills") {
+                    if let Some(slots) = ch.get("skills").filter(|v| !v.is_null()) {
                         let slot = slots
                             .get(index as usize)
                             .context("所选技能索引不在实际技能列表中")?;
@@ -103,7 +134,7 @@ impl Roster {
                         {
                             skill = None;
                             skill_level = None;
-                        } else if let Some(m) = slot.get("specializeLevel") {
+                        } else if let Some(m) = slot.get("specializeLevel").filter(|v| !v.is_null()) {
                             let mastery = m
                                 .as_u64()
                                 .filter(|rank| *rank <= 3)
@@ -117,12 +148,26 @@ impl Roster {
                         }
                     }
                 }
+                let potential_rank = ch.get("potentialRank").filter(|v| !v.is_null())
+                    .map(|v| v.as_u64().filter(|n| *n <= 5).map(|n| n as u8)
+                        .context("potentialRank 必须为 0–5")).transpose()?;
+                let module = ch["currentEquip"].as_str().filter(|id| !id.is_empty())
+                    .map(|id| -> Result<Module> {
+                        let equip = &ch["equip"][id];
+                        ensure!(equip["locked"] != true && equip["locked"] != 1, "模组尚未解锁：{id}");
+                        let level = equip["level"].as_u64().filter(|n| *n <= 3)
+                            .with_context(|| format!("已选模组 {id} 缺少有效等级，请刷新存档"))?;
+                        Ok(Module { id: id.into(), level: level as u8 })
+                    }).transpose()?;
                 selected.push(Member {
                     id: id.into(),
                     phase,
                     level,
                     skill_level,
                     skill,
+                    potential_rank,
+                    module,
+                    favor_points: favor_points(ch)?,
                 });
             }
         }
@@ -179,6 +224,7 @@ pub struct OperatorPool {
     pub omitted: BTreeMap<String, String>,
     pub hash: String,
     pub max_base: bool,
+    pub maxed: bool,
 }
 
 #[derive(Deserialize)]
@@ -199,9 +245,11 @@ impl OperatorPool {
             .context("missing_range_table")?;
         let ranges: BTreeMap<String, Range> = dtnext_json::from_slice(table)?;
         let max_base = matches!(roster, Roster::MaxBase);
+        let maxed = matches!(roster, Roster::Maxed);
+        let trial = maxed.then(|| maxed::Maxed::load(pkg)).transpose()?;
         let mut requested = BTreeMap::new();
         match roster {
-            Roster::MaxBase => {
+            Roster::MaxBase | Roster::Maxed => {
                 for id in pkg
                     .keys("character_table", "Characters")
                     .context("missing_character_table")?
@@ -229,6 +277,9 @@ impl OperatorPool {
                             level: level.try_into()?,
                             skill_level: Some(7),
                             skill: None,
+                            potential_rank: None,
+                            module: None,
+                            favor_points: None,
                         },
                     );
                 }
@@ -241,14 +292,18 @@ impl OperatorPool {
         }
         let mut omitted = BTreeMap::new();
         let mut ops = Vec::new();
-        for (id, m) in requested {
+        for (id, mut m) in requested {
             let row = pkg
                 .record("character_table", "Characters", &id)
+                .or_else(||pkg.record("char_patch_table", "PatchChars", &id))
                 .with_context(|| format!("未知干员: {id}"))?;
             ensure!(
                 id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true),
                 "不可用的干员: {id}"
             );
+            if let Some(trial) = &trial {
+                trial.apply(row, &mut m).with_context(|| format!("满配试算配置不完整: {id}"))?;
+            }
             if !max_base {
                 validate_slot(pkg, &row, &m).with_context(|| format!("技能配置无效: {id}"))?
             }
@@ -261,12 +316,17 @@ impl OperatorPool {
             }
         }
         ensure!(!ops.is_empty() && ops.len() <= 2048, "没有能建模的可选干员");
-        let hash = sha256(&serde_json::to_vec(&(max_base, &ops, &omitted))?);
+        let hash = if maxed {
+            sha256(&serde_json::to_vec(&("maxed", &ops, &omitted))?)
+        } else {
+            sha256(&serde_json::to_vec(&(max_base, &ops, &omitted))?)
+        };
         Ok(Self {
             ops,
             omitted,
             hash,
             max_base,
+            maxed,
         })
     }
 }
@@ -286,6 +346,17 @@ fn eligible(row: &Record<'_>, m: &Member) -> bool {
 }
 
 fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
+    ensure!(m.potential_rank.is_none_or(|rank| rank <= 5), "潜能等级不正确");
+    if let Some(module) = &m.module {
+        let entry = pkg.record("uniequip_table", "EquipDict", &module.id)
+            .context("所选模组不在当前发布中")?;
+        let owner = entry.str("TmplId").filter(|s| !s.is_empty()).or_else(||entry.str("CharId"));
+        ensure!(owner==Some(m.id.as_str()), "所选模组与干员职业不符");
+        if module.advanced(pkg)? {
+            let requirement = (entry.i64("UnlockEvolvePhase").unwrap_or_default(),entry.i64("UnlockLevel").unwrap_or_default());
+            ensure!((i64::from(m.phase),i64::from(m.level))>=requirement,"干员未达到所选模组的解锁等级");
+        }
+    }
     let rank = m.skill_level.unwrap_or_default();
     ensure!(rank <= 10, "技能等级必须为 0–10");
     if rank == 0 {
@@ -405,13 +476,14 @@ fn build(
             b.f32(key).unwrap_or_default() as f64,
         ) as f32
     };
-    let hp = int("MaxHp");
-    let attack = int("Atk");
-    let defense = int("Def");
-    let cost = int("Cost");
-    let block = u8::try_from(int("BlockCnt"))?;
+    let bonus=stats::Bonus::read(pkg,row,&member)?;
+    let hp = int("MaxHp").checked_add(bonus.hp).context("生命值超限")?;
+    let attack = int("Atk").checked_add(bonus.attack).context("攻击力超限")?;
+    let defense = int("Def").checked_add(bonus.defense).context("防御力超限")?;
+    let cost = int("Cost").checked_add(bonus.cost).context("费用超限")?;
+    let block = u8::try_from(int("BlockCnt").checked_add(bonus.block).context("阻挡数超限")?)?;
     let base_attack_time = float("BaseAttackTime");
-    let attack_speed = float("AttackSpeed");
+    let attack_speed = float("AttackSpeed") + bonus.speed as f32;
     let interval = period(base_attack_time, attack_speed)?;
     ensure!(
         hp > 0 && attack > 0 && defense >= 0 && cost >= 0 && block <= 16,
@@ -457,7 +529,7 @@ fn build(
         air,
         aoe,
         air_first: kind == "fastshot",
-        res: float("MagicResistance").round() as i32,
+        res: (float("MagicResistance").round() as i32).checked_add(bonus.res).context("法抗超限")?,
         hits: match kind {
             "centurion" | "crusher" => block.max(1),
             "ringhealer" => 3,
@@ -674,7 +746,7 @@ impl Traits {
         let mut vars = BTreeMap::new();
         if let Some(t) = row.table("Trait") {
             for c in t.records("Candidates") {
-                if c.i64("RequiredPotentialRank").unwrap_or_default() > 0 {
+                if c.i64("RequiredPotentialRank").unwrap_or_default() > i64::from(m.potential_rank.unwrap_or(0)) {
                     continue;
                 }
                 if let Some(u) = c.table("UnlockCondition") {

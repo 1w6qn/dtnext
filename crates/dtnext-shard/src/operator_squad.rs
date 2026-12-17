@@ -55,6 +55,19 @@ impl ShardWorker {
         {
             return Err(EditError::Invalid);
         }
+        let operation = match (&edit.operation_id, &edit.package_hash) {
+            (None, None) => None,
+            (Some(id), Some(package)) if id.len() == 32
+                && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && edit.expected_member_ids.as_ref().is_some_and(|v| v.len()==12)
+                && edit.slots.len() == 12 => {
+                if !self.resources.package.as_ref().is_some_and(|p| p.content_hash == *package) {
+                    return Err(EditError::Conflict);
+                }
+                Some(id.as_str())
+            },
+            _ => return Err(EditError::Invalid),
+        };
         if self.store.is_none() {
             return Err(EditError::Unavailable);
         }
@@ -67,6 +80,14 @@ impl ShardWorker {
             .player_mut(uid)
             .map_err(|_| EditError::Unavailable)?
             .player;
+        // A lost HTTP response is not permission to run formation missions twice.
+        // Check the same transaction ledger that the read-only desktop uses.
+        if operation.is_some_and(|id| dtnext_rules::ext::ext_get(player, &["playerJourney","receipts"])
+                .and_then(|v| v.as_array().map(|rows| rows.iter().any(|r|
+                    r["kind"]=="squad" && r["action"]==id))).unwrap_or(false))
+        {
+            return Err(EditError::Conflict);
+        }
         let previous = player.get(&path).ok_or(EditError::Missing)?;
         let previous_slots = previous["slots"]
             .as_array()
@@ -125,6 +146,13 @@ impl ShardWorker {
             persist::OP_SQUAD_FORMATION,
             |staged, package| {
                 dtnext_rules::squad_formation(&mut staged.player, package, squad_id, &slots)?;
+                if let Some(id) = operation {
+                    use dtnext_rules::battle::journey::{record, Receipt};
+                    record(&mut staged.player, Receipt {
+                        at: now, kind: "squad".to_owned(), subject: key.clone(),
+                        action: id.to_owned(), ..Default::default()
+                    })?;
+                }
                 Ok(staged
                     .player
                     .get(&["troop", "squads", key.as_str(), "slots"])
@@ -138,6 +166,6 @@ impl ShardWorker {
                 EditError::Unavailable
             }
         })?;
-        Ok(json!({ "squadId": squad_id, "slots": saved, "changed": true }))
+        Ok(json!({ "squadId": squad_id, "slots": saved, "changed": true, "operationId": operation }))
     }
 }

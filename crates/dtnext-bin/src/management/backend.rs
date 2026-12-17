@@ -4,11 +4,11 @@
 //! 由分片线程在玩家请求之间处理（公平性见 dtnext-shard 的 drain_control）。
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dtnext_manage::{
     Backend, BackendError, CaptureIngest, CaptureIngestItem,
-    PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
+    PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
     ShardStat,
 };
 use dtnext_capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
@@ -103,10 +103,19 @@ async fn read_partition(
     uid: &str,
     key: &str,
 ) -> Result<Option<Vec<u8>>, BackendError> {
+    Ok(read_partition_control(handle, uid, key, None, None).await?.bytes)
+}
+
+async fn read_partition_control(
+    handle: &ControlHandle, uid: &str, key: &str, now: Option<i64>, trace_id: Option<&str>,
+) -> Result<PartitionRead, BackendError> {
     match query(handle, |reply| ControlRequest::ReadPartition {
-        uid: uid.to_string(), key: key.to_string(), reply,
+        uid: uid.to_string(), key: key.to_string(), now,
+        trace: trace_id.map(|id| (id.to_owned(), Instant::now())),
+        reply,
     }).await? {
-        ControlReply::Partition(bytes) => Ok(bytes),
+        ControlReply::Partition(bytes) => Ok(PartitionRead { bytes, timing: None }),
+        ControlReply::TimedPartition { bytes, timing } => Ok(PartitionRead { bytes, timing: Some(timing) }),
         _ => Err(BackendError("unexpected partition reply".to_string())),
     }
 }
@@ -170,9 +179,11 @@ impl Backend for RouterBackend {
         }))
     }
 
-    async fn read_partition(&self, uid: &str, key: &str) -> Result<Option<Vec<u8>>, BackendError> {
+    async fn read_partition(
+        &self, uid: &str, key: &str, now: i64, trace_id: Option<&str>,
+    ) -> Result<PartitionRead, BackendError> {
         let handle = self.controls.handle_for(uid);
-        read_partition(handle, uid, key).await
+        read_partition_control(handle, uid, key, key.starts_with("journey").then_some(now), trace_id).await
     }
 
     async fn stronghold_admin(

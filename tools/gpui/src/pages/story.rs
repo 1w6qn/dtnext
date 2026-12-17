@@ -48,6 +48,7 @@ struct Transcript {
 
 pub(crate) struct Stories {
     query: Entity<InputState>,
+    activity: Option<(String, String)>,
     root: Option<PathBuf>,
     entries: Vec<StoryEntry>,
     source_id: String,
@@ -86,6 +87,7 @@ impl Stories {
         .detach();
         Self {
             query,
+            activity: None,
             root: None,
             entries: Vec::new(),
             source_id: String::new(),
@@ -106,6 +108,25 @@ enum Reply {
 }
 
 impl Desktop {
+    pub(crate) fn story_busy(&self) -> bool {
+        self.stories.busy
+    }
+
+    pub(crate) fn open_activity_story(&mut self, id: &str, title: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stories.busy { return; }
+        self.stories.activity = Some((id.to_owned(), title.to_owned()));
+        self.stories.query.update(cx, |input, cx| input.set_value(title.to_owned(), window, cx));
+        self.stories.chapter = None;
+        self.stories.page = 0;
+        self.stories.error = None;
+        self.navigate(crate::Page::Story, cx);
+        if !self.stories.loaded && self.game_directory(cx).is_some() {
+            self.story_request(None, cx);
+        }
+        cx.notify();
+    }
+
+
     fn story_request(&mut self, entry: Option<StoryEntry>, cx: &mut Context<Self>) {
         if self.stories.busy {
             return;
@@ -209,6 +230,22 @@ impl Desktop {
         let state = &self.stories;
         let p = self.appearance.palette();
         let status = div()
+            .when_some(state.activity.as_ref(), |line, (_, name)| line.child(
+                div().flex().flex_wrap().items_center().gap_2()
+                    .child(button("story-history-back", "返回活动", false, !state.busy)
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            ui.stories.activity = None;
+                            ui.navigate(crate::Page::History, cx);
+                        })))
+                    .child(div().text_sm().text_color(p.muted).child(format!("{} · 本机剧情，不会开战", name)))
+                    .child(button("story-history-clear", "全部剧情", false, !state.busy)
+                        .on_click(cx.listener(|ui, _, window, cx| {
+                            ui.stories.activity = None;
+                            ui.stories.chapter = None;
+                            ui.stories.page = 0;
+                            ui.stories.query.update(cx, |input, cx| input.set_value("", window, cx));
+                            cx.notify();
+                        })))))
             .when(state.busy, |line| line.child(div().text_sm().text_color(p.muted).child("正在读取本机剧情…")))
             .when_some(state.error.as_ref(), |line, err| line.child(div().text_sm().text_color(p.warning).child(err.clone())));
         if let Some(chapter) = &state.chapter {
@@ -242,7 +279,15 @@ impl Desktop {
                 .child(self.render_game_source(cx)).child(status).child(scan);
         }
         let query = state.query.read(cx).value().trim().to_lowercase();
+        let activity = state.activity.as_ref().filter(|(_, name)| name.trim().to_lowercase() == query);
         let matches: Vec<_> = state.entries.iter().filter(|e| {
+            // Titles are populated from the installed release's story_review_table.
+            // Match a complete chapter label or a complete ID segment, never an
+            // assumed relationship between a rerun and its original edition.
+            if let Some((id, name)) = activity {
+                return e.title.split(" · ").next().is_some_and(|chapter| chapter.trim() == name.trim())
+                    || e.id.split(['/', '_', '-', '.']).any(|part| part.eq_ignore_ascii_case(id));
+            }
             e.id.to_lowercase().contains(&query) || e.title.to_lowercase().contains(&query)
                 || e.category.to_lowercase().contains(&query)
         }).collect();
@@ -254,6 +299,8 @@ impl Desktop {
         let list = div().flex().flex_col().gap_1()
             .children(matches.is_empty().then(|| div().text_sm().child(if state.entries.is_empty() {
                 "本机未找到可读取的剧情，请检查游戏安装或更新资源后刷新。"
+            } else if activity.is_some() {
+                "本机没有能按章节名或活动编号确认的篇目。可改用关键词查找，无需启动玩法。"
             } else { "没有匹配的剧情，请更换关键词。" })))
             .children(matches.into_iter().skip(page * PAGE).take(PAGE).enumerate().map(|(index, entry)| {
                 let item = entry.clone();

@@ -166,16 +166,10 @@ impl Desktop {
 impl Page {
     pub(crate) fn section(self) -> Self {
         match self {
-            Self::Launch | Self::History | Self::Settings | Self::SaveLibrary | Self::Official => {
-                self
-            }
-            Self::Backups
-            | Self::Server
-            | Self::Releases
-            | Self::Maintenance
-            | Self::Client
-            | Self::Versions => Self::Settings,
-            _ => Self::Tools,
+            Self::Launch | Self::SaveLibrary | Self::Friends | Self::Story | Self::History => Self::Launch,
+            Self::Planner | Self::Solve => Self::Planner,
+            Self::Replay | Self::Official | Self::Backups => Self::Replay,
+            _ => Self::Settings,
         }
     }
 
@@ -188,7 +182,7 @@ impl Page {
             Self::Official => "官服账号",
             Self::Tools => "工具箱",
             Self::Solve => "战斗规划",
-            Self::Replay => "回放检查",
+            Self::Replay => "回放",
             Self::Planner => "基建规划",
             Self::Story => "剧情阅读",
             Self::Friends => "好友",
@@ -452,6 +446,7 @@ impl Desktop {
 impl Desktop {
     fn page_body(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let p = self.appearance.palette();
+        if self.workspace.ledger.open { return self.render_ledger(cx); }
         if self.showing_report() && let Some(result) = self.tasks.results.get(&self.page) {
             return div().flex().flex_col().min_w_0().gap_3()
                 .when_some(result.visual.as_ref(), |view, visual| view.child(visual.render(p, self.battle.step, self.workspace.content_width(), cx)))
@@ -504,9 +499,8 @@ impl Render for Desktop {
             self.render_finder(cx)
         } else {
             let key = self.workspace_scroll_key();
-            let scroll = window.use_keyed_state(("workspace-scroll", key), cx, |_, _| ScrollHandle::new())
-                .read(cx).clone();
-            let fill = self.page == Page::SaveLibrary && self.inventory_workspace();
+            let scroll = self.workspace.scrolls.entry(key).or_insert_with(ScrollHandle::new).clone();
+            let fill = !self.workspace.ledger.open && self.page == Page::SaveLibrary && self.inventory_workspace();
             let main = self.page_body(window, cx);
             div().relative().flex_1().min_h_0().w_full()
                 .child(div().id(("workspace-page", key)).size_full().flex().flex_col()

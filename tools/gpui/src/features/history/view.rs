@@ -4,7 +4,7 @@ use gpui::{Context, Div, FontWeight, InteractiveElement, ParentElement, Stateful
 use gpui_component::{Disableable, button::Button};
 
 use super::{Activity, Category, Phase, beijing_time};
-use super::state::Catalog;
+use super::state::{Catalog, Readiness};
 use super::slots::SavedSlots;
 use crate::{
     Desktop, Field, Page, launch_value,
@@ -55,14 +55,14 @@ impl Desktop {
             .w_full().min_w_0().h(px(88.)).px_2().justify_start()
             .bg(p.panel).border_1().border_color(p.border.opacity(0.3)).rounded_lg()
             .tooltip(format!("{} · {}", row.name(), row.id))
-            .disabled(self.tasks.busy())
+            .disabled(self.tasks.busy() || self.history.cache.checking)
             .child(
                 div().flex().items_center().min_w_0().gap_3()
                     .child(self.activity_thumbnail(row, 56., 70.))
                     .child(
                         div().min_w_0().flex().flex_col().items_start()
                             .child(div().w_full().truncate().font_weight(FontWeight::SEMIBOLD).child(row.name().to_owned()))
-                            .child(div().w_full().truncate().text_xs().text_color(p.muted).child(row.kind_label()))
+                            .child(div().w_full().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", self.history.cache.state(&row.id).label(), row.kind_label())))
                             .child(div().text_xs().text_color(p.muted).child(dates)),
                     ),
             )
@@ -225,7 +225,8 @@ impl Desktop {
         let category = self.history.category;
         let edition = self.history.edition;
         let year = self.history.year;
-        let filtered = category.is_some() || edition.is_some() || year.is_some() || !search.trim().is_empty();
+        let cache_filter = self.history.cache.filter;
+        let filtered = cache_filter.is_some() || category.is_some() || edition.is_some() || year.is_some() || !search.trim().is_empty();
         let categories = std::iter::once(None).chain(Category::ALL.map(Some))
             .filter(|choice| choice.is_none() || *choice == category
                 || rows.iter().any(|row| Some(row.category()) == *choice))
@@ -258,11 +259,20 @@ impl Desktop {
                     ui.history.year = value;
                     ui.history.page = 0;
                 }))
+            .child(secondary_menu("history-cache-menu",
+                cache_filter.map_or("全部预检结果", Readiness::label),
+                [None, Some(Readiness::Cached), Some(Readiness::Unknown), Some(Readiness::RewardsOnly), Some(Readiness::Missing)]
+                    .map(|key| (key, key.map_or("全部预检结果", Readiness::label).to_owned(), true)).into(),
+                Some(cache_filter), cx, |ui, value, _, _| {
+                    ui.history.cache.filter = value;
+                    ui.history.page = 0;
+                }))
             .when(filtered, |bar| bar.child(button("history-clear-filters", "清除筛选", false, true)
                 .on_click(cx.listener(|ui, _, window, cx| {
                     ui.history.category = None;
                     ui.history.edition = None;
                     ui.history.year = None;
+                    ui.history.cache.filter = None;
                     ui.history.page = 0;
                     ui.search_select.close();
                     ui.history.search.update(cx, |field, cx| field.set_value("", window, cx));
@@ -270,6 +280,15 @@ impl Desktop {
                 }))));
 
         let matches: Vec<_> = self.history.matching_activities(&search).collect();
+        let pages = matches.len().div_ceil(PAGE_SIZE).max(1);
+        let page = self.history.page.min(pages - 1);
+        let ids = matches.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE)
+            .map(|row| row.id.clone()).collect::<Vec<_>>();
+        let cache = &self.history.cache;
+        let filters = filters.child(button("history-card-check",
+            if cache.checking { "正在检查本页…" } else { "检查本页缓存" },
+            false, !cache.checking && !ids.is_empty() && !self.tasks.busy())
+            .on_click(cx.listener(move |ui, _, _, cx| ui.check_history_cards(&ids, cx))));
         let count = if filtered {
             format!("匹配 {} / {} 个期次", matches.len(), rows.len())
         } else {
@@ -282,14 +301,16 @@ impl Desktop {
             .child(div().flex().flex_col().gap_2().p_3().rounded_lg().border_1()
                 .bg(p.panel).border_color(p.surface)
                 .child(self.row("搜索活动", Field::HistorySearch, None, cx))
-                .child(filters));
+                .child(filters)
+                .child(div().text_xs().text_color(p.muted).child(
+                    "按当前槽的预检结果排序。已就绪仅指活动期清单通过、文件尺寸相符，不代表客户端验收或已解锁。"))
+                .when(cache.failed > 0, |bar| bar.child(div().text_sm().text_color(p.warning)
+                    .child(format!("{} 个期次无法完成预检，请进入详情检查。", cache.failed)))));
         if matches.is_empty() {
             let message = if rows.is_empty() { "所选发布没有已结束的活动。" } else { "没有符合当前搜索和筛选条件的期次。" };
             return view.child(div().py_4().text_sm().text_color(p.muted).child(message));
         }
 
-        let pages = matches.len().div_ceil(PAGE_SIZE);
-        let page = self.history.page.min(pages - 1);
         let columns = if window.viewport_size().width < px(520.) { 1 } else { 2 };
         let results = div().id(("history-results", page)).w_full().max_h(px(276.)).overflow_y_scroll()
             .child(div().grid().grid_cols(columns).w_full().gap_2().children(
@@ -342,6 +363,14 @@ impl Desktop {
                 .selected(selected)
                 .when(selected, |b| b.icon(IconName::Check))
         };
+        let id = row.id.clone();
+        let title = row.name().to_owned();
+        view = view.child(div().flex().flex_wrap().gap_2().items_center()
+            .child(button("history-read-story", "只看剧情", false, !busy && !self.story_busy())
+                .on_click(cx.listener(move |ui, _, window, cx| {
+                    ui.open_activity_story(&id, &title, window, cx);
+                })))
+            .child(div().text_sm().text_color(p.muted).child("从本机读取，不开副本、不改存档。")));
         let mut phases = div().flex().flex_wrap().gap_2();
         for (id, title, phase) in [
             ("history-resume", "自动续接", Phase::Resume),
@@ -451,6 +480,13 @@ impl Desktop {
                 CacheStatus::Complete => format!("历史清单已校验；本地 {} / {} 个对象尺寸相符。未核对对象内容或可玩性。", result.present, result.objects),
             };
             launch = launch.child(div().text_sm().child(text));
+            if result.status != CacheStatus::Complete {
+                launch = launch.child(div().flex().flex_wrap().gap_2().items_center()
+                    .child(button("history-resource-library", "打开资源库", false, !busy)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx))))
+                    .child(div().text_sm().text_color(p.muted)
+                        .child("请使用自己保存的对应版本归档，其他版本不能替代。")));
+            }
             if !result.detail.is_empty() {
                 let detail: String = dtnext_log::sanitize(&result.detail).chars().take(180).collect();
                 launch = launch.child(div().text_sm().text_color(p.muted).child(detail));
@@ -464,6 +500,11 @@ impl Desktop {
             launch = launch.child(div().text_color(p.text).child(format!(
                 "所选 {}（北京时间） · 历史资源 {}", date(result.time, "%Y-%m-%d %H:%M"), result.version
             )));
+            let rewards_only = result.time > row.end;
+            if rewards_only {
+                launch = launch.child(div().text_sm().text_color(p.warning).child(
+                    "所选时间只能领奖，无法进入作战。若本槽已过作战期，请另建槽从开场进入，原槽不会回退。"));
+            }
             if !game_ready {
                 launch = launch.child(self.render_game_source(cx));
             }
@@ -473,7 +514,13 @@ impl Desktop {
                 ));
             }
             div().flex().flex_wrap().gap_2()
-                .child(button("history-enter", "尝试进入活动", true, !busy && game_ready && roster_ready)
+                .child(button("history-enter",
+                    match (result.availability.status == CacheStatus::Partial, rewards_only) {
+                        (true,true) => "尝试补齐原版资源并进入领奖期",
+                        (true,false) => "缺少资源 · 尝试按原版补齐并进入",
+                        (false,true) => "进入领奖期",
+                        (false,false) => "进入活动玩法",
+                    }, true, !busy && game_ready && roster_ready)
                     .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx))))
                 .child(button("history-recheck", "重新检查", false, !busy)
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx))))
@@ -508,7 +555,10 @@ impl Desktop {
                 ] {
                     locations = locations.child(choice(id, name, self.history.standalone == standalone, !busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.history.standalone != standalone { this.history.flow.clear(); }
+                            if this.history.standalone != standalone {
+                                this.history.flow.clear();
+                                this.history.cache.change_slot();
+                            }
                             this.history.standalone = standalone;
                             cx.notify();
                         })));

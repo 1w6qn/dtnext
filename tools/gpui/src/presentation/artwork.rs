@@ -117,29 +117,53 @@ impl Desktop {
     }
 
     pub(crate) fn ensure_save_artwork(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        self.ensure_save_artwork_traced(refresh, None, cx);
+    }
+
+    pub(crate) fn ensure_save_artwork_traced(&mut self, refresh: bool, trace_id: Option<String>, cx: &mut Context<Self>) {
+        use exact::DecodeTiming;
         if self.page != Page::SaveLibrary {
+            if let Some(id) = trace_id.as_deref() { self.record_save_art_trace(id, DecodeTiming::NotRun); }
             return;
         }
         self.artwork.set_root(self.game_directory(cx).map(PathBuf::from));
         let source = self.save_art_source(cx);
-        let Some(ticket) = self.artwork.exact.begin(source, refresh) else { return };
+        let can_reuse = source.as_ref().is_none_or(|source| self.artwork.exact.view(source).is_some());
+        let Some(ticket) = self.artwork.exact.begin(source, refresh) else {
+            // A previously started job has no causal connection with this read.
+            if let Some(id) = trace_id.as_deref() {
+                self.record_save_art_trace(id, if can_reuse { DecodeTiming::NotRun } else { DecodeTiming::Unknown });
+            }
+            return;
+        };
+        if let Some(id) = trace_id.as_deref() { self.record_save_art_trace(id, DecodeTiming::Pending); }
+        let measure = trace_id.is_some();
         let source = ticket.source.clone();
         let pending = cx.background_executor().spawn(async move {
-            let verified = exact::read(&source)?;
-            Ok(ReleaseImages {
+            let mut decoded = None;
+            let result = exact::read(&source, measure.then_some(&mut decoded));
+            let timing = match decoded {
+                Some(elapsed) => DecodeTiming::Measured(elapsed.as_micros().try_into().unwrap_or(u64::MAX)),
+                None if result.is_ok() => DecodeTiming::NotRun,
+                None => DecodeTiming::Unknown,
+            };
+            let images = result.map(|verified| ReleaseImages {
                 items: render_images(verified.items),
                 operators: render_images(verified.operators),
                 item_coverage: verified.item_coverage,
                 operator_coverage: verified.operator_coverage,
-            })
+            });
+            (images, timing)
         });
         cx.spawn(async move |weak, cx| {
-            let images = pending.await;
+            let (images, timing) = pending.await;
             let _ = weak.update(cx, |ui, cx| {
                 let source = ui.save_art_source(cx);
-                if ui.artwork.exact.finish(&ticket, source.as_ref(), images) {
-                    cx.notify();
+                let accepted = ui.artwork.exact.finish(&ticket, source.as_ref(), images);
+                if let Some(id) = trace_id.as_deref() {
+                    ui.record_save_art_trace(id, if accepted { timing } else { DecodeTiming::Unknown });
                 }
+                if accepted || trace_id.is_some() { cx.notify(); }
             });
         }).detach();
     }

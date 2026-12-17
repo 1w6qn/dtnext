@@ -36,11 +36,13 @@ mod gallery;
 mod mail;
 mod operator_backup;
 mod operator_building;
+mod base_plan_snapshot;
 mod operator_squad;
 mod operator_replay;
 mod operator_gold;
 mod pay;
 mod quest_battle;
+mod player_journey;
 mod crisis;
 mod replay;
 mod execution;
@@ -91,6 +93,7 @@ use bytes::Bytes;
 use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
+use dtnext_ops::read_timing::{self, PartitionTiming, Phase as ReadPhase};
 use dtnext_rules::RuleError;
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
@@ -3273,8 +3276,31 @@ impl ShardWorker {
             ControlRequest::PlayerMeta { uid, reply } => {
                 let _ = reply.send(self.control_player_meta(&uid));
             }
-            ControlRequest::ReadPartition { uid, key, reply } => {
-                let _ = reply.send(self.control_read_partition(&uid, &key));
+            ControlRequest::ReadPartition { uid, key, now, trace, reply } => {
+                let response = if let Some((id, enqueued_at)) = trace {
+                    let started = std::time::Instant::now();
+                    let mut timing = PartitionTiming {
+                        id,
+                        queue_us: read_timing::micros(started.duration_since(enqueued_at)),
+                        ..Default::default()
+                    };
+                    let result = self.control_read_partition(&uid, &key, now, Some(&mut timing));
+                    timing.shard_us = read_timing::micros(started.elapsed());
+                    // Failed or timed-out requests need correlation too, without emitting either
+                    // the player key or the error text (which can include player data).
+                    tracing::debug!(
+                        trace_id = %timing.id, queue_us = timing.queue_us, shard_us = timing.shard_us,
+                        database = ?timing.database, rules = ?timing.rules,
+                        ok = result.is_ok(), "desktop save partition"
+                    );
+                    result.map(|reply| match reply {
+                        ControlReply::Partition(bytes) => ControlReply::TimedPartition { bytes, timing },
+                        reply => reply,
+                    })
+                } else {
+                    self.control_read_partition(&uid, &key, now, None)
+                };
+                let _ = reply.send(response);
             }
             ControlRequest::StrongholdAdmin { now, command, reply } => {
                 if !reply.is_closed() {
@@ -3390,15 +3416,35 @@ impl ShardWorker {
     }
 
     /// 读单个分区的完整 JSON 字节；分区不存在回 None，超过 1 MiB 回错误。
-    fn control_read_partition(&mut self, uid: &str, key: &str) -> ControlResult {
+    fn control_read_partition(
+        &mut self, uid: &str, key: &str, now: Option<i64>, timing: Option<&mut PartitionTiming>,
+    ) -> ControlResult {
         validate_control_token(uid, "uid")?;
         validate_control_token(key, "partition key")?;
-        if !self.known_player(uid).map_err(|err| ControlError::new(err.to_string()))? {
+        let (database, rules) = match timing {
+            Some(timing) => (Some(&mut timing.database), Some(&mut timing.rules)),
+            None => (None, None),
+        };
+        let mut database = database;
+        if !self.known_player_timed(uid, database.as_deref_mut())
+            .map_err(|err| ControlError::new(err.to_string()))?
+        {
             return Ok(ControlReply::Partition(None));
         }
-        let package = (key == "buildingOverview").then(|| self.resources.package.clone()).flatten();
+        if let Some(now) = now.filter(|_| key.starts_with("journey")) {
+            return self.read_player_journey(uid, key, now, database, rules);
+        }
+        if key == "basePlanSnapshot" {
+            let resources = self.resources.clone();
+            let player = self.player_mut(uid)
+                .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
+            let bytes = base_plan_snapshot::read(&mut player.player, &resources)
+                .map_err(|err| ControlError::new(err.to_string()))?;
+            return Ok(ControlReply::Partition(bytes));
+        }
+        let package = matches!(key, "buildingOverview" | "rlv2Overview").then(|| self.resources.package.clone()).flatten();
         let player = self
-            .player_mut(uid)
+            .player_mut_timed(uid, database)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
         // Expose just the stored draw history, not the rest of the private extension partition.
         if key == "gachaHistory" {
@@ -3411,9 +3457,11 @@ impl ShardWorker {
         }
         if key == "buildingOverview" {
             let building = player.player.get(&["building"]).unwrap_or_default();
-            let bytes = serde_json::to_vec(&dtnext_rules::base_inspection::project(
+            let view = ReadPhase::observe(rules, || dtnext_rules::base_inspection::project(
                 &building, package.as_deref(),
-            )).map_err(|error| ControlError::new(error.to_string()))?;
+            ));
+            let bytes = serde_json::to_vec(&view)
+                .map_err(|error| ControlError::new(error.to_string()))?;
             if bytes.len() > 240 * 1024 {
                 return Err(ControlError::new("building overview too large"));
             }
@@ -3421,12 +3469,17 @@ impl ShardWorker {
         }
         if key == "rlv2Overview" {
             let current = player.player.get(&["rlv2", "current"]).unwrap_or_default();
-            let bytes = serde_json::to_vec(&dtnext_rules::rlv2::inspection::project(&current))
+            use dtnext_rules::rlv2::inspection;
+            let journey = dtnext_rules::ext::ext_get(&mut player.player, inspection::JOURNEY);
+            let view = ReadPhase::observe(rules, || inspection::project_with_journey(
+                &current, journey, package.as_ref().map(|pkg| pkg.content_hash.as_str()),
+            ));
+            let bytes = serde_json::to_vec(&view)
                 .map_err(|error| ControlError::new(error.to_string()))?;
             return Ok(ControlReply::Partition(Some(bytes)));
         }
         if key == "replayIndex" {
-            return operator_replay::replay_index(&mut player.player, uid);
+            return operator_replay::replay_index(&mut player.player, uid, rules);
         }
         let mut out = Vec::new();
         if !player.player.append_partition_json(key, &mut out) {
@@ -3440,17 +3493,25 @@ impl ShardWorker {
     }
 
     fn known_player(&self, uid: &str) -> Result<bool> {
+        self.known_player_timed(uid, None)
+    }
+
+    fn known_player_timed(&self, uid: &str, database: Option<&mut ReadPhase>) -> Result<bool> {
         if self.players.contains_key(uid) {
             return Ok(true);
         }
         match self.store.as_ref() {
-            Some(store) => store.has_player(uid),
+            Some(store) => store.has_player_timed(uid, database),
             None => Ok(false),
         }
     }
 
     /// 取玩家；不存在则从状态库或种子物化，并重放尾部 WAL。
     fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
+        self.player_mut_timed(uid, None)
+    }
+
+    fn player_mut_timed(&mut self, uid: &str, database: Option<&mut ReadPhase>) -> Result<&mut PlayerWorker> {
         let needs_load = !self.players.contains_key(uid);
         if needs_load && self.players.len() >= self.max_players {
             self.evict_lru()?;
@@ -3463,6 +3524,7 @@ impl ShardWorker {
                         &self.seed,
                         &replay::Context::from_resources(&self.resources),
                         uid,
+                        database,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
                 None => {

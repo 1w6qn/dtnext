@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use clap::Parser;
 use hdrhistogram::Histogram;
-use http_body_util::{BodyExt, Full};
+use http_body_util::Full;
 use hyper::header::HeaderValue;
 use hyper::Request;
 use hyper_util::client::legacy::Client;
@@ -13,6 +13,9 @@ use hyper_util::rt::TokioExecutor;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
+
+mod reply;
+use reply::{Assertion, Failure, Failures, Received};
 
 type BenchClient = Client<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>;
 
@@ -69,6 +72,9 @@ struct Args {
     /// 定速时每槽末尾最多忙等的微秒数，降低唤醒偏差但占用发压端 CPU。0 表示只休眠。
     #[arg(long, default_value_t = 0, requires = "rate")]
     pace_spin_us: u64,
+    /// 单次连接与收完响应的总超时，超时不重试。
+    #[arg(long, default_value_t = 5000, value_parser = clap::value_parser!(u64).range(1..=120000))]
+    timeout_ms: u64,
     /// 将预热和正式测量统计另存为 JSON，延迟单位为微秒
     #[arg(long)]
     json_out: Option<std::path::PathBuf>,
@@ -95,6 +101,9 @@ struct MixRequest {
     /// 每请求固定 header，形如 "Accept-Encoding: gzip"（可重复）
     #[serde(default)]
     headers: Vec<String>,
+    /// 可选业务回执检查；省略时仅检验 HTTP 状态及响应读完。
+    #[serde(default)]
+    assertions: Vec<Assertion>,
 }
 
 fn default_method() -> String {
@@ -113,6 +122,7 @@ struct Op {
     name: String,
     auth: bool,
     template: Option<Request<Full<Bytes>>>,
+    assertions: Vec<Assertion>,
 }
 
 impl Op {
@@ -147,13 +157,6 @@ fn request_template(
     builder.body(Full::new(body)).ok()
 }
 
-async fn drain_body(mut body: hyper::body::Incoming) -> Result<(), hyper::Error> {
-    while let Some(frame) = body.frame().await {
-        frame?;
-    }
-    Ok(())
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PhaseStats {
@@ -171,6 +174,9 @@ struct OperationStats {
     name: String,
     ok: u64,
     failed: u64,
+    failures: Failures,
+    #[serde(rename = "jsonAssertions")]
+    json_assertions: usize,
     missed: u64,
     rps: f64,
     #[serde(flatten)]
@@ -220,7 +226,7 @@ async fn main_inner() -> anyhow::Result<()> {
             args.json_out.is_some(),
             Duration::from_secs(args.warmup),
         )
-        .await;
+        .await?;
         println!(
             "warmup: ok={} failed={} elapsed={:.2}s",
             warm.ok, warm.failed, warm.elapsed_seconds
@@ -237,7 +243,7 @@ async fn main_inner() -> anyhow::Result<()> {
         true,
         Duration::from_secs(args.duration),
     )
-    .await;
+    .await?;
 
     println!(
         "ok={} failed={} missed={} elapsed={:.3}s rps={:.0} ops={} uids={}",
@@ -282,6 +288,7 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
             name: format!("{method} {}", args.url),
             template: request_template(&method, &args.url, &args.headers, body),
             auth: true,
+            assertions: Vec::new(),
         };
         return Ok((vec![op], vec![0]));
     };
@@ -294,6 +301,8 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
     let mut schedule = Vec::new();
     for (idx, req) in spec.requests.iter().enumerate() {
         anyhow::ensure!(req.weight > 0, "request weight must be > 0");
+        anyhow::ensure!(req.assertions.len() <= 16 && req.assertions.iter().all(Assertion::validate),
+            "invalid response assertions for operation {}", req.name);
         let body = if req.body.is_null() {
             Bytes::new()
         } else {
@@ -308,6 +317,7 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
                 body,
             ),
             auth: req.auth,
+            assertions: req.assertions.clone(),
         });
         for _ in 0..req.weight {
             schedule.push(idx);
@@ -386,7 +396,7 @@ const LATENCY_BATCH_SIZE: usize = 64;
 #[derive(Clone, Copy, Default)]
 struct RequestCounts {
     ok: u64,
-    failed: u64,
+    failures: Failures,
 }
 
 struct OperationMetrics {
@@ -403,8 +413,7 @@ struct ConnectionMetrics<'a> {
 }
 
 impl ConnectionMetrics<'_> {
-    fn record(&mut self, op: usize, slot: Instant, started: Instant) {
-        let end = Instant::now();
+    fn record(&mut self, op: usize, slot: Instant, started: Instant, end: Instant) {
         let total = end.duration_since(slot).as_nanos() as u64;
         let delay = started.duration_since(slot).as_nanos() as u64;
         self.samples.push((op, total, delay));
@@ -418,7 +427,7 @@ impl ConnectionMetrics<'_> {
         if let Ok(mut shared) = self.shared.lock() {
             for (op, local) in shared.iter_mut().zip(counts) {
                 op.counts.ok += local.ok;
-                op.counts.failed += local.failed;
+                op.counts.failures.merge(local.failures);
             }
             for (op, total, delay) in samples {
                 let hist = &mut shared[op];
@@ -446,7 +455,7 @@ async fn run_phase(
     schedule: Arc<Vec<usize>>,
     record: bool,
     duration: Duration,
-) -> PhaseStats {
+) -> anyhow::Result<PhaseStats> {
     let metrics = Arc::new(Mutex::new(
         (0..ops.len())
             .map(|_| {
@@ -468,6 +477,7 @@ async fn run_phase(
         count.min(if args.requests > 0 { args.requests as u128 } else { u64::MAX as u128 }) as u64
     });
     let deadline = start + duration;
+    let timeout = Duration::from_millis(args.timeout_ms);
     let requests = Arc::new(PhaseRequests {
         deadline,
         limit: args.requests,
@@ -500,35 +510,31 @@ async fn run_phase(
                     .filter(|_| op.auth)
                     .map(|count| uid_seq.fetch_add(1, Ordering::Relaxed) % count);
                 let Some(req) = op.request(&uid_prefix, uid_no, secret.as_ref()) else {
-                    local.counts[op_idx].failed += 1;
+                    local.counts[op_idx].failures.add(Failure::InvalidRequest);
                     break;
                 };
                 let Some(started) = requests.start_time() else {
                     break;
                 };
-                match client.request(req).await {
-                    Ok(resp) => {
-                        let status = resp.status();
-                        let complete = drain_body(resp.into_body()).await.is_ok();
-                        if status.is_success() && complete {
-                            local.counts[op_idx].ok += 1;
-                            if record {
-                                let begin = if requests.pacer.is_some() { slot } else { started };
-                                local.record(op_idx, begin, started);
-                            }
-                        } else {
-                            local.counts[op_idx].failed += 1;
+                let received = tokio::time::timeout(timeout, async {
+                    let resp = client.request(req).await.map_err(|_| Failure::Transport)?;
+                    Received::read(resp, !op.assertions.is_empty()).await
+                }).await.unwrap_or(Err(Failure::Timeout));
+                match received.and_then(|reply| reply.verify(&op.assertions).map(|_| reply.at)) {
+                    Ok(end) => {
+                        local.counts[op_idx].ok += 1;
+                        if record {
+                            let begin = if requests.pacer.is_some() { slot } else { started };
+                            local.record(op_idx, begin, started, end);
                         }
                     }
-                    Err(_) => {
-                        local.counts[op_idx].failed += 1;
-                    }
+                    Err(kind) => local.counts[op_idx].failures.add(kind),
                 }
             }
         }));
     }
     for task in tasks {
-        let _ = task.await;
+        task.await?;
     }
     let elapsed_seconds = start.elapsed().as_secs_f64().max(0.001);
     let mut per_op = vec![0; ops.len()];
@@ -544,11 +550,14 @@ async fn run_phase(
         .zip(metrics.lock().expect("operation metrics").iter())
         .enumerate()
         .map(|(index, (op, hist))| {
-            let RequestCounts { ok, failed } = hist.counts;
+            let RequestCounts { ok, failures } = hist.counts;
+            let failed = failures.total();
             OperationStats {
                 name: op.name.clone(),
                 ok,
                 failed,
+                failures,
+                json_assertions: op.assertions.len(),
                 missed: per_op[index].saturating_sub(ok + failed),
                 rps: ok as f64 / elapsed_seconds,
                 latency: Latency::from_histogram(&hist.total),
@@ -558,7 +567,7 @@ async fn run_phase(
         })
         .collect();
     let ok = operations.iter().map(|op| op.ok).sum::<u64>();
-    PhaseStats {
+    Ok(PhaseStats {
         ok,
         failed: operations.iter().map(|op| op.failed).sum(),
         scheduled,
@@ -566,7 +575,7 @@ async fn run_phase(
         elapsed_seconds,
         rps: ok as f64 / elapsed_seconds,
         operations,
-    }
+    })
 }
 
 fn main() -> std::process::ExitCode {

@@ -1,4 +1,5 @@
 mod overview;
+mod recovery;
 pub(crate) use overview::Tab as Section;
 
 
@@ -39,11 +40,19 @@ struct Backup {
     created_at: i64,
     label: String,
     rescue: bool,
+    #[serde(default)]
+    checksum: String,
     size: u64,
     package_hash: Option<String>,
 }
 
 impl Backup {
+    fn matches_package(&self, list: &BackupList, selected: Option<&str>) -> bool {
+        self.package_hash.as_deref().is_some_and(|hash| {
+            hex_token(hash, 64) && Some(hash) == selected && Some(hash) == list.current_package_hash.as_deref()
+        })
+    }
+
     fn title(&self) -> String {
         let time = DateTime::from_timestamp(self.created_at, 0)
             .map(|ts| {
@@ -99,6 +108,7 @@ pub(crate) struct SavesPage {
     tab: SaveTab,
     selected_backup: Option<String>,
     library: overview::Library,
+    recovery: recovery::Recovery,
     pub(crate) import_file: Entity<InputState>,
     players_owner: Option<u32>,
     players: Option<Vec<String>>,
@@ -184,6 +194,7 @@ struct Review {
 
 struct Plan {
     operation: Operation,
+    package: String,
     guard: Option<String>,
     replace: bool,
     review: Option<Review>,
@@ -223,6 +234,9 @@ impl Plan {
         };
         let mut command = service.manage_command(repo, script, kind)?;
         command.args(["-Key", uid]);
+        if confirm || matches!(&self.operation, Operation::Import(_) | Operation::Restore(_)) {
+            command.args(["-PackageHash", &self.package]);
+        }
         match &self.operation {
             Operation::Import(file) => {
                 command.arg("-SaveFile").arg(path_text(file));
@@ -367,10 +381,11 @@ impl SavesPage {
 
     pub(crate) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            import_file: input(window, cx, "选择非 C 盘的存档 JSON", String::new()),
+            import_file: input(window, cx, "选择本机存档 JSON", String::new()),
             tab: SaveTab::default(),
             selected_backup: None,
             library: overview::Library::new(window, cx),
+            recovery: Default::default(),
             players_owner: None,
             players: None,
             target: None,
@@ -401,6 +416,11 @@ impl SavesPage {
     }
 
     /// 切到「导入存档」标签，供官服账号页带着源文件跳转过来。
+    pub(crate) fn review_receipt(&mut self, import:bool) {
+        self.invalidate_backup_preview();
+        self.tab = if import { SaveTab::Import } else { SaveTab::Backups };
+    }
+
     pub(crate) fn preset_import(&mut self) {
         self.tab = SaveTab::Import;
     }
@@ -410,6 +430,7 @@ impl SavesPage {
         action: Action,
         repo: &Path,
         service: &LocalService,
+        selected: Option<&str>,
         uid: String,
         cx: &App,
     ) -> Result<TaskCommand> {
@@ -445,6 +466,7 @@ impl SavesPage {
             }
             Action::Confirm => {
                 let plan = previous.context("请先预览存档操作")?;
+                ensure!(selected == Some(plan.package.as_str()), "预览后内容包已变化，请刷新并重新预览");
                 ensure!(
                     plan.review.as_ref().is_some_and(|r| r.allowed),
                     "请重新预览并核对存档操作"
@@ -482,7 +504,7 @@ impl SavesPage {
             let list = self.backups.as_ref().context("请刷新备份清单")?;
             let entry = list.find(id).context("备份清单已变化，请刷新后重新选择")?;
             if matches!(&operation, Operation::Restore(_)) {
-                ensure!(entry.package_hash == list.current_package_hash, "请先切回备份使用的内容包");
+                ensure!(entry.matches_package(list, selected), "备份与当前内容包不匹配或缺少校验，请核对原版本");
             }
             self.selected_backup = Some(id.clone());
         }
@@ -492,6 +514,7 @@ impl SavesPage {
         };
         let plan = Plan {
             operation,
+            package: selected.context("请先核对本机服务的内容包")?.to_owned(),
             official_source,
             source_uid: None,
             guard: None,
@@ -548,6 +571,8 @@ impl Desktop {
             return;
         }
         let uid = self.value(Field::PlayerUid, cx);
+        let active_release=self.release().ok().map(|v|v.id.clone());
+        let selected = self.recovery_package().map(str::to_owned);
         let command = self
             .service
             .as_ref()
@@ -555,7 +580,25 @@ impl Desktop {
             .context("请先启动本窗口的本机服务")
             .and_then(|s| {
                 ensure!(s.work == self.profiles.active().work_dir(&self.repo), "服务档位已变化，请重新打开存档");
-                self.saves.prepare(action, &self.repo, s, uid, cx)
+                if !matches!(action,Action::List|Action::Players) {
+                    ensure!(self.profile_error.is_none() && selected.is_some()
+                        && self.connections.target == crate::pages::remote_launch::LaunchTarget::Local
+                        && active_release.as_deref()==Some(&s.release_id), "仅在匹配本机档位和资源时可写，请重新核对");
+                }
+                let id=match &action {
+                    Action::Restore(id)=>Some(id),
+                    Action::Confirm=>self.saves.plan.as_ref().and_then(|p| match &p.operation {
+                        Operation::Restore(id)=>Some(id),_=>None }),
+                    _=>None
+                };
+                if let Some(id)=id {
+                    let list=self.saves.backups.as_ref().context("请重新读取备份")?;
+                    let row=list.find(id).context("请重新读取备份")?;
+                    ensure!(row.matches_package(list, selected.as_deref()), "备份版本未核实，无法替换，请刷新并核对原版本");
+                    ensure!(uid!="1" || self.profiles.reviewed(id,&row.checksum,selected.as_deref().unwrap_or("")),
+                        "请先停服，将该备份恢复到新副本并查看概览，再决定是否替换原档。");
+                }
+                self.saves.prepare(action, &self.repo, s, selected.as_deref(), uid, cx)
             });
         self.start_task(command, cx);
     }
@@ -617,6 +660,9 @@ impl Desktop {
         ensure!(self.service.as_ref().is_some_and(|s| !s.stopping
             && s.id() == pending.target.owner && s.work == slot.work_dir(&self.repo)),
             "服务或档位已变化");
+        ensure!(self.recovery_package() == Some(pending.plan.package.as_str())
+            && result["checkedPackage"].as_str() == Some(pending.plan.package.as_str()),
+            "内容包回执不符，请先核对存档，不要重复执行");
         let action = pending.receipt(result)?;
         let pending = self.saves.pending_write.take().expect("checked pending write");
         let mut message = format!("{}  ·  UID {}  ·  {action}", slot.name, pending.target.uid);
@@ -629,9 +675,12 @@ impl Desktop {
                 message.push_str("。请刷新备份列表");
             }
         }
+        let label = pending.plan.operation.label();
+        let location = slot.work_dir(&self.repo);
         if let Some(note) = self.apply_restore_or_import(pending, result) {
             message.push_str(&note);
         }
+        self.workspace.ledger.confirm(Page::Backups, label, Some(location));
         self.saves.receipt = Some(message.clone());
         Ok(vec![message])
     }
@@ -639,6 +688,10 @@ impl Desktop {
     pub(crate) fn finish_save_write(&mut self) {
         // 成功的回执已由 apply_save_receipt 消费；进程故障或回执无效时保留原目标。
         if let Some(pending) = self.saves.pending_write.take() {
+            if pending.target.uid == "1" && pending.plan.official_source.is_some() {
+                self.official.copy_result(&self.profiles.active().id,
+                    Some("未能核对导入回执；请先刷新私服存档，不要重复覆盖。"));
+            }
             self.saves.receipt = Some(format!(
                 "{}  ·  UID {}  ·  {}未确认，请刷新核对后再操作。{}",
                 self.profiles.active().name, pending.target.uid, pending.plan.operation.label(),
@@ -658,7 +711,8 @@ impl Desktop {
             _ => return None,
         };
         let slot = self.profiles.active();
-        if slot.official_origin(&pending.target.uid) == source.as_deref() {
+        if pending.target.uid == "1" { self.official.copy_result(&slot.id, None); }
+        if slot.official_origin(&pending.target.uid).is_none() && source.is_none() {
             return None;
         }
         let profile = slot.id.clone();
@@ -667,7 +721,12 @@ impl Desktop {
         {
             Ok(()) if source.is_some() => Some("。已标记为官服导入的独立副本".into()),
             Ok(()) => Some("。已清除旧的官服来源标记".into()),
-            Err(error) => Some(format!("。存档已更新，但来源标记未保存：{error}")),
+            Err(error) => {
+                if pending.target.uid == "1" {
+                    self.official.copy_result(&profile, Some("档案已更新，但来源记录未能保存，原有标记可能已过期。"));
+                }
+                Some(format!("。存档已更新，但来源标记未保存：{error}"))
+            },
         }
     }
 }
@@ -814,7 +873,7 @@ impl Desktop {
                             .label(format!(
                                 "{}{}  ·  {}  ·  {} KiB",
                                 if active { "✓ " } else { "" },
-                                if entry.package_hash == backups.current_package_hash { "匹配" } else { "需切换" },
+                                if entry.matches_package(backups, self.recovery_package()) { "匹配" } else { "未匹配" },
                                 entry.title(),
                                 entry.size.div_ceil(1024)
                             ))
@@ -832,12 +891,15 @@ impl Desktop {
                     );
                 }
                 let matching = plan.filter(|p| matches!(&p.operation, Operation::Restore(id) | Operation::Delete(id) if id == &row.id));
-                let compatible = row.package_hash == backups.current_package_hash;
+                let compatible = row.matches_package(backups, self.recovery_package());
                 let pack = row.package_hash.as_deref().unwrap_or("无内容包");
-                let hint = if compatible {
+                let reviewed=uid!="1" || self.profiles.reviewed(&row.id,&row.checksum,pack);
+                let hint = if compatible && !reviewed {
+                    "先正常停服，在这里选「查看可恢复备份」→「恢复到新副本」。查看副本概览后，可切回原档再决定是否替换。".to_owned()
+                } else if compatible {
                     "内容包匹配，可预览恢复。".to_owned()
                 } else if row.package_hash.is_none() {
-                    "该备份创建时未加载内容包，请在原实例配置下恢复。".to_owned()
+                    "该备份缺少内容包指纹，不能在这里替换原档。请保留备份，核对来源版本。".to_owned()
                 } else if let Some(release) = self.releases.iter().find(|r| {
                     r.package.file_name().and_then(|name| name.to_str()) == Some(pack)
                 }) {
@@ -857,7 +919,7 @@ impl Desktop {
                             .flex_wrap()
                             .gap_2()
                             .child(
-                                button("save-restore-selected", "预览恢复", false, writable && compatible)
+                                button("save-restore-selected", "预览替换原档", false, writable && compatible && reviewed)
                                     .on_click(cx.listener(move |ui, _, _, cx| {
                                         ui.save_action(Action::Restore(restore_id.clone()), cx)
                                     })),
@@ -969,6 +1031,7 @@ impl Desktop {
                             .flex()
                             .flex_col()
                             .gap_3()
+                            .when(tab==SaveTab::Backups && service.is_none(),|d|d.child(self.render_recovery(cx)))
                             .child(controls)
                             .children(
                                 self.saves.receipt.as_ref()

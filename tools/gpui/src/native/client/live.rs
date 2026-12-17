@@ -158,7 +158,7 @@ fn state(cli: &Path) -> Result<Value> {
         "paused":b["paused"].as_bool(),"finished":b["finished"].as_bool()})
     });
     Ok(
-        json!({"state":"ready","reason":null,"scene":field(&state["scene"]["name"]),"connection":connection,"battle":battle}),
+        json!({"state":"ready","reason":null,"scene":field(&state["scene"]["name"]), "interactive":state["scene"]["isLoaded"] == true && state["overlay"]["hud"]["inputReady"] == true,"connection":connection,"battle":battle}),
     )
 }
 

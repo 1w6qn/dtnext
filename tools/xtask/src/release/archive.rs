@@ -113,6 +113,9 @@ pub(super) fn write(
     files.push(SUMS.to_owned());
     files.sort_unstable();
 
+    if matches!(platform, "windows-x64-desktop" | "windows-x64-management") {
+        super::desktop::verify_inventory(manifest, files.clone())?;
+    }
     let mut archive = NamedTempFile::new_in(&out)?;
     if platform.starts_with("windows-") {
         write_zip(archive.as_file_mut(), root, &files)?;
@@ -222,17 +225,28 @@ pub(super) fn read(dir: &Path, platform: &str, label: &str, commit: &str) -> Res
 }
 
 pub(super) fn verify(dir: &Path, tag: &str, commit: &str) -> Result<()> {
-    let desktop = read(dir, "windows-x64-desktop", tag, commit)?;
     let mut sums = Vec::new();
+    let mut parts = Vec::new();
     for platform in ["windows-x64-core", "windows-x64-gpui"] {
         let part = read(dir, platform, tag, commit)?;
-        ensure!(
-            desktop.manifest["sources"][platform]["sha256"] == part.sha256,
-            "桌面包来源与 {platform} 发布包不符"
-        );
+        parts.push((platform, part.sha256));
         sums.push(part.checksum);
     }
-    sums.push(desktop.checksum);
+    for bundle in ["windows-x64-desktop", "windows-x64-management"] {
+        let package = read(dir, bundle, tag, commit)?;
+        for (platform, hash) in &parts {
+            ensure!(
+                package.manifest["sources"][*platform]["sha256"].as_str() == Some(hash.as_str()),
+                "{bundle} 来源与 {platform} 发布包不符"
+            );
+        }
+        let archive = ZipArchive::new(File::open(&package.path)?)?;
+        super::desktop::verify_inventory(
+            &package.manifest,
+            archive.file_names().map(String::from).collect(),
+        )?;
+        sums.push(package.checksum);
+    }
     sums.push(read(dir, "linux-x64", tag, commit)?.checksum);
     fs::write(dir.join(SUMS), sums.join("\n") + "\n")?;
     Ok(())

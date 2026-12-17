@@ -105,13 +105,13 @@ impl Desktop {
         match client.bridge_status {
             Bridge::Clean => {
                 controls = controls.child(
-                    button("bridge-install", "安装客户端桥", true, !busy)
+                    button("bridge-install", "安装客户端桥", true, !busy && !client.running && artifact_ready)
                         .on_click(cx.listener(|ui, _, _, cx| ui.bridge_action("install", cx))),
                 );
             }
             Bridge::Registered => {
                 controls = controls.child(
-                    button("bridge-update", "更新客户端桥", false, !busy)
+                    button("bridge-update", "更新客户端桥", false, !busy && !client.running && update_available && artifact_ready)
                         .on_click(cx.listener(|ui, _, _, cx| ui.bridge_action("update", cx))),
                 );
             }
@@ -332,9 +332,11 @@ impl Desktop {
                     )),
             )
             .when(input.is_empty() && matches!(self.launch.inspection(&input), Some(Inspection::Missing(_))), |d| {
-                d.children(self.launch.candidates.iter().cloned().enumerate().map(|(index, path)| {
+                d.children(self.launch.candidates.iter().cloned().enumerate().map(|(index, (path, version))| {
                     div().flex().items_center().gap_2()
-                        .child(div().flex_1().min_w(gpui::px(0.)).text_sm().child(path.clone()))
+                        .child(div().flex_1().min_w(gpui::px(0.)).text_sm()
+                            .child(div().child(format!("PC · {version}")))
+                            .child(div().text_color(self.appearance.palette().muted).child(path.clone())))
                         .child(
                             gpui_component::button::Button::new(("game-candidate", index))
                                 .label("使用此目录")
@@ -349,15 +351,53 @@ impl Desktop {
 
     pub(crate) fn render_client(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        let has_release = self.releases.get(self.selected).is_some();
-        let ready = !busy && self.game_directory(cx).is_some();
+        let inspection = self.launch.inspection(&self.value(Field::GameDir, cx));
+        let client = match inspection {
+            Some(Inspection::Found(client)) => Some(client),
+            _ => None,
+        };
+        let ready = !busy && client.is_some_and(|c| !c.running && c.bridge_status == Bridge::Registered);
+        let matches = self.matching_installed_resource(self.selected, cx) == Some(self.selected);
+        let guide = self.launch.bridge_guide;
         card(
             cx,
-            "客户端配置",
-            "先正常退出游戏。这里可以切换下次启动的连接配置。",
+            "客户端桥",
+            "先核对适用版本和影响。连接配置只影响下次启动，恢复官服配置不等于卸载。",
         )
         .child(self.render_game_source(cx))
         .child(self.bridge_controls(cx))
+        .when_some(client, |view, c| {
+            view.child(div().text_sm().child(if c.running { "游戏运行中，退出后再操作" } else { "已退出" }))
+                .child(div().text_sm().child(c.bridge_compatibility.clone()))
+                .when(!matches, |d| d.child(div().text_sm()
+                    .text_color(self.appearance.palette().warning)
+                    .child("当前资源与此安装不匹配或版本未知，暂不能用于本机服务。")))
+        })
+        .child(div().flex().flex_wrap().gap_2()
+            .children([
+                ("bridge-install-guide", "安装前检查", "install"),
+                ("bridge-repair-guide", "修复", "repair"),
+                ("bridge-restore-guide", "卸载与还原", "restore"),
+            ].into_iter().map(|(id, title, action)| button(id, title, guide == Some(action), !busy)
+                .on_click(cx.listener(move |ui, _, _, cx| {
+                    ui.launch.bridge_guide = (ui.launch.bridge_guide != Some(action)).then_some(action);
+                    cx.notify();
+                }))))
+            .child(button("bridge-check", "重新核验", false, !busy)
+                .on_click(cx.listener(|ui, _, _, cx| ui.inspect_client(cx)))))
+        .when_some(guide, |view, action| {
+            let line = match action {
+                "install" => "会影响所选安装的本地组件与插件设置。只使用游戏方允许、明确支持当前 PC 版本的安装程序，并保留原始文件备份。确认安装后，桌面会写入所选游戏目录。",
+                "repair" => "先保留插件配置，退出游戏。用官方启动器的文件校验与修复恢复原件，再由受支持的组件管理器修复。若版本不明，请保留原版。",
+                _ => "先退出游戏，使用原安装程序的卸载功能，再从官方启动器校验游戏文件。回到这里重新核验，直到显示「原版客户端」。仅恢复连接配置不移除组件。",
+            };
+            view.child(div().text_sm().child(line))
+                .when_some(client, |d, c| {
+                    let path = std::path::PathBuf::from(&c.path);
+                    d.child(div().flex().child(button("bridge-folder", "查看所选目录", false, !busy)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path)))))
+                })
+        })
         .child(
             div()
                 .flex()
@@ -368,7 +408,7 @@ impl Desktop {
                         "client-config-private",
                         "配置本机私服",
                         false,
-                        ready && has_release,
+                        ready && matches && client.is_some_and(|c| !c.bridge_version_mismatch),
                     )
                     .on_click(
                         cx.listener(|this, _, _, cx| this.client_action("configure-private", cx)),

@@ -246,6 +246,8 @@ impl Desktop {
                     )
                     .on_click(cx.listener(|ui, _, _, cx| ui.refresh_friends(cx))),
                 )
+                .child(button("friends-borrowed", "核对上次助战", false, server.is_some() && !busy)
+                    .on_click(cx.listener(|ui,_,_,cx| ui.open_player_borrow(cx))))
                 .when_some(state.notice.as_ref(), |row, msg| {
                     row.child(div().text_sm().child(msg.clone()))
                 }),

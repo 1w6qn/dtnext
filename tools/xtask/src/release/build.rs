@@ -205,6 +205,29 @@ pub(super) fn build(
         cargo.args(["-p", package]);
     }
     let loader_proxy = matrix.iter().any(|c| c.id == "loader-dll");
+    if gpui {
+        // 启动器要能在动态 VC++ 运行库缺失时显示修复指引。
+        let mut launcher = command("rustc")?;
+        launcher.args([
+            "--edition=2024",
+            "--target",
+            target,
+            "-Copt-level=s",
+            "-Ctarget-feature=+crt-static",
+            "-Cpanic=abort",
+            "-Cstrip=symbols",
+            "-Clink-arg=/Brepro",
+            "tools/xtask/desktop/launcher.rs",
+        ]);
+        if check {
+            launcher.arg("--emit=metadata").arg("--out-dir").arg(&tmp);
+        } else {
+            let root = dir.join(target).join(profile);
+            fs::create_dir_all(&root)?;
+            launcher.arg("-o").arg(root.join("DoctorateNext.exe"));
+        }
+        crate::execute(&mut launcher, false)?;
+    }
     if check {
         crate::execute(&mut cargo, false)?;
         if loader_proxy {

@@ -404,6 +404,15 @@ impl Stage {
         if !c.roster.max_base && !c.roster.omitted.is_empty() {
             warnings.insert("unsupported_roster_members_omitted".into());
         }
+        if c.roster.maxed {
+            warnings.insert("满配试算，不是存档：满潜、满信赖、满级一技能及排序最前的满级常规模组。".into());
+        }
+        if c.roster.ops.iter().any(|op|op.member.favor_points.is_some()) {
+            warnings.insert("按信赖战斗档位取生命、攻击和防御，关键帧之间线性估算。".into());
+        }
+        if c.roster.ops.iter().any(|op| op.member.module.is_some() || op.member.potential_rank.unwrap_or(0) > 0) {
+            warnings.insert("已计入潜能与模组的常规固定属性；不模拟未支持的天赋、模组特效和再部署缩短".into());
+        }
         if e.topic.is_some() {
             warnings.insert("rogue_base_only_no_run_buffs".into());
         }

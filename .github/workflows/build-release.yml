@@ -127,12 +127,15 @@ jobs:
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           cargo +"$RUST_VERSION" xtask release desktop --directory release-parts
+          cargo +"$RUST_VERSION" xtask release desktop --directory release-parts --management-only --from-core
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dtnext-windows-x64-desktop
           path: |
             target/release-out/*-windows-x64-desktop.zip
             target/release-out/*-windows-x64-desktop.zip.sha256
+            target/release-out/*-windows-x64-management.zip
+            target/release-out/*-windows-x64-management.zip.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -177,11 +180,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="$GITHUB_REF_NAME"
+          notes=$(cargo +"$RUST_VERSION" xtask release notes --repository "$GH_REPO" --tag "$tag")
           gh release create "$tag" \
             "release-assets/dtnext-$tag-windows-x64-desktop.zip" \
+            "release-assets/dtnext-$tag-windows-x64-management.zip" \
             "release-assets/dtnext-$tag-windows-x64-core.zip" \
             "release-assets/dtnext-$tag-windows-x64-gpui.zip" \
             "release-assets/dtnext-$tag-linux-x64.tar.gz" \
             release-assets/SHA256SUMS.txt \
-            --repo "$GH_REPO" --verify-tag --generate-notes --draft --title "DoctorateNext $tag"
+            --repo "$GH_REPO" --verify-tag --notes "$notes" --generate-notes --draft --title "DoctorateNext $tag"
           gh release edit "$tag" --repo "$GH_REPO" --draft=false

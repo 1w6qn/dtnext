@@ -52,6 +52,8 @@ pub(super) struct ShardResources {
     pub(super) rlv2_pools: dtnext_rules::rlv2::pools::PoolConfig,
     /// 缺失时禁用干员凭证池，其余凭证照常。
     pub(super) voucher: Option<Arc<dtnext_rules::VoucherTable>>,
+    /// 只核对服务加载的配置库与内容包所属发布，不代表客户端货架版本。
+    pub(super) shop_release_match: Option<bool>,
     pub(super) shop: Option<Arc<dtnext_rules::ShopTables>>,
     pub(super) template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
     pub(super) crisis: Option<Arc<dtnext_rules::CrisisTables>>,
@@ -137,6 +139,26 @@ impl ShardResources {
             .get("marquee.json")
             .map(|bytes| dtnext_json::from_slice(bytes).context("解析 system/marquee.json"))
             .transpose()?;
+        // 发布标记由 config_apply_release 与配置行一起提交。旧配置库没有
+        // 标记时保留未知；不能把当前内容包 ID 反填成旧货架的来源。
+        let shop_release_match = match (
+            options.package.as_deref().and_then(|p| p.release.as_ref()),
+            config_store,
+        ) {
+            (Some(release), Some(store)) => {
+                let marker = store.config_get("resources/current")
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "读取商店所属资源发布失败，版本无法确认");
+                        None
+                    });
+                let valid = dtnext_rules::battle::archive::valid_hash;
+                marker.as_deref()
+                    .and_then(|raw| std::str::from_utf8(raw).ok())
+                    .filter(|id| valid(id) && valid(&release.release_id))
+                    .map(|id| id == release.release_id.as_str())
+            }
+            _ => None,
+        };
         let shop_source = load_blobs("shop/")?;
         let depot_source = load_blobs("depot/")?;
         // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
@@ -470,6 +492,7 @@ impl ShardResources {
             rlv2_map,
             rlv2_pools,
             voucher,
+            shop_release_match,
             shop,
             template_shop,
             crisis,

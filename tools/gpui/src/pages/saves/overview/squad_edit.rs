@@ -38,6 +38,8 @@ pub(super) struct Draft {
     pub(super) active: Option<usize>,
     pub(super) serial: u64,
     pub(super) phase: Phase,
+    pub(super) operation: Option<String>,
+    pub(super) auto_check: bool,
 }
 
 pub(super) enum Answer {
@@ -77,7 +79,7 @@ impl Draft {
         }
         let mut padded = [None; SIZE];
         padded[..original.len()].copy_from_slice(original);
-        Some(Self { scope, id, original: padded, slots: padded, active: None, serial, phase: Phase::Edit })
+        Some(Self { scope, id, original: padded, slots: padded, active: None, serial, phase: Phase::Edit, operation: None, auto_check: false })
     }
 
     pub(super) fn dirty(&self) -> bool {
@@ -110,8 +112,32 @@ impl Draft {
         true
     }
 
+    /// Describe actual swaps once, including longer cycles and moves into empty slots.
+    pub(super) fn changes(&self, name: impl Fn(u64) -> String) -> Vec<String> {
+        let mut diff = Vec::new();
+        for (at, old) in self.original.iter().copied().enumerate() {
+            if old == self.slots[at] { continue; }
+            if let Some(id) = old {
+                match self.slots.iter().position(|next| *next == Some(id)) {
+                    None => diff.push(format!("撤下 {} · 第{}位", name(id), at + 1)),
+                    Some(to) if self.slots[at].is_some() && self.slots[at] == self.original[to] => {
+                        if at < to {
+                            diff.push(format!("互换 {} {} ↔ {} {}", at + 1, name(id), to + 1, name(self.slots[at].unwrap_or_default())));
+                        }
+                    }
+                    Some(to) => diff.push(format!("{} {}→{}", name(id), at + 1, to + 1)),
+                }
+            }
+            if let Some(id) = self.slots[at].filter(|id| !self.original.contains(&Some(*id))) {
+                diff.push(format!("换上 {} · 第{}位", name(id), at + 1));
+            }
+        }
+        diff
+    }
+
     pub(super) fn answer(&mut self, scope: &Scope, value: &Value) -> Answer {
         if &self.scope != scope
+            || self.operation.is_none() || self.operation.as_deref() != value["operationId"].as_str()
             || value["requestId"].as_str() != Some(self.serial.to_string().as_str())
             || value["squadId"].as_str() != Some(self.id.as_str())
         { return Answer::Stale; }
@@ -120,6 +146,7 @@ impl Draft {
                 if value["outcome"] == "conflict" {
                     self.phase = Phase::Review(Review::Conflict);
                 } else if value["outcome"] == "saved"
+                    && value["committed"] == true && value["data"]["operationId"] == value["operationId"]
                     && value["data"]["squadId"].as_u64().is_some_and(|id| id.to_string() == self.id)
                     // A dirty proposal with the expected-members CAS cannot be a server no-op.
                     && value["data"]["changed"].as_bool() == Some(true)
@@ -133,7 +160,7 @@ impl Draft {
                 Answer::Review { observed: None }
             }
             Phase::Checking(prior) => {
-                let Some(actual) = (value["outcome"] == "read")
+                let Some(actual) = (value["outcome"] == "read" && value["committed"].is_boolean())
                     .then(|| parse_slots(&value["data"], false)).flatten()
                 else {
                     self.phase = Phase::Review(if prior == Review::Original { Review::Unconfirmed } else { prior });
@@ -141,9 +168,11 @@ impl Draft {
                 };
                 if actual == self.slots {
                     self.phase = Phase::Edit;
-                    return Answer::Matches(actual);
+                    return if value["committed"] == true {
+                        Answer::Saved(actual)
+                    } else { Answer::Matches(actual) };
                 }
-                self.phase = Phase::Review(if actual == self.original { Review::Original } else { Review::Different });
+                self.phase = Phase::Review(if actual == self.original && value["committed"] == false { Review::Original } else { Review::Different });
                 Answer::Review { observed: Some(actual) }
             }
             _ => Answer::Stale,

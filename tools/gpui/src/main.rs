@@ -188,18 +188,17 @@ fn input(
 impl Desktop {
     fn new(
         repo: PathBuf,
+        management_only: bool,
         appearance: appearance::Appearance,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let custom = appearance::load_custom(&repo);
-        let management_only = backend::read_json(&repo.join("build-manifest.json"), 1024 * 1024)
-            .is_ok_and(|m| m["platform"] == "windows-x64-management");
         let resources = pages::releases::ResourcePage::new(&repo, window, cx);
         let releases = resources.registry.root.clone().unwrap_or_else(|| repo.join("data/resources"));
         let empty = String::new();
         let game_directory = pages::connection::preferred_game_directory(&repo);
-        let prefer_maxed = matches!(launch_value("MAXED").as_str(), "" | "1");
+        let prefer_maxed = launch_value("MAXED") == "1";
         let (profiles, profile_error, profile_cleanup) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
             Ok(mut profiles) => {
                 let notice = match profiles.recycle_legacy(&repo) {
@@ -223,7 +222,7 @@ impl Desktop {
             stories: pages::story::Stories::new(window, cx),
             friends: pages::friends::FriendsPage::new(window, cx),
             management_only,
-            page: if management_only { Page::Releases } else { Page::Tools },
+            page: if management_only { Page::Releases } else { Page::Launch },
             workspace: workspace::Workspace::default(),
             finder: finder::Finder::new(&repo, window, cx),
             repo,
@@ -289,7 +288,7 @@ impl Desktop {
             official_replay: None,
             pending_resource: None,
             versions: Default::default(),
-            replay: input(window, cx, "部署方案、Journal 或原生报告 JSON", empty.clone()),
+            replay: input(window, cx, "录屏 AVI、部署方案、Journal 或原生报告 JSON", empty.clone()),
             planner: pages::planner::PlannerUi::default(),
             client_solver: pages::client_solver::Ui::default(),
             tasks: Tasks::default(),
@@ -322,11 +321,10 @@ impl Desktop {
         self.search_select.close();
         self.finder.close();
         self.workspace.enter(self.page, page);
-        if page == Page::Replay && self.page != page { self.replay_import = false; }
-        if page == Page::Solve && self.page != page { self.battle.tab = pages::battle_plan::Tab::Offline; }
         if page == Page::Solve {
             self.load_save_display_catalog(cx);
         }
+        if self.page == Page::Official && page != Page::Official { self.official.hide_legacy(); }
         if self.page == Page::Backups && page != Page::Backups {
             self.saves.invalidate_backup_preview();
         }
@@ -584,7 +582,9 @@ impl Desktop {
         let command = match prepared {
             Ok(command) => command,
             Err(e) => {
+                self.workspace.ledger.reject(self.page,&format!("{e:#}"));
                 self.tasks.reject(self.page, format!("{e:#}"));
+                self.finish_official_read();
                 cx.notify();
                 return;
             }
@@ -592,6 +592,7 @@ impl Desktop {
         if !self.tasks.try_start(command, self.page) {
             return;
         }
+        self.begin_receipt();
         self.workspace.report = None;
         self.task_details = false;
         cx.notify();
@@ -629,6 +630,7 @@ impl Desktop {
                     if !running {
                         ui.finish_squad_job();
                         ui.finish_save_write();
+                        ui.finish_official_read();
                         ui.remember_result();
                         ui.match_startup_resource(cx);
                         ui.ensure_history_catalog(cx);
@@ -638,7 +640,10 @@ impl Desktop {
                         }
                         let entity = cx.entity().downgrade();
                         cx.defer(move |app| {
-                            let _ = entity.update(app, |ui, cx| ui.continue_guided_launch(cx));
+                            let _ = entity.update(app, |ui, cx| {
+                                ui.check_unconfirmed_squad(cx);
+                                if !ui.tasks.busy() { ui.continue_guided_launch(cx); }
+                            });
                         });
                     }
                     running
@@ -655,6 +660,7 @@ impl Desktop {
         if self.tasks.busy() {
             return;
         }
+        if self.open_recorded_video(cx) { return; }
         let input = backend::local(&self.value(Field::Replay, cx)).and_then(|p| {
             let value = backend::read_json(&p, 16 * 1024 * 1024)?;
             Ok((p, value))
@@ -666,6 +672,7 @@ impl Desktop {
         self.tasks.origin = Some(Page::Replay);
         self.tasks.directory = input.as_ref().ok().and_then(|(p, _)| p.parent()).map(Path::to_owned);
         self.tasks.visual = None;
+        self.battle.open_journal(input.as_ref().ok().map(|(_, v)| v));
         match input.and_then(|(_, v)| {
             ensure!(v.is_object(), "请选择部署方案、Journal 或原生报告 JSON");
             if v.get("plan").is_some() && v.get("frames_per_second").is_some() {
@@ -688,6 +695,7 @@ impl Desktop {
             }
         }
         self.remember_result();
+        if self.battle.has_journal() { self.workspace.report = None; }
         cx.notify();
     }
     fn local_service(&mut self, cx: &mut Context<Self>) {
@@ -697,13 +705,8 @@ impl Desktop {
         if self.tasks.busy() {
             return;
         }
-        if let Some(service) = &mut self.service {
-            service.stop();
-            self.saves.invalidate_preview();
-            self.local_status = service_status::Status::new(service_status::State::Stopping);
-            self.discard_inactive_server_query();
-            self.service_status = "正在正常停服并保存快照…".into();
-            cx.notify();
+        if self.service.is_some() {
+            self.preview_service_stop(cx);
             return;
         }
         let result = (|| -> Result<_> {
@@ -736,15 +739,21 @@ impl Desktop {
                 self.allow_save_writes,
             )
         })();
+        self.watch_local_service(result, cx);
+    }
+
+    fn watch_local_service(&mut self, result: Result<service::LocalService>, cx: &mut Context<Self>) {
         match result {
             Ok(service) => {
                 self.saves.invalidate_preview();
                 self.set_service_log(&service);
                 self.service_status = format!(
-                    "进程已启动 · 游戏端口 {} · 管理端口 {}",
-                    self.value(Field::GamePort, cx),
-                    self.value(Field::ManagePort, cx)
+                    "正在核对服务 · 游戏端口 {} · 管理端口 {}。关闭工具箱后仍将托管。",
+                    service.game_port, service.manage_port,
                 );
+                self.external_server = None;
+                self.server_watch.choices.clear();
+                self.server_watch.selected = None;
                 let service_id = service.id();
                 self.server_watch.restart(service_status::Discovery::Idle);
                 self.local_status = service_status::Status::new(service_status::State::Starting);
@@ -761,14 +770,14 @@ impl Desktop {
                             if service.id() != service_id { return false; }
                             match service.status() {
                                 Ok(None) => true,
-                                Ok(Some(state)) => {
-                                    ui.service_status = if service.stopping && state.success() {
-                                        "已停服；服务已正常退出。".into()
+                                Ok(Some(clean)) => {
+                                    ui.service_status = if clean {
+                                        "已完成存档落盘并停服。".into()
                                     } else {
-                                        format!("服务已退出：{state}。请查看服务日志。")
+                                        "进程已退出，没有收到完整保存回执。请检查服务日志。".into()
                                     };
                                     ui.local_status = service_status::Status::new(
-                                        if service.stopping && state.success() { service_status::State::Stopped } else { service_status::State::Failed }
+                                        if clean { service_status::State::Stopped } else { service_status::State::Failed }
                                     );
                                     ui.service = None;
                                     ui.discard_inactive_server_query();
@@ -811,18 +820,34 @@ fn history_key(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
-fn find_repo() -> Result<PathBuf> {
+fn find_repo() -> Result<(PathBuf, bool, String)> {
+    // 只从本进程定位。快捷方式或旧版工作目录不是配置 / 存档的可信来源。
     let executable = std::env::current_exe()?;
-    // 从另一个源码目录或旧版桌面启动时，不能沿用调用方的存档与配置。
-    let here = std::env::current_dir().ok();
-    let dir = executable
-        .ancestors()
-        .skip(1)
-        .chain(here.iter().flat_map(|p| p.ancestors()))
-        .find(|p| p.join("start-gui.vbs").is_file()
-            || (p.join("build-manifest.json").is_file() && p.join("config/dtnext.toml").is_file()))
-        .context("找不到安装根目录，请完整解压桌面包或从源码目录启动")?;
-    backend::local(&path_text(dir))
+    for dir in executable.ancestors().skip(1) {
+        let manifest = dir.join("build-manifest.json");
+        if manifest.try_exists().context("无法访问桌面清单")? {
+            let info = backend::read_json(&manifest, 1024 * 1024)
+                .context("桌面清单损坏，请从完整安装包修复")?;
+            ensure!(info["schema"] == 1, "桌面清单版本不受支持");
+            let management = match info["platform"].as_str() {
+                Some("windows-x64-desktop") => false,
+                Some("windows-x64-management") => true,
+                _ => anyhow::bail!("这不是可用的 Windows 桌面包，请重新完整解压"),
+            };
+            ensure!(dir.join("config/dtnext.toml").is_file(),
+                "桌面包不完整，未找到服务配置，请完整解压后重试");
+            let label = workspace::feedback_build(&info).unwrap_or_else(|| "发行版本未核实".into());
+            return Ok((backend::local(&path_text(dir))?, management, label));
+        }
+        ensure!(!dir.join("DoctorateNext.exe").is_file(),
+            "发行包缺少 build-manifest.json，请修复当前版本");
+        if dir.join("Cargo.toml").is_file() && dir.join("tools/gpui/Cargo.toml").is_file()
+            && dir.join("start-gui.vbs").is_file()
+        {
+            return Ok((backend::local(&path_text(dir))?, false, "本地源码构建（提交未核实）".into()));
+        }
+    }
+    anyhow::bail!("请完整解压 Windows 桌面包，或从开发仓库运行 cargo xtask run gui")
 }
 
 fn main() -> Result<()> {
@@ -832,7 +857,7 @@ fn main() -> Result<()> {
     let diagnostic = std::env::args()
         .nth(1)
         .is_some_and(|arg| arg.starts_with("--smoke-"));
-    let _logging = find_repo().ok().and_then(|repo| {
+    let _logging = find_repo().ok().and_then(|(repo, _, _)| {
         match dtnext_log::init(dtnext_log::Config {
             file: Some(repo.join("run/native-gpui/logs").join(format!("gui-{}.log", std::process::id()))),
             console: dtnext_log::Console::Off,
@@ -889,7 +914,7 @@ fn show_startup_dialog(title: &str, message: &str, flags: u32) {
 }
 
 fn run() -> Result<()> {
-    let repo = find_repo()?;
+    let (repo, management_only, build_label) = find_repo()?;
     let smoke = Smoke::parse()?;
     let history_entry = std::env::args()
         .nth(1)
@@ -929,7 +954,8 @@ fn run() -> Result<()> {
                 },
                 move |window, cx| {
                     let desktop = cx.new(|cx| {
-                        let mut ui = Desktop::new(repo, appearance, window, cx);
+                        let mut ui = Desktop::new(repo, management_only, appearance, window, cx);
+                        ui.workspace.ledger.build = build_label;
                         if history_entry && !ui.management_only {
                             ui.page = Page::History;
                             ui.history.standalone = true;
@@ -959,15 +985,8 @@ fn run() -> Result<()> {
                                     cx.notify();
                                     return false;
                                 }
-                                if let Some(service) = &mut ui.service {
-                                    service.stop();
-                                    ui.local_status = service_status::Status::new(service_status::State::Stopping);
-                                    ui.discard_inactive_server_query();
-                                    ui.service_status =
-                                        "正在保存快照。服务退出后再关闭窗口。".into();
-                                    cx.notify();
-                                    return false;
-                                }
+                                // Owned server holds its own lease. Only an explicit, confirmed
+                                // stop asks it to flush; closing the window simply releases UI control.
                                 true
                             })
                             .unwrap_or(true)

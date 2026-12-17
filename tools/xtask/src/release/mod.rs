@@ -41,6 +41,9 @@ enum Action {
         directory: PathBuf,
         #[arg(long)]
         management_only: bool,
+        /// 使用 Core 包内的服务组件组装管理版
+        #[arg(long, requires = "management_only")]
+        from_core: bool,
     },
     /// 使用本机 GNU 和 MSVC 工具链构建管理版
     Management {
@@ -49,7 +52,7 @@ enum Action {
         #[arg(long)]
         offline: bool,
     },
-    /// 核对四个发行包并生成 SHA256SUMS.txt
+    /// 核对五个发行包并生成 SHA256SUMS.txt
     VerifyAssets {
         #[arg(long)]
         directory: PathBuf,
@@ -57,6 +60,13 @@ enum Action {
         tag: String,
         #[arg(long)]
         commit: String,
+    },
+    /// 输出发行页的下载指引
+    Notes {
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        tag: String,
     },
     /// 根据主工作区与 GPUI 的锁文件更新 THIRD_PARTY.md
     ThirdParty {
@@ -101,6 +111,15 @@ fn components(platform: &str, desktop_only: bool) -> Result<Vec<Component>> {
             check_help: tool.check_help,
         });
     }
+    if platform == "windows-x64-gpui" {
+        // 原生启动器只随发行包构建，不注册为开发工具。
+        components.push(Component {
+            id: "launcher".into(),
+            package: "dtnext-gpui".into(),
+            path: "DoctorateNext.exe".into(),
+            check_help: false,
+        });
+    }
     ensure!(!components.is_empty(), "没有匹配 {platform} 的发布组件");
     Ok(components)
 }
@@ -126,11 +145,16 @@ fn git(args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn validate(tag: &str, commit: &str) -> Result<()> {
+fn validate_tag(tag: &str) -> Result<()> {
     ensure!(
         Regex::new(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")?.is_match(tag),
         "仅支持稳定版本标签 vMAJOR.MINOR.PATCH"
     );
+    Ok(())
+}
+
+fn validate(tag: &str, commit: &str) -> Result<()> {
+    validate_tag(tag)?;
     ensure!(
         Regex::new("^[0-9a-f]{40}$")?.is_match(commit),
         "无效的 Git 提交哈希"
@@ -171,7 +195,8 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         Action::Desktop {
             directory,
             management_only,
-        } => desktop::assemble(&directory, management_only),
+            from_core,
+        } => desktop::assemble(&directory, management_only, from_core),
         Action::Management {
             rust_version,
             offline,
@@ -192,7 +217,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
                     offline,
                 )?;
             }
-            desktop::assemble(Path::new("target/release-out"), true)
+            desktop::assemble(Path::new("target/release-out"), true, false)
         }
         Action::VerifyAssets {
             directory,
@@ -201,6 +226,21 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         } => {
             validate(&tag, &commit)?;
             archive::verify(&directory, &tag, &commit)
+        }
+        Action::Notes { repository, tag } => {
+            ensure!(
+                Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")?.is_match(&repository),
+                "无效的 GitHub 仓库名"
+            );
+            validate_tag(&tag)?;
+            let base = format!("https://github.com/{repository}/releases/download/{tag}");
+            println!(
+                include_str!("notes.md"),
+                base = base,
+                tag = tag,
+                repository = repository
+            );
+            Ok(())
         }
         Action::ThirdParty { offline } => licenses::write(offline),
     }

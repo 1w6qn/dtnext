@@ -2,6 +2,31 @@ use super::*;
 use super::super::titles;
 use std::collections::VecDeque;
 
+/// Observed release strings are compatibility hints, not identity or credentials.
+/// Old clients need not send either value. Unknown never means "verified".
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseHint {
+    client: Option<String>,
+    assets: Option<String>,
+}
+
+impl ReleaseHint {
+    pub fn new(client: Option<&str>, assets: Option<&str>) -> Option<Self> {
+        let version = |s: &str| {
+            !s.is_empty() && s.len() <= 80 && s.bytes().next().is_some_and(|b| b.is_ascii_digit())
+                && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_'))
+        };
+        let client = client.filter(|s| version(s)).map(str::to_owned);
+        let assets = assets.filter(|s| version(s)).map(str::to_owned);
+        (client.is_some() || assets.is_some()).then_some(Self { client, assets })
+    }
+
+    fn read(row: &Value) -> Option<Self> {
+        Self::new(row["client"].as_str(), row["assets"].as_str())
+    }
+}
+
 const MAX_SEATS: usize = 4;
 const CHAT_HISTORY_LIMIT: usize = 32;
 const MIN_SEATS: usize = 2;
@@ -95,6 +120,8 @@ struct BeaconSelection {
 #[derive(Serialize, Deserialize)]
 struct Seat {
     run: Run,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_hint: Option<ReleaseHint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     search_range: Option<i64>,
     #[serde(default)]
@@ -201,6 +228,7 @@ impl Seat {
     fn new(run: Run, ready: bool, trophy: i64) -> Self {
         Self {
             run,
+            release_hint: None,
             search_range: None,
             joined_by_search: false,
             ready,
@@ -395,7 +423,9 @@ fn admit(
         identity,
         true,
     )?;
-    Ok(Seat::new(run, false, trophy))
+    let mut seat = Seat::new(run, false, trophy);
+    seat.release_hint = ReleaseHint::read(&args["releaseHint"]);
+    Ok(seat)
 }
 
 fn replaceable_queue(phase: RoomPhase, auto_match: bool, members: usize) -> bool {
@@ -511,6 +541,100 @@ impl Room {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    fn served_release(package: Option<&Package>) -> ReleaseHint {
+        package.and_then(|p| p.release.as_ref())
+            .and_then(|release| ReleaseHint::new(
+                release.client_version.as_deref(), release.res_version.as_deref(),
+            ))
+            .unwrap_or_default()
+    }
+
+    fn expected_release(&self, package: Option<&Package>) -> ReleaseHint {
+        let served = Self::served_release(package);
+        let hints = || self.seats.iter().filter_map(|s| s.release_hint.as_ref());
+        // Agreement between clients is still useful without a full manifest,
+        // but must not be reported as verification against the server.
+        ReleaseHint {
+            client: served.client.or_else(|| hints().find_map(|h| h.client.clone())),
+            assets: served.assets.or_else(|| hints().find_map(|h| h.assets.clone())),
+        }
+    }
+
+    fn seat_issues(&self, seat: &Seat, expected: &ReleaseHint, data: Option<&AutoChessData>) -> Vec<&'static str> {
+        let mut issues = Vec::new();
+        let run = &seat.run;
+        if run.content_hash != self.template().content_hash
+            || data.is_some_and(|catalog| catalog.content_hash != run.content_hash) {
+            issues.push("内容包");
+        }
+        if run.activity_id != self.activity() || run.version_id != self.template().version_id
+            || data.is_some_and(|catalog| catalog.season(&run.activity_id, &run.version_id).is_none()) {
+            issues.push("活动期次");
+        }
+        if let Some(hint) = &seat.release_hint {
+            if hint.client.as_ref().zip(expected.client.as_ref()).is_some_and(|(a, b)| a != b) {
+                issues.push("游戏版本");
+            }
+            if hint.assets.as_ref().zip(expected.assets.as_ref()).is_some_and(|(a, b)| a != b) {
+                issues.push("活动资源");
+            }
+        }
+        issues
+    }
+
+    fn preflight(&self, package: &Package, data: &AutoChessData) -> Result<(), RuleError> {
+        let expected = self.expected_release(Some(package));
+        for (i, seat) in self.seats.iter().enumerate() {
+            let issues = self.seat_issues(seat, &expected, Some(data));
+            if !issues.is_empty() {
+                return Err(RuleError::bad_request(format!(
+                    "卫戍协议 {} 号位{}不一致，请回到准备阶段核对版本", i + 1, issues.join("、"))));
+            }
+        }
+        Ok(())
+    }
+
+    /// The caller already owns this seat. Exclude UIDs, names, tickets, secrets,
+    /// scene identifiers, chats and private unit lists from this projection.
+    pub fn player_diagnostics(&self, uid: &str, package: Option<&Package>,
+                              data: Option<&AutoChessData>, now: i64) -> Option<Value> {
+        let own = self.index(uid).ok()?;
+        let served = Self::served_release(package);
+        let expected = self.expected_release(package);
+        let seats = self.seats.iter().enumerate().map(|(i, seat)| {
+            let build = seat.release_hint.as_ref();
+            json!({
+                "number":i + 1, "mine":i == own, "leader":self.owner_uid == seat.run.uid,
+                "ready":seat.ready, "settled":seat.settled, "round":seat.run.round,
+                "clientObserved":build.is_some_and(|h| h.client.is_some()),
+                "assetsObserved":build.is_some_and(|h| h.assets.is_some()),
+                "issues":self.seat_issues(seat, &expected, data),
+            })
+        }).collect::<Vec<_>>();
+        let own_run = &self.seats[own].run;
+        let season = data.and_then(|d| d.season(self.activity(), &own_run.version_id));
+        let mode = season.map(|s| &s["modeDataDict"][self.mode()]);
+        let bans = mode.and_then(|m| m["inactiveBondIdList"].as_array())
+            .into_iter().flatten().filter_map(Value::as_str).take(64)
+            .map(|id| super::super::save_inspection::bond_name(data, id)).collect::<Vec<_>>();
+        let team = self.seats.iter().enumerate().filter(|(i, _)| *i != own)
+            .map(|(_, s)| s.run.band_id.as_str()).filter(|s| !s.is_empty())
+            .map(|id| data.and_then(|d| d.shared["bandDataDict"][id]["bandName"].as_str())
+                .unwrap_or(id).to_owned()).collect::<Vec<_>>();
+        let disbands = self.phase.is_lobby() && (
+            !matches!(self.phase, RoomPhase::Building | RoomPhase::Matching)
+                || (self.owner_uid == uid && !self.auto_match) || self.seats.len() == 1
+        );
+        Some(json!({
+            "valid":!self.disbanded && !self.is_expired(now) && !self.seats[own].settled,
+            "activity":self.activity(), "version":own_run.version_id, "phase":self.phase,
+            "lobby":self.phase.is_lobby(), "disbands":disbands, "hasCatalog":season.is_some(),
+            "hasReleaseBaseline":served.client.is_some() && served.assets.is_some(),
+            "othersAlive":self.seats.iter().enumerate().any(|(i, s)| i != own && s.alive()),
+            "globalBans":bans, "takenBands":team, "seats":seats,
+        }))
+    }
+
     pub fn admin_summary(&self, now: i64) -> Value {
         json!({
             "id": self.id(), "activity": self.activity(), "mode": self.mode(),
@@ -693,10 +817,24 @@ impl Room {
         uid: &str,
         now: i64,
         mut identity: RunIdentity,
+        release_hint: &Value,
         search_range: Option<i64>,
         phase_now: i64,
     ) -> Result<i64, RuleError> {
         let invited = search_range.is_none();
+        if !invited {
+            // Do not fill the last place in an incompatible matchmaking room.
+            // A private invitation may enter the lobby to see which seat needs
+            // updating; every path into briefing rechecks all seats.
+            let expected = self.expected_release(Some(package));
+            if let Some(joining) = ReleaseHint::read(release_hint) {
+                if joining.client.as_ref().zip(expected.client.as_ref()).is_some_and(|(a, b)| a != b)
+                    || joining.assets.as_ref().zip(expected.assets.as_ref()).is_some_and(|(a, b)| a != b)
+                {
+                    return Ok(4);
+                }
+            }
+        }
         if let Ok(index) = self.index(uid) {
             return Ok(if self.seats[index].settled { 4 } else { 0 });
         }
@@ -722,6 +860,7 @@ impl Room {
         let args = json!({
             "activityId": template.activity_id, "modeId": template.mode_id,
             "serverAddress": template.address, "matchOpt": self.match_range, "phaseNow": phase_now,
+            "releaseHint": release_hint,
         });
         let mut seat = admit(state, package, data, uid, now, &args, identity, invited)?;
         seat.search_range = search_range;
@@ -835,7 +974,13 @@ impl Room {
         match self.phase {
             RoomPhase::Building => self.disbanded = true,
             RoomPhase::Matching if self.seats.len() >= self.minimum_seats() => {
-                self.start_briefing(package, data, time)?
+                if self.preflight(package, data).is_err() {
+                    // A version conflict must not trap the room in a loop of
+                    // expired timeouts where even Leave would be rejected.
+                    if self.auto_match { self.disbanded = true; } else { self.to_building(now); }
+                } else {
+                    self.start_briefing(package, data, time)?;
+                }
             }
             RoomPhase::Matching if self.auto_match => self.disbanded = true,
             RoomPhase::Matching => self.to_building(now),
@@ -914,6 +1059,7 @@ impl Room {
         data: &AutoChessData,
         time: RunTime,
     ) -> Result<(), RuleError> {
+        self.preflight(package, data)?;
         self.matched = self.auto_match || self.seats.iter().any(|seat| seat.joined_by_search || seat.search_range.is_some());
         let run = self.template();
         if super::super::data::is_regulation_version(&run.version_id) {
@@ -1846,6 +1992,21 @@ impl Room {
         args: &Value,
     ) -> Result<Value, RuleError> {
         let team = self.token_scope(self.index(uid)?, args)?;
+        if team && matches!(self.phase, RoomPhase::Building | RoomPhase::Matching) && action == "connect" {
+            // An explicit null means this connection has no current login
+            // observation. Never continue showing a previous login as checked.
+            if let Some(raw) = args.get("releaseHint") {
+                let hint = ReleaseHint::read(raw);
+                let index = self.index(uid)?;
+                if self.seats[index].release_hint != hint {
+                    self.seats[index].release_hint = hint;
+                    self.changed();
+                }
+            }
+        }
+        if team && action == "diyChooseReady" && self.phase == RoomPhase::Diy {
+            self.preflight(package, data)?;
+        }
         let time = RunTime::socket(args, now);
         let before_sync = self.revision;
         self.sync(package, data, now, time.business)?;
@@ -1990,6 +2151,7 @@ impl Room {
                 self.change_mode(state, package, data, text(args, "modeId"), time.business)?;
             }
             (true, "startMatch", RoomPhase::Building) if owner && self.all_ready() => {
+                self.preflight(package, data)?;
                 if self.match_open && self.seats.len() < MAX_SEATS {
                     self.phase = RoomPhase::Matching;
                     self.deadline = now.saturating_add(match_time(data));

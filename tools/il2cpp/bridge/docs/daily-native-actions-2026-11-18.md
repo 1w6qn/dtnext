@@ -3,9 +3,11 @@
 日期：2026-11-18。对应客户端反编译快照 2.7.71。两项都只调用原生入口，不截图、不识别像素、
 不模拟坐标点击。
 
+玩家 MCP 不直接提交这些命令。使用 `task_catalog` → `task_propose`，再回游戏工具箱 → 日常 → 任务队列核对并确认。批量删除邮件不在目录内。
+
 ## `mission_claim`
 
-MCP 工具／automation 命令：`mission_claim`
+本地 automation 命令：`mission_claim`
 参数：`kind` = `daily`｜`weekly`｜`main`
 
 调用链：
@@ -24,7 +26,7 @@ CS.Torappu.UI.Mission.MissionState.SendAutoConfirmMissionsRequest(
 
 ## `mail_action`
 
-MCP 工具／automation 命令：`mail_action`
+本地 automation 命令：`mail_action`
 参数：`action` = `receive_all`｜`remove_all`
 
 前置条件：邮件界面（`Torappu.UI.Home.HomeMailState`）已打开且处于活动状态。
@@ -41,7 +43,7 @@ MCP 工具／automation 命令：`mail_action`
 
 ## `checkin_claim`
 
-MCP 工具／automation 命令：`checkin_claim`
+本地 automation 命令：`checkin_claim`
 前置条件：签到界面（`Torappu.UI.Home.HomeCheckInState`）已打开且处于活动状态。
 
 客户端只在 `HomeCheckInState` 内提供私有的 `_SendCheckInRequest()`，本次通过

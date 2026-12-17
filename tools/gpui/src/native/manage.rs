@@ -8,8 +8,23 @@ use crate::backend;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{StatusCode, blocking::Client, header::CONTENT_TYPE};
 use serde_json::{Value, json};
-use std::{fmt, path::Path, thread, time::Duration};
+use std::{
+    fmt,
+    path::Path,
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
+
+#[derive(Debug)]
+pub(super) struct MissingSnapshot;
+impl fmt::Display for MissingSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("本机服务暂无可用的基建快照。")
+    }
+}
+impl std::error::Error for MissingSnapshot {}
 
 const STRONGHOLD: &str = "players/1/stronghold/save";
 
@@ -23,7 +38,21 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
     match op {
         "manage-query" => query(&session, args),
         "friends" => friends(&session, args),
-        "save-overview" => overview::read(&session),
+        "base-snapshot" => session.partition("basePlanSnapshot").map_err(|error| {
+            if status(&error) == Some(StatusCode::NOT_FOUND) {
+                MissingSnapshot.into()
+            } else {
+                error
+            }
+        }),
+        "save-overview" => {
+            if let Some(key) = args.get("Journey") {
+                ensure!(regex::Regex::new(r"^journey(Inbox[0-9]{1,6}|Gate[A-Za-z0-9_~-]{1,53}|Shop(?:[0-9]{1,6}_[A-Za-z0-9_-]{1,42})?|Target[0-9]{1,19})$")?.is_match(key), "无效的玩家详情。");
+                session.partition(key)
+            } else {
+                overview::read(&session)
+            }
+        }
         "save-action" => save::action(&session, args),
         "save-replay" => save::replay(&session, args),
         "save-base-room" => room(&session, args),
@@ -58,6 +87,7 @@ struct Session {
     pid: u32,
     port: u16,
     token: String,
+    trace: Option<(String, Mutex<Value>)>,
 }
 
 impl Session {
@@ -105,6 +135,19 @@ impl Session {
             pid,
             port,
             token: token.to_owned(),
+            trace: args
+                .get("TraceId")
+                .filter(|s| {
+                    s.len() == 16
+                        && s.bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                })
+                .map(|id| {
+                    (
+                        id.to_string(),
+                        Mutex::new(json!({"id":id, "version":1,"partitions":{}})),
+                    )
+                }),
         })
     }
 
@@ -123,6 +166,13 @@ impl Session {
                 .body(body),
             None => self.client.get(url),
         };
+        let request = if let Some((id, _)) = &self.trace
+            && route.starts_with("players/1/partitions/")
+        {
+            request.header("X-DTNext-Save-Trace", id)
+        } else {
+            request
+        };
         let response = request.bearer_auth(&self.token).send()?;
         let code = response.status();
         let bytes = response.bytes()?;
@@ -135,7 +185,19 @@ impl Session {
         if !code.is_success() {
             bail!(HttpError(code));
         }
+        let started = Instant::now();
         let mut envelope: Value = dtnext_json::from_slice(&bytes)?;
+        if let Some((id, trace)) = &self.trace
+            && let Some(key) = route.strip_prefix("players/1/partitions/")
+        {
+            let elapsed = started.elapsed().as_micros() as u64;
+            let mut trace = trace.lock().unwrap();
+            trace["desktopJsonUs"] = json!(trace["desktopJsonUs"].as_u64().unwrap_or(0) + elapsed);
+            let data = &envelope["data"];
+            if data["key"] == key && data["uid"] == "1" && data["readTiming"]["id"] == id.as_str() {
+                trace["partitions"][key] = data["readTiming"].clone();
+            }
+        }
         ensure!(
             envelope["ok"] == true && envelope.get("data").is_some(),
             "管理查询没有返回有效结果。"
@@ -149,6 +211,16 @@ impl Session {
 
     fn post(&self, route: &str, data: &Value) -> Result<Value> {
         self.request(route, Some(serde_json::to_vec(data)?))
+    }
+
+    fn check_package<'a>(&self, args: &'a Args) -> Result<&'a str> {
+        let hash = args.req("PackageHash")?;
+        ensure!(backend::hex64(hash), "内容包指纹无效，没有写入。");
+        ensure!(
+            self.get("catalog/items?limit=1")?["contentHash"] == hash,
+            "服务与预览使用的资源版本不一致，没有写入。请切回原版本并刷新。"
+        );
+        Ok(hash)
     }
 
     fn partition(&self, key: &str) -> Result<Value> {
@@ -262,10 +334,11 @@ fn payload(args: &Args) -> Result<Value> {
 }
 
 fn room(session: &Session, args: &Args) -> Result<Value> {
+    let hash = session.check_package(args)?;
     let request = payload(args)?;
     let (saved, notice) = match session.post("players/1/building/rooms", &request) {
         Ok(reply) => (
-            !reply["id"].is_null() && reply["id"] == request["slot"],
+            reply["id"].is_string() && reply["id"] == request["slot"],
             None,
         ),
         Err(e) => (
@@ -281,10 +354,13 @@ fn room(session: &Session, args: &Args) -> Result<Value> {
         ),
     };
     let view = session.partition("buildingOverview").ok();
-    Ok(json!({"serviceId":session.pid, "saved":saved, "building":view, "notice":notice}))
+    Ok(
+        json!({"serviceId":session.pid, "packageHash":hash, "saved":saved, "building":view, "notice":notice}),
+    )
 }
 
 fn stronghold(session: &Session, args: &Args) -> Result<Value> {
+    let hash = session.check_package(args)?;
     let uncertain = "未收到保存确认，请先刷新核对。";
     let (saved, notice, view) = match session.post(STRONGHOLD, &payload(args)?) {
         Ok(view) => {
@@ -308,5 +384,7 @@ fn stronghold(session: &Session, args: &Args) -> Result<Value> {
             (false, notice, session.get(STRONGHOLD).ok())
         }
     };
-    Ok(json!({"serviceId":session.pid, "saved":saved, "notice":notice, "stronghold":view}))
+    Ok(
+        json!({"serviceId":session.pid, "packageHash":hash, "saved":saved, "notice":notice, "stronghold":view}),
+    )
 }

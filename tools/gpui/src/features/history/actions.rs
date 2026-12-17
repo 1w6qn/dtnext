@@ -1,7 +1,7 @@
-use super::state::{Activity, Catalog, Phase};
+use super::state::{Activity, Catalog, Phase, Readiness};
 use crate::{
     Desktop, Field, Page, backend, history_key, launch_path, launch_value, path_text,
-    flows::history_launch::{HistorySelection, Verification},
+    flows::history_launch::{CacheStatus, HistoryLaunchFlow, HistorySelection, Verification},
     reports::{Report, preview},
     tasks::TaskCommand,
 };
@@ -74,7 +74,121 @@ pub(super) fn read_catalog(repo: &Path, package: &Path) -> Result<HistoryList> {
     Ok(report)
 }
 
+fn history_check_args(cmd: &mut Command, selection: &HistorySelection) -> Result<()> {
+    ensure!(
+        history_key(&selection.activity) && history_key(&selection.slot),
+        "活动 ID 和槽名只能包含字母、数字、下划线和连字符（1–96 字符）"
+    );
+    cmd.arg("--package")
+        .arg(path_text(&selection.package))
+        .args([
+            "--history-activity",
+            &selection.activity,
+            "--history-slot",
+            &selection.slot,
+            "--history-content-hash",
+            &selection.content_hash,
+            "--history-assets",
+            "windows",
+            "--history-check",
+            "--history-cache-only",
+            "--history-local-availability",
+        ])
+        .arg("--history-root")
+        .arg(path_text(&selection.root))
+        .arg("--history-asset-root")
+        .arg(path_text(&selection.asset_root));
+    if selection.rewards {
+        cmd.arg("--history-rewards");
+    } else if !selection.day.is_empty() {
+        cmd.arg("--history-day").arg(&selection.day);
+    }
+    Ok(())
+}
+
+fn cache_receipt(flow: &HistoryLaunchFlow) -> Option<(&HistorySelection, Readiness)> {
+    match flow {
+        HistoryLaunchFlow::Ready { selection, verification } => {
+            let readiness = if verification.availability.status != CacheStatus::Complete {
+                Readiness::Missing
+            } else if verification.time > selection.window[1] {
+                Readiness::RewardsOnly
+            } else {
+                Readiness::Cached
+            };
+            Some((selection,readiness))
+        }
+        HistoryLaunchFlow::Unavailable { selection, .. } => Some((selection,Readiness::Missing)),
+        _ => None,
+    }
+}
+
+/// One offline process at a time, for the visible cards only. Verifies exactly
+/// the same receipt fields as a manual preflight without reusing its launch token.
+fn read_cache_status(repo: &Path, selection: HistorySelection) -> Result<Readiness> {
+    let mut cmd = history_command(repo)?;
+    history_check_args(&mut cmd, &selection)?;
+    let output = cmd.output().context("无法读取历史资源")?;
+    ensure!(output.status.success() && output.stdout.len() <= 2 * 1024 * 1024,
+        "历史资源预检未完成");
+    let receipt: Value = dtnext_json::from_slice(&output.stdout)?;
+    let mut flow = HistoryLaunchFlow::default();
+    // No file report or shared task directory: this process owns its stdout.
+    flow.begin(selection, repo.to_path_buf());
+    flow.verify(&receipt, repo)?;
+    Ok(cache_receipt(&flow).context("无预检结果")?.1)
+}
+
 impl Desktop {
+    pub(super) fn check_history_cards(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        if self.history.cache.checking || self.tasks.busy() || ids.is_empty() { return; }
+        let Catalog::Ready { rows, package, hash } = &self.history.catalog else { return; };
+        let paths = self.history_root(self.history.standalone)
+            .and_then(|root| Ok((root, launch_path("ASSETROOT")?
+                .unwrap_or_else(|| self.repo.join("data/resource-cache/resource-history")))));
+        let (root, asset_root) = match paths {
+            Ok(paths) => paths,
+            Err(error) => { self.tasks.status = error.to_string(); cx.notify(); return; }
+        };
+        let slot = self.value(Field::HistorySlot, cx);
+        let selections = rows.iter().filter(|row| ids.contains(&row.id)).map(|row| HistorySelection {
+            package: package.clone(), asset_root: asset_root.clone(), root: root.clone(),
+            content_hash: hash.clone(), slot: slot.clone(), expected_clock: None,
+            activity: row.id.clone(), window: [row.start, row.end, row.reward_end],
+            day: String::new(), rewards: false,
+        }).collect::<Vec<_>>();
+        let generation = self.history.catalog_generation;
+        let repo = self.repo.clone();
+        self.history.cache.checking = true;
+        self.history.cache.failed = 0;
+        let epoch = self.history.cache.epoch;
+        // While running, don't move the cards underneath the user's cursor.
+        let task = cx.background_executor().spawn(async move {
+            selections.into_iter().map(|selection| {
+                let id = selection.activity.clone();
+                (id, read_cache_status(&repo, selection).ok())
+            }).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |weak, cx| {
+            let results = task.await;
+            let _ = weak.update(cx, |ui, cx| {
+                if ui.history.catalog_generation != generation || ui.history.cache.epoch != epoch { return; }
+                let cache = &mut ui.history.cache;
+                cache.checking = false;
+                for (id, result) in results {
+                    if let Some(status) = result {
+                        cache.entries.insert(id, status);
+                    } else {
+                        cache.entries.remove(&id);
+                        cache.failed += 1;
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+
     pub(super) fn history_root(&self, standalone: bool) -> Result<PathBuf> {
         Ok(launch_path("HISTORYROOT")?.unwrap_or_else(|| {
             self.repo.join(if standalone {
@@ -192,33 +306,9 @@ impl Desktop {
     pub(crate) fn history_check_command(&mut self, cx: &App) -> Result<TaskCommand> {
         let mut cmd = history_command(&self.repo)?;
         let selection = self.history_selection(cx)?;
-        ensure!(
-            history_key(&selection.activity) && history_key(&selection.slot),
-            "活动 ID 和槽名只能包含字母、数字、下划线和连字符（1–96 字符）"
-        );
-        cmd.arg("--package")
-            .arg(path_text(&selection.package))
-            .args([
-                "--history-activity",
-                &selection.activity,
-                "--history-slot",
-                &selection.slot,
-                "--history-content-hash",
-                &selection.content_hash,
-                "--history-assets",
-                "windows",
-                "--history-check",
-                "--history-cache-only",
-                "--history-local-availability",
-            ])
-            .arg("--history-root")
-            .arg(path_text(&selection.root))
-            .arg("--history-asset-root")
-            .arg(path_text(&selection.asset_root));
-        if selection.rewards {
-            cmd.arg("--history-rewards");
-        } else if !selection.day.is_empty() {
-            cmd.arg("--history-day").arg(&selection.day);
+        history_check_args(&mut cmd, &selection)?;
+        if self.history.saved.is_none() && selection.day.is_empty() && !selection.rewards {
+            self.history.cache.entries.remove(&selection.activity);
         }
         let dir = backend::report_dir(&self.repo, "history")?;
         self.history.flow.begin(selection, dir.clone());
@@ -232,6 +322,15 @@ impl Desktop {
     fn apply_history_check(&mut self, r: &Value) -> Result<Vec<String>> {
         let directory = self.tasks.directory.as_deref().context("预检报告缺少任务目录")?;
         self.history.flow.verify(r, directory)?;
+        if self.history.saved.is_none()
+            && let Some((selection, status)) = cache_receipt(&self.history.flow)
+            // List entries always describe the slot's resume time, never an uncommitted day preview.
+            && selection.day.is_empty() && !selection.rewards
+            && let Catalog::Ready { package, hash, .. } = &self.history.catalog
+            && package == &selection.package && hash == &selection.content_hash
+        {
+            self.history.cache.entries.insert(selection.activity.clone(), status);
+        }
         Ok(preview(r, 120))
     }
     fn summarize_history_list(&mut self, r: &Value) -> Result<Vec<String>> {
@@ -306,6 +405,10 @@ impl Desktop {
             ))
         })();
         if result.is_ok() {
+            // A launched activity may have advanced the saved clock; never reuse its old index entry.
+            if let Some((selection,_)) = cache_receipt(&self.history.flow) {
+                self.history.cache.entries.remove(&selection.activity);
+            }
             self.history.flow.clear();
         }
         self.start_task(result, cx);

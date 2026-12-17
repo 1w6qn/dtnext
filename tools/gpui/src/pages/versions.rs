@@ -60,7 +60,21 @@ struct Component {
 pub(crate) struct VersionsPage {
     items: Option<Vec<Component>>,
     pending: Option<Change>,
+    desktop: Option<DesktopUpdate>,
+    archive: Option<std::path::PathBuf>,
 }
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct DesktopUpdate {
+    state: String,
+    message: String,
+    rollback: bool,
+    old_version: String,
+    new_version: String,
+    sha256: String,
+    commit: String,
+}
+
 struct Change {
     component: String,
     build_id: Option<String>,
@@ -106,6 +120,8 @@ impl Desktop {
 
     pub(crate) fn abandon_version_change(&mut self) {
         self.versions.pending = None;
+        self.versions.desktop = None;
+        self.versions.archive = None;
     }
     fn receive_versions(&mut self, v: &Value) -> Result<Vec<String>> {
         let list: Vec<Component> = serde_json::from_value(v["components"].clone())
@@ -115,6 +131,93 @@ impl Desktop {
         self.versions.items = Some(list);
         Ok(vec!["已重新读取实际生效版本和本地归档。".into()])
     }
+    fn choose_desktop_upgrade(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.tasks.busy() || self.service.is_some() { return; }
+        let choose = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true, directories: false, multiple: false,
+            prompt: Some("选择桌面 ZIP，旁边应有同版 SHA256SUMS.txt".into()),
+        });
+        let weak = cx.weak_entity();
+        window.spawn(cx, async move |cx| {
+            let Ok(Ok(Some(paths))) = choose.await else { return; };
+            let Some(path) = paths.into_iter().next() else { return; };
+            let _ = cx.update(|_, cx| weak.update(cx, |ui, cx| {
+                if ui.page != Page::Versions || ui.tasks.busy() || ui.service.is_some() { return; }
+                ui.versions.archive = Some(path);
+                ui.desktop_update("preview", cx);
+            }));
+        }).detach();
+    }
+
+    fn desktop_update(&mut self, action: &'static str, cx: &mut Context<Self>) {
+        if self.tasks.busy() || self.page != Page::Versions || self.service.is_some() { return; }
+        let prepared = (|| -> Result<_> {
+            ensure!(self.repo.join("DoctorateNext.exe").is_file(), "此操作仅适用于独立桌面包。");
+            let mut cmd = backend::desktop_job(&self.repo, "desktop-update")?;
+            cmd.args(["-Action", action]);
+            if matches!(action, "preview" | "queue") {
+                let path = self.versions.archive.as_ref().context("请先选择升级包")?;
+                let local = backend::local(&crate::path_text(path))?;
+                ensure!(local.is_file(), "请选择完整桌面 ZIP。");
+                cmd.arg("-Archive").arg(crate::path_text(&local));
+            }
+            if matches!(action, "queue" | "rollback") {
+                let plan = self.versions.desktop.as_ref().context("请重新预览")?;
+                ensure!(plan.state == "preview" && plan.rollback == (action == "rollback")
+                    && backend::hex64(&plan.sha256), "此预览已过期，请重新核对。");
+                cmd.args(["-ExpectedSha", &plan.sha256]);
+            }
+            let dir = backend::report_dir(&self.repo, "desktop-upgrade")?;
+            let receipt = Report::OnSuccess(Self::receive_desktop_update);
+            Ok(if matches!(action, "preview" | "previous") {
+                TaskCommand::json(cmd, dir, receipt).with_read_timeout(std::time::Duration::from_secs(300))
+            } else {
+                TaskCommand::mutation(cmd, dir).with_report(receipt)
+            })
+        })();
+        self.versions.desktop = None;
+        self.start_task(prepared, cx);
+    }
+
+    fn receive_desktop_update(&mut self, value: &Value) -> Result<Vec<String>> {
+        let report: DesktopUpdate = serde_json::from_value(value.clone())?;
+        ensure!(matches!(report.state.as_str(), "preview" | "queued" | "cancelled"), "未知的升级状态");
+        ensure!(report.state == "cancelled" || (backend::hex64(&report.sha256) && report.commit.len() == 40),
+            "升级回执不完整");
+        let message = report.message.clone();
+        self.versions.desktop = Some(report);
+        Ok(vec![message])
+    }
+
+    fn desktop_switch_card(&self, editable: bool, cx: &mut Context<Self>) -> Div {
+        let pending = self.repo.join(".desktop-update/pending.json").is_file();
+        let previous = self.repo.join(".desktop-update/previous.json").is_file();
+        let mut view = card(cx, "桌面升级与回退", "只切换程序。存档、资源、插件配置和快捷键保留在原位置。");
+        if pending {
+            return view.child("已安排下次启动切换。正常退出游戏和桌面，再双击原入口。")
+                .child(button("desktop-cancel", "取消切换", false, editable)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.desktop_update("cancel", cx))));
+        }
+        view = view.child(div().flex().flex_wrap().gap_2()
+            .child(button("desktop-zip", "选择升级包…", true, editable)
+                .on_click(cx.listener(|ui, _, window, cx| ui.choose_desktop_upgrade(window, cx))))
+            .when(previous, |row| row.child(button("desktop-previous", "退回上一版…", false, editable)
+                .on_click(cx.listener(|ui, _, _, cx| ui.desktop_update("previous", cx))))));
+        if let Some(plan) = &self.versions.desktop {
+            if plan.state == "preview" {
+                let action = if plan.rollback { "rollback" } else { "queue" };
+                view = view.child(div().text_sm().child(format!("{} → {} · 提交 {} · SHA-256 {}",
+                    plan.old_version, plan.new_version, short(&plan.commit), short(&plan.sha256))))
+                    .child(div().text_sm().child("请确认来源可信，切换前会逐文件复核；启动失败将恢复上一版程序。"))
+                    .child(button("desktop-queue", "确认，下次启动切换", false, editable)
+                        .on_click(cx.listener(move |ui, _, _, cx| ui.desktop_update(action, cx))));
+            } else {
+                view = view.child(plan.message.clone());
+            }
+        }
+        view
+    }
+
     pub(crate) fn render_versions(&self, cx: &mut Context<Self>) -> Div {
         let idle = !self.tasks.busy();
         let editable = idle && self.service.is_none();
@@ -122,6 +225,9 @@ impl Desktop {
             "显示本机实际可用的构建。构建版本不是游戏资源版本。切换只影响下次启动，不修改存档。",
         ).child(button("refresh-tool-versions", "刷新版本清单", true, idle)
             .on_click(cx.listener(|ui, _, _, cx| ui.load_versions(cx))));
+        if self.repo.join("DoctorateNext.exe").is_file() {
+            body = body.child(self.desktop_switch_card(editable, cx));
+        }
         if !editable && idle {
             body = body.child("切换前请正常停止本机服务。");
         }

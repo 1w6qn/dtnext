@@ -443,3 +443,31 @@ pub fn set_equipment(
     write_target(state, char_inst_id, &target)?;
     Ok(EquipOutcome::done(char_inst_id))
 }
+
+/// Read-only, using the exact current form, unlock missions and per-level tables of the write path.
+pub(crate) fn upgrade_targets(
+    state: &mut PlayerState, package: &Package, operator: &Map<String,Value>, active: &str,
+) -> Vec<(String, i64, Vec<CharCostItem>, Vec<String>)> {
+    let Some(base) = char_id_of(operator) else {return vec![]};
+    let mut out = Vec::new();
+    for info in catalog::char_equips(package,&base).into_iter().filter(|i| i.template_id == active) {
+        let Some(def) = load_equip(package,&info.id) else {continue};
+        let Some(target) = resolve_target(state, package, &def.info, operator, Some(active)) else {continue};
+        let entry = equip_entry(&target.node,&info.id);
+        let locked = entry.get("locked").and_then(Value::as_i64) != Some(0);
+        let current = if locked {0} else {entry.get("level").and_then(Value::as_i64).unwrap_or(1).max(1)};
+        if def.costs.is_empty() || current >= def.max_level {continue}
+        for level in (current + 1)..=def.max_level.min(10) {
+            let mut blockers = vec![];
+            if locked && !missions_completed(state,&def.missions) {
+                blockers.push("尚有模组解锁任务未完成".into());
+            }
+            if !(current + 1..=level).all(|n| condition_ok(&def,operator,n)) {
+                let favor = def.favors.range((current+1)..=level).map(|(_,n)|*n).max().unwrap_or_default();
+                blockers.push(format!("需精英 {}、等级 {}、信赖点数 {}",info.unlock_phase, info.unlock_level, favor));
+            }
+            out.push((info.id.clone(), level,merge_level_costs(&def,current,level),blockers));
+        }
+    }
+    out
+}

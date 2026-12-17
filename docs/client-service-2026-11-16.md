@@ -4,9 +4,9 @@
 
 ## 从游戏外启动
 
-[独立桌面包](operations/github-release.md#windows-桌面版)可直接启动 EXE，无需 PowerShell。源码开发从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，在仓库根目录执行 `cargo xtask gui`。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `cargo xtask gui --build-only --offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
+[独立桌面包](operations/github-release.md#windows-桌面版)双击根目录的 DoctorateNext.exe，无需 PowerShell。源码开发从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，在仓库根目录执行 `cargo xtask gui`。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `cargo xtask gui --build-only --offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
 
-可从[鹰角官网下载页](https://ak.hypergryph.com/download)安装国服 PC 游戏。完整版打开后进入工具箱，按 `Ctrl+K` 搜「开始游戏」即可选择服务器与存档。程序会在后台自动检测安装目录。检测依次查看已登记安装、运行中的游戏、鹰角启动器注册信息和常见非 C 盘路径，仅接受文件完整且主程序签名有效的安装。在「设置 → 游戏安装」可查看命中结果、重新检测或选目录；同一来源命中多个安装时不会擅自选择。
+可从[鹰角官网下载页](https://ak.hypergryph.com/download)安装国服 PC 游戏。完整版在后台汇总已登记安装、运行中的游戏、启动器注册记录与常见本机目录，仅接受文件完整且主程序签名有效的安装。进入「设置 → 游戏安装」可查看版本、重新检测或选目录；多个来源命中不同安装时请点选。
 
 接入本机服务需要匹配的[客户端桥](../tools/il2cpp/bridge/README.md)和资源。在「开始游戏」选择本机私服和独立存档，按提示检查安装与服务状态；检测到原版客户端时可安装客户端桥，已有安装可更新桥 DLL。也可在「设置 → 游戏安装」或「客户端 → 连接配置」完成同样操作，源码目录用 `cargo xtask client-bridge build|install|update`。缺少桥工具或代理加载器时先在「项目维护」构建客户端桥。只运行服务时，可按[配置说明](configuration.md)指定内容包、种子和监听地址。
 

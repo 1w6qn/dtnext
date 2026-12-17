@@ -44,13 +44,7 @@ pub(super) fn same_path(a: &Path, b: &Path) -> bool {
     key(a) == key(b)
 }
 
-fn local_drive(path: &Path) -> bool {
-    let text = path_text(path);
-    matches!(
-        text.as_bytes(),
-        [b'D'..=b'Z' | b'd'..=b'z', b':', b'\\' | b'/', ..]
-    )
-}
+use crate::backend::safe_path as local_drive;
 
 fn directory(input: &str) -> Option<PathBuf> {
     let path = Path::new(input.trim().trim_matches('"'));
@@ -89,21 +83,26 @@ fn candidates(args: &Args) -> (Vec<PathBuf>, &'static str) {
         return (directory(input).into_iter().collect(), "手动选择");
     }
     let record = bridge::record(&bridge::install(args));
-    if let Some(known) = record["gameDir"].as_str().and_then(directory) {
-        return (vec![known], "现有客户端安装记录");
-    }
-    let groups: [(&str, fn() -> Vec<PathBuf>); 3] = [
-        ("运行中的游戏", running),
-        ("鹰角启动器安装记录", windows::registered),
-        ("常见安装目录", windows::common),
+    let groups = [
+        (
+            "现有客户端安装记录",
+            record["gameDir"]
+                .as_str()
+                .map(PathBuf::from)
+                .into_iter()
+                .collect::<Vec<_>>(),
+        ),
+        ("运行中的游戏", running()),
+        ("鹰角启动器安装记录", windows::registered()),
+        ("常见安装目录", windows::common()),
     ];
+    let mut seen = BTreeSet::new();
+    let mut found = BTreeMap::new();
     for (source, hints) in groups {
-        let mut seen = BTreeSet::new();
-        let mut found = BTreeMap::new();
-        for hint in hints()
+        for hint in hints
             .into_iter()
             .filter(|x| seen.insert(x.clone()))
-            .take(100)
+            .take(300)
         {
             let base = path_text(&hint);
             let base = Path::new(base.trim().trim_matches('"'));
@@ -113,23 +112,26 @@ fn candidates(args: &Args) -> (Vec<PathBuf>, &'static str) {
                 } else {
                     base.join(suffix)
                 };
-                if let Some(dir) = directory(&path_text(&path)) {
-                    found.insert(path_text(&dir).to_lowercase(), dir);
+                let key = path_text(&path).to_lowercase();
+                if !found.contains_key(&key)
+                    && let Some(dir) = directory(&path_text(&path))
+                {
+                    found
+                        .entry(path_text(&dir).to_lowercase())
+                        .or_insert((dir, source));
                 }
             }
         }
-        if !found.is_empty() {
-            return (found.into_values().collect(), source);
-        }
     }
-    (Vec::new(), "")
+    let source = found.values().next().map(|row| row.1).unwrap_or_default();
+    (found.into_values().map(|row| row.0).collect(), source)
 }
 
 pub(super) fn game(args: &Args) -> Result<PathBuf> {
     let (mut paths, _) = candidates(args);
     ensure!(
         paths.len() == 1,
-        "未唯一识别到签名通过的非 C 盘国服游戏，请选择目录。"
+        "未唯一识别到签名通过的本机国服游戏，请选择目录。"
     );
     Ok(paths.remove(0))
 }
@@ -160,14 +162,18 @@ fn inspect(args: &Args) -> Value {
     let (paths, source) = candidates(args);
     let [dir] = paths.as_slice() else {
         if source == "手动选择" {
-            return json!({"found":false,"message":"请选择非 C 盘的完整国服安装目录。游戏主程序须通过鹰角签名检查。"});
+            return json!({"found":false,"message":"请选择本机完整国服安装目录。游戏主程序须通过鹰角签名检查。"});
         }
         let message = if paths.is_empty() {
             "未找到国服 PC 客户端，请选择游戏目录。"
         } else {
             "找到多个安装，请选择要使用的游戏。"
         };
-        return json!({"found":false,"candidates":paths,"message":message});
+        let candidates: Vec<_> = paths
+            .iter()
+            .map(|path| json!({"path":path_text(path),"version":version(path).ok()}))
+            .collect();
+        return json!({"found":false,"candidates":candidates,"message":message});
     };
     let pc = version(dir);
     let res = installed_resource(args.repo(), dir);
@@ -180,6 +186,38 @@ fn inspect(args: &Args) -> Value {
     let doc = bridge::record(&install);
     let status = bridge::bridge_status_at(&install, dir);
     let bridge_artifact = bridge::artifact(args.repo(), status, &doc);
+    let (compatibility, mismatch) =
+        match (status, pc.as_deref().ok(), doc["clientVersion"].as_str()) {
+            ("unverified", _, _) => (
+                "组件或记录不匹配，暂停使用。先修复原客户端，再重新核验。".to_string(),
+                false,
+            ),
+            ("clean", _, _) => ("当前为原版，已核对客户端签名和桥文件状态。".into(), false),
+            (_, None, _) => ("尚未读到游戏版本，不能判断适用性。".into(), false),
+            (_, Some(current), Some(recorded))
+                if regex::Regex::new(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$")
+                    .unwrap()
+                    .is_match(recorded) =>
+            {
+                if current == recorded {
+                    (
+                        format!("已装文件与 PC {current} 的安装记录匹配；仍须核对本次启动结果。"),
+                        false,
+                    )
+                } else {
+                    (
+                        format!(
+                            "版本不匹配：记录为 PC {recorded}，当前为 PC {current}。请勿沿用旧版。"
+                        ),
+                        true,
+                    )
+                }
+            }
+            (_, Some(current), _) => (
+                format!("安装记录未声明适用版本，不能确认支持 PC {current}。"),
+                false,
+            ),
+        };
     let plugins = plugins::summary(dir);
     let processes: Vec<_> = os::processes("Arknights")
         .into_iter()
@@ -196,7 +234,7 @@ fn inspect(args: &Args) -> Value {
         "resourceVersion":res.as_ref().ok(), "resourceVersionMessage":res.as_ref().err().map(ToString::to_string),
         "resourceToolsMissing":missing, "sampledAtMs":chrono::Utc::now().timestamp_millis(),
         "bridgeStatus":status, "bridge":bridge::inventory(args.repo(),dir,status),
-        "bridgeArtifact":bridge_artifact,
+        "bridgeArtifact":bridge_artifact, "bridgeCompatibility":compatibility, "bridgeVersionMismatch":mismatch,
         "running":!processes.is_empty(),"pid":pid, "configuredPlugins":plugins.as_ref().ok(),
         "pluginMessage":plugins.as_ref().err().map(ToString::to_string)
     })

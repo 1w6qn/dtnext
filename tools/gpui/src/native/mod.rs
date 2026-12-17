@@ -5,6 +5,7 @@ mod launch;
 mod manage;
 mod os;
 mod profiles;
+mod update;
 pub(crate) mod versions;
 
 use crate::{backend, path_text};
@@ -71,17 +72,20 @@ impl Args {
 fn execute() -> Result<Value> {
     let mut tokens = std::env::args().skip(2);
     let name = tokens.next().context("缺少桌面任务名")?;
-    let args = Args::parse(crate::find_repo()?, tokens)?;
+    if name == "desktop-update" {
+        return update::run(tokens);
+    }
+    let args = Args::parse(crate::find_repo()?.0, tokens)?;
     let op = name.as_str();
     match op {
         "client-action" | "client-remote" => launch::run(op, &args),
         "history" => history::run(&args),
         "profile-copy" => profiles::run(op, &args),
         "tool-versions" | "maintenance" => versions::run(op, &args),
-        "client-inspect" | "client-live" | "client-plugins" | "client-bridge" | "bridge-resolve"
-        | "official-import" => client::run(op, &args),
-        "manage-query" | "save-action" | "save-base-room" | "save-overview" | "save-replay"
-        | "save-squad" | "save-stronghold" | "friends" | "server-discover" => {
+        "client-inspect" | "client-live" | "client-plugins" | "client-bridge"
+        | "bridge-resolve" | "official-import" => client::run(op, &args),
+        "base-snapshot" | "manage-query" | "save-action" | "save-base-room" | "save-overview"
+        | "save-replay" | "save-squad" | "save-stronghold" | "friends" | "server-discover" => {
             manage::run(op, &args)
         }
         _ => bail!("未知桌面任务"),
@@ -96,6 +100,9 @@ pub(super) fn entry() -> i32 {
         Ok(())
     });
     if let Err(error) = result {
+        if error.is::<manage::MissingSnapshot>() {
+            return 3;
+        }
         eprintln!(
             "DTNEXT-ERROR {}",
             dtnext_log::sanitize(&format!("{error:#}")).replace(['\r', '\n'], " ")

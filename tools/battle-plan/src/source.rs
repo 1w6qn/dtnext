@@ -91,6 +91,7 @@ pub(crate) struct LevelBlob {
 
 pub struct Catalog {
     pub(crate) pkg: Package,
+    pub(crate) client_version: Option<String>,
     pub(crate) roster: OperatorPool,
     pub release: String,
     pub version: String,
@@ -160,6 +161,15 @@ fn same_bundle(left: &Value, right: &Value) -> bool {
     copy == *right
 }
 
+// The full workspace enables serde_json/preserve_order whereas the standalone
+// binary may not. Accept only the exact metadata or its canonical sorted form.
+// Never drop fields or weaken the independent bundle length/hash checks.
+fn metadata_stamps(meta:&Value)->[String;2] {
+    let mut sorted=meta.clone();
+    sorted.sort_all_objects();
+    [meta,&sorted].map(|value|sha256(&serde_json::to_vec(value).expect("JSON value")))
+}
+
 fn verified_history(
     root: &Path,
     active: &BTreeMap<String, Value>,
@@ -198,7 +208,7 @@ fn verified_history(
                 stamps
                     .entry(stem)
                     .or_default()
-                    .insert(sha256(&serde_json::to_vec(&meta).expect("JSON")));
+                    .extend(metadata_stamps(&meta));
             }
         }
     }
@@ -264,7 +274,7 @@ fn cached(
     }
     let saved: Value = dtnext_json::from_slice(&local(root, &mark, 4096)?)?;
     let stamp = saved["metadata"].as_str().context("缓存缺少来源戳")?;
-    if stamp != sha256(&serde_json::to_vec(meta)?) && !known.is_some_and(|s| s.contains(stamp)) {
+    if !metadata_stamps(meta).iter().any(|s|s==stamp) && !known.is_some_and(|s| s.contains(stamp)) {
         return Ok(None);
     }
     let bytes = local(root, &p, BUNDLE_LIMIT)?;
@@ -509,6 +519,10 @@ fn detect_layout(
 
 impl Catalog {
     pub fn open(settings: Settings<'_>) -> Result<Self> {
+        Self::open_with_mode(settings, false)
+    }
+    pub(crate) fn open_with_mode(settings: Settings<'_>, maxed: bool) -> Result<Self> {
+        ensure!(!maxed || settings.roster.is_none(), "满配试算与自有阵容不能同时使用");
         let r = match settings.release {
             Some(id) => resources::load_release(settings.resources, id)?,
             None => resources::load_current(settings.resources)?,
@@ -521,6 +535,9 @@ impl Catalog {
             "range_table",
             "skill_table",
         ];
+        if maxed || settings.roster.is_some() {
+            tables.extend(["uniequip_table", "battle_equip_table", "favor_table", "char_patch_table"]);
+        }
         if settings.rogue {
             tables.push("roguelike_topic_table")
         }
@@ -614,7 +631,8 @@ impl Catalog {
         }
         ensure!(
             !levels.is_empty(),
-            "没有发现匹配的关卡资源，请指定匹配版本的 --game"
+            "没有发现匹配的关卡资源（已校验 {} 包，来源不符 {} 包，缺少 {} 包）；请核对 --cache 或提供同版本 --game",
+            inventory.from_install + inventory.from_cache, inventory.stale, inventory.missing.saturating_sub(inventory.stale)
         );
         inventory.levels = levels.len();
         let (layout, layout_name) = detect_layout(&pkg, &levels)?;
@@ -705,13 +723,15 @@ impl Catalog {
                 }
             }
         }
-        let roster = OperatorPool::load(&pkg, Roster::read(settings.roster)?)?;
+        let source = if maxed { Roster::Maxed } else { Roster::read(settings.roster)? };
+        let roster = OperatorPool::load(&pkg, source)?;
         inventory.operators = roster.ops.len();
         inventory.unsupported_operators = roster.omitted.len();
         Ok(Self {
             pkg,
             roster,
             release: r.id,
+            client_version: r.manifest.client_version.clone(),
             version,
             inventory,
             entries,

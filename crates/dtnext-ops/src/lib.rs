@@ -6,6 +6,7 @@ pub mod backup;
 pub mod building;
 pub mod gold;
 pub mod mail;
+pub mod read_timing;
 pub mod squad;
 pub mod building_room;
 pub mod stronghold;

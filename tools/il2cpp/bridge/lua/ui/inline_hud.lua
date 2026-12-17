@@ -100,6 +100,16 @@ function H:selectContext()
     -- A transitioning battle must not fall through to a stale menu instance.
     return
   end
+  -- Reuse the already-active recruitment advice source. Do not scan unrelated
+  -- scenes or open the settings screen over a player's live cost preview.
+  local source=DTNEXT_RECRUIT_SOURCE
+  if DTNEXT_TASKS and source and stateLive(source.owner,true) then
+    local slot=method(source,'context')
+    if slot and slot.owner==source.owner and slot.anchor and not slot.unsupportedReason then
+      return {kind='recruit',id=slot.owner,slot=slot}
+    end
+    return
+  end
   local home=self:findHome()
   if home then return {kind='home',id=home,home=home} end
   local journal=self.M.runCurrent and not self.M.runStale and self:find('UI.Roguelike.RoguelikeStatusBar')
@@ -119,10 +129,46 @@ function H:validScene(ctx)
   end
   if B.context() or get(get(CS.Torappu.UI,'UIPageController'),'isTransiting')==true then return false end
   if ctx.kind=='home' then return homeReady() and stateLive(ctx.home,true) end
+  if ctx.kind=='recruit' then
+    return DTNEXT_RECRUIT_SOURCE and DTNEXT_RECRUIT_SOURCE.owner==ctx.id and stateLive(ctx.id,true)
+      and self.layout:visibility(ctx.slot.anchor,true)
+  end
   return stateLive(ctx.map) and self.M.runCurrent~=nil and not self.M.runStale
 end
+-- Stronger than the local shortcut gate. Report only a positively identified,
+-- interactable native home button from a fresh HUD pass, never a scene-name guess.
+function H:verifiedInput()
+  local m=self.M
+  if self.kind~='home' or not self.scope or not self.enabled or self.error or m.inputError
+    or self.settingsOpen or self.waitSettings or self.lease or m.visible or m.capture or m.importOpen
+    or m.battleEdit or m.drag or self.layout.press or B.context() then return false end
+  local age=B.clock()-(self.lastLayout or -math.huge)
+  if not (age>=0 and age<=.55) then return false end
+  local e=CS.UnityEngine
+  local event=e.EventSystems.EventSystem.current
+  if get(e.Application,'isFocused')~=true or get(event,'isActiveAndEnabled')~=true
+    or get(get(event,'currentInputModule'),'isActiveAndEnabled')~=true
+    or get(event,'alreadySelecting')~=false then return false end
+  local controller=CS.Torappu.UI.UIPageController
+  local page=get(controller,'activePage')
+  if get(controller,'activePageName')~='home' or get(controller,'isTransiting')~=false
+    or not B.alive(page) or page:IsInitialState()~=true or page:IsStateTransiting()~=false
+    or not stateLive(self.scope,true) or get(self.scope,'page')~=page
+    or get(get(get(self.scope,'gameObject'),'scene'),'isLoaded')~=true then return false end
+  local args=page:GetArguments()
+  if args and get(args,'isPreview')~=false then return false end
+  if DTNEXT_MAA_MALL.blocked()~=false then return false end
+  local slot=self.layout.slots['hud-entry']
+  if not slot or not self.view['hud-entry'] or not self.layout:visibility(slot.anchor,true) then return false end
+  local track=get(get(self.scope,'_settingTrackPoint'),'transform')
+  local button=track:GetComponentInParent(typeof(e.UI.Button))
+  return stateLive(button) and get(button,'transform')==slot.anchor
+    and get(button,'isActiveAndEnabled')==true and get(button,'interactable')==true
+    and button:IsInteractable()==true
+end
 function H:status()
-  return {enabled=self.enabled,context=self.kind,active=self.view,error=self.error or self.M.inputError,
+  local ok,ready=pcall(self.verifiedInput,self)
+  return {inputReady=ok and ready==true,enabled=self.enabled,context=self.kind,active=self.view,error=self.error or self.M.inputError,
     settingsPending=self.waitSettings~=nil or (self.settingsOpen~=nil and not self.M.visible)}
 end
 function H:flash(message)
@@ -159,7 +205,8 @@ function H:dock(ctx,id,anchor,rows,buttons,opt)
     b[i]={action[1],type(callback)=='function' and self:action(callback) or nil}
   end
   local mounted=self.layout:dock(id,{anchor=t,rows=targets,buttons=b,state=opt.state,
-    w=opt.w,where=opt.where,preview=opt.preview,version=opt.version,
+    w=opt.w,where=opt.where,preview=opt.preview,version=opt.version,battle=ctx.c~=nil,
+    fontSize=opt.fontSize,density=opt.density,align=opt.align,
     valid=opt.valid or function() return self:valid(ctx) end},self.avoid)
   if mounted then self.view[id]=true end
   return mounted
@@ -348,7 +395,11 @@ function H:stats(ctx,bar)
   if wanted or self.M.touchEnabled then
     actions[#actions+1]={wanted and '收起' or '统计',function() self:toggle('quickStats') end}
   else rows[1]=rows[1]..bound end
-  self:dock(ctx,'combat-stats',bar,rows,actions,{w=wanted and 406 or 290,where={'left-below','left','below'},state=state})
+  local mgr=self.C.manager()
+  local style=mgr and mgr:Get('battle-stats') or {}
+  self:dock(ctx,'combat-stats',bar,rows,actions,{w=wanted and 406 or 290,
+    where=DTNEXT_UI_HUD_LAYOUT.statsSlots(style.position),state=state,
+    align=style.align,density=style.density,fontSize=style.fontSize})
 end
 function H:buffs(ctx,bar)
   local p=plugin('battle-buffs')
@@ -392,24 +443,44 @@ function H:buffs(ctx,bar)
   end
   self:dock(ctx,'combat-buffs',bar,rows,actions,{w=wanted and 370 or 318,where={'right-below','right','above'},state=data and 'live' or 'normal'})
 end
+local function controlScope(ctx)
+  if ctx.kind~='battle' or not B.controlScope then return false,false,'当前模式只读，无法逐帧、调速或保存' end
+  return B.controlScope(ctx.c)
+end
 function H:controls(ctx,speed,pause)
   local actions={}
   local key=self.wanted.quickBattle
   local target=speed or pause
+  local solo,practice,why=controlScope(ctx)
+  if DTNEXT_TASKS and plugin('maa') and plugin('maa').enabled and self.C.manager() then
+    local ok,job=pcall(plugin('maa').clientOwner,plugin('maa'))
+    if ok and job then
+      self:dock(ctx,'task-control',target,{},{{'接管',function()
+        local _,message=DTNEXT_TASKS.takeover();return message
+      end}},{w=100,where={'above','left','right','below'},state='warn'})
+    end
+  end
+  if key and not solo then
+    self:dock(ctx,'battle',target,{why},{{'收起',function() self:toggle('quickBattle') end}},
+      {w=356,where={'right-below','below','left'},state='warn'})
+    return
+  end
   if key then
     local tool=plugin('battle-tools')
     local enabled=get(tool,'enabled')==true and get(tool,'controller')==ctx.c and playing(ctx.c,ctx.ui)
     if enabled then
-      local view=self.controlDeck or 1
+      local view=practice and (self.controlDeck or 1) or 3
       local lists={{{'常规','normal'},{'单帧','single'},{'双帧','double'},{'推进','step'}},
         {{'按住','hold'},{'松开','release'},{'血量','hp'},{'选敌','inspect'}},
         {{'还原','speed-reset'},{'3×','speed3','allow3x'},{'16×','speed16','allow16x'}}}
       for _,a in ipairs(lists[view]) do
         actions[#actions+1]={a[1],(not a[3] or get(tool.options,a[3])==true) and function()
-          if get(tool,'controller')==ctx.c and get(tool,'enabled')==true then tool:action(a[2]) end
+          if get(tool,'controller')==ctx.c and get(tool,'enabled')==true then
+            local ok,reason=tool:action(a[2]);if ok==false then return reason end
+          end
         end or nil}
       end
-      actions[#actions+1]={'更多',function() self.controlDeck=view%#lists+1 end}
+      if practice then actions[#actions+1]={'更多',function() self.controlDeck=view%#lists+1 end} end
     elseif tool and not tool.enabled then
       actions[1]={'启用',function() self:enableChild(self.C.manager().battleEnableKeys['battle-tools']) end}
     end
@@ -417,19 +488,29 @@ function H:controls(ctx,speed,pause)
     local rows={'战斗辅助  /  '..(enabled and ({normal='常规',single='单帧',double='双帧',hold='按住运行',release='松开运行'})[tool.mode] or '未启用'),
       get(tool,'hud') and tool.hud.time and ('作战时间 '..DTNEXT_BATTLE_UI.clock(tool.hud.time,true)..'   逻辑帧 '..value(tool.hud.tick))
         or '战斗中可调速或按帧推进'}
+    if not practice then rows[2]=why end
     self:dock(ctx,'battle',target,rows,actions,{w=340,where={'right-below','below','left'},state='focus',version=tostring(self.controlDeck)})
   elseif self.M.touchEnabled and not (self.wanted.quickTimeline or self.wanted.quickVideo) then
-    self:dock(ctx,'battle-entry',target,{},{
-      {'辅助',function() self:toggle('quickBattle') end},
+    local entry={
       {'统计',function() self:toggle('quickStats') end},
       {'增益',function() self:toggle('quickBuffs') end},
-      {'存档',function() self:toggle('quickTimeline') end},
-      {'录制',function() self:toggle('quickVideo') end},
-    },{w=340,where={'right-below','below','left'}})
+    }
+    if solo then
+      table.insert(entry,1,{'辅助',function() self:toggle('quickBattle') end})
+      if practice then entry[#entry+1]={'存档',function() self:toggle('quickTimeline') end} end
+      entry[#entry+1]={'录制',function() self:toggle('quickVideo') end}
+    end
+    self:dock(ctx,'battle-entry',target,{},entry,{w=solo and 340 or 168,where={'right-below','below','left'}})
   end
 end
 function H:timeline(ctx,pause)
   if not self.wanted.quickTimeline then return end
+  local _,practice,reason=controlScope(ctx)
+  if not practice then
+    self:dock(ctx,'combat-timeline',pause,{reason},{{'收起',function() self:toggle('quickTimeline') end}},
+      {w=362,where={'right-below','below','left'},state='warn'})
+    return
+  end
   local p=plugin('battle-timeline')
   local d=get(p,'enabled') and method(p,'view') or {}
   local points=d.points or {}
@@ -446,6 +527,8 @@ function H:timeline(ctx,pause)
   if name and name~='' then rows[#rows+1]=name end
   local active=get(p,'enabled') and not d.busy and not d.capturing
   local function perform(kind,id)
+    local _,allowed,why=controlScope(ctx)
+    assert(allowed,why)
     local fresh=assert(method(p,'view'),'帧存档状态已变化')
     assert(get(p,'enabled') and d.sessionId==fresh.sessionId and not fresh.busy and not fresh.capturing,'帧存档状态已变化')
     if id then
@@ -496,6 +579,12 @@ end
 function H:video(ctx,speed)
   local p=DTNEXT_BATTLE_VIDEO
   if not self.wanted.quickVideo and not get(p,'session') then return end
+  local solo,_,why=controlScope(ctx)
+  if not solo and not get(p,'session') then
+    self:dock(ctx,'combat-video',speed,{why},{{'收起',function() self:toggle('quickVideo') end}},
+      {w=356,where={'right-below','below','left'},state='warn'})
+    return
+  end
   local d=method(p,'status') or {}
   local rows={}
   local buttons={}
@@ -551,6 +640,73 @@ local function maaLine(p,key,title)
     ..(type(s.message)=='string' and s.message~='' and (' · '..clean(s.message,46)) or ''),
     status=='running' or status=='queued' or status=='paused' or status=='stopping'
 end
+-- The cost grid is a native layout: never move its children or cover a
+-- selectable control. A missing safe seam leaves the original UI untouched.
+function H:recruit(ctx)
+  local T=DTNEXT_TASKS
+  if not T then return end
+  local slot=ctx.slot
+  local ok,controls=pcall(function()
+    return slot.root:GetComponentsInChildren(typeof(CS.UnityEngine.UI.Selectable),false)
+  end)
+  local n=ok and get(controls,'Length')
+  if not n or n<1 or n>128 then return end
+  for i=0,n-1 do
+    local t=self.layout.transform(controls[i])
+    if not t then return end
+    self.avoid[#self.avoid+1]=t
+  end
+  local _,_,busy,row=T.summary()
+  local stamp=B.clock()
+  local feedback=self.feedback and stamp<(self.feedbackUntil or 0) and self.feedback
+  local rows,actions,version={},{},"preview"
+  if row then
+    local ticket=row.ticket
+    version=tostring(ticket)..':'..row.status
+    local tags=T.recruitView(ticket,slot)
+    rows[1]=string.format('#%d · %s · %s',ticket,row.source,busy and '排队中' or '公招预演')
+    if tags and row.kind=='handoff' then
+      rows[2]='建议：'..tags
+      rows[3]='请先手动选好标签，再预演核对费用'
+      actions[1]={'重新预演',function()
+        if not self:valid(ctx) then return end
+        local closed,why=T.confirm(ticket)
+        if not closed then return why end
+        local fresh,message=T.propose('recruit')
+        if not fresh then return message end
+        if fresh.status=='failed' then return fresh.note end
+      end}
+    elseif tags then
+      rows[2]=tags
+      rows[3]='9 小时 · 1 张许可及原生界面所示费用'
+      if not busy then
+        actions[1]={'确认消耗',function()
+          if not tags or row.kind~='consume' or get(CS.UnityEngine.Application,'isFocused')~=true
+            or get(get(CS.Torappu.UI,'UIPageController'),'isTransiting')~=false
+            or not self:valid(ctx) or not DTNEXT_MAA_MALL or DTNEXT_MAA_MALL.blocked()~=false then
+            return '请先关闭其他界面，未提交'
+          end
+          local _,message=T.confirm(ticket,slot)
+          return message
+        end}
+      end
+    else rows[2]='槽位或时长已变化，取消后重新预演' end
+    actions[#actions+1]={'取消',function()local _,message=T.review(ticket,false);return message end}
+  elseif not feedback then
+    if slot.durationSeconds~=32400 then rows[1]='预演前请设置 9 小时并核对费用'
+    else
+      actions[1]={'公招预演',function()
+        if not self:valid(ctx) then return end
+        local created,why=T.propose('recruit')
+        if not created then return why end
+        if created.status=='failed' then return created.note end
+      end}
+    end
+  end
+  if feedback then rows[#rows+1]=feedback end
+  self:dock(ctx,'task-recruit',slot.anchor,rows,actions,{w=row and 394 or feedback and 382 or #rows>0 and 310 or 143,
+    version=version,where={'right-below','above','left','right'},state=row and 'warn' or 'normal'})
+end
 function H:home(ctx)
   local rect=self.layout.transform
   local function entry(field)
@@ -580,11 +736,20 @@ function H:home(ctx)
   end
   if not self.enabled then return end
   local maa=plugin('maa')
+  local count,ticket,busy
+  if DTNEXT_TASKS then
+    count,ticket,busy=DTNEXT_TASKS.summary()
+    if count>0 then
+      self:dock(ctx,'task-review',setting,{},{{'待核对 '..count,function()
+        if self:requestSettings('task-queue') then self.M.openTaskTicket=ticket end
+      end}},{w=130,where={'left','right','above','below'},state='warn',version=tostring(ticket)})
+    end
+  end
   local infra,infraLive=maaLine(maa,'infrastStatus','基建')
   local fight,fightLive=maaLine(maa,'fightView','作战')
   local recruit,recruitLive=maaLine(maa,'recruitStatus','公招')
   local wanted=self.wanted.quickMaa
-  if wanted or infraLive or fightLive or recruitLive then
+  if wanted or infraLive or fightLive or recruitLive or busy then
     local rows={get(maa,'enabled') and 'MAA · 作业进度' or 'MAA 集成未启用'}
     if get(maa,'enabled') then
       if wanted or infraLive then rows[#rows+1]=infra end
@@ -593,7 +758,14 @@ function H:home(ctx)
     end
     local buttons={}
     if wanted or self.M.touchEnabled then buttons[1]={wanted and '收起' or '作业进度',function() self:toggle('quickMaa') end} end
-    if wanted then buttons[#buttons+1]={'管理',function() self:requestSettings('maa') end} end
+    if wanted then
+      buttons[#buttons+1]={'管理',function() self:requestSettings('maa') end}
+      if DTNEXT_TASKS then buttons[#buttons+1]={'任务队列',function() self:requestSettings('task-queue') end} end
+    end
+    if busy and not (infraLive or fightLive or recruitLive) then rows[#rows+1]='占用：'..busy end
+    if DTNEXT_TASKS and (infraLive or fightLive or recruitLive or busy) then
+      buttons[#buttons+1]={'接管',function()local _,msg=DTNEXT_TASKS.takeover();return msg end}
+    end
     local where=self.wanted.quickDaily and {'left','below','above'} or {'below','above','left'}
     self:dock(ctx,'maa',building,rows,buttons,{w=wanted and 330 or 276,where=where,state='live'})
   elseif self.M.touchEnabled then
@@ -732,6 +904,7 @@ local function stillHidden(entry)
 end
 function H:closeSettings()
   local old=self.lease; self.lease=nil
+  if self.M.CaptureGameBindings then self.M:CaptureGameBindings(nil) end
   self.settingsOpen=nil;self.waitSettings=nil;self.settingDeadline=nil;self.requestedPage=nil
   self.next=0
   if self.M.root or self.M.visible then self.M:Unmount() end
@@ -776,7 +949,10 @@ function H:settings()
     local kind=typeAt('UI.Setting.PCKeySettingView')
     local view=kind and host.gameObject:GetComponentInChildren(typeof(kind),true)
     local go=get(view,'gameObject')
-    if B.alive(go) and go~=host.gameObject and go.activeSelf then contents[1]=go end
+    if B.alive(go) and go~=host.gameObject and go.activeSelf then
+      if self.M.CaptureGameBindings then self.M:CaptureGameBindings(view) end
+      contents[1]=go
+    end
   end
   if #contents==0 then
     if now>self.settingDeadline then self:closeSettings() end
@@ -806,6 +982,7 @@ function H:update(stamp)
     end
   end
   self.layout:finish()
+  self.lastLayout=stamp
 end
 function H:destroy()
   self:closeSettings()

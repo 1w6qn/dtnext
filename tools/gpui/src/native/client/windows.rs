@@ -158,7 +158,7 @@ pub(super) fn registered() -> Vec<PathBuf> {
 
 pub(super) fn common() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    for letter in 'D'..='Z' {
+    for letter in 'C'..='Z' {
         let drive = format!("{letter}:\\");
         if unsafe { GetDriveTypeW(wide(&drive).as_ptr()) } != 3 {
             continue;

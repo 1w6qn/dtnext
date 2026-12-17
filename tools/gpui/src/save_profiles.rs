@@ -39,11 +39,51 @@ pub(crate) struct Slot {
     pub(crate) template: Template,
     #[serde(default)]
     pub(crate) removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_played: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chapter: Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) trial: Option<Trial>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     official_origins: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    imported: BTreeMap<String, i64>,
 }
 
+#[derive(Clone,Serialize,Deserialize)]
+pub(crate) struct Trial {
+    pub(crate) source:String,
+    pub(crate) backup:String,
+    pub(crate) checksum:String,
+    pub(crate) package:String,
+    #[serde(default)]
+    pub(crate) viewed:bool,
+}
 impl Slot {
+    pub(crate) fn short_id(&self) -> &str {
+        self.id.get(self.id.len().saturating_sub(6)..).unwrap_or(&self.id)
+    }
+
+    pub(crate) fn summary(&self) -> String {
+        let origin = if self.trial.is_some() { "测试恢复副本".to_owned() } else { self.official_origin("1").map(|uid|
+            format!("官服副本 {}", crate::pages::official::masked_uid(uid))
+        ).unwrap_or_else(|| "本机".into()) };
+        let at = self.last_played.and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "暂无记录".into());
+        let chapter = self.chapter.as_deref().unwrap_or("待同步");
+        format!("{} · {origin} · 主线 {chapter} · 上次使用 {at} · #{}", self.template.label(), self.short_id())
+    }
+
+    pub(crate) fn named_summary(&self) -> String {
+        format!("「{}」 · {}", self.name, self.summary())
+    }
+
+    pub(crate) fn imported_at(&self, uid: &str) -> Option<i64> {
+        self.imported.get(uid).copied()
+    }
+
     pub(crate) fn official_origin(&self, uid: &str) -> Option<&str> {
         self.official_origins.get(uid).map(String::as_str)
     }
@@ -62,7 +102,22 @@ impl Slot {
         })
     }
 
+    pub(crate) fn ensure_not_hosted(&self, repo: &Path) -> Result<()> {
+        let host = self.work_dir(repo).join("host.lock");
+        if host.try_exists()? {
+            ensure!(host.canonicalize()? == host && host.is_file(), "托管锁路径异常");
+            let mut opts = OpenOptions::new();
+            opts.read(true);
+            #[cfg(windows)]
+            opts.share_mode(0);
+            let file = opts.open(host).context("此档仍在托管中，请在服务页接回后正常停服")?;
+            file.try_lock().context("此档仍有服务占用")?;
+        }
+        Ok(())
+    }
+
     fn idle_lease(&self, repo: &Path) -> Result<Option<fs::File>> {
+        self.ensure_not_hosted(repo)?;
         let lock_path = self.work_dir(repo).join("launcher.lock");
         if !lock_path.try_exists()? {
             return Ok(None);
@@ -126,7 +181,10 @@ impl Profiles {
                 name: name.into(),
                 template,
                 removed: false,
-                official_origins: Default::default(),
+                last_played: None,
+                chapter: None,
+                trial: None,
+                official_origins: Default::default(), imported: BTreeMap::new(),
             })
             .collect(),
         }
@@ -167,6 +225,12 @@ impl Profiles {
                 valid_id
                     && ids.insert(&s.id)
                     && Self::valid_name(&s.name)
+                    && s.chapter.as_deref().is_none_or(Self::valid_name)
+                    && s.last_played.is_none_or(|t| chrono::DateTime::from_timestamp(t, 0).is_some())
+                    && s.trial.as_ref().is_none_or(|v| v.source.len()<=21 && v.backup.len()<=37
+                        && crate::backend::hex64(&v.checksum) && crate::backend::hex64(&v.package))
+                    && s.imported.iter().all(|(uid, at)| s.official_origins.contains_key(uid)
+                        && *at > 0 && chrono::DateTime::from_timestamp(*at, 0).is_some())
                     && s.official_origins.len() <= 128
                     && s.official_origins.iter().all(|(local, source)| {
                         local.len() <= 64
@@ -309,12 +373,31 @@ impl Profiles {
             .find(|slot| slot.id == profile && !slot.removed)
             .context("本机存档已不在清单内")?;
         if let Some(source) = source {
-            slot.official_origins
-                .insert(uid.to_owned(), source.to_owned());
+            slot.official_origins.insert(uid.to_owned(), source.to_owned());
+            slot.imported.insert(uid.to_owned(), chrono::Utc::now().timestamp());
         } else {
             slot.official_origins.remove(uid);
+            slot.imported.remove(uid);
         }
         Ok(())
+    }
+
+    /// Record only evidence for the selected local player. Merely switching slots
+    /// or viewing a template is never a play event. Changes stay in the catalog.
+    pub(crate) fn record_progress(&mut self, repo: &Path, stage: Option<&str>, played: bool) -> Result<()> {
+        let now = chrono::Local::now().timestamp();
+        let stage = stage.filter(|s| Self::valid_name(s));
+        let played = played && self.active().last_played.is_none_or(|t| now.saturating_sub(t) >= 60);
+        if !played && stage.is_none_or(|s| self.active().chapter.as_deref() == Some(s)) {
+            return Ok(());
+        }
+        self.update(repo, |next| {
+            let target = next.slots.iter_mut().find(|s| s.id == next.selected && !s.removed)
+                .context("存档已变更")?;
+            if let Some(stage) = stage { target.chapter = Some(stage.to_owned()); }
+            if played { target.last_played = Some(now); }
+            Ok(())
+        })
     }
 
     pub(crate) fn select(&mut self, id: &str) -> Result<()> {
@@ -326,14 +409,69 @@ impl Profiles {
         Ok(())
     }
 
+    pub(crate) fn revision(&self) -> u64 { self.revision }
+
+    /// A detached stage may outlive an aborted receipt. Such a directory must
+    /// never be reused, but must not permanently consume the next revision.
+    pub(crate) fn fresh_slot_id(&self, repo: &Path) -> Result<String> {
+        use std::hash::BuildHasher as _;
+        ensure!(self.slots.len() < 128, "存档库已满");
+        self.revision.checked_add(1).context("存档库修订超限")?;
+        let root = repo.join("run/native-gpui/service/shared");
+        let seed = std::collections::hash_map::RandomState::new();
+        for attempt in 0..32u32 {
+            let suffix = seed.hash_one((self.revision, std::process::id(), attempt));
+            let id = format!("slot-{suffix:016x}");
+            if self.slots.iter().any(|s| s.id == id) { continue; }
+            match root.join(&id).symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(id),
+                Err(e) => return Err(e.into()),
+                Ok(_) => continue,
+            }
+        }
+        anyhow::bail!("无法取得空闲存档目录，未覆盖已有内容")
+    }
+
+    pub(crate) fn add_trial(&mut self, id:&str, receipt:&serde_json::Value) -> Result<()> {
+        ensure!(id.strip_prefix("slot-").is_some_and(|v| v.len() == 16 &&
+            v.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())) &&
+            !self.slots.iter().any(|s| s.id == id) && self.active().id == receipt["source"]
+            && id == receipt["copy"], "原档选择或副本编号已变更");
+        let field=|key:&str| receipt[key].as_str().map(str::to_owned).context("缺少副本来源");
+        let trial=Trial { source:field("source")?,backup:field("backup")?,
+            checksum:field("checksum")?,package:field("package")?,viewed:false };
+        self.slots.push(Slot { id:id.to_owned(),name:format!("恢复副本 · {}", &id[id.len()-6..]),
+            template:Template::Normal,removed:false,last_played:None,chapter:None,trial:Some(trial),
+            official_origins:Default::default(), imported: BTreeMap::new() });
+        Ok(())
+    }
+
+    pub(crate) fn reviewed(&self, backup:&str, checksum:&str, package:&str) -> bool {
+        self.slots.iter().any(|slot| !slot.removed && slot.trial.as_ref().is_some_and(|t|
+            t.viewed && t.source==self.selected && t.backup==format!("live-{backup}")
+            && t.checksum==checksum && t.package==package))
+    }
+
+    pub(crate) fn mark_trial_read(&mut self, repo:&Path) -> Result<()> {
+        if self.active().trial.as_ref().is_none_or(|t|t.viewed) { return Ok(()); }
+        self.update(repo,|next| {
+            let slot=next.slots.iter_mut().find(|s|s.id==next.selected).context("副本已不在目录")?;
+            slot.trial.as_mut().context("来源已变更")?.viewed=true;
+            Ok(())
+        })
+    }
+
     pub(crate) fn create(&mut self, repo: &Path, template: Template) -> Result<()> {
         ensure!(self.slots.len() < 128, "存档库已达到 128 个条目");
         let slot = Slot {
-            id: format!("slot-{:016x}", self.revision),
+            id: self.fresh_slot_id(repo)?,
             name: format!("{}档 {}", template.label(), self.slots.len() + 1),
             template,
             removed: false,
-            official_origins: Default::default(),
+            last_played: None,
+            chapter: None,
+            trial: None,
+            official_origins: Default::default(), imported: BTreeMap::new(),
         };
         ensure!(
             !slot.work_dir(repo).try_exists()?,

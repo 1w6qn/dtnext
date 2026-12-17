@@ -76,6 +76,9 @@ enum Cmd {
         expect_res_version: Option<String>,
         #[arg(long, hide = true)]
         expect_root: Option<PathBuf>,
+        /// 从已安装游戏准备时，将资源和缓存放入这座已选的本机资源库。
+        #[arg(long, requires = "game_dir", conflicts_with = "expect_root")]
+        library_root: Option<PathBuf>,
         #[arg(long, requires = "installed_client_version")]
         game_dir: Option<PathBuf>,
         #[arg(long, requires = "game_dir")]
@@ -164,10 +167,11 @@ fn main_inner() -> Result<()> {
             config,
             expect_res_version,
             expect_root,
+            library_root,
             game_dir,
             installed_client_version,
         } => update::prepare(
-            &config, expect_res_version.as_deref(), expect_root.as_deref(),
+            &config, expect_res_version.as_deref(), expect_root.as_deref(), library_root.as_deref(),
             game_dir.as_deref().zip(installed_client_version.as_deref()),
         ),
         Cmd::List {

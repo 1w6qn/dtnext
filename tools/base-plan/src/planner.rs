@@ -16,6 +16,8 @@ use dtnext_rules::building_timeline::{self as building, BuildingTickResources, C
 
 mod boost;
 mod candidates;
+mod daily;
+pub use daily::DailyOptions;
 mod history;
 use history::History;
 mod model;
@@ -30,6 +32,8 @@ pub(crate) use report::SolvedPlan;
 use report::{ShiftActions, ShiftDetail, Step};
 mod schedule;
 mod search;
+mod timeline;
+pub(crate) mod resume;
 use schedule::Shift;
 use schedule::VisitSchedule;
 
@@ -64,6 +68,8 @@ pub struct Options {
     pub room_production: BTreeMap<String, Production>,
     pub change_staff: bool,
     pub locked_rooms: BTreeSet<String>,
+    #[serde(skip_serializing_if = "DailyOptions::is_empty")]
+    pub daily: DailyOptions,
     pub max_staff_rooms_per_shift: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_total_staff_room_changes: Option<usize>,
@@ -97,6 +103,7 @@ impl Default for Options {
             room_production: BTreeMap::new(),
             change_staff: true,
             locked_rooms: BTreeSet::new(),
+            daily: DailyOptions::default(),
             max_staff_rooms_per_shift: None,
             max_total_staff_room_changes: None,
             orundum: None,
@@ -405,10 +412,14 @@ impl Model<'_> {
     }
 
     fn rank(&self, node: &Node, terminal: bool) -> candidates::Rank {
+        let effort = i128::from(self.options.daily.cost_per_room) * node.staff_room_changes as i128;
         if terminal {
-            return self.terminal_rank(node.lmd, node.exp, node.drones, node.changes, node.bars);
+            let mut rank = self.terminal_rank(node.lmd, node.exp, node.drones, node.changes, node.bars);
+            rank.0 -= effort;
+            return rank;
         }
         let (main, secondary, tertiary) = self.score(node.lmd, node.exp);
+        let main = main - effort;
         // 相同目标收益时，仍优先缩小最低收益缺口。
         let remaining = -i128::from(self.options.min_exp.saturating_sub(node.exp).max(0))
             - i128::from(self.options.min_lmd.saturating_sub(node.lmd).max(0));
@@ -449,7 +460,7 @@ impl Model<'_> {
         let strategies: Vec<_> = self
             .rooms
             .iter()
-            .filter(|r| r.kind == "TRADING")
+            .filter(|r| r.kind == "TRADING" && !self.options.daily.fixed_trades.contains(&r.id))
             .filter(|r| {
                 self.options
                     .orundum
@@ -533,6 +544,9 @@ impl Model<'_> {
                 .filter(|id| !occupied.contains_key(id));
             if r.kind != "DORMITORY" {
                 for place in &mut fresh {
+                    if self.options.daily.locked_staff.contains(place) {
+                        continue;
+                    }
                     let low_mood = *place < 0
                         || state
                             .get_f64(&["building", "chars", &place.to_string(), "ap"])
@@ -557,7 +571,9 @@ impl Model<'_> {
                     }
                 }
             }
-            let mut positions: Vec<_> = (0..team.len()).collect();
+            let mut positions: Vec<_> = (0..team.len())
+                .filter(|&pos| !self.options.daily.locked_staff.contains(&team[pos]))
+                .collect();
             positions.sort_by_key(|&pos| {
                 let id = team[pos];
                 (
@@ -592,7 +608,8 @@ impl Model<'_> {
                     row[index].push(actions);
                 }
             }
-            if r.kind == "TRADING" && team.len() >= 2 && team[0] > 0 && team[1] > 0 {
+            if r.kind == "TRADING" && team.len() >= 2 && team[0] > 0 && team[1] > 0
+                && !team[..2].iter().any(|id| self.options.daily.locked_staff.contains(id)) {
                 team.swap(0, 1);
                 row[index].push(vec![Action::Assign(r.id.clone(), team)]);
             }
@@ -825,9 +842,15 @@ impl Model<'_> {
                 }
             };
             if changed {
+                if !self.options.daily.funds_available(state) {
+                    return Ok(false);
+                }
                 applied.push(action.json(self.input_capacity));
                 if let Some(before) = before {
                     let after = Self::staff_rosters(state);
+                    if !self.options.daily.preserves_staff(&before, &after) {
+                        return Ok(false);
+                    }
                     staff_rooms.extend(
                         before
                             .into_iter()
@@ -986,7 +1009,7 @@ impl Model<'_> {
             };
             let available = allowance
                 .saturating_sub(next.drones)
-                .min(drone_balance(state))
+                .min(drone_balance(state).saturating_sub(self.options.daily.reserve_drones).max(0))
                 .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
             let mut used = 0;
             if available > 0
@@ -1085,6 +1108,9 @@ impl Model<'_> {
             }
         }
         next.bars = state.inventory_count(GOLD_BAR);
+        if manage_orundum && !self.options.daily.funds_available(state) {
+            return Ok(None);
+        }
         if next.bars < self.reserve {
             return Ok(None);
         }
@@ -1341,11 +1367,13 @@ pub(crate) enum Check {
 pub(crate) fn solve(
     snapshot: &PlayerState,
     package: &Package,
-    options: Options,
+    mut options: Options,
     with_details: bool,
     check: Check,
 ) -> Result<SolvedPlan> {
     options.validate()?;
+    ensure!(options.daily.is_empty() || matches!(&check, Check::None),
+        "日常锁定、无人机保留量和操作权重不参与最优性核验");
     let mut state = snapshot.fork();
     ensure!(
         state.contains(&["building"]) && state.get_str(&["status", "uid"]).is_some(),
@@ -1363,9 +1391,11 @@ pub(crate) fn solve(
         start > 0 && clock.is_none_or(|saved| start >= saved),
         "start predates the saved building clock"
     );
-    let finish = start
+    let horizon = start
         .checked_add(options.hours * 3600)
         .ok_or_else(|| anyhow::anyhow!("time overflow"))?;
+    let finish = options.daily.until.unwrap_or(horizon);
+    ensure!(start < finish && finish <= horizon, "剩余时段已结束或超过计划范围");
     let shifts = schedule::shifts(&options, start, finish)?;
     let formulas = rules::load_manufact_formulas(package);
     let constants = rules::accrue::load_building_constants(package);
@@ -1404,6 +1434,16 @@ pub(crate) fn solve(
                     .is_none_or(|cap| cap >= opening_drones),
             "snapshot needs a valid drone inventory"
         );
+    }
+    if !options.daily.material_floor.is_empty() {
+        let plan = options.orundum.as_mut().ok_or_else(|| anyhow::anyhow!("库存保留线需要选定搓玉配方"))?;
+        for (id, &floor) in &options.daily.material_floor {
+            let stock = state.inventory_count(id);
+            ensure!((0..=stock).contains(&floor), "材料 {id} 现存 {stock}，无法保留 {floor}，请刷新后调整");
+            let available = stock - floor;
+            let cap = plan.material_budget.entry(id.clone()).or_insert(available);
+            *cap = (*cap).min(available);
+        }
     }
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
     let mut model =
@@ -1461,12 +1501,22 @@ pub(crate) fn solve(
             .map_err(|e| anyhow::anyhow!("baseline failed offline replay: {e:#}"))?;
     }
     let objective = model.rank(&best, true).0;
+    let roster = (with_details && options.daily.timeline).then(|| model.staff_classes(&opening));
     let mut details = with_details.then(|| json!({
         "objectiveValue": objective,
+        "grossObjective": model.score(best.lmd, best.exp).0,
+        "roomChangePenalty": i128::from(options.daily.cost_per_room) * best.staff_room_changes as i128,
         "method": if proof.is_some() { "joint_schedule_enumeration" } else { "bounded_beam_real_rules" },
         "provenOptimal": proof.as_ref().is_some_and(|p| p.complete),
         "replay": {"verified":true, "scope":"offline_building_rules", "best":replay},
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
+        "savedBuildingTs": clock.or_else(|| snapshot.fork().get_i64(&["status", "lastRefreshTs"])),
+        "droneCapacity": opening.fork().get_i64(&["building", "status", "labor", "maxValue"]),
+        "openingRooms": model.rooms.iter().map(|room| json!({
+            "slot": room.id, "kind": room.kind, "seats": room.seats,
+            "occupants": room_ids(&mut opening.fork(), &room.id),
+            "formula": current_formula(&mut opening.fork(), &room.id)
+        })).collect::<Vec<_>>(),
         "contentHash": package.content_hash,
         "evaluatedCandidates": evaluated, "openingGoldBars": starting_bars, "openingGoldReserve": model.reserve,
         "maxDrones": (!options.drain_natural_drones).then_some(options.max_drones), "refineRounds": options.refine_rounds,
@@ -1474,13 +1524,37 @@ pub(crate) fn solve(
         "drainNaturalDrones": options.drain_natural_drones,
         "snapshotOpeningDrones": opening_drones, "planOpeningDrones": opening_drones,
         "goldFormulaId": model.gold_formula,
-        "baseline": baseline.json(options.hours), "best": best.json(options.hours),
-        "assignedNames": best.assigned_names(snapshot, package),
+        "baseline": baseline.period_json(finish - start), "best": best.period_json(finish - start),
+        "assignedNames": best.assigned_names(snapshot, package, roster.iter().flat_map(|r| r.keys().copied())),
         "improvementLmd": best.lmd.saturating_sub(baseline.lmd),
         "improvementExp": best.exp.saturating_sub(baseline.exp),
         "improvementOrundum": best.orundum.saturating_sub(baseline.orundum),
         "experienceFormulaId": model.exp_formula, "configuration": &options
     }));
+    if let Some(report) = details.as_mut() {
+        if let Some(roles) = roster {
+            report["staffClasses"] = json!(roles);
+        }
+        if options.daily.timeline || options.orundum.is_some() {
+            report["orundumCatalog"] = model.orundum_catalog(&opening, &best);
+        }
+        if options.orundum.is_some() && options.daily.compare_regular {
+            // 同一份状态、时钟、锁定和无人机额度。取消搓玉这一项，不把原排班当正常优化收益。
+            let mut regular = options.clone();
+            regular.orundum = None;
+            regular.daily.compare_regular = false;
+            regular.daily.timeline = false;
+            regular.daily.material_floor.clear();
+            regular.min_lmd = regular.min_lmd.max(0);
+            report["regularPlan"] = match solve(snapshot, package, regular, false, Check::None) {
+                Ok(other) => json!({
+                    "verified":true, "summary":other.summary, "change":best.metrics().minus(&other.summary),
+                    "startTs":other.start, "endTs":other.end
+                }),
+                Err(error) => json!({"verified":false, "reason":error.to_string()}),
+            };
+        }
+    }
     if let (Some(proof), Some(report)) = (proof, details.as_mut()) {
         report["optimalityProof"] = proof.report;
     }

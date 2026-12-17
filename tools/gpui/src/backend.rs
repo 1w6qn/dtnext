@@ -12,13 +12,25 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-fn safe_path(path: &Path) -> bool {
+pub(crate) fn safe_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
-        matches!(path.components().next(), Some(Component::Prefix(p))
-            if matches!(p.kind(), Prefix::Disk(x) | Prefix::VerbatimDisk(x) if x.to_ascii_uppercase() >= b'D'))
-            && path.is_absolute()
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetDriveTypeW(root: *const u16) -> u32;
+        }
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return false;
+        };
+        let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+            return false;
+        };
+        let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
+        path.is_absolute()
+            && letter.is_ascii_alphabetic()
+            // DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_RAMDISK. Never a mapped share.
+            && matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 6)
     }
     #[cfg(not(windows))]
     {
@@ -28,9 +40,9 @@ fn safe_path(path: &Path) -> bool {
 
 pub fn local(path: &str) -> Result<PathBuf> {
     let path = Path::new(path.trim());
-    ensure!(safe_path(path), "请选择非 C 盘的本地绝对路径。");
+    ensure!(safe_path(path), "请选择本机磁盘的绝对路径。");
     let path = path.canonicalize().context("路径不存在或不可读")?;
-    ensure!(safe_path(&path), "路径实际指向 C 盘或网络目录。");
+    ensure!(safe_path(&path), "路径实际指向网络目录或不可用磁盘。");
     Ok(path)
 }
 pub(crate) fn hex64(s: &str) -> bool {

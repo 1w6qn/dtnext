@@ -10,12 +10,14 @@ pub(super) struct StrongholdView {
     page: usize,
     draft: Option<Draft>,
     notice: Option<(bool, String)>,
+    leave: Option<LeaveIntent>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Section {
     #[default]
     Progress,
+    Check,
     Strategies,
     Modes,
 }
@@ -38,7 +40,74 @@ struct Model {
     room_active: Option<bool>,
     #[serde(default)]
     persistent: bool,
+    room: Option<Room>,
+    #[serde(default, rename = "roomUnavailable")]
+    room_unavailable: bool,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeaveIntent { Pause, Exit, Abandon }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Room {
+    valid: bool,
+    activity: String,
+    version: String,
+    phase: String,
+    lobby: bool,
+    disbands: bool,
+    others_alive: bool,
+    has_catalog: bool,
+    #[serde(default)]
+    has_release_baseline: bool,
+    global_bans: Vec<String>,
+    taken_bands: Vec<String>,
+    seats: Vec<Seat>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Seat {
+    number: u64,
+    mine: bool,
+    leader: bool,
+    ready: bool,
+    settled: bool,
+    round: u64,
+    client_observed: bool,
+    assets_observed: bool,
+    issues: Vec<String>,
+    http_age: Option<u64>,
+    team_age: Option<u64>,
+    battle_age: Option<u64>,
+    load_age: Option<u64>,
+    battle_joins: Option<u64>,
+}
+
+fn age(seconds: Option<u64>) -> String {
+    match seconds {
+        None => "未观察到".to_owned(),
+        Some(v) if v < 60 => format!("{v} 秒前"),
+        Some(v) if v < 3600 => format!("{} 分钟前", v / 60),
+        Some(v) => format!("{} 小时前", v / 3600),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LastResume {
+    round: u64,
+    matched: Option<bool>,
+    settled_at: Option<i64>,
+}
+
+fn instant(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|t| t.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "时间未知".to_owned())
+}
+
 
 #[derive(Deserialize)]
 struct Season {
@@ -46,6 +115,8 @@ struct Season {
     version: String,
     current: bool,
     solo: Option<SoloProgress>,
+    #[serde(rename = "lastResume")]
+    last_resume: Option<LastResume>,
     trophies: Option<i64>,
     balance: Option<i64>,
     earned: Option<i64>,
@@ -63,6 +134,30 @@ struct SoloProgress {
     round: Option<u64>,
     hp: Option<i64>,
     coin: Option<i64>,
+    matching: Option<bool>,
+    #[serde(default)]
+    mode_bans: Vec<String>,
+    #[serde(default)]
+    global_bans: Vec<String>,
+    personal_bans: Option<Vec<String>>,
+    selected_group: Option<Vec<String>>,
+    resume_until: Option<i64>,
+    checked_round: Option<u64>,
+    resume_matched: Option<bool>,
+}
+
+/// A local checkpoint alone cannot establish that the current service can resume it.
+pub(super) fn resumable(value: &Value) -> bool {
+    let Ok(model) = Model::deserialize(value) else { return false };
+    model.persistent && model.busy == Some(true) && model.room_active == Some(false)
+        && !model.room_unavailable && model.room.is_none()
+        && model.seasons.iter().any(|season| season.current && season.solo.as_ref().is_some_and(|run| {
+            run.version == season.version && run.phase == "paused"
+                && run.matching == Some(true) && run.resume_until.is_none()
+                && matches!(run.resume_phase.as_deref(), Some("preparation" | "specialPreparation" | "battle"))
+                && run.round.is_some_and(|v| v > 0) && run.checked_round == run.round
+                && run.resume_matched.is_none()
+        }))
 }
 
 impl SoloProgress {
@@ -124,6 +219,139 @@ fn localized(name: &str) -> &str {
 }
 
 impl Desktop {
+    fn stronghold_check(&self, model: &Model, season: &Season, cx: &mut Context<Self>) -> Div {
+        let p = self.appearance.palette();
+        let mut details = div().flex().flex_col().gap_2();
+        let room = model.room.as_ref().filter(|room| room.activity == season.id);
+        let solo = season.solo.as_ref();
+        let restriction = |title: &str, ids: &[String]| div().text_sm().child(format!("{title}：{}",
+            if ids.is_empty() { "未记录".to_owned() } else { ids.join("、") }));
+        if let Some(room) = room {
+            let phase = match room.phase.as_str() {
+                "building" => "组队", "matching" => "匹配", "briefing" => "开局情报",
+                "strategy" => "策略", "diy" => "自选干员", "loading" => "进图加载",
+                "specialPreparation" => "机变", "preparation" => "休整", "battle" => "作战",
+                "helpBattle" => "支援", "finished" => "待结算", _ => "未知阶段",
+            };
+            let mut members = div().flex().flex_col().gap_2();
+            for seat in &room.seats {
+                let mut checks = Vec::new();
+                if !seat.client_observed { checks.push("游戏版本未上报"); }
+                if !seat.assets_observed { checks.push("活动资源未上报"); }
+                if !room.has_catalog { checks.push("缺活动目录"); }
+                let compatibility = if !seat.issues.is_empty() {
+                    format!("{}不一致，准备阶段需修复", seat.issues.join("、"))
+                } else if !checks.is_empty() {
+                    checks.join(" · ")
+                } else if room.seats.len() < 2 {
+                    "等待队友核对版本".to_owned()
+                } else if room.seats.iter().any(|s| !s.issues.is_empty() || !s.client_observed || !s.assets_observed) {
+                    "本席已上报，仍需核对队友".to_owned()
+                } else if !room.has_release_baseline {
+                    "各席上报一致，服务缺少完整版本信息，尚不能核实服务端版本".to_owned()
+                } else {
+                    "各席上报版本与服务版本一致，活动期次和内容包匹配".to_owned()
+                };
+                members = members.child(div().flex().flex_col().gap_1().p_2().rounded_md().bg(p.surface)
+                    .child(div().text_sm().child(format!("{} 号位{}{} · 第 {} 回合 · {}",
+                        seat.number, if seat.mine { "（你）" } else { "" }, if seat.leader { " · 队长" } else { "" },
+                        seat.round, if seat.settled { "已结算" } else if seat.ready { "已准备" } else { "未准备" })))
+                    .child(div().text_sm().text_color(if seat.issues.is_empty() { p.text } else { p.warning }).child(compatibility))
+                    .child(div().text_xs().text_color(p.muted).child(format!(
+                        "游戏 HTTP {} · 组队通道 {} · 战斗通道 {}（接入 {} 次） · 加载确认 {}",
+                        age(seat.http_age), age(seat.team_age), age(seat.battle_age),
+                        seat.battle_joins.unwrap_or_default(), age(seat.load_age)))));
+            }
+            details = details.child(div().text_sm().child(format!(
+                    "{} · {phase} · {}", room.version, if room.valid { "当前席位房间有效" } else { "房间已失效或已结算" })))
+                .child(div().text_xs().text_color(p.muted).child(
+                    "显示刷新时本次服务实际收到的请求；不是实时在线状态。通道接入不等于已进图。"))
+                .child(bounded_results(("stronghold-channel-check", room.seats.len()), members))
+                .child(restriction("全局禁用盟约", &room.global_bans))
+                .child(restriction("队伍已选策略，不可重复", &room.taken_bands));
+        } else if let Some(run) = solo {
+            details = details.child(div().text_sm().child(match run.matching {
+                    Some(true) => "原内容包和模拟模式匹配。",
+                    Some(false) => "当前资源与原局不匹配。请切回原版本，勿新建覆盖。",
+                    None => "离线快照不能核对服务端资源。",
+                }))
+                .child(restriction("模式固定禁用", &run.mode_bans))
+                .child(restriction("两组共用禁用", &run.global_bans))
+                .when_some(run.selected_group.as_ref(), |d, rows| d.child(restriction("当前核心盟约", rows)))
+                .when_some(run.personal_bans.as_ref(), |d, rows| d.child(restriction("个人所选组禁用", rows)));
+            if let Some(round) = run.checked_round {
+                let reason = match run.resume_matched {
+                    Some(true) => "恢复时回合、生命、棋盘、盟约与商店一致",
+                    Some(false) => "恢复时有差异，请先核对，勿继续覆盖",
+                    None => "已保存暂离检查点，等待游戏内恢复",
+                };
+                details = details.child(div().text_sm().child(format!("第 {round} 回合 · {reason}")));
+            }
+            if let Some(ts) = run.resume_until {
+                details = details.child(div().text_sm().text_color(p.warning)
+                    .child(format!("旧赛季限时接回：{} 前（本机时间）", instant(ts))));
+            }
+        } else if let Some(last) = &season.last_resume {
+            let check = match last.matched {
+                Some(true) => "恢复时状态一致", Some(false) => "恢复时状态有差异", None => "未收到恢复对照",
+            };
+            details = details.child(div().text_sm().child(format!("上局第 {} 回合暂离 · {check} · {} 已结算",
+                last.round, last.settled_at.map(instant).unwrap_or_default())));
+        } else {
+            details = details.child(div().text_sm().text_color(p.muted).child(if model.room_unavailable {
+                "房间库暂不可用，无法核对队友或战斗通道。"
+            } else if model.room_active == Some(true) {
+                "房间数据尚未就绪，或属于其他赛季。请稍后刷新。"
+            } else {
+                "当前没有可读的模拟。离线快照不能核对联合房间。"
+            }));
+        }
+
+        let selected = self.saves.library.stronghold.leave;
+        let choices = div().flex().flex_wrap().items_center().gap_2()
+            .child(div().text_sm().text_color(p.muted).child("查看操作后果"))
+            .children([
+                ("stronghold-pause-info", "暂离", LeaveIntent::Pause),
+                ("stronghold-exit-info", "退出", LeaveIntent::Exit),
+                ("stronghold-abandon-info", "放弃", LeaveIntent::Abandon),
+            ].into_iter().map(|(key, name, intent)| {
+                button(key, name, selected == Some(intent), true)
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.saves.library.stronghold.leave = Some(intent);
+                        cx.notify();
+                    }))
+            }));
+        let explanation = match (selected, room, solo) {
+            (None, _, _) => "只读预览。实际操作需回游戏内确认，不会在这里更改对局。",
+            (Some(LeaveIntent::Pause), Some(_), _) => "联合模拟不能全队暂停。断开后队友与回合计时仍继续，尽快重连。",
+            (Some(LeaveIntent::Pause), _, Some(run)) if run.phase == "paused" =>
+                "已主动暂离，不是网络中断。回游戏终端选继续，不会重新结算或另开一局。",
+            (Some(LeaveIntent::Pause), _, Some(run)) if run.phase == "battle" =>
+                "若游戏内提供暂离，将保留本回合起点，不保存战斗帧，不在此时结算。",
+            (Some(LeaveIntent::Pause), _, Some(run)) if matches!(run.phase.as_str(), "preparation" | "specialPreparation") =>
+                "在单人休整或支持的机变选择阶段暂离，保留原回合，不结算。旧赛季请留意期限。",
+            (Some(LeaveIntent::Pause), _, _) => "当前没有已确认可暂离的阶段。",
+            (Some(LeaveIntent::Exit), Some(room), _) if room.lobby && room.disbands =>
+                "此时退出会解散房间，队友也需重新组队，不产生作战结算。",
+            (Some(LeaveIntent::Exit), Some(room), _) if room.lobby =>
+                "退出当前席位，不保留回原席位的承诺。队友可继续组队，未开战不结算。",
+            (Some(LeaveIntent::Exit), Some(_), _) =>
+                "关闭客户端不是暂离。对局和队友仍在继续，超时后可能无法接回。",
+            (Some(LeaveIntent::Exit), _, _) =>
+                "在选人阶段退出会离开队伍，不结算。已有单人进度时，先在游戏内暂离再关闭客户端。",
+            (Some(LeaveIntent::Abandon), Some(room), _) if room.lobby =>
+                "尚未进入战斗，请核对退出队伍的影响。",
+            (Some(LeaveIntent::Abandon), Some(room), _) if room.others_alive =>
+                "永久结束本席作战，不能续局。队友仍可继续；主动提前退出不发本席奖励。",
+            (Some(LeaveIntent::Abandon), _, _) =>
+                "永久结束本局，不能恢复。按实际结算规则处理，不等于通关或保证有奖励。",
+        };
+        details.child(choices)
+            .child(div().text_sm().child(explanation))
+            .child(div().flex().child(button("stronghold-refresh-check", "刷新本局状态", false, !self.tasks.busy())
+                .on_click(cx.listener(|ui, _, _, cx| ui.read_save_overview(true, cx)))))
+    }
+
     pub(super) fn render_stronghold(
         &self,
         overview: &Overview,
@@ -157,8 +385,8 @@ impl Desktop {
                 "此档暂无赛季记录。先在游戏里进入一次卫戍协议，再刷新存档。",
             );
         };
-        let reason = if overview.source != "live" {
-            Some("当前为只读快照。要修改，请启动启用了存档写入的本机服务。")
+        let reason = if let Err(reason) = self.live_write_guard() {
+            Some(reason)
         } else if model.busy != Some(false) {
             Some("请先退出协作房间，或结束并结算当前模拟，然后刷新。")
         } else if !season.current {
@@ -187,6 +415,7 @@ impl Desktop {
                             view.page = 0;
                             view.draft = None;
                             view.notice = None;
+                            view.leave = None;
                             cx.notify();
                         },
                     ))
@@ -226,6 +455,7 @@ impl Desktop {
             div().flex().flex_wrap().gap_2().children(
                 [
                     (Section::Progress, "stronghold-progress", "进度"),
+                    (Section::Check, "stronghold-check", "连接与续局"),
                     (Section::Strategies, "stronghold-strategies", "策略"),
                     (Section::Modes, "stronghold-modes", "模拟模式"),
                 ]
@@ -240,6 +470,9 @@ impl Desktop {
                 }),
             ),
         );
+        if view.section == Section::Check {
+            return output.child(self.stronghold_check(&model, season, cx));
+        }
         if view.section == Section::Progress {
             let mut metrics = div().flex().flex_wrap().gap_3();
             for (i, (key, name, value)) in [
@@ -469,14 +702,7 @@ impl Desktop {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("请先选择要修改的字段"))?;
             let value = draft.value.ok_or_else(|| anyhow::anyhow!("请先预览修改"))?;
-            anyhow::ensure!(
-                self.current_save_source() && self.saves
-                    .library
-                    .overview
-                    .as_ref()
-                    .is_some_and(|v| v.source == "live"),
-                "请先刷新本机服务存档"
-            );
+            let package = self.live_write_guard().map_err(anyhow::Error::msg)?;
             let service = self
                 .service
                 .as_ref()
@@ -489,6 +715,7 @@ impl Desktop {
                 .arg(service.manage_port.to_string())
                 .arg("-ServiceWork")
                 .arg(path_text(&service.work))
+                .arg("-PackageHash").arg(package)
                 .arg("-RequestJson")
                 .arg(
                     json!({"activity": draft.activity, "version": draft.version,
@@ -509,6 +736,8 @@ impl Desktop {
             ),
             "本机服务已切换，请刷新存档核对"
         );
+        anyhow::ensure!(value["packageHash"].as_str() == Some(self.live_write_guard().map_err(anyhow::Error::msg)?),
+            "版本回执不符，请刷新核对，不要重复提交");
         let saved = value["saved"].as_bool() == Some(true);
         let notice = value["notice"]
             .as_str()
@@ -525,6 +754,7 @@ impl Desktop {
         }
         self.saves.library.stronghold.notice = Some((saved, notice.clone()));
         if saved {
+            self.workspace.ledger.confirm(Page::SaveLibrary, "更新卫戍记录", None);
             Ok(vec![notice])
         } else {
             anyhow::bail!("{notice}")

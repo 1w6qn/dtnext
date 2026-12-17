@@ -1,14 +1,122 @@
-# 离线基建产出与排班
+# 只读基建产出与排班
 
-规划只修改存档副本，不联网、不改布局、不提交动作。比较布局时，对不同已建成的存档使用同一配置。仅有制造站也能规划经验；仅有贸易站可用库存赤金交单（按需降低 `gold_reserve`）。没有解锁赤金时 `goldFormulaId` 为 `null`，指定赤金配方仍须先解锁。
+求解只在内存副本上推进规则，不改布局、不提交动作。比较布局时，对不同已建成的存档使用同一配置。仅有制造站也能规划经验；仅有贸易站可用库存赤金交单（按需降低 `gold_reserve`）。没有解锁赤金时 `goldFormulaId` 为 `null`，指定赤金配方仍须先解锁。
 
-在桌面「工具箱 → 基建规划」选择本机存档，或在仓库根目录运行以下命令。输入可为玩家 JSON 或含 `user` 的导出文件。将示例中的 `<hash>` 换成本地内容包的目录名。
+桌面从「存档 → 基建 → 给此存档排班」或「规划 → 基建排班」进入。先选上线时刻、缺钱/缺经验/均衡和换人频率，点「运行规划」。一天一次也可选白天；用「微调」可按小时、15 分钟或 1 分钟调整，双时刻自动按本地时间排序且不允许重合。默认按存档时钟；历史存档可在「更多设置」改用本地当前时间。班次卡按时间列收货、上下岗与例外，同一刻的收货先于新班操作。前后两版只有在相同快照、资源、起止时间与续排记录都一致且已通过离线复演时才能直接对照；原排班对照不是正常优化对照。
+
+在仓库根目录也可运行以下命令。输入可为玩家 JSON 或含 `user` 的导出文件。将示例中的 `<hash>` 换成本地内容包的目录名。
 
 ```sh
 cargo xtask run --offline base-plan --save ./save.json --package "./data/pkg/<hash>" --config ./base-plan.json
 ```
 
-用 `--snapshot-db <state.redb>` 替代 `--save` 可只读已提交的本机玩家（UID 1）数据。库被占用时先正常停服。
+- 未开服的本机存档：用 `--snapshot-db <state.redb>` 替代 `--save`，只读本机玩家（UID 1）的已提交数据。不要复制活动数据库。
+- 本窗口正在使用的存档：照常点「运行规划」。管理会话校验本机进程和监听，单次读取 `players/1/partitions/basePlanSnapshot`；分片在两次玩家请求之间生成必要字段的只读投影。工具经 `--save -` 的内存管道接收投影，核对长度、UID、内容哈希，不在报告目录写原始投影。与文件版 JSON 不同，标准输入只接受该受限封装。服务未就绪、尚无布局、投影超限或包不匹配时不拼接分区，也不会改读其他存档。
+- 报告显示存档时钟、适用的起止时间和快照摘要。产出是估算；`replay.verified` 只表示现有离线业务规则复演通过。存档、资源或实际操作改变后要刷新或续排，不等于实机已执行。普通规划不等待最优性核验。
+
+## 日常操作
+
+- **少动一点**：默认每次最多调整 1 间、全程最多 4 房次，另按每房次 100 目标分扣减排序值。可选只限次数、500 或 1000 分；`grossObjective` 和原始净产出不扣分，`roomChangePenalty` 是排序代价。房次含跨房调动隐式腾空的原房间。
+- **锁人 / 房间 / 配方**：卡片里选中干员即保持当前岗位。「锁空闲干员」可按职业筛选、按姓名或实例编号检索，让选中的人保持空闲；未锁的同房人员仍可调整。锁整间同时保留人员和配方/贸易策略，仍可收货和交单。若现方案已满足约束无需重算；冲突时先重排再按卡操作。续排后改锁仍保留已确认的换人和消耗，只重排原截止时间前的剩余班次。锁定按当前存档与资源隔离。
+- **库存曲线**：每班从班初副本分别推进，显示上线前和收货后状态。赤金线对照待交需求，订单线对照房间上限，仓容按可存放的当前配方完整批次计算。对采样观察到的触线做有限次区间细化；超过一分钟只报区间。缺上限就不猜。曲线不是逐秒记录，短暂触线可能落在两个采样之间。
+- **无人机**：总预算与仅花已恢复量二选一，叠加单次上限和库存保留线；逐班核对实际恢复、消耗和结余。留用比较只在下一次上线仍存在时按同一人员与生产状态推算库存，不能当成替代方案的实际产出。
+- **这次没按计划换**：选错过的那次，勾选实际完成的换人或留空。确认后在原快照重放此前各班已执行动作，错过的这班不假定收货、交单、改配方或加速。只搜索后面的上线时刻，并保留原截止时间。已确认的历史操作、扣减后的预算和剩余时段分别记录。若实际换了计划以外的人，用「补记其他换人」选房间、座位和干员，可撤销最后一步。涉及训练室等计划外房间、已经交单收货或原快照已变时，选择「以实际存档续排」；此时只采用最新快照，不重发固定无人机和搓玉预算。桌面保存的 `planner-config.json` 与 `resume-day.json` 可配合相同输入和内容包用 `--config ... --resume-day ...` 复算。
+
+日常可选项在 `daily` 下，例如：
+
+```json
+{
+  "max_staff_rooms_per_shift": 1,
+  "max_total_staff_room_changes": 4,
+  "max_drones": 60,
+  "max_drones_per_shift": 30,
+  "daily": {"timeline": true, "reserve_drones": 10, "cost_per_room": 100}
+}
+```
+
+`daily.locked_staff` 是干员实例编号数组，`daily.fixed_trades` 是保持贸易策略的房间 ID 数组；与人员不变的 `locked_rooms` 及制造站 `room_production` 分开。日常扩展项不参与最优性核验。
+
+## 独立演示：小样本、换班和临时改人
+
+无需运行服务、导入存档或使用其他人的压缩包。PowerShell 7 在仓库根目录运行；需要本地已有内容包和同版本的排班程序。若还没有程序，先执行 `. ./scripts/env.ps1` 和 `cargo build --offline --locked -p dtnext-base-plan`。以下只在新建的临时目录中写合成数据，不要把真实存档替换进示例。
+
+```powershell
+$exe = './target/debug/dtnext-base-plan.exe'
+$pkg = './data/pkg/<自己的内容包哈希>'
+$dir = New-Item -ItemType Directory -Path ("./tmp/base-demo-" + [guid]::NewGuid().ToString('N'))
+$demo = Join-Path $dir 'demo.json'
+$cfg = Join-Path $dir 'daily.json'
+$s = & $exe --package $pkg --sample-all-operators | ConvertFrom-Json -AsHashtable
+if ($LASTEXITCODE -ne 0 -or $s.troop.chars.Count -lt 8) { throw '资源包不可用或可用干员不足 8 人' }
+$s.Remove('dtnextSample')
+foreach ($id in @($s.troop.chars.Keys)) {
+    if ([int]$id -gt 8) { $s.troop.chars.Remove($id); $s.building.chars.Remove($id) }
+}
+foreach ($slot in @($s.building.roomSlots.Keys)) {
+    if ($slot -in 'slot_1','slot_10','slot_20') { continue }
+    $s.building.rooms[$s.building.roomSlots[$slot].roomId].Remove($slot)
+    $s.building.roomSlots.Remove($slot)
+}
+$ts = $s.status.lastRefreshTs
+$s.dnExt = @{ building = @{ elapsedThrough = $ts } }
+$s.status.gold = 120000
+$s.status.diamondShard = 0
+$s.inventory['3003'] = 10
+$s.building.status = @{ labor = @{value=40; maxValue=60; lastUpdateTime=$ts} }
+$s.building.roomSlots.slot_10.charInstIds = @(2)
+$s.building.chars['2'].slotId = 'slot_10'
+$s.building.chars['2'].index = 0
+$s | ConvertTo-Json -Depth 32 | Set-Content -Encoding utf8NoBOM $demo
+$c = @{
+    hours=12; shift_hours=6; objective='experience'; default_production='experience'
+    beam=2; branches=5; boost_beam=1; max_drones=0
+    locked_rooms=@('slot_10'); max_staff_rooms_per_shift=1; max_total_staff_room_changes=2
+    daily=@{timeline=$true; cost_per_room=0; locked_staff=@(1)}
+}
+$c | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8NoBOM $cfg
+$r = & $exe --package $pkg --save $demo --config $cfg | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '排班失败，检查资源包与配置' }
+$r.best.workload
+$r.replay.best.handovers
+$r.replay.best.timeline.alerts
+$r.replay.verified, $r.provenOptimal
+```
+
+这里从新建全员样本中保留 8 名干员、中枢、一间贸易站、一间空制造站；锁定 1 号和贸易站，留 2 个换房额度。用 `690cf02040c4…` 的资源，上述 12 小时案例有 1 次换房、8 号上岗、净经验 4000，库存提示含无人机触顶和可交赤金不足。若把 `cost_per_room` 改为 5000 再写入配置并重算，就会保留空岗位。不同资源下人员、收益和触线时间都可能不同，重点看实际复演结果，不按这些数字硬判。
+
+假设第一班实际上让 4 号进了制造站，而没有收货、切配方或加速。下面从同一次规划生成补记，等价于桌面「这次没按计划换 → 补记其他换人」。把 `start` 的数组留空即表示本次没换：
+
+```powershell
+$rec = Join-Path $dir 'missed.json'
+@{
+    snapshotDigest=$r.snapshotDigest; contentHash=$r.contentHash; current=$false
+    origin=$r.startTs; at=$r.startTs; end=$r.endTs
+    confirmed=@(@{at=$r.startTs; settle=@(); start=@(@{
+        route='/building/assignChar'; body=@{roomSlotId='slot_20'; charInstIdList=@(4,-1,-1)}
+    })})
+    remaining=@($r.best.shifts.through)
+} | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8NoBOM $rec
+$left = & $exe --package $pkg --save $demo --config $cfg --resume-day $rec | ConvertFrom-Json
+$left.openingRooms, $left.continuation.roomChanges, $left.replay.verified
+```
+
+新起点应保留 4 号、已用 1 房次、剩余 1 房次，结束时间不变。只对未来排班；不会把已错过的配方操作补做。
+
+**可选的管理端验证**：仅在独立测试副本、全新空白普通档上执行，按该副本实际资源包生成样本。服务运行时，空白档的 `dtnext-gpui.exe --desktop-job base-snapshot` 应返回 3 且不输出存档。用「导入预览 → 新建」导入演示 JSON（同名已存在则停止），不用登录游戏。保持服务运行，读一次投影，经标准输入交给排班器，再读一次；在没有其他写请求时应是同一份投影。不要复制、替换活动数据库，投影只留在内存里。
+
+```powershell
+# $bound 仅来自这个独立副本新启动的服务；不能借用其他窗口的进程或管理端口。
+$gui = './target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe'
+$bound = @('--desktop-job','base-snapshot','-ServiceId',$instanceId,'-ManagePort',$instancePort,'-ServiceWork',$instanceWork)
+$before = & $gui @bound
+if ($LASTEXITCODE -ne 0 -or !$before) { throw '没有可读的合成快照' }
+$plan = $before | & $exe --package $pkg --save - --config $cfg | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '请核对服务与排班器的内容哈希' }
+$after = & $gui @bound
+$plan.liveStateVersion, $plan.savedBuildingTs, $plan.replay.verified, ($before -ceq $after)
+```
+
+**常见问题**：读不到角色表时检查 `--package` 是否指向哈希子目录；无班次卡时检查上线时刻是否在计划内；提示原快照变化时不要手改摘要或重放旧动作，改选「以实际存档续排」。演示只验证当前离线规则，既不代表真实游戏服务已连接，也不是全局最优性证明。
 
 ## 配置排班
 
@@ -111,7 +219,9 @@ cargo xtask run --offline base-plan --save ./save.json --package "./data/pkg/<ha
 
 ## 定量搓玉
 
-将以下字段加入配置，两个槽位 ID 换成存档中已建成的房间。
+在日常班次卡打开「搓玉成本」选择已解锁的配方、制造站、贸易站和保留比例。页面列当前仓库、已预付队列和源石碎片；如资源包无掉落关卡就不猜，未来掉落不计入可用材料。选定保留量会转成 `daily.material_floor` 的绝对下限，按求解时实际库存再次核对。`daily.compare_regular: true` 另以同一快照、时段、人员锁定和无人机政策计算不要求搓玉的常规方案；只有对照也通过复演才展示龙门币、经验与玉的差额。对照是常规搜索结果，不是已证最优。
+
+CLI 可将以下字段加入配置，两个槽位 ID 换成存档中已建成的房间。
 
 ```json
 {
@@ -134,7 +244,7 @@ cargo xtask run --offline base-plan --save ./save.json --package "./data/pkg/<ha
 
 ## 证明固定布局下的联合排班最优性
 
-桌面「基建规划 → 证明最优」使用 30 秒软时限，最多核对 2,000 次班次转移，与「运行规划」的快速搜索是两个入口。CLI 使用 `--prove-optimal` 探索完整的配置内决策树，与 `--compare`、`--check-*` 互斥。建议先证明少量开放房间，再扩大组合。
+桌面仅在非在线存档且关闭不兼容的日常约束时，从「更多设置 → 单独核验最优性」手动进入；使用 30 秒软时限，最多核对 2,000 次班次转移，与「运行规划」的快速搜索是两个入口。CLI 使用 `--prove-optimal` 探索完整的配置内决策树，与 `--compare`、`--check-*` 互斥。建议先证明少量开放房间，再扩大组合。
 
 ```sh
 cargo xtask run base-plan --save ./save.json --package "./data/pkg/<hash>" --config ./base-plan.json --prove-optimal --proof-budget 20000 > ./tmp/plan-proof.json

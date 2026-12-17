@@ -65,6 +65,13 @@ function L.place(anchor,safe,used,w,h,where)
     end
   end
 end
+-- Reserve the bottom deployment lane even when the native bar is animating
+-- or a skin does not expose a usable RectTransform. Never move a game widget.
+function L.battleSafe(safe,origin)
+  if not valid(safe) or not valid(origin) then return end
+  local bottom=math.max(safe[2],origin[2]+(origin[4]-origin[2])*.2)
+  if bottom<safe[4] then return {safe[1],bottom,safe[3],safe[4]} end
+end
 local function remove(slot,U)
   if not slot then return end
   if B.alive(slot.preview) then pcall(function() slot.preview.texture=nil end) end
@@ -171,6 +178,16 @@ function L:finish()
     if not self.seen[id] then self:release(id) end
   end
 end
+local function reserve(self,arr,avoid)
+  for _,t in ipairs(avoid or {}) do
+    if not arr.reserved[t] then
+      arr.reserved[t]=true
+      local b=self:visibility(t) and self:bounds(t,arr.root)
+      if b then arr.used[#arr.used+1]=b end
+    end
+  end
+  return arr
+end
 function L:arrange(anchor,avoid)
   local e=CS.UnityEngine
   if not self:visibility(anchor) then return end
@@ -180,7 +197,7 @@ function L:arrange(anchor,avoid)
   local root=transform(canvas)
   if not root then return end
   local arr=self.arrangements[root]
-  if arr then return arr end
+  if arr then return reserve(self,arr,avoid) end
   local bounds=self:bounds(root,root)
   local camera=get(canvas,'worldCamera')
   if get(canvas,'renderMode')==e.RenderMode.ScreenSpaceOverlay then camera=nil
@@ -200,13 +217,9 @@ function L:arrange(anchor,avoid)
     math.min(bounds[3],bounds[3]-(pixels[3]-right)*sx)-4,
     math.min(bounds[4],bounds[4]-(pixels[4]-top)*sy)-4}
   if not valid(safe) then return end
-  arr={root=root,camera=camera,origin=bounds,safe=safe,clips={},used={},pixelScale=ph/bh,unit=math.min(bw/1920,bh/1080)}
+  arr={root=root,camera=camera,origin=bounds,safe=safe,clips={},used={},reserved={},pixelScale=ph/bh,unit=math.min(bw/1920,bh/1080)}
   self.arrangements[root]=arr
-  for _,t in ipairs(avoid or {}) do
-    local b=self:visibility(t) and self:bounds(t,root)
-    if b then arr.used[#arr.used+1]=b end
-  end
-  return arr
+  return reserve(self,arr,avoid)
 end
 -- Only the solver uses canvas coordinates. The actual child belongs to the
 -- exact native RectTransform; visibility, transforms and lifetime follow it.
@@ -218,6 +231,15 @@ function L:position(r,anchor,b,rect,scale)
   local e=CS.UnityEngine
   r.localScale=e.Vector3(sx*k,sy*k,1)
   r.localRotation=e.Quaternion.identity
+end
+local positions={
+  ['left-below']={'left-below','left','below'},['right-below']={'right-below','right','below'},
+  left={'left','left-below','below'},right={'right','right-below','below'}}
+function L.statsSlots(position) return positions[position] or positions['left-below'] end
+function L.typography(model)
+  local font=math.max(14,math.min(24,tonumber(model.fontSize) or 18))
+  local leading=model.density=='compact' and 2 or (model.density=='relaxed' and 8 or 4)
+  return font,font+leading
 end
 function L:build(id,arr,rect,model)
   local e=CS.UnityEngine; local U=self.U; local M=self.M
@@ -241,13 +263,15 @@ function L:build(id,arr,rect,model)
     return t
   end
   local H=e.TextAnchor; local rows=model.rows or {}
-  local line=22*s; local strip=#model.buttons>0 and (M.touchEnabled and 50 or 34)*s or 0
+  local font,leading=L.typography(model)
+  local alignment=model.align=='center' and H.MiddleCenter or model.align=='right' and H.MiddleRight or H.MiddleLeft
+  local line=leading*s; local strip=#model.buttons>0 and (M.touchEnabled and 50 or 34)*s or 0
   local thumb=model.preview and h-#rows*line-strip-2*s or 0
   -- No enclosing card. One accent continues the edge of the native control.
   slot.signal=image('Signal',0,0,math.min(w,40*s),2*s,stageColors[model.state] or 'mint')
   for i=1,#rows do
-    slot.rows[i]=text('Value'..i,2*s,(i-1)*line+2*s,w-4*s,line,i==1 and 18 or 16,
-      i==1 and 'white' or 'text',H.MiddleLeft)
+    slot.rows[i]=text('Value'..i,2*s,(i-1)*line+2*s,w-4*s,line,i==1 and font or font-2,
+      i==1 and 'white' or 'text',alignment)
   end
   if model.preview then
     local raw,rt=U.make_go('FramePreview',r)
@@ -280,12 +304,14 @@ function L:dock(id,model,avoid)
   if s<.25 then return end
   if arr.pixelScale*s<.42 then return end
   local w=(model.w or 282)*s
-  local h=(#model.rows*22+(#model.buttons>0 and (self.M.touchEnabled and 50 or 34) or 0)+(model.preview and 108 or 0)+2)*s
+  local font,leading=L.typography(model)
+  local h=(#model.rows*leading+(#model.buttons>0 and (self.M.touchEnabled and 50 or 34) or 0)+(model.preview and 108 or 0)+2)*s
   local safe=self:clip(model.anchor,arr)
+  if model.battle then safe=L.battleSafe(safe,arr.origin) end
   local rect=L.place(a,safe,arr.used,w,h,model.where)
   if not rect then return end
   arr.used[#arr.used+1]=rect
-  local geometry=string.format('%.3f:%.3f:%d:%d',w,h,#model.rows,#model.buttons)
+  local geometry=string.format('%.3f:%.3f:%d:%d:%d:%s',w,h,#model.rows,#model.buttons,font,model.align or 'left')
   local slot=self.slots[id]
   local exists=slot and B.alive(slot.go) and get(slot.go,'activeSelf')~=false and B.alive(slot.signal)
   if exists then

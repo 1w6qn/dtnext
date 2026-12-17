@@ -94,6 +94,10 @@ impl Desktop {
                     badge(p, "获得时间", time, p.text),
                 ]),
             )
+            .when_some(op.instance_id, |d, id| d.child(div().flex().child(
+                button("operator-costs","技能和模组 · 还差什么",false,true)
+                    .on_click(cx.listener(move |ui,_,_,cx| ui.inspect_operator_costs(id,cx)))
+            )))
             .child(div().child(
                 format!("模组：{}", op.current_equip.as_deref().filter(|id|!id.is_empty())
                 .map(|id|label(&lib.catalog.module_names,id)).unwrap_or("未装备")),
@@ -180,6 +184,7 @@ impl Desktop {
         let directory = self.tasks.directory.as_deref().ok_or_else(|| anyhow::anyhow!("提取任务没有报告目录"))?;
         let browser = &mut self.saves.library.replay_browser;
         let ready = browser.pending(&scope, directory)?.accept_export(receipt)?;
+        self.workspace.ledger.confirm(Page::SaveLibrary, "提取录像事件", Some(ready.path()));
         browser.ready = Some(ready);
         browser.pending = None;
         Ok(vec!["已提取 Journal，可打开检查；不需要启动游戏。".into()])
@@ -362,12 +367,14 @@ impl Desktop {
     ) -> Div {
         let lib = &self.saves.library;
         let p = self.appearance.palette();
+        let exchange = button("save-exchange", "活动商店 · 可换多少", false, true)
+            .on_click(cx.listener(|ui,_,_,cx| ui.inspect_exchange(cx)));
         let Some(stores) = overview.shop_status.as_ref().and_then(Value::as_object) else {
             return card(
                 cx,
                 "商店状态",
                 "未取得当前存档的商店状态。请刷新；旧版服务可能没有此数据。",
-            );
+            ).child(exchange);
         };
         let mut options: Vec<_> = stores
             .keys()
@@ -375,7 +382,7 @@ impl Desktop {
             .collect();
         options.sort_by(|a, b| a.1.cmp(&b.1));
         options.insert(0, (None, "全部商店".into()));
-        let mut panel = card(cx, "商店状态", source)
+        let mut panel = card(cx, "商店状态", source).child(exchange)
             .child(
                 div()
                     .text_sm()
