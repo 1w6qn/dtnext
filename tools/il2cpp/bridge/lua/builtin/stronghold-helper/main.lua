@@ -126,4 +126,4 @@ function M:action(key)
   if not self.snapshot or not self.snapshot.available then return nil,self.snapshot and self.snapshot.reason or '战场不可用' end
   return self.prediction and (self.prediction.summary or self.prediction.reason) or '已刷新卫戍信息'
 end
-return B.register(M)
+return M

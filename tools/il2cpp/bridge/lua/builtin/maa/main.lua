@@ -462,4 +462,4 @@ function M:action(key,payload)
   if task then return runTask(task) end
   return C:action(key,payload)
 end
-return B.register(M)
+return M

@@ -336,4 +336,4 @@ function M:state()
     localIdentityActive=self.localIdentityLease~=nil,localIdentityError=self.localIdentityError,
     storyMedalToastError=self.storyMedalToastError}
 end
-return B.register(M)
+return M

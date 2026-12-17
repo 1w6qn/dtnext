@@ -182,54 +182,36 @@ function S:state()
     sequenceCleared=self.sequenceCleared==true,playerDataReplaced=self.playerDataReplaced==true,error=self.error}
 end
 
--- Keep the existing manager/UI/MCP entry points on a single guarded path.
-local setOption,reset,action,apply,update,snapshot,get=mgr.SetOption,mgr.Reset,mgr.Action,mgr.Apply,mgr.Update,mgr.Snapshot,mgr.Get
-function mgr:Get(id)
-  -- Other settings may refresh mgr.config from disk before the restart.
-  if id=='local-service' and S.restartFrom then return S.restartFrom end
-  return get(self,id)
+-- Connection changes must keep the guarded transition even when the plugin is off.
+function S:settings(saved)
+  return self.restartFrom or saved
 end
-function mgr:SetOption(id,key,value)
-  if id=='local-service' then return S:change(key,value) end
-  return setOption(self,id,key,value)
+function S:deferApply()
+  return self.pending or self.restartFrom
 end
-function mgr:Reset(id)
-  if id=='local-service' then return S:change(nil,nil,true) end
-  return reset(self,id)
+function S:action(key)
+  if key=='official' then return self:change('enabled',false) end
+  if key=='private' then return self:change('enabled',true) end
+  return false,'未知服务器操作'
 end
-function mgr:Action(id,key,payload)
-  if id=='local-service' then
-    if key=='official' then return S:change('enabled',false) end
-    if key=='private' then return S:change('enabled',true) end
-    return false,'未知服务器操作'
-  end
-  return action(self,id,key,payload)
-end
-function mgr:Apply(id)
-  if id=='local-service' and (S.pending or S.restartFrom) then return true end
-  return apply(self,id)
-end
-function mgr:Update()
+function S:poll()
   if DTNEXT_OFFICIAL_SAVE then DTNEXT_OFFICIAL_SAVE:update() end
   if DTNEXT_OFFICIAL_REPLAY then DTNEXT_OFFICIAL_REPLAY:update() end
-  local ok,err=pcall(S.update,S)
-  if not ok then S.phase='error'; S.error=tostring(err); notify(S.error) end
-  return update(self)
+  local ok,err=pcall(self.update,self)
+  if not ok then self.phase='error'; self.error=tostring(err); notify(self.error) end
 end
-function mgr:Snapshot()
-  local result=snapshot(self)
-  result.serverSwitch=S:state()
-  for _,row in ipairs(result.plugins) do if row.id=='local-service' then
-    if S.restartFrom then row.status='官服模式已保存，重启后生效'
-    elseif S.error then row.status='切换失败：'..S.error
-    elseif S.pending then row.status='正在返回资源更新'
-    elseif S.phase=='resource-update' then
-      row.status=S.resourceScene=='login' and '等待登录完成' or '正在进行资源更新'
-    else row.status='当前：'..mode(row.enabled) end
-    row.error=S.error or row.error
-  end end
-  return result
+function S:describe(row,result)
+  result.serverSwitch=self:state()
+  if self.restartFrom then row.status='官服模式已保存，重启后生效'
+  elseif self.error then row.status='切换失败：'..self.error
+  elseif self.pending then row.status='正在返回资源更新'
+  elseif self.phase=='resource-update' then
+    row.status=self.resourceScene=='login' and '等待登录完成' or '正在进行资源更新'
+  elseif not row.error then row.status='当前：'..mode(row.running) end
+  row.applied=row.applied and not self:deferApply() and not self.error
+  row.error=self.error or self.pollError or row.error
 end
+mgr.controllers['local-service']=S
 for _,def in ipairs(mgr.catalog) do if def.id=='local-service' then
   def.name='官服／私服切换'
   def.description='大厅或登录界面可直接切换。资源更新时可保存官服模式，重启游戏后生效。私服须事先启动。'

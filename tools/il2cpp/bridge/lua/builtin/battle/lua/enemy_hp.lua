@@ -16,8 +16,6 @@
 -- 私有字段（`_text`/`_textMode`）靠 `xlua.private_accessible` 打开。`update()` 由
 -- 战斗辅助按配置间隔调度；`DTNEXT_ENEMY_HP=0` 时默认不启用。
 
-DTNEXT_PLUGINS = DTNEXT_PLUGINS or {}
-if DTNEXT_PLUGINS['enemy-hp'] then DTNEXT_PLUGINS['enemy-hp']:disable() end
 local B=DTNEXT_BATTLE
 local owned = {}
 local controller,scanOffset=nil,0
@@ -250,10 +248,4 @@ function M:status()
   return { enabled = M.enabled, patched = M.patched, failed = M.failed }
 end
 
-DTNEXT_PLUGINS = DTNEXT_PLUGINS or {}
-DTNEXT_PLUGINS["enemy-hp"] = M
-if DTNEXT_MANAGER then DTNEXT_MANAGER:Apply(M.name)
-elseif (DTNEXT_CONFIG or {}).enemyHp then
-  M:enable()
-end
-return M
+return B.register(M)

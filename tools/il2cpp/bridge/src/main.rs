@@ -232,6 +232,9 @@ enum Command {
     /// 在 Lua 主线程重载内置插件，或安装显式指定的本机 Lua 包目录。
     PluginReload {
         id: String,
+        /// 用显式指定的可信 main.lua 替换内置入口，辅助模块保持不变。
+        #[arg(long, conflicts_with_all = ["package", "installed"])]
+        entry: Option<std::path::PathBuf>,
         #[arg(long)]
         package: Option<std::path::PathBuf>,
         /// 从指定本机仓库读取已安装包，显式加载到游戏。
@@ -731,7 +734,13 @@ fn main_inner() -> Result<()> {
         Command::TraceHooks => "trace_hooks",
         Command::TraceUnhookAll => "trace_unhook_all",
         Command::Plugins => "plugins",
-        Command::PluginReload { id, package, installed } => {
+        Command::PluginReload { id, entry: Some(path), .. } => {
+            // Keep source edits on the existing explicit, local Lua channel.
+            request["code"] = json!(il2cpp_bridge::plugin::lua_package::builtin_entry(id, path)?);
+            request["chunk"] = json!(format!("reload-entry:{id}"));
+            "lua_eval"
+        }
+        Command::PluginReload { id, package, installed, .. } => {
             request["name"] = json!(id);
             if let Some(path) = package {
                 let bundle = Bundle::load(path)?;

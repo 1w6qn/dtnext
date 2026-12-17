@@ -100,8 +100,10 @@ handlers.plugin_list=function(p)
   local names={}; for name in pairs(DTNEXT_PLUGINS or {}) do names[#names+1]=name end; table.sort(names)
   for _,name in ipairs(names) do
     local item=DTNEXT_PLUGINS[name]
+    local battle=DTNEXT_PLUGINS.battle
+    local fault=battle and battle.faults and battle.faults[name]
     result.runtime[#result.runtime+1]={id=name,enabled=get(item,'enabled')==true,
-      installed=get(item,'installed')==true,error=get(item,'error'),config=mgr:Get(name),
+      installed=get(item,'installed')==true,error=fault or mgr.errors[name] or get(item,'error') or mgr.updateErrors[name],config=mgr:Get(name),
       hasView=type(item.view)=='function',hasAction=type(item.action)=='function'}
   end
   result.hotkeySettings=mgr.hotkeySettings; result.uiSettings=mgr.uiSettings

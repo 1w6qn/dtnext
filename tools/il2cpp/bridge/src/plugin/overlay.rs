@@ -112,8 +112,13 @@ fn truncate_line(text: &str) -> String {
     out
 }
 
-fn enqueue(code: String, chunk: &str) {
-    let _ = crate::runtime::lua::enqueue(code, chunk.to_string());
+fn enqueue_internal(code: String, chunk: &str) -> bool {
+    if let Err(err) = crate::runtime::lua::enqueue_user(code, chunk.into()) {
+        // 队列拥塞时仅更新状态，避免错误事件再次进入待投递日志。
+        set_error(format!("{chunk} 入队失败：{err:#}"));
+        return false;
+    }
+    true
 }
 
 impl BuiltinPlugin for OverlayPlugin {
@@ -258,7 +263,7 @@ impl InputState {
     fn blur(&mut self) {
         super::hotkeys::sample_native(false);
         if self.focused {
-            enqueue(
+            enqueue_internal(
                 "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:CancelPointer() end".into(),
                 "overlay:blur",
             );
@@ -318,13 +323,13 @@ impl InputState {
         if !self.focused {
             self.focused = true;
             self.left = left;
-            enqueue(
+            enqueue_internal(
                 format!("if DTNEXT_OVERLAY then DTNEXT_OVERLAY:CancelPointer({left}) end"),
                 "overlay:focus",
             );
         }
         if let Some(command) = command {
-            enqueue(
+            enqueue_internal(
                 format!(
                     "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Shortcut({}) end",
                     lua_quote(command)
@@ -335,13 +340,15 @@ impl InputState {
 
         let moved = x != self.x || y != self.y;
         if left != self.left || (left && moved) {
-            enqueue(
+            if !enqueue_internal(
                 format!(
                     "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Pointer({x}, {y}, {}, {client_width}, {client_height}) end",
                     left
                 ),
                 "overlay:pointer",
-            );
+            ) {
+                return;
+            }
         }
 
         self.left = left;
@@ -380,20 +387,22 @@ fn feed_events(host: &PluginHost, seq: &mut u64) {
             lua_quote(&event.kind),
             lua_quote(&truncate_line(&event.text))
         ));
-        FED.fetch_add(1, Ordering::Relaxed);
         fed += 1;
         fed_seq = event.seq;
     }
     // 只推进到「真正喂过」的事件：被 MAX_FEED_PER_TICK 截断的那些下一轮再喂，
     // 否则开启瞬间的一批日志会永远丢掉。
     if !batch.is_empty() {
-        enqueue(
+        if !enqueue_internal(
             format!(
                 "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:AppendBatch({{{}}}) end",
                 batch.join(",")
             ),
             "overlay:feed",
-        );
+        ) {
+            return;
+        }
+        FED.fetch_add(fed as u64, Ordering::Relaxed);
     }
     *seq = fed_seq;
 }
@@ -449,14 +458,11 @@ fn run(host: Arc<PluginHost>, stop: Arc<AtomicBool>) {
         }
         tick += 1;
 
-        // 输入每 tick 都轮询（50ms）：F8 是按下沿，轮询慢了会漏掉短按。
+        // F8 是按下沿，轮询慢了会漏掉短按。
         #[cfg(windows)]
         if input_enabled {
             input.poll();
         }
-
-        // 帧驱动：淡入淡出、文本刷新。Tick 可能很慢，积压时先不排新帧。
-        // UI is pumped directly on the Unity main thread; no queued Pulse chunks.
 
         if tick % FEED_EVERY == 0 {
             feed_events(&host, &mut seq);
@@ -471,7 +477,7 @@ fn run(host: Arc<PluginHost>, stop: Arc<AtomicBool>) {
                 lua_status.installed,
                 FED.load(Ordering::Relaxed)
             );
-            enqueue(chunk, "overlay:status");
+            enqueue_internal(chunk, "overlay:status");
         }
 
         std::thread::sleep(Duration::from_millis(TICK_MS));
@@ -483,10 +489,10 @@ pub fn toggle() -> Result<()> {
     if !ENABLED.load(Ordering::Relaxed) {
         anyhow::bail!("叠加层未启用（独立宿主或 DTNEXT_OVERLAY=0）");
     }
-    enqueue(
+    crate::runtime::lua::enqueue_user(
         "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Toggle() end".to_string(),
-        "overlay:toggle",
-    );
+        "overlay:toggle".into(),
+    )?;
     Ok(())
 }
 
@@ -495,9 +501,9 @@ pub fn clear() -> Result<()> {
     if !ENABLED.load(Ordering::Relaxed) {
         anyhow::bail!("叠加层未启用（独立宿主或 DTNEXT_OVERLAY=0）");
     }
-    enqueue(
+    crate::runtime::lua::enqueue_user(
         "if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Clear() end".to_string(),
-        "overlay:clear",
-    );
+        "overlay:clear".into(),
+    )?;
     Ok(())
 }

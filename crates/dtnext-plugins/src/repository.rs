@@ -31,7 +31,7 @@ pub struct Release {
 }
 
 pub fn local_id(id: &str) -> bool {
-    id.len() > 6 && id.starts_with("local-") && signing::valid_id(id)
+    id.len() > 6 && id.starts_with("local-") && id != "local-service" && signing::valid_id(id)
 }
 
 pub fn version(s: &str) -> Option<[u32; 3]> {

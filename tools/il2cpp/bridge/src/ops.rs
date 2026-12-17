@@ -103,8 +103,8 @@ impl<H: Host> Bridge<H> {
             "hook_capture" => self.hook_capture(request),
             "captured" => self.captured(),
             "read_object" => self.read_object(request),
-            "enemy_hp" => self.enemy_hp(request),
-            "enemy_hp_uninstall" => self.enemy_hp_uninstall(),
+            "enemy_hp" => self.enemy_hp(true),
+            "enemy_hp_uninstall" => self.enemy_hp(false),
             "lua_eval" => self.lua_eval(request),
             "lua_status" => self.lua_status(),
             "lua_uninstall" => self.lua_uninstall(),
@@ -147,7 +147,7 @@ impl<H: Host> Bridge<H> {
             {
                 let enabled = action == "start";
                 let code = format!(
-                    "local m=assert(DTNEXT_MANAGER,'插件管理器尚未加载'); local ok,err=m:SetEnabled('network-monitor',{enabled}); assert(ok,err); assert(m:Apply('network-monitor'),m.errors['network-monitor']); return 'network {action}'"
+                    "local m=assert(DTNEXT_MANAGER_READY==1 and DTNEXT_MANAGER,'插件管理器尚未加载'); local ok,err=m:SetEnabled('network-monitor',{enabled}); assert(ok,err); return 'network {action}'"
                 );
                 crate::runtime::lua::install(true)?;
                 let pending = crate::runtime::lua::enqueue_user(code, "network-control".into())?;
@@ -682,41 +682,24 @@ impl<H: Host> Bridge<H> {
         }))
     }
 
-    /// 手动启用 Lua 插件 `enemy-hp`（战斗内敌方血量）。
-    ///
-    /// 插件本身在 Lua 里轮询 `UIHudEnemyHpSlider`，这里只是排队一条 Lua 调用；
-    /// 真正的结果看 `events --plugin enemy-hp`。
-    fn enemy_hp(&self, _request: &Request) -> Result<serde_json::Value> {
+    fn enemy_hp(&self, enabled: bool) -> Result<serde_json::Value> {
         #[cfg(any(windows, target_os = "android"))]
         {
-            crate::runtime::lua::enqueue(
-                "if DTNEXT_PLUGINS and DTNEXT_PLUGINS['enemy-hp'] then DTNEXT_PLUGINS['enemy-hp']:enable() end"
-                    .to_string(),
-                "enemy-hp:enable".to_string(),
+            let action = if enabled { "enable" } else { "disable" };
+            let code = format!(
+                r#"local m=assert(DTNEXT_MANAGER_READY==1 and DTNEXT_MANAGER,'插件管理器尚未加载')
+if {enabled} then assert(m:Get('battle').enabled,'请先开启战斗辅助总开关') end
+local ok,err=m:SetEnabled('enemy-hp',{enabled})
+assert(ok,err)
+return 'enemy-hp {action}'"#
             );
-            Ok(
-                json!({ "queued": true, "hint": "进入战斗后 Lua 插件会给敌方血条补「当前/上限」文本" }),
-            )
+            crate::runtime::lua::install(true)?;
+            let pending = crate::runtime::lua::enqueue_user(code, format!("enemy-hp:{action}"))?;
+            Ok(json!({"queued":true,"pending":pending,"enabledRequested":enabled}))
         }
         #[cfg(not(any(windows, target_os = "android")))]
         {
-            bail!("enemy-hp 需要 Windows 或 Android 游戏运行时")
-        }
-    }
-
-    /// 关闭 Lua 插件 `enemy-hp`（停止轮询，不改已经补过的 UI）。
-    fn enemy_hp_uninstall(&self) -> Result<serde_json::Value> {
-        #[cfg(any(windows, target_os = "android"))]
-        {
-            crate::runtime::lua::enqueue(
-                "if DTNEXT_PLUGINS and DTNEXT_PLUGINS['enemy-hp'] then DTNEXT_PLUGINS['enemy-hp']:disable() end"
-                    .to_string(),
-                "enemy-hp:disable".to_string(),
-            );
-            Ok(json!({ "queued": true }))
-        }
-        #[cfg(not(any(windows, target_os = "android")))]
-        {
+            let _ = enabled;
             bail!("enemy-hp 需要 Windows 或 Android 游戏运行时")
         }
     }

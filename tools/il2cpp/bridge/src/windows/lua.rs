@@ -583,6 +583,17 @@ fn set_last_error(text: Option<String>) {
         .unwrap_or_else(|poison| poison.into_inner()) = text;
 }
 
+fn report_dispatch_error(text: String) {
+    FAILED.fetch_add(1, Ordering::Relaxed);
+    let mut last = LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner());
+    if last.as_ref() == Some(&text) {
+        return;
+    }
+    *last = Some(text.clone());
+    drop(last);
+    emit("error", text);
+}
+
 /// 安装 hook：捕获 `LuaEnv`，并在游戏主线程执行排队中的 Lua。返回被 hook 的
 /// `Tick` 入口地址。
 pub fn install(call_original: bool) -> Result<Option<u64>> {
@@ -654,8 +665,7 @@ pub fn install(call_original: bool) -> Result<Option<u64>> {
     }
 }
 
-/// 当前待执行条数（叠加层用来判断是否该继续排帧驱动，避免积压）。
-pub fn pending_count() -> usize {
+fn pending_count() -> usize {
     QUEUE
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -663,10 +673,6 @@ pub fn pending_count() -> usize {
 }
 
 /// Lua 代码入队；返回当前待执行条数。
-pub fn enqueue(code: String, chunk: String) -> usize {
-    enqueue_user(code, chunk).unwrap_or(0)
-}
-
 pub fn enqueue_user(code: String, chunk: String) -> Result<usize> {
     let mut queue = QUEUE.lock().unwrap_or_else(|poison| poison.into_inner());
     if !RUNNING.load(Ordering::SeqCst) {
@@ -871,10 +877,10 @@ fn cleanup_lua(state: LuaState) -> Result<()> {
     exec_on_state(
         state,
         r#"
-            if DTNEXT_MANAGER then
+            if DTNEXT_MANAGER and DTNEXT_MANAGER.Shutdown then
                 local ok, err = DTNEXT_MANAGER:Shutdown()
                 if not ok then error(err, 0) end
-            elseif next(DTNEXT_PLUGINS or {}) then
+            elseif next(DTNEXT_PLUGINS or {}) or (DTNEXT_MANAGER and next(DTNEXT_MANAGER.localPlugins or {})) then
                 error('插件管理器不可用', 0)
             end
             if DTNEXT_OVERLAY then
@@ -987,10 +993,17 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
                 crate::plugin::hotkeys::release_ui();
                 crate::plugin::automation::cancel_owner(previous);
             }
-            ensure_plugins(state);
-            drain(state);
-            if RUNNING.load(Ordering::SeqCst) && FRAME_CODE.load(Ordering::SeqCst) == 0 {
-                let _ = call_global(state, "DTNEXT_FRAME");
+            if let Err(err) = ensure_plugins(state) {
+                EVERY_FRAME.store(false, Ordering::Relaxed);
+                if let Err(reset) = mark_state(state, "DTNEXT_MANAGER_READY", 0) {
+                    report_dispatch_error(format!("清除 Lua 管理器状态失败：{reset:#}"));
+                }
+                report_dispatch_error(format!("Lua 插件初始化失败：{err:#}"));
+            }
+            if FRAME_CODE.load(Ordering::SeqCst) == 0 {
+                dispatch_frame(state, true);
+            } else {
+                drain(state);
             }
         } else {
             let previous = ACTIVE_STATE.swap(0, Ordering::SeqCst);
@@ -1035,19 +1048,8 @@ unsafe extern "C" fn frame_callback(_: usize, _: usize, _: usize, _: usize) {
         )
     });
     if let Some(state) = state.filter(|s| !s.is_null()) {
-        if EVERY_FRAME.load(Ordering::Relaxed) {
-            if let Err(e) = call_global(state, "DTNEXT_EVERY_FRAME") {
-                set_last_error(Some(format!("战斗帧回调失败：{e:#}")));
-            }
-        }
-        if slow_frame {
-            drain(state);
-            if RUNNING.load(Ordering::SeqCst) {
-                crate::plugin::overlay::record_pulse();
-                if let Err(e) = call_global(state, "DTNEXT_FRAME") {
-                    set_last_error(Some(format!("UI 帧回调失败：{e:#}")));
-                }
-            }
+        if state as usize == ACTIVE_STATE.load(Ordering::SeqCst) {
+            dispatch_frame(state, slow_frame);
         }
     } else {
         let previous = ACTIVE_STATE.swap(0, Ordering::SeqCst);
@@ -1058,16 +1060,43 @@ unsafe extern "C" fn frame_callback(_: usize, _: usize, _: usize, _: usize) {
     }
     IN_CALLBACK.store(false, Ordering::SeqCst);
 }
-fn call_global(state: LuaState, name: &str) -> Result<()> {
+
+fn manager_ready(state: LuaState) -> bool {
+    RUNNING.load(Ordering::SeqCst)
+        && state_generation(state, "DTNEXT_MANAGER_READY").unwrap_or(0) == 1
+}
+
+fn dispatch_frame(state: LuaState, slow_frame: bool) {
+    if EVERY_FRAME.load(Ordering::Relaxed) && manager_ready(state) {
+        if let Err(err) = call_global(state, "DTNEXT_EVERY_FRAME", None) {
+            report_dispatch_error(format!("战斗帧回调失败：{err:#}"));
+        }
+    }
+    if slow_frame {
+        // 即使核心模块加载失败，也要允许主线程处理卸载和诊断请求。
+        drain(state);
+        if manager_ready(state) {
+            crate::plugin::overlay::record_pulse();
+            if let Err(err) = call_global(state, "DTNEXT_FRAME", None) {
+                report_dispatch_error(format!("UI 帧回调失败：{err:#}"));
+            }
+        }
+    }
+}
+
+fn call_global(state: LuaState, name: &str, deadline: Option<f64>) -> Result<()> {
     let ffi = resolve_ffi()?;
-    let name = cstr(name)?;
+    let key = cstr(name)?;
     unsafe {
         let top = (ffi.gettop)(state);
-        if (ffi.getglobal)(state, name.as_ptr()) != LUA_TFUNCTION {
+        if (ffi.getglobal)(state, key.as_ptr()) != LUA_TFUNCTION {
             (ffi.settop)(state, top);
-            return Ok(());
+            bail!("缺少 Lua 回调 {name}");
         }
-        if (ffi.pcall)(state, 0, 0, 0, 0, std::ptr::null_mut()) != 0 {
+        if let Some(end) = deadline {
+            (ffi.pushnumber)(state, end);
+        }
+        if (ffi.pcall)(state, i32::from(deadline.is_some()), 0, 0, 0, std::ptr::null_mut()) != 0 {
             bail!("{}", take_error(state, top, &ffi));
         }
         (ffi.settop)(state, top);
@@ -1123,16 +1152,28 @@ fn call_automation(
 }
 
 /// 把队列里最近的几条拿去执行（在游戏主线程）。
+fn monotonic_seconds() -> f64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
 fn drain(state: LuaState) {
-    // Run at least one job for progress, then respect the time budget even
-    // when a single plugin callback is expensive. No Lua job is preempted.
-    let started = Instant::now();
+    // Reserve progress for periodic work under sustained queue pressure. A shutdown
+    // request always takes precedence. Running callbacks cannot be preempted.
+    let deadline = monotonic_seconds() + 0.004;
+    let stopping = matches!(
+        QUEUE.lock().unwrap_or_else(|p| p.into_inner()).front(),
+        Some(Job::Shutdown(_))
+    );
+    if !stopping {
+        update_plugins(state, deadline);
+    }
     let mut handled = 0usize;
     while handled < DRAIN_PER_TICK * 8 {
         if !RUNNING.load(Ordering::SeqCst) {
             break;
         }
-        if handled > 0 && started.elapsed() >= Duration::from_millis(4) {
+        if (handled > 0 || !stopping) && monotonic_seconds() >= deadline {
             break;
         }
         let next = {
@@ -1205,12 +1246,11 @@ fn drain(state: LuaState) {
             }
         }
     }
-    update_plugins(state);
 }
 
-/// 插件轮询跟随真实 Lua Tick，独立于叠加层的显隐/启用状态；最多每秒一次。
-fn update_plugins(state: LuaState) {
-    if !RUNNING.load(Ordering::SeqCst) {
+/// 插件轮询独立于叠加层的显隐和启用状态。
+fn update_plugins(state: LuaState, deadline: f64) {
+    if !manager_ready(state) {
         return;
     }
     let mut last = LAST_PLUGIN_UPDATE
@@ -1221,25 +1261,8 @@ fn update_plugins(state: LuaState) {
     }
     *last = Some(Instant::now());
     drop(last);
-    if state_generation(state, "DTNEXT_MANAGER_READY").unwrap_or(0) == 1 {
-        if let Err(err) = call_global(state, "DTNEXT_UPDATE") {
-            emit("error", format!("插件调度失败：{err:#}"));
-        }
-        return;
-    }
-    if let Err(err) = exec_on_state(
-        state,
-        r#"
-for name, plugin in pairs(DTNEXT_PLUGINS or {}) do
-  if type(plugin.update) == "function" then
-    local ok, err = pcall(plugin.update, plugin)
-    if not ok then dtnext.emit(name, "error", tostring(err)) end
-  end
-end
-"#,
-        "lua-plugins:update",
-    ) {
-        emit("error", format!("Lua 插件轮询失败：{err:#}"));
+    if let Err(err) = call_global(state, "DTNEXT_UPDATE", Some(deadline)) {
+        report_dispatch_error(format!("插件调度失败：{err:#}"));
     }
 }
 
@@ -1378,7 +1401,7 @@ unsafe fn take_error(state: LuaState, top: c_int, ffi: &LuaFfi) -> String {
 //   dtnext.string(obj) -> string|nil    接受已复制字符串或回调期间有效的对象指针
 //   dtnext.emit(plugin, kind, text)     往事件环发一条事件（会显示在叠加层）
 //   dtnext.find_class(ns, cls) -> ptr|nil
-//   DTNEXT_CONFIG = { skipOriginal = bool, enemyHp = bool, friendLoginTime = bool }
+//   DTNEXT_CONFIG = { skipOriginal = bool }
 //
 // 32 个固定 dispatcher 分配给不同方法入口，发布后保留签名，同目标重载复用原槽。
 // 第七参 true 使用 xLua 托管对象；第五个回调参数是原生入口的 UTC 毫秒时间。
@@ -2093,6 +2116,12 @@ unsafe extern "C" fn api_trace_unhook(state: LuaState) -> c_int {
     })();
     config_result(state, result.map(serde_json::Value::Bool))
 }
+unsafe extern "C" fn api_monotonic(state: LuaState) -> c_int {
+    let Ok(ffi) = resolve_ffi() else { return 0 };
+    (ffi.pushnumber)(state, monotonic_seconds());
+    1
+}
+
 unsafe extern "C" fn api_metrics(state: LuaState) -> c_int {
     let Ok(ffi) = resolve_ffi() else { return 0 };
     let value = serde_json::json!({
@@ -2288,7 +2317,7 @@ fn register_api(state: LuaState) -> Result<()> {
     let ffi = resolve_ffi()?;
     unsafe {
         (ffi.createtable)(state, 0, 4);
-        let funcs: [(&str, unsafe extern "C" fn(LuaState) -> c_int); 20] = [
+        let funcs: [(&str, unsafe extern "C" fn(LuaState) -> c_int); 21] = [
             ("trace_hook", api_trace_hook),
             ("string", api_string),
             ("emit", api_emit),
@@ -2298,6 +2327,7 @@ fn register_api(state: LuaState) -> Result<()> {
             ("config_reset", api_config_reset),
             ("trace_unhook", api_trace_unhook),
             ("metrics", api_metrics),
+            ("monotonic", api_monotonic),
             ("frame_enabled", api_frame_enabled),
             ("input", api_input),
             ("record", api_record),
@@ -2326,20 +2356,10 @@ fn register_api(state: LuaState) -> Result<()> {
         (ffi.pushlstring)(state, platform.as_ptr().cast(), platform.len());
         (ffi.setglobal)(state, cstr("DTNEXT_PLATFORM")?.as_ptr());
 
-        (ffi.createtable)(state, 0, 3);
+        (ffi.createtable)(state, 0, 1);
         let skip_original = std::env::var_os("DTNEXT_TRACE_SKIP_ORIGINAL").is_some();
         (ffi.pushboolean)(state, skip_original as c_int);
         (ffi.setfield)(state, -2, cstr("skipOriginal")?.as_ptr());
-        let enemy_hp = std::env::var("DTNEXT_ENEMY_HP")
-            .map(|v| v != "0")
-            .unwrap_or(true);
-        (ffi.pushboolean)(state, enemy_hp as c_int);
-        (ffi.setfield)(state, -2, cstr("enemyHp")?.as_ptr());
-        let friend_login_time = std::env::var("DTNEXT_FRIEND_LOGIN_TIME")
-            .map(|value| value != "0")
-            .unwrap_or(true);
-        (ffi.pushboolean)(state, friend_login_time as c_int);
-        (ffi.setfield)(state, -2, cstr("friendLoginTime")?.as_ptr());
         let config = cstr("DTNEXT_CONFIG")?;
         (ffi.setglobal)(state, config.as_ptr());
     }
@@ -2368,47 +2388,39 @@ fn mark_state(state: LuaState, key: &str, generation: u64) -> Result<()> {
     Ok(())
 }
 
-/// 标记保存在每个 Lua 状态内；新 LuaEnv/地址复用/显式重装都重新注册。
-fn ensure_plugins(state: LuaState) {
+/// 每个 Lua 状态、每代运行时只尝试一次，避免逐帧重放已有副作用的初始化代码。
+fn ensure_plugins(state: LuaState) -> Result<()> {
     let generation = GENERATION.load(Ordering::SeqCst);
-    if state_generation(state, "DTNEXT_BRIDGE_GENERATION").unwrap_or(0) != generation {
-        match register_api(state) {
-            Ok(()) => {
-                if let Err(err) = mark_state(state, "DTNEXT_BRIDGE_GENERATION", generation) {
-                    emit("error", format!("标记 Lua 状态失败：{err:#}"));
-                    return;
-                }
-                emit(
-                    "status",
-                    "Lua 插件 API 已注册（dtnext.trace_hook / string / emit / find_class）",
-                );
-            }
-            Err(err) => {
-                emit("error", format!("注册 Lua 插件 API 失败：{err:#}"));
-                return;
-            }
-        }
+    if state_generation(state, "DTNEXT_BRIDGE_GENERATION")? == generation {
+        return Ok(());
     }
+    mark_state(state, "DTNEXT_BRIDGE_GENERATION", generation)?;
+    mark_state(state, "DTNEXT_MANAGER_READY", 0)?;
+    register_api(state).context("注册 Lua 插件 API 失败")?;
+    emit("status", "Lua 插件 API 已注册");
+
     for &lua_sources::Source { name, code, is_entry } in lua_sources::LUA_SOURCES {
         if !RUNNING.load(Ordering::SeqCst) {
-            return;
+            return Ok(());
         }
         if name == "overlay" && std::env::var("DTNEXT_OVERLAY").is_ok_and(|value| value == "0") {
             continue;
         }
-        let marker = format!("DTNEXT_PLUGIN_GENERATION_{name}");
-        if state_generation(state, &marker).unwrap_or(0) == generation {
-            continue;
-        }
         match exec_on_state(state, code, &format!("lua-bootstrap:{name}")) {
+            Ok(_) if name == "manager" && !manager_ready(state) => {
+                bail!("插件管理器未就绪");
+            }
             Ok(_) => {
-                let _ = mark_state(state, &marker, generation);
                 if is_entry {
                     crate::plugin::register_lua(name);
                     emit("status", format!("Lua 插件已加载：{name}"));
                 }
             }
-            Err(err) => emit("error", format!("加载 Lua 源码 {name} 失败：{err:#}")),
+            Err(err) if matches!(name, "plugin-host" | "manager" | "plugin-lifecycle") => {
+                return Err(err).with_context(|| format!("加载核心模块 {name} 失败"));
+            }
+            Err(err) => report_dispatch_error(format!("加载 Lua 源码 {name} 失败：{err:#}")),
         }
     }
+    Ok(())
 }

@@ -1,11 +1,7 @@
--- Plugin catalog, validated persistent settings and interval scheduler.
+-- Catalog metadata and persistence. The host owns the live instances.
 local previous=DTNEXT_MANAGER
-if previous and previous.StopLocalPlugins then previous:StopLocalPlugins() end
-local M = { revision = 1, nextRun = {}, applied = {}, errors = {}, updateErrors = {}, costs = {}, framePlugins={},frameFault={} }
-local function clock()
-  if CS and CS.UnityEngine and CS.UnityEngine.Time then return CS.UnityEngine.Time.realtimeSinceStartup end
-  return os.clock()
-end
+if previous and previous.StopLocalPlugins then assert(previous:StopLocalPlugins()) end
+local M=DTNEXT_PLUGIN_HOST.new()
 local function option(key,label,extra)
   local value=extra or {}; value.key,value.label=key,label; return value
 end
@@ -252,6 +248,8 @@ end
 function M:Get(id)
   if id=='ui' then return self.config.ui end
   if id=='hotkeys' then return self.config.hotkeys or hotkeyDefaults end
+  local controller=self.controllers[id]
+  if controller then return controller:settings(self.config.plugins[id]) end
   if id~='battle' then return self.config.plugins[id] end
   local config={enabled=not self.config.plugins.battle or self.config.plugins.battle.enabled}
   for key,setting in pairs(self.battleMap) do if setting.type~='action' then config[key]=(self.config.plugins[setting.source] or {})[setting.sourceKey] end end
@@ -271,52 +269,46 @@ function M:HotkeyLabel(key,compact)
   end
   return value
 end
-function M:RefreshFrames()
-  self.framePlugins={}; self.needsInput=false
-  for _,def in ipairs(self.catalog) do
-    local plugin=(DTNEXT_PLUGINS or {})[def.id]
-    local cfg=self:Get(def.id)
-    if cfg and cfg.enabled and plugin and plugin.enabled and plugin.frame and not self.frameFault[def.id]
-      and (not plugin.wantsFrame or plugin:wantsFrame()) then
-      self.framePlugins[#self.framePlugins+1]=plugin
-      self.needsInput=self.needsInput or plugin.needsInput==true
-    end
+local function applySaved(self,id)
+  if id=='ui' or id=='hotkeys' then return true end
+  local ok,err=self:Apply(id)
+  if not ok then
+    self.message='配置已保存，应用失败：'..tostring(err)
+    return false,self.message
   end
-  if dtnext.frame_enabled then dtnext.frame_enabled(#self.framePlugins>0) end
-end
-function M:Apply(id)
-  if self:IsBattleChild(id) then id='battle' end
-  local plugin = (DTNEXT_PLUGINS or {})[id]
-  local settings = self:Get(id)
-  if not plugin or not settings then return false end
-  local ok, err = pcall(function()
-    if plugin.configure then plugin:configure(settings) end
-    if settings.enabled then
-      if not plugin.enabled then plugin:enable() end
-    elseif plugin.enabled or plugin.installed then plugin:disable() end
-  end)
-  self.applied[id] = true; self.errors[id] = not ok and tostring(err) or nil
-  self.updateErrors[id]=nil
-  self.frameFault[id]=nil; self:RefreshFrames()
-  self.nextRun[id] = 0; self.revision = self.revision + 1
-  return ok
-end
-function M:SetOption(id,key,value)
-  if id=='battle' and self.battleMap[key] and self.battleMap[key].type=='action' then return false,'一次性操作不能保存为配置' end
-  if not self:Get(id) then return false, '未知插件' end
-  if self:Get(id)[key]==value then return true end
-  local setting=id=='battle' and self.battleMap[key]
-  local config, err = dtnext.config_set(setting and setting.source or id,setting and setting.sourceKey or key,value)
-  if not config then self.message = tostring(err); self.revision = self.revision + 1; return false, err end
-  self.config = config; self.message = '已保存配置'; self.revision = self.revision + 1
-  if id ~= 'ui' and id ~= 'hotkeys' then self:Apply(id) end
   return true
+end
+
+function M:SetOption(id,key,value)
+  if self.controllers[id] then return self.controllers[id]:change(key,value) end
+  local setting=id=='battle' and self.battleMap[key]
+  if setting and setting.type=='action' then return false,'一次性操作不能保存为配置' end
+  local cfg=self:Get(id)
+  if not cfg then return false,'未知插件' end
+  if cfg[key]==value then
+    local owner=self:IsBattleChild(id) and 'battle' or id
+    local item=self.instances[owner]
+    if id=='ui' or id=='hotkeys' then return true end
+    if item and self.applied[owner] and not self.errors[owner] and not item.error
+      and (not self:IsBattleChild(id) or not item.enabled or
+        (self.instances[id] and self.instances[id].enabled==cfg.enabled))
+      and not self.updateErrors[owner] and item.enabled==self:Get(owner).enabled then return true end
+    self.message='已重新应用配置'
+    return applySaved(self,id)
+  end
+  local config,err=dtnext.config_set(setting and setting.source or id,setting and setting.sourceKey or key,value)
+  self.revision=self.revision+1
+  if not config then self.message=tostring(err); return false,err end
+  self.config=config
+  self.message='已保存配置'
+  return applySaved(self,id)
 end
 function M:SetEnabled(id,value) return self:SetOption(id,'enabled',value) end
 function M:Action(id,key,payload)
+  if self.controllers[id] then return self.controllers[id]:action(key,payload) end
   if id=='maa' then
     if not maaActions[key] then return false,'未知 MAA 操作' end
-    local item=(DTNEXT_PLUGINS or {}).maa
+    local item=self.instances.maa
     if not item or not item.enabled then return false,'请先启用 MAA 集成' end
     local ok,result,err=pcall(item.action,item,key,payload)
     local success=ok and result~=nil and result~=false
@@ -334,7 +326,7 @@ function M:Action(id,key,payload)
     end end
   end
   if not setting or setting.type~='action' then return false,'未知操作' end
-  local plugin=(DTNEXT_PLUGINS or {})[setting.source]
+  local plugin=self.instances[setting.source]
   if id=='stronghold-helper' then
     if not plugin or not plugin.enabled or not (self:Get(id) or {}).enabled then return false,'请先启用卫戍协议辅助' end
     local ok,result,err=pcall(plugin.action,plugin,key,payload)
@@ -353,71 +345,44 @@ function M:Action(id,key,payload)
   local success=ok and count~=nil and count~=false
   self.message=success and (type(count)=='number' and ('操作完成：'..tostring(count)..' 个') or tostring(count)) or tostring(err or count or '操作失败')
   self.revision=self.revision+1
-  local battle=(DTNEXT_PLUGINS or {}).battle
+  local battle=self.instances.battle
   if battle and battle.refreshFrames then battle:refreshFrames() end
   self:RefreshFrames()
   return success,self.message
 end
 function M:Reset(id)
+  if self.controllers[id] then return self.controllers[id]:change(nil,nil,true) end
   local config, err = dtnext.config_reset(id)
   if not config then self.message = tostring(err); self.revision = self.revision + 1; return false, err end
-  self.config = config; self.message = '已恢复默认配置'; self.revision = self.revision + 1
-  if id ~= 'ui' and id ~= 'hotkeys' then self:Apply(id) end
-  return true
-end
-function M:Update()
-  local stamp = clock()
-  for _, def in ipairs(self.catalog) do
-    local id, plugin = def.id, (DTNEXT_PLUGINS or {})[def.id]
-    if plugin then
-      if not self.applied[id] then self:Apply(id) end
-      local cfg = self:Get(id)
-      if cfg.enabled and plugin.enabled and type(plugin.update)=='function' and stamp >= (self.nextRun[id] or 0) then
-        self.nextRun[id] = stamp + (plugin.intervalMs or cfg.scanIntervalMs or 2000) / 1000
-        local started = clock()
-        local ok, err = pcall(plugin.update, plugin)
-        self.costs[id] = (clock()-started)*1000
-        local nextError = not ok and tostring(err) or nil
-        if self.updateErrors[id] ~= nextError then
-          self.updateErrors[id] = nextError
-          self.revision = self.revision + 1
-        end
-      end
-    end
-  end
+  self.config=config
+  self.message='已恢复默认配置'
+  self.revision=self.revision+1
+  return applySaved(self,id)
 end
 function M:Snapshot()
   local rows = {}
   for _, def in ipairs(self.catalog) do
-    local plugin = (DTNEXT_PLUGINS or {})[def.id]
+    local plugin = self.instances[def.id]
     local cfg = self:Get(def.id)
-    local err=self.errors[def.id] or (plugin and plugin.error) or self.updateErrors[def.id]
+    local err=self.errors[def.id] or (plugin and plugin.enabled and plugin.error) or self.updateErrors[def.id]
     rows[#rows+1] = {id=def.id,name=def.name,description=def.description,enabled=cfg and cfg.enabled or false,settings=def.settings,
-      status=err and '运行异常' or (plugin and (plugin.enabled and '已启用' or '已停用') or '等待加载'),
+      running=plugin and plugin.enabled==true or false,applied=self.applied[def.id]==true,
+      cleanupPending=self.cleanup[def.id] or false,
+      status=self.cleanup[def.id] and '待清理' or err and '运行异常' or (plugin and (plugin.enabled and '已启用' or '已停用') or '等待加载'),
       error=err,config=cfg or {},costMs=self.costs[def.id] or 0}
   end
-  return {plugins=rows,ui=self.config.ui,hotkeys=self:Get('hotkeys'),message=self.message,revision=self.revision,metrics=dtnext.metrics()}
-end
-function M:Frame()
-  local ok,frame=pcall(function() return CS.UnityEngine.Time.frameCount end)
-  if ok and frame~=nil then if frame==self.lastFrame then return end; self.lastFrame=frame end
-  local input=self.needsInput and dtnext.input() or {}
-  local changed=false
-  for _,plugin in ipairs(self.framePlugins) do
-    if not self.frameFault[plugin.name] then
-      local success,err=pcall(plugin.frame,plugin,input)
-      if not success then
-        self.frameFault[plugin.name]=true; self.errors[plugin.name]=tostring(err); self.revision=self.revision+1
-        pcall(plugin.disable,plugin)
-        changed=true
-      end
-    end
+  local result={plugins=rows,ui=self.config.ui,hotkeys=self:Get('hotkeys'),message=self.message,revision=self.revision,metrics=dtnext.metrics()}
+  self:AppendLocalSnapshot(result)
+  for _,row in ipairs(rows) do
+    local controller=self.controllers[row.id]
+    if controller then controller:describe(row,result) end
   end
-  if changed then self:RefreshFrames() end
+  return result
 end
-DTNEXT_MANAGER = M
-DTNEXT_MANAGER_READY = 1
-DTNEXT_UPDATE = function() M:Update() end
-DTNEXT_FRAME = function() if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Pulse() end end
-DTNEXT_EVERY_FRAME = function() M:Frame() end
+DTNEXT_PLUGINS=M.instances
+DTNEXT_MANAGER=M
+DTNEXT_MANAGER_READY=1
+DTNEXT_UPDATE=function(deadline) M:Update(deadline) end
+DTNEXT_FRAME=function() if DTNEXT_OVERLAY then DTNEXT_OVERLAY:Pulse() end end
+DTNEXT_EVERY_FRAME=function() M:Frame() end
 return M

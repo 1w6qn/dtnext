@@ -101,12 +101,7 @@ function B.hook(namespace,class,method,argc,callback)
   return code
 end
 function B.register(plugin)
-  DTNEXT_PLUGINS=DTNEXT_PLUGINS or {}
-  local old=DTNEXT_PLUGINS[plugin.name]
-  if old and old.disable then old:disable() end
-  DTNEXT_PLUGINS[plugin.name]=plugin
-  if DTNEXT_MANAGER then DTNEXT_MANAGER:Apply(plugin.name) end
-  return plugin
+  return DTNEXT_MANAGER:Register(plugin)
 end
 function B.destroy(panel)
   if panel and panel.view then

@@ -110,6 +110,22 @@ fn text_source(source: &str) -> bool {
     !source.trim().is_empty() && !source.contains('\0') && !source.starts_with('\u{feff}')
 }
 
+pub fn builtin_entry(id: &str, path: &Path) -> Result<String> {
+    use super::catalog::quote;
+    ensure!(
+        id != "local-service"
+            && super::config_schema::GROUPS.iter().any(|(name, _)| *name == id && id != "ui")
+            && !super::config_schema::BATTLE_CHILDREN.iter().any(|(name, _)| *name == id),
+        "仅支持可重启的内置插件入口"
+    );
+    let source = String::from_utf8(read(path, SOURCE_LIMIT)?)?;
+    ensure!(text_source(&source), "无效的内置 Lua 入口");
+    Ok(format!(
+        "assert(DTNEXT_MANAGER_READY==1, '插件管理器尚未就绪'); local ok,err=DTNEXT_MANAGER:ReplaceBuiltin({},{}); assert(ok,err); return 'entry reloaded'",
+        quote(id), quote(&source)
+    ))
+}
+
 impl Bundle {
     pub fn load(dir: &Path) -> Result<Self> {
         metadata(dir, true)?;
@@ -214,7 +230,7 @@ impl Bundle {
         }
         dependencies.push('}');
         Ok(format!(
-            "local m=assert(DTNEXT_MANAGER); local ok,err=m:ReloadLocalPackage({},{},{},{},{},{}); assert(ok,err); return 'plugin action completed'",
+            "assert(DTNEXT_MANAGER_READY==1, '插件管理器尚未就绪'); local m=assert(DTNEXT_MANAGER); local ok,err=m:ReloadLocalPackage({},{},{},{},{},{}); assert(ok,err); return 'plugin action completed'",
             quote(id),
             quote(&self.manifest.version),
             quote(&self.digest()?),

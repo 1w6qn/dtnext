@@ -20,7 +20,11 @@ macro_rules! plugin {
     ($id:literal) => {
         Source {
             name: $id,
-            code: include_str!(concat!("../../lua/builtin/", $id, "/main.lua")),
+            code: concat!(
+                "return DTNEXT_MANAGER:Register((function()\n",
+                include_str!(concat!("../../lua/builtin/", $id, "/main.lua")),
+                "\nend)(), '", $id, "')",
+            ),
             is_entry: true,
         }
     };
@@ -55,6 +59,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("recruit-calculator", "lua/runtime/recruit/calculator.lua"),
     chunk!("recruit-source", "lua/runtime/recruit/source.lua"),
     chunk!("blackstream-data", "lua/runtime/automation/blackstream_data.lua"),
+    chunk!("plugin-host", "lua/runtime/plugins/host.lua"),
     chunk!("manager", "lua/runtime/plugins/manager.lua"),
     chunk!("plugin-lifecycle", "lua/runtime/plugins/lifecycle.lua"),
     plugin!("local-service"),

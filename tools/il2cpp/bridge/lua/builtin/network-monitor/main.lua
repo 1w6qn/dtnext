@@ -303,4 +303,4 @@ function M:update()
   end
   self:command('status')
 end
-return B.register(M)
+return M

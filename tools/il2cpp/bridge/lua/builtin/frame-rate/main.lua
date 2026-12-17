@@ -26,4 +26,4 @@ function M:disable()
   if self.originalVSync~=nil and U.QualitySettings.vSyncCount==0 then U.QualitySettings.vSyncCount=self.originalVSync end
   self.enabled=false; self.originalVSync=nil; self.appliedFps=nil
 end
-return B.register(M)
+return M

@@ -15,9 +15,6 @@
 -- （Application 没有 `__Hotfix0_*` 字段，不能用 xlua.hotfix），但解码/分级/上报
 -- 全部由 Lua 完成，改行为不需要重新编译桥。
 
-DTNEXT_PLUGINS = DTNEXT_PLUGINS or {}
-local previous=DTNEXT_PLUGINS['unity-log']
-if previous and previous.disable then previous:disable() end
 local M = {
   enabled = false,
   level = 'warning',
@@ -103,7 +100,4 @@ function M:status()
   return { installed = M.installed, count = M.count, error = M.error }
 end
 
-DTNEXT_PLUGINS = DTNEXT_PLUGINS or {}
-DTNEXT_PLUGINS["unity-log"] = M
-if DTNEXT_MANAGER then DTNEXT_MANAGER:Apply(M.name) else M:enable() end
 return M

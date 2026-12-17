@@ -272,7 +272,7 @@ function M:Mount(host,page)
       local mgr=manager()
       if mgr then
         local ok,message=mgr:SetEnabled(M.selected,not mgr:Get(M.selected).enabled)
-        if M.selected=='local-service' and message then M:Notify(message,ok and 'status' or 'error') end
+        if (not ok or M.selected=='local-service') and message then M:Notify(message,ok and 'status' or 'error') end
         M.dirty=true
       end
     end,{size=17})
@@ -289,7 +289,14 @@ function M:Mount(host,page)
       row.value.label.resizeTextForBestFit=true; row.value.label.resizeTextMinSize=9; row.value.label.resizeTextMaxSize=15
       row.plus=button('Plus'..i,right-44,y+4,44,38,'+',function() M:Adjust(i,1,'plus') end,{pad=0,size=20}); M.rows[i]=row
     end
-    M.resetButton=button('Reset',X,532,168,38,'恢复默认配置',function() M:CancelHotkey(); if manager() then manager():Reset(M.selected); M.dirty=true end end,{size=15})
+    M.resetButton=button('Reset',X,532,168,38,'恢复默认配置',function()
+      M:CancelHotkey()
+      if manager() then
+        local ok,err=manager():Reset(M.selected)
+        if not ok then M:Notify(err,'error') end
+        M.dirty=true
+      end
+    end,{size=15})
     M.prevOption=button('PreviousOptions',X+CW-342,532,86,38,'上一页',function() M:CancelHotkey(); M.optionPage=math.max(0,M.optionPage-1); M.dirty=true; M.nextRefresh=0 end,{size=15})
     M.optionPageText=label('OptionPage',X+CW-252,532,162,38,14,'muted',A.MiddleCenter)
     M.nextOption=button('NextOptions',X+CW-86,532,86,38,'下一页',function() M:CancelHotkey(); M.optionPage=math.min((M.optionPages or 1)-1,M.optionPage+1); M.dirty=true; M.nextRefresh=0 end,{size=15})
@@ -496,7 +503,9 @@ function M:Adjust(index,direction,control)
     local at=1; for i,o in ipairs(setting.options) do if o.value==current then at=i end end
     value=setting.options[((at-1+direction)%#setting.options)+1].value
   end
-  mgr:SetOption(M.selected,setting.key,value); M.dirty=true
+  local ok,err=mgr:SetOption(M.selected,setting.key,value)
+  if not ok then M:Notify(err,'error') end
+  M.dirty=true
 end
 local context={automation=automation,compact=compact,fmtNumber=fmtNumber,logRows=LOG_ROWS,
   networkRows=NETWORK_ROWS,optionRows=OPTION_ROWS,manager=manager,hotkeyAPI=hotkeyAPI,discard=discard}

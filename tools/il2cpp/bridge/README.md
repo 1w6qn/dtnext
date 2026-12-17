@@ -176,7 +176,7 @@ UIFollowSlider → Torappu.UI.UITextSlider`，所以 `UIUnitHUD` 上已经没有
    「当前/上限」画出来。
 
 **默认开启**，`DTNEXT_ENEMY_HP=0` 在启动时关闭；`enemy-hp` / `enemy-hp-uninstall`
-分别启停 Lua 扫描。模板销毁后重新枚举，临时失败后继续重试，失败的克隆会隐藏并销毁；
+通过管理器保存开关并启停扫描。启用前须先开启战斗辅助总开关。模板销毁后重新枚举，临时失败后继续重试，失败的克隆会隐藏并销毁；
 停用时仅回收自身创建的文本并恢复原来的模式。它不占原生 trace hook 槽位。
 管理界面已合并到「战斗辅助」；原配置分组仍保留，以兼容既有设置。
 
@@ -283,9 +283,8 @@ UIFollowSlider → Torappu.UI.UITextSlider`，所以 `UIUnitHUD` 上已经没有
   时分秒；隐私好友（`friendPrivate`）及默认日期保留原生显示。
 - 管理器按各插件配置的间隔（默认两秒）调用 `update()`，滚动复用和场景重建后重新读取
   当前好友；该轮询不依赖叠加层面板是否可见。`enemy-hp` 也由此驱动，避免重复轮询。
-- `DTNEXT_FRIEND_LOGIN_TIME=0` 在启动时关闭；运行中可用
-  `lua-eval --code 'DTNEXT_PLUGINS["friend-login-time"]:disable()'` 恢复原生文本和状态，
-  `:enable()` 重新开启，`:status()` 查看状态。
+- `DTNEXT_FRIEND_LOGIN_TIME=0` 在启动时关闭。运行中通过工具箱或 `plugin_set_enabled`
+  切换 `friend-login-time`，停用会恢复原生文本和状态。
 
 2026-11-14 在官方 PC 客户端 2.7.91 的真实好友列表验证日期、时分秒及“今日”卡片
 切换。同期在 xLua LuaEnv 中用模拟卡片
@@ -660,12 +659,15 @@ DLL 和注入脚本分发出去。
 每种插件按自己的权限和生命周期处理，不共用可执行文件加载入口：
 
 - **原位 HUD 源码**：从旧指令环版本迁移时，需要先构建并在游戏正常退出后更新客户端桥。新版生效后，退出工具箱再运行 tools/il2cpp/bridge/loader/reload-ui.ps1（可用 -BridgeExe 指定 CLI）。脚本只替换界面模块，保留显隐、日志和分类选择；编译或预备失败继续使用原界面。不替换插件逻辑、运行时或 DLL。
-- **内置 Lua**：`il2cpp-bridge plugin-reload frame-rate` 在下一次可用 Lua 主线程 Tick 停用并重新按已保存设置启用；不会重新读取桥 DLL 内的源码。战斗子插件由“战斗辅助”统一重启。涉及连接状态的 `local-service` 不支持热重启。
+- **内置 Lua**。运行 `il2cpp-bridge plugin-reload frame-rate` 可按已保存设置重启当前实例。战斗子插件由“战斗辅助”统一重启。`local-service` 涉及连接状态，不能热重启或替换。
+- **本机开发时替换入口**。在桥目录运行 `il2cpp-bridge plugin-reload frame-rate --entry .\lua\builtin\frame-rate\main.lua`。CLI 通过现有 Lua 调试通道提交显式选择的可信 UTF-8 文件（上限 64 KiB）。入口顶层只构造并返回同名未启动实例。宿主先编译和检查，再停用旧实例。应用失败且能清理新版时尝试恢复旧实例。仅替换当前 LuaEnv 中的主入口，重建环境后恢复随桥发布的版本。辅助模块、战斗子模块、共享运行时和原生代码的变更仍需构建更新。
 - **本地 Lua 包**：使用下文 v1 目录包。只接收显式指定的本机目录，不扫描、不自动激活、不通过服务端公告加载。
 - **原生 DLL/SO**：仍由本地插件目录启动加载。ABI v1 允许原生插件自行持有回调/线程，不能安全保证热卸载；替换必须退出客户端。
 - **服务端公告（`plugin-sync`）**：可下发签名的声明式公告。客户端用桥内置渲染器，无远程 Lua、DLL/SO、命令、链接、文件路径或游戏调用。默认关闭，不主动联网或启用。已验证公告的第一条显示在插件面板首页，完整内容在结构化 `plugin_list` 快照的 `serverNotices`。更新无需重启服务或客户端；客户端需显式再次同步。
 
-本机插件命令返回「已排队」仅表示已交给主线程。运行结果见 `lua-status` 或 `events --plugin lua`，列表见现有结构化 `plugin_list`。本地脚本和远程公告都跟随当前 Lua 状态，不写进本地插件目录。
+本机插件命令返回「已排队」仅表示已交给主线程。队列无法接收时直接返回错误。运行结果见 `lua-status` 或 `events --plugin lua`。本地脚本和远程公告都跟随当前 Lua 状态，不写进本地插件目录。
+
+在 `plugin_list` 的 `plugins` 中，`enabled` 是配置开关，`running` 是实例启用状态，`applied` 表示配置应用成功，`cleanupPending` 表示仍需清理。应用失败会向调用方报告原因，已写盘的设置保留，重复提交同值可重试。战斗子模块各自隔离故障，`runtime` 逐项显示错误。重试停用不会重新启动失败的子模块。
 
 ### 插件配置规范
 
@@ -699,6 +701,10 @@ il2cpp-bridge plugin-config --check .\dtnext-plugins.json
 
 ### 内置 Lua 源码布局
 
+`lua/runtime/plugins/host.lua` 负责实例注册、回调错误、启停和调度。`manager.lua` 负责配置和工具箱目录，连接切换由独立控制器处理。`lifecycle.lua` 负责重载、依赖、公告和关闭顺序。内置入口返回提供 `enable/disable` 的实例，本地包提供 `start/stop`，两者回调抛错或显式返回 `false, reason` 都表示失败。
+
+队列和周期轮询每轮共享 4 毫秒协作预算。宿主约每 100 毫秒轮询一次，按游标续跑，交替优先处理内置和本地插件。已开始的回调无法抢占。逐帧和 UI 回调单独调度，Canvas 不可用时由 Tick 驱动。一个 LuaEnv 在同一代运行时只初始化一次。核心模块失败后停止调度，修复后需重新安装运行时或重建 LuaEnv。
+
 `lua/builtin/<id>/main.lua` 是一个内置插件的入口；同一插件的辅助模块放在
 `lua/builtin/<id>/lua/`。“战斗辅助”的功能子模块和训练适配器由 `battle`
 统一启停，MAA 的任务适配器也不单独注册。宿主共享实现放在 `lua/runtime/`，
@@ -731,12 +737,12 @@ local-clock/
 {"format":1,"id":"local-clock","version":"1.0.0","modules":["clock"]}
 ```
 
-- `id` 必须以 `local-` 开头，最多 48 字节，只用小写字母、数字、短横线；重载命令中的 ID 必须一致。`version` 为无前导零的三段整数。
+- `id` 必须以 `local-` 开头，最多 48 字节，只用小写字母、数字、短横线。内置 ID `local-service` 为保留名。重载命令中的 ID 必须一致。`version` 为无前导零的三段整数。
 - `main.lua` 是唯一入口。返回包含 `start(self)`、`stop(self)` 的表，可选 `update(self)` 和 `intervalMs`。顶层只构造对象，运行效果由 `start` 创建、`stop` 完整清理。
 - 私有模块在 `modules` 显式声明（无模块填 `[]`，不需要 `lua/`）。每个模块是 `lua/<name>.lua`，名称最多 32 字节、以小写字母开头，余下可用小写字母、数字、下划线；保留名不可用。入口及模块可用 `require("clock")`，只解析已声明模块、按本次加载缓存，不跟随全局搜索路径；模块须返回非 nil。最多 16 个模块，全部源码加起来不超过 64 KiB。只接受普通文件、UTF-8 文本，不跟随包内链接，不支持压缩包。
 - 可选 `dependencies` 是本地插件 ID → 精确版本的对象，例如 `"dependencies":{"local-clock":"1.0.0"}`。最多 8 项，不能依赖自身。仓库安装会自动拉取依赖；运行时仍需先显式加载所需版本，再加载依赖它的插件。未声明该字段的包照常使用。
 - 插件可在返回表中提供 `exports` 表；依赖方使用 `dependency("local-clock")` 读取它。`require()` 仍只解析本包模块。已加载插件依赖某包时，宿主拒绝重载或卸载该包；整体结束时先停依赖方。
-- 初次安装和热更新都先编译全部源文件、检查入口，然后才停止旧版。新版启动失败时先清理新版，清理成功后尝试恢复旧版。版本和内容 SHA-256 在结构化 `plugin_list` 中可见。只运行信任的源码；包独立环境防止意外共享变量，不是权限沙箱。
+- 初次安装和热更新都先编译全部源文件、检查入口，然后才停止旧版。新版启动失败时先清理新版，清理成功后尝试恢复旧版并刷新导出表。清理失败会保留实例与依赖，暂停更新并阻止覆盖。此时 `plugin_list.localPlugins` 中的 `cleanupPending` 为真，用 `plugin-unload` 重试清理。列表也提供版本和内容 SHA-256。只运行信任的源码，包独立环境不能隔离权限。
 
 ```powershell
 il2cpp-bridge plugin-check .\local-clock

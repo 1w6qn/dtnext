@@ -2,9 +2,6 @@
 -- lastOnlineTime 已由游戏反序列化为本地 DateTime，不再次转换时区。
 -- 只改原生文本和 TwoStateToggle 状态，沿用字体、best-fit 与卡片布局。
 
-DTNEXT_PLUGINS = DTNEXT_PLUGINS or {}
-local previous = DTNEXT_PLUGINS["friend-login-time"]
-if previous ~= nil then previous:disable() end
 
 local M = { name = "friend-login-time", enabled = false, patched = 0, failed = 0 }
 local Item, Text, Resources, State, Object
@@ -149,7 +146,4 @@ function M:status()
   return { enabled = M.enabled, patched = M.patched, failed = M.failed }
 end
 
-DTNEXT_PLUGINS[M.name] = M
-if DTNEXT_MANAGER then DTNEXT_MANAGER:Apply(M.name)
-elseif (DTNEXT_CONFIG or {}).friendLoginTime ~= false then M:enable() end
 return M

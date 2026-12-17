@@ -100,16 +100,16 @@ pub fn catalog_call(body: &[u8], pin: [u8; 32]) -> Result<String> {
         ));
     }
     rows.push('}');
-    Ok(format!("local m=assert(DTNEXT_MANAGER); local ok,err=m:InstallServerCatalog({},{},{},{},{}); assert(ok,err); return 'catalog installed'",
+    Ok(format!("assert(DTNEXT_MANAGER_READY==1, '插件管理器尚未就绪'); local m=assert(DTNEXT_MANAGER); local ok,err=m:InstallServerCatalog({},{},{},{},{}); assert(ok,err); return 'catalog installed'",
         quote(&verified.publisher), verified.catalog.generation, verified.catalog.expires_at, quote(&verified.digest), rows))
 }
 
 pub fn local_call(id: &str, remove: bool) -> Result<String> {
     ensure!(catalog::valid_id(id), "invalid plugin id");
-    ensure!(!remove || (id.starts_with("local-") && id.len()>6), "only local package plugins can be unloaded");
+    ensure!(!remove || dtnext_plugins::repository::local_id(id), "only local package plugins can be unloaded");
     let id = quote(id);
     let call = if remove { format!("m:UnloadLocal({id})") } else { format!("m:ReloadBuiltin({id})") };
-    Ok(format!("local m=assert(DTNEXT_MANAGER); local ok,err={call}; assert(ok,err); return 'plugin action completed'"))
+    Ok(format!("assert(DTNEXT_MANAGER_READY==1, '插件管理器尚未就绪'); local m=assert(DTNEXT_MANAGER); local ok,err={call}; assert(ok,err); return 'plugin action completed'"))
 }
 
 /// Each byte has a fixed width decimal Lua escape. Even a crafted quote,

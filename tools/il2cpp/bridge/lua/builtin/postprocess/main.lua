@@ -38,4 +38,4 @@ function M:update()
     entry.applied[key]=bloom[key].value
   end
 end
-return B.register(M)
+return M
