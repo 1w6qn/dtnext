@@ -442,8 +442,9 @@ impl Desktop {
             self.profile_error.is_none(),
             "无法读取存档列表，请在存档页检查后重试"
         );
+        let relock = self.planner.inspect && self.planner.panel == 1 && !prove;
         anyhow::ensure!(
-            self.planner.resume.is_some() || !self.planner.overlapping_visits(),
+            relock || self.planner.resume.is_some() || !self.planner.overlapping_visits(),
             "两次上线时间相同，请微调其中一个或改为一天一次"
         );
         let slot = self.planner_slot();
@@ -451,7 +452,13 @@ impl Desktop {
         let mut cmd = backend::tool_command(&self.repo, "base-plan", &["tmp", "temp"])?;
         let dir = backend::report_dir(&self.repo, "base-plan")?;
         let config = dir.join("planner-config.json");
-        let mut settings = if let Some(request) = &self.planner.resume {
+        let locked_plan = if relock {
+            Some(self.current_daily().context("原方案已失效，请重新规划")?)
+        } else {
+            None
+        };
+        let confirmed = locked_plan.map(Daily::resume_for_locks).transpose()?.flatten();
+        let mut settings = if let Some(request) = confirmed.as_ref().or(self.planner.resume.as_ref()) {
             let plan = self.current_daily().context("原方案已失效，请重新规划")?;
             anyhow::ensure!(
                 !prove && plan.report["replay"]["verified"] == true,
@@ -466,6 +473,8 @@ impl Desktop {
             } else {
                 plan.report["configuration"].clone()
             }
+        } else if let Some(plan) = locked_plan {
+            plan.report["configuration"].clone()
         } else {
             self.planner.config()
         };
@@ -503,7 +512,7 @@ impl Desktop {
                     let reply = query.output().context("读取在线快照失败，请刷新")?;
                     anyhow::ensure!(
                         reply.status.code() != Some(3),
-                        "还没有可读的基建快照。请先进一次基建再刷新，并确认本机服务支持在线排班。"
+                        "请先进入基建，建成至少一间制造站或贸易站，再刷新。旧版服务请先更新后使用在线排班。"
                     );
                     anyhow::ensure!(
                         reply.status.success()

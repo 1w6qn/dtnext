@@ -191,7 +191,7 @@ impl<'a> Model<'a> {
             rooms
                 .iter()
                 .any(|r| matches!(r.kind.as_str(), "TRADING" | "MANUFACTURE")),
-            "no eligible finished trade/manufacturing rooms"
+            "请先进入基建并建成至少一间可用的制造站或贸易站，再刷新存档"
         );
         let mut shortlist = BTreeMap::<String, Vec<(i64, usize)>>::new();
         for key in state
