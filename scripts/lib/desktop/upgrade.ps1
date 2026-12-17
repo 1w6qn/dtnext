@@ -55,7 +55,11 @@ function Assert-DesktopIdentity($Manifest,[string]$Platform) {
         ($Platform -and $Manifest.platform -cne $Platform)) {
         throw '桌面版本、平台或来源不符。请使用同一类型的完整桌面包。'
     }
-    foreach ($id in 'launcher','gui','server','data-package','base-plan') {
+    $required = @('launcher','gui','server','data-package','base-plan')
+    if ($Manifest.platform -ceq 'windows-x64-desktop') {
+        $required += @('battle-plan','bridge-cli','bridge-dll')
+    }
+    foreach ($id in $required) {
         $rows = @($Manifest.components | Where-Object id -CEQ $id)
         if ($rows.Count -ne 1 -or $rows[0].commit -cne $Manifest.commit -or
             $rows[0].release -cne $Manifest.release -or $rows[0].sha256 -cnotmatch '^[a-f0-9]{64}$') {
@@ -87,7 +91,8 @@ function Read-DesktopBundle([string]$Root,[string]$Platform,[string]$ExpectedInv
         }
     }
     foreach ($name in @('build-manifest.json','DoctorateNext.exe','scripts/gpui/desktop-update.ps1',
-        'scripts/lib/desktop/upgrade.ps1','runtime/pwsh/pwsh.exe','runtime/pwsh/hostfxr.dll',
+        'scripts/lib/desktop/upgrade.ps1','scripts/lib/desktop/volume.ps1','scripts/gpui/save-overview.ps1',
+        'runtime/pwsh/pwsh.exe','runtime/pwsh/pwsh.dll','runtime/pwsh/hostfxr.dll','target/debug/dtnext-base-plan.exe',
         'target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe','target/debug/dtnext.exe','target/debug/data-package.exe')) {
         if (-not $files.ContainsKey($name)) { throw "安装包中缺少：$name" }
     }
