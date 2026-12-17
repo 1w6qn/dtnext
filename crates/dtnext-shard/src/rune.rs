@@ -168,19 +168,9 @@ impl ShardWorker {
         now: i64,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_staged_request(uid, action, |worker, staged, reply| {
-            let current = worker.players.get_mut(uid).expect("player was prepared");
-            let parts = persist::changed_partitions(&mut current.player, staged)?;
-            if !parts.is_empty() {
-                let store = worker
-                    .store
-                    .as_mut()
-                    .ok_or_else(|| ShardError::unavailable("初代危机合约需要可用的持久化日志"))?;
-                store
-                    .append_checked(now, uid, persist::OP_RUNE_ARCHIVE_COMMIT, parts)
-                    .map_err(anyhow_to_shard)?;
-            }
-            Ok(reply)
-        })
+        self.commit_required_request(
+            uid, now, persist::OP_RUNE_ARCHIVE_COMMIT, dtnext_store::wal::AppendDurability::Flush,
+            "初代危机合约需要可用的持久化日志", action,
+        )
     }
 }

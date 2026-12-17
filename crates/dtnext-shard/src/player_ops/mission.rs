@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     ConfirmMission { mission_id: String }
     [SocialOnly] |worker, uid, now| worker.confirm_mission(uid, now, &mission_id)

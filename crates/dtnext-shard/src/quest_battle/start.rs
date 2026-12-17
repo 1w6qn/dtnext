@@ -189,7 +189,8 @@ impl ShardWorker {
             }
             (outcome, prepared)
         };
-        if outcome.result == 0 {
+        let battle_id = serde_json::to_vec(&outcome.battle_id)?;
+        let part = if outcome.result == 0 {
             if let Some(key) = start_key {
                 let delta = prepared.fork().take_delta_json();
                 for (name, value) in [
@@ -223,16 +224,20 @@ impl ShardWorker {
                 auto_deploy.is_some(),
                 act24_id.is_some(),
             );
+            let part = prepared.take_delta_fields(&[]);
             self.append_player_result(uid, now, operation, &mut prepared)?;
             let player = self.players.get_mut(uid).expect("prepared battle player");
             player.publish_state(prepared);
-        }
+            part
+        } else {
+            self.take_player_delta_part(uid)
+        };
         tracing::info!(
             stage_id = stage,
             result = outcome.result,
             "quest battleStart"
         );
-        self.quest_battle_start_receipt(uid, &outcome, act24_id.is_some(), None)
+        Ok(Self::start_reply(&outcome, &battle_id, act24_id.is_some(), &part))
     }
 
     fn quest_battle_start_receipt(
@@ -242,27 +247,36 @@ impl ShardWorker {
         act24: bool,
         cached_delta: Option<&str>,
     ) -> ShardResult {
+        let battle_id = serde_json::to_vec(&outcome.battle_id)?;
         let part = self.quest_reply_delta(uid, cached_delta);
-        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        Ok(Self::start_reply(outcome, &battle_id, act24, &part))
+    }
+
+    fn start_reply(
+        outcome: &dtnext_rules::StandardBattleStartOutcome,
+        battle_id: &[u8],
+        act24: bool,
+        part: &str,
+    ) -> ShardReply {
         if act24 {
-            return Ok(ShardReply::plain(response::act24side_battle_start_body(
+            return ShardReply::plain(response::act24side_battle_start_body(
                 outcome.result,
-                &battle_id,
+                battle_id,
                 outcome.ap_fail_return,
                 outcome.is_ap_protect != 0,
                 outcome.in_ap_protect_period,
                 outcome.notify_power_score_not_enough_if_failed,
                 part.as_bytes(),
-            )));
+            ));
         }
-        Ok(ShardReply::plain(response::quest_battle_start_body(
+        ShardReply::plain(response::quest_battle_start_body(
             outcome.result,
-            &battle_id,
+            battle_id,
             outcome.ap_fail_return,
             outcome.is_ap_protect,
             outcome.in_ap_protect_period,
             outcome.notify_power_score_not_enough_if_failed,
             part.as_bytes(),
-        )))
+        ))
     }
 }

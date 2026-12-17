@@ -1,5 +1,13 @@
+mod worker;
+
 use std::sync::Arc;
 pub use dtnext_rules::social_profile::SocialProfileContext;
+
+pub struct SocialCommandResult {
+    pub data: serde_json::Value,
+    /// 已编码的 modified、deleted 字段，可直接交给契约响应编码器。
+    pub delta: Vec<u8>,
+}
 
 pub struct SocialOutboxEntry {
     pub id: String,
@@ -18,7 +26,7 @@ player_operation! {
 
 player_operation! {
     SocialCommand { action: String, args: serde_json::Value, take_delta: bool }
-    [Skip] |worker, uid, now| worker.social_command(uid, now, &action, &args, take_delta)
+    [Skip -> SocialCommandResult] |worker, uid, now| worker.social_command(uid, now, &action, &args, take_delta)
 }
 
 player_operation! {

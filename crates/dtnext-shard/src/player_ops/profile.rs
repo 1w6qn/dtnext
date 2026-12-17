@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     ChangeSecretary { char_inst_id: i64, skin_id: Option<String> }
     [Ordinary] |worker, uid, now|

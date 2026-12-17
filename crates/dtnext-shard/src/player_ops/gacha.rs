@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     GachaAdvanced { pool_id: String, use_tkt: i64, item_id: Option<String> }
     [Ordinary] |worker, uid, now|

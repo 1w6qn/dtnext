@@ -12,6 +12,11 @@ fn initialize_current_building_skill_scope(player: &mut PlayerState, resources: 
     }, now, dtnext_rules::building_timeline::CURRENT_VERSION).map(|_| ()).map_err(anyhow_to_shard)
 }
 
+enum WalPolicy {
+    AllowMemory,
+    Required(&'static str),
+}
+
 impl ShardWorker {
     pub(super) fn commit_staged_request<T, R>(
         &mut self, uid: &str,
@@ -37,19 +42,54 @@ impl ShardWorker {
     }
 
     pub(super) fn append_player_result_durable(&mut self, uid: &str, now: i64, operation: u16, staged: &mut PlayerState, durability: AppendDurability) -> Result<(), ShardError> {
-        let Some(store) = self.store.as_mut() else {
+        self.append_partitions(uid, now, operation, staged, durability, WalPolicy::AllowMemory)
+    }
+
+    fn append_partitions(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        staged: &mut PlayerState,
+        durability: AppendDurability,
+        policy: WalPolicy,
+    ) -> ShardResult<()> {
+        if matches!(policy, WalPolicy::AllowMemory) && self.store.is_none() {
             return if self.memory_only {
                 Ok(())
             } else {
                 Err(ShardError::unavailable("玩家持久化不可用"))
             };
-        };
+        }
         let current = &mut self.players.get_mut(uid).expect("player was prepared").player;
         let partitions = persist::changed_partitions(current, staged)?;
-        if !partitions.is_empty() {
-            store.append_with_durability(now, uid, operation, partitions, durability).map_err(anyhow_to_shard)?;
+        // 仅消费待发增量时仍须发布候选态，但没有要写入的分区。
+        if partitions.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let store = self.store.as_mut().ok_or_else(|| ShardError::unavailable(match policy {
+            WalPolicy::Required(message) => message,
+            WalPolicy::AllowMemory => "玩家持久化不可用",
+        }))?;
+        store.append_with_durability(now, uid, operation, partitions, durability)
+            .map_err(anyhow_to_shard)
+    }
+
+    pub(super) fn commit_required_request<T>(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        durability: AppendDurability,
+        missing_store: &'static str,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
+    ) -> ShardResult<T> {
+        self.commit_staged_request(uid, action, |worker, staged, reply| {
+            worker.append_partitions(
+                uid, now, operation, staged, durability, WalPolicy::Required(missing_store),
+            )?;
+            Ok(reply)
+        })
     }
 
     /// 此类写入即使在内存模式也要求非空变更先落日志。无变更时仍发布 delta 的消费。
@@ -63,29 +103,28 @@ impl ShardWorker {
         forced: &[&[&str]],
         apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> ShardResult<serde_json::Value>,
     ) -> ShardResult {
-        let mut staged = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let notices = dtnext_rules::system_push::RequestNotices::capture(&mut staged);
-        let mut body = apply(&mut staged, self.resources.package.as_deref())?;
-        let mut messages = notices.take(&mut staged)?;
-        messages.extend(self.reward_notices(uid, &mut staged, now)?);
-        crate::activities::push::merge(&mut body, messages)?;
-        let current = self.players.get_mut(uid).expect("player was prepared");
-        let partitions = persist::changed_partitions(&mut current.player, &mut staged)?;
-        let fields = staged.take_delta_fields(forced);
-        let delta = dtnext_json::from_str(&format!("{{{fields}}}"))?;
-        body.as_object_mut()
-            .ok_or_else(|| ShardError::internal(invalid_body))?
-            .insert("playerDataDelta".to_owned(), delta);
-        let reply = ShardReply::json(&body)?;
-        if !partitions.is_empty() {
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable(missing_store))?
-                .append_checked(now, uid, operation, partitions)
-                .map_err(anyhow_to_shard)?;
-        }
-        current.publish_state(staged);
-        Ok(reply)
+        self.commit_staged_request(
+            uid,
+            |player, package| {
+                let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
+                let body = apply(&mut player.player, package)?;
+                Ok((body, notices.take(&mut player.player)?))
+            },
+            |worker, staged, (mut body, mut messages)| {
+                messages.extend(worker.reward_notices(uid, staged, now)?);
+                crate::activities::push::merge(&mut body, messages)?;
+                let fields = staged.take_delta_fields(forced);
+                let delta = dtnext_json::from_str(&format!("{{{fields}}}"))?;
+                body.as_object_mut()
+                    .ok_or_else(|| ShardError::internal(invalid_body))?
+                    .insert("playerDataDelta".to_owned(), delta);
+                let reply = ShardReply::json(&body)?;
+                worker.append_partitions(
+                    uid, now, operation, staged, AppendDurability::Flush, WalPolicy::Required(missing_store),
+                )?;
+                Ok(reply)
+            },
+        )
     }
 
     // 前台活动命令只追加事件，由提交层统一取回；后台刷新留给账号同步。

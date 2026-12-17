@@ -110,8 +110,9 @@ impl ShardWorker {
             }
             _ => None,
         };
+        let reply = reply::FinishReply::prepare(&entry, continued, &outcome)?;
         if let Some(key) = receipt_key.filter(|_| outcome.applied && !was_continuous) {
-            entry.remember_receipt(&mut prepared, &outcome, &key)?;
+            entry.remember_receipt(&mut prepared, &reply, &key)?;
         }
         if let Some(counter) = activities.checkin_counter {
             self.commit_checkin_counter(
@@ -149,13 +150,17 @@ impl ShardWorker {
         if outcome.six_star_extra.is_none() {
             self.refresh_after_quest_finish(uid, now, &outcome);
         }
-        self.quest_finish_reply(
-            uid,
-            &entry,
-            continued,
-            outcome,
-            push,
-        )
+        if !entry.continuing {
+            tracing::info!(
+                stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+                applied = outcome.applied,
+                result = outcome.result,
+                complete_state = outcome.complete_state,
+                "quest battleFinish"
+            );
+        }
+        let part = self.take_player_delta_part(uid);
+        Ok(ShardReply::plain(reply.body(push.as_deref(), &part)))
     }
 
 }

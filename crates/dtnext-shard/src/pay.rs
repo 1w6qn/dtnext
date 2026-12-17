@@ -383,7 +383,6 @@ impl ShardWorker {
 
     pub(super) fn shop_cash_purchase_result(&mut self, uid: &str) -> ShardResult {
         let mut orders = self.pay_orders_load()?;
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let mut goods = Vec::new();
         for order in orders
             .iter_mut()
@@ -400,14 +399,23 @@ impl ShardWorker {
                 }
             }
         }
-        if !goods.is_empty() {
-            self.pay_orders_save(&orders)?;
-        }
-        let part = self.take_player_delta_part(uid);
-        Ok(ShardReply::plain(Self::depot_merged_body(
-            serde_json::json!({"receiveCashGoodResult":goods}),
-            &part,
-        )?))
+        let has_receipts = !goods.is_empty();
+        self.commit_staged_request(
+            uid,
+            |candidate, _| {
+                let bytes = Self::depot_merged_body(
+                    serde_json::json!({"receiveCashGoodResult":goods}),
+                    &candidate.take_delta_part(),
+                )?;
+                Ok(ShardReply::plain(bytes))
+            },
+            |worker, _, reply| {
+                if has_receipts {
+                    worker.pay_orders_save(&orders)?;
+                }
+                Ok(reply)
+            },
+        )
     }
 
     /// 直购请求没有订单号，只能领取当前账号同 SKU 尚未展示的已付款收据。

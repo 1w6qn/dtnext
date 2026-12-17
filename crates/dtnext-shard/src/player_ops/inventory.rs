@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     BuyAp {}
     [Ordinary] |worker, uid, now| worker.buy_ap(uid, now)

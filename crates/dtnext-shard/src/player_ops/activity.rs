@@ -1,3 +1,4 @@
+mod worker;
 mod commands;
 pub use commands::*;
 

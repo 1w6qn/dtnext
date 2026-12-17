@@ -208,21 +208,6 @@ impl ShardStore {
     }
 
     /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
-    pub(super) fn append_checked(
-        &mut self,
-        ts: i64,
-        uid: &str,
-        op: u16,
-        partitions: ChangedPartitions,
-    ) -> Result<()> {
-        let durability = if op == persist::OP_SAVE_IMPORT {
-            AppendDurability::Sync
-        } else {
-            AppendDurability::Flush
-        };
-        self.append_with_durability(ts, uid, op, partitions, durability)
-    }
-
     pub(super) fn append_with_durability(
         &mut self,
         ts: i64,

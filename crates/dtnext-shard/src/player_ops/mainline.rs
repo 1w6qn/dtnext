@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     UnlockStageFog { stage_id: String }
     [Ordinary] |worker, uid, now| worker.unlock_stage_fog(uid, now, &stage_id)

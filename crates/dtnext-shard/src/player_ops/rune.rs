@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     /// 初代危机合约使用独立开战凭证。
     RuneArchiveBattleStart { request: dtnext_contract::request::RuneStartBattleRequest }

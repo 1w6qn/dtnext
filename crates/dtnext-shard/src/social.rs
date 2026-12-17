@@ -1,6 +1,6 @@
 //! 社交领域分片适配：社交事件、好友名片、消息板与拜访。
 
-use crate::player_ops::social::{SocialOutboxEntry, SocialProfileContext};
+use crate::player_ops::social::{SocialCommandResult, SocialOutboxEntry, SocialProfileContext};
 use super::*;
 
 pub(super) fn record_battle_assist(
@@ -59,83 +59,50 @@ impl ShardWorker {
         action: &str,
         args: &serde_json::Value,
         take_delta: bool,
-    ) -> ShardResult {
-        let package = self
-            .resources.package
-            .clone()
-            .ok_or_else(|| ShardError::internal("社交内容包未加载"))?;
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let no_change = match action {
-            "receive" => args
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| {
-                    player
-                        .player
-                        .get(&["dnExt", "socialReceipts", id])
-                        .is_some()
-                }),
-            "ack" => args
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| player.player.get(&["dnExt", "socialOutbox", id]).is_none()),
-            _ => false,
-        };
-        if no_change && !take_delta {
-            return Ok(ShardReply::plain(Bytes::from_static(
-                b"{\"data\":null,\"delta\":{\"modified\":{},\"deleted\":{}}}",
-            )));
-        }
-        let mut prepared = player.player.fork();
-        let data = match dtnext_rules::building_events::apply(
-            &mut prepared,
-            &package,
-            uid,
-            now,
-            action,
-            args,
-        )
-        .map_err(ShardError::from)?
-        {
-            Some(data) => data,
-            None => {
-                dtnext_rules::social_events::apply(&mut prepared, &package, uid, now, action, args)
-                    .map_err(ShardError::from)?
-            }
-        };
-        let parts = persist::changed_partitions(&mut player.player, &mut prepared)?;
-        if !parts.is_empty() {
-            let store = self
-                .store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("社交写入需要可用的持久化日志"))?;
-            use dtnext_store::wal::AppendDurability;
-            // 收件变更和防重记录落盘后才能确认。发送端丢失 ack 时按相同事件 ID 重投。
-            let durability = if matches!(action, "receive" | "gift") {
-                AppendDurability::Sync
-            } else {
-                AppendDurability::Flush
-            };
-            store
-                .append_with_durability(now, uid, persist::OP_SOCIAL_COMMIT, parts, durability)
-                .map_err(anyhow_to_shard)?;
-            let player = self.players.get_mut(uid).expect("prepared player");
-            player.publish_state(prepared);
-        }
-        let delta = if take_delta {
-            self.players
-                .get_mut(uid)
-                .expect("prepared player")
-                .take_delta_part()
+    ) -> ShardResult<SocialCommandResult> {
+        use dtnext_store::wal::AppendDurability;
+        // 收件变更和防重记录落盘后才能确认。发送端丢失 ack 时按相同事件 ID 重投。
+        let durability = if matches!(action, "receive" | "gift") {
+            AppendDurability::Sync
         } else {
-            String::from_utf8_lossy(EMPTY_DELTA).into_owned()
+            AppendDurability::Flush
         };
-        let delta: serde_json::Value = dtnext_json::from_str(&format!("{{{delta}}}"))
-            .or_else(|_| dtnext_json::from_str(&delta))
-            .map_err(|e| ShardError::internal(e.to_string()))?;
-        let bytes = serde_json::to_vec(&serde_json::json!({"data":data,"delta":delta}))
-            .map_err(|e| ShardError::internal(e.to_string()))?;
-        Ok(ShardReply::plain(bytes))
+        self.commit_required_request(
+            uid, now, persist::OP_SOCIAL_COMMIT, durability, "社交写入需要可用的持久化日志",
+            |candidate, package| {
+                let package = package.ok_or_else(|| ShardError::internal("社交内容包未加载"))?;
+                let state = &mut candidate.player;
+                if !take_delta {
+                    if let Some(id) = args.get("id").and_then(serde_json::Value::as_str) {
+                        let duplicate = match action {
+                            "receive" => state.get(&["dnExt", "socialReceipts", id]).is_some(),
+                            "ack" => state.get(&["dnExt", "socialOutbox", id]).is_none(),
+                            _ => false,
+                        };
+                        if duplicate {
+                            return Ok(SocialCommandResult {
+                                data: serde_json::Value::Null,
+                                delta: EMPTY_DELTA.to_vec(),
+                            });
+                        }
+                    }
+                }
+                let data = match dtnext_rules::building_events::apply(
+                    state, package, uid, now, action, args,
+                )? {
+                    Some(data) => data,
+                    None => dtnext_rules::social_events::apply(
+                        state, package, uid, now, action, args,
+                    )?,
+                };
+                let delta = if take_delta {
+                    state.take_delta_fields(&[]).into_bytes()
+                } else {
+                    EMPTY_DELTA.to_vec()
+                };
+                Ok(SocialCommandResult { data, delta })
+            },
+        )
     }
 
     pub(super) fn existing_social_player(&mut self, uid: &str) -> ShardResult<&mut PlayerWorker> {

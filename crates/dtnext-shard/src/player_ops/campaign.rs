@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     CampaignBreakReward { stage_id: String, index_list: Vec<i64> }
     [Ordinary] |worker, uid, now| worker.campaign_break_reward(uid, now, &stage_id, &index_list)

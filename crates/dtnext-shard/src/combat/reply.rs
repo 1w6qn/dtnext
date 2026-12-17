@@ -17,11 +17,11 @@ pub(crate) struct FinishFields {
 impl FinishFields {
     pub(crate) fn encode(outcome: &StandardBattleFinishOutcome) -> Result<Self, ShardError> {
         Ok(Self {
-            exp_scale: serde_json::to_vec(&outcome.exp_scale).unwrap_or_default(),
-            gold_scale: serde_json::to_vec(&outcome.gold_scale).unwrap_or_default(),
+            exp_scale: serde_json::to_vec(&outcome.exp_scale)?,
+            gold_scale: serde_json::to_vec(&outcome.gold_scale)?,
             rewards: ShardWorker::granted_items_json(&outcome.rewards)?,
             first_rewards: ShardWorker::granted_items_json(&outcome.first_rewards)?,
-            unlock_stages: serde_json::to_vec(&outcome.unlock_stages).unwrap_or_default(),
+            unlock_stages: serde_json::to_vec(&outcome.unlock_stages)?,
             unusual_rewards: ShardWorker::granted_items_json(&outcome.unusual_rewards)?,
             additional_rewards: ShardWorker::granted_items_json(&outcome.additional_rewards)?,
             furniture_rewards: ShardWorker::granted_items_json(&outcome.furniture_rewards)?,

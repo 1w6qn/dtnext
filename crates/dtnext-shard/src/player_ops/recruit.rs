@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     RecruitSync {}
     [Ordinary] |worker, uid, now| worker.recruit_sync(uid, now)

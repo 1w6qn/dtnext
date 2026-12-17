@@ -1,3 +1,5 @@
+mod worker;
+
 use crate::{ShardReply, ShardResult, ShardWorker};
 use crate::execution::{Operation, Periods};
 use tokio::sync::oneshot;

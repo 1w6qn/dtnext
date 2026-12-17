@@ -54,20 +54,6 @@ impl Obj {
             })
     }
 
-    /// 与转成 JSON 对象后比较的语义一致，键序无关，候选态共享的子树无需展开。
-    pub(crate) fn same_content(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.entries().all(|(key, left)| {
-            let Some(right) = other.get(key) else { return false };
-            match (left, right) {
-                (Val::Obj(a), Val::Obj(b)) => Arc::ptr_eq(a, b) || a.same_content(b),
-                (Val::Int(a), Val::Int(b)) => a == b,
-                (Val::Raw(a), Val::Raw(b)) if Arc::ptr_eq(a, b) || a == b => true,
-                // 不同转义、数值表示和数组仍须按 JSON 值判断。
-                _ => left.to_value() == right.to_value(),
-            }
-        })
-    }
-
     pub(crate) fn empty() -> Self {
         Self {
             entries: Vec::new(),
@@ -474,13 +460,8 @@ impl Val {
                 write_f64(&mut tmp, *a);
                 tmp.as_slice() == b.as_ref()
             }
-            _ => {
-                let mut a = Vec::new();
-                let mut b = Vec::new();
-                self.encode(&mut a);
-                other.encode(&mut b);
-                a == b
-            }
+            (Val::Obj(a), Val::Obj(b)) => Arc::ptr_eq(a, b) || a.same_ordered_values(b),
+            _ => false,
         }
     }
 }

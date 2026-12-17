@@ -1,3 +1,5 @@
+mod worker;
+
 pub struct NativeQuestAssist {
     pub request_key: String,
     pub stale: bool,

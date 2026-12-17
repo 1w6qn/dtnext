@@ -5,52 +5,70 @@ use crate::activities::{
     side_story::{act24side, act29side, act35side, act36side, act38side, act44side, act46side, act55side},
 };
 
-impl ShardWorker {
-    pub(super) fn reject_quest_finish(
-        &mut self,
-        uid: &str,
-        entry: &FinishEntry<'_>,
-    ) -> ShardResult {
-        if entry.continuing {
-            self.quest_continue_reply(uid, "", 0, None)
-        } else {
-            self.quest_battle_finish_shell(uid, 1, entry.act24_id.is_some())
-        }
+// 提交前编码所有可能失败的字段。战后刷新仍需参与本次 delta，因此最后才拼装信封。
+pub(super) enum FinishReply {
+    Continue { result: i64, id: Vec<u8>, ap_fail_return: i64 },
+    Finish {
+        result: i64,
+        ap_fail_return: i64,
+        fields: FinishFields,
+        ticket_refund: Option<Vec<u8>>,
+        extra: Option<Vec<u8>>,
+        hunt: Option<[Vec<u8>; 3]>,
+    },
+}
+
+impl FinishReply {
+    fn continuation(battle_id: &str, ap_fail_return: i64) -> ShardResult<Self> {
+        Ok(Self::Continue {
+            result: i64::from(!battle_id.is_empty()),
+            id: serde_json::to_vec(battle_id)?,
+            ap_fail_return,
+        })
     }
 
-    pub(super) fn quest_finish_reply(
-        &mut self,
-        uid: &str,
+    pub(super) fn prepare(
         entry: &FinishEntry<'_>,
         continued: Option<continuous::Continued>,
-        outcome: StandardBattleFinishOutcome,
-        push_message: Option<Vec<u8>>,
-    ) -> ShardResult {
+        outcome: &StandardBattleFinishOutcome,
+    ) -> ShardResult<Self> {
         if entry.continuing {
             return match continued {
-                Some(receipt) => {
-                    self.quest_continue_reply(uid, &receipt.battle_id, receipt.ap_fail_return, None)
-                }
-                None => self.quest_continue_reply(uid, "", 0, None),
+                Some(receipt) => Self::continuation(&receipt.battle_id, receipt.ap_fail_return),
+                None => Self::continuation("", 0),
             };
         }
-        tracing::info!(
-            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
-            applied = outcome.applied,
-            result = outcome.result,
-            complete_state = outcome.complete_state,
-            "quest battleFinish"
-        );
-        if entry.act24_id.is_some() {
-            let part = self.take_player_delta_part(uid);
-            let regular = Self::granted_items_json(&outcome.act24side.regular)?;
-            let first = Self::granted_items_json(&outcome.act24side.first)?;
-            let meal = Self::granted_items_json(&outcome.act24side.meal)?;
-            let fields = FinishFields::encode(&outcome)?;
-            let ticket_refund = FinishFields::item_return(&outcome)?;
-            return Ok(ShardReply::plain(response::act24side_battle_finish_body(
-                outcome.result,
-                outcome.ap_fail_return,
+        let (hunt, extra) = if entry.act24_id.is_some() {
+            let rewards = &outcome.act24side;
+            (Some([
+                ShardWorker::granted_items_json(&rewards.regular)?,
+                ShardWorker::granted_items_json(&rewards.first)?,
+                ShardWorker::granted_items_json(&rewards.meal)?,
+            ]), None)
+        } else {
+            (None, outcome.six_star_extra.as_ref().map(serde_json::to_vec).transpose()?)
+        };
+        Ok(Self::Finish {
+            result: outcome.result,
+            ap_fail_return: outcome.ap_fail_return,
+            fields: FinishFields::encode(outcome)?,
+            ticket_refund: FinishFields::item_return(outcome)?,
+            extra,
+            hunt,
+        })
+    }
+
+    pub(super) fn body(&self, push_message: Option<&[u8]>, part: &str) -> Vec<u8> {
+        match self {
+            Self::Continue { result, id, ap_fail_return } => response::quest_battle_continue_body(
+                *result, id, *ap_fail_return, part.as_bytes(),
+            ),
+            Self::Finish {
+                result, ap_fail_return, fields, ticket_refund,
+                hunt: Some([regular, first, meal]), ..
+            } => response::act24side_battle_finish_body(
+                *result,
+                *ap_fail_return,
                 ticket_refund.as_deref(),
                 &fields.exp_scale,
                 &fields.gold_scale,
@@ -63,14 +81,46 @@ impl ShardWorker {
                 b"[]",
                 false,
                 b"[]",
-                push_message.as_deref(),
-                &regular,
-                &first,
-                &meal,
+                push_message,
+                regular,
+                first,
+                meal,
                 part.as_bytes(),
-            )));
+            ),
+            Self::Finish { result, ap_fail_return, fields, ticket_refund, extra, hunt: None } => response::quest_battle_finish_body(
+                *result,
+                *ap_fail_return,
+                ticket_refund.as_deref(),
+                &fields.exp_scale,
+                &fields.gold_scale,
+                &fields.rewards,
+                &fields.first_rewards,
+                &fields.unlock_stages,
+                &fields.unusual_rewards,
+                &fields.additional_rewards,
+                &fields.furniture_rewards,
+                b"[]",
+                false,
+                b"[]",
+                push_message,
+                extra.as_deref(),
+                part.as_bytes(),
+            ),
         }
-        self.quest_finish_receipt(uid, &outcome, push_message.as_deref(), None)
+    }
+}
+
+impl ShardWorker {
+    pub(super) fn reject_quest_finish(
+        &mut self,
+        uid: &str,
+        entry: &FinishEntry<'_>,
+    ) -> ShardResult {
+        if entry.continuing {
+            self.quest_continue_reply(uid, "", 0, None)
+        } else {
+            self.quest_battle_finish_shell(uid, 1, entry.act24_id.is_some())
+        }
     }
 
     pub(super) fn quest_finish_push(
@@ -133,59 +183,9 @@ impl ShardWorker {
         ap_fail_return: i64,
         cached_delta: Option<&str>,
     ) -> ShardResult {
+        let reply = FinishReply::continuation(battle_id, ap_fail_return)?;
         let part = self.quest_reply_delta(uid, cached_delta);
-        let id = serde_json::to_vec(battle_id)?;
-        Ok(ShardReply::plain(response::quest_battle_continue_body(
-            i64::from(!battle_id.is_empty()),
-            &id,
-            ap_fail_return,
-            part.as_bytes(),
-        )))
-    }
-
-    pub(super) fn quest_finish_receipt(
-        &mut self,
-        uid: &str,
-        outcome: &dtnext_rules::StandardBattleFinishOutcome,
-        push_message: Option<&[u8]>,
-        cached_delta: Option<&str>,
-    ) -> ShardResult {
-        let part = self.quest_reply_delta(uid, cached_delta);
-        Ok(ShardReply::plain(Self::quest_finish_receipt_bytes(
-            outcome,
-            push_message,
-            &part,
-        )?))
-    }
-
-    pub(super) fn quest_finish_receipt_bytes(
-        outcome: &dtnext_rules::StandardBattleFinishOutcome,
-        push_message: Option<&[u8]>,
-        part: &str,
-    ) -> Result<Vec<u8>, ShardError> {
-        let fields = FinishFields::encode(outcome)?;
-        let ticket_refund = FinishFields::item_return(outcome)?;
-        let extra = outcome.six_star_extra.as_ref().map(serde_json::to_vec).transpose()
-            .map_err(|error| ShardError::internal(error.to_string()))?;
-        Ok(response::quest_battle_finish_body(
-            outcome.result,
-            outcome.ap_fail_return,
-            ticket_refund.as_deref(),
-            &fields.exp_scale,
-            &fields.gold_scale,
-            &fields.rewards,
-            &fields.first_rewards,
-            &fields.unlock_stages,
-            &fields.unusual_rewards,
-            &fields.additional_rewards,
-            &fields.furniture_rewards,
-            b"[]",
-            false,
-            b"[]",
-            push_message,
-            extra.as_deref(),
-            part.as_bytes(),
-        ))
+        Ok(ShardReply::plain(reply.body(None, &part)))
     }
 
     fn quest_battle_finish_shell(&mut self, uid: &str, result: i64, act24: bool) -> ShardResult {

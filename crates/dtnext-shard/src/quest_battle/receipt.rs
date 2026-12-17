@@ -26,11 +26,11 @@ impl FinishEntry<'_> {
     pub(super) fn remember_receipt(
         &self,
         state: &mut PlayerState,
-        outcome: &StandardBattleFinishOutcome,
+        reply: &reply::FinishReply,
         key: &str,
     ) -> Result<(), ShardError> {
         let delta = state.fork().take_delta_fields(&[]);
-        let bytes = ShardWorker::quest_finish_receipt_bytes(outcome, None, &delta)?;
+        let bytes = reply.body(None, &delta);
         let body =
             String::from_utf8(bytes).map_err(|error| ShardError::internal(error.to_string()))?;
         dtnext_rules::ext::ext_set(
@@ -73,7 +73,9 @@ impl ShardWorker {
                 delta.as_deref(),
             ),
             Submission::RetryFinish(outcome, delta) => {
-                self.quest_finish_receipt(uid, &outcome, None, delta.as_deref())
+                let reply = reply::FinishReply::prepare(entry, None, &outcome)?;
+                let part = self.quest_reply_delta(uid, delta.as_deref());
+                Ok(ShardReply::plain(reply.body(None, &part)))
             }
             Submission::Rejected => self.reject_quest_finish(uid, entry),
         };
@@ -108,9 +110,12 @@ pub(crate) fn battle_receipt(player: &mut PlayerWorker, cached: &Value) -> Shard
         reply.as_bytes().to_vec()
     } else {
         // 奖励保留原回执，只替换已过期的绝对值增量。
+        let mut candidate = player.player.fork();
         body["playerDataDelta"] =
-            dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
-        serde_json::to_vec(&body)?
+            dtnext_json::from_str(&format!("{{{}}}", candidate.take_delta_fields(&[])))?;
+        let bytes = serde_json::to_vec(&body)?;
+        player.player = candidate;
+        bytes
     };
     Ok(ShardReply::plain(bytes))
 }

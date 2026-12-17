@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     ShopList { kind: String, char_id_list: Option<Vec<String>> }
     [Ordinary] |worker, uid, now| worker.shop_list(uid, now, &kind, char_id_list)

@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     SetDefaultSkill { char_inst_id: i64, default_skill_index: i64 }
     [Ordinary] |worker, uid, now|

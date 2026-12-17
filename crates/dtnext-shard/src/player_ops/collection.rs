@@ -1,3 +1,5 @@
+mod worker;
+
 player_operation! {
     MedalReward { medal_id: String, group: String }
     [Ordinary] |worker, uid, now| worker.medal_reward(uid, now, &medal_id, &group)

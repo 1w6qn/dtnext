@@ -58,7 +58,7 @@ impl PlayerState {
         for part in self.parts.iter_mut().filter(|p| p.persist_dirty) {
             let old = current.index.get(&part.key.name).map(|&i| &mut current.parts[i]);
             if let Some(old) = old {
-                if part.shares_content(old) || old.tree_ref()?.same_content(part.tree_ref()?) {
+                if part.shares_content(old) || old.tree_ref()?.same_ordered_values(part.tree_ref()?) {
                     continue;
                 }
             } else {

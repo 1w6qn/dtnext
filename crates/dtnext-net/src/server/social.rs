@@ -48,7 +48,7 @@ pub(crate) async fn send_clue(
     }
     json_status(
         StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
-        dtnext_contract::response::send_clue_body(&social_command_delta(&value)),
+        dtnext_contract::response::send_clue_body(&value.delta),
     )
 }
 
@@ -92,7 +92,7 @@ pub(crate) async fn send_clue_auto(
     }
     json_status(
         StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
-        dtnext_contract::response::send_clue_auto_body(&social_command_delta(&value)),
+        dtnext_contract::response::send_clue_auto_body(&value.delta),
     )
 }
 
@@ -123,7 +123,7 @@ pub(crate) async fn start_info_share(
     };
     json_status(
         StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
-        dtnext_contract::response::start_info_share_body(&social_command_delta(&value)),
+        dtnext_contract::response::start_info_share_body(&value.delta),
     )
 }
 
@@ -196,14 +196,13 @@ pub(crate) async fn get_info_share_reward(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let claimed = value
-        .get("data")
-        .and_then(|data| data.get("claimed"))
+    let claimed = value.data
+        .get("claimed")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     json_ok(dtnext_contract::response::get_info_share_reward_body(
         if claimed { &list } else { b"[]" },
-        &social_command_delta(&value),
+        &value.delta,
     ))
 }
 
@@ -328,7 +327,7 @@ pub(crate) async fn visit_building(
     if social_drain(&state, &uid, now).await.is_err() {
         tracing::warn!(uid, "visit receipt delivery deferred");
     }
-    let awarded = value["data"]["awarded"].as_i64().unwrap_or(0);
+    let awarded = value.data["awarded"].as_i64().unwrap_or(0);
     let rewards = if awarded > 0 {
         serde_json::to_vec(
             &serde_json::json!([{"id":"SOCIAL_PT","type":"SOCIAL_PT","count":awarded}]),
@@ -344,7 +343,7 @@ pub(crate) async fn visit_building(
             &json_serialize(&visitor_list),
             &rewards,
             0,
-            &social_command_delta(&value),
+            &value.delta,
         ),
     )
 }
@@ -385,10 +384,10 @@ pub(crate) async fn send_emoji(
     if social_drain(&state, &uid, now).await.is_err() {
         tracing::warn!(uid, "board emoji delivery deferred");
     }
-    let next = value["data"]["nextTs"].as_i64().unwrap_or(now);
+    let next = value.data["nextTs"].as_i64().unwrap_or(now);
     json_status(
         StatusCode::ACCEPTED,
-        dtnext_contract::response::send_emoji_body(next, &social_command_delta(&value)),
+        dtnext_contract::response::send_emoji_body(next, &value.delta),
     )
 }
 
@@ -894,13 +893,12 @@ async fn social_command(
     action: &str,
     args: serde_json::Value,
     take_delta: bool,
-) -> Result<serde_json::Value, Response<Full<Bytes>>> {
-    let out = social_query(state, uid, now, player_ops::social::SocialCommand {
+) -> Result<player_ops::social::SocialCommandResult, Response<Full<Bytes>>> {
+    social_query(state, uid, now, player_ops::social::SocialCommand {
         action: action.to_string(),
         args,
         take_delta,
-    }).await?;
-    dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable())
+    }).await
 }
 pub(super) async fn social_drain(
     state: &ServerState,
@@ -924,18 +922,6 @@ pub(super) async fn social_reconcile(state: &ServerState, uid: &str, now: i64) {
         tracing::warn!(uid, "social outbox delivery deferred");
     }
 }
-fn social_command_delta(value: &serde_json::Value) -> Vec<u8> {
-    let delta = value
-        .get("delta")
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({"modified":{},"deleted":{}}));
-    let bytes = serde_json::to_vec(&delta).unwrap_or_else(|_| b"{}".to_vec());
-    bytes
-        .get(1..bytes.len().saturating_sub(1))
-        .unwrap_or(b"")
-        .to_vec()
-}
-
 async fn building_visitor_snapshot(
     state: &ServerState,
     uid: &str,
@@ -950,10 +936,8 @@ async fn building_visitor_snapshot(
         false,
     )
     .await?;
-    value
-        .get("data")
-        .filter(|value| value.is_object())
-        .cloned()
+    value.data.is_object()
+        .then_some(value.data)
         .ok_or_else(service_unavailable)
 }
 
