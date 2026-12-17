@@ -4773,6 +4773,8 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct LoginRequest {
         pub token: Option<String>,
+        pub client_version: Option<String>,
+        pub assets_version: Option<String>,
     }
 
     impl LoginRequest {
@@ -4782,6 +4784,8 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
+                client_version: body.project_string(&["clientVersion"]),
+                assets_version: body.project_string(&["assetsVersion"]),
             })
         }
     }

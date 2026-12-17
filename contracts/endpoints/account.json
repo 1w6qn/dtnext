@@ -20,6 +20,24 @@
           ],
           "ty": "string",
           "required": false
+        },
+        {
+          "name": "client_version",
+          "wire": [
+            "clientVersion"
+          ],
+          "ty": "string",
+          "required": false,
+          "read": "project"
+        },
+        {
+          "name": "assets_version",
+          "wire": [
+            "assetsVersion"
+          ],
+          "ty": "string",
+          "required": false,
+          "read": "project"
         }
       ]
     },
