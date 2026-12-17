@@ -133,9 +133,9 @@ impl Desktop {
                             false,
                             enabled && plan.report["staffClasses"].is_object(),
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(plan) = &mut this.planner.daily {
-                                plan.picker = Default::default();
+                                plan.picker = super::picker::Picker::open(window, cx);
                                 this.planner.panel = 6;
                             }
                             cx.notify();

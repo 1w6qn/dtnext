@@ -212,6 +212,7 @@ pub(crate) struct PlannerUi {
     staffing: usize,
     morning: usize,
     evening: usize,
+    clock_edit: Option<bool>,
     pending: Option<PlanKey>,
     daily: Option<Daily>,
     previous: Option<Daily>,
@@ -239,8 +240,9 @@ impl Default for PlannerUi {
             jade: Default::default(),
             quote: false,
             staffing: 1,
-            morning: 1,
-            evening: 2,
+            morning: 7 * 60 + 30,
+            evening: 20 * 60 + 30,
+            clock_edit: None,
             pending: None,
             daily: None,
             previous: None,
@@ -260,8 +262,6 @@ const VISITS: &[&str] = &[
     "每 12 小时",
     "每 24 小时",
 ];
-const MORNING: &[&str] = &["06:30", "07:30", "08:00", "09:00", "10:00", "12:00"];
-const EVENING: &[&str] = &["18:00", "19:00", "20:30", "21:00", "22:00", "23:30"];
 const PRODUCTION: &[&str] = &["默认", "沿用现有", "自动分配", "赤金", "作战录像"];
 const DRONES: &[&str] = &[
     "不使用",
@@ -276,7 +276,60 @@ const RESERVES: &[&str] = &["不预留", "10 架", "30 架", "60 架"];
 const EFFORT: &[&str] = &["仅限次数", "100 分", "500 分", "1000 分"];
 const STAFFING: &[&str] = &["收益优先", "少动一点", "不换人"];
 
+fn clock_text(minute: usize) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
 impl PlannerUi {
+    fn clock_choice(&self, cx: &mut Context<Desktop>, first: bool, enabled: bool) -> Div {
+        let selected = if first { self.morning } else { self.evening };
+        let (id, title, presets) = if first {
+            ("planner-first", "时刻 A", [390, 450, 480, 540, 600, 720])
+        } else if self.visit == 0 {
+            ("planner-once", "每天", [450, 540, 720, 1080, 1230, 1410])
+        } else {
+            ("planner-second", "时刻 B", [1080, 1140, 1230, 1260, 1320, 1410])
+        };
+        let editing = self.clock_edit == Some(first);
+        let menu = if first { "planner-edit-first" } else { "planner-edit-second" };
+        let mut row = div().flex().flex_wrap().items_center().gap_2()
+            .child(div().w(px(108.)).text_sm().child(format!("{title}  {}", clock_text(selected))));
+        if editing {
+            for (index, (text, delta)) in [
+                ("−1 小时", -60), ("−15 分", -15), ("−1 分", -1),
+                ("+1 分", 1), ("+15 分", 15), ("+1 小时", 60),
+            ].into_iter().enumerate() {
+                row = row.child(Button::new((id, index)).label(text).disabled(!enabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.tasks.busy() { return; }
+                        let state = &mut this.planner;
+                        let time = if first { &mut state.morning } else { &mut state.evening };
+                        *time = (*time as i32 + delta).rem_euclid(1440) as usize;
+                        cx.notify();
+                    })));
+            }
+        } else {
+            for (index, minute) in presets.into_iter().enumerate() {
+                let button = Button::new((id, index)).label(clock_text(minute)).disabled(!enabled);
+                let button = if selected == minute { button.primary() } else { button };
+                row = row.child(button.on_click(cx.listener(move |this, _, _, cx| {
+                    if this.tasks.busy() { return; }
+                    if first { this.planner.morning = minute; } else { this.planner.evening = minute; }
+                    cx.notify();
+                })));
+            }
+        }
+        row.child(button(menu, if editing { "完成" } else { "微调" }, editing, enabled)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.planner.clock_edit = (!editing).then_some(first);
+                cx.notify();
+            })))
+    }
+
+    fn overlapping_visits(&self) -> bool {
+        self.visit == 1 && self.morning == self.evening
+    }
+
     fn config(&self) -> Value {
         use serde_json::json;
         let mut config = json!({
@@ -298,9 +351,10 @@ impl PlannerUi {
             config["start"] = json!(Local::now().timestamp());
         }
         if self.visit < 2 {
-            let mut times = vec![EVENING[self.evening]];
+            let mut times = vec![clock_text(self.evening)];
             if self.visit == 1 {
-                times.insert(0, MORNING[self.morning]);
+                times.push(clock_text(self.morning));
+                times.sort();
             }
             config["visit_schedule"] = json!({
                 "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
@@ -387,6 +441,10 @@ impl Desktop {
         anyhow::ensure!(
             self.profile_error.is_none(),
             "无法读取存档列表，请在存档页检查后重试"
+        );
+        anyhow::ensure!(
+            self.planner.resume.is_some() || !self.planner.overlapping_visits(),
+            "两次上线时间相同，请微调其中一个或改为一天一次"
         );
         let slot = self.planner_slot();
         let release = self.release().context("请先准备本机游戏资源，再运行规划")?;
@@ -601,13 +659,14 @@ impl Desktop {
         .when(!state.options_open, |page| page
         .child(choice(cx, "几点上线（本地时间）", VISITS, state.visit, !busy, |s, i| {
             s.visit = i;
+            s.clock_edit = None;
             if i == 0 {
                 s.staffing = 1;
                 s.hours = s.hours.max(1);
             }
         }))
-        .when(state.visit == 1, |page| page.child(choice(cx, "上午", MORNING, state.morning, !busy, |s, i| s.morning = i)))
-        .when(state.visit < 2, |page| page.child(choice(cx, "晚上", EVENING, state.evening, !busy, |s, i| s.evening = i)))
+        .when(state.visit == 1, |page| page.child(state.clock_choice(cx, true, !busy)))
+        .when(state.visit < 2, |page| page.child(state.clock_choice(cx, false, !busy)))
         .child(choice(cx, "收益目标", GOALS, state.objective, !busy, |s, i| s.objective = i))
         .child(choice(cx, "干员换班", STAFFING, state.staffing, !busy, |s, i| s.staffing = i))
         .when(state.staffing == 1, |page| page.child(div().text_xs()
@@ -668,11 +727,14 @@ impl Desktop {
                     ),
             )
         })
+        .when(state.overlapping_visits(), |page| page.child(div().text_sm()
+            .text_color(self.appearance.palette().warning)
+            .child("两次上线时间相同，请微调其中一个或改为一天一次。")))
         .child(
             div().flex().flex_wrap().items_center().gap_2()
-                .child(button("plan", "运行规划", true, !busy && status.is_none())
+                .child(button("plan", "运行规划", true, !busy && status.is_none() && !state.overlapping_visits())
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Plan, cx))))
-                .when(proof_available, |row| row.child(button("plan-prove", "单独核验最优性", false, !busy && status.is_none()).outline()
+                .when(proof_available, |row| row.child(button("plan-prove", "单独核验最优性", false, !busy && status.is_none() && !state.overlapping_visits()).outline()
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::ProvePlan, cx))))),
         )
         .when(proof_available, |page| page.child(div().text_xs().text_color(self.appearance.palette().muted)
