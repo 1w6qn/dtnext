@@ -5,6 +5,8 @@ mod atlas;
 mod batch;
 #[path = "workshop.rs"]
 mod workshop;
+#[path = "practice.rs"]
+mod practice;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, run, serve};
@@ -182,6 +184,9 @@ enum Action {
         /// 不信任原报告，在同一模型下重新枚举并验证每个分支
         #[arg(long)]
         all_variants: bool,
+        /// 从已验证的本机存档方案生成普通演习输入，不连接或启动游戏
+        #[arg(long, conflicts_with = "all_variants")]
+        practice: bool,
     },
     /// 严格复验并在终端显示部署图与按帧操作表
     Show {
@@ -750,7 +755,7 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         Action::Adjust(edit) => print(&edit.apply(&c)?)?,
         Action::Verify {
             plan,
-            all_variants: true,
+            all_variants: true, ..
         } => {
             let p = plan.read(&c)?;
             let cert = crate::variants::verify_all(&c, &p, &Budget::unlimited())?;
@@ -760,16 +765,19 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         }
         Action::Verify {
             plan,
-            all_variants: false,
+            all_variants: false, practice,
         } => {
             let p = plan.read(&c)?;
             let b = Budget::unlimited();
             let s = c.verify(&p, &b)?;
-            print(
-                &json!({"verified":true,"client_verified":false,"scope":DISCLAIMER,
+            let mut result = json!({"verified":true,"client_verified":false,"scope":DISCLAIMER,
                 "identity":p.identity,"warnings":s.warnings,"actions":p.actions.len(),"skills":p.skills.len(),
-                "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())}),
-            )?
+                "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())});
+            if practice {
+                result["practice"] = practice::seal(&c, &s, &p,
+                    cli.roster.as_deref().context("演习需指定所选存档的 --roster 快照")?)?;
+            }
+            print(&result)?
         }
         Action::Show { plan } => {
             let p = plan.read(&c)?;

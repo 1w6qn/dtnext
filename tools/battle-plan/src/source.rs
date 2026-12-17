@@ -91,6 +91,7 @@ pub(crate) struct LevelBlob {
 
 pub struct Catalog {
     pub(crate) pkg: Package,
+    pub(crate) client_version: Option<String>,
     pub(crate) roster: OperatorPool,
     pub release: String,
     pub version: String,
@@ -521,6 +522,9 @@ impl Catalog {
             "range_table",
             "skill_table",
         ];
+        if settings.roster.is_some() {
+            tables.extend(["uniequip_table", "favor_table"]);
+        }
         if settings.rogue {
             tables.push("roguelike_topic_table")
         }
@@ -712,6 +716,7 @@ impl Catalog {
             pkg,
             roster,
             release: r.id,
+            client_version: r.manifest.client_version.clone(),
             version,
             inventory,
             entries,
