@@ -7,6 +7,7 @@ param(
     [string]$Guard,
     [string]$SaveFile,
     [string]$SourceHash,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{64}\z')][string]$PackageHash,
     [Parameter(Mandatory)][int]$ServiceId,
     [Parameter(Mandatory)][int]$ManagePort,
     [Parameter(Mandatory)][string]$ServiceWork
@@ -17,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 $session = Open-DesktopManageSession $ServiceWork $ManagePort $ServiceId
 try {
+    Assert-DesktopSavePackage $session $PackageHash
     if ($Kind.StartsWith('import-')) {
         . (Join-Path $PSScriptRoot '../lib/desktop/volume.ps1')
         if (-not (Test-DesktopLocalVolume $SaveFile)) { throw '请选择本机磁盘上的存档 JSON。' }
@@ -34,7 +36,7 @@ try {
         if ($Kind -eq 'import-replace') {
             $backupId = [guid]::NewGuid().ToString('N')
             try {
-                $backup = Invoke-DesktopManageRequest $session "players/$Key/backups" -Payload @{
+                $backup = Invoke-DesktopManageRequest $session "players/$Key/backups" -StrictEnvelope -Payload @{
                     action='create'; id=$backupId; label='桌面覆盖前备份'
                 }
                 if ($backup.backup.id -cne $backupId -or $backup.alreadyCreated -isnot [bool] -or $backup.alreadyCreated) {
@@ -47,7 +49,7 @@ try {
         }
         $route = "players/$Key/import-save?mode=$($Kind.Substring(7))"
         try {
-            $data = Invoke-DesktopManageRequest $session $route -SaveBytes $saveBytes
+            $data = Invoke-DesktopManageRequest $session $route -SaveBytes $saveBytes -StrictEnvelope
         } catch {
             if ($Kind -eq 'import-replace') { throw "已创建覆盖前备份 $backupId，未收到导入成功回执。$($_.Exception.Message)" }
             throw
@@ -70,7 +72,7 @@ try {
             if ($Guard -cnotmatch '^[0-9a-f]{64}$') { throw '缺少有效的恢复预览。' }
             $payload.guard=$Guard
         }
-        $data = Invoke-DesktopManageRequest $session "players/$Key/backups" -Payload $payload
+        $data = Invoke-DesktopManageRequest $session "players/$Key/backups" -Payload $payload -StrictEnvelope
         if ($Kind -ne 'backup-preview') {
             if ($data.PSObject.Properties['uid']) {
                 if ($data.uid -cne $Key) { throw '备份回执与目标不符，请刷新核对。' }
@@ -80,6 +82,7 @@ try {
         }
     }
     if ($Kind -notlike '*-preview') {
+        $data | Add-Member -NotePropertyName checkedPackage -NotePropertyValue $PackageHash
         $data | Add-Member -NotePropertyName saveAction -NotePropertyValue $Kind
         try {
             $list = Invoke-DesktopManageRequest $session "players/$Key/backups"

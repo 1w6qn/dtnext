@@ -63,7 +63,7 @@ impl Entry {
 }
 
 impl Desktop {
-    fn recovery_package(&self) -> Option<&str> {
+    pub(super) fn recovery_package(&self) -> Option<&str> {
         self.release()
             .ok()?
             .package
