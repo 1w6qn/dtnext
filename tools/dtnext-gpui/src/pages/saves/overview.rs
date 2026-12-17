@@ -939,6 +939,7 @@ impl Desktop {
         lib.overview_revision = lib.overview_revision.wrapping_add(1);
         lib.list_cache.get_mut().clear();
         lib.item_scroll.set_offset(point(px(0.), px(0.)));
+        self.remember_resource_usage(result, source);
         Ok(vec![info.into()])
     }
 

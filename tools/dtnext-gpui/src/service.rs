@@ -97,6 +97,7 @@ pub struct LocalService {
     pub writable: bool,
     pub client_version: String,
     pub resource_version: String,
+    pub release_id: String,
 }
 impl LocalService {
     pub fn start(
@@ -226,6 +227,7 @@ health_public = true
             writable,
             client_version: release.client.clone(),
             resource_version: release.assets.clone(),
+            release_id: release.id.clone(),
         })
     }
     pub(crate) fn manage_command(
