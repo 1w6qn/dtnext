@@ -203,6 +203,9 @@ impl Desktop {
                 } else {
                     "已保存编队。若游戏停留在编队页，请退出该页后重新同步。"
                 };
+                if value["committed"] == true {
+                    self.workspace.ledger.confirm(Page::SaveLibrary, "保存编队", None);
+                }
                 lib.squad_draft = None;
                 note
             }

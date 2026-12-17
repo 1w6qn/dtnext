@@ -1,5 +1,6 @@
 //! The shell owns only navigation and presentation. A shortcut always opens the
 //! same page as its full route; never let it submit a job or change a save.
+mod receipts;
 use gpui::{
     Context, Div, FontWeight, ParentElement, Pixels,
     Styled, Window, div, prelude::FluentBuilder, px,
@@ -25,6 +26,7 @@ pub(crate) enum Bar {
 
 #[derive(Default)]
 pub(crate) struct Workspace {
+    pub(crate) ledger: receipts::Ledger,
     trail: Vec<Page>,
     last: std::collections::BTreeMap<Page, Page>,
     pub(crate) scrolls: std::collections::BTreeMap<usize, gpui::ScrollHandle>,
@@ -37,6 +39,7 @@ pub(crate) struct Workspace {
 impl Workspace {
     pub(crate) fn enter(&mut self, from: Page, to: Page) {
         self.report = None;
+        self.ledger.close();
         if from == to { return; }
         if from != Page::Tools { self.last.insert(from.section(), from); }
         if let Some(index) = self.trail.iter().position(|&page| page == to) {
@@ -242,6 +245,7 @@ impl Desktop {
     }
 
     pub(crate) fn remember_result(&mut self) {
+        self.end_receipt();
         let visual = self.tasks.visual.is_some();
         self.tasks.remember_tool_result();
         if self.tasks.origin == Some(self.page)
@@ -265,6 +269,7 @@ impl Desktop {
 
     fn return_label(&self) -> Option<&'static str> {
         if self.finder.open { return Some(self.page.title()); }
+        if self.workspace.ledger.open { return Some("返回"); }
         if self.showing_report() { return Some("操作"); }
         if self.page == Page::History && let Some(label) = self.history_return_label() {
             return Some(label);
@@ -278,6 +283,9 @@ impl Desktop {
     pub(crate) fn workspace_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.finder.open {
             self.close_finder(window, cx);
+        } else if self.workspace.ledger.open {
+            self.workspace.ledger.close();
+            cx.notify();
         } else if self.showing_report() {
             self.workspace.report = None;
             cx.notify();
@@ -293,11 +301,8 @@ impl Desktop {
     pub(crate) fn workspace_header(&self, cx: &Context<Self>) -> Option<Div> {
         let p = self.appearance.palette();
         let show_back = self.return_label();
-        if self.management_only && show_back.is_none() && !self.report_available() {
-            return None;
-        }
-        let title = if self.finder.open { "查找功能" } else if self.showing_report() { "最近结果" } else { self.page.title() };
-        let disable_back = !self.finder.open && self.page == Page::History
+        let title = if self.finder.open { "查找功能" } else if self.workspace.ledger.open { "操作记录" } else if self.showing_report() { "最近结果" } else { self.page.title() };
+        let disable_back = !self.finder.open && !self.workspace.ledger.open && self.page == Page::History
             && self.history_return_label().is_some() && self.tasks.busy();
         Some(div().flex_none().flex().items_center().gap_2().min_w_0()
             .h(px(if self.workspace.height < 520. { 36. } else { 44. }))
@@ -309,14 +314,19 @@ impl Desktop {
                     .on_click(cx.listener(|ui, _, window, cx| ui.workspace_back(window, cx))),
             ))
             .when(show_back.is_some(), |row| row.child(div().flex_none().w(px(1.)).h(px(14.)).bg(p.border)))
-            .when(!self.management_only && !self.finder.open, |row| {
+            .when(!self.management_only && !self.finder.open && !self.workspace.ledger.open, |row| {
                 let pages = self.scene_pages().iter().copied().map(|page| (page, page.title().to_owned(), true)).collect();
                 row.child(secondary_menu("select-scene-page", format!("{} ▾", self.page.title()),
                     pages, Some(self.page), cx, |ui, page, _, cx| ui.navigate(page, cx)))
             })
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text).child(if self.management_only || self.finder.open || self.showing_report() { title } else { "" }))
-            .when(!self.finder.open && self.report_available() && !self.showing_report(), |row| row.child(
+                .text_color(p.text).child(if self.management_only || self.finder.open || self.workspace.ledger.open || self.showing_report() { title } else { "" }))
+            .when(!self.finder.open && !self.workspace.ledger.open, |row| row.child(
+                button("open-receipts", if self.workspace.width < 530. { "记录" } else { "操作记录" }, false, true)
+                    .small().ghost().tooltip("操作记录与脱敏诊断 · Ctrl + J")
+                    .on_click(cx.listener(|ui, _, _, cx| ui.toggle_ledger(cx))),
+            ))
+            .when(!self.finder.open && !self.workspace.ledger.open && self.report_available() && !self.showing_report(), |row| row.child(
                 button("open-tool-result", "最近结果", false, true).small().outline()
                     .on_click(cx.listener(|ui, _, _, cx| {
                         ui.workspace.report = Some(ui.page);
@@ -326,6 +336,7 @@ impl Desktop {
     }
 
     pub(crate) fn workspace_scroll_key(&self) -> usize {
+        if self.workspace.ledger.open { return 64 * self.page as usize + 62; }
         let tab = match self.page {
             Page::SaveLibrary => self.save_workspace_section(),
             Page::History => self.history_workspace_section(),

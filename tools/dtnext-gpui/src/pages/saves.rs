@@ -406,6 +406,11 @@ impl SavesPage {
     }
 
     /// 切到「导入存档」标签，供官服账号页带着源文件跳转过来。
+    pub(crate) fn review_receipt(&mut self, import:bool) {
+        self.invalidate_backup_preview();
+        self.tab = if import { SaveTab::Import } else { SaveTab::Backups };
+    }
+
     pub(crate) fn preset_import(&mut self) {
         self.tab = SaveTab::Import;
     }
@@ -650,9 +655,12 @@ impl Desktop {
                 message.push_str("。请刷新备份列表");
             }
         }
+        let label = pending.plan.operation.label();
+        let location = slot.work_dir(&self.repo);
         if let Some(note) = self.apply_restore_or_import(pending, result) {
             message.push_str(&note);
         }
+        self.workspace.ledger.confirm(Page::Backups, label, Some(location));
         self.saves.receipt = Some(message.clone());
         Ok(vec![message])
     }

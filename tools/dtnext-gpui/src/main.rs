@@ -581,6 +581,7 @@ impl Desktop {
         let command = match prepared {
             Ok(command) => command,
             Err(e) => {
+                self.workspace.ledger.reject(self.page,&format!("{e:#}"));
                 self.tasks.reject(self.page, format!("{e:#}"));
                 self.finish_official_read();
                 cx.notify();
@@ -590,6 +591,7 @@ impl Desktop {
         if !self.tasks.try_start(command, self.page) {
             return;
         }
+        self.begin_receipt();
         self.workspace.report = None;
         self.task_details = false;
         cx.notify();

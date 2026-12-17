@@ -229,6 +229,10 @@ impl Desktop {
         let mods = &key.modifiers;
         if !mods.control && !mods.alt && !mods.platform && key.key == "tab" && !self.finder.open {
             if mods.shift { window.focus_prev(); } else { window.focus_next(); }
+        } else if !self.finder.open && mods.control && !mods.alt && !mods.shift && key.key=="j" {
+            self.toggle_ledger(cx);
+        } else if !self.finder.open && self.workspace.ledger.open && key.key=="escape" {
+            self.workspace_back(window,cx);
         } else if mods.control && !mods.alt && !mods.shift && key.key == "k" {
             if self.finder.open { self.close_finder(window, cx); } else { self.open_finder(window, cx); }
         } else if mods.alt && !mods.control && key.key == "left" {
@@ -251,6 +255,7 @@ impl Desktop {
     fn visit(&mut self, entry: Entry, cx: &mut Context<Self>) {
         if self.management_only && !self.sections().contains(&entry.page()) { return; }
         self.finder.close();
+        self.workspace.ledger.close();
         self.workspace.report = None;
         match entry.target {
             Target::Page(page) => self.navigate(page, cx),
