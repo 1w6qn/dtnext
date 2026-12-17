@@ -18,10 +18,10 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 ## 日常操作
 
 - **少动一点**：默认每次最多调整 1 间、全程最多 4 房次，另按每房次 100 目标分扣减排序值。可选只限次数、500 或 1000 分；`grossObjective` 和原始净产出不扣分，`roomChangePenalty` 是排序代价。房次含跨房调动隐式腾空的原房间。
-- **锁人 / 房间 / 配方**：卡片里选中干员即保持当前岗位；未锁的同房人员仍可调整。锁整间同时保留人员和配方/贸易策略，仍可收货和交单。若现方案已满足约束无需重算；冲突时先重排再按卡操作。锁定按当前存档与资源隔离。
+- **锁人 / 房间 / 配方**：卡片里选中干员即保持当前岗位。「锁空闲干员」可按职业筛选，让选中的人保持空闲；未锁的同房人员仍可调整。锁整间同时保留人员和配方/贸易策略，仍可收货和交单。若现方案已满足约束无需重算；冲突时先重排再按卡操作。锁定按当前存档与资源隔离。
 - **库存曲线**：每班从班初副本分别推进，显示上线前和收货后状态。赤金线对照待交需求，订单线对照房间上限，仓容按可存放的当前配方完整批次计算。对采样观察到的触线做有限次区间细化；超过一分钟只报区间。缺上限就不猜。曲线不是逐秒记录，短暂触线可能落在两个采样之间。
 - **无人机**：总预算与仅花已恢复量二选一，叠加单次上限和库存保留线；逐班核对实际恢复、消耗和结余。留用比较只在下一次上线仍存在时按同一人员与生产状态推算库存，不能当成替代方案的实际产出。
-- **这次没按计划换**：选错过的那次，勾选实际完成的换人或留空。确认后在原快照重放此前各班已执行动作，错过的这班不假定收货、交单、改配方或加速。只搜索后面的上线时刻，并保留原截止时间。已确认的历史操作、扣减后的预算和剩余时段分别记录。原快照已变或自行换了其他人时，选择「以实际存档续排」；此时只采用最新快照，不重发固定无人机和搓玉预算。桌面保存的 `planner-config.json` 与 `resume-day.json` 可配合相同输入和内容包用 `--config ... --resume-day ...` 复算。
+- **这次没按计划换**：选错过的那次，勾选实际完成的换人或留空。确认后在原快照重放此前各班已执行动作，错过的这班不假定收货、交单、改配方或加速。只搜索后面的上线时刻，并保留原截止时间。已确认的历史操作、扣减后的预算和剩余时段分别记录。若实际换了计划以外的人，用「补记其他换人」选房间、座位和干员，可撤销最后一步。涉及训练室等计划外房间、已经交单收货或原快照已变时，选择「以实际存档续排」；此时只采用最新快照，不重发固定无人机和搓玉预算。桌面保存的 `planner-config.json` 与 `resume-day.json` 可配合相同输入和内容包用 `--config ... --resume-day ...` 复算。
 
 日常可选项在 `daily` 下，例如：
 
@@ -36,6 +36,87 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 ```
 
 `daily.locked_staff` 是干员实例编号数组，`daily.fixed_trades` 是保持贸易策略的房间 ID 数组；与人员不变的 `locked_rooms` 及制造站 `room_production` 分开。日常扩展项不参与最优性核验。
+
+## 独立演示：小样本、换班和临时改人
+
+无需运行服务、导入存档或使用其他人的压缩包。PowerShell 7 在仓库根目录运行；需要本地已有内容包和同版本的排班程序。若还没有程序，先执行 `. ./scripts/env.ps1` 和 `cargo build --offline --locked -p dtnext-base-plan`。以下只在新建的临时目录中写合成数据，不要把真实存档替换进示例。
+
+```powershell
+$exe = './target/debug/dtnext-base-plan.exe'
+$pkg = './data/pkg/<自己的内容包哈希>'
+$dir = New-Item -ItemType Directory -Path ("./tmp/base-demo-" + [guid]::NewGuid().ToString('N'))
+$demo = Join-Path $dir 'demo.json'
+$cfg = Join-Path $dir 'daily.json'
+$s = & $exe --package $pkg --sample-all-operators | ConvertFrom-Json -AsHashtable
+if ($LASTEXITCODE -ne 0 -or $s.troop.chars.Count -lt 8) { throw '资源包不可用或可用干员不足 8 人' }
+$s.Remove('dtnextSample')
+foreach ($id in @($s.troop.chars.Keys)) {
+    if ([int]$id -gt 8) { $s.troop.chars.Remove($id); $s.building.chars.Remove($id) }
+}
+foreach ($slot in @($s.building.roomSlots.Keys)) {
+    if ($slot -in 'slot_1','slot_10','slot_20') { continue }
+    $s.building.rooms[$s.building.roomSlots[$slot].roomId].Remove($slot)
+    $s.building.roomSlots.Remove($slot)
+}
+$ts = $s.status.lastRefreshTs
+$s.dnExt = @{ building = @{ elapsedThrough = $ts } }
+$s.status.gold = 120000
+$s.status.diamondShard = 0
+$s.inventory['3003'] = 10
+$s.building.status = @{ labor = @{value=40; maxValue=60; lastUpdateTime=$ts} }
+$s.building.roomSlots.slot_10.charInstIds = @(2)
+$s.building.chars['2'].slotId = 'slot_10'
+$s.building.chars['2'].index = 0
+$s | ConvertTo-Json -Depth 32 | Set-Content -Encoding utf8NoBOM $demo
+$c = @{
+    hours=12; shift_hours=6; objective='experience'; default_production='experience'
+    beam=2; branches=5; boost_beam=1; max_drones=0
+    locked_rooms=@('slot_10'); max_staff_rooms_per_shift=1; max_total_staff_room_changes=2
+    daily=@{timeline=$true; cost_per_room=0; locked_staff=@(1)}
+}
+$c | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8NoBOM $cfg
+$r = & $exe --package $pkg --save $demo --config $cfg | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '排班失败，检查资源包与配置' }
+$r.best.workload
+$r.replay.best.handovers
+$r.replay.best.timeline.alerts
+$r.replay.verified, $r.provenOptimal
+```
+
+这里从新建全员样本中保留 8 名干员、中枢、一间贸易站、一间空制造站；锁定 1 号和贸易站，留 2 个换房额度。用 `690cf02040c4…` 的资源，上述 12 小时案例有 1 次换房、8 号上岗、净经验 4000，库存提示含无人机触顶和可交赤金不足。若把 `cost_per_room` 改为 5000 再写入配置并重算，就会保留空岗位。不同资源下人员、收益和触线时间都可能不同，重点看实际复演结果，不按这些数字硬判。
+
+假设第一班实际上让 4 号进了制造站，而没有收货、切配方或加速。下面从同一次规划生成补记，等价于桌面「这次没按计划换 → 补记其他换人」。把 `start` 的数组留空即表示本次没换：
+
+```powershell
+$rec = Join-Path $dir 'missed.json'
+@{
+    snapshotDigest=$r.snapshotDigest; contentHash=$r.contentHash; current=$false
+    origin=$r.startTs; at=$r.startTs; end=$r.endTs
+    confirmed=@(@{at=$r.startTs; settle=@(); start=@(@{
+        route='/building/assignChar'; body=@{roomSlotId='slot_20'; charInstIdList=@(4,-1,-1)}
+    })})
+    remaining=@($r.best.shifts.through)
+} | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8NoBOM $rec
+$left = & $exe --package $pkg --save $demo --config $cfg --resume-day $rec | ConvertFrom-Json
+$left.openingRooms, $left.continuation.roomChanges, $left.replay.verified
+```
+
+新起点应保留 4 号、已用 1 房次、剩余 1 房次，结束时间不变。只对未来排班；不会把已错过的配方操作补做。
+
+**可选的管理端验证**：仅在独立测试副本、全新空白普通档上执行，按该副本实际资源包生成样本。服务运行时，空白档的 `scripts/gpui/base-snapshot.ps1` 应返回 3 且不输出存档。用「导入预览 → 新建」导入演示 JSON（同名已存在则停止），不用登录游戏。保持服务运行，读一次投影，经标准输入交给排班器，再读一次；在没有其他写请求时应是同一份投影。不要复制、替换活动数据库，投影只留在内存里。
+
+```powershell
+# $bound 仅来自这个独立副本新启动的服务；不能借用其他窗口的进程或管理端口。
+$bound = @{ServiceId=$instanceId; ManagePort=$instancePort; ServiceWork=$instanceWork}
+$before = & ./scripts/gpui/base-snapshot.ps1 @bound
+if ($LASTEXITCODE -ne 0 -or !$before) { throw '没有可读的合成快照' }
+$plan = $before | & $exe --package $pkg --save - --config $cfg | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '请核对服务与排班器的内容哈希' }
+$after = & ./scripts/gpui/base-snapshot.ps1 @bound
+$plan.liveStateVersion, $plan.savedBuildingTs, $plan.replay.verified, ($before -ceq $after)
+```
+
+**常见问题**：读不到角色表时检查 `--package` 是否指向哈希子目录；无班次卡时检查上线时刻是否在计划内；提示原快照变化时不要手改摘要或重放旧动作，改选「以实际存档续排」。演示只验证当前离线规则，既不代表真实游戏服务已连接，也不是全局最优性证明。
 
 ## 配置排班
 
