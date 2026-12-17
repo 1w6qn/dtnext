@@ -38,6 +38,7 @@ use serde_json::{json, Map, Value};
 
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
+use crate::activities::shared::sidestory::SideStory;
 use crate::grant::RewardBundle;
 use crate::{ConfigBlobs, PlayerEdit, RuleError};
 
@@ -494,29 +495,11 @@ impl TemplateShopTables {
         if shop_id == crate::act36side::SHOP {
             crate::act36side::sync_coin(state)?;
         }
-        if shop_id == crate::arkodc::SHOP_ID {
-            if !package.is_some_and(|package| crate::arkodc::rewarding(package, now))
-                || !crate::arkodc::entered(state)
-            {
+        if let Some(entry) = SideStory::for_shop(shop_id) {
+            if !entry.can_purchase(state, package, now) {
                 return Err(purchase_rejected());
             }
-            crate::arkodc::WALLET.credit(state, 0)?;
-        }
-        if shop_id == crate::act54side::SHOP {
-            if !package.is_some_and(|package| crate::act54side::rewarding(package, now))
-                || !crate::act54side::entered(state)
-            {
-                return Err(purchase_rejected());
-            }
-            crate::act54side::WALLET.credit(state, 0)?;
-        }
-        if shop_id == crate::act55side::SHOP {
-            if !package.is_some_and(|package| crate::act55side::rewarding(package, now))
-                || !crate::act55side::entered(state)
-            {
-                return Err(purchase_rejected());
-            }
-            crate::act55side::WALLET.credit(state, 0)?;
+            entry.wallet.credit(state, 0)?;
         }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Err(purchase_rejected());
@@ -1143,15 +1126,11 @@ fn coin_mirrors(
     if let Some(path) = act25side::coin_mirror(shop_id).filter(|path| state.contains(path)) {
         paths.push(path.map(str::to_owned).to_vec());
     }
-    if shop_id == crate::arkodc::SHOP_ID && state.contains(&crate::arkodc::COIN_PATH) {
-        paths.push(crate::arkodc::COIN_PATH.map(str::to_owned).to_vec());
-    }
-    // 当前内容包的 ActivityType=65 解码为 ENUM，旧磁带钱包按已确认的存档路径更新。
-    if shop_id == crate::act54side::SHOP && state.contains(&crate::act54side::COIN_PATH) {
-        paths.push(crate::act54side::COIN_PATH.map(str::to_owned).to_vec());
-    }
-    if shop_id == crate::act55side::SHOP && state.contains(&crate::act55side::COIN_PATH) {
-        paths.push(crate::act55side::COIN_PATH.map(str::to_owned).to_vec());
+    if let Some(path) = SideStory::for_shop(shop_id)
+        .map(|entry| entry.wallet.activity_coin)
+        .filter(|path| state.contains(path))
+    {
+        paths.push(path.map(str::to_owned).to_vec());
     }
     let Some(index) = shop_windows(package) else {
         return paths;

@@ -1,7 +1,7 @@
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::{grant::RewardBundle, RuleError};
+use crate::RuleError;
 
 pub(crate) enum ActivityMirror {
     Always,
@@ -84,14 +84,6 @@ impl ActivityWallet<'_> {
             }
         }
         Ok(())
-    }
-
-    pub fn grant(&self, state: &mut PlayerState, reward: &RewardBundle) -> Result<bool, RuleError> {
-        if reward.id != self.token {
-            return Ok(false);
-        }
-        self.credit(state, reward.count)?;
-        Ok(true)
     }
 }
 

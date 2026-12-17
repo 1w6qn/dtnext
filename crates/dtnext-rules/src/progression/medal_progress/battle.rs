@@ -6,6 +6,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::activities::shared::battle::MedalEvent;
 use crate::RuleError;
 
 use super::{
@@ -846,64 +847,23 @@ pub fn record_battle_stats(
     stats: &BattleMedalStats<'_>,
 ) -> Result<BattleMedalOutcome, RuleError> {
     let mut out = BattleMedalOutcome::default();
-    let act_dp = crate::act_dp::stage_belongs(pkg, stats.stage_id);
-    if stats.complete_state < 2 && !(act_dp && stats.complete_state == 1) {
+    let Some(event) = MedalEvent::resolve(
+        pkg,
+        stats.stage_id,
+        stage_activity_id(stats.stage_id),
+        stats.complete_state,
+        started_at,
+        now,
+    ) else {
         return Ok(out);
-    }
-    let lone_trail = crate::act25side::content::stage_belongs(stats.stage_id);
-    let tuning = crate::act29side::stage_belongs(stats.stage_id);
-    let terra = crate::act36side::is_stage(stats.stage_id);
-    let firework = crate::act38side::stage_belongs(stats.stage_id);
-    let gunsmith = crate::act42side::stage_belongs(stats.stage_id);
-    let act54side = crate::act54side::stage_belongs(stats.stage_id);
-    let act55side = crate::act55side::stage_belongs(stats.stage_id);
-    let act19side = crate::act19side::stage_belongs(stats.stage_id);
-    let act53side = crate::arkodc::standard_stage(stats.stage_id);
-    let ruin = crate::act44side::stage_belongs(stats.stage_id);
-    let snow = crate::act46side::stage_belongs(stats.stage_id);
-    let collab_sequel = stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL);
-    let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
-    let boss_rush = crate::boss_rush::stage_belongs(pkg, stats.stage_id);
-    let football = crate::football::stage_belongs(pkg, stats.stage_id);
-    let act9d0 = crate::act9d0::uses_shared_stages(pkg, stats.stage_id);
-    let battle_time = if act9d0 || act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break || boss_rush || act_dp || football {
-        started_at
-    } else {
-        now
     };
-    let activity_open = if act9d0 {
-        Some(crate::act9d0::edition_for_stage(pkg, stats.stage_id, battle_time).is_some())
-    } else if lone_trail {
-        Some(crate::act25side::content::edition_at(pkg, battle_time, false).is_some())
-    } else if act19side {
-        Some(crate::act19side::edition_at(pkg, battle_time, false).is_some())
-    } else if gunsmith {
-        Some(crate::act42side::content::edition_at(pkg, battle_time, false).is_some())
-    } else if firework {
-        Some(crate::act38side::edition_at(pkg, battle_time, false).is_some())
-    } else if ruin {
-        Some(crate::act44side::edition_at(pkg, battle_time, false).is_some())
-    } else if snow {
-        Some(crate::act46side::edition_at(pkg, battle_time, false).is_some())
-    } else if act54side {
-        Some(crate::act54side::stage_open(pkg, stats.stage_id, battle_time))
-    } else if act53side {
-        Some(crate::arkodc::stage_open(pkg, stats.stage_id, battle_time))
-    } else if act55side {
-        Some(crate::act55side::stage_open(pkg, stats.stage_id, battle_time))
-    } else if crate::act24side::is_stage(stats.stage_id) {
-        crate::act24side::stage_open(pkg, stats.stage_id, battle_time)
-    } else if crate::act12side::is_stage(stats.stage_id) {
-        Some(crate::act12side::active_id(pkg, now).is_some())
-    } else if tuning {
-        Some(crate::act29side::active_id(pkg, battle_time).is_some())
-    } else {
-        stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, battle_time))
-    };
+    let activity_open = event.open.or_else(|| {
+        stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, event.time))
+    });
     if activity_open == Some(false) {
         return Ok(out);
     }
-    let defs = medal_defs(pkg, battle_time);
+    let defs = medal_defs(pkg, event.time);
     for def in defs.iter() {
         if stats.complete_state < 2 || !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
             continue;
@@ -921,7 +881,7 @@ pub fn record_battle_stats(
             pkg,
             def.params.first().map(String::as_str).unwrap_or(""),
             stats,
-            if act9d0 { battle_time } else { now },
+            event.single_time,
         ) {
             continue;
         }
@@ -990,10 +950,7 @@ pub fn record_battle_stats(
             let exists = state.get(&["medal", "medals", def.id.as_str()]).is_some();
             if !exists
                 && progress < target
-                && !act19side
-                && !act53side
-                && !act55side
-                && !vec_break
+                && !event.partial_stages
                 && !act38side::is_medal(&def.id)
                 && !act44side::is_medal(&def.id)
                 && !act46side::is_medal(&def.id)
@@ -1023,7 +980,7 @@ pub fn record_battle_stats(
         if stats.complete_state < 2 && def.template != "TotalSimpleTokenCount" {
             continue;
         }
-        let Some((key, delta)) = cumulative_battle_delta(pkg, def, stats, battle_time) else {
+        let Some((key, delta)) = cumulative_battle_delta(pkg, def, stats, event.time) else {
             continue;
         };
         if seen.insert(key.clone()) {
@@ -1065,7 +1022,7 @@ pub fn record_battle_stats(
                 .saturating_add(counter_value(state, &key))
                 .max(saved_progress(state, &def.id));
             let exists = state.contains(&["medal", "medals", &def.id]);
-            if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side && !snow && !act_dp && !taichi {
+            if progress < target && !exists && !event.partial_counters && !balloons && !ruin && !snow && !taichi {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;

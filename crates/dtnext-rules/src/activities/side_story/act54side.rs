@@ -42,7 +42,8 @@ const REWARD_AVAILABLE: i64 = 1;
 const REWARD_CLAIMED: i64 = 2;
 
 const SAVE: [&str; 3] = ["activity", TYPE, ID];
-pub(crate) const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
+// 当前内容包的 ActivityType=65 解码为 ENUM，旧磁带钱包按已确认的存档路径更新。
+const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
 const SHOP_COIN: [&str; 3] = ["tshop", SHOP, "coin"];
 pub(crate) const WALLET: ActivityWallet<'static> = ActivityWallet {
     shop: SHOP,

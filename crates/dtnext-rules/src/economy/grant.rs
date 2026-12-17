@@ -4,6 +4,7 @@
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 
+use crate::activities::shared::sidestory::SideStory;
 use crate::{GrantedItem, RuleError};
 
 /// 内容包物品类型枚举；未知值沿用奖励定义的 MATERIAL 缺省。
@@ -381,9 +382,7 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" if crate::act42side::economy::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act38side::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act44side::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::arkodc::WALLET.grant(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act54side::WALLET.grant(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act55side::WALLET.grant(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM" if SideStory::grant(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::interlock::grant_points(state, package, now, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::activity_checkin::year5::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::mainss::grant_currency(state, package, reward)? => Ok(true),

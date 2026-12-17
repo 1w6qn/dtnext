@@ -23,7 +23,7 @@ pub const ID: &str = "act55side";
 pub(crate) const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const SHOP: &str = "shop_act55side";
 pub(crate) const COIN: &str = "act55side_token_record";
-pub(crate) const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
+const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
 pub(crate) const WALLET: ActivityWallet<'static> = ActivityWallet {
     shop: SHOP,
     token: COIN,
