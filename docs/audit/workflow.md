@@ -120,6 +120,33 @@ $plan.cases.Where({$_.id -eq 'mail-claim-single'}) | ConvertTo-Json -Depth 5
 
 只有 `cases` 里的分支可 Begin。`gapQueue` 按域和优先级给出待核对线索，`rank=0/1/2` 从高到低；旧 `uiDocs` 与 `indexRecord` 不证明新版入口存在。当前 42 项身份、外部互动、支付等排除项仍占玩家总分母，标 `rank=9, next=hold`，默认不进入可执行目录，不能用它们的路由新建操作。
 
+### 四种小存档（可选，离线生成）
+
+`scripts/client-qa-saves.ps1` 只负责准备和校验初态，不启动服务、不导入、不自动跑用例。需要 PowerShell 7.5、独立 D 盘目录、已有本地资源发布和已构建的 `dtnext-base-plan`。名单由内容包离线生成一次，不能传入玩家存档。命令里的“发布目录”是包含 `release.json` 的哈希子目录，不是 `current.json` 所在目录。
+
+```powershell
+$release = (Get-Item -LiteralPath 'D:\qa\resources\releases\<实际发布 SHA256>').FullName
+$package = (Get-Content (Join-Path $release 'release.json') -Raw | ConvertFrom-Json).package
+if ($package -cnotmatch '^pkg/[0-9a-f]{64}$') { throw '发布内包路径无效' }
+$lab = (New-Item -ItemType Directory -Path ('D:\qa\small-' + [guid]::NewGuid().ToString('N'))).FullName
+$inputs = @{ReleaseDirectory=$release; Roster=(Join-Path $lab 'roster.json')}
+$roster = & ./target/debug/dtnext-base-plan.exe --package (Join-Path $release $package) --sample-all-operators --sample-phase-cap 1
+if ($LASTEXITCODE -ne 0) { throw '无法从本地资源生成名单' }
+$roster | Set-Content -LiteralPath $inputs.Roster -Encoding utf8NoBOM
+$cases = Join-Path $lab 'cases'
+& ./scripts/client-qa-saves.ps1 @inputs -Root $cases
+& ./scripts/client-qa-saves.ps1 @inputs -Root $cases -Verify
+```
+
+| 文件 | 可核对的差异与手工入口 |
+| --- | --- |
+| `normal.json` | 现行 `PlayerState::default_minimal` 模板，等级 1、无干员、四组空编队。验证普通档导入预览与空列表。 |
+| `midgame.json` | 等级 40、12 名本版合成干员、最高精一 40 级、第一队 6 人、非空库存。用于核对备份、列表、编队差异；未生成完整技能和推图进度，不代表可实战账号。 |
+| `legacy.json` | 取自提交 `99860a60befb2683f5789f2a6fbc8861af336cbf` 的原版 `MINIMAL_SAVE`，原有 `curSquadCount=1`、`squads={}`。检查现版本导入时的编队修复。是旧项目模板，不是历史玩家档或旧 WAL。 |
+| `missing-resource.json` | 合法小档配独立的 `missing-resources/` 资源根：指向真实发布 ID，但不放入该发布。仅在一次性测试环境指定此根，检查缺失提示而非通过导入断言资源可用。绝不移动、改名或删除在用资源。 |
+
+每个导入样本为本地槽补 `status.uid="1"` 和空的 `dungeon.stages`。同一槽不要直接覆盖；另开隔离目录或先做可恢复备份。生成目标必须不存在。清单记录生成器、两份模板、名单、发布、包清单、各文件的 SHA-256；名单按去首尾空白的 UTF-8 JSON 文本计算，模板与脚本按 LF，输出按实际字节。发布校验只核对发布 ID、包清单及内容标识，不替代全部资源文件校验。重跑可保留 `$inputs`，改用新的 `-Root`；`-Verify` 会从原输入重建并逐项比对，不写文件，不接受手改的清单或已补齐的缺包目录。只向验收记录写入必要的初态摘要，不上传整份目录。
+
 ### 一次可复制的离线演练
 
 下面是合成输入，不是游戏规则结论。所有输入、证据目录均用 D 盘绝对路径。不要给工具原始抓包、日志、昵称、UID、令牌或私密字段。仅传必要的合成布尔、计数和非敏感符号；字符串事实、来源定位符、未知路由只保存 SHA256。保留本地原始**用例说明和已脱敏读数**，用来源版本、表/行/字段、面板及证据编号复核摘要。不要公开上传整个目录。
