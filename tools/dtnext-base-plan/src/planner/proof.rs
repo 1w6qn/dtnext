@@ -136,6 +136,7 @@ struct Frame {
     trade_seat_catalog: BTreeMap<String, Option<rules::trading::CrewSeatCatalog>>,
     trade_after_factories: BTreeMap<Vec<usize>, bool>,
     trade_order_team_cap: BTreeMap<String, (Vec<i64>, Option<i64>)>,
+    trade_clock_cut_by_teams: BTreeMap<(Vec<(String, Vec<i64>)>, i64, bool), bool>,
     no_repeat_premium: Option<(i64, String)>,
     final_premium: Option<(i64, i64, BTreeSet<String>)>,
     requires_fresh_boundary_lock: bool,
@@ -295,6 +296,7 @@ impl Frame {
             trade_seat_catalog: BTreeMap::new(),
             trade_after_factories: BTreeMap::new(),
             trade_order_team_cap: BTreeMap::new(),
+            trade_clock_cut_by_teams: BTreeMap::new(),
             no_repeat_premium: None,
             final_premium: None,
             requires_fresh_boundary_lock: false,
@@ -1046,6 +1048,37 @@ impl Frame {
                                     self.premium_crew_work_prunes = self.premium_crew_work_prunes.saturating_add(1);
                                     self.advance(index);
                                     continue 'candidate;
+                                }
+                            }
+                        }
+                        if room.production && !room.manufacturing && trajectory.is_some_and(|(m, _, _)| {
+                            // The clock itself requires all sites already on
+                            // O_GOLD, so no TradeGold action can reset them.
+                            m.options.orundum.is_none() && m.options.max_drones == 0 && !m.options.drain_natural_drones
+                        }) {
+                            if let (Some((slot, initial, crew, need, old)), Some((bound, start, seconds))) =
+                                (fixed_premium_crew.as_ref(), trade_work)
+                            {
+                                let sites = self.rooms.iter().filter(|r| r.production && !r.manufacturing)
+                                    .map(|r| r.id.as_str()).collect::<BTreeSet<_>>();
+                                let fixed = fixed_production.iter().filter(|(name, _)| sites.contains(name.as_str()))
+                                    .cloned().collect::<Vec<_>>();
+                                if fixed.len() == sites.len() {
+                                    let key = (fixed, *need, requires_fresh_boundary_lock);
+                                    let excludes = if let Some(&known) = self.trade_clock_cut_by_teams.get(&key) { known }
+                                    else {
+                                        let excludes = bound.crew_order_clock_with_trade_rosters(&mut self.node.state, start, seconds, Some(&key.0))
+                                            .and_then(|clock| bound.crew_orders_at_most_with_boundary(&clock, &mut self.node.state, slot,
+                                                initial, crew, *old, requires_fresh_boundary_lock)).is_some_and(|cap| cap < *need);
+                                        if self.trade_clock_cut_by_teams.len() >= 64 { self.trade_clock_cut_by_teams.clear(); }
+                                        self.trade_clock_cut_by_teams.insert(key, excludes);
+                                        excludes
+                                    };
+                                    if excludes {
+                                        self.premium_crew_order_prunes += 1;
+                                        self.advance(index);
+                                        continue 'candidate;
+                                    }
                                 }
                             }
                         }
