@@ -432,7 +432,7 @@ fn attachment_expiry(
 
 impl MailItem {
     /// 一封信只能整封发放；任一券先到期，则整封不再可领，原信及附件仍可查阅。
-    fn claim_deadline(
+    pub fn claim_deadline(
         &self,
         package: Option<&dtnext_data::Package>,
     ) -> Result<Option<i64>, crate::RuleError> {
