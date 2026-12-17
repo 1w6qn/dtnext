@@ -11,6 +11,7 @@ pub(super) struct Recovery {
     entries: Vec<Entry>,
     selected: usize,
     pending: Option<Value>,
+    pending_revision: u64,
     trial: Option<String>,
 }
 
@@ -105,7 +106,7 @@ impl Desktop {
                     row.valid() && row.package_hash.as_deref() == Some(package),
                     "请先核对原包指纹"
                 );
-                let new_id = self.profiles.trial_id()?;
+                let new_id = self.profiles.fresh_slot_id(&self.repo)?;
                 ensure!(
                     !self
                         .repo
@@ -125,6 +126,7 @@ impl Desktop {
                 .arg(serde_json::to_string(&plan)?);
             let dir = backend::report_dir(&self.repo, "desktop-recovery")?;
             let report = Report::OnSuccess(Self::recovery_receipt);
+            self.saves.recovery.pending_revision = self.profiles.revision();
             self.saves.recovery.pending = Some(plan);
             self.saves.receipt = None;
             Ok(if action == "list" {
@@ -167,9 +169,11 @@ impl Desktop {
                     && receipt["package"].as_str() == self.recovery_package(),
                 "测试副本回执不匹配，未登记"
             );
-            let copy = self.profiles.trial_id()?;
+            let copy = pending["copy"].as_str().context("缺少预期副本编号")?.to_owned();
             ensure!(
-                receipt["copy"] == copy,
+                self.saves.recovery.pending_revision == self.profiles.revision()
+                    && copy.strip_prefix("slot-").is_some_and(|key| hex_token(key, 16))
+                    && receipt["copy"] == copy,
                 "存档清单有变更，请检查独立测试副本"
             );
             let work = self.repo.join("run/native-gpui/service/shared").join(&copy);
