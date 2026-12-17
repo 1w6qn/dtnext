@@ -1,14 +1,17 @@
 //! Inventory reads are independent of downloads and editors. Only matching, fresh
 //! returns may replace the projection. A cancelled or failed read never unlocks writes.
 use super::*;
+use super::timing::{Outcome, ReadTrace};
 use crate::reports::Output;
 use crate::tasks::{Tasks, Update};
-use std::cell::Cell;
+use std::{cell::Cell, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Refresh {
     cancel: Option<Rc<Cell<bool>>>,
     pub(super) error: Option<String>,
+    pub(super) trace: Option<ReadTrace>,
+    pub(super) trace_open: bool,
 }
 
 impl Refresh {
@@ -17,6 +20,15 @@ impl Refresh {
         if let Some(token) = &self.cancel { token.set(true); }
     }
     pub(super) fn stale(&self) -> bool { self.active() || self.error.is_some() }
+
+    pub(super) fn begin_trace(&mut self, live: bool) -> Option<String> {
+        self.trace = live.then(ReadTrace::new);
+        self.trace.as_ref().map(|t| t.id.clone())
+    }
+
+    pub(super) fn fail_trace(&mut self) {
+        if let Some(trace) = &mut self.trace { trace.finish(Outcome::Failed, None); }
+    }
 }
 
 impl Drop for Refresh {
@@ -24,11 +36,25 @@ impl Drop for Refresh {
 }
 
 impl Desktop {
+    pub(crate) fn record_save_art_trace(&mut self, id: &str, sample: crate::assets::exact::DecodeTiming) {
+        if self.matches_save_source()
+            && let Some(trace) = self.saves.library.reader.trace.as_mut()
+            && trace.id == id && trace.outcome != Outcome::Cancelled
+        {
+            trace.artwork = sample;
+            if let crate::assets::exact::DecodeTiming::Measured(decode_us) = sample {
+                dtnext_log::debug!(trace_id = %trace.id, decode_us, "desktop save artwork decoding");
+            }
+        }
+    }
+
     pub(super) fn start_overview_read(&mut self, command: TaskCommand, cx: &mut Context<Self>) {
         let mut reader = Tasks::default();
         let cancel = Rc::new(Cell::new(false));
         if !reader.try_start(command.with_read_timeout(Duration::from_secs(12)), Page::SaveLibrary) {
             self.saves.library.reader.error = Some("另一项存档读取正在结束，请重试。".into());
+            self.saves.library.reader.fail_trace();
+            cx.notify();
             return;
         }
         self.saves.library.reader.cancel = Some(cancel.clone());
@@ -59,17 +85,36 @@ impl Desktop {
                     return;
                 }
                 state.cancel = None;
+                let (mut trace, trace_open) = (state.trace.take(), state.trace_open);
                 if !ui.matches_save_source() {
                     ui.saves.library.invalidate();
                     ui.ensure_save_overview(cx);
                     cx.notify();
                     return;
                 }
+                let mut apply_started = None;
                 let receipt = if cancel.get() {
                     Err(anyhow::anyhow!("已停止本次读取"))
                 } else {
-                    result.and_then(|(apply, data)| apply(ui, &data))
+                    result.and_then(|(apply, data)| {
+                        if let Some(trace) = &mut trace {
+                            trace.receive(&data);
+                            apply_started = Some(Instant::now());
+                        }
+                        apply(ui, &data)
+                    })
                 };
+                if let Some(trace) = &mut trace {
+                    trace.finish(if cancel.get() { Outcome::Cancelled } else if receipt.is_ok() {
+                        Outcome::Applied
+                    } else {
+                        Outcome::Failed
+                    }, apply_started);
+                }
+                // Accepting a report invalidates the old projection and its reader;
+                // restore only the trace collected with this very same request.
+                ui.saves.library.reader.trace = trace;
+                ui.saves.library.reader.trace_open = trace_open;
                 ui.saves.library.reader.error = receipt.err()
                     .map(|e| dtnext_log::sanitize(&format!("{e:#}")).chars().take(150).collect());
                 cx.notify();

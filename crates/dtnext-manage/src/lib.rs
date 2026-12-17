@@ -14,7 +14,7 @@ pub mod token;
 
 pub use backend::{
     Backend, BackendError, CaptureIngest, CaptureIngestItem,
-    PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
+    PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
     ShardStat,
 };
 pub use catalog::{Catalog, CatalogEntry};

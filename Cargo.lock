@@ -533,6 +533,7 @@ dependencies = [
  "clap",
  "dtnext-json",
  "dtnext-log",
+ "flate2",
  "hdrhistogram",
  "http-body-util",
  "hyper",

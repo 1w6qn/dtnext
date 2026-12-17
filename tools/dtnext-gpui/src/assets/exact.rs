@@ -4,6 +4,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -167,19 +168,29 @@ pub(crate) struct Images {
     pub(crate) operator_coverage: Coverage,
 }
 
-pub(crate) fn read(source: &Source) -> Result<Images> {
+#[derive(Clone, Copy)]
+pub(crate) enum DecodeTiming {
+    Unknown,
+    NotRun,
+    Pending,
+    Measured(u64),
+}
+
+pub(crate) fn read(source: &Source, mut decode_time: Option<&mut Option<Duration>>) -> Result<Images> {
     let catalog = catalog(source)?;
     let root = source.game.canonicalize()?;
     let tiers = [
         root.join("Arknights_Data/PersistentData/Bundles"),
         root.join("Arknights_Data/StreamingAssets/AB/Windows"),
     ];
-    let (items, item_coverage) = group(&catalog, &tiers, Kind::Items);
-    let (operators, operator_coverage) = group(&catalog, &tiers, Kind::Operators);
+    let (items, item_coverage) = group(&catalog, &tiers, Kind::Items, decode_time.as_deref_mut());
+    let (operators, operator_coverage) = group(&catalog, &tiers, Kind::Operators, decode_time);
     Ok(Images { items, operators, item_coverage, operator_coverage })
 }
 
-fn group(catalog: &Catalog, tiers: &[PathBuf; 2], kind: Kind) -> (HashMap<String, RgbaImage>, Coverage) {
+fn group(
+    catalog: &Catalog, tiers: &[PathBuf; 2], kind: Kind, mut decode_time: Option<&mut Option<Duration>>,
+) -> (HashMap<String, RgbaImage>, Coverage) {
     let mut groups = BTreeMap::new();
     for row in &catalog.ab_infos {
         if let Some(key) = row.logical(kind) {
@@ -211,7 +222,12 @@ fn group(catalog: &Catalog, tiers: &[PathBuf; 2], kind: Kind) -> (HashMap<String
             }
             let Ok(bytes) = row.native_bytes(&path) else { bad = true; continue };
             let before = images.len();
-            if matches!(decode(kind, &bytes, &mut images, &mut remaining), Decoded::Invalid) {
+            let start = decode_time.as_ref().map(|_| Instant::now());
+            let result = decode(kind, &bytes, &mut images, &mut remaining);
+            if let (Some(total), Some(start)) = (decode_time.as_deref_mut(), start) {
+                *total = Some(total.unwrap_or_default().saturating_add(start.elapsed()));
+            }
+            if matches!(result, Decoded::Invalid) {
                 bad = true;
                 continue;
             }

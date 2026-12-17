@@ -1,17 +1,18 @@
 //! A target reserves all direct costs before looking at recipes, so an ingredient cannot be
 //! double spent on another material or used both as a fee and as a direct upgrade payment.
 use super::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::{CharCostItem, WorkshopFormula, char_ops, item::Resource};
 use crate::battle::{self, GOLD_ID};
 
 struct Sources(BTreeMap<String,Vec<String>>);
 
 fn drop_index(package: &Package) -> Sources {
-    let mut map = BTreeMap::<String,Vec<String>>::new();
+    let mut map = BTreeMap::<String,BTreeSet<(i64,String)>>::new();
     for (key,row) in package.indexed_records("stage_table","Stages") {
         let Ok(id) = std::str::from_utf8(key) else { continue };
-        if row.bool("IsStoryOnly") == Some(true) || row.i64("ApCost").unwrap_or(0) <= 0 {continue}
+        let ap = row.i64("ApCost").unwrap_or(0);
+        if row.bool("IsStoryOnly") == Some(true) || ap <= 0 {continue}
         let zone = row.str("ZoneId").unwrap_or("");
         let kind = package.enum_name("enum__Torappu_StageType",row.i64("StageType").unwrap_or(0));
         if !(zone.starts_with("main_") || matches!(kind,Some("MAIN"|"DAILY"))) {continue}
@@ -19,15 +20,13 @@ fn drop_index(package: &Package) -> Sources {
         for entry in info.records("DisplayDetailRewards") {
             if !matches!(entry.i64("DropType"),Some(2|3|4)) {continue}
             if let Some(item) = entry.str("Id").filter(|s| !s.is_empty()) {
-                map.entry(item.into()).or_default().push(id.into());
+                map.entry(item.into()).or_default().insert((ap,id.into()));
             }
         }
     }
-    for ids in map.values_mut() {
-        ids.sort();
-        ids.dedup();
-    }
-    Sources(map)
+    Sources(map.into_iter().map(|(item,rows)| {
+        (item,rows.into_iter().map(|(_,id)| id).collect())
+    }).collect())
 }
 
 struct Goal<'a> {
@@ -47,7 +46,8 @@ impl Goal<'_> {
             // Do not show a locked or time-gated source as farmable. Temporary replacements
             // must still contain this item as a repeatable drop, not just as a first reward.
             let Some((stage, None)) = battle::resolve_player_stage_at(self.state,self.package,id,self.now) else {continue};
-            if !stage.drop_entries.iter().any(|entry| entry.item_id == item)
+            if !stage.drop_entries.iter().any(|entry| entry.item_id == item
+                && battle::drop_chance(entry.drop_type, entry.occ_percent) > 0)
                 || !battle::stage_conditions_satisfied(self.state,&stage.unlock_conditions)
                 || !crate::open_server::v3::resource_zone_available(self.state,self.package,&stage.zone_id,self.now)
                 || stage.is_campaign() {continue}
@@ -72,12 +72,14 @@ impl Goal<'_> {
         let mut free = BTreeMap::<String,i64>::new();
         for (id,&n) in &need {free.insert(id.clone(),(self.balance(id)-n).max(0));}
         let mut rows = Vec::new();
+        let mut next_batches = vec![];
         for (id,required) in need {
             let held = self.balance(&id);
             let missing = (required-held).max(0);
             let mut best = 0;
             let mut picked = String::new();
             let mut inputs = BTreeMap::<String,i64>::new();
+            let mut batch = BTreeMap::<String,i64>::new();
             let mut locked = false;
             if missing > 0 {
                 let mut recipes = self.formulas.values().filter(|f| f.item_id == id && f.count > 0)
@@ -104,17 +106,31 @@ impl Goal<'_> {
                         times = times.min(*left/count);
                     }
                     let made = times.checked_mul(formula.count)?;
-                    if made <= best {continue}
+                    if made < best || (made == best && !picked.is_empty()) {continue}
                     best = made;
                     picked = formula.formula_id.clone();
-                    inputs = per.into_iter().map(|(k,n)| (k,n*times)).collect();
+                    inputs = per.iter().filter(|_| times > 0).map(|(k,n)| (k.clone(),n*times)).collect();
+                    batch = per;
                 }
             }
             for (key,n) in &inputs { *free.get_mut(key)? -= *n; }
             let left = (missing-best).max(0);
             let stages = if left > 0 {self.available(&id)} else {vec![]};
+            if left > 0 && !batch.is_empty() { next_batches.push((rows.len(),batch)); }
             rows.push(json!({"id":id,"need":required,"owned":held,"craft":best,"left":left,
                 "formula":picked,"inputs":inputs,"locked":locked && best==0,"stages":stages}));
+        }
+        // Only show deficits after ALL currently craftable batches have reserved their inputs.
+        // Each next-batch hint is an alternative; it never reserves the same future material twice.
+        for (row,recipe) in next_batches {
+            let mut ingredients = Vec::new();
+            for (id,per) in recipe {
+                let missing = per.saturating_sub(*free.get(&id)?);
+                if missing <= 0 {continue}
+                let stages = self.available(&id);
+                ingredients.push(json!({"id":id,"missing":missing,"stages":stages}));
+            }
+            rows[row]["nextInputs"] = Value::Array(ingredients);
         }
         Some(rows)
     }

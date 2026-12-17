@@ -59,6 +59,8 @@ struct Room {
     disbands: bool,
     others_alive: bool,
     has_catalog: bool,
+    #[serde(default)]
+    has_release_baseline: bool,
     global_bans: Vec<String>,
     taken_bands: Vec<String>,
     seats: Vec<Seat>,
@@ -245,8 +247,10 @@ impl Desktop {
                     "等待队友核对版本".to_owned()
                 } else if room.seats.iter().any(|s| !s.issues.is_empty() || !s.client_observed || !s.assets_observed) {
                     "本席已上报，仍需核对队友".to_owned()
+                } else if !room.has_release_baseline {
+                    "各席上报一致，服务缺少完整版本信息，尚不能核实服务端版本".to_owned()
                 } else {
-                    "各席上报版本、活动期次与服务内容包相符".to_owned()
+                    "各席上报版本与服务版本一致，活动期次和内容包匹配".to_owned()
                 };
                 members = members.child(div().flex().flex_col().gap_1().p_2().rounded_md().bg(p.surface)
                     .child(div().text_sm().child(format!("{} 号位{}{} · 第 {} 回合 · {}",

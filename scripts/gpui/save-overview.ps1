@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][int]$ServiceId,
     [Parameter(Mandatory)][int]$ManagePort,
     [Parameter(Mandatory)][string]$ServiceWork,
-    [ValidatePattern('^journey(Inbox[0-9]{1,6}|Gate[A-Za-z0-9_~-]{1,53}|Shop(?:[0-9]{1,6}_[A-Za-z0-9_-]{1,42})?|Target[0-9]{1,19})$')][string]$Journey
+    [ValidatePattern('^journey(Inbox[0-9]{1,6}|Gate[A-Za-z0-9_~-]{1,53}|Shop(?:[0-9]{1,6}_[A-Za-z0-9_-]{1,42})?|Target[0-9]{1,19})$')][string]$Journey,
+    [ValidatePattern('\A[0-9a-f]{16}\z')][string]$TraceId
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -25,8 +26,12 @@ try {
         $view.json | ConvertTo-Json -Compress -Depth 32
         return
     }
+    $trace = if ($TraceId -cmatch '\A[0-9a-f]{16}\z') {
+        @{version=1;id=$TraceId;httpWallUs=$null;desktopJsonUs=$null;projectionUs=$null;partitions=@{}}
+    }
+    $readStarted = if ($null -ne $trace) { [Diagnostics.Stopwatch]::GetTimestamp() }
     try {
-        $row = Invoke-DesktopManageRequest $session 'players/1/partitions/status'
+        $row = Invoke-DesktopManageRequest $session 'players/1/partitions/status' -SaveTiming $trace
         if ($row.uid -cne '1' -or $row.key -cne 'status' -or $null -eq $row.json) {
             throw '玩家状态未返回或与当前存档不符，请刷新核对。'
         }
@@ -34,12 +39,21 @@ try {
     }
     catch {
         if ($_.Exception.Message -cne '管理查询失败：HTTP 404') { throw }
-        @{found=$false;source='live'} | ConvertTo-Json -Compress
+        $missing = @{found=$false;source='live'}
+        if ($null -ne $trace) {
+            $trace.httpWallUs = Get-DesktopReadMicros $readStarted
+            $missing['readTrace'] = $trace
+        }
+        $missing | ConvertTo-Json -Compress
         return
     }
-    $parts = Invoke-DesktopManageReads $session @('troop','inventory','buildingOverview','rlv2Overview','shop','replayIndex','gachaHistory','strongholdOverview')
+    $parts = Invoke-DesktopManageReads $session @('troop','inventory','buildingOverview','rlv2Overview','shop','replayIndex','gachaHistory','strongholdOverview') -SaveTiming $trace
     # Keep the eight-request parallel ceiling. Old servers may not have this optional view.
-    $journeyData = (Invoke-DesktopManageReads $session @('journeyOverview'))['journeyOverview']
+    $journeyData = (Invoke-DesktopManageReads $session @('journeyOverview') -SaveTiming $trace)['journeyOverview']
+    $projectionStarted = if ($null -ne $trace) {
+        $trace.httpWallUs = Get-DesktopReadMicros $readStarted
+        [Diagnostics.Stopwatch]::GetTimestamp()
+    }
     $stronghold = $parts['strongholdOverview']
     $troop = $parts['troop']
     $chars = $troop.chars
@@ -114,11 +128,16 @@ try {
     $shopStatus = $parts['shop']
     $savedReplays = if ($parts.ContainsKey('replayIndex')) { ,@($parts['replayIndex']) }
     $drawHistory = if ($parts.ContainsKey('gachaHistory')) { ,@($parts['gachaHistory']) }
-    [ordered]@{
+    $overview = [ordered]@{
         found=$true; journey=$journeyData; source='live'; uid='1'; name=$status.nickName; level=$status.level;
         gold=$status.gold; orundum=$status.diamondShard; ap=$status.ap; stage=$status.mainStageProgress;
         operatorCount=if ($null -ne $chars) {@($chars.PSObject.Properties).Count} else {$null};
         exp=$status.exp; maxAp=$status.maxAp; socialPoint=$status.socialPoint; recruitLicense=$status.recruitLicense;
         operators=$operators; items=$items; squads=$squads; drawHistory=$drawHistory; replays=$savedReplays; shopStatus=$shopStatus; rogue=$rogue; building=$building; stronghold=$stronghold
-    } | ConvertTo-Json -Compress -Depth 40
+    }
+    if ($null -ne $trace) {
+        $trace.projectionUs = Get-DesktopReadMicros $projectionStarted
+        $overview['readTrace'] = $trace
+    }
+    $overview | ConvertTo-Json -Compress -Depth 40
 } finally { $session.Client.Dispose() }
