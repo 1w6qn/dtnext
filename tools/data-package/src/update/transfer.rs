@@ -110,7 +110,7 @@ pub(super) fn download(
     size: u64,
     stamp: &str,
     retries: u32,
-) -> Result<String> {
+) -> Result<(String, Option<String>)> {
     let url = Url::parse(url).context("资源下载地址无效")?;
     ensure!(
         matches!(url.scheme(), "https" | "http")
@@ -124,20 +124,21 @@ pub(super) fn download(
     let tag = parent.join(format!(".download-{key}.etag"));
     let hashed = row["meta"].as_u64().unwrap_or(0) & 1 == 0;
     for attempt in 0..=retries {
-        let result = (|| -> Result<String> {
+        let result = (|| -> Result<_> {
             fetch(client, &url, &part, &tag, size, hashed)?;
             let mut bytes = Vec::with_capacity(size as usize);
-            File::open(&part)?.take(size + 1).read_to_end(&mut bytes)?;
+            let file = File::open(&part)?;
+            (&file).take(size + 1).read_to_end(&mut bytes)?;
             if let Err(error) = validate_bundle_bytes(&bytes, row) {
                 discard(&part, &tag)?;
                 return Err(error);
             }
             fs::rename(&part, dest).context("提交已校验的下载缓存")?;
             let _ = fs::remove_file(&tag);
-            Ok(resources::sha256(&bytes))
+            Ok((resources::sha256(&bytes), super::installed_index::stamp(&file)))
         })();
         match result {
-            Ok(hash) => return Ok(hash),
+            Ok(result) => return Ok(result),
             Err(e) if attempt == retries => return Err(e.context("下载未完成，旧发布仍可使用")),
             Err(_) => std::thread::sleep(Duration::from_secs(1 << attempt)),
         }

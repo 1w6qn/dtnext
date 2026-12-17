@@ -16,7 +16,7 @@ pub async fn prepare(config: Option<&ResourceUpdateConfig>, pinned: Option<&str>
         let root = PathBuf::from(&config.root);
         let id = id.to_owned();
         return tokio::task::spawn_blocking(move || {
-            let release = OpenedRelease::for_startup(&root, &id).context("load pinned resource release")?;
+            let release = OpenedRelease::open_local(&root, &id, None).context("load pinned resource release")?;
             tracing::info!(release = %id, "pinned resource release loaded; startup updater skipped");
             Ok(Some(release))
         }).await.context("join pinned resource startup worker")?;
@@ -34,7 +34,7 @@ fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<OpenedReleas
     let root = Path::new(&config.root);
     // 更新失败只能使用调用更新器之前已打开的版本，不能信任失败进程留下的新指针。
     let previous = resources::current_id_if_present(root)?;
-    let open = |id: &str| OpenedRelease::for_startup(root, id);
+    let open = |id: &str| OpenedRelease::open_local(root, id, None);
     let mut release = previous.as_deref().map(open).transpose()?;
     if config.on_start {
         match run_updater(config) {
@@ -142,9 +142,10 @@ pub async fn prepare_candidate(
         anyhow::ensure!(output.status.success(), "resource preparation failed ({})", output.status);
         let report: Value = dtnext_json::from_slice(&output.stdout).context("parse updater preparation report")?;
         let id = report["candidate"]["release"].as_str().context("updater did not report a candidate release")?;
-        let candidate = resources::load_release(&root, id)
-            .context("verify candidate in resource_update.root (must match the updater's root)")?;
-        Ok::<_, anyhow::Error>((report, candidate))
+        // prepare 已完整校验候选发布。这里只确认服务端能从配置的资源库加载同一版本。
+        let candidate = OpenedRelease::open_local(&root, id, None)
+            .context("load candidate in resource_update.root (must match the updater's root)")?;
+        Ok::<_, anyhow::Error>((report, candidate.release))
     }).await.context("join resource preparation worker")??;
 
     PackageSource::select(cli_package, configured_package, Some(&candidate))?;

@@ -409,7 +409,7 @@ fn fetch_record(
     ensure!(
         bundle.version() == r.version
             && bundle.dependencies() == &r.dependencies
-            && bundle.digest()? == r.sha256,
+            && serde_json::to_vec(&bundle)? == artifact,
         "artifact is not the declared canonical bundle"
     );
     Ok(Installed {

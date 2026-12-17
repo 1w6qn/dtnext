@@ -158,6 +158,9 @@ pub fn report(
         dll_sha256: format!("{:x}", Sha256::digest(dll)),
     };
     let (build, coverage) = std::thread::scope(|scope| -> Result<_> {
+        if !json && baseline.is_none() {
+            return Ok((None, collect(md, view)));
+        }
         let worker = std::thread::Builder::new().spawn_scoped(scope, fingerprints);
         let coverage = collect(md, view);
         let build = match worker {
@@ -166,7 +169,7 @@ pub fn report(
                 .map_err(|_| anyhow::anyhow!("计算文件指纹失败"))?,
             Err(_) => fingerprints(),
         };
-        Ok((build, coverage))
+        Ok((Some(build), coverage))
     })?;
     let Coverage {
         metrics,
@@ -178,7 +181,8 @@ pub fn report(
         validation,
     } = coverage;
     let comparison = baseline
-        .map(|path| compare(path, md.version(), &build, &metrics, &images, &layout))
+        .zip(build.as_ref())
+        .map(|(path, build)| compare(path, md.version(), build, &metrics, &images, &layout))
         .transpose()?;
     if json {
         let report = json!({
@@ -191,10 +195,6 @@ pub fn report(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("metadata v{}  结构问题 {}", md.version(), validation.len());
-        println!(
-            "metadata SHA-256 {}\nDLL SHA-256 {}",
-            build.metadata_sha256, build.dll_sha256
-        );
         if let Some(diff) = comparison {
             println!("基线差异 {}", serde_json::to_string_pretty(&diff)?);
         }

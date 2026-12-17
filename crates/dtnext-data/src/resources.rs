@@ -349,8 +349,8 @@ pub fn current_id_if_present(root: &Path) -> Result<Option<String>> {
 }
 
 impl OpenedRelease {
-    /// 本机不可变发布在安装时已验过载荷。启动只核对清单、文件存在性和加载结构。
-    pub fn for_startup(root: &Path, id: &str) -> Result<Self> {
+    /// 本机不可变发布在安装时已验过载荷。按需打开指定表，服务端传 None 加载全部。
+    pub fn open_local(root: &Path, id: &str, tables: Option<&[&str]>) -> Result<Self> {
         validate_release_id(id)?;
         let dir = root.join("releases").join(id);
         let manifest = read_release_manifest(&dir, id)?;
@@ -359,7 +359,7 @@ impl OpenedRelease {
                 bail!("missing resource file: {name}");
             }
         }
-        load_release_dir(dir, id, manifest)
+        load_release_dir(dir, id, manifest, tables)
     }
 
     pub fn current_if_present(root: &Path) -> Result<Option<Self>> {
@@ -509,10 +509,12 @@ pub fn parse_release_manifest(bytes: &[u8], id: &str) -> Result<Manifest> {
 fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
     let manifest = read_release_manifest(&root, id)?;
     verify_release_files(&root, &manifest.files)?;
-    load_release_dir(root, id, manifest)
+    load_release_dir(root, id, manifest, None)
 }
 
-fn load_release_dir(root: PathBuf, id: &str, manifest: Manifest) -> Result<OpenedRelease> {
+fn load_release_dir(
+    root: PathBuf, id: &str, manifest: Manifest, tables: Option<&[&str]>,
+) -> Result<OpenedRelease> {
     let package = if let Some(package) = &manifest.package {
         let package_manifest = crate::manifest::PackageManifest::load(&root.join(package))?;
         let mut references = vec![package_manifest.schema_file()];
@@ -528,7 +530,7 @@ fn load_release_dir(root: PathBuf, id: &str, manifest: Manifest) -> Result<Opene
                 bail!("unlisted file referenced by resource package: {file}");
             }
         }
-        let mut loaded = crate::Package::from_manifest(root.join(package), package_manifest, None)?;
+        let mut loaded = crate::Package::from_manifest(root.join(package), package_manifest, tables)?;
         loaded.release = Some(ReleaseIdentity {
             release_id: id.to_owned(),
             res_version: manifest.res_version.clone(),

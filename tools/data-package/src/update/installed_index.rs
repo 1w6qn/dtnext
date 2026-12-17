@@ -92,7 +92,7 @@ impl Index {
 }
 
 #[cfg(windows)]
-fn stamp(file: &File) -> Option<String> {
+pub(super) fn stamp(file: &File) -> Option<String> {
     use std::{mem::size_of, os::windows::io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO, FILE_ID_INFO,
@@ -129,7 +129,7 @@ fn stamp(file: &File) -> Option<String> {
 }
 
 #[cfg(unix)]
-fn stamp(file: &File) -> Option<String> {
+pub(super) fn stamp(file: &File) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let m = file.metadata().ok()?;
     Some(format!(
@@ -145,6 +145,6 @@ fn stamp(file: &File) -> Option<String> {
 }
 
 #[cfg(not(any(windows, unix)))]
-fn stamp(_: &File) -> Option<String> {
+pub(super) fn stamp(_: &File) -> Option<String> {
     None
 }

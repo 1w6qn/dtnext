@@ -134,7 +134,7 @@ cargo xtask run il2cpp-metadata diagnose --limit 20 --json
 `images` 按元数据顺序列出，`slot` 是注册表的原始槽位。模块名称必须双向唯一，排序后的序号不能当作镜像号。
 `moduleIssues` 记录原始槽位及原因。镜像名匹配成功时，方法表仍可能缺少磁盘数据。
 
-`coverage` 另有两个可选参数。
+普通文本输出跳过元数据和 DLL 的整文件哈希。需要输入文件指纹时使用 `--json`。另有两个可选参数。
 
 - `--baseline` 读取同一元数据版本的历史 JSON。两份输入文件的 SHA-256 都匹配时 `sameBuild` 为真，旧报告缺少指纹时为 `null`。计数差值为当前减基线，镜像按唯一名称比较状态。缺少布局统计时 `fieldLayoutDeltas` 为 `null`。请勿将输出重定向到基线文件。
 - `--profile` 按[桥的成员清单](../bridge/model-members.json)核对类型直接声明的公开实例字段或零参数 getter。按组查看 `members` 中的缺失、重名或不可读项。此项只核对声明，无法证明运行时行为。

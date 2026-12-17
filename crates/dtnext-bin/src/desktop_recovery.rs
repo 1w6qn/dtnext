@@ -81,17 +81,19 @@ fn lease(work: &Path, name: &str) -> Result<File> {
     Ok(file)
 }
 
-fn player(path: &Path) -> Result<(u64, Vec<u8>)> {
+fn player(path: &Path) -> Result<Option<(u64, Vec<u8>)>> {
     same_file(path)?;
     same_file(&path.with_extension("redb.format"))?;
-    let (seq, parts) = committed_local_player(path)?.context("此档还没有已提交的普通玩家数据")?;
+    let Some((seq, parts)) = committed_local_player(path)? else {
+        return Ok(None);
+    };
     let mut state = PlayerState::from_parts(parts)?;
     let raw = state.storage_bytes();
     ensure!(
         !raw.is_empty() && raw.len() <= LIMIT,
         "存档超过 8 MiB 备份限制"
     );
-    Ok((seq, raw))
+    Ok(Some((seq, raw)))
 }
 
 /// Only a byte-identical committed snapshot may inherit this content identity.
@@ -101,12 +103,9 @@ pub(super) fn stamp(work: &Path, maxed: bool, release: &str, package: &str) -> R
     if !path.try_exists()? {
         return Ok(());
     }
-    same_file(&path)?;
-    same_file(&path.with_extension("redb.format"))?;
-    if committed_local_player(&path)?.is_none() {
+    let Some((seq, raw)) = player(&path)? else {
         return Ok(());
-    }
-    let (seq, raw) = player(&path)?;
+    };
     let meta = json!({"schema":1,"packageHash":package,"release":release,"sequence":seq,
         "checksum":sha256(&raw),"at":now()?.as_secs()});
     let pending = work.join(format!(".commit-{}.tmp", now()?.as_nanos()));
@@ -120,7 +119,7 @@ pub(super) fn stamp(work: &Path, maxed: bool, release: &str, package: &str) -> R
 }
 
 fn write_backup(work: &Path, db: &Path) -> Result<Value> {
-    let (seq, raw) = player(db)?;
+    let (seq, raw) = player(db)?.context("此档还没有已提交的普通玩家数据")?;
     let checksum = sha256(&raw);
     let proof: Option<Value> = payload(&work.join(STAMP), 4096)
         .ok()
@@ -154,7 +153,7 @@ fn write_backup(work: &Path, db: &Path) -> Result<Value> {
     let archive = staging.join("player.bin");
     create(&archive, &raw)?;
     ensure!(
-        sha256(&payload(&archive, LIMIT)?) == checksum,
+        payload(&archive, LIMIT)? == raw,
         "写后校验失败，未发布此备份"
     );
     create(&staging.join("index.json"), &serde_json::to_vec(&meta)?)?;

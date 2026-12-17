@@ -12,6 +12,7 @@ use std::{
     fs::{self, File},
     io::{Cursor, Read},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use crate::roster::{OperatorPool, Roster};
@@ -86,7 +87,7 @@ pub struct Entry {
 #[derive(Debug)]
 pub(crate) struct LevelBlob {
     data: Vec<u8>,
-    pub hash: String,
+    hash: OnceLock<String>,
 }
 
 pub struct Catalog {
@@ -164,18 +165,25 @@ fn same_bundle(left: &Value, right: &Value) -> bool {
 // The full workspace enables serde_json/preserve_order whereas the standalone
 // binary may not. Accept only the exact metadata or its canonical sorted form.
 // Never drop fields or weaken the independent bundle length/hash checks.
-fn metadata_stamps(meta:&Value)->[String;2] {
-    let mut sorted=meta.clone();
-    sorted.sort_all_objects();
-    [meta,&sorted].map(|value|sha256(&serde_json::to_vec(value).expect("JSON value")))
+fn metadata_stamps(meta: &Value) -> impl Iterator<Item = String> {
+    let bytes = serde_json::to_vec(meta).expect("JSON value");
+    let canonical = std::iter::once_with(move || {
+        let mut sorted = meta.clone();
+        sorted.sort_all_objects();
+        serde_json::to_vec(&sorted).expect("JSON value")
+    });
+    std::iter::once(sha256(&bytes))
+        .chain(canonical.filter(move |b| *b != bytes).map(|b| sha256(&b)))
 }
 
 fn verified_history(
     root: &Path,
+    active_id: &str,
+    active_hash: &str,
     active: &BTreeMap<String, Value>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut stamps = BTreeMap::<String, BTreeSet<String>>::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeSet::from([active_hash.to_owned()]);
     let Ok(dirs) = fs::read_dir(root.join("releases")) else {
         return stamps;
     };
@@ -183,7 +191,7 @@ fn verified_history(
         let Some(id) = dir.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if id == active_id || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             continue;
         }
         let Ok(m) = resources::read_release_manifest(&dir.path(), &id) else {
@@ -265,7 +273,7 @@ fn cached(
     root: &Path,
     stem: &str,
     meta: &Value,
-    known: Option<&BTreeSet<String>>,
+    known: impl FnOnce(&str) -> bool,
 ) -> Result<Option<Vec<u8>>> {
     let p = root.join(format!("anon_{stem}.dat"));
     let mark = p.with_extension("json");
@@ -274,7 +282,7 @@ fn cached(
     }
     let saved: Value = dtnext_json::from_slice(&local(root, &mark, 4096)?)?;
     let stamp = saved["metadata"].as_str().context("缓存缺少来源戳")?;
-    if !metadata_stamps(meta).iter().any(|s|s==stamp) && !known.is_some_and(|s| s.contains(stamp)) {
+    if !metadata_stamps(meta).any(|s| s == stamp) && !known(stamp) {
         return Ok(None);
     }
     let bytes = local(root, &p, BUNDLE_LIMIT)?;
@@ -523,9 +531,10 @@ impl Catalog {
     }
     pub(crate) fn open_with_mode(settings: Settings<'_>, maxed: bool) -> Result<Self> {
         ensure!(!maxed || settings.roster.is_none(), "满配试算与自有阵容不能同时使用");
-        let r = match settings.release {
-            Some(id) => resources::load_release(settings.resources, id)?,
-            None => resources::load_current(settings.resources)?,
+        let id = match settings.release {
+            Some(id) => id.to_owned(),
+            None => resources::current_id_if_present(settings.resources)?
+                .context("missing resource current pointer")?,
         };
         let mut tables = vec![
             "character_table",
@@ -541,18 +550,22 @@ impl Catalog {
         if settings.rogue {
             tables.push("roguelike_topic_table")
         }
-        let pkg = Package::open_tables(r.package_path().context("当前发布缺少内容包")?, &tables)?;
+        let opened = resources::OpenedRelease::open_local(settings.resources, &id, Some(&tables))?;
+        let r = opened.release;
+        let pkg = opened.package.context("当前发布缺少内容包")?;
         let version = r
             .manifest
             .res_version
             .as_ref()
             .context("当前发布没有资源版本")?
             .clone();
+        let active_hash = r
+            .manifest
+            .files
+            .get("hot_update_list.json")
+            .context("资源清单未绑定发布")?;
         let manifest = read_file(&r.root.join("hot_update_list.json"), LIST_LIMIT)?;
-        ensure!(
-            r.manifest.files.get("hot_update_list.json") == Some(&sha256(&manifest)),
-            "资源清单未绑定发布"
-        );
+        ensure!(sha256(&manifest) == *active_hash, "资源清单未绑定发布");
         let active = entries(&manifest)?;
         let install = settings.game.map(Installed::open).transpose()?;
         let cache = settings.cache.canonicalize().ok();
@@ -576,12 +589,16 @@ impl Catalog {
             if blob.is_none()
                 && let Some(cache) = &cache
             {
-                blob = cached(cache, stem, meta, None)?;
+                blob = cached(cache, stem, meta, |stamp| {
+                    historical
+                        .get_or_insert_with(|| {
+                            verified_history(settings.resources, &r.id, active_hash, &active)
+                        })
+                        .get(stem)
+                        .is_some_and(|known| known.contains(stamp))
+                })?;
                 if blob.is_none() && cache.join(format!("anon_{stem}.dat")).is_file() {
-                    let stamps = historical
-                        .get_or_insert_with(|| verified_history(settings.resources, &active));
-                    blob = cached(cache, stem, meta, stamps.get(stem))?;
-                    inventory.stale += usize::from(blob.is_none());
+                    inventory.stale += 1;
                 }
                 inventory.from_cache += usize::from(blob.is_some());
             }
@@ -610,9 +627,8 @@ impl Catalog {
                     continue;
                 }
                 let name = a.name.to_ascii_lowercase();
-                let hash = sha256(bytes);
                 if let Some(prev) = levels.get(&name) {
-                    ensure!(prev.hash == hash, "同名关卡内容冲突: {name}");
+                    ensure!(prev.data.as_slice() == bytes, "同名关卡内容冲突: {name}");
                     continue;
                 }
                 total_bytes += bytes.len();
@@ -624,7 +640,7 @@ impl Catalog {
                     name,
                     LevelBlob {
                         data: bytes.to_vec(),
-                        hash,
+                        hash: OnceLock::new(),
                     },
                 );
             }
@@ -769,7 +785,7 @@ impl Catalog {
             version: self.version.clone(),
             stage: entry.id.clone(),
             asset: entry.asset.clone(),
-            level_hash: l.hash.clone(),
+            level_hash: l.hash.get_or_init(|| sha256(&l.data)).clone(),
             roster_hash: self.roster.hash.clone(),
             variant: None,
         };

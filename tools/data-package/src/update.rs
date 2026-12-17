@@ -450,23 +450,39 @@ fn get(client: &Client, url: &str, limit: u64, retries: u32) -> Result<Vec<u8>> 
 }
 
 fn valid_bundle(path: &Path, size: u64, stamp: &str) -> Result<bool> {
-    match fs::metadata(path) {
-        Ok(meta) if meta.len() == size => {
-            let sidecar = path.with_extension("json");
-            let saved: Value = match fs::read(sidecar)
-                .ok()
-                .and_then(|b| dtnext_json::from_slice(&b).ok())
-            {
-                Some(saved) => saved,
-                None => return Ok(false),
-            };
-            Ok(saved["metadata"].as_str() == Some(stamp)
-                && saved["sha256"].as_str() == Some(resources::sha256(&fs::read(path)?).as_str()))
-        }
-        Ok(_) => Ok(false),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e.into()),
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let sidecar = path.with_extension("json");
+    let Some(mut saved) = installed::read_file(&sidecar, 4096)
+        .ok()
+        .and_then(|b| dtnext_json::from_slice::<Value>(&b).ok())
+    else {
+        return Ok(false);
+    };
+    if file.metadata()?.len() != size || saved["metadata"] != stamp || !saved["sha256"].is_string() {
+        return Ok(false);
     }
+    let identity = installed_index::stamp(&file);
+    if identity.is_some() && saved["fileStamp"].as_str() == identity.as_deref() {
+        return Ok(true);
+    }
+    let mut hash = sha2::Sha256::new();
+    if std::io::copy(&mut (&file).take(size + 1), &mut hash)? != size
+        || saved["sha256"] != format!("{:x}", hash.finalize())
+    {
+        return Ok(false);
+    }
+    if let Some(identity) = identity {
+        if installed_index::stamp(&file).as_ref() != Some(&identity) {
+            return Ok(false);
+        }
+        saved["fileStamp"] = Value::String(identity);
+        write_atomic(&sidecar, &serde_json::to_vec(&saved)?)?;
+    }
+    Ok(true)
 }
 
 fn validate_bundle_bytes(bytes: &[u8], bundle: &Value) -> Result<()> {

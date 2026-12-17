@@ -259,11 +259,11 @@ fn cache_bundles(
         let stamp = resources::sha256(&serde_json::to_vec(bundle)?);
         if !valid_bundle(&dest, size, &stamp)? {
             let url = format!("{}/{file}", assets.trim_end_matches('/'));
-            let digest = transfer::download(client, &url, &dest, bundle, size, &stamp, retries)?;
+            let (digest, identity) = transfer::download(client, &url, &dest, bundle, size, &stamp, retries)?;
             write_atomic(
                 &dest.with_extension("json"),
                 &serde_json::to_vec(&serde_json::json!({
-                    "metadata": stamp, "sha256": digest
+                    "metadata": stamp, "sha256": digest, "fileStamp": identity
                 }))?,
             )?;
             count += 1;

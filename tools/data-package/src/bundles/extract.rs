@@ -3,7 +3,6 @@ use std::path::Path;
 
 use anyhow::{bail, Result};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use super::{collect_dat_files, kind_of, read_dat_entry, unityfs};
 use crate::hex;
@@ -12,7 +11,6 @@ use crate::hex;
 struct AssetMeta {
     name: String,
     len: usize,
-    sha256: String,
     kind: &'static str,
     head_hex: String,
     file: String,
@@ -70,12 +68,9 @@ pub(crate) fn extract(input: &Path, output: &Path, limit_bundles: Option<usize>)
             let safe = sanitize(&asset.name);
             let file = dir.join(format!("{safe}.bin"));
             fs::write(&file, &asset.script)?;
-            let mut hasher = Sha256::new();
-            hasher.update(&asset.script);
             metas.push(AssetMeta {
                 name: asset.name,
                 len: asset.script.len(),
-                sha256: hex::encode(&hasher.finalize()),
                 kind: kind_of(&asset.script),
                 head_hex: hex::prefix(&asset.script, 16),
                 file: format!("raw/{stem}/{safe}.bin").replace('\\', "/"),

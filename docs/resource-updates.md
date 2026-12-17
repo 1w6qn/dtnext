@@ -103,7 +103,7 @@ cargo xtask run server --config config/dtnext.toml --resource-release "<候选�
 - `version_url` 和含 `{resVersion}` 的 `assets_url` 可配置，便于使用受信任镜像。
 - `client_version` 可固定兼容版本；样例固定国服 Windows `2.8.01`。官方客户端版本变化时先核对 schema，再调整配置。
 - 清单 `totalSize` 是 ZIP 长度，`abSize` 是解压后的 bundle 长度。完整 MD5 存在且 `meta&1 == 0` 时校验 MD5；anon 的四位短令牌不是完整 MD5。文件名中的 32hex 也不是下载内容 MD5。
-- 所有下载校验 ZIP 单条目、大小及 CRC；缓存 sidecar 同时绑定清单条目的元数据和本地 SHA-256。缓存不完整或摘要不符时重新下载。
+- 下载时校验 ZIP 单条目、大小及 CRC。缓存记录绑定清单条目、文件标识、变更时间、写入时间、长度和 SHA-256。文件身份与时间均未变时跳过整包读取，无法确认时复算摘要，内容不符则重新下载。
 - 必须包含工具白名单全部 63 张表，FBO 表必须有匹配 schema 并成功生成容器索引，之后执行 `verify` 和实际 `Package::open`。缺表／缺 schema 不发布半个包。
 - 下载模式在清单和 schema 摘要都未变化时复用已校验的 Excel 内容包。从 PC 安装目录准备还要匹配客户端版本、清单来源（出厂或热更）和实际选中表包的 SHA-256；旧缓存首次会重建。准备结束前再次核对来源，缺包、解析失败或读取期间换包均不发布。准备候选时仍会读取并校验本次的辅助 JSON。资源发布 ID 由完整 manifest 的 SHA-256 决定，相同输入得到相同发布。
 
