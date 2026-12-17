@@ -1,5 +1,46 @@
 use super::*;
 
+/// A new read may remove completed goals or reorder the rest. Never restore by row number.
+#[derive(Clone)]
+pub(super) struct GoalKey {
+    pub(super) instance: u64,
+    base: String,
+    active: String,
+    content: String,
+    kind: String,
+    id: String,
+    to: i64,
+}
+
+impl GoalKey {
+    fn find(&self, data: &Value) -> Option<usize> {
+        if data["instance"].as_u64() != Some(self.instance)
+            || data["base"] != self.base.as_str() || data["active"] != self.active.as_str()
+            || data["contentHash"] != self.content.as_str() { return None; }
+        list(&data["goals"]).iter().position(|entry| entry["kind"] == self.kind.as_str()
+            && entry["id"] == self.id.as_str() && entry["to"].as_i64() == Some(self.to))
+    }
+}
+
+impl JourneyView {
+    pub(super) fn material_goal(&self) -> Option<GoalKey> {
+        if self.section != Section::Materials || (self.selected.is_none() && self.goal.is_some()) {
+            return self.goal.clone();
+        }
+        let data = self.response.as_ref()?;
+        let goal = list(&data["goals"]).get(self.selected.unwrap_or(0))?;
+        Some(GoalKey {
+            instance: self.target?,
+            base: data["base"].as_str()?.to_owned(),
+            active: data["active"].as_str()?.to_owned(),
+            content: data["contentHash"].as_str()?.to_owned(),
+            kind: goal["kind"].as_str()?.to_owned(),
+            id: goal["id"].as_str()?.to_owned(),
+            to: goal["to"].as_i64()?,
+        })
+    }
+}
+
 fn goal_title(catalog: &DisplayCatalog, goal: &Value) -> String {
     let to = count(&goal["to"]);
     let id = goal["id"].as_str().unwrap_or("");
@@ -55,7 +96,7 @@ impl Desktop {
             })))
             .child(op.presentation(catalog).0.to_owned())
             .child(button("goal-refresh","重算",false,true).on_click(cx.listener(move |ui,_,_,cx| {
-                ui.inspect_operator_costs(instance,cx);
+                ui.request_player_view(format!("journeyTarget{instance}"),cx);
             }))));
         if data["instance"].as_u64() != Some(instance) || data["active"].as_str() != Some(op.active_id())
             || data["base"].as_str() != Some(op.id.as_str()) || data["contentHash"].as_str().is_none()
@@ -64,13 +105,22 @@ impl Desktop {
         }
         let goals = list(&data["goals"]);
         if goals.is_empty() {return panel.child("当前形态没有可读取的下一档技能或模组目标。")}
-        let index = v.selected.unwrap_or(0).min(goals.len()-1);
-        let goal = &goals[index];
+        let index = v.selected.unwrap_or_else(|| match &v.goal {
+            Some(key) => key.find(data).unwrap_or(usize::MAX),
+            None => 0,
+        });
         let choices = goals.iter().enumerate().map(|(i,g)| (i,goal_title(catalog,g))).collect();
-        panel = panel.child(div().flex().child(picker("goal-choice",goal_title(catalog,goal),
+        let title = goals.get(index).map(|g| goal_title(catalog,g)).unwrap_or_else(|| "重新选择材料目标".into());
+        let epoch = v.epoch;
+        panel = panel.child(div().flex().child(picker("goal-choice",title,
             choices,index,Some(lib.display_revision()),cx,move |lib,i| {
-                if lib.journey.target == Some(instance) {lib.journey.selected = Some(i);}
+                if lib.journey.target == Some(instance) && lib.journey.epoch == epoch {
+                    lib.journey.selected = Some(i);
+                }
             })));
+        let Some(goal) = goals.get(index) else {
+            return panel.child("原目标已完成或发生变化，请重新选择。");
+        };
         for note in list(&goal["blockers"]).iter().filter_map(Value::as_str) {
             panel = panel.child(div().text_color(p.warning).child(note.to_owned()));
         }
