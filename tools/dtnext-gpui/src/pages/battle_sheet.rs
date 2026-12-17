@@ -31,6 +31,7 @@ pub(crate) struct Sheet {
     alternatives: Vec<Value>,
     locked: Vec<(usize,usize,&'static str)>,
     end_tick: u64,
+    lock_tick: u64,
     diagnostic: Option<String>,
 }
 
@@ -131,7 +132,9 @@ impl Sheet {
             lines.extend(steps.iter().take(768).map(|cue| cue.label.clone()));
             if steps.len() > 768 { lines.push("完整操作请查看报告目录中的 report.json。".into()); }
             format!("击杀 {}/{}　漏敌 {}　阵亡 {}　部署 {}　开技 {}",
-                outcome["kills"], outcome["expected"], outcome["leaked"], outcome["deaths"], deploys.len(), skills.len())
+                outcome["kills"], outcome["expected"], outcome["leaked"], outcome["deaths"],
+                deploys.len()+plan["observation"]["committed"].as_array().map_or(0,Vec::len),
+                skills.len()+plan["observation"]["skills"].as_array().map_or(0,Vec::len))
         } else {
             ensure!(quality.is_none(), "未提供方案，不能标为已通过");
             v["hint"].as_str().or_else(|| {
@@ -151,8 +154,9 @@ impl Sheet {
             else if plan.is_null() { "没有执行游戏操作；可调整资源或预算后重试。" }
             else { "离线模型 · 未经真实客户端复验" }.to_owned();
         let leak = &v["review"]["first_leak"];
+        let goal=leak["goal"].as_array().filter(|v|v.len()==2).map_or_else(String::new,|tile|format!(" · 终点 ({},{})",tile[0],tile[1]));
         let diagnostic = leak["tick"].as_u64().map(|tick| format!(
-            "首漏 {:02}:{:02}+{:02}（第 {tick} 帧）· 费用 {} · 空位 {} · 剩余生命 {}。{}",
+            "首漏 {:02}:{:02}+{:02}（第 {tick} 帧）{goal} · 费用 {} · 空位 {} · 敌人剩余生命 {}。{}",
             tick/fps/60,tick/fps%60,tick%fps,leak["dp"],leak["slots"],leak["hp"],
             leak["advice"].as_str().unwrap_or("先看漏敌前的部署。")));
         if let Some(msg) = &diagnostic {lines.insert(0,msg.clone());}
@@ -165,7 +169,8 @@ impl Sheet {
             cells, steps, rechecked: false, editable: false, diff: None, edit_error: None,
             guide: v["guide"].as_array().cloned().unwrap_or_default(),
             alternatives: v["review"]["alternatives"].as_array().filter(|arr| arr.len()<=2048).cloned().unwrap_or_default(),
-            end_tick: plan["outcome"]["tick"].as_u64().unwrap_or(0), diagnostic, locked }, lines))
+            end_tick: plan["outcome"]["tick"].as_u64().unwrap_or(0),
+            lock_tick: plan["observation"]["tick"].as_u64().unwrap_or(0), diagnostic, locked }, lines))
     }
 
     fn edit_controls(&self,cue:&Cue,p:Palette,cx:&Context<Desktop>)->Div {
@@ -208,8 +213,20 @@ impl Sheet {
         let mut line=div().flex().flex_wrap().items_center().gap_2();
         for (key,delta) in [("plan-less-30",-30i64),("plan-less-1",-1),("plan-more-1",1),("plan-more-30",30)]{
             let target=tick.saturating_add_signed(delta);
-            line=line.child(button(key,format!("{delta:+} 帧"),false,target>0 && target<=self.end_tick).small().ghost()
-                .on_click(cx.listener(move|ui,_,_,cx|ui.move_plan_step(tick,vec!["--tick".into(),target.to_string()],cx))));
+            let preview = self.guide.iter().find(|g|g["tick"]==tick).and_then(|op| {
+                if delta>=0 {return None}
+                let have=op["earlier_dp"][delta.unsigned_abs().to_string()].as_u64()?;
+                let need=op["cost"].as_u64()?;
+                (have<need).then(||format!("提前 {} 帧时只有 {have} 费，需要 {need} 费。",delta.unsigned_abs()))
+            });
+            let conflict=self.steps.iter().any(|other|other.tick==target);
+            let label=if preview.is_some() {format!("{delta:+} 帧 · 缺费")} else if conflict {format!("{delta:+} 帧 · 冲突")} else {format!("{delta:+} 帧")};
+            line=line.child(button(key,label,false,target>self.lock_tick && target<=self.end_tick).small().ghost()
+                .on_click(cx.listener(move|ui,_,_,cx|{
+                    if conflict {ui.reject_plan_edit("这一帧已有动作，请错开一帧。",cx);}
+                    else if let Some(reason)=&preview {ui.reject_plan_edit(reason,cx);}
+                    else {ui.move_plan_step(tick,vec!["--tick".into(),target.to_string()],cx);}
+                })));
         }
         pane.child(line.child(button("plan-lock","锁到这一步续算",false,tick<self.end_tick).small().outline()
             .on_click(cx.listener(move|ui,_,_,cx|ui.lock_plan_prefix(tick,cx))))
@@ -234,7 +251,7 @@ impl Sheet {
             let mut n = 0;
             let editing = self.steps.get(index).filter(|step| self.editable && step.tile.is_some())
                 .and_then(|cue| self.guide.iter().find(|entry|entry["tick"]==cue.tick)
-                    .map(|entry| (cue.tick,entry["tile"].as_u64().unwrap_or(0))));
+                    .map(|entry| (cue.tick,entry["tile"].as_u64().unwrap_or(0),entry)));
             for (i, item) in self.steps.iter().take(index + 1).enumerate() {
                 if let Some((r, c, arrow)) = item.tile {
                     n += 1;
@@ -262,11 +279,19 @@ impl Sheet {
                     let cell=div().size(px(size)).flex_none().flex().items_center().justify_center()
                         .border_1().border_color(p.panel).rounded_sm().bg(color).text_color(ink)
                         .text_size(px((size * 0.44).clamp(7., 14.))).font_weight(FontWeight::SEMIBOLD).child(label);
-                    if let Some((frame,allowed))=editing {
+                    if let Some((frame,allowed,op))=editing {
+                        let occupied=op["occupied"].as_array().is_some_and(|list|list.iter()
+                            .any(|tile|tile[0].as_u64()==Some(pos.0 as u64)&&tile[1].as_u64()==Some(pos.1 as u64)));
+                        let unchanged=op["row"].as_u64()==Some(pos.0 as u64)&&op["col"].as_u64()==Some(pos.1 as u64);
                         let terrain = match tile {b'g'=>1,b'h'=>2,b'+'=>3,_=>0};
                         line=line.child(cell.id(("plan-cell",r*columns+c)).cursor_pointer()
-                            .hover(move |style| style.border_color(if terrain & allowed !=0 {p.accent}else{p.warning}))
+                            .hover(move |style| style.border_color(if !occupied && terrain & allowed !=0 {p.accent}else{p.warning}))
                             .on_click(cx.listener(move |ui,_,_,cx| {
+                                if unchanged { return; }
+                                if occupied {
+                                    ui.reject_plan_edit("这一步执行时，该格已有干员占用。",cx);
+                                    return;
+                                }
                                 if terrain & allowed == 0 {
                                     ui.reject_plan_edit("该格不可部署或站位类型不符；请选择高台、地面或两用格。",cx);
                                     return;
@@ -278,7 +303,7 @@ impl Sheet {
                 board = board.child(line);
             }
             out = out.child(board)
-                .child(div().text_xs().text_color(p.muted).child(if self.steps.is_empty() {
+                .child(div().text_xs().text_color(p.muted).child(if self.steps.is_empty() && self.locked.is_empty() {
                     "入＝出敌点　终＝保护点　浅色＝高台　深色＝地面。只看地形，不代表部署建议。"
                 } else {
                     "入＝出敌点　终＝保护点　数字是部署顺序，箭头是朝向；不推断存活状态。"
@@ -295,7 +320,16 @@ impl Sheet {
                     .child(button("plan-original","回到主解",false,true).small()
                         .on_click(cx.listener(|ui,_,_,cx|ui.choose_plan(false,cx)))));
         }
-        let Some(cue) = self.steps.get(index) else { return out };
+        let Some(cue) = self.steps.get(index) else {
+            if self.editable && self.success && !self.locked.is_empty() {
+                out=out.child(button("plan-practice-locked","去演习核对",false,true).small().outline()
+                    .on_click(cx.listener(|ui,_,_,cx|ui.go_to_practice(cx))));
+            }
+            if let Some(message)=&self.edit_error {
+                out=out.child(div().text_sm().text_color(p.warning).child(message.clone()));
+            }
+            return out;
+        };
         if self.editable {
             out=out.child(self.edit_controls(cue,p,cx));
             if let Some(message)=&self.edit_error {
