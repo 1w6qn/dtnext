@@ -187,18 +187,17 @@ fn input(
 impl Desktop {
     fn new(
         repo: PathBuf,
+        management_only: bool,
         appearance: appearance::Appearance,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let custom = appearance::load_custom(&repo);
-        let management_only = backend::read_json(&repo.join("build-manifest.json"), 1024 * 1024)
-            .is_ok_and(|m| m["platform"] == "windows-x64-management");
         let resources = pages::releases::ResourcePage::new(&repo, window, cx);
         let releases = resources.registry.root.clone().unwrap_or_else(|| repo.join("data/resources"));
         let empty = String::new();
         let game_directory = pages::connection::preferred_game_directory(&repo);
-        let prefer_maxed = matches!(launch_value("MAXED").as_str(), "" | "1");
+        let prefer_maxed = launch_value("MAXED") == "1";
         let (profiles, profile_error, profile_cleanup) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
             Ok(mut profiles) => {
                 let notice = match profiles.recycle_legacy(&repo) {
@@ -810,24 +809,41 @@ fn history_key(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
-fn find_repo() -> Result<PathBuf> {
+fn find_repo() -> Result<(PathBuf, bool)> {
+    // 只从本进程定位。快捷方式或旧版工作目录不是配置 / 存档的可信来源。
     let executable = std::env::current_exe()?;
-    // 从另一个源码目录或旧版桌面启动时，不能沿用调用方的存档与配置。
-    let here = std::env::current_dir().ok();
-    let dir = executable
-        .ancestors()
-        .skip(1)
-        .chain(here.iter().flat_map(|p| p.ancestors()))
-        .find(|p| p.join("start-gui.vbs").is_file())
-        .context("找不到 start-gui.vbs，请完整解压桌面包或从源码目录启动")?;
-    backend::local(&path_text(dir))
+    for dir in executable.ancestors().skip(1) {
+        let manifest = dir.join("build-manifest.json");
+        if manifest.try_exists().context("无法访问桌面清单")? {
+            let info = backend::read_json(&manifest, 1024 * 1024)
+                .context("桌面清单损坏，请从完整安装包修复")?;
+            ensure!(info["schema"] == 1, "桌面清单版本不受支持");
+            let management = match info["platform"].as_str() {
+                Some("windows-x64-desktop") => false,
+                Some("windows-x64-management") => true,
+                _ => anyhow::bail!("这不是可用的 Windows 桌面包，请重新完整解压"),
+            };
+            ensure!(dir.join("scripts/gpui/save-overview.ps1").is_file(),
+                "桌面包不完整，未找到存档组件，请完整解压后重试");
+            return Ok((backend::local(&path_text(dir))?, management));
+        }
+        ensure!(!dir.join("DoctorateNext.exe").is_file()
+            && !dir.join("runtime/pwsh/pwsh.exe").is_file(),
+            "发行包缺少 build-manifest.json，请修复当前版本");
+        if dir.join("dev.ps1").is_file() && dir.join("tools/dtnext-gpui/Cargo.toml").is_file()
+            && dir.join("start-gui.vbs").is_file()
+        {
+            return Ok((backend::local(&path_text(dir))?, false));
+        }
+    }
+    anyhow::bail!("请完整解压 Windows 桌面包，或从开发仓库运行 dev.ps1 run gui")
 }
 
 fn main() -> Result<()> {
     let diagnostic = std::env::args()
         .nth(1)
         .is_some_and(|arg| arg.starts_with("--smoke-"));
-    let _logging = find_repo().ok().and_then(|repo| {
+    let _logging = find_repo().ok().and_then(|(repo, _)| {
         match dtnext_log::init(dtnext_log::Config {
             file: Some(repo.join("run/native-gpui/logs").join(format!("gui-{}.log", std::process::id()))),
             console: dtnext_log::Console::Off,
@@ -884,7 +900,7 @@ fn show_startup_dialog(title: &str, message: &str, flags: u32) {
 }
 
 fn run() -> Result<()> {
-    let repo = find_repo()?;
+    let (repo, management_only) = find_repo()?;
     let smoke = Smoke::parse()?;
     let history_entry = std::env::args()
         .nth(1)
@@ -924,7 +940,7 @@ fn run() -> Result<()> {
                 },
                 move |window, cx| {
                     let desktop = cx.new(|cx| {
-                        let mut ui = Desktop::new(repo, appearance, window, cx);
+                        let mut ui = Desktop::new(repo, management_only, appearance, window, cx);
                         if history_entry && !ui.management_only {
                             ui.page = Page::History;
                             ui.history.standalone = true;

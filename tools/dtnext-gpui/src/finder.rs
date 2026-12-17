@@ -116,27 +116,27 @@ impl Entry {
 fn entries() -> impl Iterator<Item = Entry> {
     use Target::{Client, Resource, Save, Server, Setting};
     [
-        ("start", "开始游戏", "选择服务器与存档", "启动 play launch", Target::Page(Page::Launch)),
+        ("start", "开始游戏", "选服与选档 · 领邮件、刷关在游戏内操作", "启动 play launch 换服 切服 选服 登录游戏 刷关 领邮件 收邮件 邮箱", Target::Page(Page::Launch)),
         ("save", "存档概览", "状态与进度", "玩家 档位 新建 重命名 回收 status", Save(Section::Status)),
         ("operators", "干员", "职业、练度与技能", "角色 精英 模组 operator", Save(Section::Operators)),
         ("items", "仓库", "物品与数量", "材料 道具 inventory", Save(Section::Items)),
-        ("squads", "编队", "查看与调整队伍", "阵容 队伍 小队 squad", Save(Section::Squads)),
+        ("squads", "编队", "查看与调整队伍", "阵容 队伍 小队 squad 改阵容 换队 换人 队伍调整", Save(Section::Squads)),
         ("draws", "寻访记录", "查询本机抽卡记录", "卡池 历史 抽卡 gacha", Save(Section::DrawHistory)),
-        ("recordings", "保存的录像", "按关卡提取录像", "代理 回放 journal", Save(Section::Replays)),
+        ("recordings", "保存的录像", "按关卡提取录像", "代理 回放 journal 找录像 上一局", Save(Section::Replays)),
         ("shop", "商店", "查看各类商店状态", "采购 shop", Save(Section::Shop)),
         ("base", "基建", "设施与进驻干员", "房间 制造 电力 building", Save(Section::Base)),
         ("rogue", "集成战略", "当前地图与节点", "肉鸽 rlv2 rogue", Save(Section::Rogue)),
         ("stronghold", "卫戍协议", "赛季与策略", "卫戌 自走棋 奖杯 autochess", Save(Section::Stronghold)),
         ("history", "历史活动", "漫游往期与复刻", "历史存档 sidestory", Target::Page(Page::History)),
         ("tools", "工具箱", "浏览全部功能", "工作台 首页 全部工具 玩法工具 tools", Target::Page(Page::Tools)),
-        ("planner", "基建规划", "比较排班与收益", "换班 无人机 planner", Target::Page(Page::Planner)),
+        ("planner", "基建规划", "比较排班与收益", "换班 无人机 planner 排班 搓玉 缺钱", Target::Page(Page::Planner)),
         ("solver", "战斗规划", "静态求解与限时推演", "作战 关卡 solver 求解器 预算 planner", Target::Page(Page::Solve)),
         ("replay", "回放检查", "分析代理录像", "replay journal", Target::Page(Page::Replay)),
         ("story", "剧情阅读", "本机故事与章节", "story avg", Target::Page(Page::Story)),
         ("friends", "好友", "本机服好友与申请", "社交 friend", Target::Page(Page::Friends)),
-        ("official", "官服账号", "读取账号、同步与导出", "登录 导入 卡池 录像", Target::Page(Page::Official)),
-        ("backups", "备份与导入", "本机玩家与恢复", "存档 还原 backup", Target::Page(Page::Backups)),
-        ("targets", "管理服务器", "本机、官服与第三方服", "连接 地址 添加", Setting(SettingsTab::Connections)),
+        ("official", "官服账号", "读取账号、同步与导出", "登录 导入 卡池 录像 同步账号", Target::Page(Page::Official)),
+        ("backups", "备份与导入", "本机玩家与恢复", "存档 还原 backup 恢复存档 回档", Target::Page(Page::Backups)),
+        ("targets", "管理服务器", "本机、官服与第三方服", "连接 地址 添加 加服 服务器地址", Setting(SettingsTab::Connections)),
         ("install", "游戏安装", "定位游戏目录", "自动检测 路径", Setting(SettingsTab::Install)),
         ("appearance", "外观", "主题与自定义配色", "深色 浅色 高对比 颜色", Setting(SettingsTab::Appearance)),
         ("maintenance", "维护", "管理服务与工具", "设置 诊断", Setting(SettingsTab::Maintenance)),
@@ -197,7 +197,7 @@ impl Desktop {
         let mut rows: Vec<_> = entries().filter(|e| {
             if self.management_only && !allowed.contains(&e.page()) { return false; }
             let terms = [e.title, e.hint, e.aliases, e.page().title()];
-            raw.split_whitespace().all(|word| terms.iter().any(|s| s.contains(word)))
+            raw.split_whitespace().all(|word| terms.iter().any(|term| term.to_lowercase().contains(word)))
         }).collect();
         if !raw.is_empty() {
             rows.sort_by_key(|e| (!e.title.starts_with(&raw), !e.title.contains(&raw)));
@@ -294,6 +294,12 @@ impl Desktop {
         let p = self.appearance.palette();
         let f = &self.finder;
         let rows = self.finder_matches(cx);
+        let scope = if self.profile_error.is_some() {
+            "本机存档不可用".to_owned()
+        } else {
+            let slot = self.profiles.active();
+            format!("本机 · {} · {}", slot.name, slot.template.label())
+        };
         let wide = self.workspace.width >= 640.;
         let at_limit = f.pins.len() >= PIN_LIMIT;
         let hint = if self.management_only {
@@ -313,6 +319,7 @@ impl Desktop {
             .when(rows.is_empty(), |view| view.child(
                 div().py_5().text_center().text_sm().text_color(p.muted).child("没找到对应功能，试试「存档」或「日志」。"),
             ))
+            .child(div().text_xs().text_color(p.muted).child(format!("当前游戏目标：{}　/　{}", self.connections.label(), scope)))
             .child(div().relative().flex_1().min_h_0().child(
                 div().id("finder-results").size_full().pr_2().flex().flex_col().gap_1()
                     .overflow_y_scroll().track_scroll(&f.scroll)
@@ -323,11 +330,14 @@ impl Desktop {
                             .bg(if chosen { p.selected } else { p.panel })
                             .child(div().flex_1().min_w_0().child(
                                 Button::new(("jump", i)).ghost().compact().w_full().justify_start()
-                                    .h(px(46.)).tooltip(format!("{} · {}", entry.title, entry.hint))
+                                    .h(px(if wide { 46. } else { 56. })).tooltip(format!("{} › {} · {}", entry.page().title(), entry.title, entry.hint))
                                     .child(glyph(entry.icon(), if chosen { p.accent } else { p.muted }, 19.))
-                                    .child(div().w(px(110.)).text_sm().text_color(p.text)
-                                        .font_weight(FontWeight::SEMIBOLD).child(entry.title))
-                                    .when(wide, |b| b.child(div().text_sm().text_color(p.muted).child(entry.hint)))
+                                    .child(div().min_w_0().flex_1().flex().gap_1()
+                                        .when(!wide, |row| row.flex_col())
+                                        .when(wide, |row| row.items_center())
+                                        .child(div().w(px(110.)).text_sm().text_color(p.text)
+                                            .font_weight(FontWeight::SEMIBOLD).child(entry.title))
+                                        .child(div().min_w_0().truncate().text_xs().text_color(p.muted).child(entry.hint)))
                                     .on_click(cx.listener(move |ui, _, _, cx| ui.visit(entry, cx))),
                             ))
                             .when(!self.management_only && entry.page() != Page::Tools, |row| {

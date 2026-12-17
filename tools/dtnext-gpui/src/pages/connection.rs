@@ -89,7 +89,7 @@ pub(crate) struct LaunchPage {
     /// May be empty when discovery used the registered install or known folders.
     inspected_input: String,
     client: Option<Inspection>,
-    candidates: Vec<String>,
+    candidates: Vec<(String, String)>,
     job: Option<ClientJob>,
     pub(crate) startup_inspecting: bool,
     startup_match_pending: bool,
@@ -258,9 +258,12 @@ impl Desktop {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|value| value.as_str())
-            .take(8)
-            .map(str::to_owned)
+            .filter_map(|row| {
+                let path = row["path"].as_str()?;
+                let version = row["version"].as_str().unwrap_or("版本待读取");
+                Some((path.to_owned(), version.to_owned()))
+            })
+            .take(64)
             .collect();
         let inspection = if value["found"].as_bool().context("检测结果缺少安装状态")? {
             Inspection::Found(serde_json::from_value(value.clone())?)

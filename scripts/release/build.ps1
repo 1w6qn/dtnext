@@ -78,6 +78,13 @@ try {
     $profile = if ($Platform -ceq 'windows-x64-gpui') { 'release' } else { 'production' }
     & cargo @cargoArgs build @options --profile $profile
     Assert-Exit 'Cargo build'
+    if ($Platform -ceq 'windows-x64-gpui') {
+        # Independent native bootstrap: display recovery instructions even if
+        # the app's dynamic C++ runtime or the script engine is absent.
+        $launcher = Join-Path $buildDir "$target/$profile/DoctorateNext.exe"
+        & rustc @cargoArgs --edition 2024 --target $target -C opt-level=s -C target-feature=+crt-static -C panic=abort -C strip=symbols -C link-arg=/Brepro -o $launcher scripts/release/desktop/launcher.rs
+        Assert-Exit 'Native desktop launcher'
+    }
     $artifacts = foreach ($row in $matrix) {
         $packageMeta = @($metadata['packages'] | Where-Object { $_['name'] -ceq $row.Package })
         if ($packageMeta.Count -ne 1) { throw "Missing or ambiguous Cargo package $($row.Package)." }

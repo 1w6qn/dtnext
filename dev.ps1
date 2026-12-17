@@ -11,6 +11,7 @@ DoctorateNext · PowerShell 7
   ./dev.ps1 run [-Plan] [工具] [参数 ...]        启动服务或工具，默认 server
   ./dev.ps1 build [-ServerOnly] [-Release]       构建工作区，另支持 -Production、-Offline
   ./dev.ps1 contract [-Check|-Report|-RouteIndex] 不带参数时重新生成契约
+  ./dev.ps1 docs [-Plan]                       给 docs/archive 中的旧手册标注现行入口
   ./dev.ps1 qa [用例 ID、分组或路由]             查看手工验收步骤及前置用例（7.2+）
 
 -Plan 只预览命令，不构建或启动目标程序。路径以仓库根目录为准。
@@ -60,6 +61,7 @@ switch ($task) {
     'build'    { $entry = 'build.ps1' }
     'contract' { $entry = 'contract.ps1' }
     'check'    { $entry = 'lib/dev-check.ps1' }
+    'docs'     { $entry = 'lib/dev-docs.ps1' }
     'run' {
         $tool = $forward[0]
         if ($tool -in 'gui', 'client') {

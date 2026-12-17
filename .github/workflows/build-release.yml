@@ -132,13 +132,17 @@ jobs:
           merge-multiple: true
       - name: Combine verified Windows packages with the desktop runtime
         shell: pwsh
-        run: ./scripts/release/desktop.ps1 -Directory release-parts
+        run: |
+          ./scripts/release/desktop.ps1 -Directory release-parts
+          ./scripts/release/desktop.ps1 -Directory release-parts -ManagementOnly -FromCore -Offline
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dtnext-windows-x64-desktop
           path: |
             target/release-out/*-windows-x64-desktop.zip
             target/release-out/*-windows-x64-desktop.zip.sha256
+            target/release-out/*-windows-x64-management.zip
+            target/release-out/*-windows-x64-management.zip.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -193,13 +197,15 @@ jobs:
         run: |
           $names = @(
             "dtnext-$env:RELEASE_TAG-windows-x64-desktop.zip"
+            "dtnext-$env:RELEASE_TAG-windows-x64-management.zip"
             "dtnext-$env:RELEASE_TAG-windows-x64-core.zip"
             "dtnext-$env:RELEASE_TAG-windows-x64-gpui.zip"
             "dtnext-$env:RELEASE_TAG-linux-x64.tar.gz"
             'SHA256SUMS.txt'
           )
           $files = @($names | ForEach-Object { Join-Path 'release-assets' $_ })
-          gh release create $env:RELEASE_TAG @files --repo $env:GH_REPO --verify-tag --generate-notes --draft --title "DoctorateNext $env:RELEASE_TAG"
+          $notes = ./scripts/release/notes.ps1 -Repository $env:GH_REPO -Tag $env:RELEASE_TAG
+          gh release create $env:RELEASE_TAG @files --repo $env:GH_REPO --verify-tag --notes $notes --generate-notes --draft --title "DoctorateNext $env:RELEASE_TAG"
           if ($LASTEXITCODE -ne 0) { throw 'Could not create the release draft and upload all assets.' }
           gh release edit $env:RELEASE_TAG --repo $env:GH_REPO --draft=false
           if ($LASTEXITCODE -ne 0) { throw 'Release assets are uploaded to the draft, but publication failed.' }

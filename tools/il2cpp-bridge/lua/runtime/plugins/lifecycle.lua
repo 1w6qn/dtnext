@@ -1,6 +1,11 @@
 -- Only explicitly selected, trusted local Lua packages are executable.
 local M=assert(DTNEXT_MANAGER)
 M.localPlugins={}
+-- Keep only one previous generation per package, never executable source in approval records.
+M.localPrevious={}
+M.localReview={}
+M.localErrors={}
+M.localSafe=false
 M.serverCatalog=nil
 M.serverPublisher=nil
 
@@ -95,7 +100,68 @@ function M:ReloadBuiltin(id)
   return true
 end
 
-function M:ReloadLocalPackage(id, version, digest, source, modules, dependencies)
+local function accessText(text)
+  return type(text)=='string' and #text<=200 and utf8.len(text) and utf8.len(text)<=50
+    and text:find('%S') and not text:find('[%c<>]')
+end
+
+local function accessInfo(a)
+  if a==nil then return {compatibility='未声明',reads='未声明，可能读取客户端数据',writes='未声明，可能写入客户端'} end
+  if type(a)~='table' or not accessText(a.compatibility) or not accessText(a.reads) or not accessText(a.writes) then return end
+  return {compatibility=a.compatibility,reads=a.reads,writes=a.writes}
+end
+
+-- A manifest is disclosure, not a sandbox. Compare the entire bundle hash, not just
+-- permission wording or version numbers. Only an explicit repeat of the same reload
+-- after approval can consume it. No code is loaded, even to query plugin metadata.
+local function review(self,id,version,digest,access)
+  local now,old,pending=os.time(),self.localPlugins[id],self.localReview[id]
+  if old and old.sha256==digest then self.localReview[id]=nil; return true end
+  if pending and pending.digest==digest and now>=pending.created and now<pending.expires then
+    if pending.permitted then self.localReview[id]=nil;return true end
+  else
+    local n=0
+    for key,row in pairs(self.localReview) do
+      if row.expires<=now or row.created>now then self.localReview[key]=nil else n=n+1 end
+    end
+    if n>=16 and not self.localReview[id] then return false,'待确认插件过多，请先处理现有请求' end
+    self.localReview[id]={version=version,digest=digest,access=access,created=now,expires=now+300}
+    changed(self)
+  end
+  return false,'未执行：请在工具 → 本地插件核对权限与摘要，允许后 5 分钟内重新提交同一包'
+end
+
+function M:ReviewLocal(id,digest,allow)
+  local row=self.localReview[id]
+  if not row or row.digest~=digest or self.localSafe then return false,'申请已变化，请重新查看' end
+  if not allow then
+    self.localReview[id]=nil
+  elseif os.time()>=row.expires or os.time()<row.created then
+    self.localReview[id]=nil;changed(self);return false,'确认已过期，请重新提交'
+  else
+    row.permitted=true
+    row.created=os.time()
+    row.expires=row.created+300
+  end
+  changed(self)
+  return true,allow and '仅允许本次摘要，请重新提交同一包' or '已拒绝，不改动当前插件'
+end
+
+function M:SetLocalSafeMode(value)
+  if type(value)~='boolean' then return false,'请选择安全模式状态' end
+  if not value and self.localSafe and next(self.localPlugins) then return false,'仍有插件未停用，请先重试停用' end
+  self.localSafe=value
+  self.localReview={};self.localPrevious={}
+  changed(self)
+  if value then
+    local ok,err=self:StopLocalPlugins(true)
+    if not ok then return false,'已暂停刷新，停用未完成：'..err end
+  end
+  return true,value and '已进入安全模式，本地包均已停用' or '已退出安全模式，未自动启用任何包'
+end
+
+local function reload(self,id, version, digest, source, modules, dependencies, access)
+  if self.localSafe then return false,'安全模式下本地包不可加载' end
   if not local_id(id) or type(version)~='string' or not version:match('^%d+%.%d+%.%d+$')
     or type(digest)~='string' or #digest~=64 or not digest:match('^[a-f0-9]+$')
     or type(source)~='string' or #source>65536 or type(modules)~='table' then
@@ -146,6 +212,12 @@ function M:ReloadLocalPackage(id, version, digest, source, modules, dependencies
       or type(code)~='string' then return false,'invalid local module' end
     bytes=bytes+#code
     if bytes>65536 then return false,'local package exceeds source limit' end
+  end
+  local metadata=accessInfo(access)
+  if not metadata then return false,'invalid local package access metadata' end
+  local allowed,reason=review(self,id,version,digest,metadata)
+  if not allowed then return false,reason end
+  for name,code in pairs(modules) do
     local chunk,err=load(code,'=dtnext:'..id..'/lua/'..name..'.lua','t',env)
     if not chunk then return false,err end
     compiled[name]=chunk
@@ -172,7 +244,7 @@ function M:ReloadLocalPackage(id, version, digest, source, modules, dependencies
   if not started then
     local cleaned,cleanupError=run(new,'stop')
     if not cleaned then
-      self.localPlugins[id]=nil
+      self.localPlugins[id]=nil;self.localPrevious[id]=nil
       changed(self)
       return false,startError..'; candidate cleanup: '..cleanupError
     end
@@ -180,7 +252,7 @@ function M:ReloadLocalPackage(id, version, digest, source, modules, dependencies
       local restored,restoreError=run(previous.instance,'start')
       if not restored then
         run(previous.instance,'stop')
-        self.localPlugins[id]=nil
+        self.localPlugins[id]=nil;self.localPrevious[id]=nil
         changed(self)
         return false,startError..'; rollback: '..restoreError
       end
@@ -189,29 +261,87 @@ function M:ReloadLocalPackage(id, version, digest, source, modules, dependencies
     changed(self)
     return false,startError
   end
+  if previous and previous.sha256~=digest and not previous.error then self.localPrevious[id]=previous end
   self.localPlugins[id]={instance=new,version=version,sha256=digest,nextRun=0,
-    dependencies=required,exports=new.exports or {}}
+    dependencies=required,providers=providers,access=metadata,exports=new.exports or {}}
   changed(self)
   return true
 end
 
-function M:UnloadLocal(id)
+local function failure(self,id,reason)
+  local message=tostring(reason):gsub('%c',' ')
+  if not utf8.len(message) then message='插件错误，文本编码无效'
+  elseif utf8.len(message)>100 then message=message:sub(1,utf8.offset(message,101)-1)..'…' end
+  if not self.localErrors[id] then
+    local count=0
+    for _ in pairs(self.localErrors) do count=count+1 end
+    if count>=16 then self.localErrors[next(self.localErrors)]=nil end
+  end
+  self.localErrors[id]=message
+  changed(self)
+end
+
+function M:ReloadLocalPackage(id,...)
+  local ok,reason=reload(self,id,...)
+  if ok then self.localErrors[id]=nil
+  elseif local_id(id) and not self.localReview[id] and not self.localSafe then failure(self,id,reason) end
+  return ok,reason
+end
+
+function M:RollbackLocal(id,expected)
+  local current,previous=self.localPlugins[id],self.localPrevious[id]
+  if self.localSafe or not current or not previous or current.sha256~=expected then return false,'没有匹配的上一版' end
+  local used=dependant(self,id)
+  if used then return false,'请先停用依赖方 '..used end
+  for name,provider in pairs(previous.providers or {}) do
+    if self.localPlugins[name]~=provider or provider.error then return false,'旧版依赖已变化：'..name end
+  end
+  local stopped,err=run(current.instance,'stop')
+  if not stopped then failure(self,id,err);return false,err end
+  local ok,reason=run(previous.instance,'start')
+  if not ok then
+    local clean,stopError=run(previous.instance,'stop')
+    local restored,restoreError
+    if clean and not current.error then restored,restoreError=run(current.instance,'start') end
+    if not restored then
+      if clean then run(current.instance,'stop') end
+      self.localPlugins[id]=nil;self.localPrevious[id]=nil
+    end
+    local detail=reason..(stopError and ('；清理失败：'..stopError) or '')..(restoreError and ('；恢复失败：'..restoreError) or '')
+    failure(self,id,detail)
+    return false,detail
+  end
+  previous.error=nil;previous.nextRun=0
+  self.localPlugins[id]=previous;self.localPrevious[id]=nil;self.localReview[id]=nil
+  self.localErrors[id]=nil;changed(self)
+  return true,'已退回 '..previous.version
+end
+
+function M:UnloadLocal(id,expected)
   local old=self.localPlugins[id]
   if not old then return false,'local plugin is not loaded' end
+  if expected and old.sha256~=expected then return false,'本地包已变化，请重新查看' end
   local usedBy=dependant(self,id)
   if usedBy then return false,'local package '..id..' is in use by '..usedBy end
   local ok,err=run(old.instance,'stop')
   if not ok then return false,err end
-  self.localPlugins[id]=nil
+  self.localPlugins[id]=nil;self.localPrevious[id]=nil;self.localReview[id]=nil;self.localErrors[id]=nil
   changed(self)
   return true
 end
 
 function M:LocalPanelEntries()
-  local entries={}
-  for id,p in pairs(self.localPlugins) do
-    if type(p.instance.panel)=='function' then entries[#entries+1]={id=id,version=p.version} end
+  local entries,seen={},{}
+  local function add(id)
+    if seen[id] then return end
+    seen[id]=true
+    local p,r,previous=self.localPlugins[id],self.localReview[id],self.localPrevious[id]
+    entries[#entries+1]={id=id,version=p and p.version or '未启用',digest=p and p.sha256,
+      access=p and p.access,review=r,rollback=previous and previous.version,error=self.localErrors[id]}
   end
+  for id in pairs(self.localPlugins) do add(id) end
+  for id in pairs(self.localReview) do add(id) end
+  for id in pairs(self.localErrors) do add(id) end
   table.sort(entries,function(a,b) return a.id<b.id end)
   return entries
 end
@@ -222,7 +352,7 @@ end
 
 function M:LocalPanel(id)
   local p=self.localPlugins[id]
-  if not p or type(p.instance.panel)~='function' then return nil end
+  if self.localSafe or not p or type(p.instance.panel)~='function' then return nil end
   local function fallback(reason) return {title=p.version,lines={reason}} end
   if p.error then return fallback('插件已停止刷新，请检查 Lua 日志。') end
   local ok,panel=pcall(p.instance.panel,p.instance)
@@ -266,15 +396,16 @@ end
 local update=M.Update
 function M:Update()
   update(self)
+  if self.localSafe then return end
   local stamp=os.clock()
   if CS and CS.UnityEngine and CS.UnityEngine.Time then stamp=CS.UnityEngine.Time.realtimeSinceStartup end
-  for _,p in pairs(self.localPlugins) do
+  for id,p in pairs(self.localPlugins) do
     if not p.error and p.instance.update and stamp>=p.nextRun then
       p.nextRun=stamp+math.max(0.05,math.min(60,(tonumber(p.instance.intervalMs) or 500)/1000))
       local ok,err=run(p.instance,'update')
       if not ok then
         p.error=err
-        changed(self)
+        failure(self,id,err)
       end
     end
   end
@@ -284,12 +415,13 @@ local snapshot=M.Snapshot
 function M:Snapshot()
   local result=snapshot(self)
   result.serverNotices=self:ServerNotices()
+  result.localSafe=self.localSafe
   result.localPlugins={}
   for id,p in pairs(self.localPlugins) do
     local dependencies={}
     for name,version in pairs(p.dependencies) do dependencies[name]=version end
     result.localPlugins[#result.localPlugins+1]={id=id,format=1,version=p.version,sha256=p.sha256,
-      dependencies=dependencies,error=p.error}
+      dependencies=dependencies,error=p.error,access=p.access,rollback=self.localPrevious[id] and self.localPrevious[id].version}
   end
   table.sort(result.localPlugins,function(a,b) return a.id<b.id end)
   return result

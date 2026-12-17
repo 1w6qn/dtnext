@@ -1,6 +1,12 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>DTNext · 技能工坊</title><link rel="stylesheet" href="editor.css"><script defer src="model.js"></script><script defer src="editor.js"></script></head><body>
-<header><div><small>DTNEXT / LOCAL WORKSHOP</small><h1>技能工坊</h1></div><div class="tools"><button id="new">重置示意图</button><button id="open">导入工程</button><button id="save">保存工程</button><button id="export" class="primary">导出 workflow.lua</button></div></header>
-<main><aside><h2>技能绑定</h2><label>干员 ID<input id="charId" autocomplete="off" spellcheck="false"></label><label>当前技能 ID<input id="skillId" autocomplete="off" spellcheck="false"></label><label class="enable"><input type="checkbox" id="enabled">允许本机单人替换</label><h2>节点库</h2><div id="palette"></div><h2>端口</h2><p class="legend"><b class="e">●</b> 执行流　<b class="n">●</b> 数值　<b class="u">●</b> 单位集</p></aside>
+<header><div><small>DTNEXT / LOCAL WORKSHOP</small><h1>技能工坊</h1></div><div class="tools"><button id="new">重置示意图</button><button id="open">导入工程</button><button id="save">保存工程</button><button id="export">导出 workflow.lua</button></div></header>
+<main><aside><h2>技能绑定</h2><label>干员 ID<input id="charId" autocomplete="off" spellcheck="false"></label><label>当前技能 ID<input id="skillId" autocomplete="off" spellcheck="false"></label><label class="enable"><input type="checkbox" id="enabled">允许本机单人替换</label><h2>从组合开始</h2><div id="recipes"></div><h2>搭积木</h2><div id="palette"></div><h2>端口</h2><p class="legend"><b class="e">●</b> 执行流　<b class="n">●</b> 数值　<b class="u">●</b> 单位集</p></aside>
 <section class="workspace"><div class="hint">拖动标题移动节点；先点输出，再点同色输入。右击已连端口可断线，Esc 取消。</div><div id="viewport" tabindex="0"><div id="canvas"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div></div><output id="status" role="status"></output></section>
-<aside class="inspector"><h2>节点属性</h2><div id="props"></div><h2>运行边界</h2><p>默认关闭。只替换已核验的本机私服普通单人战斗技能；不改账号或服务端。不能替换时保留原技能。</p><p>保存工程保留节点布局；导出 Lua 仅包含通过校验的技能图。热重载后生效。</p></aside></main>
+<aside class="inspector">
+<h2>隔离演习</h2>
+<div class="sample"><label>自身 HP %<input type="number" id="hp" min="1" max="100" value="35"></label><label>敌人数<input type="number" id="foes" min="0" max="12" value="3"></label></div>
+<button id="rehearse" class="primary">试放一次</button>
+<p>模拟三名友方。仅看分支与目标，不结算伤害、不连接游戏。</p>
+<div id="trace" role="status"></div>
+<h2>节点属性</h2><div id="props"></div><h2>运行边界</h2><p>默认关闭。只替换已核验的本机私服普通单人战斗技能；不改账号或服务端。不能替换时保留原技能。</p><p>保存工程保留节点布局；导出 Lua 仅包含通过校验的技能图。热重载后生效。</p></aside></main>
 <input type="file" id="file" accept=".json,application/json" hidden></body></html>

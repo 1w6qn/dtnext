@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$RustVersion,
-    [switch]$Offline
+    [switch]$Offline, [string]$RuntimeZip
 )
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw '本机管理包需要 Windows x64。' }
@@ -33,7 +33,7 @@ try {
     $env:PATH = "$msvc;$env:PATH"
     $env:RUSTC = Join-Path $msvc 'rustc.exe'
     & $build -Platform windows-x64-gpui -Toolchain "$RustVersion-x86_64-pc-windows-msvc" -UseInstalled
-    & (Join-Path $PSScriptRoot 'desktop.ps1') -Directory (Join-Path $repo 'target/release-out') -ManagementOnly
+    & (Join-Path $PSScriptRoot 'desktop.ps1') -Directory (Join-Path $repo 'target/release-out') -ManagementOnly -Offline:$Offline -RuntimeZip $RuntimeZip
 } finally {
     Pop-Location
     foreach ($name in $initial.Keys) { [Environment]::SetEnvironmentVariable($name, $initial[$name]) }
