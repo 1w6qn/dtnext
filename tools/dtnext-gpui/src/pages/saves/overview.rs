@@ -1,4 +1,5 @@
 mod read_model;
+mod refresh;
 mod collection;
 mod dashboard;
 use read_model::*;
@@ -65,6 +66,7 @@ enum Edit {
 
 pub(super) struct Library {
     source: Option<OverviewSource>,
+    reader: refresh::Refresh,
     overview: Option<Overview>,
     list_cache: RefCell<ListCache>,
     tab: Tab,
@@ -129,6 +131,7 @@ impl Library {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             source: None,
+            reader: Default::default(),
             overview: None,
             list_cache: RefCell::new(ListCache::default()),
             tab: Tab::default(),
@@ -252,6 +255,7 @@ impl Library {
 
     pub(super) fn invalidate(&mut self) {
         self.source = None;
+        self.reader = refresh::Refresh::default();
         self.overview = None;
         self.overview_revision = self.overview_revision.wrapping_add(1);
         self.notice = None;
@@ -567,7 +571,7 @@ fn picker<T: Clone + PartialEq + 'static>(
                         .checked(value == selected)
                         .on_click(move |_, _, cx| {
                             let _ = owner.update(cx, |ui, cx| {
-                                if revision.is_none_or(|rev| ui.current_save_source() && ui.saves.library.display_revision() == rev) {
+                                if revision.is_none_or(|rev| ui.matches_save_source() && ui.saves.library.display_revision() == rev) {
                                     set(&mut ui.saves.library, value.clone());
                                 }
                                 cx.notify();
@@ -615,7 +619,7 @@ impl Desktop {
         if self.page != Page::SaveLibrary {
             self.saves.library.edit = Edit::None;
             self.saves.library.notice = None;
-            if !self.tasks.busy() && self.saves.library.overview.is_none() {
+            if !self.saves.library.reader.active() && self.saves.library.overview.is_none() {
                 self.saves.library.source = None;
             }
             self.navigate(Page::SaveLibrary, cx);
@@ -800,6 +804,10 @@ impl Desktop {
     }
 
     fn current_save_source(&self) -> bool {
+        !self.saves.library.reader.stale() && self.matches_save_source()
+    }
+
+    fn matches_save_source(&self) -> bool {
         self.saves.library.source.as_ref() == Some(&self.save_overview_source())
             && self.service.as_ref().is_none_or(|s| {
                 !s.stopping && s.work == self.profiles.active().work_dir(&self.repo)
@@ -819,7 +827,7 @@ impl Desktop {
         }
         self.ensure_save_artwork(refresh && !self.tasks.busy(), cx);
         self.read_display_catalog(refresh && !self.tasks.busy(), cx);
-        if self.tasks.busy()
+        if self.saves.library.reader.active() || (self.tasks.busy() && !self.tasks.can_cancel())
             || self.service.as_ref().is_some_and(|s| s.stopping)
             || (!refresh && self.saves.library.source.is_some())
         {
@@ -830,12 +838,13 @@ impl Desktop {
             cx.notify();
             return;
         }
-        // 手动重读会换掉房间确认和录像所依据的快照。
-        self.saves.library.invalidate();
-        self.saves.library.source = Some(source);
+        // Keep the last projection for browsing only. Replace it atomically after a validated read.
+        let lib = &mut self.saves.library;
+        lib.source = Some(source);
+        lib.reader.error = None;
         let prepared = (|| {
             if let Some(service) = &self.service {
-                anyhow::ensure!(self.current_save_source(), "本机服务与所选档位不符");
+                anyhow::ensure!(self.matches_save_source(), "本机服务与所选档位不符");
                 let mut cmd = backend::desktop_script(&self.repo, "gpui/save-overview.ps1")?;
                 cmd.arg("-ServiceId")
                     .arg(service.id().to_string())
@@ -885,14 +894,16 @@ impl Desktop {
         })();
         match prepared {
             Ok(None) => {
+                self.saves.library.overview_revision = self.saves.library.overview_revision.wrapping_add(1);
                 self.saves.library.overview = Some(Overview::default());
                 self.saves.library.list_cache.get_mut().clear();
                 cx.notify();
             }
-            Ok(Some(command)) => {
-                self.start_task(Ok(command.with_read_timeout(Duration::from_secs(12))), cx);
+            Ok(Some(command)) => self.start_overview_read(command, cx),
+            Err(error) => {
+                self.saves.library.reader.error = Some(dtnext_log::sanitize(&format!("{error:#}")));
+                cx.notify();
             }
-            Err(error) => self.start_task(Err(error), cx),
         }
     }
 
@@ -913,6 +924,17 @@ impl Desktop {
             "存档报告来源或玩家不匹配，请刷新");
         let info = overview.receipt();
         let lib = &mut self.saves.library;
+        if let Some(old) = &lib.overview
+            && old.found && old.source == "live" && source == "live"
+        {
+            anyhow::ensure!(overview.found && (old.items.is_none() || overview.items.is_some())
+                && (old.operator_count.is_none() || overview.operator_count.is_some()),
+                "未读到完整仓库或干员列表，保留上次结果");
+        }
+        // Clear all edit confirmations tied to the previous revision before enabling writes.
+        let source_key = lib.source.take();
+        lib.invalidate();
+        lib.source = source_key;
         lib.overview = Some(overview);
         lib.overview_revision = lib.overview_revision.wrapping_add(1);
         lib.list_cache.get_mut().clear();
@@ -1134,8 +1156,12 @@ impl Desktop {
         let mut toolbar = div().flex().flex_wrap().items_center().gap_2().flex_none()
             .child(glyph(Page::SaveLibrary.icon(), p.accent, 22.))
             .child(chooser).child(management)
-            .child(button("save-catalog-refresh", "刷新", false, !busy && !stopping).ghost()
-                .on_click(cx.listener(|ui, _, _, cx| ui.read_save_overview(true, cx))));
+            .child(button("save-catalog-refresh", if lib.reader.active() { "停止读取" } else { "刷新" },
+                false, lib.reader.active() || (!stopping && (!busy || self.tasks.can_cancel()))).ghost()
+                .on_click(cx.listener(|ui, _, _, cx| {
+                    if ui.saves.library.reader.active() { ui.saves.library.reader.cancel(); }
+                    else { ui.read_save_overview(true, cx); }
+                })));
         if lib.edit == Edit::None {
             toolbar = toolbar
                 .when(self.workspace.content_width() >= 900., |row| row.child(div().flex_1()))
@@ -1144,6 +1170,12 @@ impl Desktop {
         div().flex().flex_col().w_full().min_w_0().gap_2()
             .when(self.inventory_workspace(), |view| view.flex_1().min_h_0())
             .child(toolbar)
+            .when_some(lib.refresh_label(), |d, label| {
+                d.child(div().text_sm().text_color(p.muted).child(label))
+            })
+            .when_some(lib.reader.error.as_ref(), |d, error| {
+                d.child(div().text_sm().text_color(p.danger).child(format!("{} · 点刷新重试", error)))
+            })
             .when_some(active.official_origin("1"), |page, uid| {
                 page.child(div().flex().flex_wrap().gap_2().items_center()
                     .child(div().text_sm().text_color(p.accent).child(format!(
@@ -1223,21 +1255,17 @@ impl Desktop {
         let p = self.appearance.palette();
         let lib = &self.saves.library;
         let Some(v) = &lib.overview else {
-            let relevant = self.tasks.origin == Some(Page::SaveLibrary);
-            return card(
-                cx,
-                "存档内容",
-                if self.tasks.busy() && lib.source.is_none() {
-                    "当前任务结束后将读取存档。".to_owned()
-                } else if relevant && self.tasks.busy() {
-                    "正在读取存档…".to_owned()
-                } else if relevant && !self.tasks.status.is_empty() {
-                    self.tasks.status.clone()
-                } else {
-                    "点「刷新」读取当前存档。".into()
-                },
-            );
+            return card(cx, "存档内容", if lib.reader.active() {
+                "正在读取当前存档，仍可使用其他页面。"
+            } else if self.tasks.busy() && !self.tasks.can_cancel() {
+                "等待本次写操作回执后读取。"
+            } else {
+                "点「刷新」读取当前存档。"
+            });
         };
+        if lib.reader.stale() && !matches!(lib.tab, Tab::Items | Tab::Operators | Tab::Status) {
+            return card(cx, "需刷新后操作", "目前只能浏览上次成功读取的概览、干员和仓库。");
+        }
         if !v.found {
             return card(cx, "尚未开始", "这个存档还没有玩家进度。首次进入游戏后即可查看。")
                 .when(!self.management_only, |panel| panel.child(div().flex().child(
