@@ -115,11 +115,18 @@ impl Events {
             stage: short(stage),
             events: vec![],
             duration_ms: 0,
-            omitted: 0,
+            omitted: if saved {
+                report["omitted"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(0)
+            } else {
+                0
+            },
         };
         let mut append = |row: &Value, kind: Kind| {
             if items.events.len() >= 32768 {
-                items.omitted += 1;
+                items.omitted = items.omitted.saturating_add(1);
                 return;
             }
             let ms = if saved {
@@ -136,13 +143,14 @@ impl Events {
                     .and_then(millis)
             };
             let Some(time_ms) = ms else {
-                items.omitted += 1;
+                items.omitted = items.omitted.saturating_add(1);
                 return;
             };
             let actor = row["name"]
                 .as_str()
                 .or_else(|| row["charId"].as_str())
                 .or_else(|| row["signiture"]["charId"].as_str())
+                .or_else(|| row["signature"]["charId"].as_str())
                 .or_else(|| row["operator"].as_str())
                 .or_else(|| row["actor"].as_str())
                 .unwrap_or("");

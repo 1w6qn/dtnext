@@ -3,14 +3,12 @@
 #[path = "../../../../il2cpp-bridge/src/plugin/battle_video/avi.rs"]
 mod avi;
 use anyhow::{Context, Result, ensure};
-use gpui::RenderImage;
 use image::{Frame, ImageFormat, ImageReader};
-use smallvec::smallvec;
 use std::{
     fs::{File, OpenOptions},
     io::{BufWriter, Cursor, Read, Seek, SeekFrom},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 
 const HEADER: u64 = 224;
@@ -139,13 +137,13 @@ impl Recording {
         );
         Ok(data)
     }
-    pub fn image(&self, n: usize) -> Result<Arc<RenderImage>> {
+    pub fn image(&self, n: usize) -> Result<Frame> {
         let jpeg = self.bytes(n)?;
         let mut rgba = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg)?.to_rgba8();
         for pixel in rgba.pixels_mut() {
             pixel.0.swap(0, 2);
         }
-        Ok(Arc::new(RenderImage::new(smallvec![Frame::new(rgba)])))
+        Ok(Frame::new(rgba))
     }
     pub fn export(&self, file: File, first: usize, last: usize) -> Result<()> {
         ensure!(first <= last && last < self.count(), "片段范围无效");
