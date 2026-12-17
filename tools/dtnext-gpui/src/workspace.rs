@@ -1,6 +1,7 @@
 //! The shell owns only navigation and presentation. A shortcut always opens the
 //! same page as its full route; never let it submit a job or change a save.
 mod receipts;
+pub(crate) use receipts::feedback_build;
 use gpui::{
     Context, Div, FontWeight, ParentElement, Pixels,
     Styled, Window, div, prelude::FluentBuilder, px,

@@ -145,15 +145,56 @@ impl Entry {
             output: false,
         }
     }
+    fn journey(&self) -> &'static str {
+        match (self.page, self.title) {
+            (Page::Backups, _) => "恢复原档",
+            (Page::Replay, _) => "找回放",
+            (Page::Planner, _) | (_, "更新设施" | "换班规划") => "换一班",
+            (Page::Solve, _) | (_, "保存编队" | "核对编队") => "编队与演习",
+            (Page::Versions, _) => "升级与回退",
+            (Page::Client, _) => "客户端与插件",
+            (Page::Official, _) => "导入副本",
+            (Page::Launch | Page::Releases | Page::Server, _) => "第一次开玩",
+            (_, "更新卫戍记录") => "卫戍记录",
+            _ => self.page.title(),
+        }
+    }
+
     fn anonymous(&self) -> Value {
         // title is always a compile-time operation label, not a user-provided
         // file name, player name, server address or the command's response.
-        json!({"page":self.page.title(), "action":self.title, "result":self.state.label()})
+        json!({"route":self.journey(), "page":self.page.title(), "action":self.title, "result":self.state.label()})
     }
+}
+
+// Use the same two forms as Get-ReleaseLabel. Never copy arbitrary manifest
+// values into feedback (e.g. a local branch name, path or a free-form tag).
+pub(crate) fn feedback_build(info: &Value) -> Option<String> {
+    let commit = info["commit"].as_str()?;
+    if info["dirty"] != false || commit.len() != 40
+        || !commit.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        return None;
+    }
+    let short = &commit[..12];
+    let version = info["release"].as_str()?;
+    if version == format!("git-{short}") {
+        return Some(version.to_owned());
+    }
+    let mut parts = version.strip_prefix('v')?.split('.');
+    for _ in 0..3 {
+        let n = parts.next()?;
+        if !(1..=9).contains(&n.len()) || n.len() > 1 && n.starts_with('0')
+            || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    parts.next().is_none().then(|| format!("{version} · {short}"))
 }
 
 #[derive(Default)]
 pub(crate) struct Ledger {
+    pub(crate) build: String,
     pub(crate) open: bool,
     next: u64,
     entries: VecDeque<Entry>,
@@ -165,6 +206,7 @@ pub(crate) struct Ledger {
 }
 struct Preview {
     seq: u64,
+    build: String,
     fields: u8,
     rows: Vec<Value>,
     result: Value,
@@ -245,12 +287,13 @@ impl Ledger {
         }
         self.preview = Some(Preview {
             seq: target.seq,
+            build: self.build.clone(),
             fields,
             rows,
             result,
             group: format!(
                 "{} / {} / {}",
-                target.page.title(),
+                target.journey(),
                 target.title,
                 if target.issue == Issue::None {
                     target.state.label()
@@ -267,7 +310,7 @@ impl Preview {
     fn bytes(&self) -> Result<String> {
         let mut body = json!({"schema":"dtnext.issue/1"});
         if self.fields & 1 != 0 {
-            body["version"] = json!(env!("CARGO_PKG_VERSION"));
+            body["version"] = json!(self.build);
         }
         if self.fields & 2 != 0 {
             body["platform"] = json!([std::env::consts::OS, std::env::consts::ARCH]);
@@ -318,6 +361,7 @@ fn caption(directory: &Path, page: Page, write: bool) -> &'static str {
         Some("squad-edit") if write => "保存编队",
         Some("squad-edit") => "核对编队",
         Some("base-room") => "更新设施",
+        Some("save-stronghold") => "更新卫戍记录",
         Some("base-plan") => "换班规划",
         Some("battle-plan") => "作战方案",
         Some("official-login" | "official-sync") => "读取官服快照",
