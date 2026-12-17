@@ -1,9 +1,10 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Imports/enabling never start gameplay. Current-battle Start and automatic
 -- campaign Start are separate explicit actions; campaign limits are frozen.
 local B,S,E,N=DTNEXT_BATTLE,DTNEXT_MAA_SCHEMA,DTNEXT_MAA_RUNNER,DTNEXT_MAA_NATIVE
 local M={enabled=false,intervalMs=200,options={},status='empty',nextFrame=0}
 local function frames()
-  if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+  Context.refreshFrames()
 end
 local function io(action,payload)
   if not dtnext or not dtnext.copilot_import then return nil,'当前桥 DLL 尚未包含 MAA 导入接口，请正常退出游戏完成更新' end

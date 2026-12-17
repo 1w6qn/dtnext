@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Structured, on-demand automation. Called by the native main-thread queue only.
 -- No screen capture, coordinate guessing, background scans or Update hook.
 local A={}
@@ -52,7 +53,7 @@ end
 local function plugin(id,method)
   local blocked=manager():Blocked(id)
   if blocked then fail(blocked) end
-  local result=(DTNEXT_PLUGINS or {})[id]
+  local result=manager():Instance(id)
   if not result or (method and type(result[method])~='function') then fail(id..' is not available') end
   return result
 end
@@ -99,9 +100,8 @@ end
 handlers.plugin_list=function(p)
   fields(p,{})
   local mgr=manager(); local result=snapshot(); result.runtime=array()
-  local names={}; for name in pairs(mgr.instances) do names[#names+1]=name end; table.sort(names)
-  for _,name in ipairs(names) do
-    local item=mgr.instances[name]
+  for _,name in ipairs(mgr:Ids()) do
+    local item=mgr:Instance(name)
     local row=mgr:RuntimeState(name)
     row.enabled,row.config=row.running,mgr:Get(name)
     row.hasView,row.hasAction=type(item.view)=='function',type(item.action)=='function'
@@ -133,7 +133,7 @@ handlers.plugin_reset=function(p)
 end
 handlers.plugin_action=function(p)
   fields(p,{id=true,key=true,payload=true}); stringValue(p.id,'id',128); stringValue(p.key,'key',128)
-  if p.id~='battle' and p.id~='stronghold-helper' and p.id~='maa' then fail('unsupported plugin action catalog') end
+  if not manager():HasAction(p.id,p.key) then fail('unsupported plugin action') end
   return managedAction(p.key,p.payload,p.id)
 end
 handlers.hotkey_list=function(p)
@@ -194,7 +194,7 @@ handlers.battle_state=function(p)
   if not controller then return {available=false,inBattle=false} end
   local time,frame
   if type(B.time)=='function' then time,frame=safeCall('battle clock',B.time,controller) end
-  local tools=(DTNEXT_PLUGINS or {})['battle-tools']
+  local tools=Context.plugin('battle-tools')
   return {available=true,inBattle=true,playing=get(controller,'isPlaying'),finished=get(controller,'isFinished'),
     paused=get(ui,'isPaused'),time=time,frame=frame,timeScale=get(controller,'timeScale'),
     speedLevel=B.enum and B.enum(get(controller,'speedLevel')) or tonumber(get(controller,'speedLevel')),
@@ -217,7 +217,7 @@ handlers.client_solver_probe=function(p)
       or (plan.difficulty~=1 and plan.difficulty~=2) or plan.planId~=stringValue(p.planId,'planId',64)
       or not stringValue(p.attemptId,'attemptId',64) then fail('missing practice identity') end
     local mgr=manager()
-    if solver.active() or mgr.frameFault.battle or not ((DTNEXT_PLUGINS or {}).battle or {}).enabled then
+    if solver.active() or mgr:FrameFailed('battle') or not Context.enabled('battle') then
       fail('practice requires an idle working battle plugin')
     end
     local formation=DTNEXT_CLIENT_SOLVER_FORMATION
@@ -239,7 +239,7 @@ handlers.client_solver_probe=function(p)
   end
   if p.action=='verify' then
     local m=manager()
-    if m.frameFault.battle or not ((DTNEXT_PLUGINS or {}).battle or {}).enabled then
+    if m:FrameFailed('battle') or not Context.enabled('battle') then
       fail('battle plugin must be enabled with working frame loop')
     end
     local result=solver.verify()
@@ -249,10 +249,10 @@ handlers.client_solver_probe=function(p)
   if not arm and p.action~='start' then fail('unknown client solver action') end
   stringValue(p.stage,'stage',128)
   if type(p.stage)~='string' or p.stage=='' then fail('exact stage ID is required') end
-  local hub=(DTNEXT_PLUGINS or {}).battle
+  local hub=Context.plugin('battle')
   if not hub or not hub.enabled then fail('battle plugin must be enabled') end
   local mgr=manager()
-  if mgr.frameFault.battle then fail('battle plugin frame loop is disabled after a fault') end
+  if mgr:FrameFailed('battle') then fail('battle plugin frame loop is disabled after a fault') end
   local result=solver.start(p.stage,integer(p.ticks,60,18000,'ticks',9000),
     integer(p.difficulty,1,2,'difficulty',1),bool(p.skipStory,'skipStory',false),integer(p.speed,2,32,'speed',4),p.plan)
   if arm then
@@ -312,7 +312,7 @@ end
 handlers.recruit_state=function(p)
   fields(p,{summary=true})
   local summary=bool(p.summary,'summary',false)
-  local context,reason=recruitContext(); local hub=(DTNEXT_PLUGINS or {}).maa
+  local context,reason=recruitContext(); local hub=Context.plugin('maa')
   local item=hub and hub:recruitView()
   local output={available=context~=nil,reason=reason,enabled=item and item.enabled==true or false,
     tagIds=context and array(context.tagIds),selectedTagIds=context and array(context.selectedTagIds),
@@ -496,7 +496,7 @@ local function recruitAuto(p,expected)
   return output
 end
 handlers.recruit_auto=function(p)
-  local hub=(DTNEXT_PLUGINS or {}).maa
+  local hub=Context.plugin('maa')
   if p.dryRun==false and hub and hub:recruitBusy() then fail('a native recruitment queue is running') end
   return recruitAuto(p)
 end
@@ -1498,7 +1498,7 @@ handlers.game_state=function(p)
   if ok and scene then result.scene={name=get(scene,'name'),buildIndex=get(scene,'buildIndex'),isLoaded=get(scene,'isLoaded')} end
   local okTime,time=pcall(function() return CS.UnityEngine.Time.realtimeSinceStartup end)
   if okTime then result.realtime=time end
-  local service=(DTNEXT_PLUGINS or {})['local-service']
+  local service=manager():Instance('local-service')
   if service and type(service.state)=='function' then result.localService=service:state() end
   return result
 end

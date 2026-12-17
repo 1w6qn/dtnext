@@ -1,12 +1,10 @@
+local Context=assert(DTNEXT_CONTEXT)
 local B,R,P=DTNEXT_BATTLE,DTNEXT_RNG,DTNEXT_BATTLE_FRAME_PREVIEW
 local M={name='battle-timeline',enabled=false,intervalMs=200,points={}}
 local MAX_POINTS,MAX_TICKS,MAX_LOGS=24,18000,4096
 
 local function practice()
-  local service=(DTNEXT_PLUGINS or {})['local-service']
-  if not service or not service.enabled or not service.ready or not service.synced or not service.localLicense or service.phase~='synced'
-    or type(service.endpoint)~='string' or not service.endpoint:match('^http://127%.0%.0%.1:%d+$')
-    or B.get(B.get(service.owner,'networkConfig'),'gameServerUrl')~=service.endpoint then return end
+  if not Context.localSession() then return end
   local kind=CS.Torappu.Battle.BattleInOut
   B.privateAccess(kind)
   local host=B.get(kind,'instance')
@@ -28,10 +26,7 @@ local function compatible(controller,ui,input)
 end
 
 local function conflict()
-  local plugins=DTNEXT_PLUGINS or {}
-  local training,rng=plugins['battle-training'],plugins['battle-rng']
-  return (training and training.enabled) or (rng and rng.enabled and B.get(rng.options,'rngAllowEdit'))
-    or (plugins.maa and plugins.maa.enabled) or (DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active())
+  return Context.competingBattleTask() or (DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active())
 end
 
 local function rngState(kind)
@@ -326,4 +321,4 @@ function M:update()
   if self.sessionId and not self.travel then self:context() end
 end
 
-return B.register(M)
+return M

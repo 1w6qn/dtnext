@@ -1,8 +1,8 @@
 //! 主线程只负责 Lua 清理。请求方超时离开后，已开始的卸载仍由同一工作线程收尾。
 use super::{
-    api, emit, exec_on_state, frame_callback, invalidate_runtime, set_last_error, tick_callback,
-    unhook_trace_hook, Job, LuaState, ACTIVE_STATE, CONTROL, FRAME_CODE, HOOK_CODE, HOOK_SLOTS,
-    IN_CALLBACK, LUA_STARTED, QUEUE, RUNNING, SLOT_DISPATCHERS,
+    api, diagnostics::set_last_error, emit, environment, exec_on_state, frame_callback,
+    invalidate_runtime, queue, tick_callback, unhook_trace_hook, LuaState, CONTROL, FRAME_CODE,
+    HOOK_CODE, HOOK_SLOTS, SLOT_DISPATCHERS,
 };
 use crate::runtime;
 use anyhow::{anyhow, bail, Context, Result};
@@ -34,17 +34,29 @@ impl ShutdownRequest {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 
+    pub(super) fn needs_main_thread(&self) -> Result<bool> {
+        let mut sender = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if sender.is_none() {
+            bail!("卸载请求已取消");
+        }
+        if environment::running() && !environment::stop_before_lua_start() {
+            return Ok(true);
+        }
+        sender.take();
+        Ok(false)
+    }
+
     pub(super) fn run(&self, state: LuaState) -> bool {
         let Some(done) = self.take() else {
             return false;
         };
-        let result = if ACTIVE_STATE.load(Ordering::SeqCst) != state as usize {
+        let result = if environment::identity().state != state as usize {
             Err(anyhow!("当前帧的 LuaEnv 已更换，请重试"))
         } else {
             cleanup_lua(state)
         };
         if result.is_ok() {
-            RUNNING.store(false, Ordering::SeqCst);
+            environment::stop();
         }
         let _ = done.send(result);
         true
@@ -79,9 +91,7 @@ pub fn uninstall() -> Result<bool> {
         Ok(outcome) => outcome,
         Err(mpsc::RecvTimeoutError::Disconnected) => bail!("Lua 卸载线程意外结束"),
         Err(mpsc::RecvTimeoutError::Timeout) if request.take().is_some() => {
-            QUEUE.lock().unwrap_or_else(|p| p.into_inner()).retain(
-                |job| !matches!(job, Job::Shutdown(queued) if Arc::ptr_eq(queued, &request)),
-            );
+            queue::cancel_shutdown(&request);
             bail!("未等到有效 LuaEnv，已取消排队的卸载")
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -93,18 +103,7 @@ pub fn uninstall() -> Result<bool> {
 fn shutdown(request: Arc<ShutdownRequest>, cleaned: mpsc::Receiver<Result<()>>) -> Result<bool> {
     let wait = {
         let _control = CONTROL.lock().unwrap_or_else(|p| p.into_inner());
-        let mut queue = QUEUE.lock().unwrap_or_else(|p| p.into_inner());
-        let mut sender = request.0.lock().unwrap_or_else(|p| p.into_inner());
-        if sender.is_none() {
-            bail!("卸载请求已取消");
-        }
-        if RUNNING.load(Ordering::SeqCst) && !stop_before_lua_start() {
-            queue.push_front(Job::Shutdown(request.clone()));
-            true
-        } else {
-            sender.take();
-            false
-        }
+        queue::request_shutdown(request)?
     };
     if wait {
         cleaned
@@ -165,35 +164,10 @@ fn shutdown(request: Arc<ShutdownRequest>, cleaned: mpsc::Receiver<Result<()>>) 
     Ok(restored)
 }
 
-fn stop_before_lua_start() -> bool {
-    if IN_CALLBACK.swap(true, Ordering::SeqCst) {
-        return false;
-    }
-    // A disposed LuaEnv can leave Unity objects behind. Only skip cleanup if
-    // this generation has never entered a Lua state.
-    let can_stop = !LUA_STARTED.load(Ordering::SeqCst);
-    if can_stop {
-        RUNNING.store(false, Ordering::SeqCst);
-    }
-    IN_CALLBACK.store(false, Ordering::SeqCst);
-    can_stop
-}
-
 fn cleanup_lua(state: LuaState) -> Result<()> {
     exec_on_state(
         state,
-        r#"
-            if DTNEXT_MANAGER and DTNEXT_MANAGER.Shutdown then
-                local ok, err = DTNEXT_MANAGER:Shutdown()
-                if not ok then error(err, 0) end
-            elseif next(DTNEXT_PLUGINS or {}) or (DTNEXT_MANAGER and next(DTNEXT_MANAGER.localPlugins or {})) then
-                error('插件管理器不可用', 0)
-            end
-            if DTNEXT_OVERLAY then
-                DTNEXT_OVERLAY:Destroy()
-                DTNEXT_OVERLAY = nil
-            end
-        "#,
+        "if DTNEXT_RUNTIME then DTNEXT_RUNTIME.close() end",
         "shutdown",
     )
     .map(|_| ())

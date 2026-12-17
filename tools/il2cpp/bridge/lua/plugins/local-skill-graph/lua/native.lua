@@ -1,17 +1,8 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Versioned native adapter. Never installs a global patch or replaces a controller method.
 local N={}
 local function must(v,msg) if not v then error(msg,0) end;return v end
-function N.gate()
-  local b=DTNEXT_BATTLE;local s=(DTNEXT_PLUGINS or {})['local-service']
-  if not b or not s or s.enabled~=true or s.ready~=true or s.synced~=true or s.localLicense~=true
-    or type(s.endpoint)~='string' or not s.endpoint:match('^http://127%.0%.0%.1:%d+$')
-    or b.get(b.get(s.owner,'networkConfig'),'gameServerUrl')~=s.endpoint then return nil end
-  local c=b.context()
-  if not c or b.get(c,'isPlaying')~=true or b.get(c,'isFinished')~=false or b.get(c,'isOnline')~=false
-    or b.get(c,'isMultiActivePlayers')~=false or b.get(c,'isAutoReplayOn')~=false
-    or b.enum(b.get(b.get(c,'gameMode'),'gameModeType'))~=0 then return nil end
-  return c
-end
+N.gate=Context.trainingController
 local function alive(u) return u and DTNEXT_BATTLE.alive(u) and DTNEXT_BATTLE.get(u,'isAlive')==true end
 local function side(u,want)
   local b=DTNEXT_BATTLE;local k=b.enum(b.get(CS.Torappu.Battle.SideType,want))

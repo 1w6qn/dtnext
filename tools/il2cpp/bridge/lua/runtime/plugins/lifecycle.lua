@@ -1,6 +1,5 @@
 -- Only explicitly selected, trusted local Lua packages are executable.
 local M=assert(DTNEXT_MANAGER)
-M.localPlugins=M.localPlugins or {}
 M.serverCatalog=nil
 M.serverPublisher=nil
 
@@ -17,38 +16,47 @@ local function lifecycle(action,mode)
   end
 end
 
-local function dependant(self,id)
-  local found
-  for name,p in pairs(self.localPlugins) do
-    local uses=p.dependencies[id] or (p.rollback and p.rollback.dependencies[id])
-    if uses and (not found or name<found) then found=name end
-  end
-  return found
+local function localPackage(self,id)
+  local r=self.records[id]
+  if r and r.kind=='package' then return r end
 end
 
-local function changed(self)
-  self.revision=self.revision+1
+local function localOrder(self)
+  if not self.localOrder then
+    local ids={}
+    for id,r in pairs(self.records) do
+      if r.kind=='package' then ids[#ids+1]=id end
+    end
+    table.sort(ids)
+    self.localOrder=ids
+  end
+  return self.localOrder
+end
+
+local function dependant(self,id)
+  for _,name in ipairs(localOrder(self)) do
+    local p=self.records[name]
+    if p.dependencies[id] or (p.rollback and p.rollback.dependencies[id]) then return name end
+  end
 end
 
 local function available(p,forCleanup)
-  return p and not p.busy and not p.cleanupPending and (forCleanup or not p.error)
+  return p and p.phase=='running' and (forCleanup or not p.updateError)
 end
 
 -- Keep the instance and its dependency edges until stop has actually succeeded.
 local function stopLocal(self,id)
-  local p=self.localPlugins[id]
-  if p.busy then return false,'local plugin lifecycle in progress: '..id end
-  p.busy='stop'
+  local p=localPackage(self,id)
+  if p:changing() then return false,'local plugin lifecycle in progress: '..id end
+  p:begin('stopping')
   local ok,err=self:Invoke(p.instance,'stop')
-  p.busy=nil
   if ok then
-    self.localPlugins[id],self.polling[id]=nil,nil
-    self.localOrder=nil
+    p:finish('stopped')
+    self:DetachPackage(p)
   else
-    p.cleanupPending=true
-    p.error=err
+    p:finish('cleanup',err)
   end
-  changed(self)
+  self:Changed()
   return ok,err
 end
 
@@ -60,31 +68,29 @@ local function readExports(instance)
 end
 
 local function startLocal(self,id,p)
-  if self.localPlugins[id] then return false,'local plugin is still registered: '..id end
-  self.localPlugins[id]=p
-  self.localOrder=nil
-  p.busy='start'
+  if localPackage(self,id) then return false,'local plugin is still registered: '..id end
+  self:Attach(p)
+  p:begin('starting')
   local ok,result=self:Invoke(p.instance,'start')
   if ok then ok,result=self:Call(readExports,p.instance) end
-  p.busy=nil
   if not ok then
+    p:finish('error',result)
     local cleaned,reason=stopLocal(self,id)
     if not cleaned then result=result..'; cleanup: '..reason end
     return false,result
   end
   p.exports=result
-  p.nextRun=0
-  p.error=nil
   p.rollback=nil
-  changed(self)
+  p:finish('running',nil,true)
+  self:Changed()
   return true
 end
 
 local function stopLocalPlugins(self)
-  while next(self.localPlugins) do
+  while #localOrder(self)>0 do
     local leaf
-    for id in pairs(self.localPlugins) do
-      if not dependant(self,id) and (not leaf or id<leaf) then leaf=id end
+    for _,id in ipairs(localOrder(self)) do
+      if not dependant(self,id) then leaf=id; break end
     end
     if not leaf then return false,'cyclic local plugin dependencies' end
     local ok,err=stopLocal(self,leaf)
@@ -96,7 +102,7 @@ M.StopLocalPlugins=lifecycle(stopLocalPlugins)
 
 local function shutdown(self)
   -- A refusal before cleanup must leave the live session and its polling intact.
-  local service=self.instances['local-service']
+  local service=self:Instance('local-service')
   if service then
     local allowed,reason=self:Invoke(service,'checkCanDisable')
     if not allowed then return false,'local-service: '..reason end
@@ -124,20 +130,23 @@ end
 local function local_id(id)
   if not base_id(id) or not id:match('^local%-') or #id<=6 then return false end
   for _,def in ipairs(M.catalog) do if def.id==id then return false end end
-  return not (DTNEXT_PLUGINS or {})[id] and not M:Get(id)
+  return not M:Get(id) and (not M.records[id] or M.records[id].kind=='package')
 end
 M.ReloadBuiltin=lifecycle(function(self,id)
   if not base_id(id) then return false,'invalid plugin id' end
   -- A reload without a package can finish an interrupted local rollback.
-  local pending=self.localPlugins[id]
-  if pending and pending.cleanupPending and pending.rollback then
+  local pending=localPackage(self,id)
+  if pending and pending:pending() and pending.rollback then
     local ok,err=stopLocal(self,id)
     if not ok then return false,err end
     return startLocal(self,id,pending.rollback)
   end
-  if self:IsBattleChild(id) then id='battle' end
-  if id=='local-service' then return false,'本地游戏服务需要重启客户端' end
-  local plugin=self.rollback[id] or self.instances[id]
+  local policy=self:ReloadPolicy(id)
+  if policy=='session' then return false,'本地游戏服务需要重启客户端' end
+  if not policy then return false,'插件不可热重启' end
+  if policy=='group' then id=self:Owner(id) end
+  local r=self.records[id]
+  local plugin=r and (r.rollback or r.instance)
   local cfg=self:Get(id)
   if not plugin or not cfg or type(plugin.disable)~='function' then return false,'插件不可热重启' end
   local ok,err=self:StopBuiltin(id)
@@ -147,10 +156,12 @@ end)
 
 -- Entry files only construct an instance. Preparation must not mutate the live registry.
 M.ReplaceBuiltin=lifecycle(function(self,id,source)
-  if not self.instances[id] or self:IsBattleChild(id) or id=='local-service' then
+  if not self:Instance(id) or self:ReloadPolicy(id)~='entry' then
     return false,'该插件不支持替换入口'
   end
-  local factory,err=load(source,'=dtnext:'..id..'/main.lua','t')
+  local env=setmetatable({}, {__index=_G})
+  env._G=env
+  local factory,err=load(source,'=dtnext:'..id..'/main.lua','t',env)
   if not factory then return false,err end
   local ok,candidate=self:Call(factory)
   if not ok then return false,candidate end
@@ -166,11 +177,12 @@ M.ReplaceBuiltin=lifecycle(function(self,id,source)
   ok,err=self:StopBuiltin(id)
   if not ok then return false,err end
   -- A previous failed swap can still own cleanup until StopBuiltin succeeds.
-  local previous=self.instances[id]
-  self.instances[id]=candidate
+  local r=self.records[id]
+  local previous=r.instance
+  r.instance=candidate
   ok,err=self:Apply(id)
   if ok then return true end
-  self.rollback[id]=previous
+  r.rollback=previous
   if self:CleanupPending(id) then return false,err end
   local stopped,detail=self:StopBuiltin(id)
   if not stopped then return false,err..'；清理失败：'..detail end
@@ -186,9 +198,9 @@ M.ReloadLocalPackage=lifecycle(function(self,id,version,digest,source,modules,de
   end
   local usedBy=dependant(self,id)
   if usedBy then return false,'local package '..id..' is in use by '..usedBy..'; unload the dependant first' end
-  local previous=self.localPlugins[id]
-  if previous and previous.busy then return false,'local plugin lifecycle in progress: '..id end
-  if previous and previous.cleanupPending and not previous.rollback then
+  local previous=localPackage(self,id)
+  if previous and previous:changing() then return false,'local plugin lifecycle in progress: '..id end
+  if previous and previous:pending() and not previous.rollback then
     return false,id..' cleanup pending; unload the plugin first'
   end
   if dependencies==nil then dependencies={} end
@@ -198,7 +210,7 @@ M.ReloadLocalPackage=lifecycle(function(self,id,version,digest,source,modules,de
     count=count+1
     if count>8 or not local_id(name) or name==id or type(want)~='string' or #want>32
       or not want:match('^%d+%.%d+%.%d+$') then return false,'invalid local package dependency' end
-    local p=self.localPlugins[name]
+    local p=localPackage(self,name)
     if not available(p) or p.version~=want then
       return false,id..' requires active '..name..' '..want
     end
@@ -206,14 +218,15 @@ M.ReloadLocalPackage=lifecycle(function(self,id,version,digest,source,modules,de
   end
   -- A generation owns its globals, module cache and lifecycle. This is not a
   -- security sandbox: explicitly trusted packages can still use the game SDK.
-  local candidate={version=version,sha256=digest,dependencies=required}
+  local candidate=self:NewRecord(id,'package')
+  candidate.version,candidate.sha256,candidate.dependencies=version,digest,required
   local env=setmetatable({}, {__index=_G})
   env._G=env
   env.dependency=function(name)
     local p=providers[name]
     if not p then error('undeclared local package dependency: '..tostring(name),2) end
     -- A failed update stops polling, but dependants may still need to unsubscribe.
-    if self.localPlugins[name]~=p or not available(p,candidate.busy=='stop') then
+    if localPackage(self,name)~=p or not available(p,candidate.phase=='stopping') then
       error('local package dependency is unavailable: '..name,2)
     end
     return p.exports
@@ -252,9 +265,7 @@ M.ReloadLocalPackage=lifecycle(function(self,id,version,digest,source,modules,de
     return false,'local plugin must return start/stop functions and optional update/panel functions'
   end
   if not previous then
-    local count=0
-    for _ in pairs(self.localPlugins) do count=count+1 end
-    if count>=16 then return false,'too many local plugins' end
+    if #localOrder(self)>=16 then return false,'too many local plugins' end
   else
     local stopped,stopError=stopLocal(self,id)
     if not stopped then return false,stopError end
@@ -262,7 +273,7 @@ M.ReloadLocalPackage=lifecycle(function(self,id,version,digest,source,modules,de
   end
   candidate.instance,candidate.rollback=new,previous
   local started,startError=startLocal(self,id,candidate)
-  if not started and previous and not self.localPlugins[id] then
+  if not started and previous and not localPackage(self,id) then
     local restored,restoreError=startLocal(self,id,previous)
     if not restored then return false,startError..'; rollback: '..restoreError end
   end
@@ -270,27 +281,18 @@ M.ReloadLocalPackage=lifecycle(function(self,id,version,digest,source,modules,de
 end)
 
 M.UnloadLocal=lifecycle(function(self,id)
-  local old=self.localPlugins[id]
+  local old=localPackage(self,id)
   if not old then return false,'local plugin is not loaded' end
   local usedBy=dependant(self,id)
   if usedBy then return false,'local package '..id..' is in use by '..usedBy end
   return stopLocal(self,id)
 end)
 
-local function localOrder(self)
-  if not self.localOrder then
-    local ids={}
-    for id in pairs(self.localPlugins) do ids[#ids+1]=id end
-    table.sort(ids)
-    self.localOrder=ids
-  end
-  return self.localOrder
-end
 
 function M:LocalPanelEntries()
   local entries={}
   for _,id in ipairs(localOrder(self)) do
-    local p=self.localPlugins[id]
+    local p=localPackage(self,id)
     if type(p.instance.panel)=='function' then entries[#entries+1]={id=id,version=p.version} end
   end
   return entries
@@ -301,10 +303,10 @@ local function panelText(s,limit)
 end
 
 function M:LocalPanel(id)
-  local p=self.localPlugins[id]
+  local p=localPackage(self,id)
   if not p or type(p.instance.panel)~='function' then return nil end
   local function fallback(reason) return {title=p.version,lines={reason}} end
-  if p.cleanupPending then
+  if p:pending() then
     return fallback(p.rollback and '插件清理失败，请重载以恢复旧版，或卸载插件。' or '插件清理失败，请重试卸载。')
   end
   if not available(p) then return fallback('插件已停止刷新，请检查 Lua 日志。') end
@@ -336,7 +338,7 @@ function M:InstallServerCatalog(publisher, generation, expires, digest, rows)
   end
   self.serverPublisher=publisher
   self.serverCatalog={generation=generation,expires=expires,digest=digest,rows=rows}
-  changed(self)
+  self:Changed()
   return true
 end
 
@@ -347,44 +349,39 @@ function M:ServerNotices()
 end
 
 function M:UpdateLocal(deadline)
-  if not next(self.localPlugins) then self.localResume=nil; return true end
+  if #localOrder(self)==0 then self.localResume=nil; return true end
   local stamp=self:Now()
   -- Resume by ID so a load or unload between ticks cannot shift the cursor.
   for _,id in ipairs(localOrder(self)) do
-    local p=self.localPlugins[id]
-    if (not self.localResume or id>=self.localResume) and available(p) and p.instance.update and stamp>=p.nextRun then
+    local p=localPackage(self,id)
+    if (not self.localResume or id>=self.localResume) and available(p) and p.instance.update and p:ready(stamp) then
       if self:Due(deadline) then
         self.localResume=id
         return false
       end
       local interval=math.max(50,math.min(60000,tonumber(p.instance.intervalMs) or 500))
-      local ok,err,delay=self:Poll(id,p.instance,interval)
-      p.nextRun=stamp+delay
-      if not ok then
-        p.error=err
-        changed(self)
-      end
+      self:Poll(id,interval)
     end
   end
   self.localResume=nil
   return true
 end
 
-local function packageInfo(p)
+local function packageInfo(p,row)
   local dependencies={}
   for name,version in pairs(p.dependencies) do dependencies[name]=version end
-  return {version=p.version,sha256=p.sha256,dependencies=dependencies}
+  row=row or {}
+  row.version,row.sha256,row.dependencies=p.version,p.sha256,dependencies
+  return row
 end
 
 function M:AppendLocalSnapshot(result)
   result.serverNotices=self:ServerNotices()
   result.localPlugins={}
   for _,id in ipairs(localOrder(self)) do
-    local p=self.localPlugins[id]
-    local entry=self:DescribePoll(id,packageInfo(p))
-    entry.phase=p.cleanupPending and 'cleanup' or p.busy and 'transition' or p.error and 'error' or 'running'
-    entry.id,entry.format=id,1
-    entry.error,entry.cleanupPending=p.error,p.cleanupPending
+    local p=localPackage(self,id)
+    local entry=packageInfo(p,self:RuntimeState(id))
+    entry.format=1
     if p.rollback then entry.rollback=packageInfo(p.rollback) end
     result.localPlugins[#result.localPlugins+1]=entry
   end

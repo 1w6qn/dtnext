@@ -1,13 +1,14 @@
--- Local hot reload: sources are supplied by the trusted checkout's reload-ui script.
+-- Prepare the replacement against the live generation before switching the public overlay.
 local function reloadOverlay(sources)
-  local old = DTNEXT_OVERLAY
+  local runtime=assert(DTNEXT_RUNTIME)
+  local old = runtime.DTNEXT_OVERLAY
   assert(old and old.inline, 'Update the bridge before reloading the inline HUD')
   assert(not old.visible and not old.root and not old.inline.lease and not old.inline.waitSettings and not old.inline.settingsOpen,
     'Return to the game settings before reloading')
   assert(not old.importOpen and not old.battleEdit and not old.capture and not old.drag
     and old.touchFinger==nil and not old.inline.layout.press,
     'Finish the current overlay interaction before reloading')
-  local env = setmetatable({DTNEXT_UI_RELOAD_PREPARE=true}, {__index=_G})
+  local env = setmetatable({DTNEXT_UI_RELOAD_PREPARE=true}, {__index=runtime})
   local compiled = {}
   for i, source in ipairs(sources) do
     compiled[i] = assert(load(source[2], '@reload:'..source[1], 't', env))
@@ -38,7 +39,8 @@ local function reloadOverlay(sources)
     if type(replacement)=='table' and replacement~=old and replacement.Destroy then pcall(replacement.Destroy, replacement) end
     error(err,0)
   end
-  DTNEXT_OVERLAY = replacement
+  runtime.DTNEXT_OVERLAY = replacement
+  runtime.publish()
 end
 local function reportOverlayReload(sources, tag)
   local ok, err=pcall(reloadOverlay,sources)

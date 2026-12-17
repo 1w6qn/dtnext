@@ -407,7 +407,7 @@ cargo run -q -p il2cpp-bridge -- events --plugin lua --limit 20
 cargo run -q -p il2cpp-bridge -- lua-uninstall
 ```
 
-实现（`src/windows/lua.rs`）：
+Windows 与 Android 共用 [Lua 桥入口](src/windows/lua.rs)及 [运行时模块](src/lua/)。
 
 1. `XLua.LuaEnv` 的私有字段 `rawL`（`IntPtr`，offset 0x10）就是 `lua_State*`；
 2. 在 `XLua.LuaEnv.Tick()`（由 `Torappu.Lua.LuaManager.Update` 调用）上装 trace hook，
@@ -663,10 +663,17 @@ Lua 的 hook 各自独立登记、互不影响，可以同时存在于同一个�
 
 ## 插件生命周期与服务端下发
 
-每种插件按自己的权限和生命周期处理，不共用可执行文件加载入口：
+用 `plugin-config` 查看编译期模块归属 `moduleOwners` 和内置重载策略 `reloadPolicies`。运行中可查 `plugin_list` 的 `reloadPolicy`。CLI 与宿主共用 [源码清单](src/lua/sources.rs) 的分类。
 
-- **内置 Lua**。运行 `il2cpp-bridge plugin-reload frame-rate` 可按已保存设置重启当前实例。战斗子插件由“战斗辅助”统一重启。`local-service` 涉及连接状态，不能热重启或替换。
-- **本机开发时替换入口**。在桥目录运行 `il2cpp-bridge plugin-reload frame-rate --entry .\lua\builtin\frame-rate\main.lua`。CLI 通过现有 Lua 调试通道提交显式选择的可信 UTF-8 文件（上限 64 KiB）。入口顶层只构造并返回同名未启动实例。宿主先编译和检查，再停用旧实例。应用失败时先清理新版，再尝试恢复旧实例。清理也失败时，宿主保留两个实例，状态中 `cleanupPending` 和 `rollbackPending` 同时为真。直接运行 `plugin-reload frame-rate` 可重试清理并恢复旧实例。仅替换当前 LuaEnv 中的主入口，重建环境后恢复随桥发布的版本。辅助模块、战斗子模块、共享运行时和原生代码的变更仍需构建更新。
+| 策略 | 适用范围 | 可执行操作 |
+| --- | --- | --- |
+| `entry` | 普通内置入口 | 重启实例、替换入口 |
+| `group` | 战斗子模块 | 重启整个战斗辅助组 |
+| `session` | 本地服务 | 随客户端会话切换，禁止独立重启或替换 |
+| 无 | 共享模块、各插件辅助模块及界面组件 | 随桥构建，不能作为独立插件入口替换 |
+
+- **内置 Lua**。运行 `il2cpp-bridge plugin-reload frame-rate` 可按已保存设置重启当前实例。
+- **本机开发时替换入口**。在桥目录运行 `il2cpp-bridge plugin-reload frame-rate --entry .\lua\builtin\frame-rate\main.lua`。CLI 通过现有 Lua 调试通道提交显式选择的可信 UTF-8 文件（上限 64 KiB）。入口顶层只构造并返回同名未启动实例。宿主先编译和检查，再停用旧实例。应用失败时先清理新版，再尝试恢复旧实例。清理也失败时，宿主保留两个实例，状态中 `cleanupPending` 和 `rollbackPending` 同时为真。直接运行 `plugin-reload frame-rate` 可重试清理并恢复旧实例。仅替换当前 LuaEnv 中的主入口，重建环境后恢复随桥发布的版本。候选入口的全局写入留在该实例的环境中。
 - **本地 Lua 包**：使用下文 v1 目录包。只接收显式指定的本机目录，不扫描、不自动激活、不通过服务端公告加载。
 - **原生 DLL/SO**：仍由本地插件目录启动加载。ABI v1 允许原生插件自行持有回调/线程，不能安全保证热卸载；替换必须退出客户端。
 - **服务端公告（`plugin-sync`）**：可下发签名的声明式公告。客户端用桥内置渲染器，无远程 Lua、DLL/SO、命令、链接、文件路径或游戏调用。默认关闭，不主动联网或启用。已验证公告的第一条显示在插件面板首页，完整内容在结构化 `plugin_list` 快照的 `serverNotices`。更新无需重启服务或客户端；客户端需显式再次同步。
@@ -707,9 +714,23 @@ il2cpp-bridge plugin-config --check .\dtnext-plugins.json
 均为不含控制字符的 UTF-8 纯文本。宿主处理渲染与布局，不接收自定义 Unity 控件或按钮。
 加载、更新和卸载继续走插件生命周期；安装文件或收到服务端公告不会调用此接口。
 
-### 内置 Lua 源码布局
+### 运行时边界与扩展
 
-`lua/runtime/plugins/host.lua` 负责实例注册、回调错误、启停和调度。`manager.lua` 负责配置和工具箱目录，连接切换由独立控制器处理。`lifecycle.lua` 负责重载、依赖、公告和关闭顺序。内置入口返回提供 `enable/disable` 的实例，本地包提供 `start/stop`，两者回调抛错或显式返回 `false, reason` 都表示失败。
+每代 LuaEnv 建立独立的 `DTNEXT_RUNTIME`。内置源码在本代环境里共享模块，读取游戏提供的 `CS`、`xlua` 等接口。核心模块就绪并完成加载后，才发布管理、调度、自动化和界面入口。关闭成功时只撤回本代仍持有的入口。Rust 的 `plugins` 显示本代已加载的内置入口与原生插件，实例是否正在运行以 Lua 的 `plugin_list` 为准。
+
+| 位置 | 职责 |
+| --- | --- |
+| [environment.rs](src/lua/environment.rs) | 选定 LuaEnv、主线程与代次，释放失效环境 |
+| [bootstrap.rs](src/lua/bootstrap.rs) 和 [bootstrap.lua](lua/runtime/plugins/bootstrap.lua) | 创建本代环境，加载清单并发布入口 |
+| [queue.rs](src/lua/queue.rs) 和 [scheduler.rs](src/lua/scheduler.rs) | 队列容量、失效任务、帧调度与时间预算 |
+| [diagnostics.rs](src/lua/diagnostics.rs) 和 [shutdown.rs](src/lua/shutdown.rs) | 统计与状态快照、主线程清理及卸载收尾 |
+| [host.lua](lua/runtime/plugins/host.lua) | 每个实例一条记录，集中管理阶段、故障、资源清理与轮询时间 |
+| [catalog.lua](lua/runtime/plugins/catalog.lua) 和 [manager.lua](lua/runtime/plugins/manager.lua) | 绑定配置规范、工具箱目录与动作，保存设置并生成快照 |
+| [lifecycle.lua](lua/runtime/plugins/lifecycle.lua) | 入口替换、目录包依赖、回滚和关闭顺序 |
+
+新增内置插件时，在 `lua/builtin/<id>/main.lua` 返回实现 `enable/disable` 的实例。在源码清单登记入口及其辅助模块，在 [配置规范](src/plugin/config_schema.rs) 和工具箱目录登记设置。战斗子模块也只返回实例，加载器统一核对 ID 并注册，启停顺序由 `battleChildren` 决定。本地包实现 `start/stop`。回调抛错或显式返回 `false, reason` 均表示失败。停用失败时保留实例与依赖，清理成功后才允许下一代接管。
+
+跨插件读取通过 [DTNEXT_CONTEXT](lua/runtime/plugins/context.lua)。`plugin(id)` 每次查找当前实例，切换或清理期间可能返回空，不能跨重载缓存返回对象。`enabled(id)` 可用于判断互斥任务是否仍在运行。旧脚本中直接访问 `DTNEXT_PLUGINS` 的代码需要迁移。调试时通过 `DTNEXT_RUNTIME.DTNEXT_CONTEXT` 读取上下文。本地包的私有环境继承本代模块，仍只应加载可信源码。
 
 队列和周期轮询每轮共享 4 毫秒协作预算。宿主约每 100 毫秒轮询一次，按游标续跑，交替优先处理内置和本地插件。本轮轮询用完预算且有任务等待时，下一轮优先处理队列。已开始的回调无法抢占，`plugin_list.metrics.updateBudgetMs` 给出预算，`budgetOverruns` 记录达到预算的轮数。
 
@@ -721,15 +742,9 @@ il2cpp-bridge plugin-config --check .\dtnext-plugins.json
 界面外壳放在 `lua/ui/overlay.lua`；通用战斗求解和复验走[原生客户端 Lua](docs/client-solver.md)。
 `lua/` 根目录不直接执行 Lua；内置插件从各自的 `main.lua` 启动。
 
-`src/lua/sources.rs` 是 Windows 与 Android 共用的编译期加载清单；
-入口和模块显式标记，依赖按清单顺序加载，`plugins` 只把入口登记为内置 Lua 插件。
-这些源码随桥库发布，不走下面的本地目录包加载器，也不需要为每个内置插件复制一份 `plugin.json`。
-
 战斗入口由 `lua/runtime/battle/session.lua` 统一持有子模块调度与停止顺序。
 `builtin/battle/replay/` 是操作重放，`checkpoints/` 是会话内帧检查点与预览，
 `telemetry/` 是观测事件和统计，`capture/` 是导出视频，`presentation/` 只管相应界面。
-这些产物不互相冒充；此次整理不改变已有全局 API、插件 ID、回放和文件格式。
-底层原生加载与平台接口保持原位置，跨平台源码清单不再归入 Windows 目录。
 
 ### 本地 Lua 包 v1
 

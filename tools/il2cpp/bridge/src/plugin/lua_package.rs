@@ -113,9 +113,7 @@ fn text_source(source: &str) -> bool {
 pub fn builtin_entry(id: &str, path: &Path) -> Result<String> {
     use super::catalog::quote;
     ensure!(
-        id != "local-service"
-            && super::config_schema::GROUPS.iter().any(|(name, _)| *name == id && id != "ui")
-            && !super::config_schema::BATTLE_CHILDREN.iter().any(|(name, _)| *name == id),
+        crate::lua_sources::entry_replaceable(id),
         "仅支持可重启的内置插件入口"
     );
     let source = String::from_utf8(read(path, SOURCE_LIMIT)?)?;

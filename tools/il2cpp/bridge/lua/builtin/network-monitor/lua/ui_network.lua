@@ -1,16 +1,16 @@
+local Context=assert(DTNEXT_CONTEXT)
 function DTNEXT_UI_NETWORK(M,U,C,pages)
   local box,make_image,label,button,tint,clock,text,active=U.box,U.make_image,U.label,U.button,U.tint,U.clock,U.text,U.active
   local NETWORK_ROWS,compact=C.networkRows,C.compact
   function M:NetworkCommand(action,payload)
-    local plugin=(DTNEXT_PLUGINS or {})['network-monitor']
+    local plugin=Context.plugin('network-monitor')
     if not plugin or type(plugin.command)~='function' then return nil,'等待网络插件加载' end
     local ok,result,err=pcall(plugin.command,plugin,action,payload or {})
     if not ok then return nil,tostring(result) end
     return result,err
   end
   local function exportDirectory()
-    local mgr=DTNEXT_MANAGER
-    local cfg=mgr and mgr:Get('network-monitor')
+    local cfg=Context.settings('network-monitor')
     return cfg and cfg.exportDir or ''
   end
   function M:SetNetworkExportDirectory(fromClipboard)
@@ -27,9 +27,7 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
       end
       path=result.directory
     end
-    local mgr=DTNEXT_MANAGER
-    local ok,err
-    if mgr then ok,err=mgr:SetOption('network-monitor','exportDir',path) end
+    local ok,err=Context.setOption('network-monitor','exportDir',path)
     M.networkPathError=not ok and tostring(err or '无法保存导出目录') or nil
     M.dirty=true; M.nextRefresh=0
   end

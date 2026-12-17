@@ -138,4 +138,4 @@ function M:frame(input)
     self:restore(); self.error=tostring(err); self.armed=false
   end
 end
-return B.register(M)
+return M

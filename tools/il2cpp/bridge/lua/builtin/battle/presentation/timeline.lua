@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 function DTNEXT_UI_BATTLE_TIMELINE(M,U,C,pages)
   local perPage=5
   local offset,selectedId,sessionId,feedback,failed,confirmId=0,nil,nil,nil,false,nil
@@ -5,7 +6,7 @@ function DTNEXT_UI_BATTLE_TIMELINE(M,U,C,pages)
     offset,selectedId,sessionId,feedback,failed,confirmId=0,nil,nil,nil,false,nil
   end
   local function view()
-    local plugin=(DTNEXT_PLUGINS or {})['battle-timeline']
+    local plugin=Context.plugin('battle-timeline')
     if not plugin then return {message='帧存档模块未就绪'} end
     local ok,data=pcall(plugin.view,plugin)
     if not ok then return {message='帧存档读取失败：'..tostring(data)} end

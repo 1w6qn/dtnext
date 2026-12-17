@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Read the existing AutoChess scene only. No singleton creation, hooks or game requests.
 local B=DTNEXT_BATTLE
 local S={}
@@ -74,9 +75,7 @@ function S.context()
 end
 
 function S.localSession()
-  local service=(DTNEXT_PLUGINS or {})['local-service']
-  return service and service.enabled and service.ready and service.synced and service.endpoint
-    and get(get(service.owner,'networkConfig'),'gameServerUrl')==service.endpoint
+  return Context.syncedService()~=nil
 end
 
 -- Resolve ordinary/boss rounds using the native mode's actual turn table.

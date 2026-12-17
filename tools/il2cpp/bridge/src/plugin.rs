@@ -233,18 +233,6 @@ impl PluginHost {
         }
     }
 
-    /// 登记一个 Lua 插件（名字来自 `runtime::lua` 的脚本表），只影响 `plugins`
-    /// 列表的展示，不启动 Rust 线程。
-    pub fn register_lua_name(&self, name: &'static str) {
-        let mut names = self
-            .lua_names
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-
     pub fn api(&self) -> *const PluginApi {
         &self.api
     }
@@ -466,19 +454,10 @@ pub fn emit_host(host: &PluginHost, kind: &str, text: impl AsRef<str>) {
     host.emit("host", kind, text);
 }
 
-
-/// 登记一个 Lua 插件名（供 `runtime::lua` 在加载脚本时调用）。
-pub fn register_lua(name: &'static str) {
+/// 只发布完整一代的内置入口，动态插件由独立的加载器管理。
+#[cfg(any(windows, target_os = "android"))]
+pub(crate) fn set_lua_names(names: Vec<&'static str>) {
     if let Some(host) = global() {
-        host.register_lua_name(name);
-    }
-}
-
-pub fn clear_lua_names() {
-    if let Some(host) = global() {
-        host.lua_names
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clear();
+        *host.lua_names.lock().unwrap_or_else(|p| p.into_inner()) = names;
     }
 }

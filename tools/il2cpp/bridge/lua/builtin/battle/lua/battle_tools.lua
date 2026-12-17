@@ -1,15 +1,12 @@
+local Context=assert(DTNEXT_CONTEXT)
 local B=DTNEXT_BATTLE
 local M={name='battle-tools',enabled=false,needsInput=true,options={},mode='normal',keys={},nextHud=0,hud={},
   panel={}}
 -- A 32x lease is deliberately restricted to the active self battle of a
 -- synced loopback session. Neither preparation nor settlement may inherit it.
 local function strongholdSolo(controller)
-  local service=(DTNEXT_PLUGINS or {})['local-service']
   local source=DTNEXT_STRONGHOLD_SOURCE
-  if not service or type(service.endpoint)~='string' or
-      not service.endpoint:match('^http://127%.0%.0%.1:%d+$') or not source or not source.localSession() then return end
-  local training=(DTNEXT_PLUGINS or {})['battle-training']
-  if training and training.enabled then return end
+  if not source or not Context.loopback() or Context.enabled('battle-training') then return end
   local ctx=source.context()
   if not ctx or ctx.controller~=controller or B.get(ctx.center,'actId')~='act3autochess'
       or B.get(ctx.phase,'inSelfBattleState')~=true or B.get(controller,'isPlaying')~=true
@@ -112,8 +109,7 @@ function M:action(action)
     self.originalScale,self.appliedScale,self.originalSpeed,self.appliedSpeed=nil,nil,nil,nil
   elseif action=='hp' or action=='inspect' then
     local key=action=='hp' and 'hpEnabled' or 'inspectorEnabled'
-    local manager=DTNEXT_MANAGER
-    if manager then manager:SetOption('battle',key,not manager:Get('battle')[key]) end
+    Context.setOption('battle',key,not Context.settings('battle')[key])
   end
 end
 function M:frame(input)
@@ -161,4 +157,4 @@ function M:frame(input)
   self.hud.mode=self.mode; self.hud.options=self.options
   B.presentTime(self.panel,self.hud)
 end
-return B.register(M)
+return M

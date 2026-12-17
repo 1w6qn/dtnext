@@ -1,24 +1,28 @@
--- Owns child schedules, frame subscriptions and shutdown order.
--- Typed artifact modules retain their native object lifetimes and payloads.
+-- Battle owns the order of child callbacks and specialized native resources.
 local B=DTNEXT_BATTLE
 local Session={}
 Session.__index=Session
+local resources={'client-solver','battle-video'}
+
 function Session.new(host)
-  return setmetatable({host=host,name='battle',enabled=false,intervalMs=100,nextRun={},cursor=1,
-    frameChildren={},faults={},pending={},pendingCause={},stopping={}},Session)
+  return setmetatable({host=host,name='battle',enabled=false,intervalMs=100,cursor=1,frameChildren={}},Session)
 end
 
 function Session:transitioning()
-  return self.refreshing or self.pollingSolver or next(self.stopping)~=nil
+  return self.refreshing or self.pollingSolver or self.stopping
 end
 
 local function summarize(self)
   local errors={}
-  for id,err in pairs(self.faults) do errors[#errors+1]=id..': '..err end
-  if self.enabled then
-    for _,id in ipairs(self.host.battleChildren) do
-      local child=self.host.instances[id]
-      if child and not self.faults[id] and (child.enabled or child.installed) and child.error then
+  self.hasFaults=false
+  for _,ids in ipairs({resources,self.host.battleChildren}) do
+    for _,id in ipairs(ids) do
+      local r=self.host:ChildRecord(id)
+      local child=r.instance
+      if r.error then
+        self.hasFaults=true
+        errors[#errors+1]=id..': '..r.error
+      elseif self.enabled and child and (child.enabled or child.installed) and child.error then
         errors[#errors+1]=id..': '..self.host:ErrorText(child.error)
       end
     end
@@ -27,19 +31,14 @@ local function summarize(self)
   local err=#errors>0 and table.concat(errors,'; ') or nil
   if self.error~=err then
     self.error=err
-    self.host.revision=self.host.revision+1
+    self.host:Changed()
   end
 end
 
-local function needsStop(child)
-  return child.enabled or child.installed or child.cleanupPending
-end
-
--- A failed disable can leave native resources alive even after enabled was cleared.
-local function stop(self,id,child,cause)
-  -- Native stop callbacks can refresh frame subscriptions synchronously.
-  if self.stopping[id] then return false end
-  self.stopping[id]=true
+local function stopResource(self,id,child,cause)
+  local r=self.host:ChildRecord(id)
+  cause=cause or r.cause
+  r:begin('stopping')
   local ok,err
   if id=='client-solver' then
     ok,err=self.host:Invoke(child,'stop')
@@ -47,22 +46,34 @@ local function stop(self,id,child,cause)
       local checked,active=pcall(child.active)
       if not checked or active then ok,err=false,checked and '求解任务未停止' or self.host:ErrorText(active) end
     end
-  elseif id=='battle-video' then
+  else
     ok,err=self.host:Invoke(child,'stop','战斗插件已停用')
     if ok and child.session~=nil then ok,err=false,'录制会话未停止' end
-  else
-    ok,err=self.host:Invoke(child,'disable')
-    if ok and needsStop(child) then ok,err=false,'子模块未完成停用' end
   end
-  self.stopping[id]=nil
-  self.host.polling[id]=nil
   if ok then
-    self.pending[id],self.pendingCause[id],self.faults[id]=nil,nil,cause
+    r.instance=nil
+    r:finish('stopped')
   else
-    cause=cause or self.pendingCause[id]
-    self.pending[id],self.pendingCause[id]=child,cause
-    self.faults[id]=(cause and cause..'; ' or '')..'cleanup: '..err
+    r.instance,r.cause=child,cause
+    r:finish('cleanup',(cause and cause..'; ' or '')..'cleanup: '..err)
   end
+  return ok
+end
+
+-- Native stop callbacks can refresh subscriptions synchronously.
+local function stop(self,id,child,cause)
+  local r=self.host:ChildRecord(id)
+  if r:changing() then return false end
+  local previous=self.stopping
+  self.stopping=true
+  local ok
+  if r.kind=='resource' then
+    ok=stopResource(self,id,child,cause)
+    if ok and cause then r:finish('error',cause) end
+  else
+    ok=self.host:StopChild(id,cause)
+  end
+  self.stopping=previous
   return ok
 end
 
@@ -72,8 +83,9 @@ local function invoke(self,id,child,method,...)
   return ok
 end
 
-local function available(self,id)
-  return self.enabled and not self.stopping[id] and not self.faults[id]
+local function available(self,id,now)
+  local r=self.host:ChildRecord(id)
+  return self.enabled and not r.error and r:ready(now)
 end
 
 function Session:refreshFrames(keepSubscriptions)
@@ -82,7 +94,7 @@ function Session:refreshFrames(keepSubscriptions)
   self.refreshing=true
   local frames,needsInput={},false
   for _,id in ipairs(keepSubscriptions and self.frameChildren or self.host.battleChildren) do
-    local child=self.host.instances[id]
+    local child=self.host:Instance(id)
     if child and child.enabled and child.frame and available(self,id) then
       local ok,wants=true,true
       if not keepSubscriptions and child.wantsFrame then ok,wants=pcall(child.wantsFrame,child) end
@@ -99,37 +111,27 @@ function Session:refreshFrames(keepSubscriptions)
   summarize(self)
 end
 
-local function configureChild(self,id,child)
-  local pending=self.pending[id] or (child and child.cleanupPending and child)
-  if pending and not stop(self,id,pending) then return end
-  self.faults[id]=nil
-  if not child then
-    if self.options[self.host.battleEnableKeys[id]] then self.faults[id]='子模块未加载' end
-    return
+local function settleResources(self,closing)
+  for _,id in ipairs(resources) do
+    local r=self.host:ChildRecord(id)
+    local child=r.instance
+    if not child and closing and not self.cleanupPending then
+      if id=='client-solver' then child=DTNEXT_CLIENT_SOLVER else child=DTNEXT_BATTLE_VIDEO end
+    end
+    if child then stop(self,id,child) else r:finish('stopped') end
   end
-  if not self.options[self.host.battleEnableKeys[id]] then
-    if needsStop(child) then stop(self,id,child) end
-    return
-  end
-  if child.configure and not invoke(self,id,child,'configure',self.options) then return end
-  if not child.enabled and not invoke(self,id,child,'enable') then return end
-  if child.cleanupPending then stop(self,id,child,'子模块仍待清理')
-  elseif not child.enabled then stop(self,id,child,'子模块未进入启用状态') end
 end
 
 function Session:configure(options)
   if self:transitioning() then return false,'战斗子模块正在切换状态' end
   self.options=options
   if not self.enabled then return true end
-  for _,id in ipairs({'client-solver','battle-video'}) do
-    self.faults[id]=nil
-    if self.pending[id] then stop(self,id,self.pending[id]) end
-  end
+  settleResources(self,false)
   for _,id in ipairs(self.host.battleChildren) do
-    configureChild(self,id,self.host.instances[id])
+    self.host:ApplyChild(id,options[self.host.battleEnableKeys[id]],options)
   end
-  self.nextRun={}; self:refreshFrames()
-  if next(self.faults) then return false,self.error end
+  self:refreshFrames()
+  if self.hasFaults then return false,self.error end
   return true
 end
 function Session:enable()
@@ -142,19 +144,12 @@ function Session:disable()
   if self:transitioning() then return false,'战斗子模块正在切换状态' end
   self.enabled=false
   self:refreshFrames()
-  self.faults={}
-  local solver=self.pending['client-solver'] or (not self.cleanupPending and DTNEXT_CLIENT_SOLVER)
-  local video=self.pending['battle-video'] or (not self.cleanupPending and DTNEXT_BATTLE_VIDEO)
-  if solver then stop(self,'client-solver',solver) end
-  if video then stop(self,'battle-video',video) end
+  settleResources(self,true)
   for _,id in ipairs(self.host.battleChildren) do
-    local child=self.pending[id] or self.host.instances[id]
-    if child and (self.pending[id] or needsStop(child)) then
-      stop(self,id,child)
-    end
+    self.host:ApplyChild(id,false)
   end
-  self.cleanupPending=next(self.pending)~=nil
   summarize(self)
+  self.cleanupPending=self.hasFaults
   return not self.cleanupPending,self.error
 end
 
@@ -197,7 +192,7 @@ function Session:frame(input)
     if not solverActive(self) then changed=true end
   elseif failed then changed=true end
   for _,id in ipairs(self.frameChildren) do
-    local child=self.host.instances[id]
+    local child=self.host:Instance(id)
     if child and child.enabled and available(self,id) and not invoke(self,id,child,'frame',input) then
       changed=true
     end
@@ -212,12 +207,11 @@ function Session:update(deadline)
     if not self.enabled or (deadline and self.host:Due(deadline)) then break end
     local id=ids[self.cursor]
     self.cursor=self.cursor%#ids+1
-    local child=self.host.instances[id]
-    if child and child.enabled and available(self,id) and child.update and now>=(self.nextRun[id] or 0) then
+    local child=self.host:Instance(id)
+    if child and child.enabled and child.update and available(self,id,now) then
       local config=self.host:Get(id) or {}
       local interval=child.intervalMs or config.scanIntervalMs or 2000
-      local ok,err,delay=self.host:Poll(id,child,interval)
-      self.nextRun[id]=now+delay
+      local ok,err=self.host:Poll(id,interval)
       if not ok then
         stop(self,id,child,'update: '..err)
         changed=true

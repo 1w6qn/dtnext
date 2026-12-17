@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 function DTNEXT_UI_MAA(M,U,C,pages)
   local box,make_image,make_text,label,button,tint,clock,text,active,restyle,alive,make_go,place=U.box,U.make_image,U.make_text,U.label,U.button,U.tint,U.clock,U.text,U.active,U.restyle,U.alive,U.make_go,U.place
   local manager,compact,hotkeyAPI,discard=C.manager,C.compact,C.hotkeyAPI,C.discard
@@ -28,7 +29,7 @@ function DTNEXT_UI_MAA(M,U,C,pages)
   function M:RefreshMaa()
     if not M.visible or M.selected~='maa' or clock()<M.nextMaa then return end
     M.nextMaa=clock()+1
-    local plugin=(DTNEXT_PLUGINS or {}).maa
+    local plugin=Context.plugin('maa')
     if not plugin or type(plugin.view)~='function' then M.maaCache=nil; M.maaFeedback=nil; M.maaError='等待 MAA 作业插件加载'; return end
     local ok,result,err=pcall(plugin.view,plugin)
     if not ok or type(result)~='table' then

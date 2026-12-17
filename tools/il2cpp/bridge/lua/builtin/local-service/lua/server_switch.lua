@@ -2,13 +2,13 @@
 -- an authenticated connection in place or call the official SDK's logout API.
 local B=DTNEXT_BATTLE
 local mgr=assert(DTNEXT_MANAGER)
-local service=assert(DTNEXT_PLUGINS['local-service'])
+local service=assert(mgr:Instance('local-service'))
 local S={phase='idle',sequence=0}
 DTNEXT_SERVER_SWITCH=S
 
 local function mode(enabled) return enabled and '私服' or '官服' end
 local function notify(message)
-  mgr.message=tostring(message); mgr.revision=mgr.revision+1
+  mgr:Changed(message)
 end
 local restartMessage='已保存官服模式。请正常退出并重新启动游戏；本次进程仍使用原连接。'
 local function copy(value)
@@ -55,7 +55,7 @@ function S:saveOfficialForRestart(before)
   self.sequence=self.sequence+1
   self.sawHotUpdate=false; self.loginCleared=false; self.sequenceCleared=false; self.playerDataReplaced=false
   self.phase='restart-required'
-  mgr.config=config
+  mgr:AcceptConfig(config)
   notify(restartMessage); return true,mgr.message
 end
 function S:change(key,value,reset)
@@ -88,7 +88,10 @@ function S:change(key,value,reset)
   if key=='port' and not target.enabled then
     local config,err=dtnext.config_set('local-service',key,value)
     if not config then return false,tostring(err) end
-    mgr.config=config; service:configure(target); notify('已保存私服端口'); return true,mgr.message
+    mgr:AcceptConfig(config)
+    local applied,reason=mgr:ApplyControlled('local-service',target)
+    if not applied then notify(reason); return false,reason end
+    notify('已保存私服端口'); return true,mgr.message
   end
   local ok,net,empty,playerModel=pcall(self.preflight,self)
   if not ok then notify(net); return false,tostring(net) end
@@ -98,7 +101,7 @@ function S:change(key,value,reset)
   if not config then notify(err); return false,tostring(err) end
   if DTNEXT_OFFICIAL_SAVE then DTNEXT_OFFICIAL_SAVE:cancel() end
   if DTNEXT_OFFICIAL_REPLAY then DTNEXT_OFFICIAL_REPLAY:cancel() end
-  mgr.config=config
+  mgr:AcceptConfig(config)
   self.sequence=self.sequence+1
   self.pending={target=copy(config.plugins['local-service']),started=B.clock(),from=mode(before.enabled)}
   self.phase='resetting'; self.error=nil; self.sawHotUpdate=false; self.resourceScene=nil
@@ -109,7 +112,7 @@ function S:change(key,value,reset)
   -- credentials; reset the idle networker's counters to their constructor
   -- values explicitly. Keep PlayerData and its Lua listener bound until the
   -- next native syncData replaces the model, as in the native relogin flow.
-  service.enabled=false
+  mgr:Suspend('local-service')
   local switched,reason=pcall(function()
     CS.Torappu.UI.Login.LoginViewController._ResetBeforeLoginStart()
     net:InitLoginInfo(empty)
@@ -122,7 +125,7 @@ function S:change(key,value,reset)
       not net.m_lastSeqNumFailed and net.m_serviceCount==0
     if not self.sequenceCleared then error('旧网络序列未清空，停止切换',0) end
     service.loginStarted=false
-    service:disable()
+    assert(mgr:StopBuiltin('local-service',true))
     local _,N=service:network()
     local map=B.get(net,'m_overrideNetworkConfigs')
     local priority=B.enum(N.NetworkConfigPriority.HIGHEST) or 5
@@ -155,7 +158,7 @@ function S:update()
       notify(self.error or ('已完成切换：'..mode(mgr:Get('local-service').enabled)))
     elseif scene~=self.resourceScene then
       self.resourceScene=scene
-      mgr.revision=mgr.revision+1
+      mgr:Changed()
     end
     return
   end
@@ -164,10 +167,8 @@ function S:update()
   if scene=='hot_update' then
     self.sawHotUpdate=true
     local target=self.pending.target
-    service:configure(target)
-    if target.enabled then service:enable() end
+    assert(mgr:ApplyControlled('local-service',target))
     self.phase='resource-update'; self.pending=nil; self.resourceScene=scene
-    mgr.applied['local-service']=true; mgr.errors['local-service']=nil
     notify('已切换到'..mode(target.enabled)..'，正在检查资源更新')
   elseif B.clock()-self.pending.started>45 then
     self.error='未能进入资源更新阶段；连接保持停用，请重启客户端后重试'
@@ -208,16 +209,13 @@ function S:describe(row,result)
   elseif self.phase=='resource-update' then
     row.status=self.resourceScene=='login' and '等待登录完成' or '正在进行资源更新'
   elseif not row.error then row.status='当前：'..mode(row.running) end
-  row.applied=row.applied and not self:deferApply() and not self.error
-  row.error=self.error or self.pollError or row.error
 end
-mgr.controllers['local-service']=S
-for _,def in ipairs(mgr.catalog) do if def.id=='local-service' then
-  def.name='官服／私服切换'
-  def.description='大厅或登录界面可直接切换。资源更新时可保存官服模式，重启游戏后生效。私服须事先启动。'
-  def.settings={
+mgr:BindController('local-service',S,{
+  name='官服／私服切换',
+  description='大厅或登录界面可直接切换。资源更新时可保存官服模式，重启游戏后生效。私服须事先启动。',
+  settings={
     {key='port',label='本机私服端口',type='int',min=1024,max=65535,step=1},
     {key='official',label='切换到官服并检查资源',type='action'},
     {key='private',label='切换到私服并检查资源',type='action'}}
-end end
+})
 return S

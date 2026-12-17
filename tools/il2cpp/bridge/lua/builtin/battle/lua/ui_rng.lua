@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 function DTNEXT_UI_BATTLE(M,U,C,pages)
   local box,make_image,label,button,tint,clock,text,active,restyle=U.box,U.make_image,U.label,U.button,U.tint,U.clock,U.text,U.active,U.restyle
   local manager,compact=C.manager,C.compact
@@ -39,7 +40,7 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
   function M:RefreshRng()
     if not M.visible or M.selected~='battle' or not M.rngView or clock()<M.nextRng then return end
     M.nextRng=clock()+1
-    local plugin=(DTNEXT_PLUGINS or {})['battle-rng']
+    local plugin=Context.plugin('battle-rng')
     if not plugin or type(plugin.view)~='function' then
       M.rngCache=nil; M.rngError='等待随机序列插件加载'; return
     end

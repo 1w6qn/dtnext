@@ -42,6 +42,22 @@ pub fn describe_schema() -> Value {
         key.into(),json!({"type":"hotkey","default":default,"required":super::hotkeys::required(key)})
     )).collect());
     let mut rules = assemble(schema::Field::describe, hotkeys);
+    let sources = crate::lua_sources::LUA_SOURCES;
+    rules["reloadPolicies"] = Value::Object(
+        sources
+            .iter()
+            .filter_map(|source| {
+                let policy = source.reload_policy()?;
+                Some((source.name.to_owned(), json!(policy)))
+            })
+            .collect(),
+    );
+    rules["moduleOwners"] = Value::Object(
+        sources
+            .iter()
+            .map(|source| (source.name.to_owned(), json!(source.owner())))
+            .collect(),
+    );
     rules["battleChildren"] = BATTLE_CHILDREN
         .iter()
         .map(|&(id, key)| json!({"id": id, "enabledKey": key}))

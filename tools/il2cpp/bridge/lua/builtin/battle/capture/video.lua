@@ -1,11 +1,10 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Records only the explicitly selected running native battle, never the desktop.
 local B=DTNEXT_BATTLE
 local V={}
 local function scope()
-  local service=(DTNEXT_PLUGINS or {})['local-service']
-  if not service or not service.enabled or not service.ready or not service.synced or not service.localLicense
-    or service.phase~='synced' or type(service.endpoint)~='string' or not service.endpoint:match('^http://127%.0%.0%.1:%d+$')
-    or B.get(B.get(service.owner,'networkConfig'),'gameServerUrl')~=service.endpoint then return end
+  local service=Context.localSession()
+  if not service then return end
   local ns=CS.Torappu.Battle
   B.privateAccess(ns.BattleInOut)
   local host=B.get(ns.BattleInOut,'instance')
@@ -36,7 +35,7 @@ function V:stop(message,inside)
   if not inside and s.handle and B.alive(s.ui) then pcall(function() s.ui:StopCoroutine(s.handle) end) end
   free(s)
   dtnext.battle_video('close',s.id)
-  if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+  Context.refreshFrames()
 end
 local function resources(s,U)
   if s.cpu and s.target and s.target:IsCreated() then return end
@@ -116,7 +115,7 @@ function V:start()
     s.handle=assert(ui:StartCoroutine(iter),'无法启动战斗录制')
   end)
   if not ok then self:stop(tostring(err)); error(err,0) end
-  if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+  Context.refreshFrames()
 end
 function V:frame()
   local s=self.session
@@ -130,7 +129,7 @@ function V:status()
   if not dtnext.battle_video then return {error='请更新客户端桥'} end
   local state=dtnext.battle_video('status') or {}
   state.recording=self.session~=nil
-  state.canStart=not state.active and scope()~=nil and (DTNEXT_PLUGINS.battle or {}).enabled==true
+  state.canStart=not state.active and scope()~=nil and Context.enabled('battle')
   state.note=self.note
   return state
 end

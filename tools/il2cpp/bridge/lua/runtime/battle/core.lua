@@ -100,9 +100,6 @@ function B.hook(namespace,class,method,argc,callback)
   if not code then error(err or ('无法挂接 '..class..'.'..method),0) end
   return code
 end
-function B.register(plugin)
-  return DTNEXT_MANAGER:Register(plugin)
-end
 function B.destroy(panel)
   if panel and panel.view then
     panel.view:destroy(); panel.view=nil; panel.root,panel.text,panel.owner=nil,nil,nil

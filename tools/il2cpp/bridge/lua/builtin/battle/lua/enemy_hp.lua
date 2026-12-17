@@ -248,4 +248,4 @@ function M:status()
   return { enabled = M.enabled, patched = M.patched, failed = M.failed }
 end
 
-return B.register(M)
+return M

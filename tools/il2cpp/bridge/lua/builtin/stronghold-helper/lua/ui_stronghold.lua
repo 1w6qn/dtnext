@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
   local box,label,button,text,active=U.box,U.label,U.button,U.text,U.active
   local manager=C.manager
@@ -123,7 +124,7 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
       text(M.strongholdButtons.settings.label,M.strongholdSettings and '返回辅助看板' or '插件设置')
       local detail
       if show then
-        local helper=(DTNEXT_PLUGINS or {})['stronghold-helper']
+        local helper=Context.plugin('stronghold-helper')
         local ok,view=pcall(function()
           if not helper then return {reason='等待卫戍协议辅助加载'} end
           if teammates then

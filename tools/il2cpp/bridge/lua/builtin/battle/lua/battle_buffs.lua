@@ -145,4 +145,4 @@ function M:update()
     self.untilTime=B.clock()+7
   end
 end
-return B.register(M)
+return M

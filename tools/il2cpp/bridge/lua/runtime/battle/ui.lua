@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Battle-owned UGUI only: borrow visual assets, never clone native behaviours.
 local B=DTNEXT_BATTLE
 local E={inlineHud=true}
@@ -12,11 +13,8 @@ local function setText(t,value)
 end
 local function hotkey(key,fallback)
   if DTNEXT_PLATFORM=='android' then return '' end
-  local manager=DTNEXT_MANAGER
-  if manager and type(manager.HotkeyLabel)=='function' then
-    local ok,value=pcall(manager.HotkeyLabel,manager,key,true)
-    if ok and type(value)=='string' and value~='' then return value end
-  end
+  local ok,value=pcall(Context.hotkey,key)
+  if ok and type(value)=='string' and value~='' then return value end
   return fallback
 end
 local function active(go,value) if go and go.activeSelf~=value then go:SetActive(value) end end

@@ -161,4 +161,4 @@ function M:update()
   if self.endedAt and B.clock()-self.endedAt>=10 then self:close('scene_exit') end
   if not self.session and c and B.get(c,'isPlaying',false) and not B.get(c,'isFinished',false) then self:start(c,true) end
 end
-return B.register(M)
+return M

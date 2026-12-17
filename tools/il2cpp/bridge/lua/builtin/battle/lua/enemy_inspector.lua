@@ -90,4 +90,4 @@ function M:frame(input)
     end
   end
 end
-return B.register(M)
+return M

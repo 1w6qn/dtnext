@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- The player enters practice. Each run has exactly one source of commands.
 local B,P,V,S=DTNEXT_BATTLE,DTNEXT_TICK_POLICY,DTNEXT_CLIENT_SOLVER_REPLAY,DTNEXT_CLIENT_SOLVER_SPEED
 local Q=DTNEXT_CLIENT_SOLVER_PLAN
@@ -9,11 +10,7 @@ end
 local function count(xs) return B.number(get(xs,'Count')) end
 local function integer(v) return B.number(v) or B.enum(v) end
 local function endpoint()
-  local service=DTNEXT_PLUGINS['local-service']
-  assert(service and service.enabled and service.ready and service.synced and service.localLicense
-    and service.phase=='synced' and type(service.endpoint)=='string'
-    and service.endpoint:match('^http://127%.0%.0%.1:%d+$')
-    and get(get(service.owner,'networkConfig'),'gameServerUrl')==service.endpoint,'requires synced local private server')
+  local service=assert(Context.localSession(),'requires synced local private server')
   local uid=get(service.owner,'uid')
   assert(type(uid)=='string' and uid~='','requires a bound local save')
   return service.endpoint,service.owner,uid
@@ -21,7 +18,6 @@ end
 M.localSession=endpoint
 local function context(stage,difficulty,rechecking)
   local currentEndpoint=endpoint()
-  local plugins=DTNEXT_PLUGINS
   local hostClass=CS.Torappu.Battle.BattleInOut
   B.privateAccess(hostClass)
   local host=get(hostClass,'instance')
@@ -45,13 +41,7 @@ local function context(stage,difficulty,rechecking)
     and get(level,'levelId')==get(controller,'levelId')
     and same(level,get(controller,'levelData') or get(controller,'m_levelData'))
     and type(battleId)=='string' and battleId~='','practice stage or input mismatch')
-  local timeline=plugins['battle-timeline']
-  local training=plugins['battle-training']
-  local rng=plugins['battle-rng']
-  local maa=plugins.maa
-  assert(not (timeline and timeline.enabled) and not (training and training.enabled)
-    and not (rng and rng.enabled and get(rng.options,'rngAllowEdit'))
-    and not (maa and maa.enabled),'disable competing battle plugins')
+  assert(not Context.enabled('battle-timeline') and not Context.competingBattleTask(),'disable competing battle plugins')
   B.privateAccess(CS.Torappu.Battle.BattleLogger)
   local logs=get(get(controller,'logger'),'m_logs')
   local _,tick=B.time(controller)

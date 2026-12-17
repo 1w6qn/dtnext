@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 function DTNEXT_UI_COMBAT_STATS(M,U,C,pages)
   local perPage=8
   local function button(key,x,y,w,title,fn)
@@ -9,7 +10,7 @@ function DTNEXT_UI_COMBAT_STATS(M,U,C,pages)
     end,{size=14})
   end
   local function meter()
-    local p=(DTNEXT_PLUGINS or {})['battle-stats']
+    local p=Context.plugin('battle-stats')
     if not p then error('战斗统计模块未加载',0) end
     return p
   end
@@ -76,7 +77,7 @@ function DTNEXT_UI_COMBAT_STATS(M,U,C,pages)
       end
       for _,b in ipairs(M.combatStatButtons)do U.active(b.go,show) end
       if not show then return end
-      local p=(DTNEXT_PLUGINS or {})['battle-stats']
+      local p=Context.plugin('battle-stats')
       local data=p and view(p,M.combatStatOffset,perPage) or {}
       if M.combatStatOffset>0 and #(data.rows or {})==0 then
         M.combatStatOffset=0

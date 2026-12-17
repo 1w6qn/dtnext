@@ -130,4 +130,4 @@ function M:action(key)
   if not ok then return nil,tostring(result) end
   return result
 end
-return B.register(M)
+return M

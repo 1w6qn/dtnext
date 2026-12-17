@@ -1,6 +1,6 @@
 -- Observe one successful native login sync. The official client owns authentication.
 local B=assert(DTNEXT_BATTLE)
-local service=assert(DTNEXT_PLUGINS['local-service'])
+local service=assert(DTNEXT_MANAGER:Instance('local-service'))
 local S={}
 DTNEXT_OFFICIAL_SAVE=S
 

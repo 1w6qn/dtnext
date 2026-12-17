@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Opt-in, native local single-player training stream. Never starts a game.
 local B,S=DTNEXT_BATTLE,DTNEXT_STRONGHOLD_SOURCE
 local C={interval=.25,enabled=false,nextPoll=0,hooks={}}
@@ -38,10 +39,7 @@ local function knownSoloMode(mode)
   return n and n>=1 and n<=20 and tostring(n)==index
 end
 local function scope(center)
-  local service=(DTNEXT_PLUGINS or {})['local-service']
-  return center and service and service.localLicense==true and service.phase=='synced'
-    and type(service.endpoint)=='string' and service.endpoint:match('^http://127%.0%.0%.1:%d+$')
-    and S.localSession() and code(center,'actId')=='act3autochess'
+  return center and Context.localSession() and code(center,'actId')=='act3autochess'
     -- The native client no longer has isMultiPlayerBattle. A known solo mode
     -- positively identifies the scope, including preparation and settlement.
     and knownSoloMode(get(center,'modeId'))

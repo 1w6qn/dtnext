@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- The UI driver runs these bounded, contextual widgets on the Unity main thread.
 -- Scene data is read-only. Full management pages borrow one native settings pane on demand.
 local B=DTNEXT_BATTLE
@@ -6,7 +7,7 @@ local H={}
 H.__index=H
 local combat={quickBattle=true,quickStats=true,quickBuffs=true,quickTimeline=true,quickVideo=true}
 local routes={quickMaa='home',quickDaily='home',quickJournal='journal',quickStronghold='stronghold'}
-local function plugin(id) return (DTNEXT_PLUGINS or {})[id] end
+local plugin=Context.plugin
 local function method(o,k,...)
   local f=get(o,k)
   if type(f)=='function' then

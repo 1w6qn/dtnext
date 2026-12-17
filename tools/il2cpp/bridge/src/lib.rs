@@ -33,6 +33,8 @@ compile_error!(
 );
 
 mod diagnostics;
+#[path = "lua/sources.rs"]
+mod lua_sources;
 pub mod android;
 #[cfg(target_os = "android")]
 pub mod android_native;

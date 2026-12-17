@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
@@ -37,7 +38,7 @@ function M:update()
   if self:rerunBusy() then E.tick(self.rerun); return end
   if self:paradoxBusy() then
     P.tick(self.paradox)
-    if not self:paradoxBusy() and DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+    if not self:paradoxBusy() then Context.refreshFrames() end
     return
   end
   if D then D.tick(self.close) end
@@ -91,7 +92,7 @@ function M:paradoxAction(action)
   if action=='status' then return P.view(self.paradox) end
   if action=='stop' then
     P.stop(self.paradox)
-    if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+    Context.refreshFrames()
     return P.view(self.paradox)
   end
   if action~='start' and action~='inspect' then return nil,'未知悖论操作' end
@@ -107,7 +108,7 @@ function M:paradoxAction(action)
   if not ok then return nil,tostring(job) end
   if action=='inspect' then return job end
   self.paradox=job
-  if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+  Context.refreshFrames()
   return P.view(job)
 end
 function M:rerunBusy() return E and E.pending(self.rerun) or false end
@@ -385,7 +386,7 @@ function M:action(key,payload)
   if self:shiftBusy() then return nil,'正在进行基建换班' end
   if key=='maaThemeSave' then
     local names=T.candidates(CS.UnityEngine.GUIUtility.systemCopyBuffer)
-    local ok,err=DTNEXT_MANAGER:SetOption('maa','themeCandidates',table.concat(names,'\n'))
+    local ok,err=Context.setOption('maa','themeCandidates',table.concat(names,'\n'))
     if not ok then return nil,err end
     return '已保存 '..#names..' 个主题候选'
   elseif key=='maaThemeCopy' then

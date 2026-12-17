@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Native UGUI console. Server capability gates this diagnostic UI only.
 -- Local diagnostics plus explicitly authorized, scoped gold edits. No arbitrary eval.
 function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
@@ -8,7 +9,7 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
   local grant,editRequest,proposal,enteringCode=nil,nil,nil,false
   local startEdit,pollEdit
   local function route()
-    local service=DTNEXT_PLUGINS and DTNEXT_PLUGINS['local-service']
+    local service=Context.plugin('local-service')
     local switching=DTNEXT_SERVER_SWITCH
     if not service or not service.enabled or not service.ready or not service.synced or
       (switching and switching.pending) then return nil end
@@ -95,7 +96,7 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
   end
 
   local function playerUid()
-    local service=DTNEXT_PLUGINS and DTNEXT_PLUGINS['local-service']
+    local service=Context.plugin('local-service')
     local net=service and service:network()
     local uid=net and B.get(net,'uid')
     if type(uid)=='string' and #uid<=64 and uid:match('^[A-Za-z0-9_.%-]+$') then return uid end

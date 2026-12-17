@@ -1,9 +1,10 @@
+local Context=assert(DTNEXT_CONTEXT)
 function DTNEXT_UI_BATTLE_BUFFS(M,U,C,pages)
   local perPage=8
   local groups={'all','global','card','unit'}
   local groupNames={'全部','全局／词条','编队卡牌','在场干员'}
   local labels={global='全局',rune='词条',deck='编队',card='卡牌',unit='在场'}
-  local plugin=function() return (DTNEXT_PLUGINS or {})['battle-buffs'] end
+  local plugin=function() return Context.plugin('battle-buffs') end
   local function filtered()
     local p=plugin()
     local data=p and p.data

@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 local B,T=DTNEXT_BATTLE,DTNEXT_TRAINER
 local M={name='battle-training',enabled=false,intervalMs=200,options={}}
 local function summarize(errors)
@@ -60,15 +61,6 @@ function M:frame()
   end
 end
 local battleEdits={buffUnit=true,spawnEnemy=true,convertEnemy=true}
-local function localTraining(c)
-  local s=(DTNEXT_PLUGINS or {})['local-service']
-  return s and s.enabled==true and s.ready==true and s.synced==true and s.localLicense==true
-    and type(s.endpoint)=='string' and s.endpoint:match('^http://127%.0%.0%.1:%d+$')
-    and B.get(B.get(s.owner,'networkConfig'),'gameServerUrl')==s.endpoint
-    and c and B.get(c,'isPlaying')==true and B.get(c,'isFinished')==false
-    and B.get(c,'isOnline')==false and B.get(c,'isMultiActivePlayers')==false
-    and B.get(c,'isAutoReplayOn')==false and B.enum(B.get(B.get(c,'gameMode'),'gameModeType'))==0
-end
 local function uid(unit)
   return B.number(B.get(unit,'uniqueId')) or B.number(B.get(unit,'instanceUid'))
 end
@@ -106,7 +98,7 @@ local function spawn(c,key,positions,motionName)
   return '已召唤 '..key..' #'..tostring(uid(enemy) or '?')
 end
 function M:editBattle(c,id,payload)
-  if not localTraining(c) then return nil,'仅已同步的本机私服普通单人战斗可用；联机、代理及其他模式关闭。' end
+  if not Context.training(c) then return nil,'仅已同步的本机私服普通单人战斗可用；联机、代理及其他模式关闭。' end
   if type(payload)~='string' or #payload>288 then return nil,'请输入有效的训练参数' end
   local args={}; for token in payload:gmatch('%S+') do args[#args+1]=token end
   if self.editController~=c then self.editController=c; self.editCount=0 end
@@ -175,4 +167,4 @@ function M:action(id,payload)
   if not adapter or not adapter.action then return nil,'当前操作尚不可用' end
   return adapter:action(T,c,id)
 end
-return B.register(M)
+return M

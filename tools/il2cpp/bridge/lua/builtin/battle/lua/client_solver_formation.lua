@@ -1,3 +1,4 @@
+local Context=assert(DTNEXT_CONTEXT)
 -- Explicit squad-page edits only. Loading the navigation helpers does not enable MAA.
 local B,N=DTNEXT_BATTLE,DTNEXT_MAA_NAVIGATION
 local F={}
@@ -107,7 +108,7 @@ end
 local function formation(plan,team,write)
   local solver=DTNEXT_CLIENT_SOLVER
   solver.localSession()
-  assert(not solver.active() and not B.get(DTNEXT_PLUGINS.maa,'enabled'),'another client task owns the squad')
+  assert(not solver.active() and not Context.enabled('maa'),'another client task owns the squad')
   assert(type(team)=='number' and team%1==0 and team>=1 and team<=4,'team must be 1..4')
   local nav=N.new()
   local ctx,err=nav:snapshot()

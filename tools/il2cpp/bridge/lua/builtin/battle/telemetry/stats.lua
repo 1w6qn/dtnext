@@ -327,4 +327,4 @@ function M:view(order,offset,limit)
     timingComplete=timingComplete,damage=s.damage,healing=s.heal,operators=#rows,
     nextOffset=#rows>offset+limit and offset+limit or nil,message=self.error}
 end
-return B.register(M)
+return M
