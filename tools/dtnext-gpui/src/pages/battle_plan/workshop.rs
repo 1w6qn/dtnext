@@ -56,7 +56,7 @@ pub(super) fn source_line(request: &Request, v: &Value) -> String {
         return format!("阵容：{}", request.source);
     }
     let Some(owned) = &request.owned else {
-        return "满级基础池试算 · 尚无存档快照，无法判断缺员".to_owned();
+        return "满配试算 · 尚无存档快照，无法判断缺员".to_owned();
     };
     let missing: Vec<_> = members(v)
         .iter()
@@ -64,9 +64,9 @@ pub(super) fn source_line(request: &Request, v: &Value) -> String {
         .filter_map(|entry| entry["name"].as_str())
         .collect();
     if missing.is_empty() {
-        "满级基础池试算 · 档内有这些干员，练度仍按基础池".to_owned()
+        "满配试算 · 档内有这些干员，练度仍按试算值".to_owned()
     } else {
-        format!("满级基础池试算 · 未持有：{}", missing.join("、"))
+        format!("满配试算 · 未持有：{}", missing.join("、"))
     }
 }
 

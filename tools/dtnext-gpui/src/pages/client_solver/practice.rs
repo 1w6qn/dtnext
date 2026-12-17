@@ -40,11 +40,20 @@ struct Ticket {
     bytes: Arc<Vec<u8>>,
     id: String,
     attempt: String,
+    stage_id: String,
+    steps: usize,
+    client: String,
+    assets: String,
 }
 impl Ticket {
     fn prepare(plan: &Practice, pid: u32, team: u8) -> Result<Self> {
         let bytes = plan.seal()?;
         let id = format!("{:x}", Sha256::digest(&bytes));
+        let frozen: serde_json::Value = dtnext_json::from_slice(&bytes)?;
+        let stage_id = frozen["stageId"]
+            .as_str()
+            .context("封存方案缺少关卡")?
+            .to_owned();
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_nanos();
@@ -58,6 +67,10 @@ impl Ticket {
             bytes: Arc::new(bytes),
             id,
             attempt,
+            stage_id,
+            steps: plan.steps,
+            client: plan.client.clone(),
+            assets: plan.assets.clone(),
         })
     }
     fn request(&self, repo: &Path, tool: &BridgeTool, job: Job) -> Result<State> {
@@ -85,13 +98,22 @@ impl Ticket {
             result.plan_id.as_ref() == Some(&self.id),
             "演习结果来自另一份方案，已拒绝"
         );
-        if job != Job::Check
-            && !(job == Job::Arm
-                && matches!(result.status.as_str(), "formation_pending" | "blocked"))
-        {
+        if job == Job::Check || (job == Job::Arm && result.attempt_id.is_none()) {
             ensure!(
-                result.attempt_id.as_ref() == Some(&self.attempt),
-                "演习进程或尝试已变化，请重新核对"
+                result.team == Some(self.team)
+                    && (matches!(result.status.as_str(), "formation_pending" | "blocked")
+                        || (job == Job::Check && result.status == "formation_ready")),
+                "未收到当前队伍的有效核对回执，请重新核对"
+            );
+        } else {
+            ensure!(
+                result.attempt_id.as_ref() == Some(&self.attempt)
+                    && result.source.as_deref() == Some("plan")
+                    && result.stage.as_ref() == Some(&self.stage_id)
+                    && result.planned_actions == Some(self.steps)
+                    && result.client_version.as_ref() == Some(&self.client)
+                    && result.planned_res_version.as_ref() == Some(&self.assets),
+                "回执与原方案、尝试、客户端版本或关卡不一致"
             );
         }
         Ok(result)
@@ -101,7 +123,11 @@ impl Ticket {
 impl Desktop {
     pub(crate) fn open_sealed_practice(&mut self, plan: Practice, cx: &mut Context<Self>) {
         let s = &mut self.client_solver;
-        if s.busy || s.state.as_ref().is_some_and(State::active) {
+        if s.busy
+            || s.state
+                .as_ref()
+                .is_some_and(|state| state.active() || state.status == "arm_unknown")
+        {
             self.reject_plan_edit("已有客户端演习或核对任务，先查看其状态。", cx);
             return;
         }
@@ -277,19 +303,30 @@ impl Desktop {
         let current = s.state.as_ref();
         let running = current.is_some_and(|state| state.active() || state.status == "arm_unknown");
         let ready = current.is_some_and(|state| state.status == "formation_ready");
+        let stale = running
+            && (current.is_some_and(|r| r.status == "arm_unknown" && s.error.is_some())
+                || binding.token.as_ref().is_some_and(|t| {
+                    self.inspected_running_client(cx)
+                        .is_none_or(|(pid, _)| pid != t.pid)
+                }));
         let confirmed = current.is_some_and(|state| {
             state.status == "replayed_match"
                 && state.verified == Some(true)
                 && state.goal_met == Some(true)
                 && state.first_divergence.is_none()
+                && state
+                    .operations
+                    .as_ref()
+                    .is_some_and(|ops| ops.len() == binding.plan.steps)
         });
         let caption = if s.busy {
             "正在核对演习回执…"
         } else if confirmed {
-            "原生复验匹配 · 已核对操作和结算"
+            "原生复验匹配 · 已核对操作和结算；资源版本仍以本机安装检测为准"
         } else if let Some(state) = current {
             match state.status.as_str() {
                 "formation_ready" => "本机编队核对通过，尚未开战",
+                "running" if state.presentation.is_none() => "正在按原方案执行演习",
                 "formation_pending" => "等待原生编队就绪",
                 "arm_unknown" => "未收到布置回执，请先刷新，勿重复布置",
                 "replayed_match" => "收到复演结果，但缺少完整成功凭据",
@@ -331,6 +368,17 @@ impl Desktop {
                     .take(360)
                     .collect::<String>();
                 view = view.child(format!("首处分歧：{label}{at} · {reason}"));
+                if let (Some(cost), Some(required)) =
+                    (detail["cost"].as_f64(), detail["requiredCost"].as_f64())
+                {
+                    view = view.child(format!("分歧时费用 {cost:.1}，需要 {required:.1}。"));
+                }
+                if let Some(id) = detail["occupiedBy"].as_str() {
+                    view = view.child(format!(
+                        "当时目标格已被 {} 占用。",
+                        id.chars().take(90).collect::<String>()
+                    ));
+                }
                 if let Some(index) = step.filter(|n| (1..=plan.steps as u64).contains(n)) {
                     let plan = plan.clone();
                     view = view.child(
@@ -357,6 +405,9 @@ impl Desktop {
         if let Some(error) = &s.error {
             view = view.child(error.clone());
         }
+        if stale {
+            view=view.child("无法确认本次演习是否仍在运行。退出只解除本页关联，不会停止游戏内任务；请在客户端确认后再发起新演习。");
+        }
         view.child(
             div()
                 .flex()
@@ -367,7 +418,11 @@ impl Desktop {
                         "practice-refresh",
                         "刷新",
                         false,
-                        !s.busy && binding.token.is_some() && !ready,
+                        !s.busy
+                            && binding.token.is_some()
+                            && current.is_some_and(|state| {
+                                state.attempt_id.is_some() || state.status == "arm_unknown"
+                            }),
                     )
                     .on_click(cx.listener(|ui, _, _, cx| ui.plan_request(Job::Status, cx))),
                 )
@@ -387,9 +442,13 @@ impl Desktop {
                 .child(
                     button(
                         "practice-exit",
-                        "退出原方案模式",
+                        if stale {
+                            "仅解除本页关联"
+                        } else {
+                            "退出原方案模式"
+                        },
                         false,
-                        !s.busy && !running,
+                        !s.busy && (!running || stale),
                     )
                     .on_click(cx.listener(|ui, _, _, cx| {
                         let s = &mut ui.client_solver;

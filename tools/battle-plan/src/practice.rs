@@ -5,29 +5,12 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
-fn favor(c: &Catalog, points: f64) -> Result<(i64, i64)> {
-    ensure!(points.is_finite() && points >= 0., "信赖点数不可用");
-    let root = c
-        .pkg
-        .root_record("favor_table", "clz_Torappu_FavorTable")
-        .context("缺少信赖表")?;
-    let selected = root
-        .records("FavorFrames")
-        .filter_map(|frame| frame.table("Data"))
-        .filter(|data| data.i64("FavorPoint").unwrap_or_default() <= points.floor() as i64)
-        .max_by_key(|data| data.i64("FavorPoint"))
-        .context("无法确定演习信赖档位")?;
-    Ok((
-        selected.i64("Percent").unwrap_or_default(),
-        selected.i64("BattlePhase").unwrap_or_default(),
-    ))
-}
-
 pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<Value> {
     let obs = &plan.observation;
     let stage = c.stage(&plan.identity.stage)?;
     ensure!(
         !s.max_base
+            && !c.roster().maxed
             && !stage.predefined
             && stage.topic.is_none()
             && matches!(stage.difficulty, 1 | 2)
@@ -94,7 +77,9 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
                 && ch["evolvePhase"] == m.phase,
             "干员 {id} 练度已变化"
         );
-        let (percent, phase) = favor(c, ch["favorPoint"].as_f64().context("缺少干员信赖")?)?;
+        let points = crate::roster::favor_points(ch)?.context("缺少干员信赖")?;
+        ensure!(m.favor_points == Some(points), "干员 {id} 信赖已变化");
+        let (percent, phase) = crate::roster::favor(&c.pkg, points)?;
         let (slot, skill, rank) = if let Some(slot) = m.skill {
             let index = usize::from(slot.checked_sub(1).context("技能索引无效")?);
             let row = &ch["skills"][index];
