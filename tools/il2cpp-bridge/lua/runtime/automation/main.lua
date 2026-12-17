@@ -269,6 +269,7 @@ handlers.battle_action=function(p)
   if not controller or not alive(controller) then fail('no active battle') end
   if (p.action=='speed3' and get(item.options,'allow3x')~=true) or (p.action=='speed16' and get(item.options,'allow16x')~=true) then fail('requested custom speed is not enabled') end
   local accepted,err=safeCall('battle action',item.action,item,p.action)
+  if accepted==false then fail(err or 'battle control unavailable in current scene') end
   if p.action=='speed32' and accepted~=true then fail(err or '32x was not accepted') end
   return {accepted=true,action=p.action,state=handlers.battle_state({})}
 end

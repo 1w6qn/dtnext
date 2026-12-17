@@ -1,3 +1,5 @@
+mod preview;
+
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -29,6 +31,8 @@ pub(super) struct PluginPage {
 
 #[derive(Deserialize)]
 struct PluginView {
+    #[serde(default)]
+    schema_version: Option<u64>,
     path: String,
     running: bool,
     revision: String,
@@ -116,6 +120,14 @@ fn choice_label(choice: &str) -> &str {
         "info" => "全部日志",
         "yyyy-MM-dd" => "年-月-日",
         "MM-dd" => "月-日",
+        "compact" => "紧凑",
+        "normal" => "标准",
+        "relaxed" => "宽松",
+        "left" => "左",
+        "right" => "右",
+        "center" => "居中",
+        "left-below" => "下方靠左",
+        "right-below" => "下方靠右",
         "right-top" => "右上",
         "left-top" => "左上",
         "right-middle" => "右中",
@@ -354,6 +366,7 @@ impl Desktop {
                     )
                     .child(div().text_sm().text_color(color).child(status)),
             );
+        detail = detail.child(preview::disclosure(view, row, p));
         if row.needs_battle(battle_enabled) {
             detail = detail.child(
                 div()
@@ -391,6 +404,11 @@ impl Desktop {
                     can_read && !running,
                     cx,
                 ));
+                if field.key == "enabled" {
+                    if let Some(sample) = preview::sample(view, row, p) {
+                        detail = detail.child(sample);
+                    }
+                }
             }
         } else {
             detail = detail.child(

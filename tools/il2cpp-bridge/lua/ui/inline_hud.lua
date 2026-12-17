@@ -158,7 +158,8 @@ function H:dock(ctx,id,anchor,rows,buttons,opt)
     b[i]={action[1],type(callback)=='function' and self:action(callback) or nil}
   end
   local mounted=self.layout:dock(id,{anchor=t,rows=targets,buttons=b,state=opt.state,
-    w=opt.w,where=opt.where,preview=opt.preview,version=opt.version,
+    w=opt.w,where=opt.where,preview=opt.preview,version=opt.version,battle=ctx.c~=nil,
+    fontSize=opt.fontSize,density=opt.density,align=opt.align,
     valid=opt.valid or function() return self:valid(ctx) end},self.avoid)
   if mounted then self.view[id]=true end
   return mounted
@@ -347,7 +348,11 @@ function H:stats(ctx,bar)
   if wanted or self.M.touchEnabled then
     actions[#actions+1]={wanted and '收起' or '统计',function() self:toggle('quickStats') end}
   else rows[1]=rows[1]..bound end
-  self:dock(ctx,'combat-stats',bar,rows,actions,{w=wanted and 406 or 290,where={'left-below','left','below'},state=state})
+  local mgr=self.C.manager()
+  local style=mgr and mgr:Get('battle-stats') or {}
+  self:dock(ctx,'combat-stats',bar,rows,actions,{w=wanted and 406 or 290,
+    where=DTNEXT_UI_HUD_LAYOUT.statsSlots(style.position),state=state,
+    align=style.align,density=style.density,fontSize=style.fontSize})
 end
 function H:buffs(ctx,bar)
   local p=plugin('battle-buffs')
@@ -391,24 +396,36 @@ function H:buffs(ctx,bar)
   end
   self:dock(ctx,'combat-buffs',bar,rows,actions,{w=wanted and 370 or 318,where={'right-below','right','above'},state=data and 'live' or 'normal'})
 end
+local function controlScope(ctx)
+  if ctx.kind~='battle' or not B.controlScope then return false,false,'当前模式只读，无法逐帧、调速或保存' end
+  return B.controlScope(ctx.c)
+end
 function H:controls(ctx,speed,pause)
   local actions={}
   local key=self.wanted.quickBattle
   local target=speed or pause
+  local solo,practice,why=controlScope(ctx)
+  if key and not solo then
+    self:dock(ctx,'battle',target,{why},{{'收起',function() self:toggle('quickBattle') end}},
+      {w=356,where={'right-below','below','left'},state='warn'})
+    return
+  end
   if key then
     local tool=plugin('battle-tools')
     local enabled=get(tool,'enabled')==true and get(tool,'controller')==ctx.c and playing(ctx.c,ctx.ui)
     if enabled then
-      local view=self.controlDeck or 1
+      local view=practice and (self.controlDeck or 1) or 3
       local lists={{{'常规','normal'},{'单帧','single'},{'双帧','double'},{'推进','step'}},
         {{'按住','hold'},{'松开','release'},{'血量','hp'},{'选敌','inspect'}},
         {{'还原','speed-reset'},{'3×','speed3','allow3x'},{'16×','speed16','allow16x'}}}
       for _,a in ipairs(lists[view]) do
         actions[#actions+1]={a[1],(not a[3] or get(tool.options,a[3])==true) and function()
-          if get(tool,'controller')==ctx.c and get(tool,'enabled')==true then tool:action(a[2]) end
+          if get(tool,'controller')==ctx.c and get(tool,'enabled')==true then
+            local ok,reason=tool:action(a[2]);if ok==false then return reason end
+          end
         end or nil}
       end
-      actions[#actions+1]={'更多',function() self.controlDeck=view%#lists+1 end}
+      if practice then actions[#actions+1]={'更多',function() self.controlDeck=view%#lists+1 end} end
     elseif tool and not tool.enabled then
       actions[1]={'启用',function() self:enableChild(self.C.manager().battleEnableKeys['battle-tools']) end}
     end
@@ -416,19 +433,29 @@ function H:controls(ctx,speed,pause)
     local rows={'战斗辅助  /  '..(enabled and ({normal='常规',single='单帧',double='双帧',hold='按住运行',release='松开运行'})[tool.mode] or '未启用'),
       get(tool,'hud') and tool.hud.time and ('作战时间 '..DTNEXT_BATTLE_UI.clock(tool.hud.time,true)..'   逻辑帧 '..value(tool.hud.tick))
         or '战斗中可调速或按帧推进'}
+    if not practice then rows[2]=why end
     self:dock(ctx,'battle',target,rows,actions,{w=340,where={'right-below','below','left'},state='focus',version=tostring(self.controlDeck)})
   elseif self.M.touchEnabled and not (self.wanted.quickTimeline or self.wanted.quickVideo) then
-    self:dock(ctx,'battle-entry',target,{},{
-      {'辅助',function() self:toggle('quickBattle') end},
+    local entry={
       {'统计',function() self:toggle('quickStats') end},
       {'增益',function() self:toggle('quickBuffs') end},
-      {'存档',function() self:toggle('quickTimeline') end},
-      {'录制',function() self:toggle('quickVideo') end},
-    },{w=340,where={'right-below','below','left'}})
+    }
+    if solo then
+      table.insert(entry,1,{'辅助',function() self:toggle('quickBattle') end})
+      if practice then entry[#entry+1]={'存档',function() self:toggle('quickTimeline') end} end
+      entry[#entry+1]={'录制',function() self:toggle('quickVideo') end}
+    end
+    self:dock(ctx,'battle-entry',target,{},entry,{w=solo and 340 or 168,where={'right-below','below','left'}})
   end
 end
 function H:timeline(ctx,pause)
   if not self.wanted.quickTimeline then return end
+  local _,practice,reason=controlScope(ctx)
+  if not practice then
+    self:dock(ctx,'combat-timeline',pause,{reason},{{'收起',function() self:toggle('quickTimeline') end}},
+      {w=362,where={'right-below','below','left'},state='warn'})
+    return
+  end
   local p=plugin('battle-timeline')
   local d=get(p,'enabled') and method(p,'view') or {}
   local points=d.points or {}
@@ -445,6 +472,8 @@ function H:timeline(ctx,pause)
   if name and name~='' then rows[#rows+1]=name end
   local active=get(p,'enabled') and not d.busy and not d.capturing
   local function perform(kind,id)
+    local _,allowed,why=controlScope(ctx)
+    assert(allowed,why)
     local fresh=assert(method(p,'view'),'帧存档状态已变化')
     assert(get(p,'enabled') and d.sessionId==fresh.sessionId and not fresh.busy and not fresh.capturing,'帧存档状态已变化')
     if id then
@@ -495,6 +524,12 @@ end
 function H:video(ctx,speed)
   local p=DTNEXT_BATTLE_VIDEO
   if not self.wanted.quickVideo and not get(p,'session') then return end
+  local solo,_,why=controlScope(ctx)
+  if not solo and not get(p,'session') then
+    self:dock(ctx,'combat-video',speed,{why},{{'收起',function() self:toggle('quickVideo') end}},
+      {w=356,where={'right-below','below','left'},state='warn'})
+    return
+  end
   local d=method(p,'status') or {}
   local rows={}
   local buttons={}
