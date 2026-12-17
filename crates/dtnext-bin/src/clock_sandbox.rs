@@ -46,6 +46,8 @@ pub(super) fn prepare(
         &cfg.multiplay_listen, &cfg.multiplay_v3_listen, &cfg.admin_listen, &cfg.manage.listen,
     ].into_iter().flatten().all(|addr| loopback(addr)),
         "测试时钟仅允许独立本机回环实例，不能监听外部地址");
+    ensure!(std::env::var_os("DTNEXT_LOG_FILE").is_none(),
+        "测试时钟不能共用 DTNEXT_LOG_FILE，请在独立进程中移除该变量");
     ensure!(!root.as_os_str().is_empty(), "测试时钟必须指定全新空目录");
     fs::create_dir_all(root)?;
     regular(root)?;
@@ -80,6 +82,15 @@ pub(super) fn prepare(
     cfg.social_path = Some(path("social.redb"));
     cfg.pay_orders_path = Some(path("orders.json"));
     cfg.mail_path = Some(path("mails.json"));
+    // Never open a normal management token or launch a content updater from an isolated test.
+    cfg.manage.token_file = Some(path("admin-token"));
+    cfg.manage.lua_console_write = false;
+    cfg.client_lua_console = false;
+    cfg.arkhub_pixel_review_token_env = None;
+    if let Some(update) = cfg.resource_update.as_mut() {
+        update.on_start = false;
+    }
+    if cfg.log.file.is_some() { cfg.log.file = Some(lab.join("server.log")); }
     cfg.storage.require_shard_storage_on_start = true;
     eprintln!("测试时钟 {now} · 数据已隔离至 {}，不使用普通存档。", lab.display());
     Ok(Some(lease))

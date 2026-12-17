@@ -94,7 +94,7 @@ struct Args {
     /// 覆盖监听地址（如 127.0.0.1:8443）
     #[arg(long)]
     listen: Option<String>,
-    /// 冻结业务时钟（Unix 秒），用于对比/回放
+    /// 冻结业务时钟（Unix 秒）：仅独立回环实例和空 log_dir，数据与管理令牌位于 .dtnext-clock-lab
     #[arg(long, conflicts_with = "history_activity")]
     frozen_time: Option<i64>,
     /// 导入的旧存档 JSON（user 全量对象）作为每个玩家的初始状态模板
@@ -314,6 +314,8 @@ async fn run_server() -> anyhow::Result<()> {
         eprintln!("配置提示：{warning}");
     }
     if args.provision_account {
+        anyhow::ensure!(args.frozen_time.is_none() && cfg.frozen_time.is_none(),
+            "测试时钟不能创建或更改正式账号");
         anyhow::ensure!(validate_auth(&cfg)? == dtnext_net::AuthMode::Managed, "provisioning requires managed auth");
         let accounts = cfg.user_accounts.as_ref().context("missing account config")?;
         let uid = dtnext_net::provision_user_from_reader(accounts, std::io::stdin().lock())?;
