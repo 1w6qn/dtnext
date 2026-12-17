@@ -1,16 +1,22 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Directory, [switch]$ManagementOnly)
+param(
+    [Parameter(Mandatory)][string]$Directory,
+    [switch]$ManagementOnly, [switch]$FromCore,
+    [string]$RuntimeZip, [switch]$Offline
+)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'archive.ps1')
+. (Join-Path $PSScriptRoot 'desktop/runtime.ps1')
+. (Join-Path $PSScriptRoot 'desktop/guide.ps1')
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $commit = git -C $repo rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Could not identify the release commit.' }
 $label = Get-ReleaseLabel $commit
 $components = [Collections.Generic.List[object]]::new()
 $sources = [ordered]@{}
-$core = if ($ManagementOnly) { 'windows-x64-service' } else { 'windows-x64-core' }
+$core = if ($ManagementOnly -and -not $FromCore) { 'windows-x64-service' } else { 'windows-x64-core' }
 $bundle = if ($ManagementOnly) { 'windows-x64-management' } else { 'windows-x64-desktop' }
 $manifest = [ordered]@{
     schema=1; release=$label; commit=$commit; dirty=$false; platform=$bundle
@@ -32,7 +38,8 @@ Write-ReleasePackage $manifest {
         $zip = [IO.Compression.ZipFile]::OpenRead($part.Archive)
         try {
             # Never extract a path supplied by an archive or its manifest.
-            foreach ($rule in & (Join-Path $PSScriptRoot 'components.ps1') $platform -DesktopOnly) {
+            $rules = if ($ManagementOnly -and $platform -eq 'windows-x64-core') { 'windows-x64-service' } else { $platform }
+            foreach ($rule in & (Join-Path $PSScriptRoot 'components.ps1') $rules -DesktopOnly) {
                 $rows = @($part.Manifest.components | Where-Object { $_.id -ceq $rule.Id -and $_.file -ceq $rule.Path })
                 if ($rows.Count -ne 1) { throw "Invalid component in $platform package: $($rule.Id)" }
                 $dest = Join-Path $stage $rule.Path
@@ -60,11 +67,11 @@ Write-ReleasePackage $manifest {
         'tools/dtnext-gpui/vendor/proc-macro-error2/LICENSE-APACHE'
         'tools/dtnext-gpui/vendor/proc-macro-error2/LICENSE-MIT'
         'scripts/lib/tool-catalog.ps1', 'scripts/lib/desktop/volume.ps1', 'scripts/lib/desktop/management.ps1', 'scripts/lib/desktop/runtime-checks.ps1'
-        'scripts/gpui/manage-query.ps1'
+        'scripts/gpui/manage-query.ps1', 'scripts/gpui/base-snapshot.ps1'
         'scripts/gpui/profile-copy.ps1', 'scripts/gpui/save-action.ps1', 'scripts/gpui/save-base-room.ps1'
         'scripts/gpui/save-overview.ps1', 'scripts/gpui/save-replay.ps1', 'scripts/gpui/save-squad.ps1'
         'scripts/gpui/save-stronghold.ps1', 'scripts/gpui/server-discover.ps1', 'scripts/gpui/tool-versions.ps1'
-        'scripts/release/desktop/start-gui.vbs', 'scripts/release/desktop/README.txt'
+        'README.md'
     )
     if (-not $ManagementOnly) {
         $files += @(
@@ -88,7 +95,6 @@ Write-ReleasePackage $manifest {
         }
     } finally { $zip.Dispose() }
     Remove-Item -LiteralPath $runtime -Force
-    # Windows Script Host expects UTF-16 for non-ASCII messages.
-    $launcher = Join-Path $stage 'start-gui.vbs'
-    [IO.File]::WriteAllText($launcher, [IO.File]::ReadAllText($launcher), [Text.Encoding]::Unicode)
+    Export-DesktopGuide $stage -ManagementOnly:$ManagementOnly
+    $sources['powershell'] = Add-DesktopRuntime $stage $repo $RuntimeZip -Offline:$Offline
 }

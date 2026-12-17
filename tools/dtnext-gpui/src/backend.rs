@@ -107,10 +107,22 @@ pub fn scratch_environment(cmd: &mut Command, dir: &Path) {
 }
 
 pub(crate) fn desktop_script(repo: &Path, script: &str) -> Result<Command> {
-    let mut cmd = command(Path::new("pwsh.exe"), repo);
-    cmd.args(["-NoLogo", "-NoProfile", "-File"])
-        .arg(crate::path_text(&repo.join("scripts").join(script)));
     let scratch = subdirs(repo, &["tmp", "gpui-build"])?;
+    let mut cmd = if repo.join("build-manifest.json").is_file() || repo.join("DoctorateNext.exe").is_file() {
+        let runtime = repo.join("runtime/pwsh");
+        let engine = runtime.join("pwsh.exe");
+        ensure!(engine.is_file() && engine.canonicalize()? == engine, "内置运行环境缺失或被重定向，请重新解压桌面包。");
+        let mut cmd = command(&engine, repo);
+        cmd.env("PSModulePath", crate::path_text(&runtime.join("Modules")))
+            .env("PSModuleAnalysisCachePath", crate::path_text(&scratch.join("ps-modules")))
+            .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
+            .env("POWERSHELL_UPDATECHECK", "Off");
+        cmd
+    } else {
+        command(Path::new("pwsh.exe"), repo)
+    };
+    cmd.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-File"])
+        .arg(crate::path_text(&repo.join("scripts").join(script)));
     scratch_environment(&mut cmd, &scratch);
     Ok(cmd)
 }
