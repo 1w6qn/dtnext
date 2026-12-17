@@ -58,6 +58,15 @@ fn amounts(catalog: &DisplayCatalog, rows: &Value) -> String {
 }
 
 impl Desktop {
+    pub(crate) fn open_player_borrow(&mut self, cx: &mut Context<Self>) {
+        if self.block_squad_exit("核对助战",cx) { return; }
+        self.saves.library.tab = Tab::Journey;
+        self.saves.library.journey.reset(Section::Progress);
+        self.open_save_overview(cx);
+        if !self.tasks.busy() { self.read_save_overview(true,cx); }
+        cx.notify();
+    }
+
     fn player_view_available(&self) -> bool {
         self.current_save_source() && self.service.is_some()
             && self.connections.target == crate::pages::remote_launch::LaunchTarget::Local
@@ -183,6 +192,26 @@ impl Desktop {
                 "已换登录会话。不能凭服务记录恢复原帧；请先在游戏内核对上局处理结果。"
             } else { "未核实是否仍可续战。先回原客户端查看。" };
             view = view.child(format!("最近一场 · {name} · {message}"));
+            if let Some(id) = pending["assist"].as_str().filter(|id| !id.is_empty()) {
+                let build = &pending["borrowed"];
+                let who = caption(&lib.catalog,id);
+                let relation = match pending["providerFriend"].as_bool() {
+                    Some(true) => "好友", Some(false) => "非好友", None => "关系未记录",
+                };
+                view = view.child(format!("开战记录 · {relation}助战 {who}"));
+                if build.is_object() {
+                    let skill = build["skillIndex"].as_i64().filter(|v| *v >= 0)
+                        .map(|v| format!("技能 {} · 等级 {} · 专精 {}",v + 1,count(&build["skillLevel"]),count(&build["mastery"])))
+                        .unwrap_or_else(|| "未选择技能".into());
+                    let module = build["module"].as_str()
+                        .map(|id| format!("{} Lv.{}",label(&lib.catalog.module_names,id),count(&build["moduleLevel"])))
+                        .unwrap_or_else(|| "无模组".into());
+                    view = view.child(format!("提供方核对：精英 {} Lv.{} · {skill} · {module}",count(&build["phase"]),count(&build["level"])))
+                        .child(div().text_xs().text_color(p.muted).child("显示开战时核对的助战配置。客户端若有等级压制，实际进图以游戏为准。"));
+                } else {
+                    view = view.child("此记录没有可核验的练度，未按现在的名片补填。");
+                }
+            }
             if pending["settled"] == false {
                 let cost = pending["failureCost"].as_i64().map_or_else(
                     || "此模式按专属规则结算，请以游戏确认为准。".into(),

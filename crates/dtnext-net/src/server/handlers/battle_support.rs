@@ -66,21 +66,22 @@ pub(in crate::server) async fn resolve_battle_assist(
     use sha2::{Digest, Sha256};
 
     let identity = parse_native_assist(uid, friend)?;
-    let stale = match load_assist_snapshot(state, now, &identity).await {
-        Ok(_) => false,
-        Err(reply) if reply.status() == StatusCode::BAD_REQUEST => true,
+    let build = match load_assist_snapshot(state, now, &identity).await {
+        Ok(offered) => dtnext_rules::battle::journey::BorrowedOperator::checked(&offered, &friend["assistChar"]),
+        Err(reply) if reply.status() == StatusCode::BAD_REQUEST => None,
         Err(reply) => return Err(reply),
     };
     // Keep the original request fingerprint, including selected skills and modules.
     let request = serde_json::to_vec(friend).map_err(|_| bad_request())?;
-    let native_assist = Some(NativeQuestAssist {
-        request_key: format!("{:x}", Sha256::digest(request)),
-        stale,
-    });
     let provider_uid = battle_provider_uid(friend);
     let provider_is_friend = provider_uid
         .as_ref()
         .is_some_and(|provider| state.social().read(|social| social.has_friend(uid, provider)));
+    let native_assist = Some(NativeQuestAssist {
+        request_key: format!("{:x}", Sha256::digest(request)),
+        stale: build.is_none() || friend["isFriend"].as_bool().is_some_and(|flag| flag != provider_is_friend),
+        build,
+    });
     Ok(BattleAssist {
         assist_friend: Some(if identity.template.is_empty() {
             identity.char_id
