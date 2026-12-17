@@ -131,6 +131,11 @@ impl Model<'_> {
                 target_formula_id,
                 solution_count,
             } => {
+                if matches!(self.options.room_production.get(&room_slot_id),
+                    Some(Production::Mode(ProductionMode::Keep))) {
+                    ensure!(current_formula(state, &room_slot_id).as_ref() == Some(&target_formula_id),
+                        "锁定房间 {room_slot_id} 的配方发生了变化");
+                }
                 let result = rules::change_manufacture_solution(
                     state,
                     self.tick.package,
