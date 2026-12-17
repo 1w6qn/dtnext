@@ -39,16 +39,23 @@ impl Desktop {
 
     fn prepare_resources_command(&self, cx: &App) -> Result<TaskCommand> {
         ensure!(self.service.is_none(), "请先正常停服，再准备本机资源。");
-        ensure!(self.using_default_resource_root(cx), "此按钮只准备 DTNext 默认资源库。");
+        let default_root = self.using_default_resource_root(cx);
         ensure!(backend::tool_binary(&self.repo, "data-package")?.is_file(), "缺少资源准备工具，请先在「项目维护」构建服务与工具。");
         let mut command = backend::tool_command(
-            &self.repo, "server", &["tmp", "gpui-build"],
+            &self.repo, if default_root { "server" } else { "data-package" }, &["tmp", "gpui-build"],
         )?;
         let (game, version) = self.resource_installation(cx).context("请先识别游戏目录和客户端版本。")?;
         let (_, assets) = self.installed_resource_versions(cx).context("请重新检测游戏资源版本。")?;
-        command.args(["--config", "config/dtnext.toml", "--prepare-resources",
-            "--resource-game-dir", &game, "--installed-client-version", &version,
-            "--expect-res-version", assets]);
+        if default_root {
+            command.args(["--config", "config/dtnext.toml", "--prepare-resources", "--resource-game-dir", &game]);
+        } else {
+            let root = backend::local(&self.value(Field::ReleaseRoot, cx))?;
+            ensure!(self.resources.scanned_root.as_ref() == Some(&root)
+                && self.resources.registry.root.as_ref() == Some(&root), "请先扫描并保存资源库目录。");
+            command.args(["prepare", "--config", "config/resources.toml", "--game-dir", &game, "--library-root"])
+                .arg(path_text(&root));
+        }
+        command.args(["--installed-client-version", &version, "--expect-res-version", assets]);
         Ok(TaskCommand::json(
             command,
             backend::report_dir(&self.repo, "prepare-resources")?,
