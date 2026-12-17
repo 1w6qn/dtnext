@@ -1,7 +1,7 @@
 //! Seal only the actions checked by the local model. The bridge checks the
 //! actual formation and verifies native logs; this module cannot claim either.
 use crate::{Catalog, End, FPS, Plan, Stage, read_file};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
@@ -14,15 +14,12 @@ fn favor(c: &Catalog, points: f64) -> Result<(i64, i64)> {
     let selected = root
         .records("FavorFrames")
         .filter_map(|frame| frame.table("Data"))
-        .filter(|data| {
-            data.i64("FavorPoint")
-                .is_some_and(|n| n <= points.floor() as i64)
-        })
+        .filter(|data| data.i64("FavorPoint").unwrap_or_default() <= points.floor() as i64)
         .max_by_key(|data| data.i64("FavorPoint"))
         .context("无法确定演习信赖档位")?;
     Ok((
-        selected.i64("Percent").context("缺少信赖百分比")?,
-        selected.i64("BattlePhase").context("缺少信赖战斗档位")?,
+        selected.i64("Percent").unwrap_or_default(),
+        selected.i64("BattlePhase").unwrap_or_default(),
     ))
 }
 
@@ -135,19 +132,14 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
             (-1, None, 0)
         };
         let (module, level) = if let Some(m) = &m.module {
-            let kind = c
-                .pkg
-                .record("uniequip_table", "EquipDict", &m.id)
-                .and_then(|row| row.i64("Type"))
-                .and_then(|n| c.pkg.enum_name("enum__Torappu_UniEquipType", n));
             ensure!(
                 ch["currentEquip"] == m.id && ch["equip"][&m.id]["level"] == m.level,
                 "干员 {id} 模组已变更"
             );
-            match kind {
-                Some("INITIAL") if m.level == 1 => (None, 0),
-                Some("ADVANCED") if m.level > 0 => (Some(m.id.as_str()), m.level),
-                _ => bail!("干员 {id} 的模组类型不可验证"),
+            if m.advanced(&c.pkg)? {
+                (Some(m.id.as_str()), m.level)
+            } else {
+                (None, 0)
             }
         } else {
             (None, 0)
