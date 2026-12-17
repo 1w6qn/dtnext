@@ -281,9 +281,11 @@ impl Desktop {
                     )),
             )
             .when(input.is_empty() && matches!(self.launch.inspection(&input), Some(Inspection::Missing(_))), |d| {
-                d.children(self.launch.candidates.iter().cloned().enumerate().map(|(index, path)| {
+                d.children(self.launch.candidates.iter().cloned().enumerate().map(|(index, (path, version))| {
                     div().flex().items_center().gap_2()
-                        .child(div().flex_1().min_w(gpui::px(0.)).text_sm().child(path.clone()))
+                        .child(div().flex_1().min_w(gpui::px(0.)).text_sm()
+                            .child(div().child(format!("PC · {version}")))
+                            .child(div().text_color(self.appearance.palette().muted).child(path.clone())))
                         .child(
                             gpui_component::button::Button::new(("game-candidate", index))
                                 .label("使用此目录")

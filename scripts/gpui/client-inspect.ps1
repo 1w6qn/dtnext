@@ -14,7 +14,7 @@ $install = if ($InstallStatePath) { $InstallStatePath } else {
 if ($GameDir) {
     $path = Get-DesktopArknightsDirectory $GameDir
     if (-not $path) {
-        @{ found=$false; message='请选择非 C 盘的完整国服安装目录。游戏主程序须通过鹰角签名检查。' } | ConvertTo-Json
+        @{ found=$false; message='请选择本机完整国服安装目录。游戏主程序须通过鹰角签名检查。' } | ConvertTo-Json
         return
     }
     $source = '手动选择'
@@ -26,7 +26,11 @@ if ($GameDir) {
         $message = if ($found.Candidates.Count -gt 1) { '找到多个安装，请选择要使用的游戏。' } else {
             '未找到国服 PC 客户端，请选择游戏目录。'
         }
-        [ordered]@{ found=$false; candidates=$found.Candidates; message=$message } | ConvertTo-Json
+        $candidates = @(foreach ($candidate in $found.Candidates) {
+            $version = try { Get-DesktopClientVersion $candidate } catch { $null }
+            [ordered]@{ path=$candidate; version=$version }
+        })
+        [ordered]@{ found=$false; candidates=$candidates; message=$message } | ConvertTo-Json -Depth 4
         return
     }
 }

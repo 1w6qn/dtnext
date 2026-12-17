@@ -18,9 +18,11 @@ $ErrorActionPreference = 'Stop'
 $session = Open-DesktopManageSession $ServiceWork $ManagePort $ServiceId
 try {
     if ($Kind.StartsWith('import-')) {
+        . (Join-Path $PSScriptRoot '../lib/desktop/volume.ps1')
+        if (-not (Test-DesktopLocalVolume $SaveFile)) { throw '请选择本机磁盘上的存档 JSON。' }
         $file = Get-Item -LiteralPath $SaveFile
-        if ($file.PSIsContainer -or $file.FullName -notmatch '^[D-Zd-z]:[\\/]' -or $file.Length -lt 1 -or $file.Length -gt 8MB) {
-            throw '请选择非 C 盘不超过 8 MiB 的存档 JSON。'
+        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -lt 1 -or $file.Length -gt 8MB) {
+            throw '请选择本机不超过 8 MiB 的存档 JSON。'
         }
         $saveBytes = [IO.File]::ReadAllBytes($file.FullName)
         if ($saveBytes.Length -lt 1 -or $saveBytes.Length -gt 8MB) { throw '存档已改动，请重新选择。' }

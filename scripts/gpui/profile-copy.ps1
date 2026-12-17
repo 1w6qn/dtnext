@@ -17,7 +17,8 @@ if ([bool]$Auto -eq [bool]$ReleaseId -or ($ReleaseId -and -not $SourceKind) -or
     throw '请指定 -Auto，或用 -ReleaseId 和 -SourceKind 明确指定旧存档。'
 }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $IsWindows -or $repo -notmatch '^[D-Zd-z]:[\\/]') { throw '仅支持非 C 盘 Windows 仓库。' }
+. (Join-Path $PSScriptRoot '../lib/desktop/volume.ps1')
+if (-not (Test-DesktopLocalVolume $repo)) { throw '仅支持 Windows 本机磁盘。' }
 $legacy = Join-Path $repo 'run/native-gui'
 $next = Join-Path $repo 'run/native-gpui/service'
 $mode = if ($Maxed) { 'maxed' } else { 'normal' }

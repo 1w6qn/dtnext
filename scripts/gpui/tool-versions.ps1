@@ -17,7 +17,8 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 trap { [Console]::Error.WriteLine('DTNEXT-ERROR ' + $_.Exception.Message); exit 1 }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-if (-not $IsWindows -or $repo -notmatch '^[D-Z]:\\') { throw '版本库要求非 C 盘的 Windows 本机仓库。' }
+. (Join-Path $PSScriptRoot '../lib/desktop/volume.ps1')
+if (-not (Test-DesktopLocalVolume $repo)) { throw '版本库需要 Windows 本机磁盘。' }
 $store = Join-Path $repo 'run/native-gpui/tool-versions'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 . (Join-Path $repo 'scripts/lib/tool-catalog.ps1')
