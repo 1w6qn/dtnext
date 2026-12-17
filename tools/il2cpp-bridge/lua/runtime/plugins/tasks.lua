@@ -14,7 +14,7 @@ entry('weekly','领取周常奖励','内置','当前账号已就绪','提交周�
 entry('main','领取主线奖励','内置','当前账号已就绪','仅领取可领取的主线任务奖励','总览 → 今日速办；领取后在游戏核对','claim')
 entry('mail','领取邮件','内置','已打开原生邮箱','领取全部可领取附件，不删除邮件','总览 → 今日速办；回邮箱核对附件','claim')
 entry('checkin','签到','内置','已打开原生签到页','仅提交当天签到，不补签','总览 → 今日速办；回签到页核对','claim')
-entry('recruit','公招当前槽位','内置','已打开公招配置，无特殊标签','9 小时，至少 4 星；占用 1 张招聘许可及游戏显示的费用','总览 → 公招预演；提交后核对槽位','consume')
+entry('recruit','公招当前槽位','内置','原生公招设为 9 小时，确认费用与标签，至少 1 张许可','9 小时，至少 4 星；占用 1 张招聘许可及游戏显示的费用','原生公招费用旁 → 预演；提交后核对槽位','consume')
 entry('shift','按已预览方案换班','MAA','已完成本次基建换班预览','按已核对的方案覆盖对应房间进驻人员','日常 → MAA 集成 → 基建 → 预览换班','overwrite')
 entry('switch_save','切换存档','桌面','在桌面选择目标存档','离开当前档，未保存进度可能丢失；此处不写盘','回桌面存档页核对当前档、目标档与备份后手动切换','handoff')
 entry('fight','选择代理关卡','MAA','已有可用代理记录及足够理智','可能消耗理智；本入口不选关、开战或补充理智','日常 → MAA 集成 → 核对关卡、次数与理智再开始','handoff')
@@ -39,6 +39,7 @@ end
 local function public(row)
   local out=copy(row.spec)
   out.ticket=row.id;out.source=row.source;out.status=row.status;out.note=row.note
+  if row.handoff then out.kind='handoff';out.nextStep=row.handoff end
   out.preview=row.preview;out.created=row.created;out.history=array()
   for _,v in ipairs(row.history) do out.history[#out.history+1]=copy(v) end
   return out
@@ -91,13 +92,51 @@ function T.catalog()
   local _,_,label=sync()
   local rows=array()
   for _,d in ipairs(specs) do rows[#rows+1]=copy(d) end
-  return {actions=rows,manual=T.manual,busy=label,approval='仅在游戏工具箱 → 日常 → 任务队列手动确认'}
+  return {actions=rows,manual=T.manual,busy=label,approval='玩家在工具箱 → 日常 → 任务队列手动确认；公招请在原生费用旁确认'}
 end
 function T.receipts(ticket)
   local _,_,label=sync()
   local rows=array()
   for _,r in ipairs(T.rows) do if not ticket or ticket==r.id then rows[#rows+1]=public(r) end end
   return {rows=rows,manual=T.manual,busy=label}
+end
+-- Cheap HUD indicator: do not copy receipt histories every paint.
+function T.summary()
+  local _,_,busy=sync()
+  local count,first,recruit=0
+  for _,row in ipairs(T.rows) do
+    if row.status=='proposed' or row.status=='queued' then
+      count=count+1;first=first or row.id
+      if row.spec.id=='recruit' and row.context and row.context.slotId then recruit=recruit or row end
+    end
+  end
+  return count,first,busy,recruit and public(recruit)
+end
+-- A plan ID alone is not an immutable preview. Bind the current room sequence,
+-- outgoing/incoming seats and preset choice without publishing operator IDs.
+local function shiftPreview(plan)
+  local rooms,signature={},{}
+  local function roster(roster)
+    local out={}
+    for room,ids in pairs(roster) do out[#out+1]=room..'='..table.concat(ids,',') end
+    table.sort(out);return table.concat(out,';')
+  end
+  if #plan.steps==0 then error('方案没有可变更的房间',0) end
+  for i,step in ipairs(plan.steps) do
+    local room=step.roomSlotId
+    assert(type(room)=='string' and #room<=96 and room:match('^[%w_%-]+$'))
+    signature[i]=table.concat({room,tostring(step.presetIndex),tostring(step.product),
+      table.concat(step.operators,','),roster(step.before),roster(step.after)},'|')
+    if i<=3 then rooms[i]=room end
+  end
+  return table.concat(signature,'\n'),table.concat(rooms,'、')..(#plan.steps>3 and ' 等' or '')
+end
+function T.recruitView(ticket,slot)
+  local r=find(ticket)
+  local ctx=r and r.context
+  if not ctx or r.spec.id~='recruit' or not slot or ctx.owner~=slot.owner
+    or ctx.bean~=slot.bean or ctx.slotId~=slot.slotId or ctx.duration~=slot.durationSeconds then return end
+  return ctx.labels
 end
 local function prepare(r)
   local d=r.spec
@@ -109,14 +148,24 @@ local function prepare(r)
   end
   local api=assert(DTNEXT_AUTOMATION,'任务模块未就绪')
   local context=api.taskContext(d.id)
-  if d.id=='shift' then
+  if context.handoff then
+    r.handoff=context.handoff
+    r.preview='当前没有打开对应页面，不会发送请求'
+  elseif d.id=='shift' then
     local maa=(DTNEXT_PLUGINS or {}).maa
     local plan=maa and maa.enabled and maa.shift
     if not plan or plan.status~='preview' or not plan.planId or not plan.steps then error('请先完成 MAA 换班预览',0) end
     context.plan=plan;context.planId=plan.planId
-    r.preview=string.format('方案 %s · %d 步；按已预览人员覆盖房间进驻',safe(plan.planId),#plan.steps)
+    local signature,rooms=shiftPreview(plan)
+    context.signature=signature
+    r.preview=string.format('方案 %s · %d 步；覆盖 %s 的进驻人员',safe(plan.planId),#plan.steps,rooms)
   elseif d.id=='recruit' then
-    r.preview=string.format('槽位 %s · %s · 9 小时，1 张招聘许可及界面所示费用',context.slotId,context.labels)
+    if context.selection~=context.tags then
+      r.handoff='按推荐标签手动选好后，重新预演并核对原生费用'
+      r.preview=string.format('槽位 %s · 建议 %s；当前选签不同，不消耗许可',context.slotId,context.labels)
+    else
+      r.preview=string.format('槽位 %s · %s · 9 小时，1 张招聘许可及界面所示费用',context.slotId,context.labels)
+    end
   end
   return context
 end
@@ -154,7 +203,7 @@ function T.propose(id,requestId)
     return public(r)
   end
   r.context=result
-  change(r,'proposed','仅预览，未提交。'..spec.nextStep)
+  change(r,'proposed','仅预览，未提交。'..(r.handoff or spec.nextStep))
   if active then change(r,'queued','等待'..label..'结束，之后仍要人工确认') end
   return public(r)
 end
@@ -180,12 +229,17 @@ local function run(row,fn)
   else change(row,'awaiting','仅确认客户端入口已响应，请核对结果；不会自动重试') end
   return result,message
 end
-function T.confirm(ticket)
+function T.confirm(ticket,slot)
   local job,_,label=sync()
   local r=find(ticket)
   if not r or (r.status~='proposed' and r.status~='queued') then return false,'提议不可执行或已提交' end
   if r.source=='AI' and T.manual then return false,'玩家已接管' end
-  if r.spec.kind=='handoff' then change(r,'handoff','只提供操作指引，未执行：'..r.spec.nextStep);return true,r.note end
+  if r.handoff or r.spec.kind=='handoff' then
+    change(r,'handoff','仅转人工，未执行：'..(r.handoff or r.spec.nextStep));return true,r.note
+  end
+  if r.spec.id=='recruit' and not T.recruitView(ticket,slot) then
+    return false,'请在原生公招费用旁核对并确认；槽位或时长变化需重新预演'
+  end
   if job or T.current then
     if r.status~='queued' then change(r,'queued','等待'..tostring(label or '当前操作')..'结束后再确认') end
     return false,r.note
@@ -197,7 +251,7 @@ function T.confirm(ticket)
   local before=r.preview
   local valid,context=pcall(prepare,r)
   if not valid or not same(context,r.context) or before~=r.preview then
-    r.preview=before;change(r,'expired','账号、目标或前置已变化，未执行。请重新预览')
+    r.handoff=nil;r.preview=before;change(r,'expired','账号、目标或前置已变化，未执行。请重新预览')
     return false,r.note
   end
   local id=r.spec.id

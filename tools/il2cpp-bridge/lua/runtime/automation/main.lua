@@ -655,15 +655,33 @@ function A.taskContext(id)
   local uid=get(status,'uid') or get(get(get(get(CS.Torappu,'Network'),'Networker'),'instance'),'uid')
   if not status or uid==nil or tostring(uid)=='' then fail('当前档案身份不可确认') end
   local context={root=root,uid=uid}
-  if id=='recruit' then
-    local slot=recruitRefresh()
-    local preview=recruitAuto({dryRun=true,durationSeconds=32400,minRarity=4})
+  if id=='mail' or id=='checkin' then
+    local state=activeState(id=='mail' and CS.Torappu.UI.Home.HomeMailState or CS.Torappu.UI.Home.HomeCheckInState)
+    if state and get(state,'isResumed')==true then context.page=state
+    else
+      context.handoff=id=='mail' and '打开原生邮箱，核对附件后手动点「全部领取」'
+        or '打开原生签到界面，核对当天奖励后手动签到'
+    end
+  elseif id=='recruit' then
+    local slot=recruitContext()
+    if not slot then
+      context.handoff='打开原生公招槽位，设为 9 小时，在费用旁点击公招预演'
+      return context
+    end
+    local preview=recruitAuto({dryRun=true,durationSeconds=32400,minRarity=4},slot)
     if not slot.owner or not slot.bean or not preview.minRarity or #preview.offeredSpecialTagIds~=0
       or slot.slotId~=preview.slotId then fail('特殊标签、无可用组合或公招槽已变化，请手动选择') end
     context.owner=slot.owner;context.bean=slot.bean;context.slotId=slot.slotId
     context.offered=table.concat(preview.offeredTagIds,',')
+    table.sort(preview.targetTagIds)
     context.tags=table.concat(preview.targetTagIds,',')
     context.labels=table.concat(preview.targetTagNames,' / ')
+    context.selection=table.concat(preview.selectedTagIds,',')
+    context.duration=preview.currentDurationSeconds
+    context.balance=get(status,'gold')
+    if type(slot.slotId)~='number' or context.duration~=32400 then fail('请先将原生公招时长设为 9 小时，核对费用再试') end
+    if #preview.targetTagNames~=#preview.targetTagIds or not utf8.len(context.labels)
+      or utf8.len(context.labels)>32 or context.labels:find('[%c<>]') then fail('无法完整显示标签，请手动核对') end
     context.licenses=get(status,'recruitLicense')
     if type(context.licenses)~='number' or context.licenses<1 then fail('招聘许可不足或不可确认') end
     if #context.labels==0 then context.labels='无标签' end
@@ -1779,7 +1797,8 @@ local function target(p,extra,kinds)
   local node=found.nodes[1]; if not node.active then fail('UI target is inactive') end
   local go=node.go
   local overlay=DTNEXT_OVERLAY
-  if overlay and overlay.visible and (overlay.selected=='task-queue' or overlay.selected=='local-panels') then
+  if overlay and ((overlay.visible and (overlay.selected=='task-queue' or overlay.selected=='local-panels'))
+    or (overlay.inline and overlay.inline.view and overlay.inline.view['task-recruit'])) then
     fail('请由玩家本人在工具箱核对，自动化不能操作授权与任务确认页')
   end
   for _=1,25 do
