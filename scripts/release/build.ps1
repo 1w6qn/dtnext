@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('windows-x64-core','windows-x64-service','windows-x64-gpui','linux-x64')][string]$Platform,
     [Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+-x86_64-(pc-windows-(gnu|msvc)|unknown-linux-gnu)$')][string]$Toolchain,
-    [switch]$UseInstalled
+    [switch]$UseInstalled,
+    [switch]$Check
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'archive.ps1')
@@ -28,13 +29,6 @@ if ($Platform -ceq 'windows-x64-gpui') {
 }
 Push-Location -LiteralPath $repo
 try {
-    $commit = (git rev-parse HEAD).Trim()
-    Assert-Exit 'Read Git commit'
-    if ($commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid Git commit ID.' }
-    $dirty = @(git status --porcelain=v1 --untracked-files=all).Count -ne 0
-    Assert-Exit 'Check checkout cleanliness'
-    if ($env:GITHUB_ACTIONS -ceq 'true' -and $dirty) { throw 'CI checkout is not clean.' }
-    $label = Get-ReleaseLabel $commit
     $cargoArgs = @("+$Toolchain")
     if ($UseInstalled) {
         if ($env:GITHUB_ACTIONS -ceq 'true') { throw 'CI requires the pinned rustup toolchain.' }
@@ -48,29 +42,41 @@ try {
             throw 'RUSTC and PATH select different compilers.'
         }
     }
-    $rustc = (& rustc @cargoArgs --version).Trim()
-    Assert-Exit 'Read Rust compiler version'
     $manifest = if ($Platform -ceq 'windows-x64-gpui') { 'tools/dtnext-gpui/Cargo.toml' } else { 'Cargo.toml' }
     $lockfile = if ($Platform -ceq 'windows-x64-gpui') { 'tools/dtnext-gpui/Cargo.lock' } else { 'Cargo.lock' }
     if (-not (Test-Path -LiteralPath $lockfile -PathType Leaf)) {
         throw "Missing Cargo.lock for $manifest."
     }
-    $metaJson = (& cargo @cargoArgs metadata --manifest-path $manifest --format-version 1 --no-deps --locked) -join [Environment]::NewLine
-    Assert-Exit 'Read Cargo metadata'
-    $metadata = $metaJson | ConvertFrom-Json -AsHashtable
     $buildDir = Get-ReleaseBuildDirectory $repo $Platform
     $env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $buildDir 'tmp'
     [void][IO.Directory]::CreateDirectory($env:TEMP)
-    $profile = if ($Platform -ceq 'windows-x64-gpui') { 'release' } else { 'production' }
     $packages = @($matrix | ForEach-Object Package | Select-Object -Unique)
-    $argsForBuild = @('build','--locked','--manifest-path',$manifest,'--target',$target,
-        '--target-dir',$buildDir,'--profile',$profile)
-    foreach ($package in $packages) { $argsForBuild += @('-p',$package) }
+    $options = @('--locked','--manifest-path',$manifest,'--target',$target,'--target-dir',$buildDir)
+    foreach ($package in $packages) { $options += @('-p',$package) }
     $features = @(foreach ($row in $matrix) {
         foreach ($feature in $row.Features) { "$($row.Package)/$feature" }
     }) | Select-Object -Unique
-    if ($features) { $argsForBuild += @('--features',($features -join ',')) }
-    & cargo @cargoArgs @argsForBuild
+    if ($features) { $options += @('--features',($features -join ',')) }
+    if ($Check) {
+        & cargo @cargoArgs check @options
+        Assert-Exit 'Cargo check'
+        return
+    }
+
+    $commit = (git rev-parse HEAD).Trim()
+    Assert-Exit 'Read Git commit'
+    if ($commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid Git commit ID.' }
+    $dirty = @(git status --porcelain=v1 --untracked-files=all).Count -ne 0
+    Assert-Exit 'Check checkout cleanliness'
+    if ($env:GITHUB_ACTIONS -ceq 'true' -and $dirty) { throw 'CI checkout is not clean.' }
+    $label = Get-ReleaseLabel $commit
+    $rustc = (& rustc @cargoArgs --version).Trim()
+    Assert-Exit 'Read Rust compiler version'
+    $metaJson = (& cargo @cargoArgs metadata --manifest-path $manifest --format-version 1 --no-deps --locked) -join [Environment]::NewLine
+    Assert-Exit 'Read Cargo metadata'
+    $metadata = $metaJson | ConvertFrom-Json -AsHashtable
+    $profile = if ($Platform -ceq 'windows-x64-gpui') { 'release' } else { 'production' }
+    & cargo @cargoArgs build @options --profile $profile
     Assert-Exit 'Cargo build'
     if ($Platform -ceq 'windows-x64-gpui') {
         # Independent native bootstrap: display recovery instructions even if

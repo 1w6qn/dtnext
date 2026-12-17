@@ -961,6 +961,18 @@ impl LongOrderBound {
     pub fn crew_order_clock_for_fixed_current_staff(
         &self, state: &mut PlayerState, start: i64, seconds: i64,
     ) -> Option<CrewOrderClock> {
+        self.crew_order_clock_with_trade_rosters(state, start, seconds, None)
+    }
+
+    /// A fixed candidate for every Trade room lets us bound global ID mint
+    /// times before applying unrelated support actions. During same-time
+    /// reassignment a room can only retain a subset of its original or final
+    /// team: it is assigned once and other rooms can only evict staff. The
+    /// independent rate ceiling already grants every control arrangement.
+    pub fn crew_order_clock_with_trade_rosters(
+        &self, state: &mut PlayerState, start: i64, seconds: i64,
+        fixed: Option<&[(String, Vec<i64>)]>,
+    ) -> Option<CrewOrderClock> {
         let mut clock = self.crew_order_clock(state, start, seconds)?;
         let better = (|| {
             let prior = clock.synchronized.as_ref()?;
@@ -970,7 +982,11 @@ impl LongOrderBound {
                 let ids = state.get(&["building","roomSlots",slot,"charInstIds"])?;
                 let crew = ids.as_array()?.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?;
                 let raw = state.get_f64(&["building","rooms","TRADING",slot,"buff","speed"])?;
-                let rate = self.crew_peak(&crew, &crew, raw)?.checked_add(1)?;
+                let chosen = match fixed {
+                    Some(teams) => teams.iter().find(|(room, _)| room == slot)?.1.as_slice(),
+                    None => &crew,
+                };
+                let rate = self.crew_peak(&crew, chosen, raw)?.checked_add(1)?;
                 if rate <= 0 { return None; }
                 let first = incoming.min(self.shortest).checked_div(rate)?.saturating_sub(1).max(0);
                 let cycle = self.shortest.checked_sub(1)?.checked_div(rate)?.saturating_sub(1);
@@ -1963,6 +1979,29 @@ mod tests {
         assert!(!bound.last_whole_work_cannot_replace_carry(0));
         state.set_f64(&["building", "rooms", "TRADING", "station", "next", "processPoint"], 2779.25).unwrap();
         assert!(!bound.cannot_keep_first_premium_station(&mut state, "station", 10, [28800; 2]));
+    }
+
+    #[test]
+    fn fixed_trade_prefix_clock_keeps_the_saved_and_eviction_peaks() {
+        let earliest = vec![0; 16];
+        // A completion of a partially worked order can precede every
+        // subsequent full cycle; this remains true in both trade rooms.
+        let anchor = [(2, 5), (4, 8)];
+        let upper = fixed_staff_mint_times(&anchor, 35, &earliest).unwrap();
+        for eviction_before in [false, true] {
+            for eviction_after in [false, true] {
+                // Removing an original or final member cannot improve the
+                // optimistic whole-station rate. Earlier saved speed may
+                // remain, so unchanged times also have to stay admissible.
+                let after = [
+                    (2 + i64::from(eviction_before), 5 + i64::from(eviction_before)),
+                    (4 + i64::from(eviction_after), 8 + i64::from(eviction_after)),
+                ];
+                let actual = fixed_staff_mint_times(&after, 35, &earliest).unwrap();
+                assert!(actual.len() <= upper.len());
+                assert!(upper.iter().zip(actual).all(|(&lo, got)| lo <= got));
+            }
+        }
     }
 
     #[test]

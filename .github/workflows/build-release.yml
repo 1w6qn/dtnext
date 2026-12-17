@@ -1,15 +1,14 @@
-name: Build and release
+name: Check and release
 
 on:
   push:
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: build-release-${{ github.ref }}
+  group: build-release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
@@ -17,8 +16,27 @@ env:
   RUST_VERSION: '1.99.1'
 
 jobs:
+  plan:
+    name: Select check or release
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-24.04
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+    steps:
+      - id: select
+        shell: pwsh
+        env:
+          NEW_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.event.created }}
+        run: |
+          $mode = 'Check'
+          if ($env:NEW_TAG -eq 'true' -and $env:GITHUB_REF_NAME -cmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            $mode = 'Build'
+          }
+          "mode=$mode" >> $env:GITHUB_OUTPUT
+
   build:
-    name: Build ${{ matrix.platform }}
+    name: ${{ needs.plan.outputs.mode }} ${{ matrix.platform }}
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     permissions:
@@ -30,12 +48,15 @@ jobs:
           - platform: windows-x64-core
             runner: windows-2025
             host: x86_64-pc-windows-gnu
+            workspace: . -> target/release-ci/windows-x64-core
           - platform: windows-x64-gpui
             runner: windows-2025
             host: x86_64-pc-windows-msvc
+            workspace: tools/dtnext-gpui -> ../../target/release-ci/windows-x64-gpui
           - platform: linux-x64
             runner: ubuntu-24.04
             host: x86_64-unknown-linux-gnu
+            workspace: . -> target/release-ci/linux-x64
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -48,6 +69,7 @@ jobs:
           $toolchain = "$env:RUST_VERSION-$env:RUST_HOST"
           rustup toolchain install $toolchain --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
       - name: Configure MinGW linker
         if: matrix.platform == 'windows-x64-core'
         shell: pwsh
@@ -65,14 +87,21 @@ jobs:
           }
           $bin >> $env:GITHUB_PATH
           "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$gcc" >> $env:GITHUB_ENV
-      - name: Build, verify and package
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ matrix.workspace }}
+          key: ${{ matrix.platform }}
+          save-if: ${{ github.ref_type != 'tag' }}
+      - name: ${{ needs.plan.outputs.mode }} platform components
         shell: pwsh
         env:
           DTNEXT_RELEASE_PLATFORM: ${{ matrix.platform }}
-          DTNEXT_RELEASE_RUST_HOST: ${{ matrix.host }}
+          MODE: ${{ needs.plan.outputs.mode }}
         run: |
-          ./scripts/release/build.ps1 -Platform $env:DTNEXT_RELEASE_PLATFORM -Toolchain "$env:RUST_VERSION-$env:DTNEXT_RELEASE_RUST_HOST"
+          ./scripts/release/build.ps1 -Platform $env:DTNEXT_RELEASE_PLATFORM -Toolchain $env:RUSTUP_TOOLCHAIN -Check:($env:MODE -cne 'Build')
       - name: Upload verified build
+        if: needs.plan.outputs.mode == 'Build'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dtnext-${{ matrix.platform }}
@@ -86,7 +115,8 @@ jobs:
 
   desktop:
     name: Assemble Windows desktop
-    needs: build
+    needs: [plan, build]
+    if: needs.plan.outputs.mode == 'Build'
     runs-on: windows-2025
     timeout-minutes: 10
     permissions:
@@ -119,8 +149,8 @@ jobs:
 
   publish:
     name: Publish version tag
-    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: [build, desktop]
+    if: needs.plan.outputs.mode == 'Build' && github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    needs: [plan, build, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
