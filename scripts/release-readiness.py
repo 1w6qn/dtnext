@@ -217,9 +217,9 @@ def report(by_id, replaced, target):
         if open_failures:
             r, p, h = open_failures[0]
             count = len(open_failures)
-            status = f"阻断 {count} 次｜{r['id']}，{expected[p]}｜{'曾恢复，' if h else ''}重走并填写 retest_of"
+            status = f"阻断 {count} 次｜{r['id']}，{expected[p]}｜{'曾恢复，' if h else ''}按 --steps {key} 重走并填写 retest_of"
         elif not passes:
-            status = f"缺真实记录｜从 {expected[next(iter(expected))]} 开始（--steps {key}）"
+            status = f"缺真实记录｜入口：{expected[next(iter(expected))]}（--steps {key}）"
         blocked |= status != "合格"
         timing = f"{statistics.median(r['seconds'] for r in passes):g}秒" if passes else "—"
         errors = sum(r["misclicks"] for r, _, _ in samples)

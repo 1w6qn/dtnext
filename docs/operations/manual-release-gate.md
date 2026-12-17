@@ -48,8 +48,8 @@ UTF-8 JSON。下例仅是未完成的模拟，不能作放行证据。每次独�
 用开发环境的 Python 3 运行核对工具，不在冷机安装开发工具。PowerShell 7 示例：
 
 ```powershell
-python -B scripts/release-readiness.py --steps cold
-Get-Content -Raw -LiteralPath .\release-note.json | python -B scripts/release-readiness.py --version v0.2.0 --sha256 $candidateZipSha256
+python -I -X utf8 -B scripts/release-readiness.py --steps cold
+Get-Content -Raw -LiteralPath .\release-note.json | python -I -X utf8 -B scripts/release-readiness.py --version v0.2.0 --sha256 $candidateZipSha256
 ```
 
 退出 `0`：七项有通过的真实记录，且没有待复验的真实失败。退出 `1`：缺项或真实阻断，输出复验入口。退出 `2`：记录不合格，例如候选包不一致、重复记录或输入不合格式。完成率包含保留的真实失败，同一条证据只计一次；通过用时取中位数；误触和恢复报告取真实尝试。该工具不启动程序、构建、改文件或发版，任何标为稳定的发行都仍需人工批准。
