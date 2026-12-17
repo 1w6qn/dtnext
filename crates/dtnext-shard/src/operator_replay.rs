@@ -1,15 +1,16 @@
 use crate::{ControlError, ControlReply, ControlResult, PlayerState, ShardWorker};
+use dtnext_ops::read_timing::Phase;
 use dtnext_rules::battle::archive;
 
-pub(super) fn replay_index(player: &mut PlayerState, uid: &str) -> ControlResult {
+pub(super) fn replay_index(player: &mut PlayerState, uid: &str, rules: Option<&mut Phase>) -> ControlResult {
     let dungeon = player.get(&["dungeon"]).unwrap_or_default();
     let battle = player
         .get(&[dtnext_state::EXT_PARTITION, "battle"])
         .unwrap_or_default();
-    let rows = archive::recordings(&dungeon, &battle, "live", uid, None)
+    let rows = Phase::observe(rules, || archive::recordings(&dungeon, &battle, "live", uid, None)
         .into_iter()
         .map(|item| item.row)
-        .collect::<Vec<_>>();
+        .collect::<Vec<_>>());
     let data =
         serde_json::to_vec(&rows).map_err(|_| ControlError::new("cannot encode replay index"))?;
     if data.len() > 1024 * 1024 {

@@ -4,6 +4,7 @@
 //! 便于 HTTP/鉴权层独立编译与审查。
 
 use dtnext_capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
+use dtnext_ops::read_timing::PartitionTiming;
 use std::fmt;
 
 /// 单个分片的只读统计。
@@ -100,6 +101,11 @@ pub enum SaveImportError {
     Unavailable(BackendError),
 }
 
+pub struct PartitionRead {
+    pub bytes: Option<Vec<u8>>,
+    pub timing: Option<PartitionTiming>,
+}
+
 /// 管理面后端。实现方负责有界调用与背压。
 #[allow(async_fn_in_trait)]
 pub trait Backend: Send + Sync {
@@ -109,7 +115,9 @@ pub trait Backend: Send + Sync {
     async fn list_players(&self, prefix: &str, limit: usize) -> Result<PlayerList, BackendError>;
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError>;
     /// 读取单个分区的原始 JSON 字节；分区不存在返回 Ok(None)。
-    async fn read_partition(&self, uid: &str, key: &str, now: i64) -> Result<Option<Vec<u8>>, BackendError>;
+    async fn read_partition(
+        &self, uid: &str, key: &str, now: i64, trace_id: Option<&str>,
+    ) -> Result<PartitionRead, BackendError>;
     async fn stronghold_admin(
         &self,
         now: i64,

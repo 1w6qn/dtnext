@@ -1,5 +1,6 @@
 mod read_model;
 mod refresh;
+mod timing;
 mod collection;
 mod dashboard;
 use read_model::*;
@@ -863,25 +864,27 @@ impl Desktop {
         if lib.source.as_ref().is_some_and(|previous| previous != &source) {
             lib.invalidate();
         }
-        if !home {
-            self.ensure_save_artwork(refresh && !self.tasks.busy(), cx);
-            self.read_display_catalog(refresh && !self.tasks.busy(), cx);
-        }
-        if self.saves.library.reader.active() || (self.tasks.busy() && !self.tasks.can_cancel())
+        let refresh_art = refresh && !self.tasks.busy();
+        if !home { self.read_display_catalog(refresh_art, cx); }
+        let busy = self.saves.library.reader.active() || (self.tasks.busy() && !self.tasks.can_cancel())
             || self.service.as_ref().is_some_and(|s| s.stopping)
-            || (!refresh && self.saves.library.source.is_some())
-        {
-            return;
-        }
-        if refresh && self.saves.library.squad_draft.as_ref().is_some_and(|draft| draft.dirty()) {
-            self.saves.library.notice = Some("编队草稿仍在。请到「编队」保存、核对或取消，再刷新存档。".into());
-            cx.notify();
+            || (!refresh && self.saves.library.source.is_some());
+        let dirty = refresh && self.saves.library.squad_draft.as_ref().is_some_and(|draft| draft.dirty());
+        if busy || dirty {
+            if !home { self.ensure_save_artwork(refresh_art, cx); }
+            if !busy && dirty {
+                self.saves.library.notice = Some("编队草稿仍在。请到「编队」保存、核对或取消，再刷新存档。".into());
+                cx.notify();
+            }
             return;
         }
         // Keep the last projection for browsing only. Replace it atomically after a validated read.
+        let live = source.service.is_some();
         let lib = &mut self.saves.library;
         lib.source = Some(source);
         lib.reader.error = None;
+        let trace_id = lib.reader.begin_trace(live);
+        self.ensure_save_artwork_traced(refresh_art, trace_id.clone(), cx);
         let prepared = (|| {
             if let Some(service) = &self.service {
                 anyhow::ensure!(self.matches_save_source(), "本机服务与所选档位不符");
@@ -892,6 +895,7 @@ impl Desktop {
                     .arg(service.manage_port.to_string())
                     .arg("-ServiceWork")
                     .arg(path_text(&service.work));
+                if let Some(id) = trace_id.as_deref() { cmd.arg("-TraceId").arg(id); }
                 return Ok(Some(TaskCommand::json(
                     cmd,
                     backend::report_dir(&self.repo, "save-overview")?,
@@ -941,6 +945,7 @@ impl Desktop {
             }
             Ok(Some(command)) => self.start_overview_read(command, cx),
             Err(error) => {
+                self.saves.library.reader.fail_trace();
                 self.saves.library.reader.error = Some(dtnext_log::sanitize(&format!("{error:#}")));
                 cx.notify();
             }
@@ -1194,6 +1199,8 @@ impl Desktop {
         let can_edit = !busy && self.service.is_none();
         let active = self.profiles.active();
         let lib = &self.saves.library;
+        let trace = lib.reader.trace.as_ref().filter(|_| self.matches_save_source() && lib.edit == Edit::None);
+        let render_started = trace.and_then(timing::ReadTrace::start_render);
         let chooser = self.profile_picker("save-slot-menu", cx);
         let mut actions = vec![
             (Some(Edit::Add), "新建存档".into(), can_edit),
@@ -1256,6 +1263,9 @@ impl Desktop {
                 .when(self.workspace.content_width() >= 900., |row| row.child(div().flex_1()))
                 .child(nav);
         }
+        let detail = if lib.edit == Edit::None { self.render_save_detail(cx) }
+            else { self.render_library_editor(can_edit, cx) };
+        if let Some(trace) = trace { trace.finish_render(render_started); }
         div().flex().flex_col().w_full().min_w_0().gap_2()
             .when(self.inventory_workspace(), |view| view.flex_1().min_h_0())
             .child(toolbar)
@@ -1287,6 +1297,7 @@ impl Desktop {
             .when_some(lib.refresh_label(), |d, label| {
                 d.child(div().text_sm().text_color(p.muted).child(label))
             })
+            .when_some(self.render_overview_timing(cx), |d, timing| d.child(timing))
             .when_some(lib.reader.error.as_ref(), |d, error| {
                 d.child(div().text_sm().text_color(p.danger).child(format!("{} · 点刷新重试", error)))
             })
@@ -1308,8 +1319,7 @@ impl Desktop {
             .when_some(lib.notice.as_ref(), |d, msg| {
                 d.child(div().text_sm().text_color(p.danger).child(msg.clone()))
             })
-            .child(if lib.edit == Edit::None { self.render_save_detail(cx) }
-                else { self.render_library_editor(can_edit, cx) })
+            .child(detail)
     }
 
     fn save_page_controls(

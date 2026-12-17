@@ -244,6 +244,15 @@ function Get-ClientAuditBatch {
                 status = $entry['status']
                 state = [string]$entry['state']
                 seq = [uint64]$entry['seq']
+                updatedSeq = [uint64]$entry['updatedSeq']
+                durationMs = $entry['durationMs']
+                timing = switch ($entry['timing']) {
+                    'native-entries' { 'native-entries' }
+                    'observed-poll' { 'observed-poll' }
+                    default { 'unknown' }
+                }
+                responseBytes = if ($entry['response'] -is [Collections.IDictionary] -and
+                    $entry['response']['bodyBytesKnown'] -eq $true) { $entry['response']['bodyBytes'] } else { $null }
             }
         })
         $errors = @(foreach ($event in $unity['events']) {
