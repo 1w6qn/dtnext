@@ -541,14 +541,22 @@ impl Room {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    fn served_release(package: Option<&Package>) -> ReleaseHint {
+        package.and_then(|p| p.release.as_ref())
+            .and_then(|release| ReleaseHint::new(
+                release.client_version.as_deref(), release.res_version.as_deref(),
+            ))
+            .unwrap_or_default()
+    }
+
     fn expected_release(&self, package: Option<&Package>) -> ReleaseHint {
-        let served = package.and_then(|p| p.release.as_ref());
+        let served = Self::served_release(package);
         let hints = || self.seats.iter().filter_map(|s| s.release_hint.as_ref());
+        // Agreement between clients is still useful without a full manifest,
+        // but must not be reported as verification against the server.
         ReleaseHint {
-            client: served.and_then(|r| r.client_version.clone())
-                .or_else(|| hints().find_map(|h| h.client.clone())),
-            assets: served.and_then(|r| r.res_version.clone())
-                .or_else(|| hints().find_map(|h| h.assets.clone())),
+            client: served.client.or_else(|| hints().find_map(|h| h.client.clone())),
+            assets: served.assets.or_else(|| hints().find_map(|h| h.assets.clone())),
         }
     }
 
@@ -591,6 +599,7 @@ impl Room {
     pub fn player_diagnostics(&self, uid: &str, package: Option<&Package>,
                               data: Option<&AutoChessData>, now: i64) -> Option<Value> {
         let own = self.index(uid).ok()?;
+        let served = Self::served_release(package);
         let expected = self.expected_release(package);
         let seats = self.seats.iter().enumerate().map(|(i, seat)| {
             let build = seat.release_hint.as_ref();
@@ -620,6 +629,7 @@ impl Room {
             "valid":!self.disbanded && !self.is_expired(now) && !self.seats[own].settled,
             "activity":self.activity(), "version":own_run.version_id, "phase":self.phase,
             "lobby":self.phase.is_lobby(), "disbands":disbands, "hasCatalog":season.is_some(),
+            "hasReleaseBaseline":served.client.is_some() && served.assets.is_some(),
             "othersAlive":self.seats.iter().enumerate().any(|(i, s)| i != own && s.alive()),
             "globalBans":bans, "takenBands":team, "seats":seats,
         }))
@@ -1983,10 +1993,13 @@ impl Room {
     ) -> Result<Value, RuleError> {
         let team = self.token_scope(self.index(uid)?, args)?;
         if team && matches!(self.phase, RoomPhase::Building | RoomPhase::Matching) && action == "connect" {
-            if let Some(hint) = ReleaseHint::read(&args["releaseHint"]) {
+            // An explicit null means this connection has no current login
+            // observation. Never continue showing a previous login as checked.
+            if let Some(raw) = args.get("releaseHint") {
+                let hint = ReleaseHint::read(raw);
                 let index = self.index(uid)?;
-                if self.seats[index].release_hint.as_ref() != Some(&hint) {
-                    self.seats[index].release_hint = Some(hint);
+                if self.seats[index].release_hint != hint {
+                    self.seats[index].release_hint = hint;
                     self.changed();
                 }
             }
