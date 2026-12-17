@@ -33,7 +33,7 @@ fn home_background_data(package: &Package) -> Option<Record<'_>> {
 }
 
 pub(crate) fn starter_appearance(package: &Package) -> Option<(&str, &str)> {
-    let data = package.root_record(crate::battle::GAME_DATA_TABLE, crate::battle::GAME_DATA_CLASS)?;
+    let data = package.root_record(dtnext_rules_core::character::GAME_DATA_TABLE, dtnext_rules_core::character::GAME_DATA_CLASS)?;
     let bg = data.str("DefaultCrpresetBgid")?;
     let theme = data.str("DefaultCrpresetThemeId")?;
     (background_known(package, bg) && theme_known(package, theme)).then_some((bg, theme))

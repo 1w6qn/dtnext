@@ -1,6 +1,7 @@
 //! RLV2 分片处理器：把协议请求适配到规则、WAL 与响应编码。
 
 use crate::player_ops::rlv2::Rlv2SarkazCommand;
+use dtnext_rules::rlv2::context as rogue_context;
 use dtnext_rules::rlv2::inspection::{Action, Observation};
 use super::*;
 use crate::persist::{
@@ -53,7 +54,7 @@ impl ShardWorker {
             |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理通宝"))?;
                 let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
-                let draw = dtnext_rules::rlv2::copper_command(&mut player.player, package, now, &command)?;
+                let draw = dtnext_rules::rlv2::copper_command(&mut player.player, &rogue_context(package), now, &command)?;
                 let part = player.take_delta_part();
                 let delta = part.as_bytes();
                 let bytes = match command {
@@ -105,7 +106,7 @@ impl ShardWorker {
                 }
                 let pushes = dtnext_rules::rlv2::create_game(
                     &mut player.player,
-                    package,
+                    &rogue_context(package),
                     now,
                     &args,
                     map_config,
@@ -137,7 +138,7 @@ impl ShardWorker {
             |player, package| {
                 let before = player.player.version();
                 let pushes = dtnext_rules::rlv2::choose_initial_relic(
-                    &mut player.player, package, now, select,
+                    &mut player.player, &rogue_context(package), now, select,
                 )?;
                 let pushes = rlv2_optional_push_bytes(&pushes);
                 let changed = player.player.version() != before;
@@ -193,7 +194,7 @@ impl ShardWorker {
             OP_RLV2_FINISH_EVENT, Action::Event, None,
             |player, package| {
                 let version = player.player.version();
-                let pushes = dtnext_rules::rlv2::finish_event(&mut player.player, package, now)?;
+                let pushes = dtnext_rules::rlv2::finish_event(&mut player.player, &rogue_context(package), now)?;
                 let changed = player.player.version() != version;
                 let push_bytes = rlv2_optional_push_bytes(&pushes);
                 let part = player.take_delta_part();
@@ -220,7 +221,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_MOVE_AND_BATTLE_START, Action::EnterBattle, None,
             |player, package| {
                 let battle_id = dtnext_rules::rlv2::move_and_battle_start(
-                    &mut player.player, package, now, to, squad,
+                    &mut player.player, &rogue_context(package), now, to, squad,
                 )?;
                 tracing::info!(battle_id = %battle_id, "rlv2 moveAndBattleStart");
                 let part = player.take_delta_part();
@@ -286,7 +287,7 @@ impl ShardWorker {
                 let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
                 let before = Observation::capture(&mut player.player);
                 let (report, finish) = dtnext_rules::rlv2::battle_finish_with_data(
-                    &mut player.player, package, now, data, sky_snapshot,
+                    &mut player.player, &rogue_context(package), now, data, sky_snapshot,
                 )?;
                 before.record(&mut player.player, &package.content_hash, now,
                     if finish.victory { Action::Victory } else { Action::Defeat }, None)?;
@@ -315,7 +316,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_CHOOSE_BATTLE_REWARD, Action::Reward, None,
             |player, package| {
                 let (changed, pushes) = dtnext_rules::rlv2::choose_battle_reward(
-                    &mut player.player, package, now, index, sub,
+                    &mut player.player, &rogue_context(package), now, index, sub,
                 )?;
                 tracing::info!(index, sub, "rlv2 chooseBattleReward");
                 let part = player.take_delta_part();
@@ -332,7 +333,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_FINISH_BATTLE_REWARD, Action::Event, None,
             |player, package| {
                 let version = player.player.version();
-                let pushes = dtnext_rules::rlv2::finish_battle_reward(&mut player.player, package, now)?;
+                let pushes = dtnext_rules::rlv2::finish_battle_reward(&mut player.player, &rogue_context(package), now)?;
                 let changed = player.player.version() != version;
                 tracing::info!("rlv2 finishBattleReward");
                 let part = player.take_delta_part();
@@ -354,7 +355,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_MOVE_TO, Action::Move, None,
             |player, package| {
                 let version = player.player.version();
-                dtnext_rules::rlv2::move_to(&mut player.player, package, now, to)?;
+                dtnext_rules::rlv2::move_to(&mut player.player, &rogue_context(package), now, to)?;
                 let changed = player.player.version() != version;
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_move_to_body(None, part.as_bytes()))))
@@ -370,7 +371,7 @@ impl ShardWorker {
             OP_RLV2_SELECT_CHOICE, Action::Branch, Some(choice),
             |player, package| {
                 let before = player.player.version();
-                let outcome = dtnext_rules::rlv2::select_choice(&mut player.player, package, now, choice)?;
+                let outcome = dtnext_rules::rlv2::select_choice(&mut player.player, &rogue_context(package), now, choice)?;
                 let changed = player.player.version() != before;
                 let items = serde_json::to_vec(&outcome.items)?;
                 let part = player.take_delta_part();
@@ -450,7 +451,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_RECRUIT_CHAR, Action::Recruit, None,
             |player, package| {
                 let outcome = dtnext_rules::rlv2::recruit_char(
-                    &mut player.player, package, now, ticket_index, option_id,
+                    &mut player.player, &rogue_context(package), now, ticket_index, option_id,
                 )?;
                 tracing::info!(ticket_index, option_id, changed = outcome.changed, "rlv2 recruitChar");
                 let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
@@ -518,7 +519,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_RECRUIT_ASSIST_CHAR, Action::Assist, None,
             |player, package| {
                 let outcome = dtnext_rules::rlv2::recruit_assist_char(
-                    &mut player.player, package, now, ticket_index, profession, assist_uid, assist_char_id,
+                    &mut player.player, &rogue_context(package), now, ticket_index, profession, assist_uid, assist_char_id,
                 )?;
                 let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
                 let pushes = rlv2_optional_push_bytes(&outcome.pushes);
@@ -566,7 +567,7 @@ impl ShardWorker {
         self.commit_observed_exploration(
             uid, now, OP_RLV2_DICE_CHOICE, Action::Dice, Some(choice),
             |player, package| {
-                let pushes = dtnext_rules::rlv2::dice_choice(&mut player.player, package, now, choice)?;
+                let pushes = dtnext_rules::rlv2::dice_choice(&mut player.player, &rogue_context(package), now, choice)?;
                 let pushes = rlv2_optional_push_bytes(&pushes);
                 tracing::info!(choice, "rlv2 diceChoice");
                 let part = player.take_delta_part();
@@ -585,7 +586,7 @@ impl ShardWorker {
                 let outer_before = theme.as_deref()
                     .and_then(|theme| staged.player.get(&["rlv2", "outer", theme]))
                     .unwrap_or_else(|| serde_json::json!({}));
-                let outcome = dtnext_rules::rlv2::settle::game_settle(&mut staged.player, package, now)?;
+                let outcome = dtnext_rules::rlv2::settle::game_settle(&mut staged.player, &rogue_context(package), now)?;
                 let mut outer = dtnext_rules::rlv2::settle::build_settle_outer(
                     &outer_before, &outcome.outer, outcome.mission_samples, outcome.relic_samples,
                 );
@@ -621,7 +622,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_SHOP_ACTION, Action::Shop, None,
             |player, package| {
                 let (changed, pushes) = dtnext_rules::rlv2::shop_action_with_pushes(
-                    &mut player.player, package, now, buy, recycle, leave,
+                    &mut player.player, &rogue_context(package), now, buy, recycle, leave,
                 )?;
                 tracing::info!(buy = buy.len(), recycle = recycle.len(), leave, changed, "rlv2 shopAction");
                 let part = player.take_delta_part();
@@ -825,7 +826,7 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, crate::persist::OP_RLV2_CONFIRM_EXPEDITION_RETURN, |player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
             let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
-            dtnext_rules::rlv2::confirm_expedition_return(&mut player.player, package, now)?;
+            dtnext_rules::rlv2::confirm_expedition_return(&mut player.player, &rogue_context(package), now)?;
             let part = player.take_delta_part();
             attach_transition_pushes(ShardReply::plain(response::rlv2_confirm_expedition_return_body(None, part.as_bytes())), snapshot, &mut player.player, package)
         })
@@ -860,11 +861,11 @@ impl ShardWorker {
                     leave,
                     fragment_index,
                 } => (
-                    rlv2::alchemy(state, package, now, leave, &fragment_index),
+                    rlv2::alchemy(state, &rogue_context(package), now, leave, &fragment_index),
                     response::rlv2_alchemy_body,
                 ),
                 Rlv2SarkazCommand::AlchemyReward { index } => (
-                    rlv2::alchemy_reward(state, package, now, index),
+                    rlv2::alchemy_reward(state, &rogue_context(package), now, index),
                     response::rlv2_alchemy_reward_body,
                 ),
                 Rlv2SarkazCommand::UpgradeNode { node_type } => (
@@ -909,7 +910,7 @@ impl ShardWorker {
             OP_RLV2_SCRAP_DISCARD,
             |player, package| {
                 let pushes =
-                    dtnext_rules::rlv2::scrap_discard(&mut player.player, package, now, inst_id)?;
+                    dtnext_rules::rlv2::scrap_discard(&mut player.player, &rogue_context(package), now, inst_id)?;
                 let push_bytes = serde_json::to_vec(&pushes)?;
                 let part = player.take_delta_part();
                 Ok((true, ShardReply::plain(response::rlv2_scrap_lose_scrap_body(
@@ -960,7 +961,7 @@ impl ShardWorker {
     ) -> ShardResult {
         self.commit_rlv2_progression_request(uid, now, OP_RLV2_CLAIM_SAMPLES, |player, pkg| {
                 let version = player.player.version();
-                let items = dtnext_rules::rlv2::claim_samples(&mut player.player, pkg, now, theme, rewards)?;
+                let items = dtnext_rules::rlv2::claim_samples(&mut player.player, &rogue_context(pkg), now, theme, rewards)?;
                 let changed = version != player.player.version();
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_claim_samples_body(&rlv2_push_bytes(&items), part.as_bytes()))))
@@ -972,7 +973,7 @@ impl ShardWorker {
     ) -> ShardResult {
         self.commit_rlv2_progression_request(uid, now, OP_RLV2_PURCHASE_LEVELS, |player, pkg| {
                 let version = player.player.version();
-                let items = dtnext_rules::rlv2::purchase_levels(&mut player.player, pkg, now, theme, reward, cost)?;
+                let items = dtnext_rules::rlv2::purchase_levels(&mut player.player, &rogue_context(pkg), now, theme, reward, cost)?;
                 let changed = version != player.player.version();
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_purchase_levels_body(&rlv2_push_bytes(&items), part.as_bytes()))))
@@ -1015,7 +1016,7 @@ impl ShardWorker {
             |player, package| {
                 let pushes = dtnext_rules::rlv2::scrap_sacrifice_choice(
                     &mut player.player,
-                    package,
+                    &rogue_context(package),
                     now,
                     choice,
                     leave,
@@ -1038,7 +1039,7 @@ impl ShardWorker {
             |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法离开特殊区域"))?;
                 let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
-                dtnext_rules::rlv2::leave_special_zone(&mut player.player, package, now)?;
+                dtnext_rules::rlv2::leave_special_zone(&mut player.player, &rogue_context(package), now)?;
                 let part = player.take_delta_part();
                 attach_transition_pushes(ShardReply::plain(response::rlv2_special_zone_leave_body(None, part.as_bytes())), snapshot, &mut player.player, package)
             },
@@ -1056,7 +1057,7 @@ impl ShardWorker {
             now,
             OP_RLV2_GRID_ZONE_MOVE_TO, Action::Move, None,
             |player, package| {
-                let pushes = dtnext_rules::rlv2::grid_move_to(&mut player.player, package, now, route)?;
+                let pushes = dtnext_rules::rlv2::grid_move_to(&mut player.player, &rogue_context(package), now, route)?;
                 let part = player.take_delta_part();
                 Ok((true, ShardReply::plain(response::rlv2_grid_zone_move_to_body(&rlv2_push_bytes(&pushes), part.as_bytes()))))
             },
@@ -1079,7 +1080,7 @@ impl ShardWorker {
             move |player, package| {
                 let pushes = dtnext_rules::rlv2::grid_move_and_battle_start(
                     &mut player.player,
-                    package,
+                    &rogue_context(package),
                     now,
                     route,
                     stage_id,

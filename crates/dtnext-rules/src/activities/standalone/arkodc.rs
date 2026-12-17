@@ -382,7 +382,7 @@ pub fn start_battle(
         group_id: group_id.to_owned(),
         topic_id: topic_id.to_owned(),
         stage_id: stage_id.to_owned(),
-        login_time: crate::battle::report::login_time_of(state),
+        login_time: dtnext_rules_core::report::login_time_of(state),
         started_at: now,
         origins,
     };
@@ -410,7 +410,7 @@ fn read_battle(state: &mut PlayerState, key: &str) -> Result<Option<Battle>, Rul
 }
 
 fn matching_report(battle: &Battle, data: &str) -> Option<Value> {
-    let report = crate::battle::report::decrypt_battle_data(data, battle.login_time).ok()?;
+    let report = dtnext_rules_core::report::decrypt_battle_data(data, battle.login_time).ok()?;
     let matches = report.get("battleId").and_then(Value::as_str) == Some(battle.id.as_str())
         && report
             .get("stageId")

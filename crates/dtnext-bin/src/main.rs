@@ -1,7 +1,6 @@
 use anyhow::Context;
 use clap::Parser;
-use dtnext_clock::Clock;
-use dtnext_config::Config;
+use dtnext_config::{clock::Clock, Config};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 

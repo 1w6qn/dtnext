@@ -324,7 +324,7 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
         standings.push(finish_row(&inst, &racer));
     }
     roster.sort_by_key(|row| random(ctx, (&battle_id, row["inst"].as_str().unwrap_or(""))));
-    let login_time = crate::battle::report::login_time_of(ctx.player);
+    let login_time = dtnext_rules_core::report::login_time_of(ctx.player);
     let response =
         json!({"result":0,"battleId":battle_id,"myRacer":inst,"racers":roster,"extraRunes":[]});
     ctx.private["racing"]["raceSequence"] = json!(sequence);
@@ -344,7 +344,7 @@ fn finish(ctx: &mut Context<'_>, args: &Value) -> Result<Value> {
         .as_i64()
         .or_else(|| last["loginTime"].as_i64())
         .context("没有待结算比赛")?;
-    let report = crate::battle::report::decrypt_battle_data(string(args, "data")?, login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(string(args, "data")?, login_time)
         .map_err(|_| anyhow::anyhow!("无效比赛战报"))?;
     let report_id = string(&report, "battleId")?;
     if last["id"] == report_id {

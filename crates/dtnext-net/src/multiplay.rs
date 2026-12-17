@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use dtnext_clock::Clock;
+use dtnext_config::clock::Clock;
 use dtnext_match::{Delivery, Service, Work};
 use dtnext_rules::multiplay::{Action, ID};
 use dtnext_shard::player_ops::multiplay::Multiplay;

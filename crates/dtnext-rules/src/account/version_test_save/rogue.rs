@@ -4,7 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::rlv2::{development, ensure_outer_theme};
+use crate::rlv2::{ensure_outer_theme, theme_developments, unlock_difficulty_links};
 use crate::RuleError;
 
 const TABLE: &str = "roguelike_topic_table";
@@ -157,7 +157,7 @@ fn complete_development(
     releases: &BTreeMap<&str, i64>,
     now: i64,
 ) {
-    let Some(nodes) = development::theme_developments(package, theme) else {
+    let Some(nodes) = theme_developments(package, theme) else {
         return;
     };
     for row in nodes.records() {
@@ -173,7 +173,7 @@ fn complete_development(
             unlocked[id] = json!(1);
         }
     }
-    development::unlock_difficulty_links(nodes, unlocked);
+    unlock_difficulty_links(nodes, unlocked);
 }
 
 fn complete_stages(record: &mut Value, detail: Record<'_>) {
@@ -242,7 +242,7 @@ fn complete_endings(
                 at_least(&mut outer["record"]["endingCnt"]["NORMAL"][ending], count);
             }
             "rogue_5" => {
-                crate::rlv2::jiyuan::mechanics::record_ending(state, &json!({"ending":ending}))?
+                crate::rlv2::record_jiyuan_ending(state, &json!({"ending":ending}))?
             }
             _ => {}
         }

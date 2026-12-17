@@ -19,7 +19,7 @@
 8. 参考实现把 battle_extra_reward 的 hp/dice/key/vision/treasure/capsule 直接走 rlv2:get:items，不放进奖励组；官方 23 个响应把这些道具放进奖励组（index 1 或其后）。**官方装配顺序/分组与参考不同**，是本调研最大的结构性差异（抓包）。
 9. show 值官方 1-14 都有（1:12、2:9、3:5、4:2、5:7、6:6、7:4、10-14 各 1-2），同一场固定，与组数无对应；内容包无 show 字段，参考硬编码 "2"。语义未验证，可原样回填或固定值，建议固定 "2" 并标 WEAK。
 10. 内容包可验证的只有：主题金币/HP/盾等 item id、items/relics/recruitTickets 的 id 合法性、stage 的 isBoss/isElite/boxProb/capsulePool 等字段。**没有战斗奖励表、没有掉落权重、没有 show、没有金币公式**；奖励组数量与 id 不能从内容包推导。
-11. 本仓已有 battleFinish 骨架（crates/dtnext-rules/src/rlv2.rs:883），但只产出空 rewards、show="1"，且不消费解密战报的 stats、BATTLE boxInfo、buff/relic/模块；需要一个「开战快照 + 解密统计 + 确定性 RNG」的持久化层才能实现本算法。
+11. 本仓已有 battleFinish 骨架（crates/dtnext-rules-rlv2/src/rlv2.rs:883），但只产出空 rewards、show="1"，且不消费解密战报的 stats、BATTLE boxInfo、buff/relic/模块；需要一个「开战快照 + 解密统计 + 确定性 RNG」的持久化层才能实现本算法。
 12. 建议实现拆成三段：A. 输入快照与解密统计落盘（可独立验证）；B. 奖励组生成 + 持久化到 BATTLE_REWARD（先只支持 rogue_1/2/3 抓包可验证路径）；C. rogue_4/5/6 专属组按参考实现补全并标 WEAK。每段都必须用真实战报回放做逐组对拍。
 
 ## §1 输入清单与来源
@@ -273,7 +273,7 @@ rogue_1 stages90/items366/relics265/recruitTickets36；rogue_2 97/366/294/38；r
 
 ### 7.1 现有代码
 
-- crates/dtnext-rules/src/rlv2.rs:665 BattleOutcome {complete_state, kill_cnt, interrupt, give_up}；:684 BattleFinishOutcome {victory, final_battle}；:705 move_and_battle_start；:850 battle_finish_with_data（tower::decrypt_battle_data）；:883 battle_finish。
+- crates/dtnext-rules-rlv2/src/rlv2.rs:665 BattleOutcome {complete_state, kill_cnt, interrupt, give_up}；:684 BattleFinishOutcome {victory, final_battle}；:705 move_and_battle_start；:850 battle_finish_with_data（tower::decrypt_battle_data）；:883 battle_finish。
 - :937 final_battle = zone_end || node_type & 4 != 0；:940-957 胜利且非终战构造 BATTLE_REWARD：earn 由 apply_battle_exp 生成，rewards: []、show: "1"、state: 0（骨架）。:975 清 ext ["rlv2","battle"]；:988 apply_battle_exp。
 - move 写入 ext ["rlv2","battle"] = {battleId,stage,zone,position,node,ts}（:834-845）；BATTLE content 骨架 :818-831 {state:1,chestCnt:0,goldTrapCnt:0,diceRoll:[1],boxInfo:{},tmpChar:[],sanity,unKeepBuff:[]}。当前完全未消费解密战报的 battleData.stats/extraBattleInfo、buff、遗物、模块和 RNG。
 
@@ -347,6 +347,6 @@ store rewards in BATTLE_REWARD pending; persist seed/counter
 - 官方抓包：D:/develop/DoctorateTs/reference/tmp 下有三套命名：早期 rlv2_battleFinishrequest<n>.json / rlv2_battleFinishresponse<n>.json，晚期 rlv2_battleFinish_req_<n>.json / rlv2_battleFinish_res_<n>.json，另有单文件 rlv2_battleFinish.json；请求与响应按序号配对（responseN 对应 requestN+1）。rlv2_chooseBattleReward_* 共 186 份；rlv2_moveAndBattleStart_* 提供 BATTLE content。
 - 参考实现：D:/develop/DoctorateTs/app/game/modules/roguelike/battle.ts:664-1230；battle-drop-extras.ts:20-390；battle-box-gold.ts:34-119；reward.ts:11-43。
 - 内容包：D:/develop/DoctorateTs/data/excel/roguelike_topic_table.json（details rogue_1..6 的 gameConst/items/relics/recruitTickets/stages/copper/scrap）。
-- 本仓：crates/dtnext-rules/src/rlv2.rs:665/684/705/850/883/937/988；crates/dtnext-rules/src/game_modes/tower.rs:1317/1322（login_time_of/decrypt_battle_data）。
+- 本仓：crates/dtnext-rules-rlv2/src/rlv2.rs:665/684/705/850/883/937/988；crates/dtnext-rules/src/game_modes/tower.rs:1317/1322（login_time_of/decrypt_battle_data）。
 - 统计口径：56 份 battleFinish 响应、51 份 BATTLE_REWARD、183 组/224 项、choose 186 份等数字，均由临时 Node 脚本遍历上述抓包 JSON 后汇总（脚本在取证后删除，未留产品代码）。
 - 说明：本文只读调研，未改产品代码/契约/其它 docs，未 git commit；除本文件外无新增文件。

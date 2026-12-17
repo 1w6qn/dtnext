@@ -96,7 +96,7 @@ fn profession_count(
         .iter()
         .chain(assist)
         .filter_map(profile_id)
-        .filter_map(|id| crate::quest::char_profession(package, id))
+        .filter_map(|id| dtnext_rules_core::character::char_profession(package, id))
         .filter(|profession| *profession == kind)
         .count();
     i64::try_from(count).ok()

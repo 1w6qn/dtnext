@@ -8,7 +8,7 @@
 >
 > **实施状态（第一百八十五切片阶段2，2026-11-13）**：已接网——`/rlv2/gameSettle` planned→implemented（契约 327 endpoints / 322 covered，WAL op=230），`giveUpGame`/`battleFinish` 失败与终战均写 `GAME_SETTLE` pending；探针 `tmp/s186/probe.mjs` 108/0（含 kill -9 重放逐字节一致）。残余 WEAK：CHALLENGE 形状单样本、detailStr 未采集字段为空。
 >
-> **实施状态（第一百八十五切片阶段1）**：规则核心已落地 `crates/dtnext-rules/src/rlv2_settle.rs`（576 行，`game_settle` + `build_detail_str`），6 份官方抓包逐字段对拍 48/0、detailStr `zlib.inflate` 68/0；**尚未接网**（`/rlv2/gameSettle` 契约仍 planned，battleFinish/giveUpGame 写 `GAME_SETTLE` pending 与 WAL/forced delta 属阶段2）。本文 §2 的 `brief/record/score` 来源与 §5 的 `detailStr` 结构已按本文口径实现；HARD scoreFactor、`buff` 常量来源、buff.score 上限与 `zones.steps` 仍为 WEAK（见 `docs/audit/rlv2.md` 细节 15 / R31）。
+> **实施状态（第一百八十五切片阶段1）**：规则核心已落地 `crates/dtnext-rules-rlv2/src/rlv2_settle.rs`（576 行，`game_settle` + `build_detail_str`），6 份官方抓包逐字段对拍 48/0、detailStr `zlib.inflate` 68/0；**尚未接网**（`/rlv2/gameSettle` 契约仍 planned，battleFinish/giveUpGame 写 `GAME_SETTLE` pending 与 WAL/forced delta 属阶段2）。本文 §2 的 `brief/record/score` 来源与 §5 的 `detailStr` 结构已按本文口径实现；HARD scoreFactor、`buff` 常量来源、buff.score 上限与 `zones.steps` 仍为 WEAK（见 `docs/audit/rlv2.md` 细节 15 / R31）。
 
 ## 0. 结论速览
 
@@ -24,7 +24,7 @@
 <code>battleFinish</code>：<code>current.player.state=PENDING</code>，BATTLE pending 被替换成 <code>BATTLE_REWARD</code>（含 earn/rewards/show/state）；**不产生 GAME_SETTLE**。随后 <code>chooseBattleReward</code> → <code>finishBattleReward</code> 回到 <code>WAIT_MOVE</code>。[读码]
 
 ### 1.2 失败或终战
-<code>battleFinish</code> 判定 <code>final_battle = node.zone_end || node.type &amp; 4</code>（见 <code>crates/dtnext-rules/src/rlv2.rs:1634</code>）；条件为「失败」或「终战」时：
+<code>battleFinish</code> 判定 <code>final_battle = node.zone_end || node.type &amp; 4</code>（见 <code>crates/dtnext-rules-rlv2/src/rlv2.rs:1634</code>）；条件为「失败」或「终战」时：
 
 - <code>current.player.state=PENDING</code>；
 - BATTLE pending 原位替换为 <code>GAME_SETTLE</code>（见 §4）；
@@ -385,7 +385,7 @@ outer.mission/activity 无官方非空样本，参考实现按任务表结算并
 
 ### 9.2 rules 层
 
-- <code>crates/dtnext-rules/src/rlv2.rs:523-540</code> <code>give_up_game</code>：当前只做 <code>has_run</code> 判定 + current 八节置 null，返回 <code>GiveUpOutcome::Cleared/NoRun</code>。需改成两条路径：
+- <code>crates/dtnext-rules-rlv2/src/rlv2.rs:523-540</code> <code>give_up_game</code>：当前只做 <code>has_run</code> 判定 + current 八节置 null，返回 <code>GiveUpOutcome::Cleared/NoRun</code>。需改成两条路径：
   - 有局：build settlement（success=0）→ <code>current.record={brief}</code> → pending 压 GAME_SETTLE → <code>current.player.state=PENDING</code>；**不清 current**；
   - 无局/僵尸态：保持现在清八节 + 返回 ok（匹配 response90/res1647/res2059）。
 - <code>rlv2.rs:1547-1573</code> <code>battle_finish_with_data</code>：解密战报取 <code>completeState/killCnt/interrupt/giveUp</code>；需扩展取 <code>stats.extraBattleInfo</code> 用于 detailStr/brief/record 的击杀、无伤、宝箱等。
@@ -489,7 +489,7 @@ C 的前置是 A；B 与 A 共用 build settlement。最小可交付：A+B（客
   - <code>logic.ts:918-961</code> buildDetailStr、<code>779-857</code> persistCurrent；
   - <code>rlv2.routes.ts:198-219</code> giveUp 裁剪、<code>230-243</code> gameSettle。
 - 客户端类：<code>D:/develop/DoctorateTs/docs/cs-annotations/types/Torappu.UI-界面类型契约-3.md:13343-13425,14743-14763</code>；<code>Torappu.UI.RoguelikeTopic-主题外层.md:5178-5196</code>。
-- 本仓代码：<code>crates/dtnext-rules/src/rlv2.rs:523-540</code>（giveUp）、<code>1547-1573</code>（battle_finish_with_data）、<code>1580-1677</code>（battle_finish/GAME_SETTLE 骨架）、<code>2020-2112</code>（ensure_outer_theme）、<code>1965-1983</code>（ScoreFactor/grade 解析）；
+- 本仓代码：<code>crates/dtnext-rules-rlv2/src/rlv2.rs:523-540</code>（giveUp）、<code>1547-1573</code>（battle_finish_with_data）、<code>1580-1677</code>（battle_finish/GAME_SETTLE 骨架）、<code>2020-2112</code>（ensure_outer_theme）、<code>1965-1983</code>（ScoreFactor/grade 解析）；
   <code>crates/dtnext-net/src/server.rs:5440-5453,5518-5534</code>；<code>crates/dtnext-shard/src/lib.rs:12253-12278,12336-12368,13049-13084,21727</code>；<code>crates/dtnext-shard/src/persist.rs:1220-1242</code>；<code>crates/dtnext-state/src/lib.rs:234-317,248</code>；<code>crates/dtnext-contract/src/generated.rs:9236,9271,9293</code>。
 - 内容包：<code>data/pkg/&lt;hash&gt;/</code> 的 <code>roguelike_topic_table</code>（details.*.difficulties 的 ScoreFactor、milestones 的 TokenNum）；无结算奖励表。
 - 本文写作时脚本核对：6 对 pending↔gameSettle 的 brief/record 逐字段相等；score raw/score/bp.cnt 逐样本复算；detailStr 解压结构。

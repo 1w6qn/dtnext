@@ -371,9 +371,9 @@ pub(super) fn card_profession(package: Option<&Package>, card: &Value) -> Option
         .as_str()
         .and_then(|template| package.record("char_patch_table", "PatchChars", template));
     let role = if let Some(record) = patch {
-        crate::quest::profession_from_mask(package, record.i64("Profession")?)?.to_owned()
+        dtnext_rules_core::character::profession_from_mask(package, record.i64("Profession")?)?.to_owned()
     } else {
-        crate::quest::char_profession(package, at_str(card, "charId"))?
+        dtnext_rules_core::character::char_profession(package, at_str(card, "charId"))?
     };
     TACTICAL_KEYS.contains(&role.as_str()).then_some(role)
 }

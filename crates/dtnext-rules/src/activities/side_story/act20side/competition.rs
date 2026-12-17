@@ -66,7 +66,7 @@ pub(super) fn start(
             &digits[20..]
         ),
         stage: stage.to_string(),
-        login_time: crate::battle::report::login_time_of(state),
+        login_time: dtnext_rules_core::report::login_time_of(state),
         started_at: now,
         parts: installed(&car),
     };
@@ -102,7 +102,7 @@ pub(super) fn finish(
     else {
         if let Some(last) = ext_get(state, &[EXT, id, "lastRace"]) {
             if let Some(login_time) = last["loginTime"].as_i64() {
-                if let Ok(report) = crate::battle::report::decrypt_battle_data(data, login_time) {
+                if let Ok(report) = dtnext_rules_core::report::decrypt_battle_data(data, login_time) {
                     if report["battleId"].as_str() == last["battleId"].as_str()
                         && report["battleId"].is_string()
                     {
@@ -113,7 +113,7 @@ pub(super) fn finish(
         }
         return Err(RuleError::bad_request("自走车赛道缺少开战凭证"));
     };
-    let report = crate::battle::report::decrypt_battle_data(data, race.login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(data, race.login_time)
         .map_err(|_| RuleError::bad_request("自走车赛道战报格式非法"))?;
     let stars = report["completeState"]
         .as_i64()

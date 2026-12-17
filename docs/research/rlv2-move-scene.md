@@ -39,7 +39,7 @@ RoguelikeMoveToResponse = PlayerDeltaResponse                         // dump.cs
 PlayerRoguelikePlayerState：NONE=0 / INIT=1 / PENDING=2 / WAIT_MOVE=3（dump.cs:143943）[dump]。
 
 - 只有 WAIT_MOVE 才允许 moveTo：进入层后先 INIT→(finishEvent)→WAIT_MOVE；落点事件未结算时 state=PENDING，此时再 moveTo 应拒绝 [推断，强：客户端 UI 只在 WAIT_MOVE 放开点击]。
-- 本仓 finish_event 已按此建模：finishEvent 后 rogue_1/2 直接 WAIT_MOVE，rogue_3 进 PENDING + PREDICT（crates/dtnext-rules/src/rlv2.rs:547-609）。
+- 本仓 finish_event 已按此建模：finishEvent 后 rogue_1/2 直接 WAIT_MOVE，rogue_3 进 PENDING + PREDICT（crates/dtnext-rules-rlv2/src/rlv2.rs:547-609）。
 - 非法 moveTo 的官方错误码/文案：**无法取证**。客户端 RoguelikeDungeonNode.CustomZonePlugin.CanMoveToDirectly()/CheckIfMoveTo（dump.cs:176302/176328）只有签名，实现在 RL05/RL06 插件、无方法体；抓包也没有非法请求样本。建议自定 service code 并在契约登记（§6 R4）。
 
 ### 1.3 合法目标判定
@@ -188,7 +188,7 @@ moveTo(1818)           -> 落 z3 入口 (0,2)，pending BATTLE_SHOP default_shop
 
 - e_N = 该局**全局事件创建序号**：抓包 e_15（155 步）、e_17（161）、e_35（1808 结算）、e_36（PREDICT）、e_37（1818）、e_50（1892），序号跳变与移动步数无关，且 PREDICT 也占号 [抓包]。
 - 参考实现 events.ts：RoguelikeEventManager._index 从 0 起每 createEvent 自增，continue 时重置为 pending.length；index = "e_" + _index（events.ts:381）。与抓包一致（强）。
-- 线格式 PlayerRoguelikePendingEvent.index 是字符串，服务端必须在私有状态里存下一个 index（玩家存档的 dnExt 或 rlv2.current 私有键），并在 WAL 中参与重放。本仓当前 pending_event 用 e_{step-1}（crates/dtnext-rules/src/rlv2.rs:1517），实现 moveTo 时必须改为持久化计数器，否则多事件/PREDICT 时会重号。
+- 线格式 PlayerRoguelikePendingEvent.index 是字符串，服务端必须在私有状态里存下一个 index（玩家存档的 dnExt 或 rlv2.current 私有键），并在 WAL 中参与重放。本仓当前 pending_event 用 e_{step-1}（crates/dtnext-rules-rlv2/src/rlv2.rs:1517），实现 moveTo 时必须改为持久化计数器，否则多事件/PREDICT 时会重号。
 
 ### 2.7 建议伪代码（确定性可重放）
 
@@ -214,7 +214,7 @@ build_scene(node):
   return {type:"SCENE", content:{id:scene, choices, choiceAdditional, independent:false}}
 ~~~
 
-- RNG 用与地图生成一致的 keyed splitmix64（crates/dtnext-rules/src/rlv2_map.rs 内已有 Rng 与 seed 派生），key 建议 (run_id, "scene", zone, x, y, event_index)，保证重放稳定。
+- RNG 用与地图生成一致的 keyed splitmix64（crates/dtnext-rules-rlv2/src/rlv2_map.rs 内已有 Rng 与 seed 派生），key 建议 (run_id, "scene", zone, x, y, event_index)，保证重放稳定。
 
 ## 3 BATTLE_SHOP 生成规则
 
@@ -346,8 +346,8 @@ build_scene(node):
 
 改动文件（预计）：
 
-- crates/dtnext-rules/src/rlv2.rs：新增 move_to(state, pkg, to, now)，校验 state=WAIT_MOVE、next 边/新层入口、钥匙扣费、trace/fts 更新；pending_event 的 index 来源改为持久化计数器。
-- crates/dtnext-rules/src/rlv2_map.rs：generate_zone 去掉“仅第 1 层”，支持 2..7 与特殊区（键=8+portalZones 下标，id 用内容区 id）；抽 zone_id(theme, zone)。
+- crates/dtnext-rules-rlv2/src/rlv2.rs：新增 move_to(state, pkg, to, now)，校验 state=WAIT_MOVE、next 边/新层入口、钥匙扣费、trace/fts 更新；pending_event 的 index 来源改为持久化计数器。
+- crates/dtnext-rules-rlv2/src/rlv2_map.rs：generate_zone 去掉“仅第 1 层”，支持 2..7 与特殊区（键=8+portalZones 下标，id 用内容区 id）；抽 zone_id(theme, zone)。
 - crates/dtnext-shard/src/lib.rs + persist.rs：新增 OP_RLV2_MOVE_TO（下一号 220），写路径与 replay。
 - crates/dtnext-contract/src/generated.rs：/rlv2/moveTo implemented 置 true（契约生成器重跑）。
 
@@ -357,7 +357,7 @@ build_scene(node):
 
 ### 切片 B：SCENE 生成（含 choices 子集与预 roll 奖励）
 
-改动文件：新建 crates/dtnext-rules/src/rlv2_scene.rs（或 rlv2.rs 内子模块）：choose_scene_family、pick_choices、roll_choice_rewards；rlv2.rs 的 move_to 落点分支调用。
+改动文件：新建 crates/dtnext-rules-rlv2/src/rlv2_scene.rs（或 rlv2.rs 内子模块）：choose_scene_family、pick_choices、roll_choice_rewards；rlv2.rs 的 move_to 落点分支调用。
 
 断言清单：
 
@@ -365,7 +365,7 @@ build_scene(node):
 
 ### 切片 C：BATTLE_SHOP 生成与展示
 
-改动文件：新建 crates/dtnext-rules/src/rlv2_shop.rs：build_shop_content(pkg, theme, zone, node, rng)、shop_price(item)、bank_state(outer)；rlv2.rs move_to 分支调用；契约无需改（/rlv2/moveTo 已开）。
+改动文件：新建 crates/dtnext-rules-rlv2/src/rlv2_shop.rs：build_shop_content(pkg, theme, zone, node, rng)、shop_price(item)、bank_state(outer)；rlv2.rs move_to 分支调用；契约无需改（/rlv2/moveTo 已开）。
 
 断言清单：
 

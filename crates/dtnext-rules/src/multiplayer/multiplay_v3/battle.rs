@@ -54,7 +54,7 @@ pub(super) fn start(
     {
         return Ok(json!({"result":1,"battleId":""}));
     }
-    let login_time = crate::battle::report::login_time_of(state);
+    let login_time = dtnext_rules_core::report::login_time_of(state);
     if guide && pending["stageId"] == stage && pending["loginTime"].as_i64() == Some(login_time) {
         return Ok(json!({"result":0,"battleId":pending["battleId"]}));
     }

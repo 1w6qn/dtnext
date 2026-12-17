@@ -289,7 +289,7 @@ fn start(
     if !unlocked(state, package, family, id, stage)? {
         return Err(RuleError::bad_request("关卡尚未解锁"));
     }
-    let login = crate::battle::report::login_time_of(state);
+    let login = dtnext_rules_core::report::login_time_of(state);
     state.set_value(
         &["dnExt", "aprilFool", "pending"],
         json!({
@@ -336,7 +336,7 @@ fn finish(
     let battle_id = text(&pending, "battleId")?;
     let stage_id = text(&pending, "stageId")?;
     let login = integer(&pending, "loginTime")?;
-    let mut report = crate::battle::report::decrypt_battle_data(data, login)
+    let mut report = dtnext_rules_core::report::decrypt_battle_data(data, login)
         .map_err(|_| RuleError::bad_request("无法解密愚人节战报"))?;
     if text(&report, "battleId")? != battle_id
         || report
@@ -350,7 +350,7 @@ fn finish(
     if !(0..=3).contains(&complete) {
         return Err(RuleError::bad_request("无效的通关状态"));
     }
-    crate::battle::report::merge_activity_battle_stats(&mut report, Some(battle_data));
+    dtnext_rules_core::report::merge_activity_battle_stats(&mut report, Some(battle_data));
     if !report["battleData"].is_object() {
         report["battleData"] = json!({});
     }
@@ -476,7 +476,7 @@ pub(crate) fn grant(
             })
             .ok_or_else(|| RuleError::bad_request("请先取得信赖道具对应的干员，再领取此奖励"))?;
         crate::progression::favor::add_points(
-            state, Some(package), &key, add as f64, Some(crate::intimacy::load_max_favor(package)),
+            state, Some(package), &key, add as f64, Some(dtnext_rules_core::character::load_max_favor(package)),
         )?;
         outcome.push(
             json!({"id":reward.id,"count":reward.count,"type":reward.item_type,"charGet":null}),

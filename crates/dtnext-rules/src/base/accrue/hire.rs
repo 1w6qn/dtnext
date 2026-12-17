@@ -1,6 +1,6 @@
 //! 人力办公室联络。存档 processPoint 是本次联络剩余工作量，不是累计量。
 
-use crate::ext::{ext_get_i64, ext_set_i64};
+use crate::ext::ext_get_i64;
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -9,26 +9,10 @@ use serde_json::Value;
 const ROOM: &str = "HIRE";
 // 办公室机制：基准 12 小时一次，100 点/秒。ResSpeed 只改变推进速度。
 const CONTACT_POINTS: i64 = 12 * 3600 * 100;
-const IDLE_MOOD: &[&str] = &["building", "hireIdleMoodSince"];
-const TIRED_WORK: &[&str] = &["building", "hireTiredWorkSince"];
 
-pub fn hire_idle_mood_enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, IDLE_MOOD).is_some()
-}
-
-pub fn enable_hire_idle_mood(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    ext_set_i64(state, IDLE_MOOD, now)?;
-    Ok(())
-}
-
-pub(crate) fn hire_tired_work_enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, TIRED_WORK).is_some()
-}
-
-pub(crate) fn enable_hire_tired_work(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    ext_set_i64(state, TIRED_WORK, now)?;
-    Ok(())
-}
+pub use dtnext_rules_base::accrue::{
+    enable_hire_idle_mood, enable_hire_tired_work, hire_idle_mood_enabled, hire_tired_work_enabled,
+};
 
 struct Contact {
     speed: i64,

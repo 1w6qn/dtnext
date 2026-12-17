@@ -21,6 +21,4 @@ rand = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 dtnext-config = { path = "../dtnext-config" }
-dtnext-clock = { path = "../dtnext-clock" }
 dtnext-ops = { path = "../dtnext-ops" }
-dtnext-capture = { path = "../dtnext-capture" }

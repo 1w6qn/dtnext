@@ -724,7 +724,7 @@ fn check_recruit_slot_unlock(
                 .unwrap_or(0)
                 <= crate::battle::FAIL_STATE
             {
-                let code = package.record(crate::battle::STAGE_TABLE, crate::battle::STAGES_CONTAINER, id)
+                let code = package.record(dtnext_rules_core::stage::STAGE_TABLE, dtnext_rules_core::stage::STAGES_CONTAINER, id)
                     .and_then(|stage| stage.str("Code"))
                     .unwrap_or(id);
                 return Err(RuleError::bad_request(format!("通关 {code} 后解锁招募位: {slot_id}")));

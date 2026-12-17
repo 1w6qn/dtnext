@@ -53,7 +53,7 @@ pub(super) fn start(
         return Ok(blocked());
     }
 
-    let login_time = crate::battle::report::login_time_of(state);
+    let login_time = dtnext_rules_core::report::login_time_of(state);
     if let Some(pending) = ext_get(state, &[EXT, pending_key]) {
         let same = if training {
             pending["stageId"] == stage && pending["loginTime"] == login_time

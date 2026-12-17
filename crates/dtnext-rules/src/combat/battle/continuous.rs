@@ -294,7 +294,7 @@ pub fn submission(
         return Err(RuleError::internal("连续代理场次或理智凭证无效"));
     }
     let login_time = pending["loginTime"].as_i64().unwrap_or(0);
-    let report = crate::battle::report::decrypt_battle_data(data, login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let (id, complete_state, _) = report_fields(&report);
     let index = report["currentIndex"].as_i64();

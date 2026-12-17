@@ -674,30 +674,7 @@ pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Optio
     }
     None
 }
-/// 合成随机源由调用方提供。
-pub trait WorkshopRng {
-    fn next_f64(&mut self) -> f64;
-}
-
-/// splitmix64 种子随机源：同一种子 → 同一序列，跨平台一致。
-#[derive(Debug, Clone)]
-pub struct SeededRng {
-    state: u64,
-}
-
-impl SeededRng {
-    pub fn new(seed: u64) -> Self {
-        Self {
-            state: seed ^ 0x9E37_79B9_7F4A_7C15,
-        }
-    }
-}
-
-impl WorkshopRng for SeededRng {
-    fn next_f64(&mut self) -> f64 {
-        crate::random::next_f64(&mut self.state)
-    }
-}
+pub use dtnext_rules_core::random::{RandomSource as WorkshopRng, SeededRng};
 
 /// 合成随机种子：`(uid, 记录 seq, ts, formulaId, times)` 的 FNV-1a 64。
 pub fn synthesis_seed(uid: &str, seq: u64, ts: i64, formula_id: &str, times: i64) -> u64 {

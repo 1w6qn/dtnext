@@ -284,7 +284,7 @@ pub(super) fn refresh_logistics_runes(ctx: &mut Context<'_>) {
                         record.i64("Profession") == Some(expected)
                             || record.str("Profession").is_some_and(|name| {
                                 ctx.package
-                                    .enum_name(crate::quest::PROFESSION_ENUM, expected)
+                                    .enum_name(dtnext_rules_core::character::PROFESSION_ENUM, expected)
                                     == Some(name)
                             })
                     })

@@ -12,8 +12,7 @@ use dtnext_state::{PlayerState, WalletCurrency};
 
 use crate::RuleError;
 
-/// 物品类型枚举名（item_table 里 ItemType 字段引用它）。
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
 
 /// 使用物品请求（客户端 POST body）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,21 +29,6 @@ impl UseItemRequest {
             inst_id,
             count,
         }
-    }
-}
-
-/// 发放出去的物品（响应里的 items 元素，字段对齐客户端 ItemBundle）。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct GrantedItem {
-    pub id: String,
-    pub count: i64,
-    #[serde(rename = "type")]
-    pub ty: String,
-}
-
-impl GrantedItem {
-    pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({ "id": self.id, "count": self.count, "type": self.ty })
     }
 }
 

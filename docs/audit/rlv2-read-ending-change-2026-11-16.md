@@ -21,7 +21,7 @@ trace、property、toEnding、zoneReward 均原样保留。判定 **WEAK**：行
 
 ## 实现落点
 
-- 规则：`crates/dtnext-rules/src/rlv2.rs:read_ending_change`。
+- 规则：`crates/dtnext-rules-rlv2/src/rlv2.rs:read_ending_change`。
 - shard：`Rlv2ReadEndingChange`，WAL `op=257`，worker 与 replay
   （`crates/dtnext-shard/src/lib.rs`；常量在 `crates/dtnext-shard/src/persist.rs`）。
 - net：`Handler::Rlv2ReadEndingChange`。

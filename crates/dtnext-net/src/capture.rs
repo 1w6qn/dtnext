@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dtnext_capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureStats, CaptureSummary, MAX_LIST_LIMIT};
+use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureStats, CaptureSummary, MAX_LIST_LIMIT};
 
 /// 需要脱敏的字段名（大小写不敏感；JSON key 与 urlencoded 字段共用）。
 const SENSITIVE_KEYS: &[&str] = &[

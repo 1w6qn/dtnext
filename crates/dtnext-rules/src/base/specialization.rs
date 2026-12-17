@@ -33,12 +33,7 @@ pub(crate) use assistance::accrue_assistance;
 pub use wisdom::{enable_training_wisdom, training_wisdom_enabled};
 pub(crate) use wisdom::settle_assistance;
 
-/// character_table 的表名/容器（与 room_speed 等模块同口径）。
-pub const CHARACTER_TABLE: &str = "character_table";
-/// character_table 的主键容器。
-pub const CHARS_CONTAINER: &str = "Characters";
-/// 干员职业枚举名（CharacterData.Profession 用 ProfessionCategory 位值）。
-pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
+pub use dtnext_rules_base::specialization::*;
 
 /// 训练室容器字段（building.rooms.TRAINING）。
 pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
@@ -189,23 +184,6 @@ pub fn spec_cond(
         costs,
         phase_need,
     })
-}
-
-/// 干员职业名（CharacterData.Profession → WARRIOR / PIONEER ...）。
-pub(crate) fn char_profession(package: &Package, char_id: &str, bit_mask: bool) -> Option<String> {
-    let record = package
-        .record("char_patch_table", "PatchChars", char_id)
-        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))?;
-    let value = record.i64("Profession").unwrap_or(0);
-    let name = if bit_mask {
-        if value <= 0 || value.count_ones() != 1 {
-            return None;
-        }
-        package.enum_name("enum__Torappu_ProfessionID", i64::from(value.trailing_zeros()))
-    } else {
-        package.enum_name(PROFESSION_ENUM, value)
-    };
-    name.map(str::to_string)
 }
 
 fn number(value: &Value) -> Option<f64> {

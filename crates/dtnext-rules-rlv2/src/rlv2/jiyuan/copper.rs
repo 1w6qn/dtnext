@@ -1,0 +1,1731 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::super::*;
+
+mod divine;
+pub(in crate::rlv2) mod agent;
+pub(in crate::rlv2) mod relic_exchange;
+pub(in crate::rlv2) use divine::{
+    battle_stage as divine_battle_stage, begin as begin_divine, choice_available as divine_choice_available,
+    followup as divine_followup, next_scene as divine_next_scene, project_options as divine_project_options,
+    scene_options as divine_scene_options,
+    trial_failure as divine_trial_failure,
+};
+
+
+// 推送只读取完成后的岁时状态，不再次抽样、发放或改变钱盒。
+pub(in crate::rlv2) fn transition_pushes(
+    pkg: &Package, before: &Value, after: &Value, out: &mut Vec<Value>,
+) {
+    use super::super::push::message;
+    let old_ids = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str)
+        .map(str::to_owned).collect::<BTreeSet<_>>();
+    let a = old_ids(&before["module"]["wrath"]["wraths"]);
+    let b = old_ids(&after["module"]["wrath"]["wraths"]);
+    let wrath = document(pkg, "Wrath");
+    let rows = wrath.as_ref().map(|r| records(r, "WrathData")).unwrap_or_default();
+    for id in b.difference(&a) {
+        let source = rows.get(id.as_str()).filter(|r| r.bool("IsPacified") == Some(true))
+            .and_then(|row| {
+                let group = row.str("Group")?;
+                a.difference(&b).find(|old| rows.get(old.as_str())
+                    .is_some_and(|data| data.str("Group") == Some(group)))
+            });
+        if let Some(cost) = source {
+            out.push(message("rlv2PacifyWrath", json!({"cost":cost,"gain":id})));
+        } else {
+            out.push(message("rlv2GotWrath", json!({"id":id})));
+        }
+    }
+    let draw = |v: &Value| v.pointer("/player/pending").and_then(Value::as_array)
+        .and_then(|events| events.iter().find(|event| event.pointer("/content/drawCopper").is_some()))
+        .cloned();
+    let old = draw(before);
+    let Some(next) = draw(after).filter(|n| Some(n) != old.as_ref()) else { return };
+    let result = &next["content"]["drawCopper"];
+    let extra = result["hitReason"].as_object().into_iter().flatten()
+        .filter(|(_, v)| v.as_i64() == Some(1)).count();
+    let exchange = result["exchangeInfo"].as_array().map_or(0, Vec::len);
+    for (path, count) in [("rlv2DrawCopperExtra", extra), ("rlv2DrawCopperExchange", exchange)] {
+        if count > 0 { out.push(message(path, json!({"count":count}))); }
+    }
+    let uniform = document(pkg, "Copper")
+        .and_then(|root| {
+            let rows = records(&root, "CopperDivineData");
+            rows.get(result["divineEventId"].as_str()?)?.i64("ResultType")
+        })
+        .and_then(|v| pkg.enum_name("enum__Torappu_RoguelikeCopperDivineResultType", v));
+    if matches!(uniform, Some("GOOD" | "BAD")) {
+        if let Some(count) = result["copper"].as_array().map(Vec::len).filter(|&count| count > 0) {
+            out.push(message("rlv2DrawCopperAllLuckyLevel", json!({"count":count})));
+        }
+    }
+}
+
+const THEME: &str = "rogue_5";
+const GOLD: &str = "rogue_5_gold";
+const TICKET: &str = "rogue_5_divinationkit";
+const BLANK: &str = "rogue_5_copper_B_01_a";
+const REDRAWS: &[&str] = &["rlv2", "run", "copperRedraws"];
+const DIVINE_GROUP: &str = "rogue_5_nextlevel_1";
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum CopperCommand {
+    Redraw { freeze_indexes: Vec<String> },
+    ConfirmDraw,
+    Change { index: String },
+    Gild { choice: Option<String>, leave: bool },
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopperDraw {
+    pub copper: Vec<String>,
+    pub divine_event_id: String,
+    pub hit_reason: BTreeMap<String, i64>,
+    pub exchange_info: Vec<Value>,
+}
+
+fn records<'a>(record: &Record<'a>, field: &str) -> BTreeMap<&'a str, Record<'a>> {
+    dtnext_data::record::key_values(record.list(field)).collect()
+}
+
+fn document<'a>(pkg: &'a Package, field: &str) -> Option<Record<'a>> {
+    pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?.table(field)
+}
+
+pub(in crate::rlv2) fn projection() -> Value {
+    json!({"bag": {}, "redrawCost": 0, "redrawFreeze": false, "redrawFreezeCnt": 0})
+}
+
+fn archive(state: &mut PlayerState, kind: &str, id: &str) -> Result<(), RuleError> {
+    let path = &["rlv2", "outer", THEME, "collect", kind, id];
+    if state
+        .get(path)
+        .and_then(|v| v["state"].as_i64())
+        .unwrap_or(0)
+        < 2
+    {
+        state.set_value(path, json!({"state": 2, "progress": null}))?;
+        super::super::common::run_counter_add(state, &["archive", kind, id], 1);
+    }
+    Ok(())
+}
+
+fn record_coin(state: &mut PlayerState, coin: &Record<'_>) -> Result<(), RuleError> {
+    if let Some(group) = coin.str("GroupId") {
+        archive(state, "copper", group)?;
+    }
+    if let Some(gild) = coin.str("GildTypeId").filter(|id| !id.is_empty()) {
+        archive(state, "copper", gild)?;
+    }
+    Ok(())
+}
+
+fn grade(current: &Value) -> i64 {
+    current
+        .pointer("/game/modeGrade")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+fn initial_bag(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    coins: &BTreeMap<&str, Record<'_>>,
+    now: i64,
+) -> Result<(), RuleError> {
+    if current
+        .pointer("/module/copper/bag")
+        .and_then(Value::as_object)
+        .is_some_and(|bag| !bag.is_empty())
+    {
+        return Ok(());
+    }
+    current["module"]["copper"] = projection();
+    let grade = grade(current);
+    let challenge = current["game"]["predefined"].as_str().unwrap_or_default();
+    let preset = challenge_coins(challenge);
+    let mut ids = preset.unwrap_or_else(|| {
+        let mut base = vec![BLANK.to_owned()];
+        base.extend((6..=10).map(|i| format!("rogue_5_copper_B_{i:02}_a")));
+        base
+    });
+    if grade >= 3 && challenge.is_empty() {
+        ids.extend([BLANK.to_owned(), BLANK.to_owned(), BLANK.to_owned()]);
+    }
+    if grade >= 7 {
+        let mut replacements = (2..=5).map(|i| format!("rogue_5_copper_B_{i:02}_a"));
+        for id in ids.iter_mut().filter(|id| id.as_str() == BLANK) {
+            if let Some(next) = replacements.next() {
+                *id = next;
+            }
+        }
+    }
+    let mut bonus_draws = 0;
+    for buff in held_buffs(pkg, current) {
+        if buff.key != "immediate_reward" {
+            continue;
+        }
+        let count = buff.num("count").unwrap_or(1.0) as i64;
+        match buff.text("id").as_deref() {
+            Some(id) if coins.contains_key(id) => ids.extend((0..count).map(|_| id.to_owned())),
+            Some("rogue_5_draw_number" | "rogue_5_copper_draw_num") => bonus_draws += count,
+            _ => {}
+        }
+    }
+    consumable_add(current, "rogue_5_draw_number", bonus_draws);
+    for (index, id) in ids.iter().enumerate() {
+        let Some(coin) = coins.get(id.as_str()) else {
+            continue;
+        };
+        current["module"]["copper"]["bag"][format!("c_{index}")] =
+            coin_instance(pkg, coin, id, now);
+        coin_gained(state, pkg, coins, current, id, now)?;
+    }
+    Ok(())
+}
+
+fn challenge_coins(challenge: &str) -> Option<Vec<String>> {
+    let suffixes: &[&str] = match challenge {
+        "rogue_5_challenge_01" => &[
+            "S_3_a", "B_06_a", "B_06_a", "B_06_a", "B_06_a", "R_04_a", "R_11_a", "S_8_a", "R_08_a",
+        ],
+        "rogue_5_challenge_02" => &[
+            "F_12_a", "F_15_a", "F_16_a", "F_17_a", "F_18_a", "F_19_a", "F_20_a", "F_22_a",
+            "F_24_a", "F_27_a",
+        ],
+        "rogue_5_challenge_03" => &["R_14_f", "S_7_f", "R_06_f", "E_28_f", "R_05_f"],
+        "rogue_5_challenge_04" => &[
+            "B_09_a", "B_09_a", "B_09_a", "B_09_a", "B_09_a", "B_09_a", "B_09_a", "U_8_a", "U_9_a",
+        ],
+        "rogue_5_challenge_05" => &[
+            "B_06_i", "B_07_i", "B_08_i", "B_09_i", "B_10_i", "B_01_i", "B_01_i", "B_01_i",
+            "B_01_i",
+        ],
+        "rogue_5_challenge_06" => &[
+            "B_06_j", "B_07_j", "B_08_j", "B_09_j", "B_10_j", "B_01_i", "B_01_j", "B_01_j",
+            "B_01_j",
+        ],
+        "rogue_5_challenge_07" => &["B_06_a", "B_07_a", "B_08_a", "B_09_a", "B_10_a", "S_1_l"],
+        "rogue_5_challenge_08" => &["B_06_a", "B_07_a", "B_08_a", "B_09_a", "B_10_a", "S_4_l"],
+        "rogue_5_challenge_09" => &["B_06_a", "B_07_a", "B_08_a", "B_09_a", "B_10_a", "U_6_a"],
+        "rogue_5_challenge_10" => &[
+            "F_14_a", "B_07_a", "B_07_a", "B_07_a", "B_07_a", "B_07_a", "B_07_a", "R_02_a",
+            "R_10_a",
+        ],
+        _ => return None,
+    };
+    Some(
+        suffixes
+            .iter()
+            .map(|id| format!("rogue_5_copper_{id}"))
+            .collect(),
+    )
+}
+
+fn coin_instance(pkg: &Package, coin: &Record<'_>, id: &str, now: i64) -> Value {
+    let count = coin_buffs(pkg, coin)
+        .into_iter()
+        .filter(|buff| {
+            buff.key == "copper_gain_count_down"
+                && buff.text("trig_type").as_deref() == Some("GAIN")
+        })
+        .filter_map(|buff| buff.num("count"))
+        .sum::<f64>() as i64;
+    let layer = coin_buffs(pkg, coin).into_iter()
+        .find(|buff| buff.key == "copper_unlock_layer")
+        .and_then(|buff| buff.num("init")).unwrap_or(0.) as i64;
+    json!({"id": id, "isDrawn": false, "layer": layer, "countDown": count, "ts": now})
+}
+
+fn reroll_coin(pkg: &Package, current: &Value) -> Option<(String, i64)> {
+    let module = document(pkg, "Copper")?;
+    let coins = records(&module, "CopperData");
+    let bag = current.pointer("/module/copper/bag")?.as_object()?;
+    let mut normal = None;
+    bag.iter().find_map(|(slot, item)| {
+        if !drawn(item) || item["countDown"].as_i64().unwrap_or(0) <= 0 {
+            return None;
+        }
+        let coin = coins.get(item["id"].as_str()?)?;
+        coin_buffs(pkg, coin).into_iter().find_map(|buff| {
+            if buff.key == "copper_gain_count_down" && buff.text("trig_type").as_deref() == Some("TAKE_OUT") {
+                normal.get_or_insert((slot.clone(), 0));
+            }
+            if buff.key != "set_force_reroll_type_copper" {
+                return None;
+            }
+            let kind = match buff.text("node_type").as_deref()? {
+                "EXPEDITION" => EV_EXPEDITION,
+                "BATTLE_SHOP" => EV_BATTLE_SHOP,
+                "PORTAL" => EV_PORTAL,
+                _ => return None,
+            };
+            Some((slot.clone(), kind))
+        })
+    }).or(normal)
+}
+
+fn rerollable(node: &Value, target_type: i64) -> bool {
+    let kind = node["type"].as_i64().unwrap_or(0);
+    matches!(kind, 1 | 2 | 16 | 32 | 1024 | 2048)
+        && kind != target_type
+        && node["fts"].as_i64().unwrap_or(0) == 0
+        && node["zone_end"].as_bool() != Some(true)
+}
+
+fn project_node_refresh(pkg: &Package, current: &mut Value) {
+    let zone = current["player"]["cursor"]["zone"]
+        .as_i64()
+        .unwrap_or_default()
+        .to_string();
+    if current["map"]["zones"][&zone]["type"].as_str() == Some("SP") {
+        return;
+    }
+    let target = reroll_coin(pkg, current).map(|(_, kind)| kind);
+    let Some(nodes) = current
+        .pointer_mut(&format!("/map/zones/{zone}/nodes"))
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    for node in nodes.values_mut() {
+        node["refresh"] = json!({"usedCount": 0, "count": i64::from(target.is_some_and(|kind| rerollable(node, kind))), "cost": 0});
+    }
+}
+
+fn link_vertical_neighbors(nodes: &mut Value, node: &str, x: i64, y: i64) {
+    let Some(nodes) = nodes.as_object_mut() else { return };
+    let mut neighbors = Vec::new();
+    for other in nodes.values_mut() {
+        let Some(row) = other["pos"]["y"].as_i64() else { continue };
+        if other["pos"]["x"] == x && row.abs_diff(y) == 1 && other["zone_end"] != true {
+            neighbors.push(row);
+            link_vertical_edge(other, x, y);
+        }
+    }
+    if let Some(target) = nodes.get_mut(node) {
+        for row in neighbors {
+            link_vertical_edge(target, x, row);
+        }
+    }
+}
+
+fn link_vertical_edge(node: &mut Value, x: i64, y: i64) {
+    let Some(edges) = node["next"].as_array_mut() else { return };
+    if let Some(edge) = edges.iter_mut().find(|edge| edge["x"] == x && edge["y"] == y) {
+        edge["key"] = json!(true);
+    } else {
+        edges.push(json!({"x": x, "y": y, "key": true}));
+        edges.sort_by_key(|edge| (edge["x"].as_i64(), edge["y"].as_i64()));
+    }
+}
+
+pub(in crate::rlv2) fn reroll_node(
+    state: &mut PlayerState,
+    pkg: &Package,
+    node: &str,
+) -> Result<bool, RuleError> {
+    let mut candidate = state.fork();
+    let Some(mut current) = candidate.get(&["rlv2", "current"]) else {
+        return Ok(false);
+    };
+    let player = &current["player"];
+    if player["state"].as_str() != Some("WAIT_MOVE")
+        || !player["pending"].as_array().is_some_and(Vec::is_empty)
+    {
+        return Ok(false);
+    }
+    let zone = player["cursor"]["zone"]
+        .as_i64()
+        .unwrap_or_default()
+        .to_string();
+    let Some((slot, kind)) = reroll_coin(pkg, &current) else {
+        return Ok(false);
+    };
+    let map = &current["map"]["zones"][&zone];
+    if map["type"].as_str() == Some("SP") {
+        return Ok(false);
+    }
+    let Some(nodes) = map["nodes"].as_object() else {
+        return Ok(false);
+    };
+    let Some(target) = nodes.get(node).filter(|node| rerollable(node, kind)) else {
+        return Ok(false);
+    };
+    let from = &player["cursor"]["position"];
+    let x = target["pos"]["x"].as_i64().unwrap_or_default();
+    let y = target["pos"]["y"].as_i64().unwrap_or_default();
+    let entry = nodes
+        .values()
+        .filter_map(|node| node["pos"]["x"].as_i64())
+        .min()
+        .unwrap_or(0);
+    if super::super::exploration::check_reachable(
+        nodes, from, x, y, entry, super::super::exploration::copper_vertical(pkg, &current),
+    ).is_err() {
+        return Ok(false);
+    }
+    let coin = &current["module"]["copper"]["bag"][&slot];
+    let mut rng = SeededRng::new(seed(coin["ts"].as_i64().unwrap_or_default(), THEME,
+        &format!("refresh|{zone}|{node}|{slot}|{}", coin["countDown"])));
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+        .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
+    let floor = player["cursor"]["zone"].as_i64().unwrap_or_default();
+    let (kind, stage) = if kind == 0 {
+        use super::super::event_kind::*;
+        let groups = map["id"].as_str()
+            .and_then(|zone_id| scrap::row(&detail, "RollNodeData", zone_id))
+            .and_then(|row| row.list("Groups"));
+        let mut kinds = Vec::new();
+        if let Some(groups) = groups {
+            for index in 0..groups.len() {
+                if let Some(kind) = groups.table(index).and_then(|entry| entry.table("Value"))
+                    .and_then(|row| row.i64("NodeType")) {
+                    kinds.push(kind);
+                }
+            }
+        }
+        if kinds.is_empty() {
+            kinds.extend([BATTLE_NORMAL, BATTLE_ELITE, INCIDENT, REST, SACRIFICE, BATTLE_SHOP]);
+        }
+        let mut choices = Vec::new();
+        for kind in kinds {
+            if target["type"].as_i64() == Some(kind) { continue }
+            let stage = match kind {
+                BATTLE_NORMAL | BATTLE_ELITE => {
+                    let difficulty = if kind == BATTLE_NORMAL { "n" } else { "e" };
+                    let pool = super::super::map::jiyuan_battle_pool(&detail, floor, difficulty);
+                    if pool.is_empty() { continue }
+                    Some(pool[rng_below(&mut rng, pool.len())].clone())
+                }
+                INCIDENT | REST | SACRIFICE | BATTLE_SHOP | WISH | EXPEDITION | PORTAL => None,
+                _ => continue,
+            };
+            choices.push((kind, stage));
+        }
+        if choices.is_empty() { return Ok(false) }
+        choices.swap_remove(rng_below(&mut rng, choices.len()))
+    } else {
+        (kind, None)
+    };
+    let stage = if kind == EV_BATTLE_SHOP {
+        super::super::map::shop_stage(&detail, THEME, floor)
+    } else {
+        stage
+    };
+    let target = &mut current["map"]["zones"][&zone]["nodes"][node];
+    target["type"] = json!(kind);
+    if let Some(stage) = stage {
+        target["stage"] = json!(stage);
+    } else if target.as_object_mut().and_then(|obj| obj.remove("stage")).is_some() {
+        candidate.remove_value_with_delta(&["rlv2", "current", "map", "zones", &zone, "nodes", node, "stage"])?;
+    }
+    if matches!(kind, EV_BATTLE_SHOP | EV_PORTAL) {
+        let options = jiyuan_mechanics::floor_options(&mut candidate);
+        if (kind == EV_BATTLE_SHOP && options.merchant_paths)
+            || (kind == EV_PORTAL && x > 0 && options.winding_paths)
+        {
+            link_vertical_neighbors(&mut current["map"]["zones"][&zone]["nodes"], node, x, y);
+        }
+    }
+    let coin = &mut current["module"]["copper"]["bag"][slot];
+    coin["countDown"] = json!(coin["countDown"].as_i64().unwrap_or(1).saturating_sub(1));
+    project_node_refresh(pkg, &mut current);
+    candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+    *state = candidate;
+    Ok(true)
+}
+
+fn drawn(coin: &Value) -> bool {
+    coin["isDrawn"].as_bool() == Some(true) || coin["isDrawn"].as_i64() == Some(1)
+}
+
+fn held_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
+    current
+        .pointer("/inventory/relic")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|relics| relics.values())
+        .filter_map(|relic| relic["id"].as_str())
+        .filter_map(|id| relic_buffs(pkg, THEME, id))
+        .flatten()
+        .collect()
+}
+
+fn coin_buffs(pkg: &Package, coin: &Record<'_>) -> Vec<RelicBuff> {
+    vec_strings(coin, "BuffItemIdList")
+        .iter()
+        .filter_map(|id| relic_buffs(pkg, THEME, id))
+        .flatten()
+        .collect()
+}
+
+fn redraw_cost(grade: i64, used: i64) -> i64 {
+    if used == 0 {
+        return 0;
+    }
+    if grade >= 18 {
+        return [1, 2, 2, 4, 6, 9][(used - 1).min(5) as usize];
+    }
+    1 + i64::from(grade >= 12)
+}
+
+fn draw_count(module: &Record<'_>, current: &Value) -> Result<usize, RuleError> {
+    let consts = module
+        .table("ModuleConsts")
+        .ok_or_else(|| RuleError::internal("通宝常量缺失"))?;
+    let inventory = &current["inventory"]["consumable"];
+    let count = 3
+        + inventory["rogue_5_draw_number"].as_i64().unwrap_or(0)
+        + inventory["rogue_5_copper_draw_num"].as_i64().unwrap_or(0);
+    Ok(count
+        .max(consts.i64("CopperDrawMinNum").unwrap_or(1))
+        .min(consts.i64("CopperDrawMaxNum").unwrap_or(6))
+        .max(0) as usize)
+}
+
+fn drawable(item: &Value) -> bool {
+    !item["id"].as_str().is_some_and(|id| {
+        id.starts_with("rogue_5_copper_E_28_") || id.starts_with("rogue_5_copper_E_23_")
+    })
+}
+
+fn advance_layer(item: &mut Value, buff: &RelicBuff) {
+    let old = item["layer"].as_i64().unwrap_or_default();
+    let delta = buff.num("delta").unwrap_or(1.) as i64;
+    let min = buff.num("min").unwrap_or_default() as i64;
+    let max = buff.num("max").unwrap_or_default() as i64;
+    item["layer"] = json!(old.saturating_add(delta).max(min).min(max));
+}
+
+pub(in crate::rlv2) fn finish_node(pkg: &Package, current: &mut Value, player: &mut Value, battle: bool) {
+    let Some(module) = document(pkg, "Copper") else { return };
+    let coins = records(&module, "CopperData");
+    let zone = player["cursor"]["zone"].as_i64().unwrap_or_default().to_string();
+    let key = if current["map"]["zones"][zone]["type"] == "SP" { "node_sky" } else { "node" };
+    let Some(bag) = current["module"]["copper"]["bag"].as_object_mut() else { return };
+    for item in bag.values_mut() {
+        let Some(coin) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
+        for buff in coin_buffs(pkg, coin) {
+            if buff.text(key).as_deref() != Some(if battle { "BAT" } else { "NOBAT" }) {
+                continue;
+            }
+            match buff.key.as_str() {
+                "copper_unlock_layer" if buff.text("trig_layer").as_deref() == Some("NODE_FINISH") => {
+                    advance_layer(item, &buff);
+                }
+                "node_finish_cost" if drawn(item) && buff.text("id").as_deref() == Some("rogue_5_hpmax") => {
+                    let hp = &mut player["property"]["hp"]["max"];
+                    *hp = json!((hp.as_i64().unwrap_or(1) - buff.num("count").unwrap_or(1.) as i64).max(1));
+                    clamp_hp_current(player);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn exchange_coin(
+    pkg: &Package,
+    coins: &BTreeMap<&str, Record<'_>>,
+    item: &mut Value,
+    pool: &str,
+    rng: &mut SeededRng,
+    result: &mut CopperDraw,
+) {
+    let Some(old) = item["id"].as_str() else { return };
+    let Some(next) = coins.get_key_value(pool).map(|(&id, _)| id)
+        .or_else(|| random_coin(pkg, coins, pool, old, rng))
+    else { return };
+    result.exchange_info.push(json!({"cost": old, "gain": next}));
+    *item = coin_instance(pkg, &coins[next], next, item["ts"].as_i64().unwrap_or(0));
+}
+
+fn draw(
+    pkg: &Package,
+    module: &Record<'_>,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &mut Value,
+    frozen: &BTreeSet<&str>,
+    sky: bool,
+    random_seed: u64,
+) -> Result<CopperDraw, RuleError> {
+    let count = draw_count(module, current)?;
+    let extra_prob = held_buffs(pkg, current).into_iter()
+        .filter(|buff| buff.key == "copper_pop_out_prob_base")
+        .filter_map(|buff| buff.num("prob")).sum::<f64>();
+    let bag = current["module"]["copper"]["bag"]
+        .as_object_mut()
+        .ok_or_else(|| RuleError::internal("通宝钱盒缺失"))?;
+    let mut rng = SeededRng::new(random_seed);
+    let mut result = CopperDraw::default();
+    // 留钱既未回盒也没有重新投出。先读取整批触发条件，再替换实例，避免依赖槽位遍历顺序。
+    let returning_pool = bag.iter()
+        .filter(|(index, item)| drawn(item) && !frozen.contains(index.as_str()))
+        .filter_map(|(_, item)| coins.get(item["id"].as_str()?))
+        .flat_map(|coin| coin_buffs(pkg, coin))
+        .find(|buff| buff.key == "copper_exchange_cond"
+            && buff.text("trig_type").as_deref() == Some("PUT_BACK")
+            && buff.num("is_drawn") == Some(1.0))
+        .and_then(|buff| buff.text("id"));
+    for (index, item) in bag.iter_mut() {
+        let freeze = frozen.contains(index.as_str());
+        if freeze {
+            result.hit_reason.insert(index.clone(), 2);
+            result.copper.push(index.clone());
+        } else if drawn(item) {
+            let id = item["id"].as_str().unwrap_or_default().to_owned();
+            if coins.get(id.as_str()).is_some_and(|coin| coin_buffs(pkg, coin).iter()
+                .any(|buff| buff.key == "copper_clear_count_down")) {
+                item["countDown"] = json!(0);
+            }
+            let exchange = returning_pool.clone().or_else(|| {
+                coins.get(id.as_str()).into_iter().flat_map(|coin| coin_buffs(pkg, coin))
+                    .find(|buff| buff.key == "copper_exchange"
+                        && buff.text("trig_type").as_deref() == Some("PUT_BACK"))
+                    .and_then(|buff| buff.text("id"))
+            });
+            if let Some(pool) = exchange {
+                exchange_coin(pkg, coins, item, &pool, &mut rng, &mut result);
+            }
+        }
+        item["isDrawn"] = json!(freeze);
+    }
+    let slots = bag
+        .keys()
+        .filter(|index| !frozen.contains(index.as_str()) && drawable(&bag[*index]))
+        .cloned()
+        .collect::<Vec<_>>();
+    let draw_count = count.saturating_sub(frozen.len()).min(slots.len());
+    for index in pick_n(rng.next_f64().to_bits(), &slots, draw_count) {
+        result.hit_reason.insert(index.clone(), 0);
+        result.copper.push(index);
+    }
+    for index in slots {
+        if result.hit_reason.contains_key(&index) {
+            continue;
+        }
+        let id = bag[&index]["id"].as_str().unwrap_or_default();
+        let extra = coins
+            .get(id)
+            .into_iter()
+            .flat_map(|coin| coin_buffs(pkg, coin))
+            .filter(|buff| buff.key == "copper_pop_out_prob")
+            .any(|buff| rng_chance(&mut rng, buff.num("prob").unwrap_or(0.0)));
+        if extra || (extra_prob > 0. && rng_chance(&mut rng, extra_prob)) {
+            result.hit_reason.insert(index.clone(), 1);
+            result.copper.push(index);
+        }
+    }
+    let mut undrawn_pool = None;
+    for index in &result.copper {
+        let item = &mut bag[index];
+        if !drawn(item) {
+            item["isDrawn"] = json!(true);
+            let Some(coin) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
+            for buff in coin_buffs(pkg, coin) {
+                if buff.text("trig_type").as_deref() != Some("TAKE_OUT") {
+                    continue;
+                }
+                match buff.key.as_str() {
+                    "copper_exchange_cond" if buff.num("is_drawn") == Some(0.0) => {
+                        undrawn_pool = buff.text("id");
+                    }
+                    "copper_unlock_layer" if buff.text("trig_layer").is_none_or(|s| s == "TAKE_OUT") => {
+                        advance_layer(item, &buff);
+                    }
+                    "copper_gain_count_down" if !sky => {
+                        item["countDown"] = json!(buff.num("count").unwrap_or(1.) as i64);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(pool) = undrawn_pool {
+        for item in bag.values_mut().filter(|item| !drawn(item)) {
+            exchange_coin(pkg, coins, item, &pool, &mut rng, &mut result);
+        }
+    }
+    let all_lucky = |lucky| {
+        let enum_name = "enum__Torappu_RoguelikeCopperLuckyLevel";
+        let matches = |item: &Value| {
+            item["id"]
+                .as_str()
+                .and_then(|id| coins.get(id))
+                .is_some_and(|coin| {
+                    coin.bool("IsAllLuckyLevel").unwrap_or(false)
+                        || coin
+                            .i64("LuckyLevel")
+                            .and_then(|v| pkg.enum_name(enum_name, v))
+                            == Some(lucky)
+                })
+        };
+        bag.values().filter(|item| matches(item)).count() >= 3
+            && result.copper.len() >= 3
+            && result.copper.iter().all(|index| matches(&bag[index]))
+    };
+    let result_kind = if all_lucky("HIGH") {
+        "GOOD"
+    } else if all_lucky("LOW") {
+        "BAD"
+    } else {
+        "NORMAL"
+    };
+    result.divine_event_id = records(module, "CopperDivineData")
+        .into_iter()
+        .find(|(_, row)| {
+            row.str("GroupId") == Some(DIVINE_GROUP)
+                && row
+                    .i64("ResultType")
+                    .and_then(|v| pkg.enum_name("enum__Torappu_RoguelikeCopperDivineResultType", v))
+                    == Some(result_kind)
+        })
+        .map(|(id, _)| id.to_owned())
+        .unwrap_or_default();
+    Ok(result)
+}
+
+fn random_coin<'a>(
+    pkg: &Package,
+    records: &BTreeMap<&'a str, Record<'_>>,
+    pool: &str,
+    old: &str,
+    rng: &mut SeededRng,
+) -> Option<&'a str> {
+    let lucky = match pool {
+        "pool_reroll_copper_high" => Some("HIGH"),
+        "pool_reroll_copper_low" => Some("LOW"),
+        _ => None,
+    };
+    let candidates = records
+        .iter()
+        .filter(|(id, coin)| {
+            **id != old
+                && id.starts_with("rogue_5_copper_")
+                && id.ends_with("_a")
+                && !matches!(
+                    **id,
+                    "rogue_5_copper_B_01_a"
+                        | "rogue_5_copper_B_02_a"
+                        | "rogue_5_copper_B_03_a"
+                        | "rogue_5_copper_B_04_a"
+                        | "rogue_5_copper_B_05_a"
+                )
+                && lucky.is_none_or(|want| {
+                    coin.i64("LuckyLevel")
+                        .and_then(|v| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", v))
+                        == Some(want)
+                })
+        })
+        .map(|(&id, _)| id)
+        .collect::<Vec<_>>();
+    candidates.get(rng_below(rng, candidates.len())).copied()
+}
+
+fn draw_event(state: &mut PlayerState, result: &CopperDraw) -> Result<Value, RuleError> {
+    let seq = next_event_index(state)?;
+    set_event_seq(state, seq + 1)?;
+    Ok(pending_event(
+        "DRAW_COPPER",
+        seq + 1,
+        json!({"drawCopper": result}),
+    ))
+}
+
+pub(in crate::rlv2) fn enter_floor(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    now: i64,
+    floor: i64,
+) -> Result<Value, RuleError> {
+    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let coins = records(&module, "CopperData");
+    initial_bag(state, pkg, current, &coins, now)?;
+    crate::ext::ext_set(state, REDRAWS, json!(0))?;
+    current["module"]["copper"]["redrawCost"] = json!(0);
+    current["module"]["copper"]["redrawFreezeCnt"] = json!(0);
+    let freeze = buff_unlocked(
+        state
+            .get(&["rlv2", "outer", THEME, "buff", "unlocked"])
+            .as_ref(),
+        "rogue_5_outbuff_55",
+    );
+    current["module"]["copper"]["redrawFreeze"] = json!(freeze);
+    gain_floor_wrath(state, pkg, current, floor, now)?;
+    draw_for_transition(state, pkg, current, now, &format!("floor|{floor}"))
+}
+
+pub(in crate::rlv2) fn draw_for_transition(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    now: i64,
+    transition: &str,
+) -> Result<Value, RuleError> {
+    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let coins = records(&module, "CopperData");
+    initial_bag(state, pkg, current, &coins, now)?;
+    current["module"]["copper"]["redrawFreezeCnt"] = json!(0);
+    let seq = next_event_index(state)?;
+    let result = draw(
+        pkg,
+        &module,
+        &coins,
+        current,
+        &BTreeSet::new(),
+        transition == "sky-enter",
+        seed(now, THEME, &format!("{transition}|{seq}")),
+    )?;
+    for exchange in &result.exchange_info {
+        if let Some(coin) = exchange["gain"].as_str().and_then(|id| coins.get(id)) {
+            record_coin(state, coin)?;
+        }
+    }
+    draw_event(state, &result)
+}
+
+fn gain_floor_wrath(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    floor: i64,
+    now: i64,
+) -> Result<(), RuleError> {
+    let grade = grade(current);
+    let wrath_count = current
+        .pointer("/module/wrath/wraths")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    current["module"]["wrath"]["newWrath"] = json!(-1);
+    let trigger = if grade >= 2 {
+        matches!(floor, 2 | 4 | 6 | 7) && wrath_count < 4
+    } else {
+        floor == 3 && wrath_count == 0
+    };
+    if !trigger {
+        return Ok(());
+    }
+    let Some(module) = document(pkg, "Wrath") else {
+        return Ok(());
+    };
+    let rows = records(&module, "WrathData");
+    let hidden = module
+        .table("ModuleConsts")
+        .and_then(|row| row.str("HiddenWrathType"));
+    let active: BTreeSet<_> = current["module"]["wrath"]["wraths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.as_str().and_then(|id| rows.get(id))?.str("Group"))
+        .collect();
+    let level = if grade >= 12 {
+        3
+    } else if grade >= 6 {
+        2
+    } else {
+        1
+    };
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for (id, row) in rows {
+        if row.i64("Level") != Some(level) || row.bool("IsPacified") == Some(true) {
+            continue;
+        }
+        if let Some(group) = row
+            .str("Group")
+            .filter(|group| Some(*group) != hidden && !active.contains(group))
+        {
+            groups.entry(group).or_default().push(id);
+        }
+    }
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("wrath|{floor}")));
+    if let Some(entries) = groups.values().nth(rng_below(&mut rng, groups.len())) {
+        gain_wrath(
+            state,
+            pkg,
+            current,
+            entries[rng_below(&mut rng, entries.len())],
+        )?;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn gain_wrath(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    id: &str,
+) -> Result<(), RuleError> {
+    let Some(module) = document(pkg, "Wrath") else {
+        return Ok(());
+    };
+    let rows = records(&module, "WrathData");
+    let Some(row) = rows.get(id) else {
+        return Ok(());
+    };
+    let active = current["module"]["wrath"]["wraths"]
+        .as_array_mut()
+        .ok_or_else(|| RuleError::internal("岁时状态缺失"))?;
+    if let Some(index) = active.iter().position(|value| {
+        value
+            .as_str()
+            .and_then(|id| rows.get(id))
+            .is_some_and(|old| old.str("Group") == row.str("Group"))
+    }) {
+        if row.bool("IsPacified") != Some(true) {
+            return Ok(());
+        }
+        active[index] = json!(id);
+        current["module"]["wrath"]["newWrath"] = json!(index);
+    } else {
+        active.push(json!(id));
+        let index = active.len() - 1;
+        current["module"]["wrath"]["newWrath"] = json!(index);
+    }
+    let archive_id = if id.starts_with("rogue_5_wrath_1_") {
+        id.split('_').take(5).collect::<Vec<_>>().join("_")
+    } else {
+        id.to_owned()
+    };
+    archive(state, "wrath", &archive_id)
+}
+
+pub(in crate::rlv2) fn pacify(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+) -> Result<(), RuleError> {
+    let Some(module) = document(pkg, "Wrath") else {
+        return Ok(());
+    };
+    let rows = records(&module, "WrathData");
+    let group = current["module"]["wrath"]["wraths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| rows.get(v.as_str()?))
+        .find(|row| row.bool("IsPacified") != Some(true))
+        .and_then(|row| row.str("Group"));
+    if let Some((id, _)) = rows.iter().find(|(_, row)| {
+        group.is_some() && row.str("Group") == group && row.bool("IsPacified") == Some(true)
+    }) {
+        gain_wrath(state, pkg, current, id)?;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn offer_coin(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    player: &mut Value,
+    id: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(module) = document(pkg, "Copper") else {
+        return Ok(());
+    };
+    let coins = records(&module, "CopperData");
+    let Some(row) = coins.get(id) else {
+        return Ok(());
+    };
+    let mut rng = SeededRng::new(seed(
+        now,
+        THEME,
+        &format!("copper-gain|{id}|{}", next_event_index(state)?),
+    ));
+    let rate = match grade(current) {
+        0..=2 => 0.15,
+        3..=5 => 0.25,
+        6..=8 => 0.35,
+        _ => 0.50,
+    };
+    let mut proposed = id;
+    let fixed = match current["game"]["predefined"].as_str() {
+        Some("rogue_5_challenge_05") => Some('i'),
+        Some("rogue_5_challenge_06") => Some('j'),
+        _ => None,
+    };
+    if row.str("GildTypeId").is_none_or(str::is_empty)
+        && (fixed.is_some() || rng_chance(&mut rng, rate))
+    {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME);
+        let enrolls = detail
+            .as_ref()
+            .map(|detail| records(detail, "Enrolls"))
+            .unwrap_or_default();
+        let open = |id| {
+            enrolls
+                .get(id)
+                .and_then(|row| row.i64("EnrollTime"))
+                .is_some_and(|time| now >= time)
+        };
+        let unlocked = if open("rogue_5_enroll_2") {
+            10
+        } else if open("rogue_5_enroll_1") {
+            5
+        } else {
+            3
+        };
+        if let Some(group) = row.str("GroupId") {
+            let suffix =
+                fixed.unwrap_or_else(|| (b'b' + rng_below(&mut rng, unlocked) as u8) as char);
+            if let Some((id, _)) = coins.get_key_value(format!("{group}_{suffix}").as_str()) {
+                proposed = id;
+            }
+        }
+    }
+    let seq = next_event_index(state)?;
+    set_event_seq(state, seq + 1)?;
+    let pending = player["pending"]
+        .as_array_mut()
+        .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
+    let after = pending
+        .iter()
+        .take_while(|event| event["type"].as_str() == Some("CHANGE_COPPER"))
+        .count();
+    pending.insert(
+        after,
+        pending_event(
+            "CHANGE_COPPER",
+            seq + 1,
+            json!({"changeCopper": {"newCopper": proposed}}),
+        ),
+    );
+    player["state"] = json!("PENDING");
+    Ok(())
+}
+
+pub(in crate::rlv2) fn gild_event(
+    state: &mut PlayerState,
+    pkg: &Package,
+    description: &str,
+    all: bool,
+    origin: &Value,
+    next_scene: &str,
+) -> Result<Value, RuleError> {
+    if next_scene.is_empty() {
+        return Err(RuleError::internal("筹谋续幕缺失"));
+    }
+    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let id = if all && description.contains("随机品相") {
+        None
+    } else {
+        let (_, gild) = records(&module, "CopperGildTypeData")
+            .into_iter()
+            .find(|(_, row)| {
+                row.str("GildName").is_some_and(|name| {
+                    !name.is_empty() && description.contains(&format!("品相：{name}"))
+                })
+            })
+            .ok_or_else(|| RuleError::internal("筹谋选项缺少品相"))?;
+        Some(gild.str("GildTypeId").ok_or_else(|| RuleError::internal("品相编号缺失"))?)
+    };
+    let cost = [3, 6, 10]
+        .into_iter()
+        .find(|cost| description.contains(&format!("{cost}</>源石锭")))
+        .unwrap_or(0);
+    let seq = next_event_index(state)?;
+    set_event_seq(state, seq + 1)?;
+    crate::ext::ext_set(
+        state,
+        &["rlv2", "run", "copperGild", &format!("e_{seq}")],
+        json!({"all": all, "origin": origin, "nextScene": next_scene}),
+    )?;
+    Ok(pending_event(
+        "GILD_COPPER",
+        seq + 1,
+        json!({"gildCopper": {"type": id, "cost": cost, "priceId": GOLD}}),
+    ))
+}
+
+fn prepare_redraw(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    module: &Record<'_>,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &mut Value,
+    freeze_indexes: &[String],
+    now: i64,
+) -> Result<CopperDraw, RuleError> {
+    if current["player"]["state"] != "WAIT_MOVE" {
+        return Err(RuleError::bad_request("当前不能重投通宝"));
+    }
+    initial_bag(state, pkg, current, coins, now)?;
+    let frozen: BTreeSet<_> = freeze_indexes.iter().map(String::as_str).collect();
+    let copper = &current["module"]["copper"];
+    if frozen.len() != freeze_indexes.len()
+        || frozen.len() > 2
+        || frozen.iter().any(|index| !drawn(&copper["bag"][*index]))
+        || (!frozen.is_empty() && copper["redrawFreeze"].as_bool() != Some(true))
+    {
+        return Err(RuleError::bad_request("留钱选择无效"));
+    }
+    let consts = module
+        .table("ModuleConsts")
+        .ok_or_else(|| RuleError::internal("通宝常量缺失"))?;
+    let gold_cost = if frozen.is_empty() {
+        0
+    } else {
+        consts
+            .list("CopperDrawFreezeCostCount")
+            .and_then(|costs| costs.i64(frozen.len() - 1))
+            .ok_or_else(|| RuleError::bad_request("留钱数量无效"))?
+    };
+    let used = crate::ext::ext_get_i64(state, REDRAWS).unwrap_or(0).max(0);
+    let grade = grade(current);
+    let cost = redraw_cost(grade, used);
+    if current["inventory"]["consumable"][TICKET]
+        .as_i64()
+        .unwrap_or(0)
+        < cost
+        || current["player"]["property"]["gold"].as_i64().unwrap_or(0) < gold_cost
+    {
+        return Err(RuleError::bad_request("票券或源石锭不足"));
+    }
+    let seq = next_event_index(state)?;
+    let zone = current["player"]["cursor"]["zone"].as_i64().unwrap_or_default().to_string();
+    let sky = current["map"]["zones"][zone]["type"] == "SP";
+    let result = draw(
+        pkg,
+        module,
+        coins,
+        current,
+        &frozen,
+        sky,
+        seed(now, THEME, &format!("redraw|{seq}|{used}")),
+    )?;
+    for exchange in &result.exchange_info {
+        if let Some(coin) = exchange["gain"].as_str().and_then(|id| coins.get(id)) {
+            record_coin(state, coin)?;
+        }
+    }
+    if cost > 0 {
+        consumable_add(current, TICKET, -cost);
+    }
+    if !frozen.is_empty() {
+        super::super::collection::freeze_copper(state, pkg, now, frozen.len() as i64)?;
+    }
+    add_property_i64(&mut current["player"], "gold", -gold_cost);
+    if gold_cost > 0 {
+        run_counter_add(state, &["goldSpent"], gold_cost);
+    }
+    crate::ext::ext_set(state, REDRAWS, json!(used + 1))?;
+    current["module"]["copper"]["redrawCost"] = json!(redraw_cost(grade, used + 1));
+    current["module"]["copper"]["redrawFreezeCnt"] = json!(frozen.len());
+    let event = draw_event(state, &result)?;
+    let pending = current["player"]["pending"]
+        .as_array_mut()
+        .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
+    pending.insert(0, event);
+    Ok(result)
+}
+
+fn settle_draw(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &mut Value,
+    event: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let draw = &event["content"]["drawCopper"];
+    apply_draw_rewards(state, pkg, coins, current, draw, now)?;
+    super::super::jiyuan_combat::confirm_divine_draw(state, pkg, current, draw, now)?;
+    run_counter_add(state, &["copperDraws"], 1);
+    Ok(())
+}
+
+pub fn copper_command(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    command: &CopperCommand,
+) -> Result<CopperDraw, RuleError> {
+    if current_theme(state).as_deref() != Some(THEME) {
+        return Err(RuleError::bad_request("当前没有界园探索"));
+    }
+    let mut candidate = state.fork();
+    let mut current = candidate
+        .get(&["rlv2", "current"])
+        .ok_or_else(|| RuleError::internal("界园状态缺失"))?;
+    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let coins = records(&module, "CopperData");
+    let mut result = CopperDraw::default();
+    match command {
+        CopperCommand::Redraw { freeze_indexes } => {
+            let front = &current["player"]["pending"][0];
+            if divine::pending(&mut candidate, front) {
+                return Err(RuleError::bad_request("事件投钱检定不能重投"));
+            }
+            if front["type"] == "DRAW_COPPER" {
+                // 连投时先按旧钱盒结算上一次投钱，留钱不会在下一次重复触发。
+                let event = remove_event(&mut current, "DRAW_COPPER")?;
+                settle_draw(&mut candidate, pkg, &coins, &mut current, &event, now)?;
+                current["player"]["state"] = json!("WAIT_MOVE");
+            }
+            result = prepare_redraw(
+                &mut candidate,
+                pkg,
+                &module,
+                &coins,
+                &mut current,
+                freeze_indexes,
+                now,
+            )?;
+        }
+        CopperCommand::ConfirmDraw => {
+            let event = remove_event(&mut current, "DRAW_COPPER")?;
+            if divine::confirm(&mut candidate, pkg, &mut current, &event, now)? {
+                candidate.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
+            } else {
+                settle_draw(&mut candidate, pkg, &coins, &mut current, &event, now)?;
+            }
+        }
+        CopperCommand::Change { index } => {
+            let event = remove_event(&mut current, "CHANGE_COPPER")?;
+            if !index.is_empty() {
+                let id = event
+                    .pointer("/content/changeCopper/newCopper")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RuleError::internal("新通宝缺失"))?;
+                let item = current
+                    .pointer_mut("/module/copper/bag")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|bag| bag.get_mut(index))
+                    .ok_or_else(|| RuleError::bad_request("通宝不存在"))?;
+                let coin = coins
+                    .get(id)
+                    .ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+                let lost = std::mem::replace(item, coin_instance(pkg, coin, id, now));
+                coin_lost(&mut candidate, pkg, &coins, &mut current, &lost, now)?;
+                for item in current["module"]["copper"]["bag"].as_object_mut().unwrap().values_mut() {
+                    let Some(row) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
+                    for buff in coin_buffs(pkg, row) {
+                        if buff.key == "copper_unlock_layer" && buff.text("trig_layer").as_deref() == Some("COPPER_CHANGE") {
+                            advance_layer(item, &buff);
+                        }
+                    }
+                }
+                coin_gained(&mut candidate, pkg, &coins, &mut current, id, now)?;
+                let change_rewards = held_buffs(pkg, &current)
+                    .into_iter()
+                    .filter(|buff| buff.key == "copper_change_reward");
+                apply_reward_buffs(&mut candidate, pkg, &mut current, change_rewards, 0, now)?;
+            }
+        }
+        CopperCommand::Gild { choice, leave } => {
+            let event = remove_event(&mut current, "GILD_COPPER")?;
+            let index = event["index"].as_str().unwrap_or_default();
+            let path = &["rlv2", "run", "copperGild", index];
+            let mut action = crate::ext::ext_get(&mut candidate, path)
+                .ok_or_else(|| RuleError::internal("筹谋场景记录缺失"))?;
+            crate::ext::ext_remove(&mut candidate, path)?;
+            if *leave {
+                // 取消选钱只返回原幕，真正离开节点时才处理层尾和最后一烛。
+                let origin = action["origin"].take();
+                if origin["type"] != "SCENE" {
+                    return Err(RuleError::internal("筹谋原场景缺失"));
+                }
+                current["player"]["pending"]
+                    .as_array_mut()
+                    .expect("validated pending")
+                    .insert(0, origin);
+                candidate.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+                *state = candidate;
+                return Ok(result);
+            } else {
+                let gild = &event["content"]["gildCopper"];
+                let cost = gild["cost"].as_i64().unwrap_or(0).max(0);
+                if current["player"]["property"]["gold"].as_i64().unwrap_or(0) < cost {
+                    return Err(RuleError::bad_request("源石锭不足"));
+                }
+                let id = gild["type"].as_str();
+                let mut rng = SeededRng::new(seed(now, THEME, &format!("gild|{index}")));
+                let bag = current["module"]["copper"]["bag"]
+                    .as_object_mut()
+                    .ok_or_else(|| RuleError::internal("通宝钱盒缺失"))?;
+                let change_all = action["all"].as_bool() == Some(true);
+                let indexes = if change_all {
+                    bag.keys().cloned().collect::<Vec<_>>()
+                } else {
+                    vec![choice
+                        .as_deref()
+                        .filter(|k| bag.contains_key(*k))
+                        .ok_or_else(|| RuleError::bad_request("请选择通宝"))?
+                        .to_owned()]
+                };
+                let mut changed = Vec::new();
+                for index in indexes {
+                    let item = &mut bag[&index];
+                    let old = item["id"]
+                        .as_str()
+                        .and_then(|id| coins.get(id))
+                        .and_then(|row| row.str("GroupId"));
+                    let Some(group) = old else { continue };
+                    let variants: Vec<_> = coins.iter().filter_map(|(&next, row)| {
+                        let kind = row.str("GildTypeId")?;
+                        (row.str("GroupId") == Some(group) && !kind.is_empty()
+                            && id.is_none_or(|fixed| fixed == kind)).then_some(next)
+                    }).collect();
+                    if !variants.is_empty() {
+                        let next = variants[rng_below(&mut rng, variants.len())];
+                        item["id"] = json!(next);
+                        item["isDrawn"] = json!(false);
+                        changed.push(next);
+                    }
+                }
+                if changed.is_empty() {
+                    return Err(RuleError::bad_request("没有可以附着该品相的通宝"));
+                }
+                add_property_i64(&mut current["player"], "gold", -cost);
+                if cost > 0 {
+                    run_counter_add(&mut candidate, &["goldSpent"], cost);
+                }
+                for id in changed {
+                    coin_gained(&mut candidate, pkg, &coins, &mut current, id, now)?;
+                }
+                // 后续价格逐次提高，应用本次花费及品相效果后再判断可选性。
+                let next_scene = action["nextScene"].as_str()
+                    .ok_or_else(|| RuleError::internal("筹谋续幕缺失"))?;
+                let detail = common::theme_detail(pkg, THEME)?;
+                let seq = next_event_index(&mut candidate)?;
+                let continuation = super::super::choice::chain_scene_event(
+                    &detail, &current, &current["player"], next_scene, seq,
+                );
+                current["player"]["pending"]
+                    .as_array_mut()
+                    .expect("validated pending")
+                    .insert(0, continuation);
+            }
+        }
+    }
+    current["player"]["state"] = json!(if current["player"]["pending"]
+        .as_array()
+        .is_some_and(Vec::is_empty)
+    {
+        "WAIT_MOVE"
+    } else {
+        "PENDING"
+    });
+    let owned = lucky_counts(pkg, &current, None, false);
+    if let Some(bag) = current["module"]["copper"]["bag"].as_object_mut() {
+        for item in bag.values_mut() {
+            let Some(coin) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
+            for buff in coin_buffs(pkg, coin) {
+                if buff.key == "copper_unlock_layer" && buff.text("trig_layer").as_deref() == Some("COPPER_OWN") {
+                    let count = buff.text("lucky_level").and_then(|kind| owned.get(kind.as_str()).copied()).unwrap_or(0);
+                    let min = buff.num("min").unwrap_or_default() as i64;
+                    let max = buff.num("max").unwrap_or_default() as i64;
+                    item["layer"] = json!(count.max(min).min(max));
+                }
+            }
+        }
+    }
+    super::super::jiyuan_combat::update_copper_owned(pkg, &mut current);
+    let map_before = current["map"].clone();
+    project_node_refresh(pkg, &mut current);
+    if current["map"] != map_before {
+        candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+    }
+    candidate.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+    candidate.set_value(
+        &["rlv2", "current", "inventory"],
+        current["inventory"].take(),
+    )?;
+    super::super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
+    *state = candidate;
+    Ok(result)
+}
+
+fn remove_event(current: &mut Value, kind: &str) -> Result<Value, RuleError> {
+    let pending = current["player"]["pending"]
+        .as_array_mut()
+        .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
+    if pending.first().and_then(|event| event["type"].as_str()) != Some(kind) {
+        return Err(RuleError::bad_request("当前没有对应的通宝事件"));
+    }
+    Ok(pending.remove(0))
+}
+
+fn coin_lost(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &mut Value,
+    item: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(coin) = item["id"].as_str().and_then(|id| coins.get(id)) else { return Ok(()) };
+    let buffs = coin_buffs(pkg, coin).into_iter()
+        .filter(|buff| buff.text("trig_type").as_deref() == Some("COST"));
+    apply_reward_buffs(state, pkg, current, buffs, item["layer"].as_i64().unwrap_or_default(), now)
+}
+
+fn immediate_cost(player: &Value, id: &str, count: i64) -> i64 {
+    let property = &player["property"];
+    let available = match id {
+        GOLD => property["gold"].as_i64().unwrap_or_default(),
+        "rogue_5_hp" => property["hp"]["current"].as_i64().unwrap_or(1).saturating_sub(1),
+        _ => count,
+    };
+    count.min(available).max(0)
+}
+
+fn coin_gained(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &mut Value,
+    id: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(coin) = coins.get(id) else {
+        return Ok(());
+    };
+    record_coin(state, coin)?;
+    let detail = pkg
+        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
+        .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
+    let mut player = current["player"].take();
+    let sky = player["cursor"]["zone"].as_i64().is_some_and(|zone| {
+        current["map"]["zones"][zone.to_string()]["type"].as_str() == Some("SP")
+    });
+    for buff in coin_buffs(pkg, coin) {
+        let count = buff.num("count").unwrap_or(1.0) as i64;
+        let Some(id) = buff.text("id") else { continue };
+        match buff.key.as_str() {
+            "immediate_reward" | "immediate_cost"
+                if buff.text("trig_type").as_deref() == Some("GAIN")
+                    && (buff.text("zone_type").as_deref() != Some("SPZONE") || sky) =>
+            {
+                let count = if buff.key == "immediate_cost" {
+                    -immediate_cost(&player, &id, count)
+                } else {
+                    count
+                };
+                grant_reward_item(
+                    state,
+                    pkg,
+                    THEME,
+                    &detail,
+                    &mut player,
+                    current,
+                    &json!({"id": id, "count": count}),
+                    now,
+                )?;
+            }
+            "secret_into_reward_once"
+                if !sky && buff.text("trig_type").as_deref() == Some("GAIN") =>
+            {
+                consumable_add(current, &id, count);
+            }
+            _ => {}
+        }
+    }
+    current["player"] = player;
+    Ok(())
+}
+
+fn apply_draw_rewards(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &mut Value,
+    draw: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let buffs = drawn_buffs(pkg, coins, current, draw);
+    apply_reward_buffs(state, pkg, current, buffs.into_iter(), 0, now)
+}
+
+pub(in crate::rlv2) fn newly_drawn_buffs(pkg: &Package, current: &Value, draw: &Value) -> Vec<RelicBuff> {
+    let Some(module) = document(pkg, "Copper") else { return Vec::new() };
+    drawn_buffs(pkg, &records(&module, "CopperData"), current, draw)
+}
+
+fn drawn_buffs(
+    pkg: &Package,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &Value,
+    draw: &Value,
+) -> Vec<RelicBuff> {
+    let sky = current["player"]["cursor"]["zone"].as_i64()
+        .is_some_and(|zone| super::super::portal::is_sky_zone(current, zone));
+    draw["copper"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|index| draw["hitReason"][index].as_i64() != Some(2))
+        .filter_map(|index| current["module"]["copper"]["bag"][index]["id"].as_str())
+        .filter_map(|id| coins.get(id))
+        .flat_map(|coin| coin_buffs(pkg, coin))
+        .filter(|buff| {
+            let zone = buff.text("zone_type");
+            // 690cf020 中鸿蒙开荒的界园票券效果省略了 trig_type。
+            let on_draw = match buff.text("trig_type").as_deref() {
+                Some("TAKE_OUT") => true,
+                None => buff.key == "immediate_reward" && zone.as_deref() == Some("NORMAL"),
+                _ => false,
+            };
+            on_draw && match zone.as_deref() {
+                Some("NORMAL") => !sky,
+                Some("SPZONE") => sky,
+                _ => true,
+            }
+        })
+        .collect()
+}
+
+pub(in crate::rlv2) fn lucky_counts(
+    pkg: &Package,
+    current: &Value,
+    slots: Option<&[Value]>,
+    drawn_only: bool,
+) -> BTreeMap<&'static str, i64> {
+    let mut counts = BTreeMap::new();
+    let Some(module) = document(pkg, "Copper") else { return counts };
+    let Some(bag) = current["module"]["copper"]["bag"].as_object() else { return counts };
+    let coins = records(&module, "CopperData");
+    for (index, item) in bag {
+        if drawn_only && !drawn(item)
+            || slots.is_some_and(|slots| !slots.iter().any(|slot| slot.as_str() == Some(index)))
+        {
+            continue;
+        }
+        let Some(coin) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
+        for kind in ["LOW", "MID", "HIGH"] {
+            if coin.i64("LuckyLevel").and_then(|level| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", level)) == Some(kind)
+                || coin.bool("IsAllLuckyLevel") == Some(true) {
+                *counts.entry(kind).or_insert(0) += 1;
+            }
+        }
+    }
+    counts
+}
+
+fn apply_reward_buffs(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    buffs: impl Iterator<Item = RelicBuff>,
+    layer: i64,
+    now: i64,
+) -> Result<(), RuleError> {
+    let detail = pkg
+        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
+        .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
+    let mut player = current["player"].take();
+    for buff in buffs {
+        let count = buff.num("count").unwrap_or(1.) as i64;
+        let gold = player["property"]["gold"].as_i64().unwrap_or_default().max(0);
+        let (id, count) = match buff.key.as_str() {
+            "immediate_reward" | "copper_change_reward" => (buff.text("id"), count),
+            "immediate_cost" => {
+                let Some(id) = buff.text("id") else { continue };
+                let cost = immediate_cost(&player, &id, count);
+                (Some(id), -cost)
+            }
+            "secret_into_reward_once" if buff.text("id").as_deref() == Some("rogue_5_copper_buff_U_6_sp") => {
+                let path = &["rlv2", "run", "sky", "copperReveal"];
+                let pending = crate::ext::ext_get_i64(state, path).unwrap_or_default();
+                crate::ext::ext_set_i64(state, path, pending.saturating_add(count))?;
+                continue;
+            }
+            "count_a_extra_b" if buff.text("id_a").as_deref() == Some(GOLD) => {
+                let divisor = buff.num("divisor").unwrap_or(1.).max(1.) as i64;
+                let limit = buff.num("limit_max").unwrap_or(f64::MAX) as i64;
+                (buff.text("id_b"), (gold / divisor).min(limit))
+            }
+            "copper_layer_reward" => (buff.text("id"), layer * count),
+            "convert_a_to_b" => {
+                let Some(source) = buff.text("id_a") else { continue };
+                let available = match source.as_str() {
+                    GOLD => gold,
+                    "rogue_5_hp" => (player["property"]["hp"]["current"].as_i64().unwrap_or(1) - 1).max(0),
+                    _ => continue,
+                };
+                let cost = available.min(buff.num("limit_cost").unwrap_or(f64::MAX) as i64);
+                if cost <= 0 { continue }
+                grant_reward_item(state, pkg, THEME, &detail, &mut player, current,
+                    &json!({"id": source, "count": -cost}), now)?;
+                let per = buff.num("per_a").unwrap_or(1.).max(1.) as i64;
+                (buff.text("id_b"), cost / per * buff.num("per_b").unwrap_or(1.) as i64)
+            }
+            _ => continue,
+        };
+        let Some(id) = id.filter(|_| count != 0) else { continue };
+        if matches!(id.as_str(), "pool_relic_rdm" | "pool_battle_1") {
+            let random = seed(now, THEME, &format!("coin-relic|{id}|{}", next_event_index(state)?));
+            for relic in jiyuan_mechanics::pick_relics(state, &detail, current, false, random, count as usize)? {
+                grant_reward_item(state, pkg, THEME, &detail, &mut player, current,
+                    &json!({"id": relic, "count": 1}), now)?;
+            }
+            continue;
+        }
+        grant_reward_item(
+            state,
+            pkg,
+            THEME,
+            &detail,
+            &mut player,
+            current,
+            &json!({"id": id, "count": count}),
+            now,
+        )?;
+        if id == GOLD {
+            player["property"]["gold"] =
+                json!(player["property"]["gold"].as_i64().unwrap_or(0).max(0));
+        }
+    }
+    current["player"] = player;
+    Ok(())
+}
+
+pub(in crate::rlv2) fn active_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
+    let Some(module) = document(pkg, "Copper") else {
+        return Vec::new();
+    };
+    let coins = records(&module, "CopperData");
+    current
+        .pointer("/module/copper/bag")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|bag| bag.values())
+        .flat_map(|item| {
+            item["id"]
+                .as_str()
+                .and_then(|id| coins.get(id))
+                .into_iter()
+                .flat_map(|coin| coin_buffs(pkg, coin))
+                .filter(move |buff| match buff.text("trig_type").as_deref() {
+                    Some("TAKE_OUT") => drawn(item),
+                    Some("GAIN") => matches!(
+                        buff.key.as_str(),
+                        "node_finish_reward" | "battle_extra_drop" | "node_extra_exp" | "unlock_system"
+                            | "expedition_extra_pool_reward"
+                    ),
+                    _ => false,
+                })
+        })
+        .collect()
+}
+
+pub(in crate::rlv2) fn gain_count(pkg: &Package, current: &Value, id: &str, count: i64) -> i64 {
+    if count <= 0 || !matches!(id, GOLD | "rogue_5_shield" | "rogue_5_population") {
+        return count;
+    }
+    active_buffs(pkg, current).into_iter()
+        .filter(|buff| buff.key == "extra_gain_on_gain_add"
+            && buff.text("id1").as_deref() == Some(id)
+            && buff.text("id2").as_deref() == Some(id))
+        .filter_map(|buff| buff.num("add"))
+        .fold(count, |total, add| total.saturating_add(add as i64))
+}
+
+pub(in crate::rlv2) fn grant_nonbattle_rewards(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    detail: &Record<'_>,
+    current: &mut Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let zone = current["player"]["cursor"]["zone"].as_i64().unwrap_or_default();
+    let key = if super::super::portal::is_sky_zone(current, zone) { "node_sky" } else { "node" };
+    let mut player = current["player"].take();
+    for buff in active_buffs(pkg, current) {
+        if buff.key != "node_finish_reward" || buff.text(key).as_deref() != Some("NOBAT") {
+            continue;
+        }
+        let Some(id) = buff.text("id") else { continue };
+        let count = buff.num("count").unwrap_or(1.0) as i64;
+        grant_reward_item(
+            state, pkg, THEME, detail, &mut player, current, &json!({"id": id, "count": count}), now,
+        )?;
+    }
+    current["player"] = player;
+    Ok(())
+}
+
+pub(in crate::rlv2) fn battle_drops(
+    pkg: &Package,
+    current: &Value,
+    rewards: &mut Vec<Value>,
+) -> Option<usize> {
+    let first = rewards.len();
+    let mut drops = BTreeMap::<String, i64>::new();
+    for buff in active_buffs(pkg, current) {
+        if buff.key == "battle_extra_drop" {
+            if let Some(id) = buff.text("id") {
+                *drops.entry(id).or_default() += buff.num("count").unwrap_or(1.0) as i64;
+            }
+        }
+    }
+    for (id, count) in drops {
+        if count > 0 {
+            rewards.push(json!({
+                "index": rewards.len(),
+                "done": 0,
+                "exDrop": true,
+                "exDropSrc": "COPPER_EXTRA",
+                "items": [{"id": id, "count": count, "sub": 0}],
+            }));
+        }
+    }
+    (first < rewards.len()).then_some(first)
+}
+
+pub(in crate::rlv2) fn stock_coin(
+    detail: &Record<'_>,
+    now: i64,
+    key: &str,
+    normal_only: bool,
+) -> Option<(String, i64)> {
+    stock_coin_options(detail, now, key, normal_only, 1).pop()
+}
+
+pub(in crate::rlv2) fn stock_coin_options(
+    detail: &Record<'_>,
+    now: i64,
+    key: &str,
+    normal_only: bool,
+    count: usize,
+) -> Vec<(String, i64)> {
+    let items = records(detail, "Items");
+    let mut eligible = items
+        .into_iter()
+        .filter_map(|(id, row)| {
+            if !id.starts_with("rogue_5_copper_")
+                || !id.ends_with("_a")
+                || id.starts_with("rogue_5_copper_B_")
+                || !row.bool("CanSacrifice").unwrap_or(false)
+            {
+                return None;
+            }
+            let cost = match row.i64("Rarity")? {
+                2 => 4,
+                3 if !normal_only => 8,
+                4 if !normal_only => 12,
+                _ => return None,
+            };
+            Some((id.to_owned(), cost))
+        })
+        .collect::<Vec<_>>();
+    let mut rng = SeededRng::new(seed(now, THEME, key));
+    (0..count.min(eligible.len()))
+        .map(|_| {
+            let index = rng_below(&mut rng, eligible.len());
+            eligible.swap_remove(index)
+        })
+        .collect()
+}

@@ -385,8 +385,8 @@ fn deliver_subscription(
     }
     let Some(max_days) = package
         .root_record(
-            crate::battle::GAME_DATA_TABLE,
-            crate::battle::GAME_DATA_CLASS,
+            dtnext_rules_core::character::GAME_DATA_TABLE,
+            dtnext_rules_core::character::GAME_DATA_CLASS,
         )
         .and_then(|row| row.i64("MonthlySubRemainTimeLimitDays"))
         .filter(|days| *days >= 30)

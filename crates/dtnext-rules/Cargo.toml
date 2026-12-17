@@ -12,9 +12,9 @@ serde_json = { workspace = true }
 dtnext-data = { path = "../dtnext-data" }
 dtnext-state = { path = "../dtnext-state" }
 tracing = { workspace = true }
-aes = { workspace = true }
-cbc = { workspace = true }
-hex = { workspace = true }
 base64 = { workspace = true }
 rand = { workspace = true }
 zip = { workspace = true }
+dtnext-rules-core = { path = "../dtnext-rules-core" }
+dtnext-rules-base = { path = "../dtnext-rules-base" }
+dtnext-rules-rlv2 = { path = "../dtnext-rules-rlv2" }

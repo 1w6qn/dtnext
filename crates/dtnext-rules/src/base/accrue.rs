@@ -144,7 +144,7 @@ fn accrue_favor_for(
     targets: Vec<i64>,
     forward_only: bool,
 ) -> Result<usize> {
-    let cap = package.map(crate::intimacy::load_max_favor);
+    let cap = package.map(dtnext_rules_core::character::load_max_favor);
     let per_day = constants.basic_favor_per_day.max(0) as f64;
     let per_sec = (per_day / 24.0).max(1.0) / 3600.0;
     let ts_f = ts as f64;

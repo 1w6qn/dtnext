@@ -37,7 +37,7 @@
    - r4：`zone_1_shop`/`default_shop` 全价；`zone_6_shop` 半价（ceil）；`_retainDiscount` 恒为 1。
    - 基价由 type+rarity 决定（见 §4.1），例外：`_double_` 招募券 5、`rogue_3_relic_boss_4a` 1、r4 `recruit_ticket_temp_6` 8、r4 FRAGMENT NORMAL 2/4/6、r4 碎片无统一规则。
 6. **刷新/买卖**（A）：r2 `refreshShop({})` 扣 1 个 `module.dice.count`、不花 gold、`refreshCnt` 1→0、生成 DICE pending，**goods 不变**；等 `diceChoice LEAVE` 才换货（DICE 延迟换货）。r3/r4 是 direct 刷新：gold 不变、`refreshCnt` 1→0、goods 立即换新、无 DICE/module。
-7. **当前实现与抓包有明确偏差**（A 对 B）：`crates/dtnext-rules/src/rlv2.rs:1491-1600` 已有 `build_shop_content`，但折扣店只认 `default_shop`、半价用整数 `cost/2`、`_retainDiscount` 写 0.5；抓包要求 r3 的 `default_shop/zone_6_shop`、r4 的 `zone_6_shop` 半价且 ceil、`_retainDiscount=1`。同时缺 `recycleGoods`、r4 `bank.withdrawLimit`，且 `/rlv2/shopAction`/`/rlv2/refreshShop` 交互端点尚未实现（`generated.rs:1329/1334` 均 `implemented:false`，`contracts/endpoints.json` 无条目）。
+7. **当前实现与抓包有明确偏差**（A 对 B）：`crates/dtnext-rules-rlv2/src/rlv2.rs:1491-1600` 已有 `build_shop_content`，但折扣店只认 `default_shop`、半价用整数 `cost/2`、`_retainDiscount` 写 0.5；抓包要求 r3 的 `default_shop/zone_6_shop`、r4 的 `zone_6_shop` 半价且 ceil、`_retainDiscount=1`。同时缺 `recycleGoods`、r4 `bank.withdrawLimit`，且 `/rlv2/shopAction`/`/rlv2/refreshShop` 交互端点尚未实现（`generated.rs:1329/1334` 均 `implemented:false`，`contracts/endpoints.json` 无条目）。
 8. **建议切片**：S=修正 `build_shop_content` + 数据表校验（无新端点）；M=补 `/rlv2/shopAction`、`/rlv2/refreshShop` 与 r2 DICE 延迟刷新；L=动态折扣/变体店/r4 recycleGoods/bank/精确 RNG。§8 给出成本。
 
 ## 1. 取证范围与文件
@@ -296,7 +296,7 @@ PC 2.7.91 离店后在原格再次点击行商，会发送仅含当前格的 `/r
 
 ### 7.1 已有部分
 
-- `crates/dtnext-rules/src/rlv2.rs:1491-1600` `build_shop_content`：moveTo 落点生成 BATTLE_SHOP。
+- `crates/dtnext-rules-rlv2/src/rlv2.rs:1491-1600` `build_shop_content`：moveTo 落点生成 BATTLE_SHOP。
   - `:1506-1516`：节点 attach 非空 → `default_shop`，否则 `zone_<zone>_shop`；`half = id == "default_shop"`。
   - `:1523-1540` 基价：ticket4、relic8、tool8、relic8、relic12、r3 relic16、vision12、totem8、boss1、奖励额外 relic8；与抓包基价大部分一致（A 对 B）。
   - `:1547-1556` 半价：`price=cost/2`（整数除），`_retainDiscount=0.5`。

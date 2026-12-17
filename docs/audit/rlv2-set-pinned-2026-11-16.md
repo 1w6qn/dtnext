@@ -21,7 +21,7 @@
 
 ## 实现落点
 
-- 规则：`crates/dtnext-rules/src/rlv2.rs` `set_pinned`。
+- 规则：`crates/dtnext-rules-rlv2/src/rlv2.rs` `set_pinned`。
 - 契约：新增 `string-or-null` body 字段能力，生成 `Option<String>` 请求字段；缺失 id
   为 400，显式 null 为合法取消。
 - shard：`Rlv2SetPinned`，WAL `op=258`，worker/replay 统一调用规则函数。

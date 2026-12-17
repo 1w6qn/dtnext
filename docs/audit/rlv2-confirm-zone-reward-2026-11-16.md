@@ -23,7 +23,7 @@
 
 - 状态层：`crates/dtnext-state/src/lib.rs` 新增 `remove_value_with_delta`；下一次 delta
   会把删除路径投影为官方 `deleted` 形状，完整 `current.player` 由 forced delta 下发。
-- 规则：`crates/dtnext-rules/src/rlv2.rs:confirm_zone_reward`。只删除指定
+- 规则：`crates/dtnext-rules-rlv2/src/rlv2.rs:confirm_zone_reward`。只删除指定
   `zoneReward[itemType]`、把 `state` 置 `WAIT_MOVE`，保留其它奖励 key、pending、
   cursor、trace、inventory 与 outer。
 - shard：`Rlv2ConfirmZoneReward`，WAL `op=260`，worker 与 replay 均已接入。

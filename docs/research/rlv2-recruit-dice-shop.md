@@ -1,6 +1,6 @@
 # rlv2 招募 / 骰子 / 商店等交互端点取证
 
-> **当前对照（2026-12-09）**：下文的「TAKE_OUT 尚未接入」是历史判断；当前[通宝规则](../../crates/dtnext-rules/src/rlv2/jiyuan/copper.rs)已有投出状态筛选和战斗 `change_reward` 入口，不等于逐件实测或概率已校准。
+> **当前对照（2026-12-09）**：下文的「TAKE_OUT 尚未接入」是历史判断；当前[通宝规则](../../crates/dtnext-rules-rlv2/src/rlv2/jiyuan/copper.rs)已有投出状态筛选和战斗 `change_reward` 入口，不等于逐件实测或概率已校准。
 
 > task-136（只读调研）。唯一写入：本文件。取证日期：2026-11-13。
 > 证据分级：**[抓包]** D:/develop/DoctorateTs/reference/tmp 官方请求/响应；**[读码]** DoctorateTs 参考实现/本仓 Rust；**[内容包]** roguelike_topic_table.json；**[CS]** 客户端类注解；**[推断]** 外推；**[WEAK]** 单源、样本矛盾或不足。
@@ -469,7 +469,7 @@ scene={id,choices:{choiceId:1},choiceAdditional:{choiceId:{rewards:[]}},independ
 
 - 契约：contracts/endpoints.json 每条需 service/path/request/response/body/handler/auth/response_layout；status=200、envelope=delta（gameSettle 的 game/outer 用 response_layout 顶层字段）。生成后 generated.rs 才有 ServiceCode/TypeMapping；**不能手改 generated.rs**。
 - net：crates/dtnext-net/src/server.rs 按 handler 名注册；新路由要加 Handler 枚举分支、严格 body 解析（select 数组、nodeIndex 可 null、theme/rewards）。
-- rules：crates/dtnext-rules/src/rlv2.rs 已具备复用件——build_shop_content:1494、take_shop_item:1602、gain_recruit_ticket:3346、module_state:2969、dice_predefine_count:3100、dice_event_content:3879、next_event_index:1930、pending_event:3153、ensure_outer_theme:2455、grant_reward_item:3400。
+- rules：crates/dtnext-rules-rlv2/src/rlv2.rs 已具备复用件——build_shop_content:1494、take_shop_item:1602、gain_recruit_ticket:3346、module_state:2969、dice_predefine_count:3100、dice_event_content:3879、next_event_index:1930、pending_event:3153、ensure_outer_theme:2455、grant_reward_item:3400。
 - shard：crates/dtnext-shard/src/lib.rs 加请求变体/分发/响应构造；规则函数只拿 state/package/now，不在 shard 里写业务。
 
 ### 5.2 WAL 编号与重放

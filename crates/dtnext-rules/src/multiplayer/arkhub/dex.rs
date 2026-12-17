@@ -8,7 +8,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{RuleError, SeededRng, WorkshopRng};
+use dtnext_rules_core::{RuleError, random::{SeededRng, RandomSource}};
 
 mod play;
 use play::*;

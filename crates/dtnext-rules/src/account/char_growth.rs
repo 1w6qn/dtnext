@@ -1,5 +1,7 @@
 //! 干员升级、精英化与直升券。业务拒绝时仍返回 2xx 和空增量。
 use dtnext_data::Package;
+pub(crate) use dtnext_rules_core::character::official_skills;
+pub use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -13,8 +15,6 @@ use crate::RuleError;
 
 pub(crate) const AMIYA_CASTER: &str = "char_002_amiya";
 
-pub const GAME_DATA_TABLE: &str = "gamedata_const";
-pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
 pub const ITEM_TABLE: &str = "item_table";
 pub const ITEMS_CONTAINER: &str = "Items";
 pub const EXP_ITEMS_CONTAINER: &str = "ExpItems";
@@ -164,33 +164,6 @@ fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) 
         .and_then(|ch| ch.to_digit(10))
         .map(|digit| digit as i64 - 1 == rarity)
         .unwrap_or(false)
-}
-
-/// 技能官方解锁表（skillId + 解锁所需精英阶段）。
-pub(crate) fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
-    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
-        return Vec::new();
-    };
-    let Some(skills) = record.list("Skills") else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for index in 0..skills.len() {
-        let Some(skill) = skills.table(index) else {
-            continue;
-        };
-        let Some(skill_id) = skill.str("SkillId") else {
-            continue;
-        };
-        let phase = skill
-            .table("InitialUnlockCond")
-            .or_else(|| skill.table("UnlockCond"))
-            .and_then(|cond| cond.i64("Phase"))
-            .unwrap_or(0)
-            .max(0);
-        out.push((skill_id.to_string(), phase));
-    }
-    out
 }
 
 /// 按内容表顺序补齐技能并更新解锁状态，保留已有专精进度。

@@ -212,7 +212,7 @@ REROLL 后的 response494（同一 index `e_57`）：
   - group21 ≈ group3（BEST VIRTUE / BAD mutation）
   - group22 ≈ group4（BEST VIRTUE / BAD mutation / class0 two-mutation）
 - 推断：san 四档 → group1-4；CHALLENGE/深海模式同样四档 → group19-22（offset +18）。证据只有两局各一条样本，**不能区分**是 CHALLENGE 模式还是 `rogue_2_challenge_07` 预设特有；需更多 run 抓包验证（C）。
-- 现有仓库已保存 `rlv2.current.game.mode` / `modeGrade` / `predefined`（`crates/dtnext-rules/src/rlv2.rs:220-245`），有足够信息在实现时选择 1-4 或 19-22。
+- 现有仓库已保存 `rlv2.current.game.mode` / `modeGrade` / `predefined`（`crates/dtnext-rules-rlv2/src/rlv2.rs:220-245`），有足够信息在实现时选择 1-4 或 19-22。
 
 **(c) 选项/节点组（diceChoices）** — A/B
 
@@ -279,7 +279,7 @@ REROLL 后的 response494（同一 index `e_57`）：
 - 同族实现模板：`crates/dtnext-shard/src/lib.rs:12461-12482`（`rlv2_select_choice`）、`generated.rs:9335-9341`（`rlv2_select_choice_body`）。diceChoice 只需 `playerDataDelta`，不需要 `items`。
 - WAL：新增 handler 必须记一个 OP；参考同族 `OP_RLV2_SELECT_CHOICE` 的 live 写日志 + replay 分支。漏掉会导致 kill -9 后 pending 回滚。
 
-### 5.2 现有 DICE 生成是占位（`crates/dtnext-rules/src/rlv2.rs:3875-3934`）
+### 5.2 现有 DICE 生成是占位（`crates/dtnext-rules-rlv2/src/rlv2.rs:3875-3934`）
 
 具体问题：
 
@@ -302,7 +302,7 @@ REROLL 后的 response494（同一 index `e_57`）：
 ### 6.1 S（约 1 个切片，净增 180-280 行）
 
 - `contracts/endpoints.json` 增加 `rlv2/diceChoice`：request `RoguelikeDiceChoiceRequest`，response `RoguelikeDiceChoiceResponse`，envelope `delta`，body 一个 `choice:string,required`，response_layout 仅 `playerDataDelta`（+可选 `pushMessage`）；跑 `cargo xtask contract` 重新生成。
-- `crates/dtnext-rules/src/rlv2.rs`：新增 `dice_choice()`：
+- `crates/dtnext-rules-rlv2/src/rlv2.rs`：新增 `dice_choice()`：
   - 找 pending[0] 的 DICE；`LEAVE` 与 `REROLL` 分支；
   - REROLL：校验 `rerollCount>0`、`module.dice.count>0`；`count-1`；旧 result push 到 `_history`；同组重投；同 index；`rerollCount-1`；状态保持 `PENDING`；
   - LEAVE：应用 `result.mutation`（charBuff）与 `result.reward`（复用 `grant_reward_item`）；移除 pending；按剩余 pending 设 `PENDING/WAIT_MOVE`。

@@ -50,10 +50,10 @@
 
 - 时间差分段：`crates/dtnext-rules/src/base/accrue/elapsed.rs`；下一技能/暖机/订单/线索/招募边界会被选为推进边界。
 - 心情与中枢投影：`crates/dtnext-rules/src/base/mood.rs`；宿舍目标、全局恢复、心情消耗、控制中枢全局系数在此汇总。
-- 房间速率与跨设施条件：`crates/dtnext-rules/src/base/room_speed.rs`；制造、贸易、发电、人力、训练及中枢回灌均从这里进入房间 `buff`。
+- 房间速率与跨设施条件：`crates/dtnext-rules-base/src/room_speed.rs`；制造、贸易、发电、人力、训练及中枢回灌均从这里进入房间 `buff`。
 - 会客室搜集与倾向：`crates/dtnext-rules/src/base/clue.rs`、`crates/dtnext-rules/src/base/clue/tendency.rs`；速度条件与倾向概率是两条不同证据链。
 - 加工站结算：`crates/dtnext-rules/src/base/workshop_synth.rs`；房间展示投影：`crates/dtnext-rules/src/base/workshop.rs`。
-- 资源点产出与跨设施消费池：`crates/dtnext-rules/src/base/resource_points.rs`；转换关系由有类型的 `ResourceConversion` 表示并按依赖顺序投影。
+- 资源点产出与跨设施消费池：`crates/dtnext-rules-base/src/resource_points.rs`；转换关系由有类型的 `ResourceConversion` 表示并按依赖顺序投影。
 - 回收站：`crates/dtnext-rules/src/base/recycle.rs`；使用内容包池和稳定抽样，但仍有 `TargetTags` 与额外池边界未校准。
 
 ## 仍未闭合的范围

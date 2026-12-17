@@ -154,7 +154,7 @@ pub(super) fn end(
         return Err(RuleError::bad_request("灰蕈迷境战报无效"));
     }
     if let Some(receipt) = &run.meta.last_battle {
-        if crate::battle::report::decrypt_battle_data(data, receipt.login_time)
+        if dtnext_rules_core::report::decrypt_battle_data(data, receipt.login_time)
             .is_ok_and(|report| report["battleId"] == receipt.id)
         {
             return Ok(receipt.response.clone());
@@ -166,7 +166,7 @@ pub(super) fn end(
         .battle
         .take()
         .ok_or_else(|| RuleError::bad_request("缺少灰蕈迷境作战凭证"))?;
-    let report = crate::battle::report::decrypt_battle_data(data, active.login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(data, active.login_time)
         .map_err(|_| RuleError::bad_request("灰蕈迷境战报解码失败"))?;
     if report["battleId"] != active.id {
         return Err(RuleError::bad_request("战报与当前灰蕈迷境作战不匹配"));

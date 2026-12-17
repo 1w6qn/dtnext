@@ -86,7 +86,7 @@ impl<'a> Setup<'a> {
         if gain <= 0 {
             return Ok(());
         }
-        let cap = Some(crate::intimacy::load_max_favor(package));
+        let cap = Some(dtnext_rules_core::character::load_max_favor(package));
         for inst in crate::battle::squad_inst_ids(squad) {
             let inst = inst.to_string();
             let points = battle_favor(state, self.group, &inst, gain);

@@ -17,9 +17,7 @@ anyhow = { workspace = true }
 rand = { workspace = true }
 tracing = { workspace = true }
 dtnext-config = { path = "../dtnext-config" }
-dtnext-clock = { path = "../dtnext-clock" }
 dtnext-ops = { path = "../dtnext-ops" }
-dtnext-capture = { path = "../dtnext-capture" }
 dtnext-plugins = { path = "../dtnext-plugins" }
 dtnext-match = { path = "../dtnext-match" }
 dtnext-contract = { path = "../dtnext-contract", features = ["routes"] }

@@ -187,7 +187,7 @@ pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> R
     if owned.is_empty() { return Ok(()) }
     seed_special_operator(state, pkg, &owned)?;
     let totals: std::collections::BTreeMap<_, _> = owned.iter()
-        .map(|id| (id, crate::rlv2::training::training_progress(state, id))).collect();
+        .map(|id| (id, crate::rlv2::training_progress(state, id))).collect();
     for meta in &special_operator_missions(pkg).training {
         let Some(total) = totals.get(&meta.mission_group) else { continue };
         if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE || !conditions_met(state, pkg, meta) {

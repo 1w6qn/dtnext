@@ -22,17 +22,13 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use dtnext_data::Package;
+pub use dtnext_rules_core::character::{load_max_favor, DEFAULT_MAX_FAVOR};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::RuleError;
 
-/// `favor_table` 根记录类名（字段 `MaxFavor`，官方 25570）。
-const FAVOR_TABLE: &str = "favor_table";
-const FAVOR_ROOT_CLASS: &str = "clz_Torappu_FavorTable";
-/// 信赖上限缺省值（官方 `FavorTable.maxFavor`）。
-pub const DEFAULT_MAX_FAVOR: i64 = 25570;
 /// 旧 WAL 的固定领取基准分母（参考实现 `basicFavorPerDay / 60`）。
 const FAVOR_PER_GAIN_DIVISOR: f64 = 60.0;
 
@@ -55,16 +51,6 @@ pub fn favor_bubbles_enabled(state: &mut PlayerState) -> bool {
 /// 游标取 `now - 1`，使恰在 04:00/16:00 的首次同步仍能生成该边界的气泡。
 pub fn enable_favor_bubbles(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     ext_set_i64(state, BUBBLES, now.saturating_sub(1)).map(|_| ())
-}
-
-/// 从内容包读信赖上限（缺表/缺字段回退 25570）。
-pub fn load_max_favor(package: &Package) -> i64 {
-    let Some(root) = package.root_record(FAVOR_TABLE, FAVOR_ROOT_CLASS) else {
-        return DEFAULT_MAX_FAVOR;
-    };
-    root.i64("MaxFavor")
-        .filter(|value| *value > 0)
-        .unwrap_or(DEFAULT_MAX_FAVOR)
 }
 
 /// 单次领取的信赖点数（`round(basicFavorPerDay / 60)`，下限 1）。

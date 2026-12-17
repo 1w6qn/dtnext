@@ -24,13 +24,13 @@
 
 ## 实现落点
 
-- 规则：`crates/dtnext-rules/src/rlv2.rs:2367` `shop_battle_start`。
-- 商店战未结算门禁：`crates/dtnext-rules/src/rlv2.rs:1743`，由
+- 规则：`crates/dtnext-rules-rlv2/src/rlv2.rs:2367` `shop_battle_start`。
+- 商店战未结算门禁：`crates/dtnext-rules-rlv2/src/rlv2.rs:1743`，由
   `shopAction`、`refreshShop`、`bankPut`、`bankWithdraw` 共用；存在
   `BATTLE`/`BATTLE_REWARD` 时静默 no-op，防止提前零价拿货。
 - 战后回到商店：`finish_battle_reward` 移除奖励后若仍剩 `BATTLE_SHOP`，state
   保持 `PENDING` 而不是错误进入 `WAIT_MOVE`。
-- 商店关卡由 [map.rs](../../crates/dtnext-rules/src/rlv2/map.rs) 的 `shop_stages` 和 `shop_stage` 分配。国服内容包 `690cf020` 中水月、萨米、萨卡兹、界园按第 4 层切换关卡。四主题胜利后原店保留免费货架，本局后续普通商店按 `run.wonStages` 关闭服务。
+- 商店关卡由 [map.rs](../../crates/dtnext-rules-rlv2/src/rlv2/map.rs) 的 `shop_stages` 和 `shop_stage` 分配。国服内容包 `690cf020` 中水月、萨米、萨卡兹、界园按第 4 层切换关卡。四主题胜利后原店保留免费货架，本局后续普通商店按 `run.wonStages` 关闭服务。
 - shard：`Rlv2ShopBattleStart`、WAL `op=256`、worker 与 replay 分支
   （`crates/dtnext-shard/src/lib.rs:14212`、`:15129`；常量在
   `crates/dtnext-shard/src/persist.rs:1277`）。

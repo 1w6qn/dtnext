@@ -16,7 +16,7 @@ impl ProfessionMasks {
             let masks: BTreeMap<_, _> = (0..i64::BITS - 1)
                 .filter_map(|bit| {
                     let mask = 1i64 << bit;
-                    Some((crate::quest::profession_from_mask(package, mask)?, mask))
+                    Some((dtnext_rules_core::character::profession_from_mask(package, mask)?, mask))
                 })
                 .collect();
             let actors = [(CHARACTER_TABLE, CHARS_CONTAINER), (CHAR_PATCH_TABLE, "PatchChars")]
@@ -24,7 +24,7 @@ impl ProfessionMasks {
                 .filter_map(|(table, field)| package.keys(table, field))
                 .flatten()
                 .filter_map(|id| {
-                    let name = crate::quest::char_profession(package, &id)?;
+                    let name = dtnext_rules_core::character::char_profession(package, &id)?;
                     Some((id, *masks.get(name.as_str())?))
                 })
                 .collect();

@@ -6,7 +6,7 @@
 
 > 实施状态（第一百七十二切片）：本文件的调研已部分落地——`/rlv2/createGame`、`chooseInitialRelic`、`chooseInitialRecruitSet`、`giveUpGame` 已实现（rules `rlv2.rs` + WAL op 214-217），`finishEvent` 与地图生成留第一百七十三切片；口径见 `docs/research/rlv2-slice1-behavior.md` 与 README 第一百七十二切片。
 
-> **实施状态（第一百七十五切片）**：`/rlv2/finishEvent` 已实现（`crates/dtnext-rules/src/rlv2_map.rs` 六主题 zone1 生成 + `rlv2.rs` `finish_event` 状态机 + WAL op218）。实现口径与本文 §11 的取证一致：zone 键 `"1"`/`index=1`、节点 `index=x*100+y`、字段白名单、rogue_3 非起点 `type=256+visibility`、rogue_3 进层停在 `PENDING + PREDICT`。**注意**：抓包与参考实现在 zone1 列数上冲突（官方 rogue_1 6 列 13 节点 vs TS 4 列），实现按抓包；`record`/`module`/`innerMission`/`population.cost` 未写（WEAK），详见 `docs/audit/rlv2.md` 细节 5。
+> **实施状态（第一百七十五切片）**：`/rlv2/finishEvent` 已实现（`crates/dtnext-rules-rlv2/src/rlv2_map.rs` 六主题 zone1 生成 + `rlv2.rs` `finish_event` 状态机 + WAL op218）。实现口径与本文 §11 的取证一致：zone 键 `"1"`/`index=1`、节点 `index=x*100+y`、字段白名单、rogue_3 非起点 `type=256+visibility`、rogue_3 进层停在 `PENDING + PREDICT`。**注意**：抓包与参考实现在 zone1 列数上冲突（官方 rogue_1 6 列 13 节点 vs TS 4 列），实现按抓包；`record`/`module`/`innerMission`/`population.cost` 未写（WEAK），详见 `docs/audit/rlv2.md` 细节 5。
 ## 0. 摘要
 
 - 路由实际 64 条（任务描述 45 条为估算）；其中 24 条有业务实现，40 条是空桩（38 条 return {},202 + 2 条 return {}）。

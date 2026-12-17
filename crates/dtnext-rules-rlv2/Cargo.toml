@@ -1,0 +1,16 @@
+[package]
+name = "dtnext-rules-rlv2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtnext-json = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+dtnext-data = { path = "../dtnext-data" }
+dtnext-state = { path = "../dtnext-state" }
+base64 = { workspace = true }
+dtnext-rules-core = { path = "../dtnext-rules-core" }
+zip.workspace = true
+tracing.workspace = true

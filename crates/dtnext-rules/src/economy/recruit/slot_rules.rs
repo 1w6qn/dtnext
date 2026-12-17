@@ -54,7 +54,7 @@ fn load(package: &Package, bytes: &[u8]) -> Result<Option<RecruitSlotRules>, Str
     for gate in &policy.slots {
         match gate {
             Gate::StagePassed { id } => {
-                if package.record(crate::battle::STAGE_TABLE, crate::battle::STAGES_CONTAINER, id).is_none() {
+                if package.record(dtnext_rules_core::stage::STAGE_TABLE, dtnext_rules_core::stage::STAGES_CONTAINER, id).is_none() {
                     return Err(format!("unknown recruitment prerequisite stage: {id}"));
                 }
             }

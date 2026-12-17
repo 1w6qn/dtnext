@@ -14,7 +14,7 @@ use dtnext_contract::handler::Account::OnlineLoginout;
 use dtnext_contract::handler::{Arkhub, Multiplay};
 use dtnext_contract::handler::Payments;
 use dtnext_contract::{PostRoute, Route};
-use dtnext_clock::Clock;
+use dtnext_config::clock::Clock;
 use dtnext_shard::{PlayerOperation, ShardResult};
 
 use crate::state::ServerState;

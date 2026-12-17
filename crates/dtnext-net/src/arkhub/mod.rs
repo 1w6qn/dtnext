@@ -15,7 +15,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use dtnext_clock::Clock;
+use dtnext_config::clock::Clock;
 use dtnext_shard::ShardResult;
 use dtnext_shard::player_ops::arkhub::ArkhubCommand;
 use rand::{rngs::OsRng, RngCore};

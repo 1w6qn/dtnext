@@ -484,7 +484,7 @@ pub(super) fn command(
     battle_id: &str,
 ) -> Result<Value, RuleError> {
     let mut run = Run::read(state)?.ok_or_else(|| invalid("没有进行中的卫戍模拟"))?;
-    let login_time = crate::battle::report::login_time_of(state);
+    let login_time = dtnext_rules_core::report::login_time_of(state);
     let result = match action {
         "battleStart" => {
             let pending = run.pending.get_or_insert_with(|| PendingBattle {
@@ -534,12 +534,12 @@ fn decrypt(
     if now < pending.start_ts || data.is_empty() {
         return Err(invalid("卫戍战报时间无效"));
     }
-    let report = crate::battle::report::decrypt_battle_data(data, login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .or_else(|error| {
             if login_time == pending.login_time {
                 return Err(error);
             }
-            crate::battle::report::decrypt_battle_data(data, pending.login_time)
+            dtnext_rules_core::report::decrypt_battle_data(data, pending.login_time)
         })
         .map_err(|_| invalid("卫戍战报解密失败"))?;
     if report["battleId"] != pending.id {

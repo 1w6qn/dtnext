@@ -2,8 +2,8 @@
 //!
 //! 调用方传入内容包、配置、玩家状态和业务时间。
 
-/// 启动时装配的单个配置分区，键已去掉分区前缀。
-pub type ConfigBlobs = std::collections::BTreeMap<String, Vec<u8>>;
+pub use dtnext_rules_core::{ConfigBlobs, RuleError, reset};
+use dtnext_rules_core::{calendar, random};
 
 /// 分片向规则借出的候选玩家。状态访问限于规则 crate，提交由分片负责。
 pub struct PlayerEdit<'a> {
@@ -16,10 +16,7 @@ impl<'a> PlayerEdit<'a> {
     }
 }
 
-mod calendar;
 pub mod ext;
-mod random;
-pub mod reset;
 pub mod rlv2;
 pub mod save_repair;
 pub mod mail;
@@ -384,62 +381,3 @@ pub use workshop_synth::{
     ItemInfo, SeededRng, SynthesisOutcome, SynthesisPlan, UnlockRoom, UnlockStage, WorkshopFormula,
     WorkshopProbContext, WorkshopRng,
 };
-
-/// 规则错误：映射到旧实现的三层错误响应（GameError → 400 + code，内部错误 → 500）。
-#[derive(Debug, Clone)]
-pub enum RuleError {
-    /// 客户端可纠正的错误（物品不足、参数非法等）→ HTTP 400 + BAD_REQUEST
-    BadRequest(String),
-    /// 服务端内部错误（数据损坏等）→ HTTP 500 + INTERNAL_ERROR
-    Internal(String),
-}
-
-impl RuleError {
-    pub fn bad_request(msg: impl Into<String>) -> Self {
-        Self::BadRequest(msg.into())
-    }
-
-    pub fn internal(msg: impl Into<String>) -> Self {
-        Self::Internal(msg.into())
-    }
-
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::BadRequest(_) => 400,
-            Self::Internal(_) => 500,
-        }
-    }
-
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::BadRequest(_) => "BAD_REQUEST",
-            Self::Internal(_) => "INTERNAL_ERROR",
-        }
-    }
-
-    pub fn message(&self) -> &str {
-        match self {
-            Self::BadRequest(msg) | Self::Internal(msg) => msg,
-        }
-    }
-}
-
-impl std::fmt::Display for RuleError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.code(), self.message())
-    }
-}
-
-impl std::error::Error for RuleError {}
-
-impl From<anyhow::Error> for RuleError {
-    fn from(err: anyhow::Error) -> Self {
-        Self::Internal(err.to_string())
-    }
-}
-
-impl From<serde_json::Error> for RuleError {
-    fn from(err: serde_json::Error) -> Self {
-        Self::Internal(err.to_string())
-    }
-}

@@ -390,7 +390,7 @@ fn valid_pending(
     pending.version == 2
         && pending.kind == PENDING_V1
         && pending.season_id == tables.v1_season_id()
-        && pending.login_time == crate::battle::report::login_time_of(state)
+        && pending.login_time == dtnext_rules_core::report::login_time_of(state)
         && pending.ts <= now
         && pending.ts.saturating_add(ONE_DAY_SECONDS) > now
         && (pending.stage_kind != StageKind::Temporary
@@ -419,7 +419,7 @@ pub fn v1_battle_start_live(
         .transpose()?
         .unwrap_or(StageKind::Permanent);
     let selection = selection(tables, data, season, now, stage_id, kind)?;
-    let login_time = crate::battle::report::login_time_of(state);
+    let login_time = dtnext_rules_core::report::login_time_of(state);
     discard_obsolete_pending(state, tables, now)?;
     if ext_get(state, &["crisis", "v2Pending"]).is_some_and(|p| !p.is_null())
         || ext_get(state, &["crisis", "v1Pending"]).is_some_and(|p| !p.is_null())
@@ -530,7 +530,7 @@ pub fn v1_battle_finish_live(
     let previous = ext_get(state, &["crisis", "v1Finished"]);
     if let Some(receipt) = previous.as_ref() {
         let login_time = json_i64(receipt, "loginTime");
-        if crate::battle::report::decrypt_battle_data(battle_data, login_time).is_ok_and(|report| {
+        if dtnext_rules_core::report::decrypt_battle_data(battle_data, login_time).is_ok_and(|report| {
             report["battleId"].as_str() == receipt["battleId"].as_str()
                 && receipt["battleId"].is_string()
                 && report["completeState"].as_i64() == receipt["rank"].as_i64()
@@ -543,7 +543,7 @@ pub fn v1_battle_finish_live(
         .and_then(|value| serde_json::from_value(value).ok())
         .filter(|pending| valid_pending(state, tables, now, pending))
         .ok_or_else(|| RuleError::bad_request("危机合约 V1 没有可结算的战斗凭证"))?;
-    let report = crate::battle::report::decrypt_battle_data(battle_data, pending.login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(battle_data, pending.login_time)
         .map_err(|_| RuleError::bad_request("危机合约 V1 战斗数据解密失败"))?;
     if report["battleId"].as_str() != Some(&pending.battle_id) {
         return Err(RuleError::bad_request("危机合约 V1 战斗标识不匹配"));

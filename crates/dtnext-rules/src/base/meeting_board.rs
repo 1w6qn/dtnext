@@ -505,7 +505,7 @@ pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> usize
         return BASE;
     };
     let base = package
-        .root_record(crate::battle::GAME_DATA_TABLE, crate::battle::GAME_DATA_CLASS)
+        .root_record(dtnext_rules_core::character::GAME_DATA_TABLE, dtnext_rules_core::character::GAME_DATA_CLASS)
         .and_then(|row| row.i64("BaseMaxFriendNum"))
         .and_then(|value| usize::try_from(value).ok())
         .filter(|value| *value > 0)

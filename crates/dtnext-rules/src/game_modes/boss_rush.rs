@@ -18,7 +18,7 @@ use crate::medal_progress::{record_battle_stats, stat_number, BattleMedalStats};
 use crate::mission::{
     record_boss_rush_battle, refresh_boss_rush_missions, BossRushBattleMissionCtx,
 };
-use crate::battle::report::{
+use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
 use crate::{quest, GrantedItem, RuleError};

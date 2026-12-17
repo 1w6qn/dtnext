@@ -53,7 +53,7 @@
 
 拟合结果采用可抽成员表和少量分组权重，而不是把每件物品的观测次数当作权重。藏品按来源与内容包的稀有度分组；零件再区分加工品、概念物和自然物。组内每件物品等权；同组成员越多，组的合计权重越高。抽取前先应用现有解锁、已持有和来源限制，多选无放回。若该来源没有可比的观测，按候选等权，而不是借用别的来源的概率。
 
-同一来源的本体观测按游戏 ID 对齐，难度变体合并到同一基础藏品。先按组累计命中次数，再按组内成员数折算单件权重。把总有效样本近似取为报告中的局数、样本数及匹配命中数的较小值（有哪个用哪个），避免一局多次发放被当成多场独立证据。另加相当于 30 次等权抽取的平滑，对小样本向等权收缩。最大单件权重归一到 100，其余四舍五入且至少为 1。具体参数见 [分组权重 JSON](../../crates/dtnext-rules/src/rlv2/blackstream/reward_pools_v1.json)。
+同一来源的本体观测按游戏 ID 对齐，难度变体合并到同一基础藏品。先按组累计命中次数，再按组内成员数折算单件权重。把总有效样本近似取为报告中的局数、样本数及匹配命中数的较小值（有哪个用哪个），避免一局多次发放被当成多场独立证据。另加相当于 30 次等权抽取的平滑，对小样本向等权收缩。最大单件权重归一到 100，其余四舍五入且至少为 1。具体参数见 [分组权重 JSON](../../crates/dtnext-rules-rlv2/src/rlv2/blackstream/reward_pools_v1.json)。
 
 | 来源 | 本体观测 | 单件权重拟合示例 |
 | --- | ---: | --- |
@@ -77,5 +77,5 @@ PC 2.7.91 的内容表为古地树实配置了三次 `pool_small_gift`。2025-01
 
 「申请授权」页允许个人分析、引用网站数据，公开发布时需注明路标档案馆。团队项目、程序或盈利项目使用数据应向 `contact@mail.lubiao.wiki` 发邮件申请，列明使用主体、范围、项目说明、传播形式及是否盈利。本次未查到通用的数据再分发许可或站点源码许可证。 [站方授权说明](https://www.lubiao.wiki/request) · [开发者与联络方式](https://www.lubiao.wiki/about)
 
-- 路标档案馆适合补查内容包未给出的问题，例如池成员候选、地图构造、节点分布及事件分支。在仓库中，黑流地图构造支撑了余径几何，2026-10-25 的发布汇总是黑流 `pools.json` 的成员基线，其中 `pool_small_gift` 的 31 种成员和 381 次观测来源于站方本体统计。需要核对 ID、效果或客户端契约时，回到对应版本的内容包、客户端 DTO、PRTS 与实包。 [集成战略调研](rlv2-meta-flow.md) · [仓库池数据](../../crates/dtnext-rules/src/rlv2/blackstream/relics/pools.json) · [黑流地图构造](https://www.lubiao.wiki/mechanisms/map-constructions/rogue_6) · [黑流藏品池](https://www.lubiao.wiki/pools/rogue_6)
+- 路标档案馆适合补查内容包未给出的问题，例如池成员候选、地图构造、节点分布及事件分支。在仓库中，黑流地图构造支撑了余径几何，2026-10-25 的发布汇总是黑流 `pools.json` 的成员基线，其中 `pool_small_gift` 的 31 种成员和 381 次观测来源于站方本体统计。需要核对 ID、效果或客户端契约时，回到对应版本的内容包、客户端 DTO、PRTS 与实包。 [集成战略调研](rlv2-meta-flow.md) · [仓库池数据](../../crates/dtnext-rules-rlv2/src/rlv2/blackstream/relics/pools.json) · [黑流地图构造](https://www.lubiao.wiki/mechanisms/map-constructions/rogue_6) · [黑流藏品池](https://www.lubiao.wiki/pools/rogue_6)
 - 观测频次适用于对应的主题和版本。卫戍协议月报的「盟约」下半隐秘核心样本仍无法确认仓库所缺的 `V3_1` 边界。[卫戍协议调研](stronghold-spec.md) · [卫戍实测](https://www.bilibili.com/video/BV1eLXXBqEgF/)

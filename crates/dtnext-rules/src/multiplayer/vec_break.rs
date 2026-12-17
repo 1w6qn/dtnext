@@ -19,7 +19,7 @@ use crate::medal_progress::{
     record_battle_stats, settle_activity_medal_group, settle_ungrouped_activity_medals,
     stat_number, BattleMedalStats,
 };
-use crate::battle::report::{
+use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
 use crate::RuleError;

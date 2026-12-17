@@ -35,7 +35,7 @@ pub struct ManageContext<B: Backend> {
     pub console: bool,
     pub catalog: Catalog,
     pub lua_console_game_port: Option<u16>,
-    pub clock: dtnext_clock::Clock,
+    pub clock: dtnext_config::clock::Clock,
 }
 
 impl<B: Backend> ManageContext<B> {
@@ -58,7 +58,7 @@ impl<B: Backend> ManageContext<B> {
             console,
             catalog: Catalog::default(),
             lua_console_game_port: None,
-            clock: dtnext_clock::Clock::new(None),
+            clock: dtnext_config::clock::Clock::new(None),
         }
     }
 

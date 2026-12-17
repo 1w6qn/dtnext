@@ -5,7 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::RuleError;
-use crate::battle::report::{decrypt_battle_data, report_fields};
+use dtnext_rules_core::report::{decrypt_battle_data, report_fields};
 use crate::mission::{BattleMissionCtx, on_battle_finish};
 
 pub mod act3d0;

@@ -5,7 +5,7 @@
 > **当前对照（2026-12-09）**：以下切片统计有历史口径。`gameSettle` 已接且有隔离结算记录，界园 TAKE_OUT 已有状态与改券入口，傀影已有基础金币奖励；四类未接 Push 与现存证据见[复核索引](../roadmap.md#文档未接项复核)。
 
 > 范围：集成战略已实现路由的行为审计。2026-11-23 新增助战列表、助战招募、存票与取票四条招募券操作，见细节 18。机制按 PRTS Wiki《集成战略》r448680（2026-11-08）校核；助战招募抓包 response102 含 `chars` 与 `playerDataDelta`，优先于反编译类的 delta-only 形状；本次未执行真实客户端回归。
-> 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`、切片176 `tmp/s178/probe.mjs` 43 断言、切片177 `tmp/s179/probe.mjs` 90 断言、切片178 `tmp/s181/probe.mjs` 37 断言、切片181 `tmp/s182/probe.mjs` 94 断言、切片182 `tmp/s183/probe.mjs` 66 断言、切片183 `tmp/s184/probe.mjs` 71 断言、切片186 `tmp/s187/probe.mjs` 109 断言。
+> 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules-rlv2/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`、切片176 `tmp/s178/probe.mjs` 43 断言、切片177 `tmp/s179/probe.mjs` 90 断言、切片178 `tmp/s181/probe.mjs` 37 断言、切片181 `tmp/s182/probe.mjs` 94 断言、切片182 `tmp/s183/probe.mjs` 66 断言、切片183 `tmp/s184/probe.mjs` 71 断言、切片186 `tmp/s187/probe.mjs` 109 断言。
 > 判据优先级：**内容包数据 ≈ 官方抓包 > 客户端 wire > 参考实现**。参考实现的错误注释与「官服抓包校准」记录可作为抓包结论的旁证，但不算独立证据。
 > 档位：OK=语义与权威依据一致；WEAK=方向对但缺分支/字段/边界；DEV=偏离权威依据；BUG=会造成可见错误结果；MISSING=整块语义缺失。
 > 说明：历史切片事实保留原证据口径；本次增补当前招募券 assist/stash 流程与待复核边界。
@@ -211,7 +211,7 @@ TOP 遗留（按优先级）：
 
 ### 15) gameSettle 规则核心（第一百八十五切片阶段1，未接网）
 
-- **文件**：`crates/dtnext-rules/src/rlv2_settle.rs`（576 行）新增 `pub fn game_settle(state,pkg,now)->GameSettleOutcome` 与 `pub fn build_detail_str(theme,brief,record)`；`rules/lib.rs` 加 `pub mod rlv2_settle;`。**不接网**：契约/net/shard/WAL 由阶段2 做。
+- **文件**：`crates/dtnext-rules-rlv2/src/rlv2_settle.rs`（576 行）新增 `pub fn game_settle(state,pkg,now)->GameSettleOutcome` 与 `pub fn build_detail_str(theme,brief,record)`；`rules/lib.rs` 加 `pub mod rlv2_settle;`。**不接网**：契约/net/shard/WAL 由阶段2 做。
 - **对拍**：6 份官方抓包（2047/2125/2233/2403/706/264）逐字段 **48 PASS / 0 FAIL**——`game`、`outer` 五节、`delta_sections`、outer 落盘、`current` 八节 null、二次调用 400、detailStr base64 形状全一致；detailStr 经 Node `zlib.inflate` 6/6 且结构断言 **68 PASS / 0 FAIL**。
 - **score 公式**：detail 7 行（层数档位 `clamp(cntZone-(success==1?0:1),0..7)` 查 `[0,30,80,150,270,400,550,650]`、`cntArrivedNode`、`cntBattleNormal/Elite/Boss`、items、recruits），`raw=Σ第二列`、`score=floor(raw×factor)`；factor 读内容包 `Details.<theme>.Difficulties` 的 `ScoreFactor`（HARD 回退 `(NORMAL,4)`，单样本 WEAK）；`buff=1.2000000000000002` 用字面量；`bp.cnt=floor(score×buff)`、`bp.to=min(TokenNum,from+cnt)`；accumulation 上限 rogue_2=22400/rogue_3=20000。
 - **detailStr**：base64(zlib(JSON))；rules 无 flate2，用 **zlib stored block**（客户端可 inflate，体积偏大 WEAK）；`zones[].steps` 留空（current 无逐节点数据）。
@@ -303,28 +303,28 @@ TOP 遗留（按优先级）：
 
 ## 附二：第一百七十五切片（finishEvent）落地状态
 
-- 代码：`crates/dtnext-rules/src/rlv2_map.rs`（新增 800 行，六主题 zone1 生成）+ `rlv2.rs:550` `finish_event`；`crates/dtnext-shard/src/persist.rs:1230` `OP_RLV2_FINISH_EVENT=218`、`crates/dtnext-shard/src/lib.rs:11938` worker / `:12503` 重放、`crates/dtnext-net/src/server.rs:5401` handler。
+- 代码：`crates/dtnext-rules-rlv2/src/rlv2_map.rs`（新增 800 行，六主题 zone1 生成）+ `rlv2.rs:550` `finish_event`；`crates/dtnext-shard/src/persist.rs:1230` `OP_RLV2_FINISH_EVENT=218`、`crates/dtnext-shard/src/lib.rs:11938` worker / `:12503` 重放、`crates/dtnext-net/src/server.rs:5401` handler。
 - 契约：`contracts/endpoints.json` `/rlv2/finishEvent` `planned → implemented`、`handler:"rlv2-finish-event"`、response_layout 只有 `playerDataDelta`；重生成 `generated.rs` 后契约检查 = 315 endpoints / 348 codes / **312 covered** / 348 mappings。
 - 探针：`tmp/s177/probe.mjs` **158 断言 / 0 FAIL**（六主题 wire 形状、列高/类型/边界、WAL op218 重放、kill -9 前后 zone 逐字节一致、真实档 syncData 零差异、finishEvent p50 0.4ms）；回归 `tmp/s176` 51/0、`tmp/s174` 54/0。
 - 已知偏差与后续切片：`record`/`module`/`innerMission`/`population.cost` 未写（细节 5、R10）；rogue_3 预测与迷雾推进：`confirmPredict` 已由第一百七十六切片实现（见附三），`module.vision`/shadow 已由第一百八十三切片实现（见附八）；`createGame` 未生成 `GAME_INIT_MODE_RELIC`（CHALLENGE 首项缺口，D1）；`gameSettle`/`moveTo`/战斗闭环仍为 planned。
 
 ## 附三：第一百七十六切片（confirmPredict）落地状态
 
-- 代码：`crates/dtnext-rules/src/rlv2.rs` `confirm_predict`（无局/无 PREDICT 双 400、只写 `current.player`）+ `crates/dtnext-shard/src/persist.rs:1232` `OP_RLV2_CONFIRM_PREDICT=219`、`crates/dtnext-shard/src/lib.rs:11969` worker / 重放、`crates/dtnext-net/src/server.rs:5415` handler。
+- 代码：`crates/dtnext-rules-rlv2/src/rlv2.rs` `confirm_predict`（无局/无 PREDICT 双 400、只写 `current.player`）+ `crates/dtnext-shard/src/persist.rs:1232` `OP_RLV2_CONFIRM_PREDICT=219`、`crates/dtnext-shard/src/lib.rs:11969` worker / 重放、`crates/dtnext-net/src/server.rs:5415` handler。
 - 契约：`contracts/endpoints.json` 新增 `/rlv2/confirmPredict`（`surface:"generic"`、body optional-object 空字段、response_layout 只有 `playerDataDelta`）；重生成 `generated.rs` 后契约检查 = 316 endpoints / 348 codes / **312 covered** / 348 mappings。
 - 探针：`tmp/s178/probe.mjs` **43 断言 / 0 FAIL**（无局 400 不写 WAL、rogue_3 全链 delta 只含 `current.player`、其余节逐字节不变、二次 400、两处 kill -9 重放、rogue_2 无 PREDICT 400、p50 0.26ms/p95 0.33ms）；回归 `tmp/s177` 158/0、`tmp/s176` 51/0、`tmp/s174` 54/0。
 - 后续：`/rlv2/moveTo`、`/rlv2/moveAndBattleStart`、`/rlv2/battleFinish`、`/rlv2/chooseBattleReward`、`/rlv2/finishBattleReward`、`/rlv2/gameSettle` 仍为 planned；战斗闭环调研见 `docs/research/rlv2-combat-loop.md`（进行中）。
 
 ## 附四：第一百七十七切片（moveAndBattleStart / battleFinish）落地状态
 
-- 代码：`crates/dtnext-rules/src/rlv2.rs` 新增 `move_and_battle_start`、`battle_finish_with_data`、`battle_finish`、`apply_battle_exp` 与 `next_event_index`/`set_event_seq`（`dnExt["rlv2","eventSeq"]`；`create_game`/`finish_event` 同步改）；`crates/dtnext-shard/src/persist.rs` 新增 `OP_RLV2_MOVE_AND_BATTLE_START=220`/`OP_RLV2_BATTLE_FINISH=221`，`crates/dtnext-shard/src/lib.rs` worker 与重放臂；`crates/dtnext-net/src/server.rs` 新增 `Handler::Rlv2MoveAndBattleStart`/`Handler::Rlv2BattleFinish`。
+- 代码：`crates/dtnext-rules-rlv2/src/rlv2.rs` 新增 `move_and_battle_start`、`battle_finish_with_data`、`battle_finish`、`apply_battle_exp` 与 `next_event_index`/`set_event_seq`（`dnExt["rlv2","eventSeq"]`；`create_game`/`finish_event` 同步改）；`crates/dtnext-shard/src/persist.rs` 新增 `OP_RLV2_MOVE_AND_BATTLE_START=220`/`OP_RLV2_BATTLE_FINISH=221`，`crates/dtnext-shard/src/lib.rs` worker 与重放臂；`crates/dtnext-net/src/server.rs` 新增 `Handler::Rlv2MoveAndBattleStart`/`Handler::Rlv2BattleFinish`。
 - 契约：`contracts/endpoints.json` 两条 `planned→implemented`（`/rlv2/moveAndBattleStart` response_layout = 顶层 `battleId` + `playerDataDelta`；`/rlv2/battleFinish` 只有 `playerDataDelta`，body `data` required）；重生成后契约检查 = 318 endpoints / 348 codes / **314 covered** / 348 mappings。
 - 探针：`tmp/s179/probe.mjs` **90 断言 / 0 FAIL**（真实档零差异、三星/二星/败三分支、错误路径、op220/op221 两处 kill -9 重放、p50 0.7/0.9ms）；回归 `tmp/s177` 158/0（C4 已按事件创建计数修正）、`tmp/s178` 43/0、`tmp/s176` 51/0、`tmp/s174` 54/0；build all-targets/release 0 warning。
 - 后续：`chooseBattleReward`/`finishBattleReward`（奖励组生成 + `map` 展开 + `show` 语义）、`moveTo`/SCENE/BATTLE_SHOP（证据见 `docs/research/rlv2-move-scene.md`）、`gameSettle`（`GAME_SETTLE` 收尾与结算页）。
 
 ## 附五：第一百七十八切片（chooseBattleReward / finishBattleReward）落地状态
 
-- 代码：`crates/dtnext-rules/src/rlv2.rs` 新增 `choose_battle_reward`、`finish_battle_reward` 与发奖分发表（`roguelike_item_type`/`grant_reward_item`/`gain_recruit_ticket`/`add_inventory_relic`/`consumable_add`；全部以 `rlv2.current` 为上下文，背包/骰子/胶囊写兄弟节）；`crates/dtnext-shard/src/persist.rs` 新增 `OP_RLV2_CHOOSE_BATTLE_REWARD=222`/`OP_RLV2_FINISH_BATTLE_REWARD=223`，`crates/dtnext-shard/src/lib.rs` worker 与重放臂；`crates/dtnext-net/src/server.rs` 新增两个 handler。
+- 代码：`crates/dtnext-rules-rlv2/src/rlv2.rs` 新增 `choose_battle_reward`、`finish_battle_reward` 与发奖分发表（`roguelike_item_type`/`grant_reward_item`/`gain_recruit_ticket`/`add_inventory_relic`/`consumable_add`；全部以 `rlv2.current` 为上下文，背包/骰子/胶囊写兄弟节）；`crates/dtnext-shard/src/persist.rs` 新增 `OP_RLV2_CHOOSE_BATTLE_REWARD=222`/`OP_RLV2_FINISH_BATTLE_REWARD=223`，`crates/dtnext-shard/src/lib.rs` worker 与重放臂；`crates/dtnext-net/src/server.rs` 新增两个 handler。
 - 契约：`contracts/endpoints.json` 新增 `/rlv2/chooseBattleReward`（body `index/sub` required）与 `/rlv2/finishBattleReward`（空 body），`planned→implemented`；重生成后契约检查 = 320 endpoints / 348 codes / **316 covered** / 348 mappings。
 - 探针：`tmp/s181/probe.mjs` **36 断言 / 0 FAIL**（9 组奖励逐组、券/钥匙/骰子/HP 夹取、二次 finish 400、op222 kill -9 重放、两次 sync 逐字节相同、p50 0.34ms/p95 0.49ms）；回归 s179 90/0、s178 43/0、s177 158/0、s176 51/0、s174 54/0。
 - 后续：奖励**生成**（分组/金币/概率/`show`）待回调；`moveTo` 与层推进（含 finishBattleReward 的层终点分支）证据见 `docs/research/rlv2-move-scene.md`（367 行）；`gameSettle` 仍 planned。
@@ -353,14 +353,14 @@ TOP 遗留（按优先级）：
 
 ## 附八：第一百八十三切片（迷雾/vision）落地状态
 
-- 改动：`crates/dtnext-rules/src/rlv2_map.rs`（Grid 增 `real_types/real_stages` shadow、`mask_node`、`generate_zone_with_truth`、隐藏战斗节点 stage 预分配）与 `crates/dtnext-rules/src/rlv2.rs`（truth 读取、`recompute_fog`、`reveal_entry_layer`、`refresh_cursor_fog`、`check_reachable`、`spend_route_key`、moveTo/moveAndBattleStart 用 shadow、finishBattleReward 预写、VISION 奖励、eventSeq 兜底）。
+- 改动：`crates/dtnext-rules-rlv2/src/rlv2_map.rs`（Grid 增 `real_types/real_stages` shadow、`mask_node`、`generate_zone_with_truth`、隐藏战斗节点 stage 预分配）与 `crates/dtnext-rules-rlv2/src/rlv2.rs`（truth 读取、`recompute_fog`、`reveal_entry_layer`、`refresh_cursor_fog`、`check_reachable`、`spend_route_key`、moveTo/moveAndBattleStart 用 shadow、finishBattleReward 预写、VISION 奖励、eventSeq 兜底）。
 - 契约/端点不变：322 endpoints / 318 covered；WAL 无新 op。
 - 验证：`tmp/s184/probe.mjs` 71/0（真实档零差异、连续两场战斗、masked 不泄露、vision 3→2、re-hide、grade15 vision=2、旧档 400 禁猜、导入档 e_16、kill -9 重放逐字节一致）；回归 s183 66、s182 94、s181 37、s179 90、s180 verify 21212；干净 worktree（HEAD+本切片）build all-targets/release EXIT 0。
 - 遗留 WEAK：见细节 13 与 R25-R27。
 
 ## 附九：第一百八十六切片（diceChoice）落地状态
 
-- 代码：`crates/dtnext-rules/src/rlv2.rs` `dice_choice`（LEAVE/REROLL、`apply_dice_mutation`、`dice_face_count`、`dice_reroll_result`）；`crates/dtnext-shard/src/persist.rs` `OP_RLV2_DICE_CHOICE=229`、`crates/dtnext-shard/src/lib.rs` worker `:12381` / 重放 `:13172`；`crates/dtnext-net/src/server.rs` `Handler::Rlv2DiceChoice`。
+- 代码：`crates/dtnext-rules-rlv2/src/rlv2.rs` `dice_choice`（LEAVE/REROLL、`apply_dice_mutation`、`dice_face_count`、`dice_reroll_result`）；`crates/dtnext-shard/src/persist.rs` `OP_RLV2_DICE_CHOICE=229`、`crates/dtnext-shard/src/lib.rs` worker `:12381` / 重放 `:13172`；`crates/dtnext-net/src/server.rs` `Handler::Rlv2DiceChoice`。
 - 当前 `/rlv2/diceChoice` 响应包含 `playerDataDelta` 和可选 `pushMessage`。按本仓规则，RL02 的 `choice_ro2_bossa1_2` 掷出 `rogue_2_diceEve_23` 时，LEAVE 领取 `rogue_2_relic_grace_83`，若目标结局改变则随响应发送 `rlv2ChangeEnding`。REROLL 不发放奖励。该分支未核对官服抓包。
 - 探针：`tmp/s187/probe.mjs` **109 断言 / 0 FAIL**（真实档零差异、LEAVE 无效果/幂等、mutation、reward、REROLL 档位与二次 400、8/12 面、400 边界不改档、kill -9 重放、PERF diceChoice p95 1-2ms）；回归 s179 90/0、s181 37/0、s182 94/0、s183 66/0、s184 71/0、s185 106/0。
 - 后续：M 阶段骰子生成（`docs/research/rlv2-dice-generation.md`）、BATTLE_SHOP 消费端点、`gameSettle` 接线（已由第一百八十五切片阶段2 落地，见附十）。
@@ -368,14 +368,14 @@ TOP 遗留（按优先级）：
 
 ### 阶段2：`/rlv2/gameSettle` 接网
 
-- 代码：`crates/dtnext-rules/src/rlv2.rs` `give_up_game`（:537，对局中放弃写 `record.brief` + `GAME_SETTLE` pending）与 `battle_finish`（:1768，失败/终战写 `GAME_SETTLE`+`detailStr`、:1750-1754 局内计数）、`crates/dtnext-rules/src/rlv2_settle.rs`（`build_detail_str` :439、`run_counter_add` :1011）；`crates/dtnext-shard/src/persist.rs` `OP_RLV2_GAME_SETTLE=230`；`lib.rs` 变体/dispatch/worker :12423/重放 :13257/`take_delta_part_with_forced` :21809；`crates/dtnext-net/src/server.rs` handler :5551。
+- 代码：`crates/dtnext-rules-rlv2/src/rlv2.rs` `give_up_game`（:537，对局中放弃写 `record.brief` + `GAME_SETTLE` pending）与 `battle_finish`（:1768，失败/终战写 `GAME_SETTLE`+`detailStr`、:1750-1754 局内计数）、`crates/dtnext-rules-rlv2/src/rlv2_settle.rs`（`build_detail_str` :439、`run_counter_add` :1011）；`crates/dtnext-shard/src/persist.rs` `OP_RLV2_GAME_SETTLE=230`；`lib.rs` 变体/dispatch/worker :12423/重放 :13257/`take_delta_part_with_forced` :21809；`crates/dtnext-net/src/server.rs` handler :5551。
 - 契约：`contracts/endpoints.json` 新增 `/rlv2/gameSettle`（`surface:"generic"`、body 空对象、response_layout `game`/`outer`/`playerDataDelta`）；重生成后契约检查 = **327 endpoints / 348 codes / 322 covered / 348 mappings**（gameSettle 不在客户端 `ServiceCode.cs`，不计 covered，与 createGame/giveUpGame 同）。
 - 探针：`tmp/s186/probe.mjs` **108 断言 / 0 FAIL**（无局 400、giveUp 写 GAME_SETTLE、端点全响应形状与 forced delta、无 pending 400、battleFinish 失败/终战两阶段 crafted seed、真实档零差异、kill -9 重放 save/current 逐字节一致 4 处）；Lead 独立复跑 108/0。
 - 遗留 WEAK：见细节 17 与 R31。
 
 ### 第一百八十七切片：BATTLE_SHOP 价格/折扣/回收
 
-- 代码：`crates/dtnext-rules/src/rlv2.rs` `build_shop_content`（`item_pool` 增 `fragment`(ty==33)、`half` 按主题、`priceCount=ceil(origCost×ratio)`、`_retainDiscount` 分离、`r2_price_ratio` 拟合 0.4/1/1.5、r4 `recycleGoods` 与 `bank.withdrawLimit=20`）。
+- 代码：`crates/dtnext-rules-rlv2/src/rlv2.rs` `build_shop_content`（`item_pool` 增 `fragment`(ty==33)、`half` 按主题、`priceCount=ceil(origCost×ratio)`、`_retainDiscount` 分离、`r2_price_ratio` 拟合 0.4/1/1.5、r4 `recycleGoods` 与 `bank.withdrawLimit=20`）。
 - 数据：122 份商店快照离线复算——r2 141 条 3 违例（全部 0 元特殊快照）、r3 371 条 0 违例、r4 417 条 0 违例；r4 recycle 332 条/24 唯一 item 形状 0 违例。
 - 探针：`tmp/s188/probe.mjs` **224 断言 / 0 FAIL**（真实档 syncData 两次逐字节一致、r2/r3/r4 各店 goods 逐件核对、r3 半价店 boss 藏品 1→1 证明 ceil、r4 recycle/withdrawLimit 全核对）；Lead 在 settle+shop 合并树上复跑 224/0、回归 s182 94/0。
 - 遗留 WEAK：r4 goods 仍 5 件（抓包 9/10 且含 FRAGMENT，属后续切片）、recycle 售价 1/2 无包内来源、r2 rd 触发规则未知、r1/r5/r6 无抓包沿用旧口径、baseCost 例外（`_double_` 券 5 等）未做。
@@ -384,7 +384,7 @@ TOP 遗留（按优先级）：
 
 - **助战列表**：按 PRTS 通用规则仅在初始招募阶段开放；`getTicketAssistList` 由网络层从好友与已登记社交账号读取助战资料，按内容包职业和 `MaxSquadAssistDisplayNum` 筛选。规则层还要求票 `needAssist=true`、state=1 且 `ProfessionList` 包含该职业，写入 `assistList[profession]` 的 `{orig,recruit}` 快照并保留 `needAssist` 原值。WAL op=284 冻结完整筛选结果，重放不查询社交数据。
 - **助战招募**：`recruitAssistChar` 只从票内已冻结名单中取 `recruit` 投影，校验初始招募阶段、票资格、职业、UID、干员与希望后，按内容包信赖上限置满信赖并消费对应希望；随后移除 RECRUIT、追加 troop 干员并累加 `dnExt.rlv2.run.assistRecruits`。WAL op=285 记录四个请求字段；response102 抓包的 `chars` 与 `playerDataDelta` 均已实现，`troopInstId` 保持候选值，troop 内 `instId` 使用局内序号。
-- **存票闭环**：op=286 按 `StashableTickets` 与 `GameConst.recruitStashMaxNum` 存入变体 id，关闭原票并移除对应 pending；op=287 接受原票索引或存票 id，消费一张并创建/激活新票，候选用 `record.ts` 重放。规则位于 `crates/dtnext-rules/src/rlv2/recruit.rs`，协议分发在 `crates/dtnext-net/src/server/game_modes/rlv2.rs`，分片写入与恢复在 `crates/dtnext-shard/src/rlv2.rs` / `src/replay/rlv2.rs`。
+- **存票闭环**：op=286 按 `StashableTickets` 与 `GameConst.recruitStashMaxNum` 存入变体 id，关闭原票并移除对应 pending；op=287 接受原票索引或存票 id，消费一张并创建/激活新票，候选用 `record.ts` 重放。规则位于 `crates/dtnext-rules-rlv2/src/rlv2/recruit.rs`，协议分发在 `crates/dtnext-net/src/server/game_modes/rlv2.rs`，分片写入与恢复在 `crates/dtnext-shard/src/rlv2.rs` / `src/replay/rlv2.rs`。
 - **剩余 WEAK**：`powerScore` 暂沿用现有社交助战路由的占位值；stash/use 没有配对抓包；真实客户端流程未回归。本轮通过 rules/shard/net 编译与契约检查，不以编译结果替代行为验证。PRTS 证据采用集成战略通用规则页 r448680（2026-11-08），具体主题仍以内容包为准。
 
 

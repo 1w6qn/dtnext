@@ -6,7 +6,7 @@ use anyhow::Result;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::workshop_synth::{SeededRng, WorkshopRng};
+use dtnext_rules_core::random::{SeededRng, RandomSource};
 
 /// `building_data` 根记录的表名与类名。
 pub const BUILDING_TABLE: &str = "building_data";

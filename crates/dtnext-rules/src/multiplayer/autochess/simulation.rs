@@ -288,7 +288,7 @@ impl Run {
         if self.phase == Phase::Finished {
             return false;
         }
-        let login_time = crate::battle::report::login_time_of(state);
+        let login_time = dtnext_rules_core::report::login_time_of(state);
         if self.login_time == Some(login_time) {
             return false;
         }
@@ -2359,7 +2359,7 @@ fn validate_finish_report(run: &Run, args: &Value) -> Result<(), RuleError> {
     let login_time = run
         .login_time
         .ok_or_else(|| RuleError::bad_request("卫戍协议战斗尚未开始"))?;
-    let report = crate::battle::report::decrypt_battle_data(text(args, "data"), login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(text(args, "data"), login_time)
         .map_err(|_| RuleError::bad_request("卫戍协议战报解密失败"))?;
     if report["battleId"].as_str() != Some(&run.battle_id)
         || args

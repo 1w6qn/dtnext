@@ -8,7 +8,7 @@
 
 ## 0. 结论摘要
 
-当前切片 177 在胜利时写入 rewards: [] 空骨架（crates/dtnext-rules/src/rlv2.rs:1764-1773），这是玩家可见的空奖励。官方 BATTLE_REWARD 的生成规则可以拆成两层：
+当前切片 177 在胜利时写入 rewards: [] 空骨架（crates/dtnext-rules-rlv2/src/rlv2.rs:1764-1773），这是玩家可见的空奖励。官方 BATTLE_REWARD 的生成规则可以拆成两层：
 
 1. 骨架层（A 级，可落地）：每场胜利都有 1 个基础金币组（index 0）+ 1 个招募券组 + 若干可选类别组；r4 另有 1..4 个碎片组和 0..1 个藏品组；此外 0..3 个 exDrop 额外组。组内 1..3 个同类别候选物品，玩家 choose 时选 sub。
 2. 数值/概率层（B/C 级，只能拟合）：组数、各类别出现概率、金币数量、碎片/藏品具体物品、exDrop 触发在 roguelike_topic_table 内都没有权威表，只能从 74 个初始快照反推分布。show 1..14 的精确语义未证实，客户端 C# 不消费，建议固定 "2"。
@@ -90,9 +90,9 @@ raw 请求里的 data 是 AES-128-CBC 加密战报，密钥来自登录时间：
 
 生命周期与当前代码：
 
-- 生成：crates/dtnext-rules/src/rlv2.rs:1683 battle_finish，:1756-1773 胜利非终战分支写 rewards: []、show "1"、state 0，缺 isPerfect。
-- 领取：crates/dtnext-rules/src/rlv2.rs:4498 choose_battle_reward，已实现 index/sub 精确匹配、done 置 1、grant_reward_item、refresh_cursor_fog。
-- 结束：crates/dtnext-rules/src/rlv2.rs:4597 finish_battle_reward，清 BATTLE_REWARD pending 并转 WAIT_MOVE。
+- 生成：crates/dtnext-rules-rlv2/src/rlv2.rs:1683 battle_finish，:1756-1773 胜利非终战分支写 rewards: []、show "1"、state 0，缺 isPerfect。
+- 领取：crates/dtnext-rules-rlv2/src/rlv2.rs:4498 choose_battle_reward，已实现 index/sub 精确匹配、done 置 1、grant_reward_item、refresh_cursor_fog。
+- 结束：crates/dtnext-rules-rlv2/src/rlv2.rs:4597 finish_battle_reward，清 BATTLE_REWARD pending 并转 WAIT_MOVE。
 - 因此切片 178 的主要工作只在 battle_finish 的生成部分；choose/finish 无需重做，只需保证生成的 index/sub/items 自洽。
 - WAL 重放：battle_finish 在 shard 的 OP 重放路径也会执行（当前 outcome 只含 complete_state/kill_cnt/interrupt/give_up）。若生成依赖 extraBattleInfo、hp/shield、miss 等未进 outcome 的字段，必须扩 BattleOutcome/WAL payload，否则 live 与重放结果不一致。这是 M 级工作的前置项。
 
@@ -286,7 +286,7 @@ r4 23 场中，trap_760_skztzs 的 "SIMPLE,trap_760_skztzs,killed" 次数常与 
 
 ### 7.4 与当前 BattleOutcome 的缺口
 
-当前 BattleOutcome（crates/dtnext-rules/src/rlv2.rs:694-711）只有 complete_state、kill_cnt、interrupt、give_up；battle_finish_with_data（:1650-1675）虽然解密出了完整 report，但没有把 extraBattleInfo、missedEnemiesCnt、hp/shield 变化带进去。battle_finish 在 WAL 重放时只拿到 outcome，因此：
+当前 BattleOutcome（crates/dtnext-rules-rlv2/src/rlv2.rs:694-711）只有 complete_state、kill_cnt、interrupt、give_up；battle_finish_with_data（:1650-1675）虽然解密出了完整 report，但没有把 extraBattleInfo、missedEnemiesCnt、hp/shield 变化带进去。battle_finish 在 WAL 重放时只拿到 outcome，因此：
 
 - 如果 S 级实现只用 complete_state/kill，可以不改 outcome；
 - 如果要按 extraBattleInfo 生成 exDrop、按 hp 变化算 isPerfect/earn.hp/shield，必须扩 BattleOutcome（或在 WAL payload 里存生成结果），否则 live 与重放不一致。这是切片 178 必须先决定的设计点。
@@ -342,7 +342,7 @@ r2/r3 同形：r2 e_1_3 earn.damage=3、hp=-3、shield=0；r3 n_5_2 earn.damage=
 - 同一关卡不同场次 exp 固定（例如 ro4_n_1_2 两场都是 13；ro4_n_2_7 两场都是 15；ro4_e_1_3 15；ro4_e_4_4 47），与击杀数、剩余生命、isPerfect 无明显关系。
 - exp 更像“关卡基础经验 + 胜利固定 3”：r4 z1 普通 10+3=13、z2 普通 12+3=15、z1 精英 12+3=15、z2 精英 20+3=23、z3 精英 30+3=33、z4 精英 44+3=47、b2 48+3=51、b5 92+3=95、t5 36+3=39、duel 22+3/39+3=25/42。r2/r3 同样可用“基础+3”解释（r2 z1 普通 11+3=14、精英 14+3=17；r3 z1 普通 10+3=13、精英 13+3=16）。
 - “+3 是完美作战加成”这一说法未被证实：同一关卡的 perfect/non-perfect 对照不足；r4 e_1_5 的 isPerfect=0 仍是 exp15，说明至少不是“isPerfect 才加 3”。更可能是“胜利 +3”。建议实现按“关卡基础经验 + 3（胜利）”处理，不要用 isPerfect 门控。
-- 关卡基础经验没有在内容包 stages/gameConst 中找到字段；当前实现 apply_battle_exp（crates/dtnext-rules/src/rlv2.rs:1816-1884）用“下一级所需经验 + 3”，只在 level2（下一级需求 10）碰巧对上。08-37 已到 level3，下一级需求 24，当前公式会给 27，实测是 15；所以现有 exp 实现已经错了，切片 178/后续必须改成按关卡基础经验表或按主题/zone/类型的拟合表。
+- 关卡基础经验没有在内容包 stages/gameConst 中找到字段；当前实现 apply_battle_exp（crates/dtnext-rules-rlv2/src/rlv2.rs:1816-1884）用“下一级所需经验 + 3”，只在 level2（下一级需求 10）碰巧对上。08-37 已到 level3，下一级需求 24，当前公式会给 27，实测是 15；所以现有 exp 实现已经错了，切片 178/后续必须改成按关卡基础经验表或按主题/zone/类型的拟合表。
 - 内容包能提供的是 detailConst.playerLevelTable（升级所需经验、populationUp/squadCapacityUp/maxHpUp），不能提供每关基础 exp。建议在 dtnext-rules 里加一张关卡基础经验表（r2/r3/r4 普通/精英/boss/特殊），来源标注为抓包拟合（B）。
 
 ### 8.5 升级增量（A/B）
@@ -362,7 +362,7 @@ earn.populationMax/squadCapacity/maxHpUp 是本次升级实际带来的上限增
 
 改动点：
 
-1. crates/dtnext-rules/src/rlv2.rs:1756-1773 的胜利非终战分支：
+1. crates/dtnext-rules-rlv2/src/rlv2.rs:1756-1773 的胜利非终战分支：
    - 先算 earn：exp 基数改为“关卡基础经验表 + 3”；hp/shield/damage 从战前/战后 property 差值计算（若 S 不改 BattleOutcome，至少 damage/hp/shield 可先填 0，但 exp 必须修，否则更明显的错误）。
    - 生成 rewards：
      a. index0 基础金币：count 按主题+节点类型范围采样（r4 普通 1..2、精英 2..3、boss 5..8；r2 普通 2..4、精英 3..5、boss 5..6；r3 普通 2..3、精英 3..4、boss 5）。
@@ -371,8 +371,8 @@ earn.populationMax/squadCapacity/maxHpUp 是本次升级实际带来的上限增
      d. TICKET 组：从内容包 recruitTickets 池随机 1 个（或 1..3 个候选），按类别概率。
      e. exDrop：S 级可先用随机 0..2 组（r4）或按 BattleOutcome 中新增的 extra 计数；额外金币放 index1，其余放尾部。
      f. show 固定 "2"；state 0；isPerfect 按 damage==0 填 0/1；index 从 0 连续。
-   - 用现有 SeededRng（crates/dtnext-rules/src/rlv2.rs 已有 rng_below/rng_chance）保证单场可复现；若没有 run seed，至少用固定 seed + event_index 保证重放一致。
-2. 选择物品池：复用现有 item_pool（crates/dtnext-rules/src/rlv2.rs:1618 附近有 take_shop_item 的池函数）或新增按主题的 item pool；不要写死大量 id。内容包 items/relics/recruitTickets/totems 均可读。
+   - 用现有 SeededRng（crates/dtnext-rules-rlv2/src/rlv2.rs 已有 rng_below/rng_chance）保证单场可复现；若没有 run seed，至少用固定 seed + event_index 保证重放一致。
+2. 选择物品池：复用现有 item_pool（crates/dtnext-rules-rlv2/src/rlv2.rs:1618 附近有 take_shop_item 的池函数）或新增按主题的 item pool；不要写死大量 id。内容包 items/relics/recruitTickets/totems 均可读。
 3. choose/finish 不改；只要生成的 index/sub/items 合法，现有 choose 即可发奖。
 4. 探针：tmp 下新增脚本，覆盖 victory normal/elite/boss/duel、失败、终战、choose 每个组、finish、重复 choose、WAL 重放。断言：rewards 非空；每组 index 连续、items 非空、sub 从 0 连续；choose 后 done=1 且物品入账；finish 后 pending 清除；无 panic；delta 形状不变。
 5. 代码注释必须标 WEAK：组数分布/金币范围/类别概率来自 74 份抓包拟合，非官方配置。
@@ -455,12 +455,12 @@ M 的风险：r2/r3 的 isPerfect/earn 字段在扁平快照缺失，只能用 r
 
 本仓代码：
 
-- crates/dtnext-rules/src/rlv2.rs:1650-1675 battle_finish_with_data
-- crates/dtnext-rules/src/rlv2.rs:1683-1808 battle_finish（空 rewards 在 :1764-1773）
-- crates/dtnext-rules/src/rlv2.rs:694-711 BattleOutcome
-- crates/dtnext-rules/src/rlv2.rs:1816-1884 apply_battle_exp
-- crates/dtnext-rules/src/rlv2.rs:4491-4590 choose_battle_reward
-- crates/dtnext-rules/src/rlv2.rs:4597-4630 finish_battle_reward
+- crates/dtnext-rules-rlv2/src/rlv2.rs:1650-1675 battle_finish_with_data
+- crates/dtnext-rules-rlv2/src/rlv2.rs:1683-1808 battle_finish（空 rewards 在 :1764-1773）
+- crates/dtnext-rules-rlv2/src/rlv2.rs:694-711 BattleOutcome
+- crates/dtnext-rules-rlv2/src/rlv2.rs:1816-1884 apply_battle_exp
+- crates/dtnext-rules-rlv2/src/rlv2.rs:4491-4590 choose_battle_reward
+- crates/dtnext-rules-rlv2/src/rlv2.rs:4597-4630 finish_battle_reward
 
 本报告使用的辅助数据（只读/临时）：
 

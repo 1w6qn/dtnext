@@ -1,5 +1,6 @@
-//! Process configuration and validation, independent of network and storage implementations.
+//! 进程配置、校验与业务时钟。
 
+pub mod clock;
 mod error;
 pub use error::{Error, Result};
 

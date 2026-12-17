@@ -6,6 +6,9 @@
 use std::collections::HashSet;
 
 use dtnext_data::{Package, Record};
+pub use dtnext_rules_core::character::{
+    assist_char_profession, char_profession, profession_from_mask, PROFESSION_ENUM,
+};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Map, Value};
 
@@ -15,8 +18,7 @@ use crate::grant::{
 };
 use crate::{GrantedItem, RuleError};
 
-const STAGE_TABLE: &str = "stage_table";
-const STAGE_CONTAINER: &str = "Stages";
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER as STAGE_CONTAINER};
 const ITEM_TABLE: &str = "item_table";
 const ITEM_CONTAINER: &str = "Items";
 const ZONE_TABLE: &str = "zone_table";
@@ -24,8 +26,6 @@ const ZONE_ROOT_CLASS: &str = "clz_Torappu_ZoneTable";
 const ZONE_RECORD_CONTAINER: &str = "ZoneRecordGroupedData";
 /// ItemBundle.Type 用的枚举（减少重复字面量）。
 const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
-/// 干员职业枚举（CharacterData.Profession）。
-pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 
 // 编队
 
@@ -828,9 +828,7 @@ pub fn mainline_cache(
     Ok(granted)
 }
 
-// 助战：干员职业
-
-/// 干员职业名（CharacterData.Profession → PIONEER / WARRIOR ...）。
+/// 助战筛选时排除当前编队已有的干员。
 pub fn squad_operator_ids(
     state: &mut PlayerState,
     squad_id: Option<&str>,
@@ -855,32 +853,4 @@ pub fn squad_operator_ids(
         }
     }
     Ok(excluded)
-}
-
-/// 原生干员、形态及保全战术装备记录的是单一职业位，不能直接查合并表中的类别序号。
-pub(crate) fn profession_from_mask(package: &Package, value: i64) -> Option<&str> {
-    let mask = u64::try_from(value).ok().filter(|mask| mask.is_power_of_two())?;
-    package.enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros()))
-}
-
-pub fn assist_char_profession(package: &Package, char_id: &str) -> Option<String> {
-    let record = package
-        .record("character_table", "Characters", char_id)
-        .or_else(|| package.record("char_patch_table", "PatchChars", char_id))?;
-    profession_from_mask(package, record.i64("Profession")?).map(str::to_owned)
-}
-
-pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
-    if let Some(record) = package.record("character_table", "Characters", char_id) {
-        let value = record.i64("Profession")?;
-        // 自定义 JSON 的基础干员沿用类别序号。
-        let name = if record.pos() == 0 {
-            package.enum_name(PROFESSION_ENUM, value)
-        } else {
-            profession_from_mask(package, value)
-        };
-        return name.map(str::to_owned);
-    }
-    let patch = package.record("char_patch_table", "PatchChars", char_id)?;
-    profession_from_mask(package, patch.i64("Profession")?).map(str::to_owned)
 }

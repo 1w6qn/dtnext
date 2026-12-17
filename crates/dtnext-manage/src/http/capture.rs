@@ -10,7 +10,7 @@ use super::{
     State,
 };
 use crate::backend::{Backend, CaptureIngest};
-use dtnext_capture::{CaptureQuery, MAX_LIST_LIMIT};
+use dtnext_ops::capture::{CaptureQuery, MAX_LIST_LIMIT};
 
 pub(super) async fn route<B: Backend>(
     state: &State<B>,

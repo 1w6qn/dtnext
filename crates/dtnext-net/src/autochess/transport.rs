@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use dtnext_clock::Clock;
+use dtnext_config::clock::Clock;
 use dtnext_shard::player_ops::autochess::AutoChess;
 use serde_json::{json, Value};
 use tokio::{

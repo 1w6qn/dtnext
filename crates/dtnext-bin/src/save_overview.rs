@@ -342,7 +342,7 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
 
 pub fn print_maxed_template(path: &Path) -> Result<()> {
     let package = dtnext_data::Package::open(path)?;
-    let now = dtnext_clock::Clock::new(None).server_time_seconds();
+    let now = dtnext_config::clock::Clock::new(None).server_time_seconds();
     let mut state = dtnext_rules::version_test_save(&package, now)?;
     let seed: Value = dtnext_json::from_slice(&state.to_bytes())?;
     let mut overview = project(

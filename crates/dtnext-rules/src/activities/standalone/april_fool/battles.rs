@@ -88,7 +88,7 @@ fn act3(
         let kills = report
             .pointer("/battleData/stats/killedEnemiesCnt")
             .and_then(count)
-            .unwrap_or_else(|| crate::battle::report::report_fields(report).2);
+            .unwrap_or_else(|| dtnext_rules_core::report::report_fields(report).2);
         let elapsed = report.pointer("/battleData/completeTime").and_then(count);
         let enemies = kills.saturating_sub(1).clamp(0, 1_000_000);
         // 每关只有一个关底 Boss，击破它才通关。按公开规则用击杀与时间拟合官服分数。

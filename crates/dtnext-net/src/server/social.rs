@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
 use bytes::Bytes;
-use dtnext_clock::Clock;
+use dtnext_config::clock::Clock;
 use dtnext_contract::request;
 use dtnext_rules::social::SocialReject;
 use dtnext_shard::{player_ops, PlayerOperation};

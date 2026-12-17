@@ -7,7 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use dtnext_clock::Clock;
+use dtnext_config::clock::Clock;
 use dtnext_rules::multiplay_v3::Action;
 use dtnext_rules::multiplay_verify2;
 use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};

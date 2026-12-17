@@ -6,7 +6,7 @@ use super::dungeon::{amount, blackboard};
 use super::*;
 use crate::char_growth::official_skills;
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER, max_potential_rank};
-use crate::quest::PROFESSION_ENUM;
+use dtnext_rules_core::character::PROFESSION_ENUM;
 use crate::random::next_u64;
 
 const ELITE_OPERATORS: [&str; 4] = [
@@ -225,7 +225,7 @@ impl<'a> Rules<'a> {
             "charId":operator.id,"evolvePhase":phase,"level":level,
             "exp":use_owned_level.map_or(0, |source| number(&source["exp"])),
             "potentialRank":source.map_or_else(|| max_potential_rank(&operator.data), |source| number(&source["potentialRank"])),
-            "favorPoint":source.map_or_else(|| crate::intimacy::load_max_favor(self.package), |source| number(&source["favorPoint"])),
+            "favorPoint":source.map_or_else(|| dtnext_rules_core::character::load_max_favor(self.package), |source| number(&source["favorPoint"])),
             "mainSkillLvl":source.map_or(skill_level, |source| number(&source["mainSkillLvl"]).clamp(1, skill_level)),
             "gainTime":source.and_then(|source| source["gainTime"].as_i64()).unwrap_or(self.now),
             "currentTmpl":value("currentTmpl"),"tmpl":value("tmpl"),"skills":skills,

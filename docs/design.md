@@ -20,17 +20,17 @@
 
 地图游标决定节点类型，待处理事件的 `e_N` 只标识事件实例。续幕使用本次结算确定的场景 ID，主题过滤后若没有可选项则提供离开选项。开局与清空探索共用 `clear_run_context`，同时清理 `dnExt.rlv2.portal` 中的隐藏层返回点、固定场景和 `dnExt.rlv2.run` 中的单局数据。助战入队时按队内实例保存进阶所需的助战快照，后续招募券不依赖玩家持有同名干员。
 
-[场景选择](../crates/dtnext-rules/src/rlv2/choice.rs)接收选项 ID，由服务端校验并决定分支和随机结果。主题专属开局支援优先处理。其余情况定位首个 `SCENE` 或 `GAME_INIT_SUPPORT`，缺失即报错。只检查它之前的事件，按招募券、先行一步、黑流树海收藏品交换、界园事件的优先级报告适用的阻塞项。发奖可能插入事件，移除原场景须按事件索引定位。
+[场景选择](../crates/dtnext-rules-rlv2/src/rlv2/choice.rs)接收选项 ID，由服务端校验并决定分支和随机结果。主题专属开局支援优先处理。其余情况定位首个 `SCENE` 或 `GAME_INIT_SUPPORT`，缺失即报错。只检查它之前的事件，按招募券、先行一步、黑流树海收藏品交换、界园事件的优先级报告适用的阻塞项。发奖可能插入事件，移除原场景须按事件索引定位。
 
 `readEndingChange` 只确认已读，结算由 `gameSettle` 执行。地区委托的 `nodeMission/closeTip` 关闭提示，`nodeMission/confirm` 开启领奖场景。见[地区委托与界园](research/rlv2-meta-flow.md)和[结局提示](research/rlv2-recruit-dice-shop.md)。
 
-[阶段推送](../crates/dtnext-rules/src/rlv2/push.rs)由各入口决定触发条件和顺序。分片按完整消息判重，节点列表顺序也参与比较。黑流树海开局按节点 ID 倒序，移动沿用有序集合顺序，空列表按入口规则发送。重登从玩家状态还原地图，通知不参与恢复。
+[阶段推送](../crates/dtnext-rules-rlv2/src/rlv2/push.rs)由各入口决定触发条件和顺序。分片按完整消息判重，节点列表顺序也参与比较。黑流树海开局按节点 ID 倒序，移动沿用有序集合顺序，空列表按入口规则发送。重登从玩家状态还原地图，通知不参与恢复。
 
 ## 2. 分层架构
 
 | 职责 | 入口 |
 | --- | --- |
-| 进程启动、配置和时钟 | `dtnext-bin`、`dtnext-config`、`dtnext-clock` |
+| 进程启动、配置和时钟 | `dtnext-bin`、`dtnext-config`、[业务时钟](../crates/dtnext-config/src/clock.rs) |
 | Tokio/HTTP 接入、鉴权、契约路由 | [dtnext-net](../crates/dtnext-net/src/server.rs) |
 | 按 uid 投递、执行玩家命令 | [分片句柄](../crates/dtnext-shard/src/router.rs)、[执行器](../crates/dtnext-shard/src/execution.rs)、[领域操作](../crates/dtnext-shard/src/player_ops)、[事件循环](../crates/dtnext-shard/src/runtime.rs) |
 | 业务规则、玩家状态模型、数据库与 WAL | `dtnext-rules`、`dtnext-state`、`dtnext-store` |
@@ -39,7 +39,7 @@
 | 管理 HTTP 与 Web 控制台 | [dtnext-manage](../crates/dtnext-manage)，通过分片控制通道访问玩家 |
 | 内容打包、契约生成、基准与本机启动 | [cargo xtask](../tools/xtask/src/main.rs)、[工具清单](../tools/xtask/catalog.json) |
 
-管理命令及回执从 `dtnext-ops` 引入；抓包 DTO 属于 `dtnext-capture`，插件目录与签名属 `dtnext-plugins`。管理适配仍由 `dtnext-bin` 装配，HTTP 与数据库各自独立。`dtnext-state` 的路径访问、候选态和快照编码分属 `path.rs`、`transaction.rs` 和 `snapshot.rs`，共享现有脏位与底层槽，不将数据库或玩法事务引入状态 crate。
+管理命令、回执及[抓包查询类型](../crates/dtnext-ops/src/capture.rs)由 `dtnext-ops` 共享，插件目录与签名属 `dtnext-plugins`。管理适配由 `dtnext-bin` 装配，HTTP 与数据库各自独立。`dtnext-state` 的路径访问、候选态和快照编码分属 `path.rs`、`transaction.rs` 和 `snapshot.rs`，共享现有脏位与底层槽，不将数据库或玩法事务引入状态 crate。
 
 存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。配置通过[配置库](../crates/dtnext-store/src/config_store.rs)读写，独立的社交、账号和房间库使用[辅助行库](../crates/dtnext-store/src/aux_store.rs)。玩家快照与相关业务行仍由分片在同一数据库事务中写入。分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
 
@@ -135,11 +135,19 @@
 - 正常关停会等待全部分片退出。最终快照失败时仍尝试同步并关闭 WAL，任一分片失败都会使进程以非零状态退出。未配置 `log_dir` 时可以在内存中建档、刷新周期和进行普通作战，退出后进度不保留。跨玩家收据仍需持久化。
 - 邮件领取和付款发货可在所属分片库内一次提交玩家变更与业务收据。跨分片交换和联机结算使用各自的提交决定或待发送队列，参与方按身份独立提交并防重；不宣称跨玩家的数据库事务。断线重连不能代替持久化收据。见 [邮件](../crates/dtnext-shard/src/mail.rs)、[订单](../crates/dtnext-shard/src/pay.rs)、[交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs) 和 [多人待发送队列](../crates/dtnext-match/src/outbox.rs)。
 
-战斗的共用部分按职责集中：[战报解析与统计投影](../crates/dtnext-rules/src/combat/battle/report.rs) 归规则层，[普通关卡事务](../crates/dtnext-shard/src/quest_battle.rs) 和 [战役、密录、回放及训练接线](../crates/dtnext-shard/src/combat.rs) 归分片，[战斗请求辅助](../crates/dtnext-net/src/server/handlers/battle_support.rs) 归接入层。共用解析和回包不合并各玩法的开战条件、失败返还、奖励或重放记录。
+战斗的共用部分按职责集中：[战报解析与统计投影](../crates/dtnext-rules-core/src/report.rs) 归规则层，[普通关卡事务](../crates/dtnext-shard/src/quest_battle.rs) 和 [战役、密录、回放及训练接线](../crates/dtnext-shard/src/combat.rs) 归分片，[战斗请求辅助](../crates/dtnext-net/src/server/handlers/battle_support.rs) 归接入层。共用解析和回包不合并各玩法的开战条件、失败返还、奖励或重放记录。
 
 ## 9. 规则层
 
-规则源码按领域分组：`activities` 放限时活动及其专属状态，`multiplayer` 放多人玩法与协作规则，`game_modes` 放危机合约、演算等独立模式。常驻规则分为 `base`（基建）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）、`account`（玩家、干员及社交）。集成战略继续沿用 `rlv2` 的主题目录，共用基础模块留在 crate 根。目前 `lib.rs` 仍向分片和工具重导出原有路径。
+分片和工具通过 [dtnext-rules](../crates/dtnext-rules/src/lib.rs) 调用规则。该包负责跨领域结算，以及 `activities`（限时活动）、`multiplayer`（多人玩法）、`game_modes`（独立模式）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）和 `account`（玩家、干员及社交）。
+
+| 规则包 | 具体边界 |
+|---|---|
+| [dtnext-rules-core](../crates/dtnext-rules-core/src/lib.rs) | 共享错误和奖励类型、时间边界、确定性随机数、战报解析、干员数据查询及 `dnExt` 访问。奖励的实际发放、业务存档迁移留在上层。 |
+| [dtnext-rules-base](../crates/dtnext-rules-base/src/lib.rs) | 技能、资源点、房间速度、心情和贸易订单计算。上层[设施适配](../crates/dtnext-rules/src/base/mood.rs)提供实时开工状态。[时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)、换班、交付和任务联动仍由服务端和规划器共用。 |
+| [dtnext-rules-rlv2](../crates/dtnext-rules-rlv2/src/rlv2.rs) | 集成战略各阶段及主题规则。[入口](../crates/dtnext-rules/src/rlv2.rs)将内容包与奖励、收集活动、勋章和任务操作一起传入。跨域操作同步使用当前候选玩家，失败随本次操作丢弃。 |
+
+两个玩法包都依赖公共规则，互不依赖，也不引用上层 `dtnext-rules`。分片仍独占玩家并负责提交。只读进度查询供勋章和存档工具共用，新增主题时由玩法包提供对应查询。
 
 静态配置由分片从配置库装入 `ConfigBlobs`，规则借用内存字节解析。规则层不做 IO、不直接读取系统时钟，影响结果的遍历保持确定顺序。新增写操作经分片的候选态提交；业务标识仅供诊断，恢复不根据标识重新执行规则。
 
@@ -151,9 +159,9 @@
 
 客户端[响应适配](../crates/dtnext-shard/src/player/building.rs)按制造、贸易、设施、人员、加工、社交和专精划分，共用结算前的时间推进。制造收取、换配方和取消按实际收取的产物更新任务、勋章与工作日志。贸易的三种交付入口共用逐单回执，统计只消费成功交付的订单。
 
-`building_skills.rs` 负责技能解析、档位与作用域，效果在各设施规则中计算。资源点先汇总原始产出，再按无环依赖派生新点数并保留来源。信赖气泡模式启用后，进驻气泡每日 04:00 生成，副手和活动室气泡每日 04:00、16:00 生成。版本差异、字段投影和概率的证据边界见[基建技能审计](audit/building-skills-2026-11-22.md)和[版本定义](../crates/dtnext-rules/src/base/building_timeline/activation.rs)。源码见[技能解析](../crates/dtnext-rules/src/base/building_skills.rs)与[资源点](../crates/dtnext-rules/src/base/resource_points.rs)。
+`building_skills.rs` 负责技能解析、档位与作用域，效果在各设施规则中计算。资源点先汇总原始产出，再按无环依赖派生新点数并保留来源。信赖气泡模式启用后，进驻气泡每日 04:00 生成，副手和活动室气泡每日 04:00、16:00 生成。版本差异、字段投影和概率的证据边界见[基建技能审计](audit/building-skills-2026-11-22.md)和[版本定义](../crates/dtnext-rules/src/base/building_timeline/activation.rs)。源码见[技能解析](../crates/dtnext-rules-base/src/building_skills.rs)与[资源点](../crates/dtnext-rules-base/src/resource_points.rs)。
 
-基建资源点可以从已解析的在岗技能或存档收集，人员分组、原始产出和技能转化共用同一套计算。按 PC 2.7.91 的设施类型，工作成员统计排除宿舍、活动室、走廊和电梯。PRTS 将舱室、走廊及电梯间区分为三种区域，只有舱室可以建造功能设施。[资源点实现](../crates/dtnext-rules/src/base/resource_points.rs) · [PRTS 罗德岛基建 r440697](https://prts.wiki/w/罗德岛基建?oldid=440697)
+基建资源点可以从已解析的在岗技能或存档收集，人员分组、原始产出和技能转化共用同一套计算。按 PC 2.7.91 的设施类型，工作成员统计排除宿舍、活动室、走廊和电梯。PRTS 将舱室、走廊及电梯间区分为三种区域，只有舱室可以建造功能设施。[资源点实现](../crates/dtnext-rules-base/src/resource_points.rs) · [PRTS 罗德岛基建 r440697](https://prts.wiki/w/罗德岛基建?oldid=440697)
 
 ### 常驻玩法
 
@@ -161,7 +169,7 @@
 | --- | --- |
 | 连续代理 | 2024 年国服协议通过 `battleType=1` 开始连续作战；当前服务端接受 2 至 10 场。通关 TR-6 后，可在支持代理的已三星关卡使用。开战扣不可退的理智，通关时扣余款。续战复用单场结算并创建下一张凭证，每场的奖励和进度即时入账。终局汇总已结算奖励。当前场次、历史奖励和最近的重试回执保存在 `dnExt.battle.pendingBattle.continuous`，与玩家分区同批写入 WAL。见[连战规则](../crates/dtnext-rules/src/combat/battle/continuous.rs)及[初版官宣](https://ak.hypergryph.com/news/2023105399.html)。 |
 | 隐秘战线与尘封密室 | 通关 14-5 和 14-23 分别开放两套玩法。战线在 `mainline.explore` 保存小队、在局决策、历史、继承和 27 项任务。密室在 `mainline.charVoiceRecord` 保存入场及五条留言的领奖状态，首次进入发放魔王。EG-6 读取关卡表的特殊条件，记录自有阿米娅的两次三星通关和 14-23 的剧情进度，领取地图源石后可播放。战线任务、EP14 战斗和剧情通关可解锁留言。进度与奖励随玩家分区提交，限时开放与常驻共用存档。见[规则入口](../crates/dtnext-rules/src/combat/fifth_anniv.rs)、[隐秘战线](https://prts.wiki/w/关卡一览/主题曲/隐秘战线)和[尘封密室](https://prts.wiki/w/关卡一览/主题曲/尘封密室)。 |
-| 集成战略 | 分片通过 `rlv2` 执行集成战略的实时规则。开局、探索、战斗、特殊区域和结算各自管理生命周期。通用阶段模块位于规则门面下：开局投影见 `opening`，场景与选项见 `scene`，内容表读取、抽样和背包状态写入分别见 `content`、`random` 和 `inventory`；主题专属规则按 RL01–RL06 分别归入 `phantom`、`caerula`、`sami`、`sarkaz`、`jiyuan` 和 `blackstream`，地图生成仍由 `rlv2_map` 负责。客户端状态写入 `current` 与 `outer`，随机状态和探索控制信息留在 `dnExt`。见 [规则门面](../crates/dtnext-rules/src/rlv2.rs)、[局外与黑流树海](research/rlv2-meta-flow.md)、[区域与零件](research/rlv2-zone-reward.md)、[商店与应急助力](research/rlv2-shop-data.md)。 |
+| 集成战略 | 分片通过 `rlv2` 执行集成战略的实时规则。开局、探索、战斗、特殊区域和结算各自管理生命周期。通用阶段模块位于规则门面下：开局投影见 `opening`，场景与选项见 `scene`，内容表读取、抽样和背包状态写入分别见 `content`、`random` 和 `inventory`；主题专属规则按 RL01–RL06 分别归入 `phantom`、`caerula`、`sami`、`sarkaz`、`jiyuan` 和 `blackstream`，地图生成仍由 `rlv2_map` 负责。客户端状态写入 `current` 与 `outer`，随机状态和探索控制信息留在 `dnExt`。见 [规则门面](../crates/dtnext-rules-rlv2/src/rlv2.rs)、[局外与黑流树海](research/rlv2-meta-flow.md)、[区域与零件](research/rlv2-zone-reward.md)、[商店与应急助力](research/rlv2-shop-data.md)。 |
 | 傀影与猩红孤钻 | RL01 复用 `/rlv2` 的开局、移动、战斗、商店和结算请求。地图按层生成，事件和已取得的路线藏品决定第五层首领、是否续行和第六层首领。开局、分队、深入调查目标及幕后筹备读取主题内容包。分片根据战报结算，并将已确定的分区结果写入 WAL。盲目节点真值、未领取剧目的真实 ID 及本局投资故障放在 `dnExt`。规则按重返古堡更新后的国服口径，事件基准权重和投资故障概率采用本地取值。[规则与数值](https://prts.wiki/w/傀影与猩红孤钻) · [重返古堡公告](https://ak.hypergryph.com/news/8506) |
 | 岁的界园志异 | 主地图、岁兽残识和五条结局沿用集成战略节点、待处理事件和战斗结算流程。钱盒、投钱、岁时、残识节点与局外进度按客户端结构投影。重投次数、事件检定、筹谋后续事件、残识返回点、祸乱战斗种子和累计动作快照及挑战计数留在 `dnExt`。投钱确认、开局和区域切换保存各自的分区结果，战斗结算记录本次动作快照及所需计数。见[界园规则与证据](research/rlv2-meta-flow.md#rl05-界园志异)。 |
 | 保全派驻 | `tower` 投影对局与赛季，`dnExt.tower` 保存战斗凭证、待入库报酬和独立的无助战纪录。规则按对局、编队与奖励组织，分片通过检查式分区 WAL 原子提交状态和物品，重放恢复已生成的候选与发放结果。见[保全派驻](research/tower-spec.md)。 |

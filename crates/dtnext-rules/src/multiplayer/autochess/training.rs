@@ -22,7 +22,7 @@ pub fn start(
     if constants.get("trStageId").and_then(Value::as_str) != Some(stage_id) || battle_id.is_empty() {
         return Err(RuleError::bad_request("无效的卫戍协议教程关卡"));
     }
-    let login_time = crate::battle::report::login_time_of(state);
+    let login_time = dtnext_rules_core::report::login_time_of(state);
     if let Some(pending) = state.get(&["dnExt", "autochess", "training", "pending"]) {
         if pending.get("activityId").and_then(Value::as_str) == Some(activity_id)
             && pending.get("stageId").and_then(Value::as_str) == Some(stage_id)
@@ -63,7 +63,7 @@ pub fn finish(
         .ok_or_else(|| RuleError::bad_request("缺少教程战报"))?;
     let login_time = pending.get("loginTime").and_then(Value::as_i64)
         .ok_or_else(|| RuleError::internal("missing training login time"))?;
-    let report = crate::battle::report::decrypt_battle_data(encrypted, login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(encrypted, login_time)
         .map_err(|_| RuleError::bad_request("教程战报解密失败"))?;
     if report.get("battleId").and_then(Value::as_str).filter(|id| !id.is_empty())
         != pending.get("battleId").and_then(Value::as_str)
@@ -118,7 +118,7 @@ fn valid_battle_context(value: Option<&Value>, battle_id: &str) -> bool {
         None | Some(Value::Null) => true,
         Some(Value::String(value)) if value.is_empty() || value == "0" => true,
         Some(Value::String(value)) =>
-            crate::battle::report::decrypt_is_cheat(value).as_deref() == Some(battle_id),
+            dtnext_rules_core::report::decrypt_is_cheat(value).as_deref() == Some(battle_id),
         Some(_) => false,
     }
 }

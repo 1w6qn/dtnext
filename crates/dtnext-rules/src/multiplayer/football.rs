@@ -10,7 +10,7 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::battle::report::{login_time_of, marked_cheat, match_stage_report};
+use dtnext_rules_core::report::{login_time_of, marked_cheat, match_stage_report};
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
 use crate::combat::stage_progress::unlock_activity_stages;
 use crate::ext::{ext_read, ext_remove, ext_write};

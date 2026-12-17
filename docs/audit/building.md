@@ -94,7 +94,7 @@
 
 ### DEV-1 /building/assignChar 等：房间基础效率公式固定硬编码
 - 复现：调 /building/assignChar 给贸易站/制造站安排 1/2/3 人，读取 building.rooms.<RT>[slot].buff.speed。
-- 现状：crates/dtnext-rules/src/base/room_speed.rs:8 硬编码 MANUFACTURE/TRADING 基础系数 +0.03、POWER/HIRE/TRAINING +0.05，公式 speed = round4(基础 + 技能和 + 设施系数)（room_speed.rs:471）。
+- 现状：crates/dtnext-rules-base/src/room_speed.rs:8 硬编码 MANUFACTURE/TRADING 基础系数 +0.03、POWER/HIRE/TRAINING +0.05，公式 speed = round4(基础 + 技能和 + 设施系数)（room_speed.rs:471）。
 - 数据：building_data.ManufactData.BasicSpeedBuff=0.01、TradingData.BasicSpeedBuff=0.01、HireData/MeetingData/TrainingData/PowerData.BasicSpeedBuff=0.05、RecycleData=0.01。
 - 参考口径：参考 construction.ts:112、trading.ts:230 的基础效率是 getRoomBasicSpeedBuff() 乘「在岗人数」；trading.ts:241-242 注释给出实测：真实存档 slot_14 3 人 +30% 技能时 buff.speed=0.93=3×0.30+3×0.01。
 - 结论：固定 +0.03 只在 3 人站时与 0.01×3 巧合一致，1/2 人时偏高、换房型后（会客室/训练室/发电站）偏差更大；制造站产出与客户端显示速度都会不同。
@@ -120,7 +120,7 @@
 - 修法：build/prefab 校验时统计同 roomId 已占槽位（含建造中），>=MaxCount 返回 no-op 空 delta；buildRoom/upgradeRoom 成功后把 phase.OutputCapacity 写到 room.capacity，upgrade 时按新相位刷新。
 
 ### DEV-3 已修（第九十切片）
-- 新增共享判定 `crates/dtnext-rules/src/base/formula_unlock.rs`：RequireRooms 按「房间类型曾达等级 ≥ RoomLevel 且当前房间数 ≥ RoomCount」，
+- 新增共享判定 `crates/dtnext-rules-base/src/formula_unlock.rs`：RequireRooms 按「房间类型曾达等级 ≥ RoomLevel 且当前房间数 ≥ RoomCount」，
   RequireStages 按「`dungeon.stages[id].state` ≥ Rank」；曾达等级取 max(当前等级, `dnExt.building.maxLevelReached`)，降级不回退。
 - `ManufactFormula` 与 `WorkshopFormula` 共用该判定；`change_manufacture_solution` 在结算前校验，未解锁时 no-op。
 - 验证：44 项断言（L1 拒 L3 配方、升 L2 仍拒、升 L3 接受、降回 L1 仍接受、加工站 L1 拒 L3 配方）；纯 WAL kill -9 重放 sha 一致。

@@ -50,7 +50,7 @@
 2026-12-13 复核。本机 PC 元数据（SHA-256 前缀 `b441c2bcee7b8fd3`）的 138 个 `UIPushMsgPath` 值中，只有 `rlv2TraderReturn` 未出现在 `stringLiteral` 表。`RL04TraderReturnDialogPlugin` 提供 `_CheckTraderReturnFlag`、`_GetTraderRewardList` 和 `_ShowTraderReturnDialog`。`PlayerStatus.traderReturn` 和 `zoneReward` 同属 `current.player`，两者字段类型索引均为 10137，`status` 是另一个字段。据此走玩家状态展示，不另发同名推送。静态证据无法排除 Lua 或热更新另有处理。
 
 - [牧驮人的摇铃（PRTS r434553）](https://prts.wiki/index.php?title=牧驮人的摇铃&oldid=434553) 记载了第五层离队和途中死亡两种结果。本地内容包 `690cf020` 和 `7b477ef3` 的 `rogue_4_relic_explore_5` 配置了带 `trader_return` 的 `zone_into_reward` 和 `zone_into_cost`。持有未使用的摇铃进入 `zone_5` 时保留藏品并标为已使用，按表发放构想、集会、熔炉各一份。
-- [进层规则](../../crates/dtnext-rules/src/rlv2/sarkaz/relics.rs) 将入包实例写入 `player.traderReturn.FRAGMENT`，仅这些实例跳过通用思绪提示。[/rlv2/confirmTraderReturn](../../crates/dtnext-rules/src/rlv2/trader.rs) 只删除展示字段，保留其他待处理事件与行动状态。重复确认不发奖。
+- [进层规则](../../crates/dtnext-rules-rlv2/src/rlv2/sarkaz/relics.rs) 将入包实例写入 `player.traderReturn.FRAGMENT`，仅这些实例跳过通用思绪提示。[/rlv2/confirmTraderReturn](../../crates/dtnext-rules-rlv2/src/rlv2/trader.rs) 只删除展示字段，保留其他待处理事件与行动状态。重复确认不发奖。
 - 驮兽途中死亡按角色表的 `trap_764_skzshp` 和同主题 SIMPLE 事件格式判断。有效结算中 `SIMPLE,trap_764_skzshp,killed` 计数为正时移除仍在生效的摇铃。死亡事件键、入包与展示的先后、`FRAGMENT` 分组和清除方式均缺同分支官服样本，尚未实机验证。
 
 ## 持久化

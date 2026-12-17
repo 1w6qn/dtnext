@@ -235,11 +235,11 @@ pub(crate) fn settle_rl04_medals(
     let fixed_chars = record["troopChars"].as_array().into_iter().flatten()
         .filter(|character| character["type"].as_str() == Some("MONTHLY")).count() as i64;
     let counters = [
-        ("PermUpgrade", crate::rlv2::sarkaz::progress::run_count(state, "permUpgrade")),
-        ("UseAlchemy", crate::rlv2::sarkaz::progress::run_count(state, "alchemy")),
+        ("PermUpgrade", crate::rlv2::sarkaz_run_count(state, "permUpgrade")),
+        ("UseAlchemy", crate::rlv2::sarkaz_run_count(state, "alchemy")),
         ("Rlv2Recruit", count("cntRecruitChar").saturating_sub(fixed_chars)),
-        ("Rlv2PassZone", crate::rlv2::sarkaz::progress::run_count(state, "passedZone3")),
-        ("Rlv2FinishBattleWithSpecChar", crate::rlv2::sarkaz::progress::run_count(state, "tinmanWins")),
+        ("Rlv2PassZone", crate::rlv2::sarkaz_run_count(state, "passedZone3")),
+        ("Rlv2FinishBattleWithSpecChar", crate::rlv2::sarkaz_run_count(state, "tinmanWins")),
         ("Rlv2PassNode", passed_nodes),
     ];
     for (template, delta) in counters {

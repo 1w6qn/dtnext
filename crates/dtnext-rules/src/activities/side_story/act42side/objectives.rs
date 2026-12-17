@@ -2,7 +2,7 @@ use dtnext_data::Package;
 use serde_json::Value;
 
 use crate::medal_progress::stat_number;
-use crate::quest::PROFESSION_ENUM;
+use dtnext_rules_core::character::PROFESSION_ENUM;
 
 pub(super) fn matches(package: &Package, task: &str, stats: &Value, own: &[String]) -> bool {
     let extra = &stats["extraBattleInfo"];

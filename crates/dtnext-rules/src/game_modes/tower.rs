@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::battle::report::{decrypt_battle_data, login_time_of};
+use dtnext_rules_core::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::item::{grant, GrantedItem, Resource};
 use crate::RuleError;
@@ -279,7 +279,7 @@ fn level_sort(package: Option<&Package>, level_id: &str) -> i64 {
 }
 
 fn tactical_profession<'a>(package: &'a Package, buff: Record<'_>) -> Option<&'a str> {
-    crate::quest::profession_from_mask(package, buff.i64("Profession")?)
+    dtnext_rules_core::character::profession_from_mask(package, buff.i64("Profession")?)
         .filter(|key| TACTICAL_KEYS.contains(key))
 }
 

@@ -3,7 +3,7 @@
 //! 实现方在 dtnext-bin（桥接 ShardRouter 的控制通道）。本 crate 不依赖 dtnext-shard，
 //! 便于 HTTP/鉴权层独立编译与审查。
 
-use dtnext_capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
+use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 use dtnext_ops::read_timing::PartitionTiming;
 use std::fmt;
 
@@ -143,7 +143,7 @@ pub trait Backend: Send + Sync {
     /// Read and manipulate the social graph through the game's existing state machine.
     async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError>;
     async fn friend_edit(
-        &self, uid: &str, clock: dtnext_clock::Clock, operation: &serde_json::Value,
+        &self, uid: &str, clock: dtnext_config::clock::Clock, operation: &serde_json::Value,
     ) -> Result<Result<(), String>, BackendError>;
 
     async fn read_replay(&self, uid: &str, stage_id: &str) -> Result<Option<String>, BackendError>;

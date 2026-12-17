@@ -178,7 +178,7 @@ createGame -> chooseInitialRelic -> chooseInitialRecruitSet -> activeRecruitTick
 中途遇商店：moveTo 落 BATTLE_SHOP -> buyGoods/refreshShop/bankPut -> leaveShop -> 继续
 ~~~
 
-本仓当前断点：第 4 步 activeRecruitTicket 未实现。choose_initial_recruit_set 已把 3 张 t_N 券写进 inventory.recruit（state=0，from=initial）并回写 GAME_INIT_RECRUIT.tickets（crates/dtnext-rules/src/rlv2.rs:469-522），客户端必然调用 activeRecruitTicket；该路由未注册（未实现端点统一 404，crates/dtnext-net/src/server.rs:105-110），招募页面无法继续，连第 1 层都进不去。
+本仓当前断点：第 4 步 activeRecruitTicket 未实现。choose_initial_recruit_set 已把 3 张 t_N 券写进 inventory.recruit（state=0，from=initial）并回写 GAME_INIT_RECRUIT.tickets（crates/dtnext-rules-rlv2/src/rlv2.rs:469-522），客户端必然调用 activeRecruitTicket；该路由未注册（未实现端点统一 404，crates/dtnext-net/src/server.rs:105-110），招募页面无法继续，连第 1 层都进不去。
 
 ### 3.2 严重度分级
 
@@ -229,7 +229,7 @@ createGame -> chooseInitialRelic -> chooseInitialRecruitSet -> activeRecruitTick
 | pending 枚举 | D:/develop/DoctorateTs/reference/Arknights_timer/Ark_data/Il2CppDumper_current/dump.cs:143124-143156（enum）、:143734-143770（Content 字段）、:143159-:143696（各 content 子类） | 26 类口径与 content 结构 |
 | 抓包 | D:/develop/DoctorateTs/reference/tmp 下 1599 个含 rlv2 的 json（1597 个可归到 32 条路由，另 2 个为 rlv2/request_rlv2 残片） | 份数、pending 分布、首 pending→下一调用链 |
 | 契约 | contracts/endpoints.json（322 条，rlv2 12 条）；crates/dtnext-contract/src/generated.rs:918-929（Endpoint）、:1294-1332（ServiceCode 39 条） | 本仓状态与类型名 |
-| 本仓源码 | crates/dtnext-rules/src/rlv2.rs:85/293/427/532/563/643/719/956/1666/3582/3681/4045；crates/dtnext-shard/src/persist.rs:1220-1244（WAL op 214-225）；crates/dtnext-net/src/server.rs:105-110（未实现端点统一 404）；crates/dtnext-contract/src/generated.rs:459-482（Handler::Rlv2* 12 个变体） | 已实现行号、下一条 WAL op、缺路由行为 |
+| 本仓源码 | crates/dtnext-rules-rlv2/src/rlv2.rs:85/293/427/532/563/643/719/956/1666/3582/3681/4045；crates/dtnext-shard/src/persist.rs:1220-1244（WAL op 214-225）；crates/dtnext-net/src/server.rs:105-110（未实现端点统一 404）；crates/dtnext-contract/src/generated.rs:459-482（Handler::Rlv2* 12 个变体） | 已实现行号、下一条 WAL op、缺路由行为 |
 | 既有文档 | docs/audit/rlv2.md、docs/research/rlv2-reference.md、rlv2-combat-loop.md、rlv2-move-scene.md、rlv2-game-settle.md、rlv2-battle-reward.md、rlv2-slice1-behavior.md | 状态机、pending 形状、参考实现语义 |
 
 ### 5.2 统计方法

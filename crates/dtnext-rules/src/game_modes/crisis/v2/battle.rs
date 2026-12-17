@@ -67,7 +67,7 @@ pub fn v2_battle_start_live(
     if ext_get(&mut draft, &["crisis", "v1Pending"]).is_some() {
         return Err(RuleError::bad_request("已有未结束的经典危机合约战斗"));
     }
-    let login_time = crate::battle::report::login_time_of(&mut draft);
+    let login_time = dtnext_rules_core::report::login_time_of(&mut draft);
     if let Some(active) = ext_get(&mut draft, &["crisis", "v2Pending"]) {
         if json_i64(&active, "loginTime") == login_time {
             return Err(RuleError::bad_request("已有未结束的危机合约 V2 战斗"));
@@ -99,7 +99,7 @@ pub fn v2_battle_start_live(
 }
 
 fn report(data: &str, battle_id: &str, login_time: i64) -> Result<Value, RuleError> {
-    let report = crate::battle::report::decrypt_battle_data(data, login_time)
+    let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("危机合约 V2 战斗数据解密失败"))?;
     if report["battleId"].as_str() != Some(battle_id) {
         return Err(RuleError::bad_request("危机合约 V2 战斗号不匹配"));
@@ -142,7 +142,7 @@ pub fn v2_battle_finish(
         .ok_or_else(|| RuleError::bad_request("危机合约 V2 战斗凭证已失效"))?;
     let pending: Pending = serde_json::from_value(active)?;
     let mut report = report(data, &pending.battle_id, pending.login_time)?;
-    crate::battle::report::merge_activity_battle_stats(&mut report, battle_data);
+    dtnext_rules_core::report::merge_activity_battle_stats(&mut report, battle_data);
     let stats = report.pointer("/battleData/stats");
     let mut draft = state.fork();
     let out = settle(&mut draft, package, tables, now, &pending, &report, stats)?;

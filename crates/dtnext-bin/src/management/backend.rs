@@ -11,8 +11,8 @@ use dtnext_manage::{
     PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
     ShardStat,
 };
-use dtnext_capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 use dtnext_net::capture::{Capture, IngestItem};
+use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 use dtnext_shard::{
     ControlHandle, ControlReply, ControlRequest, ControlResult, ControlRouter,
     ShardRouter,
@@ -214,7 +214,7 @@ impl Backend for RouterBackend {
     }
 
     async fn friend_edit(
-        &self, uid: &str, clock: dtnext_clock::Clock, operation: &serde_json::Value,
+        &self, uid: &str, clock: dtnext_config::clock::Clock, operation: &serde_json::Value,
     ) -> Result<Result<(), String>, BackendError> {
         if self.player_meta(uid).await?.is_none() { return Ok(Err("本机存档尚无此玩家".into())); }
         let command = match friends::parse_edit(uid, operation) {

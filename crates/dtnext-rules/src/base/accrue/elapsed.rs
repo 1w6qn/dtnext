@@ -2,7 +2,7 @@ use super::{
     accrue_char_ap, accrue_favor, accrue_training_with_package, accrue_warmup, BuildingConstants,
 };
 use crate::clue::ClueConstants;
-use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
+use crate::ext::{ext_get, ext_set, ext_set_i64};
 use crate::building_skills::active_buffs_with_slot_selection;
 use crate::manufacture::ManufactFormula;
 use crate::mood::{MAX_AP, MOOD_AP_PER_POINT};
@@ -13,15 +13,12 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 use std::collections::HashMap;
 
-const CLOCK: &[&str] = &["building", "elapsedThrough"];
+pub use dtnext_rules_base::accrue::building_clock;
+use dtnext_rules_base::accrue::CLOCK;
 const LABOR_PROGRESS: &[&str] = &["building", "laborProgress"];
 const LABOR_SPEED_SCALE: f64 = 10_000.0;
 // 正常情况下限于房间库存与有限的暖机／心情档；挡住异常导入档造成的无界分段。
 const MAX_SEGMENTS: usize = 512;
-
-pub fn building_clock(state: &mut PlayerState) -> Option<i64> {
-    ext_get_i64(state, CLOCK)
-}
 
 /// 初次接管导入档时保留各房间的历史基线，之后在已知状态边界分段积分。
 pub fn advance_building(

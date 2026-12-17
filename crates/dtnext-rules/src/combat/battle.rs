@@ -47,7 +47,7 @@ pub mod continuous;
 
 mod policy;
 pub mod drop_patterns;
-pub mod report;
+pub use dtnext_rules_core::report;
 pub mod archive;
 pub mod journey;
 
@@ -56,8 +56,7 @@ use report::{battle_stats_payload, merge_activity_battle_stats, report_fields};
 pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};
 
 /// 关卡表（StageTable.Stages）。
-pub const STAGE_TABLE: &str = "stage_table";
-pub const STAGES_CONTAINER: &str = "Stages";
+pub use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
 /// ItemType 枚举名（StageDropInfo 的 Type 整数 → 类型名）。
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 /// 关卡开局条件容器（`stage_table.StageStartConds`：stageId → requireChars/excludeAssists/isNotPass）。
@@ -75,8 +74,7 @@ pub const AP_PROTECT_ZONE_CONTAINER: &str = "ApProtectZoneInfo";
 /// 活动关大量 state=3 且继续可查），窗口只用来阻止「提前进入未上线内容」。
 pub const STAGE_VALID_INFO_CONTAINER: &str = "StageValidInfo";
 /// 玩家等级曲线（gamedata_const.PlayerExpMap / PlayerApMap）。
-pub const GAME_DATA_TABLE: &str = "gamedata_const";
-pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
+pub use dtnext_rules_core::character::{GAME_DATA_TABLE, GAME_DATA_CLASS};
 pub const PLAYER_EXP_MAP: &str = "PlayerExpMap";
 pub const PLAYER_AP_MAP: &str = "PlayerApMap";
 /// 干员密录表（悖论模拟 mem_ 关卡不在 stage_table，只在这里收录）。
@@ -416,7 +414,7 @@ fn apply_battle_favor(
     if gain <= 0 {
         return Ok(());
     }
-    let cap = package.map(crate::intimacy::load_max_favor);
+    let cap = package.map(dtnext_rules_core::character::load_max_favor);
     let story = SideStory::for_stage(stage);
     let has_event_bonus = crate::act11d0::stage_belongs(stage)
         || crate::act19side::stage_belongs(stage)
@@ -809,8 +807,8 @@ fn battle_finish_checked(
     let login_time = pending
         .get("loginTime")
         .and_then(Value::as_i64)
-        .unwrap_or_else(|| crate::battle::report::login_time_of(state));
-    let mut report = crate::battle::report::decrypt_battle_data(data, login_time)
+        .unwrap_or_else(|| dtnext_rules_core::report::login_time_of(state));
+    let mut report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let (battle_id, mut complete_state, kills) = report_fields(&report);
     if battle_id.is_empty() || battle_id != pending_battle {

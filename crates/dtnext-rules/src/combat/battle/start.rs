@@ -518,7 +518,7 @@ fn battle_start_checked(
     if deferred_ap && !continuous::debit_ap(state, now, ap_debit)? {
         return Ok(rejected);
     }
-    let login_time = crate::battle::report::login_time_of(state);
+    let login_time = dtnext_rules_core::report::login_time_of(state);
     apply_start(
         state,
         Some(package),

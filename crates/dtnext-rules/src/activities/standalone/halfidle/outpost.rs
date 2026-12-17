@@ -9,7 +9,7 @@ use super::{
     credit, entries, item_list, missions, production, roster, rows, strings,
     Content, Progress, Settlement, EXT,
 };
-use crate::battle::report::{login_time_of, marked_cheat, match_stage_report};
+use dtnext_rules_core::report::{login_time_of, marked_cheat, match_stage_report};
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
 use crate::combat::stage_progress::unlock_activity_stages;
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -370,10 +370,10 @@ fn actions(
         if !battle.forms.contains(character) {
             return None;
         }
-        crate::quest::char_profession(package, character).or_else(|| {
+        dtnext_rules_core::character::char_profession(package, character).or_else(|| {
             let record = package.record("char_patch_table", "PatchChars", character)?;
             package
-                .enum_name(crate::quest::PROFESSION_ENUM, record.i64("Profession")?)
+                .enum_name(dtnext_rules_core::character::PROFESSION_ENUM, record.i64("Profession")?)
                 .map(str::to_owned)
         })
     };

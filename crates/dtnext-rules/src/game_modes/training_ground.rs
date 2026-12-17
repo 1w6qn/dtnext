@@ -16,7 +16,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::battle::report::decrypt_is_cheat;
+use dtnext_rules_core::report::decrypt_is_cheat;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::{GrantedItem, RuleError};
@@ -192,7 +192,7 @@ fn write_pending(
     battle_id: &str,
     login_time: Option<i64>,
 ) -> Result<i64, RuleError> {
-    let login_time = login_time.unwrap_or_else(|| crate::battle::report::login_time_of(state));
+    let login_time = login_time.unwrap_or_else(|| dtnext_rules_core::report::login_time_of(state));
     ext_set(
         state,
         &["trainingGround", PENDING_BATTLE],
@@ -276,8 +276,8 @@ pub fn battle_finish(
         .as_ref()
         .and_then(|value| value.get("loginTime"))
         .and_then(Value::as_i64)
-        .unwrap_or_else(|| crate::battle::report::login_time_of(state));
-    let Ok(report) = crate::battle::report::decrypt_battle_data(data, login_time) else {
+        .unwrap_or_else(|| dtnext_rules_core::report::login_time_of(state));
+    let Ok(report) = dtnext_rules_core::report::decrypt_battle_data(data, login_time) else {
         return Ok(TrainingGroundFinish::default());
     };
     let complete_state = report.get("completeState").and_then(Value::as_i64);

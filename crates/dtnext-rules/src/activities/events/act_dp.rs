@@ -13,7 +13,7 @@ use crate::battle::{
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
 use crate::medal_progress::{BattleMedalStats, record_battle_stats};
-use crate::battle::report::{
+use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
 use crate::{RuleError, quest};

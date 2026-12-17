@@ -1,0 +1,14 @@
+[package]
+name = "dtnext-rules-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtnext-rules-core = { path = "../dtnext-rules-core" }
+dtnext-data = { path = "../dtnext-data" }
+dtnext-state = { path = "../dtnext-state" }
+serde_json = { workspace = true }
+serde = { workspace = true }
+dtnext-json = { workspace = true }
+tracing = { workspace = true }
