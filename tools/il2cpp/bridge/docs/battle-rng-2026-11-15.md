@@ -104,6 +104,6 @@ TCP 原生 4 项；新增 RNG 原生测试内含 12,708 个断言。
 12 条 Dice 原生预览的独立宿主平均 CPU 耗时约 1.18 ms，此值不代表真实战场整帧耗时。
 格式检查和构建通过；仍有原有 Cargo bin/lib PDB 同名警告。
 
-确认 Arknights 未运行后，通过 `loader/update-bridge.ps1` 更新游戏目录桥 DLL，
+确认 Arknights 未运行后，更新游戏目录桥 DLL，
 保留旧 DLL 备份并校验安装哈希：
 `28b850900f7114884dadb3ce7a63d19d186e7b21a05e062bfe8f1bd4c27b198f`。

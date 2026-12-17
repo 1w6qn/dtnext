@@ -14,7 +14,7 @@
 
 本地检查用新版 `data-package`。两条命令只读，不启动服务或更新资源；输出为 JSON。
 
-```powershell
+```sh
 data-package inspect-release --root data/resources
 data-package inspect-installed --game-dir "<Windows 游戏目录>"
 ```
@@ -48,26 +48,19 @@ data-package inspect-installed --game-dir "<Windows 游戏目录>"
 
 ## 准备与启动
 
-在仓库根目录执行：
+先创建 `run/` 和 `data/schemas/`，将与客户端版本匹配的 schema JSON 放入后者。若已有 DoctorateTs，可从 `../DoctorateTs/scripts/vendor/fbs-schemas/` 复制。工具不会自动下载这些文件。
 
-```powershell
-cargo build -p data-package -p dtnext-bin
+在仓库根目录准备候选并将报告保存为 JSON。
 
-# schema 是构建输入，不从不明地址自动下载。指定匹配客户端版本的 schema JSON 目录。
-# 本机已有 DoctorateTs 时可一次性复制；换机器需改成自己的来源。
-New-Item -ItemType Directory -Force data/schemas | Out-Null
-Copy-Item ../DoctorateTs/scripts/vendor/fbs-schemas/*.json data/schemas/
+```sh
+cargo xtask build data-package server
+cargo xtask run server --config config/dtnext.toml --prepare-resources > run/resource-plan.json
+```
 
-# 准备候选并保留机器可读报告；两个 exe 默认放在同一目录。
-$plan = ./target/debug/dtnext.exe --config config/dtnext.toml --prepare-resources |
-    ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw "资源准备失败，不能使用候选启动" }
-New-Item -ItemType Directory -Force run | Out-Null
-$plan | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 run/resource-plan.json
+仅在命令成功且候选通过隔离验收后，将下方占位符替换为报告中的 `candidate.release`。两份配置的 `resource_update.root` 应指向同一资源库。明确选版不会改动全局 `current.json`。
 
-# 等隔离验收通过后，运维可用同一 ID 明确选版，不触碰全局 current。
-# 两份服务配置下的 resource_update.root 应指向同一个资源库。
-./target/debug/dtnext.exe --config config/dtnext.toml --resource-release $plan.candidate.release
+```sh
+cargo xtask run server --config config/dtnext.toml --resource-release "<候选发布 ID>"
 ```
 
 准备命令从 `[resource_update].config` 一次获取目标版本、构建并完整校验 Excel/辅助 JSON，写入 `releases/<id>`，但**不会写 `current.json`、开监听、访问玩家存档或配置库**。已经知道目标时可加 `--expect-res-version <版本>`，避免准备过程中上游切版；没有此参数时以本次读到的版本对为准。缺少固定的 `client_version`、版本不匹配、资源校验失败、根目录不一致或分发配置不可加载时返回非零。准备不消费带序号的官服会话；有这类配置时，另用可信 JSON 快照的准备配置；若还要继承已发布卡池详情，在准备配置显式设置 `preserve_gacha_history = true`。
@@ -170,7 +163,7 @@ official_session = "../run/official-resource-session.json"
 
 ## 定时检查与恢复
 
-```powershell
+```sh
 # 每小时检查一次；最小间隔60秒。Ctrl+C停止。
 ./target/debug/data-package.exe update --config config/resources.toml --watch 3600
 ```
@@ -240,7 +233,7 @@ client_version = "2.7.91"
 
 冲突默认用 `conflict_policy = "auto"`：同样的 MD5、下载大小和解压大小合并，保留已选来源；同名但不同的兼容候选由后列覆盖；索引未引用、源缺失、打包或结构不兼容的候选被跳过，保留已选或当前版。显式选择了与当前字节契约相同的文件时，也能把前层的改动退回当前。没有有效改动时继续发布当前版本。不知道客户端怎样引用的资源、清单自身的下载名碰撞，不能靠改名或请求期回落来绕过。需要把冲突当错误时用 `conflict_policy = "strict"`。
 
-```powershell
+```sh
 dtnext --asset-profile data/resource-cache/resource-history/profiles/android-cn-patch.toml --check-asset-distribution --asset-conflicts
 ```
 

@@ -32,10 +32,9 @@ Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI �
 
 漫游使用独立的本机服务和历史时钟，不修改普通私服的时钟、账号存档、社交库或支付配置。准备所选期次的内容包，在仓库根目录运行：
 
-```powershell
-$pkg = 'data/pkg/<content_hash>'
-cargo xtask run --offline server --package $pkg --history-list
-cargo xtask run --offline server --package $pkg --history-activity act29sre
+```sh
+cargo xtask run --offline server --package "data/pkg/<content_hash>" --history-list
+cargo xtask run --offline server --package "data/pkg/<content_hash>" --history-activity act29sre
 ```
 
 列表按活动开始时间从新到旧排列，可查活动 ID、原作战窗口和领奖截止 Unix 秒。选中活动后默认从首日开场启动；省略日期再次启动时沿用该槽上次的历史时间。停服后可以加 `--history-day 2` 前进到第 2 个 24 小时区间，`--history-at <Unix秒>` 选择原时段内的精确时间，或加 `--history-rewards` 进入作战关停后的领奖期（没有单独领奖期的活动会拒绝）。时钟在每次启动期间固定，日常刷新和活动前置仍使用原规则。
@@ -50,8 +49,8 @@ cargo xtask run --offline server --package $pkg --history-activity act29sre
 
 加 `--history-assets windows` 启用 Windows 热更；也可按归档与客户端分别选 `android` 或 `ios`：
 
-```powershell
-cargo xtask run --offline server --package $pkg --history-activity act55side --history-assets windows
+```sh
+cargo xtask run --offline server --package "data/pkg/<content_hash>" --history-activity act55side --history-assets windows
 ```
 
 服务器使用 `data/resource-cache/resource-history/<Platform>/index.csv`。可用 `--history-asset-root` 指定另一份归档。自动选择只考虑同平台国服、原活动开场前七天到所选时间（领奖期不越过原作战截止）的已验证清单，且清单必须包含该活动的资源标识。已有原版只需归档一次；可通过 `--history-resource-version` 精确指定已登记版本，但不能越过所选时点。没有合适版本时明确失败，不混用其他平台、不拼接其他活动、不伪造资源。

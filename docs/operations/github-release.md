@@ -30,7 +30,7 @@
 
 只需要本机资源、服务端、存档、备份与导入及基建规划时，可在 Windows 的干净源码目录运行以下命令。它使用项目的 GNU 工具链和桌面 MSVC 工具链，核对宿主和版本，按两个工作区的锁文件构建。默认从本机 Windows SDK 定位 x64 着色器编译器，也可设置 `GPUI_FXC_PATH`。依赖已缓存时可加 `--offline`。
 
-```powershell
+```sh
 cargo xtask release management --rust-version 1.99.1
 ```
 
@@ -63,6 +63,6 @@ DTNext 的首个项目版本为 `0.1.0`，Git 标签写作 `v0.1.0`。采用 `X.
 3. 全部通过后先创建 Release 草稿，上传四个包与统一的 `SHA256SUMS.txt`。上传成功才转为正式发布，不覆盖已有的同名版本。如果上传或发布中断，先检查是否留了草稿及已上传文件，不要改写已发标签。
 4. 建议用 GitHub 仓库规则限制 `v*` 标签的创建、更新与删除权限，并保护默认分支。工作流使用仓库自带的 `GITHUB_TOKEN`，不需要长期 PAT；公开性沿用仓库可见范围。
 
-下载后先核对外层压缩包哈希（Windows 用 `Get-FileHash -Algorithm SHA256`，Linux 用 `sha256sum -c SHA256SUMS.txt`），再取同一标签的包，不要混搭不同提交的 GUI 和服务。压缩包内另有每个文件的哈希，`.version.json` 记录它的 Cargo 版本、提交、目标平台、构建 profile 与 SHA-256，可用于桌面版本管理。校验和用于发现不完整或修改，不等于代码签名。
+下载后先核对外层压缩包哈希（Windows 用 `certutil -hashfile "<压缩包路径>" SHA256`，Linux 用 `sha256sum -c SHA256SUMS.txt`），再取同一标签的包，不要混搭不同提交的 GUI 和服务。压缩包内另有每个文件的哈希，`.version.json` 记录它的 Cargo 版本、提交、目标平台、构建 profile 与 SHA-256，可用于桌面版本管理。校验和用于发现不完整或修改，不等于代码签名。
 
 GitHub 托管任务只执行构建和安全的命令行启动检查，不启动服务、不安装游戏桥、不登录游戏。成功的 CI 不是客户端兼容性验收。

@@ -8,7 +8,7 @@ use std::{
     },
     path::{Path, PathBuf},
 };
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use windows_sys::Win32::{
     Foundation::{
         ERROR_INSUFFICIENT_BUFFER, FILETIME, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -39,36 +39,6 @@ pub(crate) fn processes(name: &str) -> Vec<u32> {
                 .then_some(id.as_u32())
         })
         .collect()
-}
-
-pub(super) fn update_running() -> bool {
-    // 仅检查旧版延后更新任务，不启动命令行解释器。
-    let mut system = System::new();
-    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-    let ids: Vec<_> = system
-        .processes()
-        .iter()
-        .filter_map(|(id, p)| {
-            let name = p.name().to_string_lossy().to_ascii_lowercase();
-            matches!(name.as_str(), "pwsh.exe" | "powershell.exe").then_some(*id)
-        })
-        .collect();
-    if ids.is_empty() {
-        return false;
-    }
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&ids),
-        ProcessRefreshKind::new().with_cmd(UpdateKind::Always),
-    );
-    ids.into_iter()
-        .filter_map(|id| system.process(id))
-        .any(|p| {
-            p.cmd().iter().any(|arg| {
-                arg.to_string_lossy()
-                    .to_ascii_lowercase()
-                    .contains("hgsdk-update-after-exit.")
-            })
-        })
 }
 
 // 保留进程句柄直至请求完成，等待就绪期间不能把复用同一 PID 的进程认成本机服务。

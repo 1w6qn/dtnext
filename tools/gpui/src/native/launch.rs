@@ -46,7 +46,6 @@ fn closed(repo: &Path) -> Result<()> {
             "上次客户端更新尚未结束。"
         );
     }
-    ensure!(!os::update_running(), "请先等待客户端更新结束。");
     Ok(())
 }
 

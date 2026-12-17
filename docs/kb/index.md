@@ -6,7 +6,7 @@
 
 ## 用法
 
-```powershell
+```sh
 python tools/prts-kb/prts_kb.py sync                 # 增量抓取清单中的页面
 python tools/prts-kb/prts_kb.py status               # 比对远端修订
 python tools/prts-kb/prts_kb.py list                 # 查看本地收录

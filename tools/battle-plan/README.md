@@ -10,21 +10,17 @@
 
 **默认关卡**：不带子命令运行等价于 `solve --stage H8-4`。单关命令可省略 `--stage`，但读取方案库时仍要明确指定关卡。H8-4（`hard_08-04`）含保护目标；现有模型会显示基础地形，返回 `unsupported` 和 `protected_or_unharmful_target`，不生成方案或自动改跑其他关卡。下面用显式指定的 1-7 演示生成和复验。
 
-**命令行**：在主仓库根目录用 PowerShell 7，复用主工作区的工具链与构建目录。已有本地依赖时可加 `--offline`。
+在仓库根目录运行以下命令。已有本地依赖时可在 `run` 后加 `--offline`。保留工具名后的 `--`，让 xtask 将 `--plan` 等参数原样传给规划器。
 
-```powershell
-cargo xtask build battle-plan
-$p = Join-Path $PWD 'target/debug/dtnext-planner.exe'
-$resource = @('--resources','data/resources','--cache','data/resource-cache/bundles')
-# 缓存覆盖不足时，可加同版本本机游戏安装目录：
-# $resource += @('--game','D:/Games/Arknights')
-& $p @resource solve                 # 默认 H8-4
-& $p @resource catalog
-& $p @resource solve --stage 1-7 --compact --sheet --out tmp/first.json
-& $p @resource verify --plan tmp/first.json
-& $p @resource margin --plan tmp/first.json --frames 60
+```sh
+cargo xtask run battle-plan -- solve
+cargo xtask run battle-plan -- catalog
+cargo xtask run battle-plan -- solve --stage 1-7 --compact --sheet --out tmp/first.json
+cargo xtask run battle-plan -- verify --plan tmp/first.json
+cargo xtask run battle-plan -- margin --plan tmp/first.json --frames 60
 ```
 
+- 默认从 `data/resources` 和 `data/resource-cache/bundles` 读取资源，可用 `--resources` 和 `--cache` 改路径。缓存覆盖不足时，可加 `--game "D:/Games/Arknights"` 指向同版本本机游戏安装目录。
 - 默认取当前发布；`--release` 接完整发布 ID。`catalog --prefix main_` 查看关卡，`catalog --operators` 查看可用干员和排除原因。`--stage` 优先精确 stageId，其次唯一普通难度关卡代码。突袭、复刻或同码冲突请传完整 ID，包含 `#` 的 ID 在 Shell 里加引号。
 - `inspect --stage 1-7` 查看地图、敌人、波次、费用和当前局面；`show --plan tmp/first.json` 会重新验算并打印操作表。地图从上到下绘制，坐标 `(row,col)` 原点在**左下**，从 0 开始。方向为 `right/up/left/down`，30 帧/秒。
 - `--compact` 尝试删部署，再分组删技能。每次删减必须重新通过完整复验；不承诺动作数最少。`margin` 测试将所有后续动作整体延迟 1…N 帧，又逐个动作边界模拟停顿 N 帧。超过 512 个边界时均匀抽样，检查 `all_boundaries_tested`。输入范围 1–180 帧，只用于模型零漏敌方案。
@@ -40,11 +36,11 @@ $resource = @('--resources','data/resources','--cache','data/resource-cache/bund
 {"operators":[{"id":"char_347_jaksel","phase":2,"level":70,"skill_level":7},{"id":"char_002_amiya","phase":2,"level":80,"skill_level":7}]}
 ```
 
-```powershell
-& $p @resource solve --stage 3-8 --budget-ms 30 --attempts 512
-& $p @resource checkpoint --plan tmp/first.json --tick 6 --out tmp/frame.json
-& $p @resource inspect --stage 1-7 --observation tmp/frame.json
-& $p @resource solve --stage 1-7 --observation tmp/frame.json --budget-ms 16
+```sh
+cargo xtask run battle-plan -- solve --stage 3-8 --budget-ms 30 --attempts 512
+cargo xtask run battle-plan -- checkpoint --plan tmp/first.json --tick 6 --out tmp/frame.json
+cargo xtask run battle-plan -- inspect --stage 1-7 --observation tmp/frame.json
+cargo xtask run battle-plan -- solve --stage 1-7 --observation tmp/frame.json --budget-ms 16
 ```
 
 `checkpoint` 先验证原计划，再把截至该帧的操作并入不可改写的前缀。校正不会随下一帧漂移，会保留原始时间和旧校正。重规划只返回未来动作，不重复执行前缀。生成的快照含 `identity`，绑定关卡、分支、资源发布和阵容；不匹配会拒绝。手写观测可省略它。精确匹配已验证计划的执行前缀时，优先复验其余动作，防止多余的晚部署。
@@ -64,23 +60,23 @@ $resource = @('--resources','data/resources','--cache','data/resource-cache/bund
 
 `solve` 的 `--budget-ms` 从关卡准备前计时，含路径、布阵、已提交前缀、搜索与计划复验，不含进程启动、目录载入（另报 `catalog_us`）、读取可选输入文件、输出和操作表的额外复验。默认无墙钟预算，但有 `--attempts 128` 上限、`--seed 0`，首份过验的零漏方案即停。相同发布、输入、程序和尝试上限，不加时限便于复现。深搜可设 `--attempts 4096`：每 512 个候选切换一次局部优化目标，从击杀数量、第一处漏敌的时刻与剩余生命、剩余耐久等角度搜索不同开局。全局榜只采纳真正通过复验的改进。
 
-持续规划应改用 `stream`，等 `ready` 后每行发送一条 UTF-8 JSON。先前观测可作启发，不能直接成为新结果。
+持续规划用 `stream` 启动常驻进程。先前观测可作启发，不能直接成为新结果。
 
-```powershell
-@(
-  '{"revision":1,"budget_ms":16,"observation":{"tick":0}}',
-  '{"revision":2,"budget_ms":16,"observation":{"tick":2,"dp":12,"blocked_tiles":[[3,1]]}}'
-) | & $p @resource stream --stage 1-7
+```sh
+cargo xtask run battle-plan -- stream --stage 1-7
+```
+
+等 `ready` 后，在同一终端逐行输入 UTF-8 JSON。
+
+```jsonl
+{"revision":1,"budget_ms":16,"observation":{"tick":0}}
+{"revision":2,"budget_ms":16,"observation":{"tick":2,"dp":12,"blocked_tiles":[[3,1]]}}
 ```
 
 1. `revision` 用严格递增的正整数。新请求 `accepted` 后旧候选立即作废。消费者也应按修订号过滤，仅采纳最新 `result`；中间改进可合并，`stop:null` 不是终态。末条输入未换行也可在 EOF 处理，EOF 等待最后一条完成。
 2. `{"cancel":2}` 取消当前修订，`{"quit":true}` 主动中断并退出。陈旧版本、格式错误、超过 1 MiB 的行等返回 `error`，后续可继续。若处理新观测时已耗尽预算，发 `accepted` 再发空的 `deadline`，不得沿用上一版。
 3. `quality:perfect` 为模型零漏；`cleared` 为仍有生命但漏敌；`partial` 只供诊断。`plan:null` 表示没有及时通过复验的候选。`stop:deadline` 可保留本轮已通过复验的最佳结果；`exhausted` 是达到搜索上限，不是无解证明；`unsupported` 见 `reason`。
-4. 单次流式预算 1–86400000 ms，从解析该行前起算，预留 `min(预算/4,400µs)`。I/O、系统调度和抢占会影响端到端耗时；属于协作式时限，不是硬实时保证。用 `stream/Measure-Stream.ps1` 同时测管道、首次过验和控制器时间，`-TickSpan 1` 可测相同局面热启动。
-
-```powershell
-pwsh -NoProfile -File tools/battle-plan/stream/Measure-Stream.ps1 -Planner $p -Stage 3-8 -Resources data/resources -Cache data/resource-cache/bundles -Warmup 1 -WarmupBudgetMs 100 -BudgetMs 5 -Samples 200 -TickSpan 1
-```
+4. 单次流式预算 1–86400000 ms，从解析该行前起算，预留 `min(预算/4,400µs)`。I/O、系统调度和抢占会影响端到端耗时；属于协作式时限，不是硬实时保证。
 
 原生集成：`Catalog::open(Settings { ... })` 读取一次，`prepare` 或 `prepare_variant` 的 `Arc<Prepared>` 可共享。`Prepared::plan(obs, options, &budget, callback)` 每次改进同步回调，回调应非阻塞。`rolling()` 返回常驻流；用同一个 `Budget` 调用 `Job::new` 并 `submit`，按 `wait` / `is_current` 检查修订。连续输入用 `RollingInput::new(prepared)` 的 `job`：缓存最近一个已验证时刻，只在历史校正和已执行操作完整匹配时，从这里推演新前缀；回退、早期改动自动从开局计算，绝不免去未来动作的逐条复验。独立的 `stream/` crate 只用标准库，可单独复用；其 `plan-stream-bench` 是合成负载，不代表关卡表现。
 
@@ -88,11 +84,11 @@ pwsh -NoProfile -File tools/battle-plan/stream/Measure-Stream.ps1 -Planner $p -S
 
 普通求解遇到可见随机组返回 `random_spawn_group`，绝不默认全出、全跳或只取最容易的选项。`--rogue` 额外索引集成战略主题表，只推演资源给出的基础局面，不引入某次探索的藏品、难度、局外加成或随机数。
 
-```powershell
-& $p @resource --rogue variants --stage ro1_n_1_1
-& $p @resource --rogue solve --stage ro1_n_1_1 --variant 0 --sheet
-& $p @resource --rogue robust --stage ro1_n_1_1 --rounds 12 --out tmp/across.json
-& $p @resource --rogue verify --plan tmp/across.json --all-variants
+```sh
+cargo xtask run battle-plan -- --rogue variants --stage ro1_n_1_1
+cargo xtask run battle-plan -- --rogue solve --stage ro1_n_1_1 --variant 0 --sheet
+cargo xtask run battle-plan -- --rogue robust --stage ro1_n_1_1 --rounds 12 --out tmp/across.json
+cargo xtask run battle-plan -- --rogue verify --plan tmp/across.json --all-variants
 ```
 
 - `variants` 给出按波次、片段、组名排序的各组选项、权重、时刻、路线和同包动作。每组假定选一项，组内保留资源顺序、空项与零权重项；同一个片段内的关联包联动。选项下标为 `floor(variant/stride) % options.length`，从 0 开始。重复包锚点、无锚包或不支持的随机动作会被拒绝。`inspect`、`solve`、`stream` 都支持固定 `--variant`。
@@ -101,13 +97,12 @@ pwsh -NoProfile -File tools/battle-plan/stream/Measure-Stream.ps1 -Planner $p -S
 
 ## 扫关、断点与结果解释
 
-```powershell
-& $p @resource sweep --prefix main_ --jobs 4 --attempts 2048 --detail --out-dir tmp/main-plans
-& $p @resource --rogue sweep --prefix= --jobs 4 --budget-ms 250 --robust-rounds 4 --detail --out-dir tmp/all-plans
-# 已有方案直接按关卡取用，不必手动寻找带哈希的文件名：
-& $p @resource show --library tmp/main-plans --stage 1-7
-& $p @resource margin --library tmp/main-plans --stage 1-7 --frames 6
-& $p @resource --rogue verify --library tmp/all-plans --stage ro1_n_1_1 --all-variants
+```sh
+cargo xtask run battle-plan -- sweep --prefix main_ --jobs 4 --attempts 2048 --detail --out-dir tmp/main-plans
+cargo xtask run battle-plan -- --rogue sweep --prefix= --jobs 4 --budget-ms 250 --robust-rounds 4 --detail --out-dir tmp/all-plans
+cargo xtask run battle-plan -- show --library tmp/main-plans --stage 1-7
+cargo xtask run battle-plan -- margin --library tmp/main-plans --stage 1-7 --frames 6
+cargo xtask run battle-plan -- --rogue verify --library tmp/all-plans --stage ro1_n_1_1 --all-variants
 ```
 
 `verify`、`show`、`margin`、`checkpoint` 接受两种互斥输入：`--plan 文件`，或者 `--library 方案库目录 --stage 关卡`。后者按关卡 ID、模型、资源发布、内容包和阵容精确查找，找不到会报错，不会降级到其他版本；取出后仍要严格复演。用自选阵容扫关时，读取也要带相同的 `--roster`。单份展示、迟按分析和观测前缀只对应计划绑定的那条分支；要复验全部假设组合请用 `verify --all-variants`。
@@ -118,9 +113,9 @@ pwsh -NoProfile -File tools/battle-plan/stream/Measure-Stream.ps1 -Planner $p -S
 
 ## 一键精简方案库
 
-```powershell
-& $p @resource --rogue polish --library tmp/all-plans --out-dir tmp/short-plans --jobs 4 --atlas tmp/plans.html
-& $p @resource show --library tmp/short-plans --stage 1-7
+```sh
+cargo xtask run battle-plan -- --rogue polish --library tmp/all-plans --out-dir tmp/short-plans --jobs 4 --atlas tmp/plans.html
+cargo xtask run battle-plan -- show --library tmp/short-plans --stage 1-7
 ```
 
 可选的 `--atlas` 导出一份本地 HTML 关卡手册。双击打开，不需要服务器、浏览器扩展或联网。可用关卡代码、关卡名、干员名或 ID 筛选；按 `/` 聚焦搜索，`←` / `→` 逐步查看位置、朝向、技能与帧数。点部署编号可定位对应操作。可在文件地址末尾附加 `#1-7` 直达关卡，`#1-7@2` 定位到第 2 步。部署图标记截至该步的放置位置，不预测当前存活状态。图册不引用游戏图片或本地目录，不包含账号，但会记录用到的干员、操作和阵容指纹，分享前请留意。图册目标必须是未占用的 `.html` 文件；任一方案处理失败时不生成整册。

@@ -83,14 +83,7 @@ Range.Options 和 nil blackboard 初始化契约，以及单次 128 个目标的
 真实战斗选择器效果及真实编队保存仍待界面验收。
 
 新构建位于 target/debug/il2cpp_bridge.dll。当前运行中的游戏仍使用旧 DLL，
-没有热替换或强制终止进程。退出游戏后执行：
-
-~~~powershell
-& 'D:/develop/DoctorateNext/tools/il2cpp/bridge/loader/update-bridge.ps1'
-~~~
-
-更新脚本拒绝运行中的客户端，备份旧 DLL，校验暂存及目标哈希，
-保留现有插件配置；随后正常启动游戏加载新版。
+没有热替换或强制终止进程。
 
 本次构建 SHA256：
 

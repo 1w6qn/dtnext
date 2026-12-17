@@ -125,14 +125,7 @@
 本轮没有为验证而自动开始战斗、消耗资源或修改随机状态。不能把构建成功计为原生整场预测验证通过。
 
 最终构建时检测到 Arknights 正在运行，因此未替换已安装 DLL，也未重载运行中的插件。
-已构建产物位于 `target/debug/il2cpp_bridge.dll`；正常退出游戏后再运行下面的安全更新脚本。
-
-```powershell
-cargo xtask build bridge-cli
-target/debug/il2cpp-bridge.exe mcp --list-tools
-# 正常退出游戏后，保留旧 DLL 备份并更新：
-pwsh -NoProfile -File tools/il2cpp/bridge/loader/update-bridge.ps1
-```
+已构建产物位于 `target/debug/il2cpp_bridge.dll`。
 
 接入已合并；现行入口为 [卫戍协议辅助插件](../lua/builtin/stronghold-helper/main.lua)，辅助模块与入口同目录。
 

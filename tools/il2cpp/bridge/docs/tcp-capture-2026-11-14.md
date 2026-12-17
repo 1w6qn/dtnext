@@ -106,4 +106,4 @@ TCP 原生诊断提供 observed、dropped、invalid、pending 和 warnings。
 
 本次检查时运行中的客户端仍安装旧 DLL（SHA256
 aa11209b26493b09b379ff51a7088e4fc04078fa2de589d7a5250abfed63aca0），
-没有为了替换 DLL 终止进程。更新脚本会拒绝仍在运行的游戏。
+没有为了替换 DLL 终止进程。

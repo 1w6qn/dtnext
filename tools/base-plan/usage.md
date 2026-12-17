@@ -2,10 +2,10 @@
 
 规划只修改存档副本，不联网、不改布局、不提交动作。比较布局时，对不同已建成的存档使用同一配置。仅有制造站也能规划经验；仅有贸易站可用库存赤金交单（按需降低 `gold_reserve`）。没有解锁赤金时 `goldFormulaId` 为 `null`，指定赤金配方仍须先解锁。
 
-在桌面「工具箱 → 基建规划」选择本机存档，或在仓库根目录运行以下命令。输入可为玩家 JSON 或含 `user` 的导出文件。
+在桌面「工具箱 → 基建规划」选择本机存档，或在仓库根目录运行以下命令。输入可为玩家 JSON 或含 `user` 的导出文件。将示例中的 `<hash>` 换成本地内容包的目录名。
 
-```powershell
-cargo xtask run --offline base-plan --save ./save.json --package ./data/pkg/<hash> --config ./base-plan.json
+```sh
+cargo xtask run --offline base-plan --save ./save.json --package "./data/pkg/<hash>" --config ./base-plan.json
 ```
 
 用 `--snapshot-db <state.redb>` 替代 `--save` 可只读已提交的本机玩家（UID 1）数据。库被占用时先正常停服。
@@ -76,17 +76,17 @@ cargo xtask run --offline base-plan --save ./save.json --package ./data/pkg/<has
 | `natural` / `liquidate` | 只花计划内实际恢复的无人机；或允许花掉期初赤金 |
 | `morning-evening` | UTC+08:00 每天 07:30 和 20:30 固定上线；可用配置覆盖时区 |
 
-```powershell
+```sh
 cargo xtask run base-plan --preset lazy --show-config
-cargo xtask run base-plan --preset natural --save ./save.json --package './data/pkg/<hash>'
+cargo xtask run base-plan --preset natural --save ./save.json --package "./data/pkg/<hash>"
 ```
 
 ## 可重做的全干员基建样本
 
 只给内容包，不传 --save 或 --snapshot-db，可输出一个从资源表构造的合成存档。它以可拥有的独立干员 ID 为准，排除敌方、非可拥有角色和无成长阶段的条目。同一拥有实例下的职业切换模板不另造一个人。默认使用每人的最高合法阶段和等级；--sample-phase-cap 0 / 1 则分别生成精零或至多精一的独立样本。样本从不写回账号。
 
-    cargo xtask run base-plan --package ./data/pkg/<hash> --sample-all-operators > ./tmp/sample-all.json
-    cargo xtask run base-plan --package ./data/pkg/<hash> --save ./tmp/sample-all.json --hours 8 --shift-hours 8 --check-seat slot_20:1
+    cargo xtask run base-plan --package "./data/pkg/<hash>" --sample-all-operators > ./tmp/sample-all.json
+    cargo xtask run base-plan --package "./data/pkg/<hash>" --save ./tmp/sample-all.json --hours 8 --shift-hours 8 --check-seat slot_20:1
 
 资源包 690cf02040c4 的样本为 438 人，与该包既有离线满配预览逐一核对 ID 相同。共有 944 条合法干员／技能槽解锁记录，未发现缺少定义的技能；这只是资源核对，不保证引擎已实现每个效果。三种阶段都实际遍历了制造站同一席的 438 人和空位；满阶段另外分别遍历贸易站、中枢一席，每组 439 次都可行并通过回放。满阶段合成档的两班联合证明确认 438 人进入候选池、评估 12 次转移后仍未证明最优。单席遍历不能替代联班、多席或真实历史档的全局证明。
 ## 上线与换班
@@ -99,8 +99,8 @@ cargo xtask run base-plan --preset natural --save ./save.json --package './data/
 
 用 `--config` 指定基准，重复 `--compare` 添加方案，共计最多 8 份。
 
-```powershell
-cargo xtask run --offline base-plan --save ./save.json --package ./data/pkg/<hash> --hours 168 --config ./config/base-plan.daily.local.json --compare ./config/base-plan.every-other-day.local.json --compare ./config/base-plan.weekdays.local.json
+```sh
+cargo xtask run --offline base-plan --save ./save.json --package "./data/pkg/<hash>" --hours 168 --config ./config/base-plan.daily.local.json --compare ./config/base-plan.every-other-day.local.json --compare ./config/base-plan.weekdays.local.json
 ```
 
 各方案共用存档、内容包和基准时间窗，可用 `--start-ts`、`--hours` 覆盖。目标、约束和日程各自生效，显式 CLI 选项覆盖全部方案。加 `--compare-details` 查看完整班表。
@@ -136,8 +136,8 @@ cargo xtask run --offline base-plan --save ./save.json --package ./data/pkg/<has
 
 桌面「基建规划 → 证明最优」使用 30 秒软时限，最多核对 2,000 次班次转移，与「运行规划」的快速搜索是两个入口。CLI 使用 `--prove-optimal` 探索完整的配置内决策树，与 `--compare`、`--check-*` 互斥。建议先证明少量开放房间，再扩大组合。
 
-```powershell
-cargo xtask run base-plan --save ./save.json --package './data/pkg/<hash>' --config ./base-plan.json --prove-optimal --proof-budget 20000 > ./tmp/plan-proof.json
+```sh
+cargo xtask run base-plan --save ./save.json --package "./data/pkg/<hash>" --config ./base-plan.json --prove-optimal --proof-budget 20000 > ./tmp/plan-proof.json
 ```
 
 证明以存档、内容包、现有布局、上线日程和配置为条件，按完整终局排名择优。每次可排班时，遍历所有开放的制造站、贸易站、宿舍和控制中枢的有序座位。每座可留空或选任一拥有且有基建记录的干员，锁定和范围外房间的驻扎者除外。空位可重复，干员不可重复。跳过已重复用人或必然超过换房数上限的前缀。人员池不按技能截断，允许整队更换、跨房交换和多房同时调整。
@@ -204,10 +204,10 @@ cargo xtask run base-plan --save ./save.json --package './data/pkg/<hash>' --con
 
 用同一存档快照和内容包复核报告。配置从报告重读，不能覆盖。报告中的证书包含输入摘要、完整排名，以及每班所选的座次、生产、搓玉状态和交单保留量。先检查每个选择确实在合法决策空间，再重放全班表并重新排除更高排名；修改报告中的 `provenOptimal` 不会通过。
 
-```powershell
-cargo xtask run base-plan --save ./save.json --package './data/pkg/<hash>' --verify-optimal-proof ./tmp/plan-proof.json
+```sh
+cargo xtask run base-plan --save ./save.json --package "./data/pkg/<hash>" --verify-optimal-proof ./tmp/plan-proof.json
 # 小规模时再用不依赖上下界或状态合并的核对方式
-cargo xtask run base-plan --save ./save.json --package './data/pkg/<hash>' --verify-optimal-proof ./tmp/plan-proof.json --proof-unpruned
+cargo xtask run base-plan --save ./save.json --package "./data/pkg/<hash>" --verify-optimal-proof ./tmp/plan-proof.json --proof-unpruned
 ```
 
 两种复核都会重新执行离线规则。第二种不使用收益上界、等价后缀缓存或启发式排班引导，但仍拒绝重复占位等非法选择，收货、交单与加速仍执行配置中的策略；组合较大时不要取消限额。只有排除所有更优班表才返回 `certificateVerified=true`。输入变更、班表／得分不一致、找到反例或复核超限都会返回失败。证书绑定的是当次快照、内容包、配置和模型，不等于官服/客户端验收，也不证明任意布局或任意操作序列的最优。

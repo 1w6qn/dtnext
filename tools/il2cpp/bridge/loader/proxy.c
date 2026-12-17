@@ -3,7 +3,6 @@
 // 让桥的 DllMain 在真实游戏进程里起线程 attach + 命名管道服务。
 //
 // 只用于「自己的测试环境 + 自己的客户端」；改动游戏目录前先备份原 DLL。
-// 构建见 build.ps1；安装/还原见 install.ps1 / uninstall.ps1。
 
 #include <windows.h>
 

@@ -13,7 +13,7 @@
 
 从仓库根目录调用；将占位路径换成实际输入。命令按任务执行，已有内容包可直接复用。
 
-```powershell
+```sh
 cargo xtask run data-package build --input "<dat目录>" --hot-update "<hot_update_list.json>" --output data
 cargo xtask run data-package index --package "data/pkg/<content_hash>" --schemas "<schema目录>"
 ```
@@ -36,7 +36,7 @@ data/pkg/<content_hash>/
 
 卫戍协议共享与赛季结构可从匹配版本的 C# 类型声明补全 `activity_table` schema，再运行上述索引命令。该命令保留其他机制已有的 schema，覆盖 AutoChess 可达类型、嵌套版本字典和相关枚举。
 
-```powershell
+```sh
 cargo xtask autochess-schema --reference "<客户端类型声明.cs>"
 ```
 
@@ -67,15 +67,13 @@ cargo xtask autochess-schema --reference "<客户端类型声明.cs>"
 
 `init` 写入绑定选定基础包的空白 `custom-content.json`。至少添加一条实际记录再运行 `check` 或 `build`。工程、输出目录须使用新名称。
 
-```powershell
-$pkg = 'data/pkg/<基础包哈希>'
-$project = 'run/custom-project'
-$out = 'run/custom-build'
-New-Item -ItemType Directory -Force run | Out-Null
-cargo xtask run data-package custom-content init --package $pkg --project $project
-cargo xtask run data-package custom-content schema --package $pkg --table character_table --container Characters
-cargo xtask run data-package custom-content check --package $pkg --project $project
-cargo xtask run data-package custom-content build --package $pkg --project $project --output $out
+先创建 `run/` 目录，并将下方占位符替换为基础包哈希。
+
+```sh
+cargo xtask run data-package custom-content init --package "data/pkg/<基础包哈希>" --project run/custom-project
+cargo xtask run data-package custom-content schema --package "data/pkg/<基础包哈希>" --table character_table --container Characters
+cargo xtask run data-package custom-content check --package "data/pkg/<基础包哈希>" --project run/custom-project
+cargo xtask run data-package custom-content build --package "data/pkg/<基础包哈希>" --project run/custom-project --output run/custom-build
 ```
 
 在工程的 `custom-content.json` 编辑表项。普通关地图按 `levels/<LevelId>.json` 放置，AVG 脚本按 `stories/<剧情 ID>.txt` 放置。若回顾引用独立原创脚本，也可按其 `StoryTxt` 放置。可选 `assets.json` 用数组登记原创美术、模型、场景或预构建 bundle，每项写 `address` 和工程内相对路径 `file`。`check` 会检查地图网格、剧情文本、路径与地址冲突；`schema` 可查询当前包的字段名和嵌套类型。
@@ -94,17 +92,14 @@ cargo xtask run data-package custom-content build --package $pkg --project $proj
 
 将导出的 `.cs` 放进自有 Unity 工程的 `Assets/Editor/`。使用与目标相符、已安装 Windows 构建模块的编辑器。脚本读取并校验目录中的 JSON 和 TXT 源，按明确地址打进 `dtnext-custom-content.bundle`。`supplied` 类型的素材仍可在各自的制作工程处理。bundle 输出需位于 `Assets` 和 `Packages` 之外，并使用一个尚未创建的目录。[Unity BuildAssetBundles API](https://docs.unity3d.com/cn/2021.3/ScriptReference/BuildPipeline.BuildAssetBundles.html)
 
-```powershell
-& $unity -batchmode -quit -buildTarget Win64 -projectPath $unityProject `
-  -executeMethod DoctorateNext.CustomContentBundles.Build `
-  -dtnCatalog (Resolve-Path "$out/client/asset-catalog.json").Path `
-  -dtnBundleOutput $bundleOutput
+```sh
+"<Unity 编辑器路径>" -batchmode -quit -buildTarget Win64 -projectPath "<工程路径>" -executeMethod DoctorateNext.CustomContentBundles.Build -dtnCatalog "<仓库绝对路径>/run/custom-build/client/asset-catalog.json" -dtnBundleOutput "<输出目录>"
 ```
 
 客户端接入需要将表项注册到对应原生数据库，并登记资源索引、干员模型、头像和关卡场景。原生关卡还须符合目标客户端使用的序列化格式。已有[资源补丁](../resource-updates.md#客户端资源分发与历史配置)面向已进入热更清单的同名 bundle。安装配套内容后可用已启用本地 Lua 调试的 PC 客户端执行只读核对。事件里的 `P` 表示表中有此 ID，`M` 表示缺失，`U` 表示当前客户端表结构不支持检查，`N` 表示表尚未初始化。每页按清单原始顺序检查最多 128 条。
 
-```powershell
-cargo xtask run bridge-cli lua-eval --file "$out/client/check-native.lua" --chunk custom-content-native
+```sh
+cargo xtask run bridge-cli lua-eval --file "run/custom-build/client/check-native.lua" --chunk custom-content-native
 cargo xtask run bridge-cli events --plugin lua --kind lua --limit 20
 ```
 
@@ -112,7 +107,7 @@ cargo xtask run bridge-cli events --plugin lua --kind lua --limit 20
 
 `list` 用于单包 TextAsset 定位，`scan` 用于目录清点。用 `verify` 离线核对已登记的表、载荷哈希、索引和 schema，不写回文件：
 
-```powershell
+```sh
 data-package verify --package "<内容包目录>" --json
 data-package verify --resource-root data/resources --release "<发布 ID>" --json
 data-package verify --package "<内容包目录>" --require-table stage_table --optional-table building_data --json

@@ -357,7 +357,7 @@ DTNEXT_OVERLAY=0 可关闭插件界面；独立宿主没有 Unity 引擎时跳�
 
 ### 网络监控与抓包
 
-管理面「请求抓包」使用的 [PC 客户端上报组件](capture/) 独立构建，安装记录和备份与 [桥加载器](loader/) 分开保存。两者占用同一个客户端 DLL 路径，不能同时安装。
+管理面「请求抓包」使用的 [PC 客户端上报组件](capture/) 的旧安装记录和备份与 [桥加载器](loader/) 分开保存。两者占用同一个客户端 DLL 路径，不能同时安装。
 
 主页「工具箱」→「网络监控与抓包」启用，查看 HTTP 请求以及卫戍协议等 SocketNetwork 栈的 TCP 消息。
 TCP 显示收发方向、连接／配置目标、消息 ID、长度和 HEX 详情。
@@ -551,20 +551,20 @@ ObjectTranslatorPool.Find 获取当前 Lua 状态的 translator，并使用精�
 
 编译通过不代表真实客户端或 Android 设备已经验证；部署前按对应接入文档做定向核对。
 
-## 真实游戏进程验证（代理 DLL 注入）
+## 恢复原始客户端文件
 
-`loader/` 是给这个客户端做的最小注入载体：`d3dcompiler_47` 代理转发 29 个导出到
-`d3dcompiler_47_orig.dll`，并在进程里 `LoadLibrary("il2cpp_bridge.dll")`、调用
-`il2cpp_bridge_start()`。
+旧安装记录和备份仍保存在对应的 `loader/` 或 `capture/` 目录。仓库已移除两套代理的构建、安装、更新和界面热重载脚本。已有安装需要还原时，在仓库根目录运行下列命令之一，替换为记录中的游戏目录。
 
-```powershell
-pwsh tools\il2cpp\bridge\loader\build.ps1     # 编出代理
-cargo xtask build bridge-cli                  # 编出 il2cpp_bridge.dll
-pwsh tools\il2cpp\bridge\loader\install.ps1 -GameDir 'D:\Game\Hypergryph Launcher\games\Arknights'
-# 启动 Arknights.exe（这次不需要启动器登录，GameAssembly.dll 约 6 秒后加载）
-target\debug\il2cpp-bridge.exe info           # -> apiCount 30, GameAssembly @ 0x7fff4e220000
-pwsh tools\il2cpp\bridge\loader\uninstall.ps1 # 用完必须还原
+```text
+cargo xtask client-restore loader --game-dir "<游戏目录>"
+cargo xtask client-restore capture --game-dir "<游戏目录>"
 ```
+
+默认只核对路径和文件摘要，列出将恢复或移除的文件。核对无误并正常退出游戏和启动器后，在同一条命令末尾加 `--apply` 执行。恢复命令只接受非 C 盘的本机绝对路径。若现有文件与记录不匹配，请先确认游戏是否已更新，避免覆盖新版本。
+
+恢复成功后才清理已核对的副本和安装记录。保留独立备份目录及配置文件。恢复原文件后，需要客户端桥的功能将不可用。
+
+## 真实游戏进程验证记录
 
 实测（2026-11-13，官方 2.7.91，真实 `Arknights.exe` 进程 pid 41128）：
 
@@ -578,7 +578,7 @@ invoke     : get_logToken() -> "live-real-process"
 hook       : get_logToken -> "hooked-in-game" -> unhook -> 恢复
 ```
 
-游戏进程全程存活，验证完已用 `uninstall.ps1` 还原：游戏目录里只剩官方
+游戏进程全程存活，验证完已还原原始文件：游戏目录里只剩官方
 `d3dcompiler_47.dll`（sha256 `21df5696…`），桥 DLL 与 `_orig` 均已删除。
 
 边界：这只证明「注入 + 读写 + 调用 + hook」在真实进程里可用；对**游戏自身**的
@@ -593,7 +593,6 @@ ACE 是否容忍代理取决于版本，不是长期保证。
 「让游戏自己把 `this` 交出来」：
 
 ```powershell
-# 0) 先按上面 loader/install.ps1 装好代理并启动游戏，确认 info 里 apiCount=30
 # 1) 在 0 参实例方法 get_data 上装捕获桩（只记录 this，继续执行原方法）
 target\debug\il2cpp-bridge.exe find-class --namespace Torappu --name PlayerData
 #    -> class=0x7d972d80
@@ -633,20 +632,6 @@ PlayerStatus    : nickName="1w6qn0"、nickNumber="55610"、serverName="泰拉"�
 `hook_capture` 只替换上一次 `hook-capture` 自己装的捕获桩；`unity-log` / `enemy-hp` /
 Lua 的 hook 各自独立登记、互不影响，可以同时存在于同一个进程里。
 
-## 注入路线与风险
-
-`loader/` 里给出已验证的一种：
-
-1. **代理 DLL（已在真实客户端实测可用）**：把 `d3dcompiler_47.dll` 换成代理，转发
-   29 个导出给 `d3dcompiler_47_orig.dll`，同目录再放 `il2cpp_bridge.dll`，代理在
-   attach 时把它加载进来。`install.ps1` 会备份原 DLL 并记录 sha，`uninstall.ps1`
-   负责还原。风险：ACE 可能在版本更新后拦截；改动游戏目录前必须备份。
-2. 外部注入器（`CreateRemoteThread` + `LoadLibrary`）：ACE 用户态保护会拦
-   `VirtualAllocEx`（之前实测 `0x00000005`），基本不可行。
-
-无论哪种方式，都只应在**自己的测试环境**里对**自己的客户端**做，不要把桥
-DLL 和注入脚本分发出去。
-
 ## 能力与验证范围
 
 - [静态绑定与覆盖率](../metadata/README.md#读懂覆盖率)按文件版本评估。Windows 的早期实测只覆盖当时列出的操作。
@@ -660,7 +645,6 @@ DLL 和注入脚本分发出去。
 
 每种插件按自己的权限和生命周期处理，不共用可执行文件加载入口：
 
-- **原位 HUD 源码**：从旧指令环版本迁移时，需要先构建并在游戏正常退出后更新客户端桥。新版生效后，退出工具箱再运行 tools/il2cpp/bridge/loader/reload-ui.ps1（可用 -BridgeExe 指定 CLI）。脚本只替换界面模块，保留显隐、日志和分类选择；编译或预备失败继续使用原界面。不替换插件逻辑、运行时或 DLL。
 - **内置 Lua**。运行 `il2cpp-bridge plugin-reload frame-rate` 可按已保存设置重启当前实例。战斗子插件由“战斗辅助”统一重启。`local-service` 涉及连接状态，不能热重启或替换。
 - **本机开发时替换入口**。在桥目录运行 `il2cpp-bridge plugin-reload frame-rate --entry .\lua\builtin\frame-rate\main.lua`。CLI 通过现有 Lua 调试通道提交显式选择的可信 UTF-8 文件（上限 64 KiB）。入口顶层只构造并返回同名未启动实例。宿主先编译和检查，再停用旧实例。应用失败且能清理新版时尝试恢复旧实例。仅替换当前 LuaEnv 中的主入口，重建环境后恢复随桥发布的版本。辅助模块、战斗子模块、共享运行时和原生代码的变更仍需构建更新。
 - **本地 Lua 包**：使用下文 v1 目录包。只接收显式指定的本机目录，不扫描、不自动激活、不通过服务端公告加载。

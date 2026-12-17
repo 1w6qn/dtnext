@@ -6,7 +6,7 @@
 
 从仓库根目录运行：
 
-```powershell
+```sh
 cargo xtask build --production
 # 已缓存锁定依赖时，可追加 --offline
 ```
@@ -32,11 +32,10 @@ cargo build --locked --profile production -p dtnext-bin -p data-package
 
 ## 检查与切换
 
-```powershell
+```sh
 ./target/production/dtnext.exe --config config/dtnext.production.local.toml --check-config
 # 在隔离实例验收后，把已验证的发布 ID 写入部署命令：
-$releaseId = '替换为已验证发布的 64 位 ID'
-./target/production/dtnext.exe --config config/dtnext.production.local.toml --resource-release $releaseId
+./target/production/dtnext.exe --config config/dtnext.production.local.toml --resource-release "<已验证的 64 位发布 ID>"
 ```
 
 1. [配置检查](../configuration.md#在启动前检查)不启动服务。先用隔离账号验证 TLS、登录、`syncData`、关停恢复和所需联机路径。

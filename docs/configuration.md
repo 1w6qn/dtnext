@@ -15,7 +15,7 @@
 
 ## 在启动前检查
 
-```powershell
+```sh
 ./target/debug/dtnext.exe --config config/dtnext.toml --check-config
 ./target/debug/data-package.exe check-config --config config/resources.toml
 ```
@@ -24,7 +24,7 @@
 
 以下命令使用显式指定的基础内容包离线校验[自定义内容](data/01-tables.md#自定义内容)。
 
-```powershell
+```sh
 ./target/debug/dtnext.exe --check-custom-content --package 'data/pkg/<content_hash>' --custom-content config/custom-content.json
 ```
 

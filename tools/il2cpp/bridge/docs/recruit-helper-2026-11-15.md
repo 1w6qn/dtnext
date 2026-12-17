@@ -103,7 +103,7 @@ RecruitBuildConfigState 的 _stateBean，而不是账号其他招募槽位。
 43 项耗时 50.51 秒，另保留 TCP 原生运行时 4 项通过。
 格式检查与构建通过，仍有既有的 Cargo bin/lib PDB 同名警告。
 
-2026-11-15 已在明日方舟未运行时通过 loader/update-bridge.ps1 更新游戏目录的桥 DLL，
+2026-11-15 已在明日方舟未运行时更新游戏目录的桥 DLL，
 保留旧版本备份，并核对构建文件与安装文件 SHA256 一致：
 
 ~~~text

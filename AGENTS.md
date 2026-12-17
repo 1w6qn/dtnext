@@ -45,7 +45,7 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 
 在仓库根目录运行 [cargo xtask](tools/xtask/src/main.rs)。`cargo xtask help` 列出任务和工具。入口由系统 Cargo 编译，Windows 主工作区优先使用 `tmp/rust` 下的 GNU 工具链，GPUI 使用 MSVC。换机器时先核对 `.cargo/config.toml` 的 MinGW 链接器路径。
 
-```powershell
+```sh
 cargo xtask check --plan                  # 预览相对 HEAD 的改动及未跟踪文件涉及的检查
 cargo xtask check dtnext-rules server    # 仅检查指定包或工具，也可传源码文件路径
 cargo xtask build --server-only            # 只构建服务端，去掉 --server-only 构建主工作区
@@ -55,7 +55,7 @@ cargo xtask run data-package --help      # 按工具目录构建并运行，后�
 
 `check` 未指定目标时读取本地改动，合并同一工作区的 Cargo 包，分别处理独立工具、GPUI 和契约一致性。根 Cargo 清单、锁文件或链接配置变更会选中主工作区。参数 `--offline` 禁用 Cargo 联网。工作树含其他任务的改动时显式指定本轮目标。检查不启动客户端。
 
-发布和打包使用 `cargo xtask release`，运行 `cargo xtask release --help` 查看子命令。开发构建仅保留工作区代码的调试行号，需要查看局部变量时在构建前设置 `$env:CARGO_PROFILE_DEV_DEBUG = '2'`。避免无关的全仓格式化。
+发布和打包使用 `cargo xtask release`，运行 `cargo xtask release --help` 查看子命令。开发构建仅保留工作区代码的调试行号，需要查看局部变量时在构建前将环境变量 `CARGO_PROFILE_DEV_DEBUG` 设为 `2`。避免无关的全仓格式化。
 
 **本项目不新增自动化测试**（约定见 `docs/design.md` 开头）。默认只审阅本轮差异；文档、注释和格式调整不触发构建。确需确认编译时，仅对受影响 crate 做一次检查或构建，已有成功结果直接复用。
 
@@ -65,7 +65,7 @@ cargo xtask run data-package --help      # 按工具目录构建并运行，后�
 
 修改端点时编辑 `contracts/` 中对应清单，并更新处理分支；`crates/dtnext-contract/src/generated.rs` 由生成器维护。
 
-```powershell
+```sh
 cargo xtask contract         # 重新生成
 cargo xtask contract --check  # 按需核对生成文件
 cargo xtask contract --report # 按需查看覆盖情况

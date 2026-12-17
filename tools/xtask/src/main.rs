@@ -1,6 +1,8 @@
 mod artifacts;
 mod check;
+mod client_restore;
 mod gui;
+mod kb;
 mod maintenance;
 mod release;
 
@@ -51,6 +53,8 @@ fn help() {
   run [--offline] [工具] [参数 ...]       默认 server，工具名也可直接作为子命令
   gui [--check | --build-only | --history]  构建或打开桌面端
   client-plugins [--game-dir 路径]         检查客户端插件
+  client-restore <loader|capture> --game-dir 路径 [--apply]  检查或恢复原始客户端文件
+  kb rebuild-index [--output-path 路径]    从本地 PRTS 快照重建索引
   contract [--check | --report | --route-index]  默认重新生成契约
   contract type-map [--reference 目录] [--check]  默认读取 ARKNIGHTS_REF
   bench-multi | autochess-schema          使用 --help 查看参数
@@ -325,6 +329,8 @@ fn main() -> Result<()> {
         }
         "build" => build(rest),
         "check" => check::run(rest),
+        "client-restore" => client_restore::run(rest),
+        "kb" => kb::run(rest),
         "contract" => contract(rest),
         "gui" => gui::run(rest),
         "bench-multi" => maintenance::bench_multi(rest),
