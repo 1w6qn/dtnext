@@ -11,6 +11,7 @@ pub struct DailyOptions {
     /// 使用者给每次调一间房估的操作代价；单位为当前收益目标，不是游戏消耗。
     pub cost_per_room: u32,
     pub reserve_drones: i64,
+    pub timeline: bool,
 }
 
 impl DailyOptions {

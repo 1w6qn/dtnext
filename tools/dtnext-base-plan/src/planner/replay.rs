@@ -77,6 +77,8 @@ pub(super) struct Verified {
     natural_drones_recovered: i64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     handovers: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeline: Option<timeline::Timeline>,
 }
 
 impl Model<'_> {
@@ -205,6 +207,9 @@ impl Model<'_> {
     ) -> Result<Verified> {
         let mut state = opening.fork();
         let mut stats = Verified::default();
+        if enforce && self.with_details && self.options.daily.timeline {
+            stats.timeline = Some(timeline::Timeline::default());
+        }
         let mut staff_rooms = 0;
         let mut materials = BTreeMap::<String, i64>::new();
         let balances = |s: &mut PlayerState| {
@@ -279,7 +284,11 @@ impl Model<'_> {
                     }
                 }
             }
+            let trace_opening = stats.timeline.as_ref().map(|_| state.fork());
             self.tick(&mut state, shift.end)?;
+            if let (Some(trace), Some(opening)) = (&mut stats.timeline, trace_opening) {
+                trace.before_settlement(self, opening, &mut state, shift);
+            }
             let recovered = drone_balance(&mut state).saturating_sub(drones).max(0);
             stats.natural_drones_recovered =
                 stats.natural_drones_recovered.saturating_add(recovered);
@@ -289,6 +298,9 @@ impl Model<'_> {
             }
             let used = stats.drones_spent - spent;
             let left = drone_balance(&mut state);
+            if let Some(trace) = &mut stats.timeline {
+                trace.after_settlement(self, &mut state, shift, used);
+            }
             ensure!(used == 0 || left >= self.options.daily.reserve_drones,
                 "shift {index}: crossed reserved drone stock");
             ensure!(
