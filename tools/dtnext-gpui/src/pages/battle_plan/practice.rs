@@ -113,10 +113,8 @@ impl Desktop {
             let locked = count(&p["observation"]["committed"]) + count(&p["observation"]["skills"]);
             let steps = count(&p["actions"]) + count(&p["skills"]) + locked;
             ensure!((1..=128).contains(&steps), "演习仅支持 1–128 个已验证操作");
-            let roster = run.raw["guide"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            let roster = workshop::members(&run.raw)
+                .iter()
                 .filter_map(|op| op["name"].as_str())
                 .collect::<Vec<_>>()
                 .join("、");
@@ -132,7 +130,7 @@ impl Desktop {
                 roster: if locked == 0 {
                     roster
                 } else {
-                    format!("{roster}（另有已锁定开局）")
+                    format!("{roster}（含已锁定开局）")
                 },
                 steps,
                 locked,

@@ -376,6 +376,13 @@ impl Target {
     }
 }
 
+/// A tiny sparse trace for the workshop, disabled during candidate search.
+#[derive(Clone, Default)]
+pub(crate) struct Review {
+    pub dp: BTreeMap<u32, Option<i32>>,
+    pub occupied: BTreeMap<u32, Vec<(i16, i16)>>,
+}
+
 #[derive(Clone)]
 pub struct World {
     pub tick: u32,
@@ -397,9 +404,8 @@ pub struct World {
     first_leak: Option<Incident>,
     /// Actual resources at the first leak, before commands on that frame.
     /// Kept out of the signed Outcome for old-plan compatibility.
-    pub(crate) leak_resources: Option<(i32, usize)>,
-    /// Enabled only for a single, explicit post-search review.
-    pub(crate) deployment_dp: Option<Vec<i32>>,
+    pub(crate) leak_resources: Option<(i32, usize, u16)>,
+    pub(crate) review: Option<Box<Review>>,
     first_death: Option<Incident>,
     trace: u64,
 }
@@ -463,7 +469,7 @@ impl World {
             deaths: 0,
             first_leak: None,
             leak_resources: None,
-            deployment_dp: None,
+            review: None,
             first_death: None,
             trace: 0xcbf2_9ce4_8422_2325,
         };
@@ -728,8 +734,9 @@ impl World {
             "illegal_tile"
         );
         ensure!(op.cost <= self.dp, "insufficient_dp");
-        if let Some(log) = self.deployment_dp.as_mut() {
-            log.push(self.dp);
+        if let Some(log) = self.review.as_mut() {
+            log.occupied.insert(self.tick,self.units.iter().filter(|op|op.hp>0)
+                .map(|u|s.board.rc(u.pick.cell)).collect());
         }
         self.dp -= op.cost;
         self.disabled[p.op] = true;
@@ -843,6 +850,14 @@ impl World {
     fn advance(&mut self, s: &Stage, t: u32, b: &Budget) -> Result<()> {
         let delta = t - self.tick;
         let gains = t / s.rules.interval - self.tick / s.rules.interval;
+        if delta>1 && let Some(log)=&mut self.review {
+            // Between scheduled events there is only passive income. Sampling
+            // these instants must not introduce additional combat turns.
+            for (&sample,amount) in log.dp.range_mut((self.tick+1)..t) {
+                let gains = sample / s.rules.interval - self.tick / s.rules.interval;
+                *amount = Some(self.dp.saturating_add(gains as i32).min(s.rules.cap));
+            }
+        }
         self.tick = t;
         self.grant(s, gains as i32);
         for u in &mut self.units {
@@ -853,6 +868,9 @@ impl World {
                 self.dp = (self.dp + i.amount).min(s.rules.cap);
                 u.income = t.saturating_add(i.every);
             }
+        }
+        if let Some(amount)=self.review.as_mut().and_then(|log|log.dp.get_mut(&t)) {
+            *amount=Some(self.dp);
         }
         for (i, e) in self.active.iter_mut().enumerate() {
             if i != 0 && i & 127 == 0 && b.should_stop() {
@@ -889,6 +907,7 @@ impl World {
                 self.leak_resources.get_or_insert((
                     self.dp,
                     s.rules.limit.saturating_sub(self.units.len() - self.deaths),
+                    e.cell(s),
                 ));
                 self.first_leak.get_or_insert(Incident {
                     tick: t,
