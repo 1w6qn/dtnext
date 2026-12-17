@@ -443,6 +443,8 @@ fn main_inner() -> Result<()> {
         report["snapshotDigest"] = input_hash.into();
     }
     if let Some((_, receipt)) = resumed {
+        // 续排副本已经推进至错过的班次，不能将模拟时刻误标为源存档时间。
+        report["savedBuildingTs"] = receipt["sourceClock"].clone();
         report["continuation"] = receipt;
     }
     if let Some((_, version)) = source {

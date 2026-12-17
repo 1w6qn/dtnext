@@ -222,7 +222,7 @@ pub(crate) fn prepare(
     let info = json!({
         "origin": if request.current { start } else { request.origin }, "at":request.at,
         "current":request.current, "confirmed":request.confirmed, "spentDrones":stats.drones_spent,
-        "roomChanges":room_changes, "remainingFrom":start,
+        "roomChanges":room_changes, "remainingFrom":start, "sourceClock":clock,
         "stockAtStart":state.inventory_count(GOLD_BAR), "priorSettings":prior_settings,
     });
     Ok((state, info))
