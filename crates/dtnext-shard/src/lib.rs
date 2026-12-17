@@ -3394,7 +3394,7 @@ impl ShardWorker {
         if !self.known_player(uid).map_err(|err| ControlError::new(err.to_string()))? {
             return Ok(ControlReply::Partition(None));
         }
-        let package = (key == "buildingOverview").then(|| self.resources.package.clone()).flatten();
+        let package = matches!(key, "buildingOverview" | "rlv2Overview").then(|| self.resources.package.clone()).flatten();
         let player = self
             .player_mut(uid)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
@@ -3419,8 +3419,11 @@ impl ShardWorker {
         }
         if key == "rlv2Overview" {
             let current = player.player.get(&["rlv2", "current"]).unwrap_or_default();
-            let bytes = serde_json::to_vec(&dtnext_rules::rlv2::inspection::project(&current))
-                .map_err(|error| ControlError::new(error.to_string()))?;
+            use dtnext_rules::rlv2::inspection;
+            let journey = dtnext_rules::ext::ext_get(&mut player.player, inspection::JOURNEY);
+            let bytes = serde_json::to_vec(&inspection::project_with_journey(
+                &current, journey, package.as_ref().map(|pkg| pkg.content_hash.as_str()),
+            )).map_err(|error| ControlError::new(error.to_string()))?;
             return Ok(ControlReply::Partition(Some(bytes)));
         }
         if key == "replayIndex" {
