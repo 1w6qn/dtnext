@@ -29,6 +29,10 @@ impl Daily {
         let locks = &self.locks;
         config["locked_rooms"] = json!(locks.rooms);
         config["daily"]["locked_staff"] = json!(locks.staff);
+        // 续排会复用上次配置，先清除当时由界面写入的配方锁，再应用当前选择。
+        if let Some(recipes) = config["room_production"].as_object_mut() {
+            recipes.retain(|_, mode| mode.as_str() != Some("keep"));
+        }
         let mut trades = Vec::new();
         for room in self.report["openingRooms"].as_array().into_iter().flatten() {
             let Some(slot) = room["slot"].as_str() else {

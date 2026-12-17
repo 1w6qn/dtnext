@@ -16,6 +16,7 @@ pub(super) struct Daily {
     pub(super) locks: super::locks::Locks,
     pub(super) visits: Vec<(i64, Vec<String>)>,
     pub(super) index: usize,
+    detailed: bool,
     pub(super) actual: std::collections::BTreeSet<usize>,
 }
 
@@ -198,6 +199,7 @@ impl Desktop {
             report: report.clone(),
             visits,
             index: 0,
+            detailed: false,
             actual: Default::default(),
         });
         self.planner.panel = 0;
@@ -230,6 +232,7 @@ impl Desktop {
         let step = |this: &mut Desktop, forward: bool| {
             if let Some(plan) = &mut this.planner.daily {
                 plan.actual.clear();
+                plan.detailed = false;
                 plan.index = if forward {
                     (plan.index + 1).min(plan.visits.len().saturating_sub(1))
                 } else {
@@ -302,15 +305,51 @@ impl Desktop {
         })
         .when_some(
             visits.get(i).filter(|_| !plan.conflicts()),
-            |page, (_, rows)| {
-                page.child(
+            |page, (at, rows)| {
+                let prior = report["best"]["shifts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|shift| shift["through"].as_i64() == Some(*at))
+                    .and_then(|shift| shift["operationsAtEnd"].as_array())
+                    .map_or(0, Vec::len);
+                // 收货和连续交单可能占满卡片；有后续换班时优先把换人露出来。
+                let foldable = prior > 2 && prior < rows.len();
+                let skip = if foldable && !plan.detailed { prior } else { 0 };
+                page.when(foldable, |page| {
+                    let label = if plan.detailed {
+                        "收起前序操作".to_owned()
+                    } else {
+                        format!("换班前先完成 {prior} 步 · 查看顺序")
+                    };
+                    page.child(
+                        button("plan-details", label, false, true).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                if let Some(plan) = &mut this.planner.daily {
+                                    plan.detailed = !plan.detailed;
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                    )
+                })
+                .child(
                     div()
-                        .id(("handover", i))
+                        .id((
+                            if skip == 0 {
+                                "handover"
+                            } else {
+                                "handover-folded"
+                            },
+                            i,
+                        ))
                         .max_h(px(210.))
                         .overflow_y_scroll()
                         .child(
                             div().flex().flex_col().gap_2().children(
-                                rows.iter().map(|row| div().text_sm().child(row.clone())),
+                                rows.iter()
+                                    .skip(skip)
+                                    .map(|row| div().text_sm().child(row.clone())),
                             ),
                         ),
                 )
