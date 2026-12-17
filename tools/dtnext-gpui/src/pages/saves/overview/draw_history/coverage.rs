@@ -2,7 +2,7 @@
 //! that a pull took place or that a site's guarantee counter reset.
 use super::{
     DrawBatch,
-    import::{Import, time},
+    import::{Import, time, valid},
 };
 
 pub(super) fn label(ts: i64) -> String {
@@ -21,7 +21,7 @@ pub(super) fn interval(a: i64, b: i64) -> String {
 }
 
 pub(super) fn extent(rows: &[DrawBatch]) -> String {
-    let times = rows.iter().map(|r| r.ts).filter(|ts| time(*ts).is_some());
+    let times = rows.iter().map(|r| r.ts).filter(|ts| valid(*ts));
     match (times.clone().min(), times.max()) {
         (Some(a), Some(b)) => interval(a, b),
         _ => "暂无有效时间".into(),
@@ -105,7 +105,7 @@ pub(super) fn estimate(rows: &[&DrawBatch], source: Option<&Import>, now: i64) -
     }
     if rows
         .iter()
-        .any(|r| time(r.ts).is_none() || r.ts > now || r.chars.is_empty())
+        .any(|r| !valid(r.ts) || r.ts > now || r.chars.is_empty())
         || rows.windows(2).any(|pair| pair[0].ts < pair[1].ts)
     {
         return "记录时间或批次异常，不能推算保底进度。".into();
