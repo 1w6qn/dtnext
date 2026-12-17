@@ -24,6 +24,7 @@ pub(super) struct JourneyView {
     quantity: i64,
     stage: Option<String>,
     target: Option<u64>,
+    goal: Option<materials::GoalKey>,
     filter: Option<&'static str>,
     epoch: u64,
     loading: bool,
@@ -106,6 +107,9 @@ impl Desktop {
         let origin = self.save_overview_source();
         let revision = self.saves.library.overview_revision;
         let view = &mut self.saves.library.journey;
+        if view.section == Section::Materials {
+            view.goal = view.material_goal();
+        }
         view.loading = true;
         view.request = Some((key.clone(),revision));
         view.response = None;
