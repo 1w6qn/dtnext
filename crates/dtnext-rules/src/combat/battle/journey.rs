@@ -130,7 +130,7 @@ impl Receipt {
 fn receipts(value: &Value) -> Vec<Receipt> {
     let mut rows = value.as_array().into_iter().flatten().rev().take(CAP)
         .filter_map(|row| serde_json::from_value::<Receipt>(row.clone()).ok())
-        .filter(|row| matches!(row.kind.as_str(), "battle" | "draw" | "shop" | "store"))
+        .filter(|row| matches!(row.kind.as_str(), "battle" | "draw" | "shop" | "store" | "squad"))
         .map(Receipt::bounded).collect::<Vec<_>>();
     rows.reverse();
     rows
