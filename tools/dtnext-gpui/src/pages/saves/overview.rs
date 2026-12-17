@@ -11,6 +11,7 @@ mod squads;
 mod rogue;
 mod base;
 mod stronghold;
+mod player_journey;
 
 use gpui::{
     App, Context, Div, Entity, InteractiveElement, ParentElement, StatefulInteractiveElement,
@@ -52,6 +53,7 @@ pub(crate) enum Tab {
     Rogue,
     Base,
     Stronghold,
+    Journey,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -107,6 +109,8 @@ pub(super) struct Library {
     rogue: rogue::RogueView,
     base: base::BaseView,
     stronghold: stronghold::StrongholdView,
+    journey: player_journey::JourneyView,
+    journey_query: Entity<InputState>,
     stronghold_value: Entity<InputState>,
 }
 
@@ -172,6 +176,8 @@ impl Library {
             rogue: rogue::RogueView::default(),
             base: base::BaseView::default(),
             stronghold: stronghold::StrongholdView::default(),
+            journey: player_journey::JourneyView::default(),
+            journey_query: input(window, cx, "查关卡、干员或材料", String::new()),
             stronghold_value: input(window, cx, "输入数值", String::new()),
         }
     }
@@ -190,6 +196,12 @@ impl Library {
             })
             .detach();
         }
+        cx.subscribe(&self.journey_query, |ui, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                ui.saves.library.journey.page = 0;
+                cx.notify();
+            }
+        }).detach();
         cx.subscribe(&self.stronghold_value, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) { cx.notify(); }
         }).detach();
@@ -278,6 +290,7 @@ impl Library {
         self.rogue = rogue::RogueView::default();
         self.base = base::BaseView::default();
         self.stronghold = stronghold::StrongholdView::default();
+        self.journey = player_journey::JourneyView::default();
     }
 }
 
@@ -1136,7 +1149,7 @@ impl Desktop {
         );
         let groups: [(&str, &str, &[(Tab, &str)]); 2] = [
             ("save-record-menu", "记录", &[(Tab::DrawHistory, "寻访记录"), (Tab::Replays, "录像"), (Tab::Shop, "商店")]),
-            ("save-progress-menu", "玩法", &[(Tab::Base, "基建"), (Tab::Rogue, "集成战略"), (Tab::Stronghold, "卫戍协议")]),
+            ("save-progress-menu", "玩法", &[(Tab::Journey, "出战与收支"), (Tab::Base, "基建"), (Tab::Rogue, "集成战略"), (Tab::Stronghold, "卫戍协议")]),
         ];
         let selected = (lib.edit == Edit::None).then_some(lib.tab);
         let nav = div().flex().flex_wrap().items_center().gap_1().flex_none()
@@ -1394,6 +1407,7 @@ impl Desktop {
             Tab::Rogue => self.render_rogue(v, source, cx),
             Tab::Base => self.render_base(v, source, cx),
             Tab::Stronghold => self.render_stronghold(v, source, cx),
+            Tab::Journey => self.render_player_journey(v, source, cx),
         }
     }
 }
