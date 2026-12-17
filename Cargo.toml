@@ -111,10 +111,3 @@ opt-level = 3
 inherits = "release"
 strip = "symbols"
 incremental = false
-
-# PR 中多个可执行文件共享依赖，避免每次链接都做跨 crate 优化。
-[profile.ci]
-inherits = "production"
-lto = "off"
-codegen-units = 16
-opt-level = 2
