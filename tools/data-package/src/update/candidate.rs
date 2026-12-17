@@ -25,7 +25,7 @@ pub(super) fn build(
     if manifest.package.is_none() && manifest.config_keys.is_empty() {
         bail!("no resources configured; enable Excel or configure JSON/official sources");
     }
-    hash_tree(stage, stage, &mut manifest.files)?;
+    hash_missing_files(stage, stage, &mut manifest.files)?;
     if let Some(game) = installed {
         game.verify_snapshot()?;
     }
@@ -37,13 +37,13 @@ pub(super) fn build(
 
 fn excel_inputs(
     schemas: &Path,
-    manifest: &[u8],
+    hot_hash: &str,
     installed: Option<&installed::Installed>,
 ) -> Result<Vec<u8>> {
     let mut hashes = BTreeMap::new();
-    hash_tree(schemas, schemas, &mut hashes)?;
+    hash_missing_files(schemas, schemas, &mut hashes)?;
     let mut inputs = serde_json::json!({
-        "hot_update_sha256": resources::sha256(manifest), "schemas": hashes,
+        "hot_update_sha256": hot_hash, "schemas": hashes,
     });
     // 旧版安装目录构建可能误选残留热包；同一清单在出厂和热更模式下也不能互用。
     if let Some(game) = installed {
@@ -59,27 +59,26 @@ fn excel_inputs(
 fn matching_installed(
     update: &Update,
     game: &installed::Installed,
-    inputs: &[u8],
+    hot_hash: &str,
+    fingerprint: &str,
 ) -> Option<resources::Release> {
     let dir = update.root.join("releases");
     let entries = fs::read_dir(&dir).ok()?;
-    let fingerprint = resources::sha256(inputs);
-    let hot_hash = resources::sha256(&game.bytes);
     let mut paths = entries.take(256).filter_map(|entry| {
         let entry = entry.ok()?;
         entry.file_type().ok()?.is_dir().then(|| entry.path())
     }).collect::<Vec<_>>();
     paths.sort();
-    if let Some(baseline) = &update.baseline {
-        paths.sort_by_key(|p| p.file_name().and_then(|n| n.to_str()) != Some(&baseline.id));
-    }
     for path in paths {
         let Some(id) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        if update.baseline.as_ref().is_some_and(|baseline| baseline.id == id) {
+            continue;
+        }
         let Ok(manifest) = resources::read_release_manifest(&path, id) else { continue };
         if manifest.client_version.as_deref() == game.version["clientVersion"].as_str()
             && manifest.res_version.as_deref() == game.version["resVersion"].as_str()
-            && manifest.files.get("hot_update_list.json") == Some(&hot_hash)
-            && manifest.files.get("excel-input.json") == Some(&fingerprint)
+            && manifest.files.get("hot_update_list.json").map(String::as_str) == Some(hot_hash)
+            && manifest.files.get("excel-input.json").map(String::as_str) == Some(fingerprint)
             && manifest.package.is_some()
         {
             if let Ok(release) = resources::load_release(&update.root, id) {
@@ -148,13 +147,17 @@ fn stage_package(
                 bail!("hot_update_list version does not match resVersion");
             }
         }
-        let inputs = excel_inputs(&schemas, &hot_bytes, installed)?;
+        let hot_hash = resources::sha256(&hot_bytes);
+        let inputs = excel_inputs(&schemas, &hot_hash, installed)?;
+        let fingerprint = resources::sha256(&inputs);
         let hot_path = stage.join("hot_update_list.json");
         fs::write(&hot_path, &hot_bytes)?;
-        let mut reused = reuse_excel(update.baseline.as_ref(), stage, &inputs, manifest)?;
+        let mut reused = reuse_excel(update.baseline.as_ref(), stage, &fingerprint, manifest)?;
         if !reused {
-            if let Some(previous) = installed.and_then(|game| matching_installed(update, game, &inputs)) {
-                reused = reuse_excel(Some(&previous), stage, &inputs, manifest)?;
+            if let Some(previous) = installed
+                .and_then(|game| matching_installed(update, game, &hot_hash, &fingerprint))
+            {
+                reused = reuse_excel(Some(&previous), stage, &fingerprint, manifest)?;
             }
         }
         if !reused {
@@ -174,19 +177,22 @@ fn stage_package(
                 bail!("expected one generated content package");
             }
             let package = packages.remove(0).path();
-            check_complete_package(&package)?;
-            crate::package::index_package(&package, &schemas)?.require_complete()?;
-            crate::package::verify(&package)?;
-            dtnext_data::Package::open(&package)?;
             manifest.package = Some(format!(
                 "pkg/{}",
                 package.file_name().unwrap().to_string_lossy()
             ));
-        } else {
-            let package = stage.join(manifest.package.as_deref().context("missing reused package")?);
-            check_complete_package(&package)?;
-            crate::package::verify(&package)?;
+        }
+        let rel = manifest.package.as_deref().context("missing staged package")?;
+        let package = stage.join(rel);
+        check_complete_package(&package)?;
+        if reused {
             dtnext_log::info!("excel: unchanged res_version={res}; reused verified package");
+        } else {
+            crate::package::index_package(&package, &schemas)?.require_complete()?;
+            let artifacts = crate::package::verify(&package)?;
+            manifest.files.extend(
+                artifacts.into_iter().map(|(file, hash)| (format!("{rel}/{file}"), hash)),
+            );
         }
         manifest.res_version = Some(res.into());
         manifest.client_version = version["clientVersion"].as_str().map(str::to_owned);
@@ -195,13 +201,18 @@ fn stage_package(
             serde_json::to_vec_pretty(&version)?,
         )?;
         fs::write(stage.join("excel-input.json"), inputs)?;
+        manifest.files.insert("hot_update_list.json".into(), hot_hash);
+        manifest.files.insert("excel-input.json".into(), fingerprint);
     } else if let Some(package) = &cfg.package {
         let source = relative(base, package).canonicalize()?;
-        crate::package::verify(&source)?;
+        let artifacts = crate::package::verify(&source)?;
         check_complete_package(&source)?;
         let pkg = dtnext_data::Package::open(&source)?;
         let rel = format!("pkg/{}", pkg.content_hash);
         copy_tree(&source, &stage.join(&rel))?;
+        manifest.files.extend(
+            artifacts.into_iter().map(|(file, hash)| (format!("{rel}/{file}"), hash)),
+        );
         manifest.package = Some(rel);
     }
     Ok(())

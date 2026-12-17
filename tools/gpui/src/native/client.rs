@@ -78,11 +78,14 @@ fn running() -> Vec<PathBuf> {
         .collect()
 }
 
-fn candidates(args: &Args) -> (Vec<PathBuf>, &'static str) {
+fn candidates(args: &Args, record: Option<&Value>) -> (Vec<PathBuf>, &'static str) {
     if let Some(input) = args.get("GameDir").filter(|s| !s.is_empty()) {
         return (directory(input).into_iter().collect(), "手动选择");
     }
-    let record = bridge::record(&bridge::install(args));
+    let record = match record {
+        Some(record) => record,
+        None => &bridge::record(&bridge::install(args)),
+    };
     let groups = [
         (
             "现有客户端安装记录",
@@ -128,7 +131,7 @@ fn candidates(args: &Args) -> (Vec<PathBuf>, &'static str) {
 }
 
 pub(super) fn game(args: &Args) -> Result<PathBuf> {
-    let (mut paths, _) = candidates(args);
+    let (mut paths, _) = candidates(args, None);
     ensure!(
         paths.len() == 1,
         "未唯一识别到签名通过的本机国服游戏，请选择目录。"
@@ -159,7 +162,8 @@ fn matches_game(pid: u32, dir: &Path) -> bool {
 }
 
 fn inspect(args: &Args) -> Value {
-    let (paths, source) = candidates(args);
+    let doc = bridge::record(&bridge::install(args));
+    let (paths, source) = candidates(args, Some(&doc));
     let [dir] = paths.as_slice() else {
         if source == "手动选择" {
             return json!({"found":false,"message":"请选择本机完整国服安装目录。游戏主程序须通过鹰角签名检查。"});
@@ -182,9 +186,7 @@ fn inspect(args: &Args) -> Value {
         .err()
         .and_then(|e| e.downcast_ref::<std::io::Error>())
         .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    let install = bridge::install(args);
-    let doc = bridge::record(&install);
-    let status = bridge::bridge_status_at(&install, dir);
+    let status = bridge::status(dir, &doc);
     let bridge_artifact = bridge::artifact(args.repo(), status, &doc);
     let (compatibility, mismatch) =
         match (status, pc.as_deref().ok(), doc["clientVersion"].as_str()) {
@@ -233,7 +235,7 @@ fn inspect(args: &Args) -> Value {
         "version":pc.as_ref().ok(), "versionMessage":pc.as_ref().err().map(ToString::to_string),
         "resourceVersion":res.as_ref().ok(), "resourceVersionMessage":res.as_ref().err().map(ToString::to_string),
         "resourceToolsMissing":missing, "sampledAtMs":chrono::Utc::now().timestamp_millis(),
-        "bridgeStatus":status, "bridge":bridge::inventory(args.repo(),dir,status),
+        "bridgeStatus":status,
         "bridgeArtifact":bridge_artifact, "bridgeCompatibility":compatibility, "bridgeVersionMismatch":mismatch,
         "running":!processes.is_empty(),"pid":pid, "configuredPlugins":plugins.as_ref().ok(),
         "pluginMessage":plugins.as_ref().err().map(ToString::to_string)

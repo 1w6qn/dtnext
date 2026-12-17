@@ -101,8 +101,14 @@ impl Package {
     }
 
     fn load(dir: &Path, selected: Option<&[&str]>) -> Result<Self> {
-        let root = dir.to_path_buf();
-        let manifest = manifest::PackageManifest::load(&root)?;
+        Self::from_manifest(dir.to_path_buf(), manifest::PackageManifest::load(dir)?, selected)
+    }
+
+    fn from_manifest(
+        root: PathBuf,
+        manifest: manifest::PackageManifest,
+        selected: Option<&[&str]>,
+    ) -> Result<Self> {
         let schema_path = root.join(manifest.schema_file());
         let mut tables = HashMap::new();
         for table in manifest.tables {

@@ -1,6 +1,5 @@
 use super::{Args, backend, fs, os, path_text, same_path, windows};
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{DateTime, Local};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -45,7 +44,7 @@ pub(in crate::native) fn bridge_status_at(install: &Path, game: &Path) -> &'stat
     status(game, &record(install))
 }
 
-fn status(game: &Path, doc: &Value) -> &'static str {
+pub(super) fn status(game: &Path, doc: &Value) -> &'static str {
     for name in FILES.iter().map(|p| p.0).chain(["dtnext-plugins.json"]) {
         let path = game.join(name);
         match fs::symlink_metadata(&path) {
@@ -82,25 +81,25 @@ fn status(game: &Path, doc: &Value) -> &'static str {
 
 pub(super) fn artifact(repo: &Path, status: &str, doc: &Value) -> Value {
     let bridge_dll = backend::tool_binary(repo, "bridge-dll").ok();
-    let local_bridge = bridge_dll
+    let update_available = bridge_dll
         .as_ref()
         .filter(|path| path.is_file() && os::plain(path))
-        .and_then(|path| sha(path).ok());
+        .and_then(|path| {
+            if status != "registered" {
+                return fs::File::open(path).ok().map(|_| false);
+            }
+            let installed = doc["bridgeSha256"].as_str()?;
+            Some(!sha(path).ok()?.eq_ignore_ascii_case(installed))
+        });
     let proxy = dtnext_client_bridge::default_proxy_path(repo);
     let proxy_ready = fs::symlink_metadata(&proxy)
         .is_ok_and(|meta| meta.is_file() && meta.len() > 0 && meta.len() <= 128 << 20 && os::plain(&proxy));
-    let installed = doc["bridgeSha256"].as_str();
-    let update_available = status == "registered"
-        && local_bridge
-            .as_deref()
-            .zip(installed)
-            .is_some_and(|(local, installed)| !local.eq_ignore_ascii_case(installed));
     json!({
         "bridgeDll": bridge_dll.as_deref().map(path_text),
-        "bridgeReady": local_bridge.is_some(),
+        "bridgeReady": update_available.is_some(),
         "proxyDll": path_text(&proxy),
         "proxyReady": proxy_ready,
-        "updateAvailable": update_available,
+        "updateAvailable": update_available.unwrap_or(false),
     })
 }
 
@@ -136,41 +135,6 @@ pub(super) fn apply(args: &Args) -> Result<Value> {
     let mut value = serde_json::to_value(&outcome)?;
     value["status"] = json!("registered");
     Ok(value)
-}
-
-pub(super) fn inventory(repo: &Path, game: &Path, status: &str) -> Vec<Value> {
-    let mut paths = vec![
-        game.join("il2cpp_bridge.dll"),
-        repo.join("target/debug/il2cpp_bridge.dll"),
-    ];
-    let mut dist: Vec<_> = fs::read_dir(repo.join("tools/il2cpp/bridge/loader/dist"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-            if !name.starts_with("il2cpp_bridge") || !name.ends_with(".dll") {
-                return None;
-            }
-            Some((e.metadata().ok()?.modified().ok()?, e.path()))
-        })
-        .collect();
-    dist.sort_by_key(|p| std::cmp::Reverse(p.0));
-    paths.extend(dist.into_iter().take(20).map(|p| p.1));
-    let mut active = String::new();
-    paths.into_iter().enumerate().filter_map(|(i,path)| {
-        let meta = fs::symlink_metadata(&path).ok()?;
-        if !meta.is_file() || meta.len() > 64<<20 || !os::plain(&path) { return None; }
-        let hash = sha(&path).ok()?;
-        let updated: DateTime<Local> = meta.modified().ok()?.into();
-        let (name,state) = if i == 0 {
-            active = hash.clone();
-            ("已安装桥",status)
-        } else {
-            (path.file_name()?.to_str()?,if hash == active {"与已安装相同"} else {"本地候选"})
-        };
-        Some(json!({"名称":name,"状态":state,"SHA256":hash,"更新":updated.format("%Y-%m-%d %H:%M").to_string(),"路径":path_text(&path)}))
-    }).collect()
 }
 
 // 仅离线能力检查允许结束超时工具。实时查询可能已经到达桥，不重发。
@@ -255,10 +219,10 @@ pub(in crate::native) fn resolve(
     game: &Path,
     purpose: &str,
 ) -> Result<(PathBuf, Value)> {
-    let doc = record(&repo.join(RECORD));
-    if purpose != "plugins" {
+    let doc = (purpose != "plugins").then(|| record(&repo.join(RECORD)));
+    if let Some(doc) = &doc {
         ensure!(
-            status(game, &doc) == "registered",
+            status(game, doc) == "registered",
             "所选客户端桥未通过安装记录校验，未发送请求。"
         );
     }
@@ -273,7 +237,7 @@ pub(in crate::native) fn resolve(
         {
             continue;
         }
-        if purpose != "plugins" {
+        if let Some(doc) = &doc {
             let dll = path.with_file_name("il2cpp_bridge.dll");
             let expected = doc["bridgeSha256"].as_str().context("缺少已安装桥的摘要")?;
             if !dll.is_file()

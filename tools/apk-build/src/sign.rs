@@ -244,6 +244,7 @@ pub struct SignResult {
     pub v2: bool,
     /// v3 block present and self-verified.
     pub v3: bool,
+    pub signers: usize,
     /// Lowercase hex SHA-256 of the signed APK file.
     pub sha256: String,
     /// Lowercase hex SHA-256 of the signer certificate.
@@ -375,6 +376,7 @@ pub fn sign_apk(signer: &Signer, input: &Path, output: &Path, min_sdk: u32) -> R
     Ok(SignResult {
         v2: verified.v2,
         v3: verified.v3,
+        signers: verified.signers,
         sha256,
         cert_sha256,
     })

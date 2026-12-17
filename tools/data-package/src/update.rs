@@ -275,10 +275,17 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
     if let Some(trust) = &update.config.trust {
         trust.verify(&update, &candidate, installed.is_some())?;
     }
-    let release = install_candidate(&update.root, candidate)?;
+    // 持有更新锁期间，当前不可变发布已在 open_update 完整校验。
+    let release = match update.baseline.as_ref() {
+        Some(baseline) if baseline.id == candidate.id && baseline.root.is_dir() => {
+            candidate.stage.close().context("remove redundant resource staging directory")?;
+            baseline
+        }
+        _ => &install_candidate(&update.root, candidate)?,
+    };
     match mode {
-        Mode::Prepare { .. } => report_candidate(update.baseline.as_ref(), &release),
-        Mode::Publish => activate_release(&update.root, &release),
+        Mode::Prepare { .. } => report_candidate(update.baseline.as_ref(), release),
+        Mode::Publish => activate_release(&update.root, release),
     }
 }
 
@@ -510,17 +517,21 @@ fn check_complete_package(package: &Path) -> Result<()> {
 fn reuse_excel(
     previous: Option<&resources::Release>,
     stage: &Path,
-    inputs: &[u8],
+    fingerprint: &str,
     manifest: &mut Manifest,
 ) -> Result<bool> {
     let Some(previous) = previous else {
         return Ok(false);
     };
-    if previous.manifest.files.contains_key("excel-input.json")
-        && fs::read(previous.root.join("excel-input.json"))? == inputs
-    {
+    if previous.manifest.files.get("excel-input.json").map(String::as_str) == Some(fingerprint) {
         if let Some(package) = &previous.manifest.package {
             copy_tree(&previous.root.join(package), &stage.join(package))?;
+            let prefix = format!("{package}/");
+            manifest.files.extend(
+                previous.manifest.files.iter()
+                    .filter(|(path, _)| path.starts_with(&prefix))
+                    .map(|(path, hash)| (path.clone(), hash.clone())),
+            );
             manifest.package = Some(package.clone());
             return Ok(true);
         }
@@ -545,18 +556,20 @@ fn copy_tree(source: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-fn hash_tree(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
+fn hash_missing_files(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() {
-            hash_tree(root, &entry.path(), files)?;
+            hash_missing_files(root, &entry.path(), files)?;
         } else {
             let name = entry
                 .path()
                 .strip_prefix(root)?
                 .to_string_lossy()
                 .replace('\\', "/");
-            files.insert(name, resources::sha256(&fs::read(entry.path())?));
+            if let std::collections::btree_map::Entry::Vacant(slot) = files.entry(name) {
+                slot.insert(resources::sha256(&fs::read(entry.path())?));
+            }
         }
     }
     Ok(())

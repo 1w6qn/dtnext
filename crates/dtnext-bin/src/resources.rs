@@ -9,15 +9,15 @@ use dtnext_data::{resources::{self, OpenedRelease, Release}, Package};
 use dtnext_net::assets::Distribution;
 use serde_json::{json, Value};
 
-/// 校验磁盘/更新器工作会读取与哈希大量文件，不占用异步 reactor 线程。
+/// 打开内容包和运行更新器均不占用异步 reactor 线程。
 pub async fn prepare(config: Option<&ResourceUpdateConfig>, pinned: Option<&str>) -> Result<Option<OpenedRelease>> {
     if let Some(id) = pinned {
         let config = config.context("--resource-release requires [resource_update]")?;
         let root = PathBuf::from(&config.root);
         let id = id.to_owned();
         return tokio::task::spawn_blocking(move || {
-            let release = OpenedRelease::open(&root, &id).context("verify pinned resource release")?;
-            tracing::info!(release = %id, "pinned resource release verified; startup updater skipped");
+            let release = OpenedRelease::for_startup(&root, &id).context("load pinned resource release")?;
+            tracing::info!(release = %id, "pinned resource release loaded; startup updater skipped");
             Ok(Some(release))
         }).await.context("join pinned resource startup worker")?;
     }
@@ -32,26 +32,30 @@ pub async fn prepare(config: Option<&ResourceUpdateConfig>, pinned: Option<&str>
 
 fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<OpenedRelease>> {
     let root = Path::new(&config.root);
-    // 更新失败只能使用调用更新器之前已验证的版本，不能信任失败进程留下的新指针。
-    let previous = OpenedRelease::current_if_present(root)?;
-    let release = if config.on_start {
+    // 更新失败只能使用调用更新器之前已打开的版本，不能信任失败进程留下的新指针。
+    let previous = resources::current_id_if_present(root)?;
+    let open = |id: &str| OpenedRelease::for_startup(root, id);
+    let mut release = previous.as_deref().map(open).transpose()?;
+    if config.on_start {
         match run_updater(config) {
-            Ok(()) => OpenedRelease::current_if_present(root)?,
+            Ok(()) => {
+                let current = resources::current_id_if_present(root)?;
+                if current != previous {
+                    release = current.as_deref().map(open).transpose()?;
+                }
+            }
             Err(error) if config.required => {
                 return Err(error).context("required resource update failed");
             }
             Err(error) => {
                 tracing::warn!(
                     error = %error,
-                    release = previous.as_ref().map(|opened| opened.release.id.as_str()),
-                    "resource update failed; keeping previously verified resources"
+                    release = previous.as_deref(),
+                    "resource update failed; keeping previously loaded resources"
                 );
-                previous
             }
         }
-    } else {
-        previous
-    };
+    }
     if config.required && release.is_none() {
         bail!(
             "required resource release is missing: {}/current.json (resource_update.root must match the updater output root)",
@@ -59,7 +63,7 @@ fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<OpenedReleas
         );
     }
     if let Some(release) = &release {
-        tracing::info!(release = %release.release.id, root = %root.display(), "resource release verified");
+        tracing::info!(release = %release.release.id, root = %root.display(), "resource release loaded");
     } else {
         tracing::info!(root = %root.display(), "no resource release; using legacy package and config sources");
     }
@@ -235,7 +239,7 @@ pub fn load_runtime_package(
     let source = PackageSource::select(cli, configured, opened.as_ref().map(|value| &value.release))?;
     let base = match source {
         Some(PackageSource::Released) => opened.as_mut().and_then(|value| value.package.take())
-            .context("verified resource release package is missing")?,
+            .context("resource release package is missing")?,
         Some(PackageSource::Standalone(path)) => open_package(path)?,
         None => {
             anyhow::ensure!(custom_content_path.is_none(),

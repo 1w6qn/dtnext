@@ -413,7 +413,7 @@ fn catalogue(repo: &Path) -> Result<Value> {
                 .unwrap_or("none")
         });
         let archived = selected
-            .map(|id| group.archived(repo, id, true))
+            .map(|id| archives.iter().find(|m| m.build_id == id).context("所选归档缺失或无效"))
             .transpose();
         let issue = choice
             .as_ref()
@@ -423,11 +423,7 @@ fn catalogue(repo: &Path) -> Result<Value> {
         let active = if issue.is_some() {
             None
         } else {
-            archived
-                .as_ref()
-                .ok()
-                .and_then(Option::as_ref)
-                .or(stock.as_ref())
+            archived.ok().flatten().or(stock.as_ref())
         };
         for tool in group.tools {
             rows.push(json!({

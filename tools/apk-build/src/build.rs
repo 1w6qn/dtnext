@@ -283,6 +283,7 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
             data: ca_pem.into_bytes(),
         },
     ];
+    let module_index = additions.len();
     if let Some(module) = &opts.module_apk {
         additions.push(zip::AddEntry::Stored {
             name: MODULE_MEMBER.to_string(),
@@ -290,6 +291,7 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
                 .with_context(|| format!("read module APK {}", module.display()))?,
         });
     }
+    let dex_start = additions.len();
     if !opts.extra_dex.is_empty() {
         let next = next_dex_index(&opts.input_apk)?;
         for (offset, dex) in opts.extra_dex.iter().enumerate() {
@@ -339,7 +341,7 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         Err(err) => Check::fail("zipalign", err.to_string()),
     });
 
-    // 10. Sign, then re-verify everything against the final file.
+    // sign_apk reads back the output and verifies both schemes and the signer.
     let signed = sign::sign_apk(&signer, &aligned, &opts.output_apk, opts.min_sdk)?;
     checks.push(Check::pass(
         "signature-v2",
@@ -361,25 +363,13 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         )),
         Err(err) => checks.push(Check::fail("member-digests", err.to_string())),
     }
-    checks.push(match sign::verify_apk(&opts.output_apk) {
-        Ok(v) => {
-            let ok =
-                v.v2 && v.v3 && v.cert_sha256.as_deref() == Some(signer.cert_sha256().as_str());
-            let detail = format!(
-                "v2={} v3={} signers={} cert={}",
-                v.v2,
-                v.v3,
-                v.signers,
-                v.cert_sha256.as_deref().unwrap_or("<none>")
-            );
-            if ok {
-                Check::pass("signature-verify", detail)
-            } else {
-                Check::fail("signature-verify", detail)
-            }
-        }
-        Err(err) => Check::fail("signature-verify", err.to_string()),
-    });
+    checks.push(Check::pass(
+        "signature-verify",
+        format!(
+            "v2={} v3={} signers={} cert={}",
+            signed.v2, signed.v3, signed.signers, signed.cert_sha256
+        ),
+    ));
     checks.push(
         match zip::check_alignment(&opts.output_apk, opts.alignment) {
             Ok(()) => Check::pass("output-alignment", format!("{}", opts.alignment)),
@@ -408,7 +398,8 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         Err(err) => Check::fail("nsc-member", err.to_string()),
     });
 
-    let output_sha256 = zip::sha256_file(&opts.output_apk)?;
+    // rewrite appends one digest per addition, in the order written.
+    let added = &digests[retained_members..];
     let output_bytes = std::fs::metadata(&opts.output_apk)?.len();
 
     let report = BuildReport {
@@ -416,26 +407,22 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         input_apk: opts.input_apk.display().to_string(),
         input_sha256,
         output_apk: opts.output_apk.display().to_string(),
-        output_sha256,
+        output_sha256: signed.sha256,
         output_bytes,
         package: out_info.package,
         version_code: out_info.version_code.unwrap_or(0),
         version_name: out_info.version_name.unwrap_or_default(),
-        module_sha256: match &opts.module_apk {
-            Some(path) => Some(zip::sha256_file(path)?),
-            None => None,
-        },
-        dex_sha256: opts
-            .extra_dex
+        module_sha256: opts.module_apk.as_ref().map(|_| added[module_index].sha256.clone()),
+        dex_sha256: added[dex_start..dex_start + opts.extra_dex.len()]
             .iter()
-            .map(|path| zip::sha256_file(path))
-            .collect::<Result<Vec<_>>>()?,
+            .map(|entry| entry.sha256.clone())
+            .collect(),
         retained_members,
         manifest_edits: edits.iter().map(|edit| edit.describe()).collect(),
         nsc_hosts: opts.hosts.clone(),
         ca_resource_id,
         nsc_resource_id: Some(nsc_resource_id),
-        signer_cert_sha256: signer.cert_sha256(),
+        signer_cert_sha256: signed.cert_sha256,
         signature_v2: signed.v2,
         signature_v3: signed.v3,
         alignment: opts.alignment,

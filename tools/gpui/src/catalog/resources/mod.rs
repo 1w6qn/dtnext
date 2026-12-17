@@ -4,7 +4,6 @@ pub(crate) mod usage;
 use anyhow::{Context, Result, ensure};
 use dtnext_data::resources::{self, Manifest};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 use crate::backend::{hex64, read_json, read_limit};
 #[derive(Clone, Debug)]
@@ -57,7 +56,7 @@ pub fn releases(root: &Path) -> Result<Releases> {
         let entry = entry.path();
         let result = read_release(&entry, &id);
         match result {
-            Ok(r) => all.push(r),
+            Ok((release, manifest, _)) => all.push((release, manifest)),
             Err(_) => rejected += 1,
         }
     }
@@ -92,11 +91,12 @@ pub fn releases(root: &Path) -> Result<Releases> {
     })
 }
 
-fn read_release(entry: &Path, id: &str) -> Result<(Release, Manifest)> {
+fn read_release(entry: &Path, id: &str) -> Result<(Release, Manifest, Vec<u8>)> {
     ensure!(entry.symlink_metadata()?.file_type().is_dir());
     let manifest_path = entry.join("release.json");
     ensure!(manifest_path.canonicalize()? == manifest_path);
-    let manifest = resources::read_release_manifest(entry, id)?;
+    let bytes = read_limit(&manifest_path, 2 * 1024 * 1024)?;
+    let manifest = resources::parse_release_manifest(&bytes, id)?;
     ensure!(manifest.files.contains_key("hot_update_list.json"));
     let package = manifest
         .package
@@ -119,13 +119,11 @@ fn read_release(entry: &Path, id: &str) -> Result<(Release, Manifest)> {
     );
     let expected_package = entry.join(package);
     ensure!(expected_package.canonicalize()? == expected_package);
-    // 扫描只核对版本和包身份，不在界面线程逐个重算所有表、索引的摘要。
+    // 扫描只核对版本和包身份，导入时再校验实际载荷。
     let metadata = |name: &str, limit: u64| -> Result<Vec<u8>> {
         let path = entry.join(name);
         ensure!(path.canonicalize()? == path && path.is_file());
-        let bytes = read_limit(&path, limit)?;
-        ensure!(manifest.files.get(name) == Some(&resources::sha256(&bytes)));
-        Ok(bytes)
+        read_limit(&path, limit)
     };
     #[derive(serde::Deserialize)]
     struct HotList {
@@ -160,7 +158,7 @@ fn read_release(entry: &Path, id: &str) -> Result<(Release, Manifest)> {
         assets: assets.to_owned(),
         package,
     };
-    Ok((release, manifest))
+    Ok((release, manifest, bytes))
 }
 
 fn equivalent_release(ra: &Release, a: &Manifest, rb: &Release, b: &Manifest) -> Result<bool> {
@@ -189,7 +187,7 @@ fn equivalent_release(ra: &Release, a: &Manifest, rb: &Release, b: &Manifest) ->
         if hash == other {
             continue;
         }
-        if !name.ends_with(".json") || !hex64(hash) || !hex64(other) {
+        if !name.ends_with(".json") {
             return Ok(false);
         }
         let safe = |root: &Path| -> Result<PathBuf> {
@@ -203,12 +201,9 @@ fn equivalent_release(ra: &Release, a: &Manifest, rb: &Release, b: &Manifest) ->
             Ok(file)
         };
         let mut values = Vec::new();
-        for (root, digest) in [(&ra.directory, hash), (&rb.directory, other)] {
+        for root in [&ra.directory, &rb.directory] {
             let bytes = read_limit(&safe(root)?, budget.min(4 * 1024 * 1024))?;
             budget -= bytes.len() as u64;
-            if format!("{:x}", Sha256::digest(&bytes)) != *digest {
-                return Ok(false);
-            }
             // Preserve parsed JSON type and value semantics, not editorial whitespace.
             let raw = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
             values.push(dtnext_json::from_slice::<Value>(raw)?);
@@ -227,7 +222,7 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         .and_then(|id| id.to_str())
         .filter(|id| hex64(id))
         .context("请选择以 64 位 SHA-256 命名、包含 release.json 的完整发布目录")?;
-    read_release(source, id)?;
+    let (_, manifest, bytes) = read_release(source, id)?;
     ensure!(root.is_dir(), "资源根路径必须是目录");
     ensure!(
         !root.ancestors().any(|dir| dir.join("Arknights.exe").is_file() && dir.join("Arknights_Data").is_dir()),
@@ -244,21 +239,12 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         releases_dir == root.join("releases"),
         "资源目录指向其他位置"
     );
-    let index = releases(root)?;
-    for existing in &index.all {
-        if existing.id == id {
-            resources::verify_release_dir(existing.directory.clone(), id)?;
-            resources::verify_release_dir(source.to_owned(), id)?;
-            return Ok(existing.id.clone());
-        }
+    let target = releases_dir.join(id);
+    if target.try_exists()? {
+        ensure!(target.canonicalize()? == target, "发布目录指向其他位置");
+        resources::verify_release_dir(target, id)?;
+        return Ok(id.to_owned());
     }
-    let manifest_path = source.join("release.json");
-    ensure!(
-        manifest_path.canonicalize()? == manifest_path,
-        "发布清单不在原目录"
-    );
-    let bytes = read_limit(&manifest_path, 2 * 1024 * 1024)?;
-    let manifest = resources::parse_release_manifest(&bytes, id)?;
     ensure!(
         (1..=20_000).contains(&manifest.files.len()),
         "发布文件数无效"
@@ -298,7 +284,6 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         fs::write(stage.join("release.json"), &bytes)?;
         resources::share_candidate_files(root, &stage, &manifest)?;
         resources::verify_release_dir(stage.clone(), id)?;
-        let target = releases_dir.join(id);
         ensure!(!target.try_exists()?, "此指纹目录已存在，未覆盖任何文件");
         fs::rename(&stage, target)?;
         Ok(())

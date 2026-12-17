@@ -328,29 +328,42 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-/// 服务启动沿用校验时打开的索引和 schema。只查看元数据的工具会立即释放映射。
+/// 服务启动沿用已打开的索引和 schema。只查看元数据的工具会立即释放映射。
 pub struct OpenedRelease {
     pub release: Release,
     pub package: Option<crate::Package>,
 }
 
-impl OpenedRelease {
-    pub fn current_if_present(root: &Path) -> Result<Option<Self>> {
-        let current = root.join("current.json");
-        match fs::symlink_metadata(&current) {
-            Ok(_) => Self::current(root).map(Some)
-                .with_context(|| format!("verify resource release from {}", current.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error)
-                .with_context(|| format!("inspect resource current pointer {}", current.display())),
+pub fn current_id_if_present(root: &Path) -> Result<Option<String>> {
+    let current = root.join("current.json");
+    match fs::symlink_metadata(&current) {
+        Ok(_) => {
+            let pointer: Current = dtnext_json::from_slice(&fs::read(&current)?)
+                .with_context(|| format!("read resource current pointer {}", current.display()))?;
+            Ok(Some(pointer.release))
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error)
+            .with_context(|| format!("inspect resource current pointer {}", current.display())),
+    }
+}
+
+impl OpenedRelease {
+    /// 本机不可变发布在安装时已验过载荷。启动只核对清单、文件存在性和加载结构。
+    pub fn for_startup(root: &Path, id: &str) -> Result<Self> {
+        validate_release_id(id)?;
+        let dir = root.join("releases").join(id);
+        let manifest = read_release_manifest(&dir, id)?;
+        for name in manifest.files.keys() {
+            if !dir.join(name).is_file() {
+                bail!("missing resource file: {name}");
+            }
+        }
+        load_release_dir(dir, id, manifest)
     }
 
-    fn current(root: &Path) -> Result<Self> {
-        let pointer: Current = dtnext_json::from_slice(
-            &fs::read(root.join("current.json")).context("read resource current pointer")?,
-        )?;
-        Self::open(root, &pointer.release)
+    pub fn current_if_present(root: &Path) -> Result<Option<Self>> {
+        current_id_if_present(root)?.map(|id| Self::open(root, &id)).transpose()
     }
 
     pub fn open(root: &Path, id: &str) -> Result<Self> {
@@ -364,7 +377,7 @@ pub fn load_current_if_present(root: &Path) -> Result<Option<Release>> {
 }
 
 pub fn load_current(root: &Path) -> Result<Release> {
-    Ok(OpenedRelease::current(root)?.release)
+    load_current_if_present(root)?.context("missing resource current pointer")
 }
 
 pub fn load_release(root: &Path, id: &str) -> Result<Release> {
@@ -375,8 +388,7 @@ pub fn verify_release_dir(root: PathBuf, id: &str) -> Result<Release> {
     Ok(open_release_dir(root, id)?.release)
 }
 
-/// Verify every immutable release artifact before opening schema or tables.
-/// Bound parallelism and scratch space; the result is still content-based on every open.
+/// 完整校验时限制并发和缓冲区大小，按清单顺序报告首个错误。
 fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
     use std::io::Read;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -495,8 +507,12 @@ pub fn parse_release_manifest(bytes: &[u8], id: &str) -> Result<Manifest> {
 }
 
 fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
-    let manifest = parse_release_manifest(&fs::read(root.join("release.json"))?, id)?;
+    let manifest = read_release_manifest(&root, id)?;
     verify_release_files(&root, &manifest.files)?;
+    load_release_dir(root, id, manifest)
+}
+
+fn load_release_dir(root: PathBuf, id: &str, manifest: Manifest) -> Result<OpenedRelease> {
     let package = if let Some(package) = &manifest.package {
         let package_manifest = crate::manifest::PackageManifest::load(&root.join(package))?;
         let mut references = vec![package_manifest.schema_file()];
@@ -509,11 +525,10 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
         for file in references {
             safe_relative(file)?;
             if !manifest.files.contains_key(&format!("{package}/{file}")) {
-                bail!("unverified file referenced by resource package: {file}");
+                bail!("unlisted file referenced by resource package: {file}");
             }
         }
-        // 使用实际运行期加载器校验索引与 schema；不修改现有内容包。
-        let mut loaded = crate::Package::open(root.join(package))?;
+        let mut loaded = crate::Package::from_manifest(root.join(package), package_manifest, None)?;
         loaded.release = Some(ReleaseIdentity {
             release_id: id.to_owned(),
             res_version: manifest.res_version.clone(),

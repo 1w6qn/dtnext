@@ -104,9 +104,15 @@ pub(super) fn write(
 
     let mut files = Vec::new();
     collect_files(root, root, &mut files)?;
+    // 组件在暂存或组装时已按实际文件计算过摘要。
+    let components = manifest["components"].as_array().context("缺少组件清单")?;
     let mut sums = Vec::new();
     for path in &files {
-        sums.push(format!("{}  {path}\n", digest(&root.join(path))?.1));
+        let hash = match components.iter().find(|row| row["file"] == path.as_str()) {
+            Some(row) => row["sha256"].as_str().context("缺少组件摘要")?.to_owned(),
+            None => digest(&root.join(path))?.1,
+        };
+        sums.push(format!("{hash}  {path}\n"));
     }
     sums.sort_unstable();
     File::create_new(root.join(SUMS))?.write_all(sums.concat().as_bytes())?;

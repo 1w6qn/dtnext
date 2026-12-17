@@ -193,7 +193,7 @@ fn main_inner() -> Result<()> {
                 package: package.as_deref(), resource_root: resource_root.as_deref(), release: release.as_deref(),
                 complete, contract:contract.as_deref(), require_table:&require_table, optional_table:&optional_table,
                 expect_content_hash:expect_content_hash.as_deref(), expect_fingerprint:expect_fingerprint.as_deref(), json,
-            }),
+            }).map(|_| ()),
         Cmd::Index { package, schemas } => package::index_package(&package, &schemas).map(|_| ()),
         Cmd::Extract {
             input,

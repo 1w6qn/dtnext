@@ -81,9 +81,8 @@ pub fn share_candidate_files(
             meta.is_file() && path.canonicalize()? == path,
             "资源载荷不是本地普通文件：{relative}"
         );
-        if let Some(source) = pool.get(expected).filter(|source| {
-            identical(source, expected, meta.len()) && identical(&path, expected, meta.len())
-        }) {
+        // 暂存副本即将被替换；无论链接是否成功，发布前都会校验最终留下的文件。
+        if let Some(source) = pool.get(expected).filter(|source| identical(source, expected, meta.len())) {
             // The temporary entry is on the same volume. A failed operation
             // cannot unlink the candidate's only copy or change the old release.
             let link = stage.join(format!(".reusing-{shared}-{expected}"));

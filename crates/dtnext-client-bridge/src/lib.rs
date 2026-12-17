@@ -705,6 +705,6 @@ pub fn build_proxy(repo: &Path) -> Result<PathBuf> {
         .context("无法启动 gcc 构建代理加载器")?;
     ensure!(status.success(), "gcc 构建代理加载器失败 ({status})");
     let path = default_proxy_path(repo);
-    digest(&path)?;
+    ensure!(source_metadata(&path)?.len() > 0, "代理 DLL 为空");
     Ok(path)
 }

@@ -132,12 +132,12 @@ impl Report {
         )
     }
 
-    fn finish(mut self, json_output: bool) -> Result<()> {
-        self.data["ok"] = json!(self.failures == 0);
-        self.data["issues"] = json!(self.issues);
-        self.data["artifacts"] = json!(self.artifacts);
+    fn finish(mut self, json_output: bool) -> Result<BTreeMap<String, String>> {
         // Package integrity and workflow validation are separate; no probe means no workflow verdict.
         if json_output {
+            self.data["ok"] = json!(self.failures == 0);
+            self.data["issues"] = json!(self.issues);
+            self.data["artifacts"] = json!(self.artifacts);
             println!("{}", self.data);
         } else {
             for i in &self.issues {
@@ -164,18 +164,18 @@ impl Report {
             "package verification failed: {} error(s)",
             self.failures
         );
-        Ok(())
+        Ok(self.artifacts)
     }
 }
 
-pub(crate) fn verify(package: &Path) -> Result<()> {
+pub(crate) fn verify(package: &Path) -> Result<BTreeMap<String, String>> {
     verify_with(VerifyOptions {
         package: Some(package),
         ..Default::default()
     })
 }
 
-pub(crate) fn verify_with(options: VerifyOptions<'_>) -> Result<()> {
+pub(crate) fn verify_with(options: VerifyOptions<'_>) -> Result<BTreeMap<String, String>> {
     let mut rpt = Report::new();
     if let Err(err) = inspect(&options, &mut rpt) {
         rpt.issue(

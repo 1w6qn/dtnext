@@ -539,13 +539,9 @@ pub(crate) fn run(command: Command) -> Result<()> {
             let id = id.trim();
             ensure!(valid_id(id), "剧情 ID 格式不合法，请从列表选择");
             let inventory = Inventory::open(&game_dir)?;
-            let current_source = inventory.source_id();
-            ensure!(
-                source_id
-                    .as_ref()
-                    .is_none_or(|expected| expected == &current_source),
-                "游戏资源已变化，请刷新剧情目录"
-            );
+            if let Some(expected) = &source_id {
+                ensure!(*expected == inventory.source_id(), "游戏资源已变化，请刷新剧情目录");
+            }
             if let Some(name) = bundle.as_ref() {
                 ensure!(
                     inventory.bundles.contains_key(name),
@@ -619,6 +615,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
                     .and_then(Option::as_deref)
                     .or_else(|| header_title(source))
                     .unwrap_or(&asset.name);
+                let current_source = source_id.unwrap_or_else(|| inventory.source_id());
                 print_json(
                     &json!({"id":asset.name,"title":title,"sha256":hash,"sourceId":current_source,"category":category(&asset.name),"text":view,"raw":raw,"versionId":inventory.version_id}),
                 )
