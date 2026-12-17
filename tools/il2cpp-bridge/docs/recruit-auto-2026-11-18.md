@@ -5,7 +5,7 @@
 
 ## 入口
 
-MCP 工具：`recruit_auto`
+MCP 工具：`recruit_auto` 仅预览，不允许 `dryRun=false`。消耗许可需在本机操作；可通过 `task_propose` 创建 `recruit` 草案，回游戏工具箱 → 日常 → 任务队列复查。下文涉及真实提交的说明仅适用于本地入口。
 Lua automation 命令：`recruit_auto`
 前置条件：普通公开招募的「开始招募」配置窗已打开（`RecruitBuildConfigState` 可见）。
 

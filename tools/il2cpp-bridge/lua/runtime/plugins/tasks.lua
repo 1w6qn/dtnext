@@ -278,16 +278,33 @@ end
 
 local commands={mission_claim='领取任务',mail_action='邮件操作',checkin_claim='签到',recruit_auto='公招',
   maa_task='MAA 任务',story_skip='剧情播放',battle_action='战斗控制',rng_action='随机序列'}
-local query={status=true,report=true,inspect=true,list=true,slots=true,friends=true,
-  credit_status=true,shift_status=true,plan_status=true,presets=true}
+-- Keep previews available during manual takeover. Unknown task/action pairs
+-- are NOT reads: for example, an omitted RerunMissions action starts a job.
+local readTask={
+  Depot={default=true},OperBox={default=true},
+  Recruit={default=true,slots=true,status=true},Paradox={default=true,inspect=true,status=true},
+  CloseDown={default=true,start=true,status=true},Fight={status=true,report=true},
+  SwitchTheme={list=true,status=true},RerunMissions={status=true},
+  Mall={list=true,status=true,friends=true,credit_status=true,batch_start=true},
+  Infrast={inspect=true,status=true,shift_status=true,presets=true,refill=true,use_preset=true},
+  OperProgress={default=true,inspect=true,status=true,plan_status=true,level_up=true,evolve=true,upgrade_skill=true},
+}
 local stops={stop=true,batch_stop=true,credit_stop=true,shift_stop=true,plan_stop=true}
-local readTask={Depot=true,OperBox=true}
+local function taskQuery(p)
+  local actions=readTask[p.task]
+  if not actions then return false end
+  if stops[p.action] then return true end
+  if p.confirm~=nil and p.confirm~=false or p.dryRun~=nil and p.dryRun~=true then return false end
+  return actions[p.action or 'default']==true
+end
 function T.dispatch(command,p,fn,manual)
   if T.current then return fn() end
   local safeStop=command=='maa_action' and (p.action=='stop' or p.action=='pause')
     or command=='plugin_action' and stopKeys[p.key] and p.key~='maaResume'
   if safeStop then return fn() end
-  if command=='maa_task' and (readTask[p.task] or query[p.action] or stops[p.action]) then return fn() end
+  if command=='maa_task' and taskQuery(p) then return fn() end
+  if command=='plugin_action' and p.payload==nil and reading[p.key]
+    and (p.id=='maa' and p.key~='predict' or p.id=='stronghold-helper' and p.key=='predict') then return fn() end
   if command=='recruit_auto' and p.dryRun~=false then return fn() end
   if command=='battle_action' and (p.action=='normal' or p.action=='speed-reset') then return fn() end
   local mutating=commands[command] or command=='plugin_action' or command=='plugin_set_enabled'

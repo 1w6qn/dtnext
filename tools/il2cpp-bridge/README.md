@@ -28,8 +28,8 @@ Android 客户端已有 ARM64 兼容层：共享 IL2CPP/xLua 运行时、原生�
 编译和宿主测试通过不代表 Android 真机已通过；设备验收状态由该说明单独记录。
 
 支持本地 stdio MCP：`il2cpp-bridge.exe mcp`；`mcp --list-tools` 可离线查看工具目录。
-通过结构化接口读取游戏／插件／原生 UI 状态，管理配置与快捷键，操作现有战斗、MAA、RNG、
-公招和网络功能，并覆盖底层 IL2CPP 能力。接入配置与调用边界见 [MCP 说明](docs/mcp-2026-11-15.md)。
+通过结构化接口读取状态或预览；写操作只接受目录内的草案，由玩家在日常 → 任务队列核对。
+如需改设置或快捷键，请使用本机工具箱。接入配置与调用边界见 [MCP 说明](docs/mcp-2026-11-15.md)。
 
 网络监控已接入 HGSDK 使用的原生 Qt HTTP：配置开关、脱敏详情及 HAR/JSON 导出
 复用现有入口，CLI/MCP 可按 hgsdk-qt 筛选。正文与进程覆盖边界见
@@ -383,11 +383,11 @@ SocketNetwork 的覆盖范围与协议头见 [TCP 抓包说明](docs/tcp-capture
 数据来源、时间边界与验证范围见
 [公招辅助实现记录](docs/recruit-helper-2026-11-15.md)。
 
-自动公招由 `recruit_auto` automation／MCP 命令显式触发，默认 `dryRun=true`；
+`recruit_auto` 在 MCP 只能预览；本地 automation 默认 `dryRun=true`；
 只处理当前打开的一个普通公招槽位，不选特殊标签、不刷新、不使用加急许可。
 流程、失败模式与证据见[自动公招说明](docs/recruit-auto-2026-11-18.md)。
 
-`story_skip` automation／MCP 命令把运行中的原生剧情控制器切到 `QUICK_PLAY`，
+`story_skip` 本地 automation 命令把运行中的原生剧情控制器切到 `QUICK_PLAY`，
 关闭时恢复调用前模式；它只加速对白，不替玩家选择分支。
 `mission_claim` 与 `mail_action` 分别调用原生任务自动确认请求和邮件全部领取/删除入口；
 `checkin_claim` 在签到界面打开时提交原生签到请求。后者使用私有入口，版本变化时可能失效；
