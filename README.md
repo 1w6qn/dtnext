@@ -20,10 +20,12 @@
 
 ## 怎么求助
 
-在「服务诊断」核对失败项。反馈时附上桌面版本、游戏版本、卡在哪一步和脱敏后的错误信息。不要发账号凭据、管理令牌、完整存档或整份日志。
+只需写三件事：用的版本、实际发生了什么、你原本希望看到什么。打不开时可写压缩包的文件名。
+
+如需附诊断，在「操作记录」选中出错的那一步，点「预览脱敏诊断」，去掉不想分享的字段再「导出到本机」。文件不会自动上传。不要发账号凭据、管理令牌、完整存档或整份日志。
 <!-- desktop:end -->
 
-[反馈问题](https://github.com/1w6qn/dtnext/issues) · [桌面操作与快捷键](docs/gui-design.md#windows-原生桌面控制台) · [资源准备](docs/resource-updates.md) · [版本覆盖与限制](docs/audit/README.md)
+[反馈问题](https://github.com/1w6qn/dtnext/issues/new?template=player-journey.yml) · [查看已有反馈](https://github.com/1w6qn/dtnext/issues) · [桌面操作与快捷键](docs/gui-design.md#windows-原生桌面控制台) · [资源准备](docs/resource-updates.md) · [版本覆盖与限制](docs/audit/README.md)
 
 ## 从源码运行
 
