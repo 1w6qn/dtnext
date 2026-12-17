@@ -290,10 +290,17 @@ function M:RefreshFrames()
     local plugin=(DTNEXT_PLUGINS or {})[def.id]
     local cfg=self:Get(def.id)
     if cfg and cfg.enabled and plugin and plugin.enabled and plugin.frame and not self.frameFault[def.id]
-      and not self.errors[def.id] and not self.updateErrors[def.id]
-      and (not plugin.wantsFrame or plugin:wantsFrame()) then
-      self.framePlugins[#self.framePlugins+1]=plugin
-      self.needsInput=self.needsInput or plugin.needsInput==true
+      and not self.errors[def.id] and not self.updateErrors[def.id] then
+      local ok,wants=true,true
+      if plugin.wantsFrame then ok,wants=pcall(plugin.wantsFrame,plugin) end
+      if not ok then
+        self.frameFault[def.id]=true;self.errors[def.id]=tostring(wants)
+        self.revision=self.revision+1
+        if def.id~='local-service' and type(plugin.disable)=='function' then pcall(plugin.disable,plugin) end
+      elseif wants then
+        self.framePlugins[#self.framePlugins+1]=plugin
+        self.needsInput=self.needsInput or plugin.needsInput==true
+      end
     end
   end
   if dtnext.frame_enabled then dtnext.frame_enabled(#self.framePlugins>0) end
@@ -314,7 +321,7 @@ function M:Apply(id)
   self.updateErrors[id]=nil
   self.frameFault[id]=nil; self:RefreshFrames()
   self.nextRun[id] = 0; self.revision = self.revision + 1
-  return ok
+  return ok and not self.errors[id]
 end
 function M:SetOption(id,key,value)
   if id=='battle' and self.battleMap[key] and self.battleMap[key].type=='action' then return false,'一次性操作不能保存为配置' end
@@ -389,7 +396,9 @@ function M:Update()
       local cfg = self:Get(id)
       if cfg and cfg.enabled and plugin.enabled and not self.errors[id] and not self.updateErrors[id]
         and type(plugin.update)=='function' and stamp >= (self.nextRun[id] or 0) then
-        self.nextRun[id] = stamp + (plugin.intervalMs or cfg.scanIntervalMs or 2000) / 1000
+        local interval=tonumber(plugin.intervalMs or cfg.scanIntervalMs)
+        if not interval or interval<0 or interval~=interval or interval==math.huge then interval=2000 end
+        self.nextRun[id] = stamp + interval / 1000
         local started = clock()
         local ok, err = pcall(plugin.update, plugin)
         self.costs[id] = (clock()-started)*1000
