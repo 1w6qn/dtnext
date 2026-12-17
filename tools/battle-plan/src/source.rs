@@ -161,6 +161,15 @@ fn same_bundle(left: &Value, right: &Value) -> bool {
     copy == *right
 }
 
+// The full workspace enables serde_json/preserve_order whereas the standalone
+// binary may not. Accept only the exact metadata or its canonical sorted form.
+// Never drop fields or weaken the independent bundle length/hash checks.
+fn metadata_stamps(meta:&Value)->[String;2] {
+    let mut sorted=meta.clone();
+    sorted.sort_all_objects();
+    [meta,&sorted].map(|value|sha256(&serde_json::to_vec(value).expect("JSON value")))
+}
+
 fn verified_history(
     root: &Path,
     active: &BTreeMap<String, Value>,
@@ -199,7 +208,7 @@ fn verified_history(
                 stamps
                     .entry(stem)
                     .or_default()
-                    .insert(sha256(&serde_json::to_vec(&meta).expect("JSON")));
+                    .extend(metadata_stamps(&meta));
             }
         }
     }
@@ -265,7 +274,7 @@ fn cached(
     }
     let saved: Value = dtnext_json::from_slice(&local(root, &mark, 4096)?)?;
     let stamp = saved["metadata"].as_str().context("缓存缺少来源戳")?;
-    if stamp != sha256(&serde_json::to_vec(meta)?) && !known.is_some_and(|s| s.contains(stamp)) {
+    if !metadata_stamps(meta).iter().any(|s|s==stamp) && !known.is_some_and(|s| s.contains(stamp)) {
         return Ok(None);
     }
     let bytes = local(root, &p, BUNDLE_LIMIT)?;
@@ -523,7 +532,7 @@ impl Catalog {
             "skill_table",
         ];
         if settings.roster.is_some() {
-            tables.extend(["uniequip_table", "favor_table"]);
+            tables.extend(["uniequip_table", "battle_equip_table", "favor_table", "char_patch_table"]);
         }
         if settings.rogue {
             tables.push("roguelike_topic_table")
@@ -618,7 +627,8 @@ impl Catalog {
         }
         ensure!(
             !levels.is_empty(),
-            "没有发现匹配的关卡资源，请指定匹配版本的 --game"
+            "没有发现匹配的关卡资源（已校验 {} 包，来源不符 {} 包，缺少 {} 包）；请核对 --cache 或提供同版本 --game",
+            inventory.from_install + inventory.from_cache, inventory.stale, inventory.missing.saturating_sub(inventory.stale)
         );
         inventory.levels = levels.len();
         let (layout, layout_name) = detect_layout(&pkg, &levels)?;
