@@ -70,6 +70,8 @@ pub fn purchase_shop_good(
     purchase: &ShopPurchase,
 ) -> Result<BuyOutcome, RuleError> {
     let state = player.state;
+    let before = (!matches!(purchase, ShopPurchase::Cash {..} | ShopPurchase::Gp {..}
+        | ShopPurchase::GpWithTicket {..})).then(|| state.fork());
     let ShopInputs {
         package, shop, free_cash, gacha_skin_seed, ..
     } = inputs;
@@ -98,5 +100,9 @@ pub fn purchase_shop_good(
             buy_gp_good_with_ticket(state, package, now, shop, good_id, ticket_id)
         }
     }?;
-    outcome.require_accepted()
+    let outcome = outcome.require_accepted()?;
+    if let Some(before) = before {
+        super::transaction::record_exchange(before, state, now, purchase, &outcome)?;
+    }
+    Ok(outcome)
 }

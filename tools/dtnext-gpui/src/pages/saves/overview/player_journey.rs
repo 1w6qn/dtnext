@@ -162,7 +162,10 @@ impl Desktop {
             ("journey-mail", "我的邮件", Section::Inbox),
             ("journey-ledger", "核对回执", Section::Ledger),
         ].into_iter().map(|(id, title, section)| {
-            button(id, title, section == v.section, true).on_click(cx.listener(move |ui, _, _, cx| {
+            button(id, title, section == v.section, true).on_click(cx.listener(move |ui, _, window, cx| {
+                if ui.saves.library.journey.section != section {
+                    ui.saves.library.journey_query.update(cx, |field,cx| field.set_value("",window,cx));
+                }
                 ui.saves.library.journey.reset(section);
                 if section == Section::Inbox { ui.request_player_view("journeyInbox0".into(), cx); }
                 if section == Section::Exchange { ui.request_player_view("journeyShop".into(), cx); }
