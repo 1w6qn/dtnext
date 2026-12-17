@@ -36,6 +36,7 @@ enum Pool {
 #[derive(Default)]
 pub(crate) struct Ui {
     pub(crate) tab: Tab,
+    pub(crate) player: super::replay_report::player::Player,
     budget: Option<u32>,
     roster: Pool,
     rogue: bool,
