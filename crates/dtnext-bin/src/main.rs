@@ -9,6 +9,7 @@ mod activity_history;
 mod clock_sandbox;
 mod listeners;
 mod launcher_host;
+mod desktop_recovery;
 mod version_test_account;
 mod management;
 mod resources;
@@ -50,6 +51,9 @@ async fn launcher_input_closed(enabled: bool) {
 #[derive(Debug, Parser)]
 #[command(name = "dtnext", version, about = "DoctorateNext game server (M1)")]
 struct Args {
+    /// 桌面私有命令：只读已提交分区、创建备份或写入全新测试副本。不会覆盖任何已有档。
+    #[arg(long, hide = true, exclusive = true)]
+    desktop_snapshot: Option<String>,
     /// 只读指定 redb 快照中的玩家概览；不启动服务或重放 WAL。
     #[arg(long, conflicts_with_all = ["config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
     inspect_save_snapshot: Option<std::path::PathBuf>,
@@ -257,6 +261,7 @@ impl std::fmt::Display for LoggedFailure {
 #[tokio::main]
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
+    if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
     let desktop_host = args.launcher_slot.as_deref().map(|slot| -> anyhow::Result<_> {
         launcher_host::Host::start(slot,
             args.config.as_deref().context("missing desktop config")?.as_ref(),
@@ -613,6 +618,8 @@ async fn run_server() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| "data/pay/orders.json".to_string());
     let shop_free_cash = cfg.shop_free_cash_purchase;
+    let desktop_stamp = desktop_host.as_ref().and_then(|_| package.as_ref())
+        .map(|pack| (test_root.is_some(), pack.content_hash.clone()));
     let manage_package = package.clone();
     let options = dtnext_shard::ShardOptions {
         log_dir,
@@ -829,7 +836,15 @@ async fn run_server() -> anyhow::Result<()> {
         };
     }
     if http_result.is_ok() {
-        if let Some(host) = &desktop_host { host.record("stopped.json")?; }
+        if let Some(host) = &desktop_host {
+            if let Some((maxed, package)) = desktop_stamp.as_ref() {
+                if let Err(error) = desktop_recovery::stamp(&std::env::current_dir()?.canonicalize()?,
+                    *maxed, args.resource_release.as_deref().unwrap_or_default(), package) {
+                    tracing::warn!(%error, "snapshot saved; no matching offline package marker");
+                }
+            }
+            host.record("stopped.json")?;
+        }
     }
     tracing::info!("dtnext stopped");
     http_result

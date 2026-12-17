@@ -1151,6 +1151,14 @@ impl Desktop {
         self.saves.library.notice.clone()
     }
 
+    pub(crate) fn preview_slot_switch(&mut self, key:String, cx:&mut Context<Self>) {
+        if self.block_squad_exit("预览切档", cx) { return; }
+        self.open_save_overview(cx);
+        self.saves.library.next_slot = Some((self.profiles.active().id.clone(), key));
+        self.saves.library.edit = Edit::Switch;
+        cx.notify();
+    }
+
     pub(crate) fn profile_picker(&self, id: &'static str, cx: &Context<Self>) -> impl gpui::IntoElement {
         let active = self.profiles.active();
         let preview = !self.tasks.busy() && self.profile_error.is_none();
@@ -1164,13 +1172,7 @@ impl Desktop {
         }
         secondary_menu(id, short_name, choices, Some(Some(active.id.clone())), cx,
             |ui, key, _, cx| match key {
-                Some(key) => {
-                    if ui.block_squad_exit("预览切档", cx) { return; }
-                    ui.open_save_overview(cx);
-                    ui.saves.library.next_slot = Some((ui.profiles.active().id.clone(), key));
-                    ui.saves.library.edit = Edit::Switch;
-                    cx.notify();
-                },
+                Some(key) => ui.preview_slot_switch(key,cx),
                 None => ui.open_server_overview(cx),
             })
     }
@@ -1252,6 +1254,29 @@ impl Desktop {
             .child(toolbar)
             .when(lib.edit == Edit::None && lib.tab == Tab::Status, |d|
                 d.child(div().text_sm().text_color(p.muted).child(active.summary())))
+            .when_some(active.trial.as_ref(), |d, trial| {
+                let available=lib.edit==Edit::None && lib.tab==Tab::Status && self.current_save_source()
+                    && lib.overview.as_ref().is_some_and(|view|view.found && view.source=="snapshot" && view.uid.as_deref()==Some("1"))
+                    && self.release().is_ok_and(|r|r.package.file_name().and_then(|n|n.to_str())==Some(&trial.package));
+                let expected=active.id.clone();
+                let source=trial.source.clone();
+                d.child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(div().text_sm().text_color(p.accent).child(format!(
+                        "独立恢复副本 · 原档 {} · {}", trial.source,
+                        if trial.viewed { "已核对，可保留此副本或返回原档" } else { "请停服后核对概览和原包，再确认" })))
+                    .when(!trial.viewed,|d|d.child(
+                        button("save-trial-confirm","我已核对副本",false,available && !busy)
+                            .on_click(cx.listener(move |ui,_,_,cx|{
+                                if !available || ui.tasks.busy() || ui.service.is_some() || !ui.current_save_source()
+                                   || ui.profiles.active().id!=expected || ui.page!=Page::SaveLibrary { return; }
+                                if let Err(e)=ui.profiles.mark_trial_read(&ui.repo) {
+                                    ui.saves.library.notice=Some(format!("未能登记副本核对：{e}"));
+                                }
+                                cx.notify();
+                            }))))
+                    .when(trial.viewed,|d|d.child(button("save-trial-back","切回原档…",false,can_edit)
+                        .on_click(cx.listener(move |ui,_,_,cx|ui.preview_slot_switch(source.clone(),cx))))))
+            })
             .when_some(lib.refresh_label(), |d, label| {
                 d.child(div().text_sm().text_color(p.muted).child(label))
             })
