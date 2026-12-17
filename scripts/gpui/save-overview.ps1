@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][int]$ServiceId,
     [Parameter(Mandatory)][int]$ManagePort,
     [Parameter(Mandatory)][string]$ServiceWork,
-    [ValidatePattern('^journey(Inbox[0-9]{1,6}|Gate[A-Za-z0-9_~-]{1,53}|Shop|Target[0-9]{1,19})$')][string]$Journey
+    [ValidatePattern('^journey(Inbox[0-9]{1,6}|Gate[A-Za-z0-9_~-]{1,53}|Shop(?:[0-9]{1,6}_[A-Za-z0-9_-]{1,42})?|Target[0-9]{1,19})$')][string]$Journey
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
