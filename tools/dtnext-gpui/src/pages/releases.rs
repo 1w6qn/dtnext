@@ -14,7 +14,7 @@ use crate::{
     Desktop, Field, backend,
     commands::Tool,
     input, path_text,
-    catalog::resources::registry::Registry,
+    catalog::resources::{registry::Registry, usage},
     window::{button, card, page_tabs},
 };
 
@@ -33,6 +33,7 @@ pub(crate) struct ResourcePage {
     query: Entity<InputState>,
     name: Entity<InputState>,
     edit: Option<(String, bool)>,
+    dependency_preview: Option<usage::Preview>,
     recycling: bool,
     importing: bool,
     note: Option<String>,
@@ -58,6 +59,7 @@ impl ResourcePage {
             query,
             name: input(window, cx, "显示名称（留空恢复默认）", String::new()),
             edit: None,
+            dependency_preview: None,
             recycling: false,
             importing: false,
             note,
@@ -66,6 +68,53 @@ impl ResourcePage {
 }
 
 impl Desktop {
+    pub(crate) fn remember_resource_usage(&mut self, result: &serde_json::Value, source: &str) {
+        if result["found"] != true || !matches!(source, "live" | "snapshot") {
+            return;
+        }
+        let slot = self.profiles.active();
+        let live = self.service.as_ref()
+            .filter(|s| source == "live" && s.work == slot.work_dir(&self.repo))
+            .map(|s| s.release_id.as_str());
+        if let Err(e) = usage::remember(&self.repo, slot, live, result) {
+            self.resources.note = Some(format!("无法更新录像依赖，先保留旧资源：{e:#}"));
+        }
+    }
+
+    fn inspect_removal(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.resource_idle() { return; }
+        let Some(row) = self.releases.get(self.selected).filter(|r| r.id == id) else { return; };
+        let Some(package) = row.package.file_name().and_then(|s| s.to_str()).map(str::to_owned) else { return; };
+        let aliases = self.releases.iter().filter(|r| r.group == row.group)
+            .map(|r| r.id.clone()).collect();
+        let repo = self.repo.clone();
+        let slots = self.profiles.slots.clone();
+        let id = id.to_owned();
+        let root = self.resources.scanned_root.clone();
+        self.resources.dependency_preview = None;
+        self.resources.edit = Some((id.clone(), true));
+        let scan = cx.background_executor().spawn(async move {
+            let roots = match crate::launch_path("HISTORYROOT")? {
+                Some(path) => vec![path],
+                None => vec![repo.join("run/activity-history"), repo.join("run/native-gui/history")],
+            };
+            usage::preview(&repo, &slots, &aliases, &package, &roots)
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = scan.await;
+            let _ = weak.update(cx, |ui, cx| {
+                if ui.resources.edit.as_ref() != Some(&(id.clone(), true))
+                    || root != ui.resources.scanned_root { return; }
+                ui.resources.dependency_preview = Some(result.unwrap_or_else(|e| usage::Preview {
+                    lines: vec![format!("无法核对依赖，已保留原发布：{e:#}")],
+                    protected: true,
+                }));
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+
     fn resource_idle(&self) -> bool {
         !self.tasks.busy() && self.service.is_none() && !self.resources.importing
     }
@@ -159,7 +208,11 @@ impl Desktop {
             self.resources.registry.edit(&self.repo, &root, |library| {
                 match action {
                     "rename" => library.rename(release, &rows, &name)?,
-                    "hide" => library.hide(release, &rows),
+                    "hide" => {
+                        anyhow::ensure!(self.resources.dependency_preview.as_ref().is_some_and(|p| !p.protected),
+                            "请先核对存档和录像引用。");
+                        library.hide(release, &rows);
+                    }
                     _ => library.restore(release, &rows),
                 }
                 Ok(())
@@ -317,7 +370,11 @@ impl Desktop {
         let mut shown = 0;
         for (i, r) in self.releases.iter().enumerate() {
             let same_group = selected.is_some_and(|s| s.group == r.group);
-            if (same_group && i != self.selected) || (!same_group && r.group != r.id) {
+            // An exact historical fingerprint (or a useful prefix) must be
+            // selectable even if the normal list folds it into another row.
+            let by_id = query.len() >= 8 && query.len() <= 64
+                && query.bytes().all(|c| c.is_ascii_hexdigit()) && r.id.starts_with(&query);
+            if !by_id && ((same_group && i != self.selected) || (!same_group && r.group != r.id)) {
                 continue;
             }
             let custom = library.name(&r.group, &self.releases);
@@ -373,7 +430,7 @@ impl Desktop {
                         ui.resources.edit = Some((rename.clone(), false)); cx.notify();
                     })))
                     .child(button("resource-remove", "移除…", false, idle).on_click(cx.listener(move |ui, _, _, cx| {
-                        ui.resources.edit = Some((remove.clone(), true)); cx.notify();
+                        ui.inspect_removal(&remove, cx);
                     })))
                     .child(button("history", "导出活动目录", false, !self.tasks.busy()).on_click(cx.listener(|ui, _, _, cx| {
                         ui.resource_tab = ResourceTab::Audit; ui.run(Tool::History, cx);
@@ -381,10 +438,19 @@ impl Desktop {
             if let Some((_, removing)) = current_edit {
                 let removing = *removing;
                 detail.child(div().flex().flex_col().gap_2()
-                    .when(removing, |row| row.child("移出此窗口的资源目录。对应的重复记录会一起移除，原文件不删除，可从回收区恢复。"))
+                    .when(removing, |row| {
+                        let Some(preview) = &self.resources.dependency_preview else {
+                            return row.child("正在核对存档、历史活动和录像…");
+                        };
+                        row.child(if preview.protected { "有旧档、活动或录像依赖此资源。已保留，暂不移除。" }
+                            else { "只移入回收区，原文件不删除。对应的折叠版本会一起移出。" })
+                            .child(div().id("resource-dependencies").max_h(px(132.)).overflow_y_scroll()
+                                .children(preview.lines.iter().map(|line| div().text_sm().child(line.clone()))))
+                    })
                     .when(!removing, |row| row.child(Input::new(&self.resources.name)))
                     .child(div().flex().flex_wrap().gap_2()
-                        .child(button("resource-apply-edit", if removing {"移入回收区"} else {"保存名称"}, true, idle)
+                        .child(button("resource-apply-edit", if removing {"移入回收区"} else {"保存名称"}, true,
+                            idle && (!removing || self.resources.dependency_preview.as_ref().is_some_and(|p| !p.protected)))
                             .on_click(cx.listener(move |ui, _, _, cx| ui.edit_resource_entry(&id, if removing {"hide"} else {"rename"}, cx))))
                         .child(button("resource-cancel-edit", "取消", false, true)
                             .on_click(cx.listener(|ui, _, _, cx| { ui.resources.edit = None; cx.notify(); })))))
@@ -447,6 +513,11 @@ impl Desktop {
                                 format!("{shown} / {count} 个发布")
                             }),
                     )
+                    .when_some(self.installed_resource_versions(cx), |row, (client, assets)| {
+                        row.child(div().text_sm().text_color(p.muted).child(format!("本机 PC {client} · {assets}")))
+                            .child(button("prepare-game-resources", "从游戏读取", false, idle && root.is_some())
+                                .on_click(cx.listener(|ui, _, _, cx| ui.run(Tool::PrepareResources, cx))))
+                    })
                     .child(
                         button("refresh", "重新扫描", false, idle)
                             .on_click(cx.listener(|ui, _, _, cx| ui.refresh_releases(cx))),
@@ -486,6 +557,9 @@ impl Desktop {
                 d.child(Input::new(&self.resources.query)).child(list)
             })
             .when(count > 0 && shown == 0, |d| d.child("没有匹配的发布。"))
+            .when_some(self.tasks.results.get(&crate::Page::Releases), |d, result| {
+                d.child(div().text_sm().text_color(p.muted).child(result.status.clone()))
+            })
             .when(selected.is_none() && self.launch.resource_pinned, |d| {
                 d.child("固定的发布不可用。请恢复原发布、另选版本或切回「跟随游戏目录」。")
             })

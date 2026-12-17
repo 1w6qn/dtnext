@@ -1,6 +1,9 @@
 //! 下载到缓存 -> 构建暂存发布 -> 全量校验 -> 原子切 current；任何中途失败均不动 current。
 mod candidate;
 pub(crate) mod installed;
+mod installed_index;
+mod trust;
+mod transfer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -36,6 +39,7 @@ struct Config {
     package: Option<PathBuf>,
     official_session: Option<PathBuf>,
     preserve_gacha_history: Option<bool>,
+    trust: Option<trust::Trust>,
     json: Vec<JsonSource>,
     directory: Vec<DirectorySource>,
 }
@@ -57,6 +61,7 @@ impl Default for Config {
             package: None,
             official_session: None,
             preserve_gacha_history: None,
+            trust: None,
             json: Vec::new(),
             directory: Vec::new(),
         }
@@ -163,8 +168,8 @@ pub fn inspect_release(root: &Path, id: Option<&str>) -> Result<()> {
     println!("{summary}");
     Ok(())
 }
-pub fn prepare(path: &Path, expected_res: Option<&str>, expected_root: Option<&Path>, game: Option<(&Path, &str)>) -> Result<()> {
-    update_once(path, Mode::Prepare { expected_res, expected_root, game })
+pub fn prepare(path: &Path, expected_res: Option<&str>, expected_root: Option<&Path>, library_root: Option<&Path>, game: Option<(&Path, &str)>) -> Result<()> {
+    update_once(path, Mode::Prepare { expected_res, expected_root, library_root, game })
 }
 
 #[derive(Clone, Copy)]
@@ -173,6 +178,7 @@ enum Mode<'a> {
     Prepare {
         expected_res: Option<&'a str>,
         expected_root: Option<&'a Path>,
+        library_root: Option<&'a Path>,
         game: Option<(&'a Path, &'a str)>,
     },
 }
@@ -214,6 +220,7 @@ fn load_config(path: &Path) -> Result<Config> {
             bail!("merge_missing requires the gacha detail key and a pinned sha256");
         }
     }
+    if let Some(trust) = &cfg.trust { trust.check()?; }
     Ok(cfg)
 }
 
@@ -254,9 +261,20 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
         anyhow::ensure!(!update.config.json.iter().any(|src| src.source.starts_with("https://") || src.source.starts_with("http://")),
             "从安装目录准备资源需要使用本地配置源");
         eprintln!("DTNEXT-PHASE 正在核对已安装的游戏资源。");
-        Some(installed::Installed::open(dir, version, expected_res)?)
+        Some(installed::Installed::open(dir, version, expected_res, &update.cache)
+            .with_context(|| format!("PC {version} · 资源 {}。本机文件缺失或发生变化时，可在「本机资源」导入对应版本的完整发布。",
+                expected_res.unwrap_or("本机当前版本")))?)
     } else { None };
-    let candidate = candidate::build(&update, expected_res, installed.as_ref())?;
+    let candidate = candidate::build(&update, expected_res, installed.as_ref()).with_context(|| {
+        if let Some(game) = &installed {
+            format!("PC {} · 资源 {} 准备失败。请补齐下列文件，或在「本机资源」导入同版本完整发布。",
+                game.version["clientVersion"].as_str().unwrap_or("?"),
+                game.version["resVersion"].as_str().unwrap_or("?"))
+        } else { "资源准备失败，原版本未改变".to_owned() }
+    })?;
+    if let Some(trust) = &update.config.trust {
+        trust.verify(&update, &candidate, installed.is_some())?;
+    }
     let release = install_candidate(&update.root, candidate)?;
     match mode {
         Mode::Prepare { .. } => report_candidate(update.baseline.as_ref(), &release),
@@ -277,6 +295,9 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
         .context("locate resource update config")?;
     let base = path.parent().context("resource config parent")?;
     let cfg = load_config(&path)?;
+    if matches!(mode, Mode::Publish) && cfg.trust.is_none() {
+        bail!("自动切换必须配置 [trust] 中的发布公钥与独立签名。请先使用 prepare 核对候选，不会改变 current.json。");
+    }
     if matches!(mode, Mode::Prepare { .. }) {
         if !cfg.excel || cfg.client_version.as_deref().is_none_or(str::is_empty) {
             bail!("prepare requires Excel and an explicit client_version matching the verified schemas");
@@ -285,8 +306,17 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
             bail!("prepare does not consume an official session; use a preparation config with trusted JSON snapshots");
         }
     }
-    let root = relative(base, &cfg.root);
-    let cache = relative(base, &cfg.cache);
+    let (root, cache) = if let Mode::Prepare { library_root: Some(selected), game: Some(_), .. } = mode {
+        let root = selected.canonicalize().context("请选择已经保存的本机资源库")?;
+        anyhow::ensure!(root.is_dir(), "资源库必须是目录");
+        let cache = root.join(".resource-cache");
+        if cache.try_exists()? {
+            anyhow::ensure!(cache.canonicalize()? == cache && cache.is_dir(), "缓存目录不能指向其他位置");
+        }
+        (root, cache)
+    } else {
+        (relative(base, &cfg.root), relative(base, &cfg.cache))
+    };
     if let Mode::Prepare { game: Some((dir, _)), .. } = mode {
         let game = dir.canonicalize().context("无法识别游戏安装目录")?;
         installed::ensure_output_outside(&game, &root)?;
@@ -337,7 +367,10 @@ fn install_candidate(root: &Path, candidate: Candidate) -> Result<resources::Rel
         Ok(release)
     } else {
         // 先验证 staging，再将其移入不可变发布库；失败不能留下占用 release ID 的目录。
+        let manifest = resources::read_release_manifest(stage.path(), &id)?;
+        let (files, bytes) = resources::share_candidate_files(root, stage.path(), &manifest)?;
         let mut release = resources::verify_release_dir(stage.path().to_owned(), &id)?;
+        dtnext_log::diagnostic!("resources: {files} 文件共享 {bytes} 字节");
         fs::rename(stage.path(), &dest)?;
         let _ = stage.keep();
         release.root = dest;
@@ -531,11 +564,10 @@ fn hash_tree(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> R
 
 /// std::fs::rename 在 Windows 也支持同卷替换现存文件；不先删除目标，避免 current 缺口。
 pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = File::create(&temp)?;
+    let parent = path.parent().context("resource file parent")?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temp, path).context("atomic resource file replacement")?;
+    file.as_file().sync_all()?;
+    file.persist(path).context("atomic resource file replacement")?;
     Ok(())
 }

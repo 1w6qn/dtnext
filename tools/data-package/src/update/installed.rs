@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct Installed {
     pub(super) manifest: ManifestSource,
     paths: ResourcePaths,
+    index: installed_index::Index,
     pub(super) bytes: Vec<u8>,
     pub(super) version: Value,
     bundles: Vec<(PathBuf, u64)>,
@@ -104,7 +105,16 @@ pub(super) fn resource_version(game: &Path) -> Result<String> {
 }
 
 impl Installed {
-    pub(super) fn open(game: &Path, client: &str, expected: Option<&str>) -> Result<Self> {
+    pub(super) fn open(game: &Path, client: &str, expected: Option<&str>, cache: &Path) -> Result<Self> {
+        let canonical = game.canonicalize().context("本机游戏安装目录不可读")?;
+        let installed = Self::read_indexed(&canonical, client, expected, installed_index::Index::open(cache, &canonical))?;
+        // Cache only file identities, not a release. An unrelated missing schema
+        // must not cause all installed bundles to be hashed again on retry.
+        installed.index.commit()?;
+        Ok(installed)
+    }
+
+    fn read_indexed(game: &Path, client: &str, expected: Option<&str>, index: installed_index::Index) -> Result<Self> {
         let paths = ResourcePaths::open(game)?;
         let manifest = paths.active_manifest()?;
         let bytes = read_file(&manifest.path, MAX_JSON)?;
@@ -116,6 +126,7 @@ impl Installed {
         );
         let version = serde_json::json!({"clientVersion": client, "resVersion": res});
         let mut installed = Self {
+            index,
             manifest,
             paths,
             bytes,
@@ -140,7 +151,7 @@ impl Installed {
     pub(super) fn verify_snapshot(&self) -> Result<()> {
         // 即使复用已有包，安装器也可能在读取期间替换同名文件或改变回退来源。
         let client = self.version["clientVersion"].as_str().context("缺少客户端版本")?;
-        let current = Self::open(&self.paths.root, client, self.version["resVersion"].as_str())?;
+        let current = Self::read_indexed(&self.paths.root, client, self.version["resVersion"].as_str(), self.index.clone())?;
         anyhow::ensure!(
             self.manifest == current.manifest
                 && self.bytes == current.bytes
@@ -218,10 +229,9 @@ impl Installed {
                 format!("安装目录缺少匹配的表包 {name}，请先在游戏里完成资源更新")
             })?;
             // anon 的短令牌不等于文件摘要。复用前也要核对本次真正选中的内容。
-            let bytes = read_file(&path, len)?;
-            anyhow::ensure!(bytes.len() as u64 == len && bytes.starts_with(b"UnityFS\0"),
-                "安装表包不完整：{name}");
-            self.bundle_hashes.insert(name.to_owned(), resources::sha256(&bytes));
+            let digest = self.index.digest(&path, len)
+                .with_context(|| format!("本机表包读取失败：{name}"))?;
+            self.bundle_hashes.insert(name.to_owned(), digest);
             self.bundles.push((path, cid));
             let done = self.bundles.len();
             if done % 4 == 0 || done == total {
