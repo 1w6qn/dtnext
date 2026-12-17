@@ -1,11 +1,13 @@
 //! Game-side actions remain in game. The desktop reads narrow projections, not raw receipts.
 use super::*;
 mod ledger;
+mod preflight;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Section {
     #[default]
     Progress,
+    Gate,
     Inbox,
     Ledger,
 }
@@ -15,6 +17,7 @@ pub(super) struct JourneyView {
     pub(super) page: usize,
     section: Section,
     selected: Option<usize>,
+    stage: Option<String>,
     filter: Option<&'static str>,
     epoch: u64,
     loading: bool,
@@ -118,6 +121,7 @@ impl Desktop {
         let mut main = card(cx, "出战与收支", format!("{}档 · {source}", self.profiles.active().template.label()));
         main = main.child(div().flex().flex_wrap().gap_2().children([
             ("journey-progress", "进度与跨日", Section::Progress),
+            ("journey-gate", "开战检查", Section::Gate),
             ("journey-mail", "我的邮件", Section::Inbox),
             ("journey-ledger", "核对回执", Section::Ledger),
         ].into_iter().map(|(id, title, section)| {
@@ -135,6 +139,7 @@ impl Desktop {
         }
         main.child(match v.section {
             Section::Progress => self.player_progress(overview, data, cx),
+            Section::Gate => self.player_preflight(overview, cx),
             Section::Inbox => self.player_inbox(cx),
             Section::Ledger => self.player_ledger(data, cx),
         })

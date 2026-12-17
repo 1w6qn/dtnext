@@ -51,6 +51,14 @@ impl ShardWorker {
             let state = &mut player.player;
             match key {
                 "journeyOverview" => journey::live(state, catalog, now),
+                _ if key.starts_with("journeyGate") => {
+                    let stage = key["journeyGate".len()..].replace('~', "#");
+                    if !dtnext_rules::battle::archive::valid_stage(&stage) {
+                        return Err(ControlError::new("invalid stage"));
+                    }
+                    let catalog = catalog.ok_or_else(|| ControlError::new("missing content package"))?;
+                    journey::gate(state, catalog, now, &stage)
+                }
                 _ => return Ok(ControlReply::Partition(None)),
             }
         };

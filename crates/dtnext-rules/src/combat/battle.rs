@@ -1553,6 +1553,72 @@ pub fn campaign_battle_start(
     Ok(outcome)
 }
 
+struct BattleFee {
+    no_cost: bool,
+    in_ap_protect_period: bool,
+    ap_charged: i64,
+    ap_fail_return: i64,
+    is_ap_protect: i64,
+    ap_debit: i64,
+}
+
+/// One read-only price calculation for preflight and the actual debit.
+#[allow(clippy::too_many_arguments)]
+fn battle_fee(
+    state: &mut PlayerState, package: &Package, now: i64, stage: &StandardBattleStage,
+    effective_policy: &policy::AtStart, use_practice_ticket: bool, is_interlock: bool,
+    ap_mode: ApMode,
+) -> BattleFee {
+    let entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
+    let no_cost = entry.get(DungeonStageField::NoCostCount).unwrap_or(0) == 1;
+    let in_year5_chapter = stage.zone_id == year5::ZONE_ID;
+    // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
+    let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now)
+        && (!in_year5_chapter || entry.get(DungeonStageField::State).unwrap_or(0) < 2);
+    let mainss = crate::mainss::is_stage(package, &stage.stage_id);
+    let full_first_fail_refund = mainss && in_ap_protect_period
+        && entry.get(DungeonStageField::State).unwrap_or(0) < 2;
+    let ap_protected = no_cost
+        || (in_ap_protect_period && !in_year5_chapter && !mainss)
+        || stage.ap_cost == 0
+        || use_practice_ticket;
+    let is_six_star_run = ap_mode == ApMode::SixStar;
+    let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
+    let ap_charged = if (ap_protected || is_six_star_run) && !deferred_ap { 0 } else { stage.ap_cost };
+    let full_refund = effective_policy.settlement.full_failure_refund && !stage.is_campaign() && !is_interlock;
+    let mut ap_fail_return = stage.ap_fail_return;
+    if full_refund || no_cost || full_first_fail_refund || (in_year5_chapter && in_ap_protect_period) {
+        ap_fail_return = stage.ap_cost;
+    } else if in_year5_chapter {
+        ap_fail_return = ap_fail_return.min(stage.ap_cost.saturating_sub(1));
+    }
+    if stage.ap_cost == 0 || use_practice_ticket || is_six_star_run {
+        ap_fail_return = 0;
+    }
+    // 参考实现口径：免理智 / 保护期置 1，但 0 理智关与演习不标记保护。
+    let is_ap_protect =
+        if (no_cost || (in_ap_protect_period && !mainss) || full_first_fail_refund)
+            && stage.ap_cost > 0 && !use_practice_ticket && !is_six_star_run {
+            1
+        } else {
+            0
+        };
+    let ap_debit = if ap_mode == ApMode::Multiple {
+        ap_fail_return = ap_charged;
+        0
+    } else if ap_mode == ApMode::Sequential {
+        ap_fail_return = if full_refund || is_ap_protect != 0 {
+            ap_charged
+        } else {
+            ap_fail_return.clamp(0, ap_charged.saturating_sub(1))
+        };
+        ap_charged - ap_fail_return
+    } else {
+        ap_charged
+    };
+    BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit }
+}
+
 /// battleStart 内核：`addon_stage` 标记本次开战是否经干员密录（悖论模拟）入口。
 #[allow(clippy::too_many_arguments)]
 fn battle_start_checked(
@@ -1698,56 +1764,13 @@ fn battle_start_checked(
             return Ok(rejected);
         }
     }
-    let entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
-    let no_cost = entry.get(DungeonStageField::NoCostCount).unwrap_or(0) == 1;
-    let in_year5_chapter = stage.zone_id == year5::ZONE_ID;
-    // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
-    let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now)
-        && (!in_year5_chapter || entry.get(DungeonStageField::State).unwrap_or(0) < 2);
-    let mainss = crate::mainss::is_stage(package, &stage.stage_id);
-    let full_first_fail_refund = mainss && in_ap_protect_period
-        && entry.get(DungeonStageField::State).unwrap_or(0) < 2;
-    let ap_protected = no_cost
-        || (in_ap_protect_period && !in_year5_chapter && !mainss)
-        || stage.ap_cost == 0
-        || use_practice_ticket;
     let is_six_star_run = ap_mode == ApMode::SixStar;
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
-    let ap_charged = if (ap_protected || is_six_star_run) && !deferred_ap { 0 } else { stage.ap_cost };
+    let BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit } =
+        battle_fee(state, package, now, &stage, &effective_policy, use_practice_ticket, is_interlock, ap_mode);
     if ap_charged > 0 && crate::item::current_ap(state, now) < stage.ap_cost {
         return Ok(rejected);
     }
-    let full_refund = effective_policy.settlement.full_failure_refund && !stage.is_campaign() && !is_interlock;
-    let mut ap_fail_return = stage.ap_fail_return;
-    if full_refund || no_cost || full_first_fail_refund || (in_year5_chapter && in_ap_protect_period) {
-        ap_fail_return = stage.ap_cost;
-    } else if in_year5_chapter {
-        ap_fail_return = ap_fail_return.min(stage.ap_cost.saturating_sub(1));
-    }
-    if stage.ap_cost == 0 || use_practice_ticket || is_six_star_run {
-        ap_fail_return = 0;
-    }
-    // 参考实现口径：免理智 / 保护期置 1，但 0 理智关与演习不标记保护。
-    let is_ap_protect =
-        if (no_cost || (in_ap_protect_period && !mainss) || full_first_fail_refund)
-            && stage.ap_cost > 0 && !use_practice_ticket && !is_six_star_run {
-            1
-        } else {
-            0
-        };
-    let ap_debit = if ap_mode == ApMode::Multiple {
-        ap_fail_return = ap_charged;
-        0
-    } else if ap_mode == ApMode::Sequential {
-        ap_fail_return = if full_refund || is_ap_protect != 0 {
-            ap_charged
-        } else {
-            ap_fail_return.clamp(0, ap_charged.saturating_sub(1))
-        };
-        ap_charged - ap_fail_return
-    } else {
-        ap_charged
-    };
     let activities = if is_six_star_run {
         None
     } else {
