@@ -16,6 +16,7 @@
    .\target\debug\il2cpp-bridge.exe plugin-reload local-skill-graph --package $package
    ```
 
+   首次或摘要变化时会先提示“未执行”。在游戏设置 → 工具 → 本地插件核对摘要和读写声明，允许后 5 分钟内再运行同一条重载命令。
    只向自己已经启动的本机私服测试客户端重载。客户端需已启用 DTNext 桥及本机服务，且服务地址和本机许可均已验证。**不需要也不支持向官服客户端部署。** `plugin-check` 验包；`plugin-reload` 在游戏内编译并严格校验图。原包更新失败时会按宿主原有规则还原上一代。
 6. 在插件面板查看 **Skill Graph / 技能工坊**。出现 `Armed on one deployed operator` 后使用原技能按钮；面板显示施放数与生效次数。改图后再次导出并重载。停用：
 

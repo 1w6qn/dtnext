@@ -1,1 +1,13 @@
-{"format":1,"id":"local-airl-probe","version":"1.0.0","modules":["probe"]}
+{
+  "format": 1,
+  "id": "local-airl-probe",
+  "version": "1.0.0",
+  "modules": [
+    "probe"
+  ],
+  "access": {
+    "compatibility": "V080 · 可选类型探测，缺少接口显示未知",
+    "reads": "AIRL 类型、签名、委托与场景可用性",
+    "writes": "仅本机诊断事件，不改角色或战斗"
+  }
+}
