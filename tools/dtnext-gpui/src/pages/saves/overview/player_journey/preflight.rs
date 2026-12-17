@@ -4,7 +4,9 @@ impl Desktop {
     pub(super) fn inspect_stage(&mut self, id: String, cx: &mut Context<Self>) {
         let key = format!("journeyGate{}",id.replace('#',"~"));
         let view = &mut self.saves.library.journey;
+        let origin = view.material_goal();
         view.reset(Section::Gate);
+        view.goal = origin;
         view.stage = Some(id);
         if key.len() <= 64 && key.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c,b'_'|b'-'|b'~')) {
             self.request_player_view(key,cx);
@@ -20,6 +22,22 @@ impl Desktop {
         let p = self.appearance.palette();
         let mut panel = div().flex().flex_col().gap_2().text_sm();
         let ready = self.player_view_available();
+        if let Some(goal) = view.goal.as_ref() {
+            let instance = goal.instance;
+            let epoch = view.epoch;
+            let revision = lib.display_revision();
+            panel = panel.child(div().flex().child(button("gate-return-goal", "返回材料目标", false, ready)
+                .on_click(cx.listener(move |ui,_,_,cx| {
+                    if ui.saves.library.display_revision() != revision {return;}
+                    let view = &mut ui.saves.library.journey;
+                    if view.epoch != epoch || view.section != Section::Gate {return;}
+                    let Some(goal) = view.goal.take() else {return};
+                    view.reset(Section::Materials);
+                    view.target = Some(instance);
+                    view.goal = Some(goal);
+                    ui.request_player_view(format!("journeyTarget{instance}"),cx);
+                }))));
+        }
         let Some(id) = view.stage.as_deref() else {
             let q = lib.journey_query.read(cx).value().to_string();
             let query = crate::search_select::SearchQuery::new(&q);
@@ -55,8 +73,15 @@ impl Desktop {
         let data = view.response.as_ref().unwrap_or(&Value::Null);
         let again = id.to_owned();
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
-            .child(button("gate-list","换关",false,true).on_click(cx.listener(|ui,_,_,cx| {
-                ui.saves.library.journey.reset(Section::Gate); cx.notify();
+            .child(button("gate-list","换关",false,true).on_click(cx.listener(|ui,_,window,cx| {
+                let lib = &mut ui.saves.library;
+                let goal = lib.journey.goal.take();
+                if goal.is_some() {
+                    lib.journey_query.update(cx, |field,cx| field.set_value("",window,cx));
+                }
+                lib.journey.reset(Section::Gate);
+                lib.journey.goal = goal;
+                cx.notify();
             })))
             .child(label(&lib.catalog.stage_names,id).to_owned())
             .child(button("gate-refresh","重查",false,ready).on_click(cx.listener(move |ui,_,_,cx| {

@@ -385,8 +385,8 @@ impl Desktop {
                 "此档暂无赛季记录。先在游戏里进入一次卫戍协议，再刷新存档。",
             );
         };
-        let reason = if overview.source != "live" {
-            Some("当前为只读快照。要修改，请启动启用了存档写入的本机服务。")
+        let reason = if let Err(reason) = self.live_write_guard() {
+            Some(reason)
         } else if model.busy != Some(false) {
             Some("请先退出协作房间，或结束并结算当前模拟，然后刷新。")
         } else if !season.current {
@@ -702,14 +702,7 @@ impl Desktop {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("请先选择要修改的字段"))?;
             let value = draft.value.ok_or_else(|| anyhow::anyhow!("请先预览修改"))?;
-            anyhow::ensure!(
-                self.current_save_source() && self.saves
-                    .library
-                    .overview
-                    .as_ref()
-                    .is_some_and(|v| v.source == "live"),
-                "请先刷新本机服务存档"
-            );
+            let package = self.live_write_guard().map_err(anyhow::Error::msg)?;
             let service = self
                 .service
                 .as_ref()
@@ -722,6 +715,7 @@ impl Desktop {
                 .arg(service.manage_port.to_string())
                 .arg("-ServiceWork")
                 .arg(path_text(&service.work))
+                .arg("-PackageHash").arg(package)
                 .arg("-RequestJson")
                 .arg(
                     json!({"activity": draft.activity, "version": draft.version,
@@ -742,6 +736,8 @@ impl Desktop {
             ),
             "本机服务已切换，请刷新存档核对"
         );
+        anyhow::ensure!(value["packageHash"].as_str() == Some(self.live_write_guard().map_err(anyhow::Error::msg)?),
+            "版本回执不符，请刷新核对，不要重复提交");
         let saved = value["saved"].as_bool() == Some(true);
         let notice = value["notice"]
             .as_str()
@@ -758,6 +754,7 @@ impl Desktop {
         }
         self.saves.library.stronghold.notice = Some((saved, notice.clone()));
         if saved {
+            self.workspace.ledger.confirm(Page::SaveLibrary, "更新卫戍记录", None);
             Ok(vec![notice])
         } else {
             anyhow::bail!("{notice}")

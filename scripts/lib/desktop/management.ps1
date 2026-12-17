@@ -66,7 +66,7 @@ function Invoke-DesktopManageRequest($Session, [string]$Route, [hashtable]$Paylo
     $request = [Net.Http.HttpRequestMessage]::new($verb, $Route)
     try {
         if ($null -ne $Payload) {
-            $json = ConvertTo-Json -InputObject $Payload -Compress
+            $json = ConvertTo-Json -InputObject $Payload -Depth 12 -WarningAction Stop -Compress
             $request.Content = [Net.Http.StringContent]::new($json,[Text.Encoding]::UTF8,'application/json')
         } elseif ($null -ne $SaveBytes) {
             $request.Content = [Net.Http.ByteArrayContent]::new($SaveBytes)
@@ -94,6 +94,19 @@ function Invoke-DesktopManageRequest($Session, [string]$Route, [hashtable]$Paylo
             return ,$body.data
         } finally { $response.Dispose() }
     } finally { $request.Dispose() }
+}
+
+# The catalog is bound to the service package at startup. Do not depend on a
+# particular player existing yet: import-create may target an empty slot.
+function Assert-DesktopSavePackage($Session, [string]$PackageHash) {
+    if ($PackageHash -cnotmatch '\A[0-9a-f]{64}\z') { throw '内容包指纹无效，没有写入。' }
+    try {
+        $catalog = Invoke-DesktopManageRequest $Session 'catalog/items?limit=1' -StrictEnvelope
+    } catch { throw '未能核对服务使用的资源版本，没有写入。请刷新本机服务。' }
+    if ($catalog -isnot [pscustomobject] -or $catalog.contentHash -isnot [string] -or
+        $catalog.contentHash -cne $PackageHash) {
+        throw '服务与预览使用的资源版本不一致，没有写入。请切回原版本并刷新。'
+    }
 }
 
 # Use only for independent small read-only projections from the bound local server.

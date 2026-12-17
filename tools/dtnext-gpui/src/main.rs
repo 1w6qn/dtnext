@@ -581,6 +581,7 @@ impl Desktop {
         let command = match prepared {
             Ok(command) => command,
             Err(e) => {
+                self.workspace.ledger.reject(self.page,&format!("{e:#}"));
                 self.tasks.reject(self.page, format!("{e:#}"));
                 self.finish_official_read();
                 cx.notify();
@@ -590,6 +591,7 @@ impl Desktop {
         if !self.tasks.try_start(command, self.page) {
             return;
         }
+        self.begin_receipt();
         self.workspace.report = None;
         self.task_details = false;
         cx.notify();
@@ -817,7 +819,7 @@ fn history_key(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
-fn find_repo() -> Result<(PathBuf, bool)> {
+fn find_repo() -> Result<(PathBuf, bool, String)> {
     // 只从本进程定位。快捷方式或旧版工作目录不是配置 / 存档的可信来源。
     let executable = std::env::current_exe()?;
     for dir in executable.ancestors().skip(1) {
@@ -833,7 +835,8 @@ fn find_repo() -> Result<(PathBuf, bool)> {
             };
             ensure!(dir.join("scripts/gpui/save-overview.ps1").is_file(),
                 "桌面包不完整，未找到存档组件，请完整解压后重试");
-            return Ok((backend::local(&path_text(dir))?, management));
+            let label = workspace::feedback_build(&info).unwrap_or_else(|| "发行版本未核实".into());
+            return Ok((backend::local(&path_text(dir))?, management, label));
         }
         ensure!(!dir.join("DoctorateNext.exe").is_file()
             && !dir.join("runtime/pwsh/pwsh.exe").is_file(),
@@ -841,7 +844,7 @@ fn find_repo() -> Result<(PathBuf, bool)> {
         if dir.join("dev.ps1").is_file() && dir.join("tools/dtnext-gpui/Cargo.toml").is_file()
             && dir.join("start-gui.vbs").is_file()
         {
-            return Ok((backend::local(&path_text(dir))?, false));
+            return Ok((backend::local(&path_text(dir))?, false, "本地源码构建（提交未核实）".into()));
         }
     }
     anyhow::bail!("请完整解压 Windows 桌面包，或从开发仓库运行 dev.ps1 run gui")
@@ -851,7 +854,7 @@ fn main() -> Result<()> {
     let diagnostic = std::env::args()
         .nth(1)
         .is_some_and(|arg| arg.starts_with("--smoke-"));
-    let _logging = find_repo().ok().and_then(|(repo, _)| {
+    let _logging = find_repo().ok().and_then(|(repo, _, _)| {
         match dtnext_log::init(dtnext_log::Config {
             file: Some(repo.join("run/native-gpui/logs").join(format!("gui-{}.log", std::process::id()))),
             console: dtnext_log::Console::Off,
@@ -908,7 +911,7 @@ fn show_startup_dialog(title: &str, message: &str, flags: u32) {
 }
 
 fn run() -> Result<()> {
-    let (repo, management_only) = find_repo()?;
+    let (repo, management_only, build_label) = find_repo()?;
     let smoke = Smoke::parse()?;
     let history_entry = std::env::args()
         .nth(1)
@@ -949,6 +952,7 @@ fn run() -> Result<()> {
                 move |window, cx| {
                     let desktop = cx.new(|cx| {
                         let mut ui = Desktop::new(repo, management_only, appearance, window, cx);
+                        ui.workspace.ledger.build = build_label;
                         if history_entry && !ui.management_only {
                             ui.page = Page::History;
                             ui.history.standalone = true;

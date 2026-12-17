@@ -842,6 +842,34 @@ impl Desktop {
         !self.saves.library.reader.stale() && self.matches_save_source()
     }
 
+    // The overview is useful to browse offline, but it cannot authorize a mutation.
+    // Check again at submission time and before accepting an async write receipt.
+    fn live_write_guard(&self) -> std::result::Result<&str, &'static str> {
+        if self.connections.target != crate::pages::remote_launch::LaunchTarget::Local
+            || self.profile_error.is_some()
+        {
+            return Err("仅可修改当前本机档。请先核对所选环境和存档。");
+        }
+        let service = self.service.as_ref().filter(|s| s.writable && !s.stopping)
+            .ok_or("只读。请用「允许存档写入」启动本机服务后刷新。")?;
+        if !self.current_save_source() || !self.release().is_ok_and(|r| r.id == service.release_id) {
+            return Err("存档或版本已变化，或读取未成功。请切回对应资源并刷新。");
+        }
+        let view = self.saves.library.overview.as_ref()
+            .filter(|v| v.found && v.source == "live" && v.uid.as_deref() == Some("1"))
+            .ok_or("快照只供浏览。请刷新本机存档。")?;
+        if !view.read_at.is_some_and(|at| (0..=300).contains(
+            &chrono::Local::now().signed_duration_since(at).num_seconds()))
+        {
+            return Err("本次读取已过期。如有旧草稿，先核对或取消，再刷新存档。");
+        }
+        let hash = self.recovery_package().ok_or("无法识别所选内容包。请在资源库重新选择。")?;
+        if view.journey.as_ref().and_then(|v| v["contentHash"].as_str()) != Some(hash) {
+            return Err("本机服务的内容包不匹配或未能核验。请核对版本后刷新。");
+        }
+        Ok(hash)
+    }
+
     fn matches_save_source(&self) -> bool {
         self.saves.library.source.as_ref() == Some(&self.save_overview_source())
             && self.service.as_ref().is_none_or(|s| {

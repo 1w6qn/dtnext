@@ -67,7 +67,7 @@ pub fn live(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Val
         out["battle"]["sameSession"] = json!(row["loginTime"].as_i64()
             .filter(|_| login > 0).map(|t| t == login));
         out["battle"]["samePackage"] = json!(package.and_then(|pkg| {
-            row["replayOrigin"]["contentHash"].as_str().map(|_| row["replayOrigin"] == super::archive::origin(Some(pkg)))
+            super::archive::origin_matches(&row["replayOrigin"], pkg)
         }));
     }
     out["receipts"] = json!(ext_get(state, RECEIPTS).as_ref().map(receipts).unwrap_or_default());

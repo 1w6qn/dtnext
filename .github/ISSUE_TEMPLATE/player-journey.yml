@@ -1,0 +1,39 @@
+name: 玩家遇到的问题
+description: 写下版本、实际情况和预期结果，诊断文件可选。
+title: "[玩家路线] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        标题写你想完成的事，例如「普通档打完第一关，再登录没有首通记录」。
+        同版本、同一步已有相同问题，可直接补充原帖。不要发送账号、凭据、存档或整份日志。
+  - type: input
+    id: version
+    attributes:
+      label: 使用的版本
+      description: 填发行包版本或源码提交。打不开时可看下载文件名，不确定就写“不确定”。
+      placeholder: "例如 v1.2.3 桌面完整版"
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 发生了什么
+      description: 从你想做的事情说起。点了什么，最后看到了什么？
+      placeholder: "例如：普通档第一次开玩，进入第一关，打完后一直停在结算界面。"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你希望发生什么
+      placeholder: "例如：看到结算和首通奖励，回到关卡列表。"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 可选的脱敏诊断
+      description: 只附你已看过的「操作记录 → 预览脱敏诊断」导出文件或其中的 JSON。没有也可以提交。
+    validations:
+      required: false

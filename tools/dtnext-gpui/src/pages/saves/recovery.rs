@@ -63,7 +63,7 @@ impl Entry {
 }
 
 impl Desktop {
-    fn recovery_package(&self) -> Option<&str> {
+    pub(super) fn recovery_package(&self) -> Option<&str> {
         self.release()
             .ok()?
             .package
@@ -187,6 +187,7 @@ impl Desktop {
             self.profiles
                 .update(&self.repo, |p| p.add_trial(&copy, receipt))?;
             self.saves.recovery.trial = Some(copy.clone());
+            self.workspace.ledger.confirm(Page::Backups,"恢复测试副本",Some(work));
             format!(
                 "已写入并重开验证测试副本 #{}, 原档「{name}」未变。请切换并查看概览。",
                 &copy[copy.len() - 6..]
@@ -201,6 +202,10 @@ impl Desktop {
             let index = rows.iter().position(|r| Some(&*r.id) == created);
             if pending["action"] == "create" {
                 ensure!(index.is_some(), "备份未出现在列表，请刷新核对");
+                let created = created.context("缺少本次备份编号")?;
+                ensure!(created.starts_with("cold-"), "回执不是停服备份");
+                self.workspace.ledger.confirm(Page::Backups, "停服备份",
+                    Some(current.work_dir(&self.repo).join("recovery").join(created)));
             }
             self.saves.recovery = Recovery {
                 slot: id,
