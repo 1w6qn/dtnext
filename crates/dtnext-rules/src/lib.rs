@@ -1,7 +1,9 @@
 //! 业务规则（纯函数 + 显式状态读写，不做 IO）。
 //!
-//! 规则层只依赖 (内容包, 玩家状态)，不碰网络/日志/时间：时间由调用方传入，
-//! 便于回放与确定性测试。领域目录组织实现，crate 根保留对外导出的模块与规则入口。
+//! 调用方传入内容包、配置、玩家状态和业务时间。
+
+/// 启动时装配的单个配置分区，键已去掉分区前缀。
+pub type ConfigBlobs = std::collections::BTreeMap<String, Vec<u8>>;
 
 /// 分片向规则借出的候选玩家。状态访问限于规则 crate，提交由分片负责。
 pub struct PlayerEdit<'a> {
@@ -14,7 +16,6 @@ impl<'a> PlayerEdit<'a> {
     }
 }
 
-pub mod blob_source;
 mod calendar;
 pub mod ext;
 mod random;
@@ -109,7 +110,6 @@ pub use battle::{
     StandardBattleFinishOutcome, StandardBattleStage, StandardBattleStartOutcome,
     StartWrites as StandardBattleStartWrites,
 };
-pub use blob_source::{BlobSource, DirSource, MemorySource};
 pub use business_card::{edit_name_card, NameCardKind};
 pub use campaign::{
     battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome,
@@ -149,7 +149,6 @@ pub use construction::{
 };
 pub use crisis::{
     CrisisBattleStart, CrisisEmptyOutcome, CrisisTables, CrisisV1Finish, CrisisV1Info,
-    CRISIS_V1_DIR, CRISIS_V2_DIR,
 };
 pub use depot::{
     apply_char_voucher, apply_material_voucher, char_info_json, detail_json, full_potential_count,
@@ -172,7 +171,7 @@ pub use furniture::{
     FurnitureIndex, FurnitureInfo,
 };
 pub use gacha::{
-    choose_pool_up, pool_detail, pool_rule_type, rule_container, GachaTables, PoolInfo, GACHA_DETAIL_FILE, GACHA_TABLE,
+    choose_pool_up, pool_detail, pool_rule_type, rule_container, GachaTables, PoolInfo, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
 pub use home::{

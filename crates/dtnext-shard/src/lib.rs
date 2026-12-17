@@ -340,8 +340,10 @@ impl From<RuleError> for ShardError {
     }
 }
 
-/// anyhow 错误（玩家状态加载失败等）→ 500 响应。
 fn anyhow_to_shard(err: anyhow::Error) -> ShardError {
+    if err.is::<dtnext_store::wal::CommitOutcomeUnknown>() {
+        return ShardError::unavailable("写入结果未确认，须在重启恢复后核对玩家状态，请勿重复提交");
+    }
     ShardError::internal(err.to_string())
 }
 

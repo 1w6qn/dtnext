@@ -97,6 +97,7 @@ pub struct SaveImport {
 pub enum SaveImportError {
     Invalid(&'static str),
     Conflict(&'static str),
+    OutcomeUnknown,
     Unavailable(BackendError),
 }
 

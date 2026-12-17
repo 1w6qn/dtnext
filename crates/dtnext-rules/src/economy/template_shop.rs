@@ -28,7 +28,6 @@ mod mainss;
 pub use act38side::refresh_firework_exchange;
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::{Package, Record};
@@ -38,9 +37,8 @@ use serde_json::{json, Map, Value};
 
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
-use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::RewardBundle;
-use crate::{PlayerEdit, RuleError};
+use crate::{ConfigBlobs, PlayerEdit, RuleError};
 
 mod casimir;
 
@@ -49,7 +47,6 @@ pub(crate) use casimir::rerun_rewards as casimir_rerun_rewards;
 mod deepsea;
 mod volcano;
 
-/// 模板商店静态表文件名（与 data/shop/*.json 同目录）。
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 /// 存档分区。
 pub const ROOT: &str = "tshop";
@@ -71,17 +68,12 @@ pub struct TemplateShopTables {
 }
 
 impl TemplateShopTables {
-    /// 从 data/shop 目录加载并归一。
-    pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
-        Self::from_source(&DirSource::new(dir))
-    }
-
-    /// 从任意字节源加载并归一；未提供外部目录时使用内置商店。
-    pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
-        let Some(bytes) = src.blob(FILE_TEMPLATE_SHOP) else {
+    /// 未提供模板商店配置时使用内置商店。
+    pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
+        let Some(bytes) = src.get(FILE_TEMPLATE_SHOP) else {
             return Ok(Self::default());
         };
-        let raw: Value = dtnext_json::from_slice(&bytes).map_err(|err| {
+        let raw: Value = dtnext_json::from_slice(bytes).map_err(|err| {
             RuleError::internal(format!("解析模板商店表失败 {FILE_TEMPLATE_SHOP}: {err}"))
         })?;
         Ok(Self::from_value(&raw))

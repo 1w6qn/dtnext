@@ -344,9 +344,7 @@ impl Backend for RouterBackend {
             Ok(Err(ShardError::Storage(err))) => Err(SaveImportError::Unavailable(BackendError(
                 format!("{err:#}"),
             ))),
-            Err(_) => Err(SaveImportError::Unavailable(BackendError(
-                "shard control channel closed".into(),
-            ))),
+            Ok(Err(ShardError::OutcomeUnknown)) | Err(_) => Err(SaveImportError::OutcomeUnknown),
         }
     }
 

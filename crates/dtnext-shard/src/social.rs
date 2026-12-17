@@ -110,7 +110,8 @@ impl ShardWorker {
                 .as_mut()
                 .ok_or_else(|| ShardError::unavailable("社交写入需要可用的持久化日志"))?;
             use dtnext_store::wal::AppendDurability;
-            let durability = if action == "receive" && args["kind"] == dtnext_rules::multiplay_v3::LIKE_EVENT {
+            // 收件变更和防重记录落盘后才能确认。发送端丢失 ack 时按相同事件 ID 重投。
+            let durability = if matches!(action, "receive" | "gift") {
                 AppendDurability::Sync
             } else {
                 AppendDurability::Flush
@@ -180,6 +181,13 @@ impl ShardWorker {
             let event = state.get(&["dnExt", "socialOutbox", &id])
                 .ok_or_else(|| ShardError::internal("社交发件箱事件缺失"))?;
             batch.push(SocialOutboxEntry { id, event });
+        }
+        // 助战、投票等也会在各自的业务事务中写发件箱。跨分片投递前统一同步源变更。
+        if !batch.is_empty() {
+            self.store.as_mut()
+                .ok_or_else(|| ShardError::unavailable("社交投递需要可用的持久化日志"))?
+                .sync_wal()
+                .map_err(anyhow_to_shard)?;
         }
         Ok(batch)
     }

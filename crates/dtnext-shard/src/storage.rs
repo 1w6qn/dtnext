@@ -169,6 +169,11 @@ impl ShardStore {
         !self.wal_failed
     }
 
+    pub(super) fn sync_wal(&mut self) -> Result<()> {
+        anyhow::ensure!(!self.wal_failed, "WAL disabled after an earlier failure; recovery required");
+        self.wal.sync_pending().inspect_err(|_| self.wal_failed = true)
+    }
+
     pub(super) fn status(&self) -> StorageStatus {
         StorageStatus {
             usable: self.wal_usable(),
@@ -373,7 +378,7 @@ impl ShardStore {
         let parts = state.snapshot_partitions(full);
         // 普通快照也可能被其他事务提前刷盘；写入 next_seq 前必须先同步应用日志。
         if !parts.is_empty() || !removed.is_empty() {
-            self.wal.sync_pending()?;
+            self.sync_wal()?;
         }
         Ok(PlayerSnapshot { parts, removed })
     }
@@ -458,7 +463,7 @@ impl ShardStore {
         // 所有初始成员都已保存；新玩家/新写入仍保留 dirty/pending。先强制落盘
         // cutoff，再回收仅被该检查点覆盖的日志段，绝不按当前 writer.seq 回收。
         let seq = cycle.cutoff;
-        self.wal.sync_pending()?;
+        self.sync_wal()?;
         self.db.flush_durable(seq)?;
         self.wal.checkpoint(seq)?;
         self.snapshot_seq = seq;

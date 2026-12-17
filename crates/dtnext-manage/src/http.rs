@@ -655,6 +655,14 @@ async fn import_save<B: Backend>(
             SaveImportError::Conflict(message) => {
                 ApiError::new(StatusCode::CONFLICT, "ADMIN_SAVE_CONFLICT", message)
             }
+            SaveImportError::OutcomeUnknown => {
+                tracing::error!(uid, "admin import save outcome unknown");
+                ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ADMIN_SAVE_OUTCOME_UNKNOWN",
+                    "存档导入结果未确认，请勿重复覆盖。请在分片恢复后核对存档",
+                )
+            }
             SaveImportError::Unavailable(err) => {
                 tracing::warn!(uid, error = %err, "admin import save failed");
                 ApiError::shard_unavailable()

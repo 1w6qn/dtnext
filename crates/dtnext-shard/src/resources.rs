@@ -8,7 +8,7 @@ use anyhow::Context;
 use dtnext_data::Package;
 use dtnext_rules::mail::MailTemplate;
 use dtnext_rules::{
-    BlobSource, BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula,
+    BuildingConstants, ClueConstants, ConfigBlobs, FurnitureIndex, ManufactFormula,
     TradingConstants, WorkshopFormula,
 };
 use dtnext_rules::activity_checkin::SwitchReleases;
@@ -79,6 +79,13 @@ pub(super) struct ShardResources {
 }
 
 impl ShardResources {
+    pub(super) fn begin_save_replace<'a>(
+        &'a self, uid: &'a str,
+    ) -> Result<Option<super::arkhub::SaveReplacement<'a>>, &'static str> {
+        self.check_room_commit_before_save_replace(uid)?;
+        self.arkhub_exchanges.as_ref().map(|journal| journal.begin_save_replace(uid)).transpose()
+    }
+
     pub(super) fn load(options: &ShardOptions, shards: usize) -> anyhow::Result<Self> {
         let stage_drop_patterns = options.stage_drop_patterns_path.as_deref()
             .map(|path| -> anyhow::Result<_> {
@@ -105,20 +112,20 @@ impl ShardResources {
         };
         // 静态配置统一从配置库（data/config.redb）读取；外置 JSON 只是首次导入来源。
         let config_store = options.config.as_deref();
-        let load_blobs = |prefix: &str| -> anyhow::Result<dtnext_rules::MemorySource> {
-            let mut source = dtnext_rules::MemorySource::new();
+        let load_blobs = |prefix: &str| -> anyhow::Result<ConfigBlobs> {
+            let mut source = ConfigBlobs::new();
             if let Some(store) = config_store {
                 for (key, bytes) in store.config_scan(prefix)
                     .with_context(|| format!("读取配置分区 {prefix}"))?
                 {
-                    source.insert(&key[prefix.len()..], bytes);
+                    source.insert(key[prefix.len()..].to_owned(), bytes);
                 }
             }
             Ok(source)
         };
         let switch_releases = load_blobs("activity/")?
-            .blob("switch-releases.json")
-            .and_then(|bytes| match parse_switch_releases(&bytes) {
+            .get("switch-releases.json")
+            .and_then(|bytes| match parse_switch_releases(bytes) {
                 Ok(releases) => Some(releases),
                 Err(error) => {
                     tracing::warn!(%error, "invalid switch reward release configuration");
@@ -127,14 +134,14 @@ impl ShardResources {
             })
             .unwrap_or_default();
         let system_marquee = load_blobs("system/")?
-            .blob("marquee.json")
-            .map(|bytes| dtnext_json::from_slice(&bytes).context("解析 system/marquee.json"))
+            .get("marquee.json")
+            .map(|bytes| dtnext_json::from_slice(bytes).context("解析 system/marquee.json"))
             .transpose()?;
         let shop_source = load_blobs("shop/")?;
         let depot_source = load_blobs("depot/")?;
         // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
-        let voucher = match depot_source.blob("voucher.json") {
-            Some(bytes) => match dtnext_rules::VoucherTable::from_json(&bytes) {
+        let voucher = match depot_source.get("voucher.json") {
+            Some(bytes) => match dtnext_rules::VoucherTable::from_json(bytes) {
                 Ok(table) => {
                     tracing::info!(entries = table.len(), "voucher table loaded (config db)");
                     Some(Arc::new(table))
@@ -426,20 +433,12 @@ impl ShardResources {
         let team_quest_journal = (!team_quest_contents.is_empty())
             .then(|| super::team_quest::Journal::open(options.log_dir.as_deref()))
             .transpose()?;
-        let arkhub_exchanges = options
-            .log_dir
-            .as_ref()
-            .filter(|_| {
-                package
-                    .as_deref()
-                    .and_then(dtnext_rules::arkhub::configuration)
-                    .is_some()
-            })
-            .map(|dir| {
-                super::arkhub::ExchangeJournal::open(&dir.join("arkhub-exchanges.redb"))
-                    .map(Arc::new)
-            })
-            .transpose()?;
+        let arkhub_exchanges = if let Some(dir) = &options.log_dir {
+            let enabled = package.as_deref().and_then(dtnext_rules::arkhub::configuration).is_some();
+            super::arkhub::ExchangeJournal::open(&dir.join("arkhub-exchanges.redb"), enabled)?.map(Arc::new)
+        } else {
+            None
+        };
         // 换包后即使没有卫戍协议目录，已有房间库仍可能留有待发布的玩家提交。
         let (autochess_rooms, autochess_rooms_unavailable) = if let Some(path) = options.log_dir.as_deref() {
             let create = autochess.is_some() || autochess_season.is_some();

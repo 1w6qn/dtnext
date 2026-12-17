@@ -13,7 +13,7 @@ pub use dtnext_rules::arkhub::{
 };
 
 mod exchange;
-pub(super) use exchange::ExchangeJournal;
+pub(super) use exchange::{ExchangeJournal, SaveReplacement};
 
 pub enum ArkhubCommand {
     Http {
@@ -55,7 +55,7 @@ const SHARD_BITS: u32 = 12;
 
 impl ShardWorker {
     pub(super) fn recover_arkhub_exchanges(&mut self, shard_id: usize, shards: usize) {
-        if let Some(journal) = self.resources.arkhub_exchanges.clone() {
+        if let Some(journal) = self.resources.arkhub_exchanges.clone().filter(|j| j.enabled) {
             for uid in journal.players() {
                 if super::router::shard_id_for(&uid, shards) == shard_id {
                     if let Err(error) = self.arkhub_recover_exchange(&uid, &journal) {
@@ -75,7 +75,7 @@ impl ShardWorker {
         if let ArkhubCommand::Exchange { action, args } = &command {
             return self.arkhub_exchange(uid, now, action, args);
         }
-        if let Some(journal) = self.resources.arkhub_exchanges.clone() {
+        if let Some(journal) = self.resources.arkhub_exchanges.clone().filter(|j| j.enabled) {
             if journal.preparing(uid) {
                 return Err(ShardError::unavailable("奇象交换正在提交"));
             }

@@ -1,9 +1,8 @@
 //! 商店列表与购买状态投影（客户端 2.7.71）。
-//! data/shop 提供售价与商品，shop_client_table 补充展示和解锁条件。
+//! shop 配置分区提供售价与商品，shop_client_table 补充展示和解锁条件。
 //! shop-schedule.json 选择生成器及窗口，不顺延过期商品。GP 沿用客户端拼写 condtionTriggerGroup。
 
 use std::collections::HashMap;
-use std::path::Path;
 
 pub use dtnext_data::shop_schedule::ShopListKind;
 use dtnext_data::shop_schedule::{ListWindowPolicy, ShopGenerator, ShopSchedule};
@@ -11,12 +10,9 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::blob_source::{BlobSource, DirSource};
 use crate::gacha::GachaTables;
-use crate::RuleError;
+use crate::{ConfigBlobs, RuleError};
 
-/// 默认静态售卖表目录（内容包外置数据）。
-pub const SHOP_DIR: &str = "data/shop";
 /// 皮肤表/容器（过滤 SkinGoodList 中不存在的 skinId）。
 pub const SKIN_TABLE: &str = "skin_table";
 pub const SKIN_CONTAINER: &str = "CharSkins";
@@ -56,7 +52,7 @@ pub(crate) fn store_key(kind: ShopListKind) -> &'static str {
     }
 }
 
-/// 只读静态售卖表（data/shop/*.json，启动期一次性加载，各分片共享）。
+/// 启动时加载、各分片共享的只读售卖表。
 #[derive(Debug, Clone, Default)]
 pub struct ShopTables {
     low: Value,
@@ -76,12 +72,8 @@ pub struct ShopTables {
 }
 
 impl ShopTables {
-    pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
-        Self::from_source(&DirSource::new(dir))
-    }
-
-    /// 缺失的货单按空表处理，非法文件报错。加载时剔除异常现金礼包。
-    pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
+    /// 缺失的货单按空表处理，非法数据报错。加载时剔除异常现金礼包。
+    pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
         let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
         let schedule = load_schedule(src)?;
@@ -603,11 +595,11 @@ fn sanitize_cash_goods(cash: &mut Value) {
     goods.retain(cash_good_sellable);
 }
 
-fn load_source(src: &dyn BlobSource, name: &str) -> Result<Value, RuleError> {
-    let Some(bytes) = src.blob(name) else {
+fn load_source(src: &ConfigBlobs, name: &str) -> Result<Value, RuleError> {
+    let Some(bytes) = src.get(name) else {
         return Ok(json!({}));
     };
-    match dtnext_json::from_slice(&bytes) {
+    match dtnext_json::from_slice(bytes) {
         Ok(value @ Value::Object(_)) => Ok(value),
         Ok(_) => Err(RuleError::internal(format!(
             "商店静态表不是 JSON 对象：{name}"
@@ -618,11 +610,11 @@ fn load_source(src: &dyn BlobSource, name: &str) -> Result<Value, RuleError> {
     }
 }
 
-fn load_schedule(src: &dyn BlobSource) -> Result<Option<ShopSchedule>, RuleError> {
-    let Some(bytes) = src.blob(FILE_SCHEDULE) else {
+fn load_schedule(src: &ConfigBlobs) -> Result<Option<ShopSchedule>, RuleError> {
+    let Some(bytes) = src.get(FILE_SCHEDULE) else {
         return Ok(None);
     };
-    dtnext_json::from_slice(&bytes).map(Some).map_err(|err| {
+    dtnext_json::from_slice(bytes).map(Some).map_err(|err| {
         RuleError::internal(format!("解析商店窗口配置失败 {FILE_SCHEDULE}: {err}"))
     })
 }

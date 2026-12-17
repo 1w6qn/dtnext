@@ -7,17 +7,17 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use dtnext_clock::Clock;
-use dtnext_match::{Delivery, Preparation, Service, Work};
+use dtnext_match::{Delivery, Service, Work};
 use dtnext_rules::multiplay::{Action, ID};
 use dtnext_shard::player_ops::multiplay::Multiplay;
 use rand::{rngs::OsRng, RngCore};
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Notify, Semaphore};
+use tokio::sync::{mpsc, oneshot, Notify, Semaphore};
 use tokio::time::{self};
 
 use crate::{autochess::codec::Frame, ServerState};
@@ -100,10 +100,15 @@ impl Lobby {
     }
 }
 
+const MAX_CLIENTS: usize = 512;
+// Each live client reserves one slot for disconnect, plus space for normal requests.
+const LOBBY_CAPACITY: usize = 2 * MAX_CLIENTS;
+type Job = Box<dyn FnOnce(&mut Lobby) + Send>;
+
 #[derive(Default)]
 pub struct Gateway {
     address: Option<(u16, Option<String>)>,
-    lobby: Mutex<Lobby>,
+    worker: OnceLock<io::Result<mpsc::Sender<Job>>>,
 }
 
 impl Gateway {
@@ -116,13 +121,15 @@ impl Gateway {
 
     /// Configure only during server construction, before admitting connections.
     /// This opens an isolated versioned settlement journal, not a player save.
-    pub fn with_outbox(self, path: Option<&Path>) -> anyhow::Result<Self> {
-        let mut lobby = self.lobby();
+    pub fn with_outbox(mut self, path: Option<&Path>) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            lobby.rooms.is_empty() && lobby.runtime.battles.is_empty(),
+            self.worker.get().is_none(),
             "cannot replace an active Multiplay outbox"
         );
-        lobby.runtime.battles = Service::open(path)?.battles;
+        let mut lobby = Lobby {
+            runtime: Service::open(path)?,
+            ..Lobby::default()
+        };
         checkpoint::restore(&mut lobby)?;
         if self.address.is_some() {
             lobby.runtime.lobby.rebind_addresses(|old| {
@@ -130,7 +137,7 @@ impl Gateway {
                 self.address(host)
             })?;
         }
-        drop(lobby);
+        self.worker = OnceLock::from(Ok(lobby.start()?));
         Ok(self)
     }
 
@@ -155,42 +162,22 @@ impl Gateway {
         Some(format!("{host}:{port}"))
     }
 
-    fn lobby(&self) -> MutexGuard<'_, Lobby> {
-        self.lobby.lock().unwrap_or_else(|error| error.into_inner())
+    fn worker(&self) -> io::Result<&mpsc::Sender<Job>> {
+        self.worker
+            .get_or_init(|| Lobby::default().start())
+            .as_ref()
+            .map_err(|error| io::Error::new(error.kind(), error.to_string()))
     }
 
-    fn mutate<R>(
+    async fn call<R: Send + 'static>(
         &self,
-        completed: Option<&Delivery>,
-        f: impl FnOnce(&mut Lobby) -> R,
+        operation: impl FnOnce(&mut Lobby) -> io::Result<R> + Send + 'static,
     ) -> io::Result<R> {
-        self.mutate_when(f, |_| completed)
+        let permit = self.worker()?.reserve().await.map_err(io::Error::other)?;
+        submit(permit, operation).await
     }
 
-    fn mutate_when<'a, R>(
-        &self,
-        f: impl FnOnce(&mut Lobby) -> R,
-        completion: impl FnOnce(&R) -> Option<&'a Delivery>,
-    ) -> io::Result<R> {
-        let mut lobby = self.lobby();
-        if lobby.fenced {
-            return Err(io::Error::other("Multiplay authority is fenced"));
-        }
-        let persisted = lobby.runtime.battles.checkpoint_enabled();
-        let deferred = checkpoint::Deferred::begin(persisted);
-        let result = f(&mut lobby);
-        if persisted {
-            if let Err(error) = checkpoint::save(&mut lobby, completion(&result)) {
-                lobby.fenced = true;
-                tracing::error!(%error, "Multiplay authority fenced after failed checkpoint");
-                return Err(error);
-            }
-        }
-        deferred.publish();
-        Ok(result)
-    }
-
-    pub(crate) fn dispatch(&self, request: RoomCommand) -> io::Result<Value> {
+    pub(crate) async fn dispatch(&self, request: RoomCommand) -> io::Result<Value> {
         use RoomCommand::*;
         if self.address.is_none()
             && matches!(
@@ -203,26 +190,74 @@ impl Gateway {
                 "Multiplay listener unavailable",
             ));
         }
+        let permit = self.worker()?.try_reserve().map_err(io::Error::other)?;
+        submit(permit, move |lobby| lobby.dispatch(request)).await
+    }
+}
+
+async fn submit<R: Send + 'static>(
+    permit: mpsc::Permit<'_, Job>,
+    operation: impl FnOnce(&mut Lobby) -> io::Result<R> + Send + 'static,
+) -> io::Result<R> {
+    let (reply, result) = oneshot::channel();
+    permit.send(Box::new(move |lobby| {
+        let _ = reply.send(operation(lobby));
+    }));
+    result.await.map_err(io::Error::other)?
+}
+
+impl Lobby {
+    fn start(mut self) -> io::Result<mpsc::Sender<Job>> {
+        let (sender, mut jobs) = mpsc::channel::<Job>(LOBBY_CAPACITY);
+        std::thread::Builder::new()
+            .name("multiplay-lobby".into())
+            .spawn(move || {
+                while let Some(job) = jobs.blocking_recv() {
+                    job(&mut self);
+                    if self.fenced {
+                        break;
+                    }
+                }
+            })?;
+        Ok(sender)
+    }
+
+    fn mutate<R>(&mut self, f: impl FnOnce(&mut Lobby) -> R) -> io::Result<R> {
+        self.mutate_when(f, |_| None)
+    }
+
+    fn mutate_when<'a, R>(
+        &mut self,
+        f: impl FnOnce(&mut Lobby) -> R,
+        completion: impl FnOnce(&R) -> Option<&'a Delivery>,
+    ) -> io::Result<R> {
+        let persisted = self.runtime.battles.checkpoint_enabled();
+        let deferred = checkpoint::Deferred::begin(persisted);
+        let result = f(self);
+        if persisted {
+            if let Err(error) = checkpoint::save(self, completion(&result)) {
+                self.fenced = true;
+                tracing::error!(%error, "Multiplay authority fenced after failed checkpoint");
+                return Err(error);
+            }
+        }
+        deferred.publish();
+        Ok(result)
+    }
+
+    fn dispatch(&mut self, request: RoomCommand) -> io::Result<Value> {
+        use RoomCommand::*;
         match request {
             Friends { activity, friends } => {
-                let lobby = self.lobby();
-                if lobby.fenced {
-                    return Err(io::Error::other("Multiplay authority is fenced"));
-                }
-                Ok(lobby.runtime.lobby.friend_teams(&activity, &friends))
+                Ok(self.runtime.lobby.friend_teams(&activity, &friends))
             }
             Battle {
                 uid,
                 activity,
                 scene,
             } => {
-                let lobby = self.lobby();
-                if lobby.fenced {
-                    return Err(io::Error::other("Multiplay authority is fenced"));
-                }
                 let battle = if activity == ID {
-                    lobby
-                        .runtime
+                    self.runtime
                         .battles
                         .get(&scene)
                         .and_then(|b| b.start_for(&uid))
@@ -231,7 +266,7 @@ impl Gateway {
                 };
                 serde_json::to_value(battle).map_err(io::Error::other)
             }
-            request => self.mutate(None, |lobby| {
+            request => self.mutate(|lobby| {
                 let runtime = &mut lobby.runtime.lobby;
                 let result = match request {
                     Create {
@@ -272,24 +307,25 @@ impl Gateway {
         }
     }
     fn connect(
-        &self,
-        binding: &Binding<'_>,
-        target: &str,
+        &mut self,
+        mut session: Session,
         token: &str,
         seat: Seat,
         now: i64,
-    ) -> Option<String> {
-        self.mutate(None, |lobby| {
-            let id = if binding.battle {
-                lobby
+    ) -> io::Result<Option<Session>> {
+        self.mutate(|lobby| {
+            if session.battle {
+                session.room = lobby
                     .rooms
                     .iter()
-                    .find(|(_, room)| room.scene.as_ref().is_some_and(|scene| scene.id == target))?
+                    .find(|(_, room)| {
+                        room.scene
+                            .as_ref()
+                            .is_some_and(|scene| scene.id == session.room)
+                    })?
                     .0
-                    .clone()
-            } else {
-                target.to_owned()
-            };
+                    .clone();
+            }
             let Lobby {
                 runtime:
                     Service {
@@ -299,27 +335,25 @@ impl Gateway {
                 rooms,
                 ..
             } = lobby;
-            let state = runtime.rooms_mut().get_mut(&id)?;
+            let state = runtime.rooms_mut().get_mut(&session.room)?;
             rooms
-                .get_mut(&id)?
+                .get_mut(&session.room)?
                 .connect(
                     state,
                     battles,
-                    &binding.uid,
+                    &session.uid,
                     token,
-                    binding.battle,
+                    session.battle,
                     seat,
                     now,
                 )
                 .ok()?;
-            Some(id)
+            Some(session)
         })
-        .ok()
-        .flatten()
     }
 
-    fn disconnect(&self, binding: &Binding<'_>) {
-        let _ = self.mutate(None, |lobby| {
+    fn disconnect(&mut self, binding: &Session) {
+        let _ = self.mutate(|lobby| {
             let Lobby {
                 runtime:
                     Service {
@@ -339,8 +373,8 @@ impl Gateway {
         });
     }
 
-    fn message(&self, binding: &Binding<'_>, message: Message, now: i64) -> io::Result<()> {
-        self.mutate(None, |lobby| {
+    fn message(&mut self, binding: &Session, message: Message, now: i64) -> io::Result<()> {
+        self.mutate(|lobby| {
             let Lobby {
                 runtime:
                     Service {
@@ -369,8 +403,8 @@ impl Gateway {
         })?
     }
 
-    fn tick(&self, now: i64, limit: usize) -> Vec<Work> {
-        self.mutate(None, |lobby| {
+    fn tick(&mut self, now: i64, limit: usize) -> io::Result<Vec<Work>> {
+        self.mutate(|lobby| {
             {
                 let Lobby {
                     runtime:
@@ -398,14 +432,9 @@ impl Gateway {
                 }
             }
         })
-        .unwrap_or_default()
     }
 
-    fn prepared(&self, preparation: &Preparation, success: bool) {
-        self.lobby().runtime.battles.prepared(preparation, success);
-    }
-
-    fn delivered(&self, delivery: &Delivery, success: bool) -> io::Result<()> {
+    fn delivered(&mut self, delivery: &Delivery, success: bool) -> io::Result<()> {
         self.mutate_when(
             |lobby| {
                 let Lobby { runtime, rooms, .. } = lobby;
@@ -435,11 +464,10 @@ impl Gateway {
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
-    let clients = Arc::new(Semaphore::new(512));
-    let commits = Arc::new(Semaphore::new(32));
-    let mut tick = time::interval(Duration::from_millis(50));
-    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
     let mut tasks = tokio::task::JoinSet::new();
+    let ticks = run_ticks(&state, clock);
+    tokio::pin!(ticks);
     loop {
         tokio::select! {
             accepted = listener.accept() => {
@@ -453,49 +481,62 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                     }
                 });
             }
-            _ = tick.tick() => {
-                let now = clock.server_time_seconds();
-                for work in state.multiplay().tick(now, commits.available_permits()) {
-                    let Ok(permit) = Arc::clone(&commits).try_acquire_owned() else {
-                        match &work {
-                            Work::Prepare(preparation) => state.multiplay().prepared(preparation, false),
-                            Work::Apply(delivery) => { let _ = state.multiplay().delivered(delivery, false); }
-                        }
-                        continue;
-                    };
-                    let state = Arc::clone(&state);
-                    tasks.spawn(async move {
-                        let _permit = permit;
-                        match work {
-                            Work::Prepare(preparation) => {
-                                let pending = preparation.clone();
-                                let result = tokio::task::spawn_blocking(move || pending.persist()).await;
-                                let success = matches!(result, Ok(Ok(())));
-                                if !success { tracing::warn!(scene = %preparation.scene, "Multiplay outcome journal prepare failed; retrying"); }
-                                state.multiplay().prepared(&preparation, success);
-                            }
-                            Work::Apply(delivery) => {
-                                let applied = apply_outcome(&state, &delivery.uid, delivery.args.clone(), now).await;
-                                if !applied { tracing::warn!(scene = %delivery.scene, "Multiplay player receipt unconfirmed; retaining retryable outcome"); }
-                                let gateway = state.clone();
-                                let _ = tokio::task::spawn_blocking(move || gateway.multiplay().delivered(&delivery, applied)).await;
-                            }
-                        }
-                    });
-                }
-            }
+            result = &mut ticks => return result,
             _ = tasks.join_next(), if !tasks.is_empty() => {}
         }
     }
 }
 
+async fn run_ticks(state: &Arc<ServerState>, clock: Clock) -> io::Result<()> {
+    const MAX_COMMITS: usize = 32;
+    let mut tick = time::interval(Duration::from_millis(50));
+    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let mut commits = tokio::task::JoinSet::new();
+    loop {
+        tick.tick().await;
+        while commits.try_join_next().is_some() {}
+        let limit = MAX_COMMITS.saturating_sub(commits.len());
+        let now = clock.server_time_seconds();
+        let work = state
+            .multiplay()
+            .call(move |lobby| lobby.tick(now, limit))
+            .await?;
+        for item in work {
+            let state = Arc::clone(state);
+            commits.spawn(async move {
+                match item {
+                    Work::Prepare(preparation) => {
+                        state.multiplay().call(move |lobby| {
+                            let success = preparation.persist().is_ok();
+                            if !success {
+                                tracing::warn!(scene = %preparation.scene, "Multiplay outcome journal prepare failed; retrying");
+                            }
+                            lobby.runtime.battles.prepared(&preparation, success);
+                            Ok(())
+                        }).await
+                    }
+                    Work::Apply(delivery) => {
+                        let applied = apply_outcome(&state, &delivery.uid, delivery.args.clone(), now).await;
+                        if !applied {
+                            tracing::warn!(scene = %delivery.scene, "Multiplay player receipt unconfirmed; retaining retryable outcome");
+                        }
+                        state.multiplay().call(move |lobby| lobby.delivered(&delivery, applied)).await
+                    }
+                }
+            });
+        }
+    }
+}
+
 async fn apply_outcome(state: &ServerState, uid: &str, args: Value, now: i64) -> bool {
-    let request = state
-        .handle_for(uid)
-        .execute(uid, now, Multiplay {
+    let request = state.handle_for(uid).execute(
+        uid,
+        now,
+        Multiplay {
             action: Action::RecordOutcome,
             args,
-        });
+        },
+    );
     match time::timeout(Duration::from_secs(5), request).await {
         Ok(Ok(Ok(reply))) => dtnext_json::from_slice::<Value>(&reply.bytes)
             .is_ok_and(|value| value["result"].as_i64() == Some(0)),
@@ -503,17 +544,24 @@ async fn apply_outcome(state: &ServerState, uid: &str, args: Value, now: i64) ->
     }
 }
 
-struct Binding<'a> {
-    gateway: &'a Gateway,
+struct Session {
     room: String,
     uid: String,
     id: u64,
     battle: bool,
 }
 
-impl Drop for Binding<'_> {
+struct Binding {
+    session: Arc<Session>,
+    disconnect: Option<mpsc::OwnedPermit<Job>>,
+}
+
+impl Drop for Binding {
     fn drop(&mut self) {
-        self.gateway.disconnect(self);
+        if let Some(permit) = self.disconnect.take() {
+            let session = Arc::clone(&self.session);
+            permit.send(Box::new(move |lobby| lobby.disconnect(&session)));
+        }
     }
 }
 
@@ -523,7 +571,7 @@ async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
     let (send, mut receive) = mpsc::channel::<Frame>(96);
     let close = Arc::new(Notify::new());
     let read = async {
-        let mut attached: Option<Binding<'_>> = None;
+        let mut attached: Option<Binding> = None;
         loop {
             let timeout = Duration::from_secs(if attached.is_some() { 30 } else { 10 });
             let Some(message) = time::timeout(timeout, wire::read(&mut reader)).await?? else {
@@ -554,24 +602,42 @@ async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                 } if attached.is_none() => (uid, scene_id, token, true),
                 message => {
                     let binding = attached.as_ref().ok_or_else(wire::invalid)?;
-                    gateway.message(binding, message, now)?;
+                    let session = Arc::clone(&binding.session);
+                    gateway
+                        .call(move |lobby| lobby.message(&session, message, now))
+                        .await?;
                     continue;
                 }
             };
-            let mut binding = Binding {
-                gateway,
-                room: String::new(),
+            let session = Session {
+                room: target,
                 uid,
                 id: OsRng.next_u64(),
                 battle,
             };
             let seat = Seat {
-                id: binding.id,
+                id: session.id,
                 send: send.clone(),
                 close: Arc::clone(&close),
             };
-            if let Some(room) = gateway.connect(&binding, &target, &token, seat, now) {
-                binding.room = room;
+            // Construct the guard on the worker so cancellation during connect also queues cleanup.
+            let disconnect = gateway
+                .worker()?
+                .clone()
+                .reserve_owned()
+                .await
+                .map_err(io::Error::other)?;
+            let binding = gateway
+                .call(move |lobby| {
+                    Ok(lobby
+                        .connect(session, &token, seat, now)?
+                        .map(|session| Binding {
+                            session: Arc::new(session),
+                            disconnect: Some(disconnect),
+                        }))
+                })
+                .await?;
+            if let Some(binding) = binding {
                 attached = Some(binding);
             } else {
                 let frame = if battle {

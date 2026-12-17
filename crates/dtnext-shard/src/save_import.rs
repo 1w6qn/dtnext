@@ -23,12 +23,17 @@ pub struct SaveImport {
 pub enum SaveImportError {
     Invalid(&'static str),
     Conflict(&'static str),
+    OutcomeUnknown,
     Storage(anyhow::Error),
 }
 
 impl From<anyhow::Error> for SaveImportError {
     fn from(err: anyhow::Error) -> Self {
-        Self::Storage(err)
+        if err.is::<dtnext_store::wal::CommitOutcomeUnknown>() {
+            Self::OutcomeUnknown
+        } else {
+            Self::Storage(err)
+        }
     }
 }
 
@@ -149,7 +154,7 @@ impl ShardWorker {
             _ => {}
         }
 
-        self.resources.check_room_commit_before_save_replace(uid).map_err(Conflict)?;
+        let _replacement = self.resources.begin_save_replace(uid).map_err(Conflict)?;
         status.insert("uid".into(), Value::String(uid.to_owned()));
         save.remove(dtnext_state::EXT_PARTITION);
         let mut state = PlayerState::from_save_shared(

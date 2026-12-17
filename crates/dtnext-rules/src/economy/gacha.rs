@@ -4,7 +4,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::Path;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -29,8 +28,6 @@ mod audit_rules;
 
 pub const GACHA_TABLE: &str = "gacha_table";
 pub const RULE_TYPE_ENUM: &str = "enum__Torappu_GachaRuleType";
-/// 详情表的默认相对路径（相对服务器工作目录）。
-pub const GACHA_DETAIL_FILE: &str = "data/gacha/gacha_detail_table.json";
 
 /// 合成玉道具 id（Diamond 抽卡消耗）。
 const DIAMOND_SHARD_ID: &str = "4003";
@@ -355,15 +352,6 @@ impl fmt::Debug for GachaTables {
 }
 
 impl GachaTables {
-    /// 从内容包读取卡池，按需加载详情快照。
-    pub fn load(package: &Package, detail_path: Option<&Path>) -> Self {
-        let detail = detail_path.and_then(|path| {
-            let text = std::fs::read_to_string(path).ok()?;
-            dtnext_json::from_str::<Value>(&text).ok()
-        });
-        Self::load_with_detail(package, detail.as_ref())
-    }
-
     /// `detail` 是可选的 gacha_detail_table.json 根对象。缺少的池从内容包生成详情。
     pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
         let mut pools: HashMap<String, PoolInfo> = HashMap::new();

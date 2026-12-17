@@ -1,26 +1,17 @@
 //! 危机合约的两个协议代际。场景目录在启动期加载，战斗凭证留在 dnExt。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::blob_source::{BlobSource, DirSource};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards, merge_item, RewardBundle};
-use crate::GrantedItem;
-use crate::RuleError;
+use crate::{ConfigBlobs, GrantedItem, RuleError};
 
 mod v1;
 pub use v1::*;
-
-/// 外置静态数据目录（相对工作目录）。
-pub const CRISIS_V1_DIR: &str = "data/crisis";
-pub const CRISIS_V2_DIR: &str = "data/crisisV2";
-/// 缺省赛季文件名（参考实现 config.activities.crisisV1/crisisV2 缺省 cc1）。
-pub const DEFAULT_SEASON_FILE: &str = "cc1";
 
 /// V2 节点/指标集状态：已达成待领取 / 已领取（CS NodeState.ACTIVED=1、CLAIMED=2）。
 pub const CRISIS_V2_STATE_READY: i64 = 1;
@@ -55,9 +46,9 @@ fn discard_obsolete_pending(
 /// 危机合约只读静态表（启动期加载一次，跨分片共享）。
 #[derive(Debug, Clone, Default)]
 pub struct CrisisTables {
-    /// data/crisis/<season>.json 的整份文档（{ts,data,playerDataDelta}）。
+    /// `crisis/<season>.json` 的整份文档（{ts,data,playerDataDelta}）。
     pub v1: Option<Value>,
-    /// data/crisisV2/<season>.json 的整份文档（{info,ts,playerDataDelta}）。
+    /// `crisisV2/<season>.json` 的整份文档（{info,ts,playerDataDelta}）。
     pub v2: Option<Value>,
     pub v1_season: String,
     pub v2_season: String,
@@ -71,20 +62,10 @@ pub struct CrisisTables {
 }
 
 impl CrisisTables {
-    /// 从两个目录读 <season>.json；缺文件时对应字段为 None（端点退化为最小体）。
-    pub fn load(v1_dir: &Path, v2_dir: &Path, v1_season: &str, v2_season: &str) -> Self {
-        Self::from_source(
-            &DirSource::new(v1_dir),
-            &DirSource::new(v2_dir),
-            v1_season,
-            v2_season,
-        )
-    }
-
-    /// 从两个字节源读 `<season>.json`；缺失/非法 JSON 时对应字段为 None（与 `load` 一致）。
+    /// 两个赛季独立加载，缺失或非法 JSON 只影响对应赛季。
     pub fn from_source(
-        v1_src: &dyn BlobSource,
-        v2_src: &dyn BlobSource,
+        v1_src: &ConfigBlobs,
+        v2_src: &ConfigBlobs,
         v1_season: &str,
         v2_season: &str,
     ) -> Self {
@@ -93,8 +74,8 @@ impl CrisisTables {
             .as_mut()
             .map(|data| {
                 if data["data"]["seasonInfo"].get(0).is_some() {
-                    if let Some(bytes) = v1_src.blob("training.json") {
-                        let training = dtnext_json::from_slice(&bytes)?;
+                    if let Some(bytes) = v1_src.get("training.json") {
+                        let training = dtnext_json::from_slice(bytes)?;
                         v1::Rules::attach_training(data, &training)?;
                     }
                 }
@@ -196,10 +177,9 @@ impl CrisisTables {
 
 }
 
-/// 读一个赛季文件 `<season>.json`；缺失或非法 JSON 返回 None。
-fn read_season(src: &dyn BlobSource, season: &str) -> Option<Value> {
-    let bytes = src.blob(&format!("{season}.json"))?;
-    dtnext_json::from_slice::<Value>(&bytes).ok()
+fn read_season(src: &ConfigBlobs, season: &str) -> Option<Value> {
+    let bytes = src.get(&format!("{season}.json"))?;
+    dtnext_json::from_slice(bytes).ok()
 }
 
 // ==================== 通用 JSON/状态辅助 ====================

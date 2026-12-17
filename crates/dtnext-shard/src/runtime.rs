@@ -25,23 +25,23 @@ pub(super) fn run_shard(
     let mut worker = ShardWorker::new(id, seed, resources, settings, opened, social_directory);
     worker.recover_arkhub_exchanges(id, shards);
     worker.recover_autochess_commits(shards);
+    let mut maintenance = Instant::now() + poll_interval;
     loop {
-        let req = match wait_for_player(&mut rx, &mut ctx_rx, &mut worker, &waker, poll_interval) {
-            Ok(req) => req,
-            Err(RecvTimeoutError::Timeout) => {
-                worker.recover_arkhub_exchanges(id, shards);
-                worker.recover_autochess_commits(shards);
-                worker.maybe_snapshot();
-                continue;
+        match wait_for_player(&mut rx, &mut ctx_rx, &mut worker, &waker, maintenance) {
+            Ok(ShardMessage::Player(task)) => {
+                task.run(&mut worker);
+                drain_control(&mut worker, &mut ctx_rx, 2);
             }
+            Ok(ShardMessage::Shutdown) => break,
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return worker.close(),
-        };
-        match req {
-            ShardMessage::Player(task) => task.run(&mut worker),
-            ShardMessage::Shutdown => break,
         }
-        // 玩家请求处理完再顺带处理少量控制命令：管理面有进展，但玩家热路径优先。
-        drain_control(&mut worker, &mut ctx_rx, 2);
+        // 即便队列一直非空也要重试提交。慢盘恢复结束后再计时，避免连续追赶错过的周期。
+        if Instant::now() >= maintenance {
+            worker.recover_arkhub_exchanges(id, shards);
+            worker.recover_autochess_commits(shards);
+            maintenance = Instant::now() + poll_interval;
+        }
         worker.maybe_snapshot();
     }
     worker.shutdown()?;
@@ -78,10 +78,9 @@ fn wait_for_player(
     control: &mut Receiver<ControlRequest>,
     worker: &mut ShardWorker,
     waker: &Waker,
-    interval: Duration,
+    deadline: Instant,
 ) -> Result<ShardMessage, RecvTimeoutError> {
     let mut context = task::Context::from_waker(waker);
-    let deadline = Instant::now() + interval;
     loop {
         if let Poll::Ready(value) = rx.poll_recv(&mut context) {
             return value.ok_or(RecvTimeoutError::Disconnected);

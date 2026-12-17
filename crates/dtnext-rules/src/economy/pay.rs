@@ -1,7 +1,6 @@
 //! 分片维护 created → paid → delivered，客户端不能写付款状态。
 //! AllProductList 仅用于匹配在售商品与商店。月卡按内容包 ID 识别，必须已付款且金额匹配。
 
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dtnext_data::Package;
@@ -9,16 +8,14 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::blob_source::{BlobSource, DirSource};
 use crate::calendar::civil_from_days;
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::GrantedItem;
 use crate::random::splitmix64;
 use crate::shop::ShopTables;
 use crate::shop_buy::{atomic_purchase, buy_cash_good, buy_gp_good};
-use crate::RuleError;
+use crate::{ConfigBlobs, RuleError};
 
-/// 商品表文件名（与 data/shop/*.json 同目录）。
 const FILE_PRODUCTS: &str = "AllProductList.json";
 /// 订单状态：已创建。
 pub const STATUS_CREATED: &str = "created";
@@ -51,31 +48,14 @@ pub struct PayTables {
 }
 
 impl PayTables {
-    /// 从 data/shop 目录加载 AllProductList.json。
-    pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
-        Self::from_source(&DirSource::new(dir))
-    }
-
-    /// 从任意字节源加载商品表；缺 blob/解析失败返回 internal 错误。
-    pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
-        let Some(bytes) = src.blob(FILE_PRODUCTS) else {
+    pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
+        let Some(bytes) = src.get(FILE_PRODUCTS) else {
             return Err(RuleError::internal(format!(
                 "读取支付商品表失败: {FILE_PRODUCTS}"
             )));
         };
-        let raw: Value = dtnext_json::from_slice(&bytes).map_err(|err| {
+        let raw: Value = dtnext_json::from_slice(bytes).map_err(|err| {
             RuleError::internal(format!("解析支付商品表失败 {FILE_PRODUCTS}: {err}"))
-        })?;
-        Ok(Self::from_value(&raw))
-    }
-
-    /// 从商品表文件加载；缺失/解析失败返回 internal 错误。
-    pub fn from_file(path: &Path) -> Result<Self, RuleError> {
-        let text = std::fs::read_to_string(path).map_err(|err| {
-            RuleError::internal(format!("读取支付商品表失败 {}: {err}", path.display()))
-        })?;
-        let raw: Value = dtnext_json::from_str(&text).map_err(|err| {
-            RuleError::internal(format!("解析支付商品表失败 {}: {err}", path.display()))
         })?;
         Ok(Self::from_value(&raw))
     }

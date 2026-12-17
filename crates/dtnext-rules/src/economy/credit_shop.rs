@@ -2,19 +2,15 @@
 //!
 //! 按 PRTS《采购中心·信用交易所/干员兑换》，次日消费达标的下一份合同才会在
 //! 第 1 栏出现，未买不换、当天售罄不补。顺序及门槛取同版本资源包 CreditUnlockGroup；
-//! 普通商品生成从 data/shop/credit-shop-rows.json 的候选池中按日期确定。
-
-use std::path::Path;
+//! 普通商品从 shop/credit-shop-rows.json 的候选池中按日期确定。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::blob_source::{BlobSource, DirSource};
 use crate::calendar::civil_from_days;
-use crate::RuleError;
+use crate::{ConfigBlobs, RuleError};
 
-/// 信用交易所候选池文件（内容包外置数据，data/shop 下）。
 pub const FILE_ROWS: &str = "credit-shop-rows.json";
 /// 内容包商店客户端表与类名（干员解锁组来源）。
 pub const SHOP_CLIENT_TABLE: &str = "shop_client_table";
@@ -52,17 +48,12 @@ pub struct CreditRows {
 }
 
 impl CreditRows {
-    /// 从 data/shop 目录加载候选池；文件缺失按空池处理（列表退化为静态基座）。
-    pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
-        Self::from_source(&DirSource::new(dir))
-    }
-
-    /// 从任意字节源加载候选池；缺 blob 按空池处理，与 `from_dir` 行为一致。
-    pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
-        let Some(bytes) = src.blob(FILE_ROWS) else {
+    /// 缺少候选池时只展示静态商品。
+    pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
+        let Some(bytes) = src.get(FILE_ROWS) else {
             return Ok(Self::default());
         };
-        let value: Value = dtnext_json::from_slice(&bytes)
+        let value: Value = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("解析信用交易所候选池失败: {err}")))?;
         Ok(Self::from_value(&value))
     }

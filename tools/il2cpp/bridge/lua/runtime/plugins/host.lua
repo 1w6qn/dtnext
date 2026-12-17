@@ -34,7 +34,8 @@ end
 
 function Host:Instance(id)
   local record=self.records[id]
-  return record and record.instance
+  -- 本地包只经 dependency() 提供导出，卸载顺序和代次检查依赖声明的关系。
+  if record and (record.kind=='builtin' or record.kind=='child') then return record.instance end
 end
 
 function Host:Ids()

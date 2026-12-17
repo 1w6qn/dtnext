@@ -8,7 +8,25 @@ const PREFIX: &str = "exchange:";
 
 pub(crate) struct ExchangeJournal {
     store: dtnext_store::AuxStore,
-    pending: Mutex<BTreeMap<String, Exchange>>,
+    state: Mutex<JournalState>,
+    pub(super) enabled: bool,
+}
+
+struct JournalState {
+    pending: BTreeMap<String, Exchange>,
+    replacing: BTreeSet<String>,
+}
+
+#[must_use]
+pub(crate) struct SaveReplacement<'a> {
+    journal: &'a ExchangeJournal,
+    uid: &'a str,
+}
+
+impl Drop for SaveReplacement<'_> {
+    fn drop(&mut self) {
+        self.journal.lock().replacing.remove(self.uid);
+    }
 }
 
 struct Exchange {
@@ -19,8 +37,22 @@ struct Exchange {
     applied: BTreeSet<String>,
 }
 
+impl Exchange {
+    fn active(&self, now: Instant) -> bool {
+        self.committed.is_some() || self.writing || self.expires > now
+    }
+}
+
 impl ExchangeJournal {
-    pub(crate) fn open(path: &Path) -> Result<Self> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, JournalState> {
+        self.state.lock().expect("ArkHub exchange journal")
+    }
+
+    pub(crate) fn open(path: &Path, enabled: bool) -> Result<Option<Self>> {
+        // 换包后仍须保护旧交换所需的存档，直到可用的内容包恢复。
+        if !enabled && !path.try_exists()? {
+            return Ok(None);
+        }
         let store = dtnext_store::AuxStore::open(path, 1024 * 1024)?;
         let mut pending = BTreeMap::new();
         for (key, bytes) in store.aux_scan(PREFIX)? {
@@ -38,16 +70,33 @@ impl ExchangeJournal {
                 },
             );
         }
-        Ok(Self {
+        Ok(Some(Self {
             store,
-            pending: Mutex::new(pending),
-        })
+            state: Mutex::new(JournalState { pending, replacing: BTreeSet::new() }),
+            enabled,
+        }))
+    }
+
+    // 对方分片也能预留本 UID。占位与 reserve 在同一锁内判定，磁盘写入期间释放锁。
+    pub(crate) fn begin_save_replace<'a>(&'a self, uid: &'a str) -> Result<SaveReplacement<'a>, &'static str> {
+        let mut state = self.lock();
+        let now = Instant::now();
+        if state.pending.values().any(|row| {
+            row.active(now) && row.players.iter().any(|player| player == uid)
+        }) || !state.replacing.insert(uid.to_owned()) {
+            return Err("奇象交换或存档替换尚未完成，请在恢复后重试");
+        }
+        Ok(SaveReplacement { journal: self, uid })
     }
 
     fn reserve(&self, id: &str, players: [String; 2]) -> bool {
-        let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+        let mut state = self.lock();
+        if players.iter().any(|uid| state.replacing.contains(uid)) {
+            return false;
+        }
+        let pending = &mut state.pending;
         let now = Instant::now();
-        pending.retain(|_, row| row.committed.is_some() || row.writing || row.expires > now);
+        pending.retain(|_, row| row.active(now));
         if pending
             .values()
             .any(|row| row.players.iter().any(|uid| players.contains(uid)))
@@ -69,7 +118,7 @@ impl ExchangeJournal {
     }
 
     fn abort(&self, id: &str, uid: &str) {
-        let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+        let pending = &mut self.lock().pending;
         if pending.get(id).is_some_and(|row| {
             row.committed.is_none() && !row.writing && row.players.iter().any(|player| player == uid)
         }) {
@@ -78,9 +127,7 @@ impl ExchangeJournal {
     }
 
     pub(in crate::arkhub) fn preparing(&self, uid: &str) -> bool {
-        self.pending
-            .lock()
-            .expect("ArkHub exchange journal")
+        self.lock().pending
             .values()
             .any(|row| {
                 row.committed.is_none()
@@ -95,7 +142,7 @@ impl ExchangeJournal {
         decision["now"] = json!(now);
         let bytes = encode(&decision)?;
         {
-            let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+            let pending = &mut self.lock().pending;
             let row = pending.get_mut(id).filter(|row| {
                 row.players == players && row.expires > Instant::now()
                     && row.committed.is_none() && !row.writing
@@ -103,7 +150,7 @@ impl ExchangeJournal {
             row.writing = true;
         }
         let saved = self.store.aux_set_durable(&format!("{PREFIX}{id}"), &bytes);
-        let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+        let pending = &mut self.lock().pending;
         let row = pending.get_mut(id).expect("exchange writer retains its reservation");
         row.writing = false;
         saved.map_err(anyhow_to_shard)?;
@@ -112,9 +159,7 @@ impl ExchangeJournal {
     }
 
     fn decision(&self, uid: &str) -> Option<(String, Value, usize)> {
-        self.pending
-            .lock()
-            .expect("ArkHub exchange journal")
+        self.lock().pending
             .iter()
             .find_map(|(id, row)| {
                 let player = row.players.iter().position(|player| player == uid)?;
@@ -123,9 +168,7 @@ impl ExchangeJournal {
     }
 
     pub(crate) fn players(&self) -> Vec<String> {
-        self.pending
-            .lock()
-            .expect("ArkHub exchange journal")
+        self.lock().pending
             .values()
             .filter(|row| row.committed.is_some())
             .flat_map(|row| {
@@ -139,7 +182,7 @@ impl ExchangeJournal {
 
     fn applied(&self, id: &str, uid: &str) -> Result<(), ShardError> {
         {
-            let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+            let pending = &mut self.lock().pending;
             let Some(row) = pending.get_mut(id) else { return Ok(()) };
             if row.writing {
                 return Ok(());
@@ -151,7 +194,7 @@ impl ExchangeJournal {
             row.writing = true;
         }
         let removed = self.store.aux_remove_durable(&format!("{PREFIX}{id}"));
-        let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+        let pending = &mut self.lock().pending;
         match removed {
             Ok(()) => { pending.remove(id); }
             Err(error) => {
@@ -175,7 +218,7 @@ impl ShardWorker {
             .resources
             .arkhub_exchanges
             .clone()
-            .filter(|_| self.store.is_some())
+            .filter(|journal| journal.enabled && self.store.is_some())
             .ok_or_else(|| ShardError::unavailable("奇象交换需要持久化"))?;
         let id = || {
             args["id"]

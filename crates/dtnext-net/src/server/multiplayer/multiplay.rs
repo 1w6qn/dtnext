@@ -14,12 +14,13 @@ use crate::state::ServerState;
 use crate::multiplay::RoomCommand;
 type HttpResponse = Response<Full<Bytes>>;
 
-fn room_command(
+async fn room_command(
     gateway: &crate::multiplay::Gateway,
     request: RoomCommand,
 ) -> Result<Value, HttpResponse> {
     gateway
         .dispatch(request)
+        .await
         .map_err(|_| service_unavailable())
 }
 
@@ -195,7 +196,9 @@ pub(crate) async fn battle_start(
             activity: request.activity_id,
             scene: request.scene_id,
         },
-    ) {
+    )
+    .await
+    {
         Ok(value) => serde_json::from_value::<Option<crate::multiplay::BattleStart>>(value),
         Err(response) => return response,
     };
@@ -364,6 +367,7 @@ async fn admission(
                                 public: args["isPublic"].as_i64() == Some(1),
                             },
                         )
+                        .await
                         {
                             Ok(packet) => packet,
                             Err(response) => return response,
@@ -382,6 +386,7 @@ async fn admission(
                         eligible,
                     },
                 )
+                .await
                 {
                     Ok(packet) => packet,
                     Err(response) => return response,
@@ -412,6 +417,7 @@ async fn admission(
                                 pairs: Value::Array(pairs),
                             },
                         )
+                        .await
                         {
                             Ok(packet) => packet,
                             Err(response) => return response,
@@ -461,6 +467,7 @@ async fn lobby_status(
                 friends: friend_ids,
             },
         )
+        .await
         {
             Ok(list) => value_response(json!({"list": list})),
             Err(response) => response,
@@ -481,6 +488,7 @@ async fn lobby_status(
             leave: args["needLeave"].as_i64() == Some(1),
         },
     )
+    .await
     {
         Ok(packet) => value_response(packet),
         Err(response) => response,
