@@ -30,12 +30,15 @@ jobs:
           - platform: windows-x64-core
             runner: windows-2025
             host: x86_64-pc-windows-gnu
+            workspace: . -> target/release-ci/windows-x64-core
           - platform: windows-x64-gpui
             runner: windows-2025
             host: x86_64-pc-windows-msvc
+            workspace: tools/dtnext-gpui -> ../../target/release-ci/windows-x64-gpui
           - platform: linux-x64
             runner: ubuntu-24.04
             host: x86_64-unknown-linux-gnu
+            workspace: . -> target/release-ci/linux-x64
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -48,6 +51,7 @@ jobs:
           $toolchain = "$env:RUST_VERSION-$env:RUST_HOST"
           rustup toolchain install $toolchain --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
       - name: Configure MinGW linker
         if: matrix.platform == 'windows-x64-core'
         shell: pwsh
@@ -65,13 +69,18 @@ jobs:
           }
           $bin >> $env:GITHUB_PATH
           "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$gcc" >> $env:GITHUB_ENV
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ matrix.workspace }}
+          key: ${{ matrix.platform }}-${{ github.event_name == 'pull_request' && matrix.platform != 'windows-x64-gpui' && 'ci' || 'full' }}
+          save-if: ${{ github.ref_type != 'tag' }}
       - name: Build, verify and package
         shell: pwsh
         env:
           DTNEXT_RELEASE_PLATFORM: ${{ matrix.platform }}
-          DTNEXT_RELEASE_RUST_HOST: ${{ matrix.host }}
         run: |
-          ./scripts/release/build.ps1 -Platform $env:DTNEXT_RELEASE_PLATFORM -Toolchain "$env:RUST_VERSION-$env:DTNEXT_RELEASE_RUST_HOST"
+          ./scripts/release/build.ps1 -Platform $env:DTNEXT_RELEASE_PLATFORM -Toolchain $env:RUSTUP_TOOLCHAIN
       - name: Upload verified build
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

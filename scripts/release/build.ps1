@@ -61,7 +61,13 @@ try {
     $buildDir = Get-ReleaseBuildDirectory $repo $Platform
     $env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $buildDir 'tmp'
     [void][IO.Directory]::CreateDirectory($env:TEMP)
-    $profile = if ($Platform -ceq 'windows-x64-gpui') { 'release' } else { 'production' }
+    $profile = if ($Platform -ceq 'windows-x64-gpui') {
+        'release'
+    } elseif ($env:GITHUB_ACTIONS -ceq 'true' -and $env:GITHUB_EVENT_NAME -ceq 'pull_request') {
+        'ci'
+    } else {
+        'production'
+    }
     $packages = @($matrix | ForEach-Object Package | Select-Object -Unique)
     $argsForBuild = @('build','--locked','--manifest-path',$manifest,'--target',$target,
         '--target-dir',$buildDir,'--profile',$profile)

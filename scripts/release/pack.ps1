@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}$')][string]$Commit,
     [Parameter(Mandatory)][ValidatePattern('^rustc [0-9]+\.[0-9]+\.[0-9]+.*$')][string]$Rustc,
     [Parameter(Mandatory)][ValidateSet('x86_64-pc-windows-gnu','x86_64-pc-windows-msvc','x86_64-unknown-linux-gnu')][string]$Target,
-    [Parameter(Mandatory)][ValidateSet('production','release')][string]$Profile,
+    [Parameter(Mandatory)][ValidateSet('production','release','ci')][string]$Profile,
     [Parameter(Mandatory)][System.Collections.IDictionary[]]$Artifacts,
     [switch]$Dirty
 )
