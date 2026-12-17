@@ -39,11 +39,34 @@ pub(crate) struct Slot {
     pub(crate) template: Template,
     #[serde(default)]
     pub(crate) removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_played: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chapter: Option<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     official_origins: std::collections::BTreeMap<String, String>,
 }
 
 impl Slot {
+    pub(crate) fn short_id(&self) -> &str {
+        self.id.get(self.id.len().saturating_sub(6)..).unwrap_or(&self.id)
+    }
+
+    pub(crate) fn summary(&self) -> String {
+        let origin = self.official_origin("1").map(|uid|
+            format!("官服副本 {}", crate::pages::official::masked_uid(uid))
+        ).unwrap_or_else(|| "本机".into());
+        let at = self.last_played.and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "暂无记录".into());
+        let chapter = self.chapter.as_deref().unwrap_or("待同步");
+        format!("{} · {origin} · 主线 {chapter} · 上次使用 {at} · #{}", self.template.label(), self.short_id())
+    }
+
+    pub(crate) fn named_summary(&self) -> String {
+        format!("「{}」 · {}", self.name, self.summary())
+    }
+
     pub(crate) fn official_origin(&self, uid: &str) -> Option<&str> {
         self.official_origins.get(uid).map(String::as_str)
     }
@@ -141,6 +164,8 @@ impl Profiles {
                 name: name.into(),
                 template,
                 removed: false,
+                last_played: None,
+                chapter: None,
                 official_origins: Default::default(),
             })
             .collect(),
@@ -182,6 +207,8 @@ impl Profiles {
                 valid_id
                     && ids.insert(&s.id)
                     && Self::valid_name(&s.name)
+                    && s.chapter.as_deref().is_none_or(Self::valid_name)
+                    && s.last_played.is_none_or(|t| chrono::DateTime::from_timestamp(t, 0).is_some())
                     && s.official_origins.len() <= 128
                     && s.official_origins.iter().all(|(local, source)| {
                         local.len() <= 64
@@ -332,6 +359,24 @@ impl Profiles {
         Ok(())
     }
 
+    /// Record only evidence for the selected local player. Merely switching slots
+    /// or viewing a template is never a play event. Changes stay in the catalog.
+    pub(crate) fn record_progress(&mut self, repo: &Path, stage: Option<&str>, played: bool) -> Result<()> {
+        let now = chrono::Local::now().timestamp();
+        let stage = stage.filter(|s| Self::valid_name(s));
+        let played = played && self.active().last_played.is_none_or(|t| now.saturating_sub(t) >= 60);
+        if !played && stage.is_none_or(|s| self.active().chapter.as_deref() == Some(s)) {
+            return Ok(());
+        }
+        self.update(repo, |next| {
+            let target = next.slots.iter_mut().find(|s| s.id == next.selected && !s.removed)
+                .context("存档已变更")?;
+            if let Some(stage) = stage { target.chapter = Some(stage.to_owned()); }
+            if played { target.last_played = Some(now); }
+            Ok(())
+        })
+    }
+
     pub(crate) fn select(&mut self, id: &str) -> Result<()> {
         ensure!(
             self.slots.iter().any(|s| s.id == id && !s.removed),
@@ -348,6 +393,8 @@ impl Profiles {
             name: format!("{}档 {}", template.label(), self.slots.len() + 1),
             template,
             removed: false,
+            last_played: None,
+            chapter: None,
             official_origins: Default::default(),
         };
         ensure!(

@@ -13,9 +13,7 @@ impl Desktop {
     fn launch_save_row(&self, cx: &Context<Self>) -> Div {
         let p = self.appearance.palette();
         let slot = self.profiles.active();
-        let caption = if let Some(uid) = slot.official_origin("1") {
-            format!("官服副本 · {}", crate::pages::official::masked_uid(uid))
-        } else { format!("{}开局", slot.template.label()) };
+        let caption = slot.summary();
         let lock = self.service.is_some();
         div().flex().flex_col().gap_1().min_w_0()
             .child(div().flex().flex_wrap().items_center().gap_2()
@@ -102,8 +100,11 @@ impl Desktop {
         let active = self.launch.startup_inspecting || self.launch.job.is_some() || self.launch.guided.is_some()
             || (busy && self.tasks.origin == Some(Page::Launch) && matches!(next, Next::Remote));
         let waiting = matches!(next, Next::StopService) && self.service.as_ref().is_some_and(|s| s.stopping);
+        let resume = matches!(next, Next::Play) && self.can_resume_last_game();
         let action = if active {
             "处理中…"
+        } else if resume {
+            "续上次"
         } else if matches!(next, Next::PickResources) && self.automatic_resources(cx) {
             "开始游戏"
         } else {
@@ -134,7 +135,8 @@ impl Desktop {
             div().text_sm().text_color(p.muted).child("当前任务完成后可继续。")
         } else {
             div().text_sm().text_color(if blocked { p.warning } else { p.text })
-                .child(detail.clone())
+                .child(if resume { "已核对卫戍单人暂离记录。进入游戏后在卫戍协议确认续局。".into() }
+                    else { detail.clone() })
         };
 
 

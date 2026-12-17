@@ -64,6 +64,7 @@ enum Edit {
     Rename,
     Trash,
     Recycle,
+    Switch,
 }
 
 pub(super) struct Library {
@@ -73,6 +74,7 @@ pub(super) struct Library {
     list_cache: RefCell<ListCache>,
     tab: Tab,
     edit: Edit,
+    next_slot: Option<(String, String)>,
     name: Entity<InputState>,
     notice: Option<String>,
     catalog_jobs: catalog_jobs::CatalogJobs,
@@ -140,6 +142,7 @@ impl Library {
             list_cache: RefCell::new(ListCache::default()),
             tab: Tab::default(),
             edit: Edit::default(),
+            next_slot: None,
             name: input(window, cx, "输入新名称", String::new()),
             notice: None,
             catalog_jobs: catalog_jobs::CatalogJobs::default(),
@@ -812,6 +815,17 @@ impl Desktop {
         Some((format!("{} · {}", slot.name, slot.id), json!({"troop":{"chars":chars}})))
     }
 
+    pub(crate) fn can_resume_last_game(&self) -> bool {
+        self.connections.target == crate::pages::remote_launch::LaunchTarget::Local
+            && self.local_status.state == crate::service_status::State::Ready
+            && self.service.is_some() && self.current_save_source()
+            && self.saves.library.overview.as_ref().is_some_and(|view|
+                view.found && view.source == "live" && view.uid.as_deref() == Some("1")
+                && view.read_at.is_some_and(|at| (0..=30).contains(
+                    &chrono::Local::now().signed_duration_since(at).num_seconds()))
+                && view.stronghold.as_ref().is_some_and(stronghold::resumable))
+    }
+
     pub(crate) fn ensure_save_overview(&mut self, cx: &mut Context<Self>) {
         self.read_save_overview(false, cx);
     }
@@ -830,7 +844,11 @@ impl Desktop {
     fn read_save_overview(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let planning = self.page == Page::Solve
             && self.connections.target == crate::pages::remote_launch::LaunchTarget::Local;
-        if (self.page != Page::SaveLibrary && !planning) || self.profile_error.is_some() {
+        let home = self.page == Page::Launch
+            && self.connections.target == crate::pages::remote_launch::LaunchTarget::Local
+            && self.service.is_some() && self.local_status.state == crate::service_status::State::Ready
+            && self.inspected_running_client(cx).is_none();
+        if (self.page != Page::SaveLibrary && !planning && !home) || self.profile_error.is_some() {
             return;
         }
         let source = self.save_overview_source();
@@ -838,8 +856,10 @@ impl Desktop {
         if lib.source.as_ref().is_some_and(|previous| previous != &source) {
             lib.invalidate();
         }
-        self.ensure_save_artwork(refresh && !self.tasks.busy(), cx);
-        self.read_display_catalog(refresh && !self.tasks.busy(), cx);
+        if !home {
+            self.ensure_save_artwork(refresh && !self.tasks.busy(), cx);
+            self.read_display_catalog(refresh && !self.tasks.busy(), cx);
+        }
         if self.saves.library.reader.active() || (self.tasks.busy() && !self.tasks.can_cancel())
             || self.service.as_ref().is_some_and(|s| s.stopping)
             || (!refresh && self.saves.library.source.is_some())
@@ -948,6 +968,13 @@ impl Desktop {
         let source_key = lib.source.take();
         lib.invalidate();
         lib.source = source_key;
+        if overview.found && matches!(source, "snapshot" | "live") {
+            let stage = overview.stage.as_deref().map(|id| lib.catalog.stage_names.get(id)
+                .map(String::as_str).unwrap_or(id));
+            if let Err(error) = self.profiles.record_progress(&self.repo, stage, false) {
+                lib.notice = Some(format!("未写入章节提示：{error}"));
+            }
+        }
         lib.overview = Some(overview);
         lib.overview_revision = lib.overview_revision.wrapping_add(1);
         lib.list_cache.get_mut().clear();
@@ -1011,10 +1038,43 @@ impl Desktop {
                                 })),
                         ),
                 ),
+                Edit::Switch => {
+                    let Some((prior, target)) = lib.next_slot.as_ref() else { return div(); };
+                    let Some(next) = self.profiles.slots.iter().find(|s| !s.removed && s.id == *target)
+                        else { return panel.child("目标存档已变更，请重新选择。"); };
+                    let running = self.inspected_running_client(cx).is_some();
+                    let service = self.service.as_ref().map(|s|
+                        format!("本机服务 #{} 正在使用 {}，请先正常停服。", s.id(), s.slot))
+                        .or_else(|| self.external_server.as_ref().map(|_|
+                            "已发现独立服务。仅切换桌面所选存档，不会接管或关闭已有服务。".to_owned()))
+                        .unwrap_or_else(|| "此窗口没有托管服务。".to_owned());
+                    let confirm = can_edit && !running && selected.id == *prior;
+                    let expected = (prior.clone(), target.clone());
+                    panel.child(format!("当前  {}", selected.named_summary()))
+                        .child(format!("改用  {}", next.named_summary()))
+                        .child(service)
+                        .child(if running { "先正常退出游戏，再切换。原档保留。" }
+                            else { "只记住所选存档，不覆盖数据，也不启动游戏。" })
+                        .child(div().flex().flex_wrap().gap_2().child(
+                            button("save-switch-apply", "确认切换", true, confirm)
+                                .on_click(cx.listener(move |ui, _, window, cx| {
+                                    if !confirm || ui.inspected_running_client(cx).is_some()
+                                        || ui.saves.library.next_slot.as_ref() != Some(&expected)
+                                        || ui.saves.library.edit != Edit::Switch { return; }
+                                    ui.edit_profiles(window, cx, |profiles, repo| {
+                                        anyhow::ensure!(profiles.active().id == expected.0, "当前存档已变化，请重新选择");
+                                        profiles.active().ensure_not_hosted(repo)?;
+                                        profiles.select(&expected.1)
+                                    });
+                                })))
+                            .when(self.service.is_some() || self.external_server.is_some(), |d|
+                                d.child(button("save-switch-service", "查看服务", false, true)
+                                    .on_click(cx.listener(|ui, _, _, cx| ui.open_server_overview(cx))))))
+                },
                 Edit::Trash => panel
                     .child(format!(
-                        "将「{}」移入回收区？存档文件会保留。",
-                        selected.name
+                        "将 {} 移入回收区？存档文件会保留。",
+                        selected.named_summary()
                     ))
                     .child(
                         button(
@@ -1045,7 +1105,7 @@ impl Desktop {
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
-                                        .child(div().text_sm().child(slot.name.clone()))
+                                        .child(div().text_sm().child(slot.named_summary()))
                                         .child(
                                             Button::new(gpui::SharedString::from(format!(
                                                 "restore-{id}"
@@ -1074,7 +1134,7 @@ impl Desktop {
     pub(crate) fn save_workspace_section(&self) -> usize {
         let lib = &self.saves.library;
         if lib.edit != Edit::None { return 10 + lib.edit as usize; }
-        if lib.tab == Tab::Operators && lib.operator_detail.is_some() { return 15; }
+        if lib.tab == Tab::Operators && lib.operator_detail.is_some() { return 16; }
         lib.tab as usize
     }
 
@@ -1093,18 +1153,24 @@ impl Desktop {
 
     pub(crate) fn profile_picker(&self, id: &'static str, cx: &Context<Self>) -> impl gpui::IntoElement {
         let active = self.profiles.active();
-        let can_edit = !self.tasks.busy() && self.service.is_none() && self.profile_error.is_none();
+        let preview = !self.tasks.busy() && self.profile_error.is_none();
         let mut short_name: String = active.name.chars().take(14).collect();
         if active.name.chars().count() > 14 { short_name.push('…'); }
         let mut choices: Vec<_> = self.profiles.slots.iter().filter(|s| !s.removed)
-            .map(|slot| (Some(slot.id.clone()), slot.name.clone(), can_edit && slot.id != active.id))
+            .map(|slot| (Some(slot.id.clone()), format!("{} · {} #{}", slot.name, slot.template.label(), slot.short_id()), preview && slot.id != active.id))
             .collect();
         if self.service.is_some() {
             choices.push((None, "使用中 · 前往服务端".into(), true));
         }
         secondary_menu(id, short_name, choices, Some(Some(active.id.clone())), cx,
-            |ui, key, window, cx| match key {
-                Some(key) => ui.edit_profiles(window, cx, |profiles, _| profiles.select(&key)),
+            |ui, key, _, cx| match key {
+                Some(key) => {
+                    if ui.block_squad_exit("预览切档", cx) { return; }
+                    ui.open_save_overview(cx);
+                    ui.saves.library.next_slot = Some((ui.profiles.active().id.clone(), key));
+                    ui.saves.library.edit = Edit::Switch;
+                    cx.notify();
+                },
                 None => ui.open_server_overview(cx),
             })
     }
@@ -1184,6 +1250,8 @@ impl Desktop {
         div().flex().flex_col().w_full().min_w_0().gap_2()
             .when(self.inventory_workspace(), |view| view.flex_1().min_h_0())
             .child(toolbar)
+            .when(lib.edit == Edit::None && lib.tab == Tab::Status, |d|
+                d.child(div().text_sm().text_color(p.muted).child(active.summary())))
             .when_some(lib.refresh_label(), |d, label| {
                 d.child(div().text_sm().text_color(p.muted).child(label))
             })
@@ -1202,7 +1270,7 @@ impl Desktop {
                 d.child(div().text_sm().text_color(p.muted).child(if stopping {
                     "正在保存进度并停服…"
                 } else {
-                    "游戏连接着这个存档。停服后才能切换或整理。"
+                    "本机服务正在使用此档。停服后才能切换或整理。"
                 }))
             })
             .when_some(lib.notice.as_ref(), |d, msg| {

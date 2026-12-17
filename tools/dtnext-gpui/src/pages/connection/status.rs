@@ -38,6 +38,9 @@ impl Desktop {
                                 && ui.local_status.state == State::Starting && started.elapsed().as_secs() < 8
                             { State::Starting } else { sample.state };
                             ui.local_status.sample = Some(sample);
+                            if ui.page == Page::Launch && ui.local_status.state == State::Ready {
+                                ui.ensure_save_overview(cx);
+                            }
                             cx.notify();
                         }
                     });

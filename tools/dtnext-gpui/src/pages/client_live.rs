@@ -119,6 +119,11 @@ impl Desktop {
                         }
                         ui.client_live.observed = state.filter(|s| s.running && s.pid == Some(pid));
                         ui.client_live.observed_at = Some(std::time::Instant::now());
+                        if ui.local_play_synced(cx) {
+                            if let Err(error) = ui.profiles.record_progress(&ui.repo, None, true) {
+                                ui.profile_cleanup = Some(format!("未更新上次使用时间：{error}"));
+                            }
+                        }
                         cx.notify();
                         true
                     }) else { break; };
@@ -127,6 +132,20 @@ impl Desktop {
                 executor.timer(std::time::Duration::from_secs(12)).await;
             }
         }).detach();
+    }
+
+    fn local_play_synced(&self, cx: &gpui::App) -> bool {
+        let Some(service) = self.service.as_ref().filter(|s| !s.stopping
+            && s.work == self.profiles.active().work_dir(&self.repo)
+            && self.release().is_ok_and(|r| r.id == s.release_id)) else { return false; };
+        let endpoint = format!("http://127.0.0.1:{}", service.game_port);
+        self.connections.target == crate::pages::remote_launch::LaunchTarget::Local
+            && self.client_live.observed.as_ref().is_some_and(|s|
+                self.inspected_running_client(cx).is_some_and(|(pid, _)| s.pid == Some(pid))
+                && s.runtime.connection.as_ref().is_some_and(|c|
+                    c.remote == Some(false) && c.endpoint.as_deref() == Some(endpoint.as_str())
+                    && c.enabled == Some(true) && c.ready == Some(true) && c.synced == Some(true)
+                    && c.error.as_deref().is_none_or(str::is_empty)))
     }
 
     pub(crate) fn running_client_status(&self, cx: &gpui::App) -> Option<String> {
