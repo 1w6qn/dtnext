@@ -131,7 +131,7 @@ fn entries() -> impl Iterator<Item = Entry> {
         ("tools", "工具箱", "浏览全部功能", "工作台 首页 全部工具 玩法工具 tools", Target::Page(Page::Tools)),
         ("planner", "基建规划", "比较排班与收益", "换班 无人机 planner 排班 搓玉 缺钱", Target::Page(Page::Planner)),
         ("solver", "战斗规划", "静态求解与限时推演", "作战 关卡 solver 求解器 预算 planner", Target::Page(Page::Solve)),
-        ("replay", "回放检查", "分析代理录像", "replay journal", Target::Page(Page::Replay)),
+        ("replay", "本机回放", "播放录屏或浏览事件", "replay journal 录像 录屏 视频 复盘", Target::Page(Page::Replay)),
         ("story", "剧情阅读", "本机故事与章节", "story avg", Target::Page(Page::Story)),
         ("friends", "好友", "本机服好友与申请", "社交 friend", Target::Page(Page::Friends)),
         ("official", "官服账号", "读取账号、同步与导出", "登录 导入 卡池 录像 同步账号", Target::Page(Page::Official)),
@@ -227,7 +227,9 @@ impl Desktop {
     pub(crate) fn workspace_keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let mods = &key.modifiers;
-        if mods.control && !mods.alt && !mods.shift && key.key == "k" {
+        if !mods.control && !mods.alt && !mods.platform && key.key == "tab" && !self.finder.open {
+            if mods.shift { window.focus_prev(); } else { window.focus_next(); }
+        } else if mods.control && !mods.alt && !mods.shift && key.key == "k" {
             if self.finder.open { self.close_finder(window, cx); } else { self.open_finder(window, cx); }
         } else if mods.alt && !mods.control && key.key == "left" {
             self.workspace_back(window, cx);

@@ -118,6 +118,23 @@ function Get-DesktopBridgeStatus([string]$Dir,[string]$InstallPath) {
     return 'registered'
 }
 
+function Get-DesktopBridgeCompatibility([string]$Status,[string]$Version,[string]$InstallPath,[ref]$Mismatch) {
+    if ($Mismatch) { $Mismatch.Value = $false }
+    if ($Status -eq 'unverified') { return '组件或记录不匹配，暂停使用。先修复原客户端，再重新核验。' }
+    if ($Status -eq 'clean') { return '当前为原版，已核对主程序签名、原始组件签名和桥文件状态。' }
+    if (-not $Version) { return '尚未读到游戏版本，不能判断适用性。' }
+    $record = Read-DesktopBridgeRecord $InstallPath
+    $declared = $record.clientVersion
+    if ($declared -isnot [string] -or $declared -cnotmatch '^\d{1,3}\.\d{1,3}\.\d{1,5}$') {
+        return "已核对已装文件；安装记录未声明适用版本，不能确认支持 PC $Version。"
+    }
+    if ($declared -cne $Version) {
+        if ($Mismatch) { $Mismatch.Value = $true }
+        return "版本不匹配：记录为 PC $declared，当前为 PC $Version。请勿沿用旧版。"
+    }
+    return "已装文件与 PC $Version 的安装记录匹配；仍须核对本次启动结果。"
+}
+
 function Get-DesktopBridgeInventory([string]$Dir,[string]$InstallPath,[string]$Repo,[string]$Status = (Get-DesktopBridgeStatus $Dir $InstallPath)) {
     $items = [Collections.Generic.List[object]]::new()
     $installed = Join-Path $Dir 'il2cpp_bridge.dll'

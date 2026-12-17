@@ -63,11 +63,14 @@ pub(crate) struct Probe {
     pub process: Option<OwnedHandle>,
 }
 
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
 pub(crate) struct External {
     pub pid: u32,
     pub game: u16,
     pub manage: u16,
+    pub slot: Option<String>,
+    pub release: Option<String>,
+    pub run: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -96,6 +99,8 @@ impl Discovery {
 pub(crate) struct Watch {
     pub generation: u64,
     pub discovery: Discovery,
+    pub choices: Vec<External>,
+    pub selected: Option<External>,
 }
 
 impl Watch {
@@ -107,19 +112,30 @@ impl Watch {
 }
 
 impl External {
-    pub(crate) fn discover(mut cmd: std::process::Command) -> Result<(Self, Probe, Sample), Discovery> {
-        let out = cmd.output().map_err(|_| Discovery::Unavailable)?;
-        if !out.status.success() || out.stdout.len() > 8192 {
-            return Err(Discovery::Unavailable);
+    pub(crate) fn discover(
+        mut cmd: std::process::Command, selected: Option<Self>,
+    ) -> Result<(Self, Probe, Sample), (Discovery, Vec<Self>)> {
+        let out = cmd.output().map_err(|_| (Discovery::Unavailable, Vec::new()))?;
+        if !out.status.success() || out.stdout.len() > 64 * 1024 {
+            return Err((Discovery::Unavailable, Vec::new()));
         }
         let mut list = dtnext_json::from_slice::<Vec<Self>>(&out.stdout)
-            .map_err(|_| Discovery::Unavailable)?;
-        if list.len() > 1 { return Err(Discovery::Multiple); }
-        let server = list.pop().ok_or(Discovery::Idle)?;
-        let probe = server.probe().filter(Probe::alive).ok_or(Discovery::NotReady)?;
+            .map_err(|_| (Discovery::Unavailable, Vec::new()))?;
+        let server = if let Some(selection) = selected {
+            match list.iter().position(|s| s == &selection) {
+                Some(index) => list.swap_remove(index),
+                None => return Err((Discovery::NotReady, list)),
+            }
+        } else {
+            if list.len() > 1 { return Err((Discovery::Multiple, list)); }
+            list.pop().ok_or((Discovery::Idle, Vec::new()))?
+        };
+        let Some(probe) = server.probe().filter(Probe::alive) else {
+            return Err((Discovery::NotReady, list));
+        };
         let sample = probe.duplicate().run();
         if !probe.alive() || sample.state != State::Ready {
-            return Err(Discovery::NotReady);
+            return Err((Discovery::NotReady, list));
         }
         Ok((server, probe, sample))
     }

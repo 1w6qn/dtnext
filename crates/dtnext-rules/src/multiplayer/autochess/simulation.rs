@@ -102,6 +102,8 @@ struct Run {
     pause_remaining: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     paused_preparation_phase: Option<Phase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resume_check: Option<ResumeCheck>,
     #[serde(default)]
     legacy_reconnect_until: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,7 +200,26 @@ impl Phase {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct ResumeCheck {
+    round: u8,
+    fingerprint: String,
+    unchanged: Option<bool>,
+}
+
 impl Run {
+    /// Compare the durable player-visible state, not countdowns, ticket data
+    /// or phase-specific transient combat frames. This is not proof that a
+    /// native client restarted; a battle resumes at its round boundary.
+    fn resume_fingerprint(&self) -> Result<String, RuleError> {
+        let e = &self.economy;
+        let identity = (&self.activity_id, &self.version_id, &self.content_hash, &self.mode_id, self.start_ts);
+        let board = (&e.characters, &e.equipment, &e.positions, &e.bonds);
+        let shop = (e.coin, e.shop_level, e.refresh_seq, &e.goods, &e.special_goods);
+        let bytes = serde_json::to_vec(&(identity, self.round, self.hp, &self.band_id, &self.diy, board, shop))?;
+        Ok(dtnext_data::resources::sha256(&bytes))
+    }
+
     fn refresh_equipment_stock(&mut self, mut other_seats: EquipmentStock) {
         if super::data::is_regulation_version(&self.version_id) {
             other_seats.expansion = self.version_id == REGULATION_EXPANSION_ID;
@@ -770,6 +791,7 @@ fn compose_run(
         deadline,
         pause_remaining: 0,
         paused_preparation_phase: None,
+        resume_check: None,
         legacy_reconnect_until: None,
         solo_battle_start: None,
         terminal_self_report: None,
@@ -1763,6 +1785,20 @@ pub fn socket_command(
             true
         }
         (true, "diyChooseReady", Phase::Diy) => {
+            // Re-resolve the current draft, including owned DIY faction
+            // overrides and strategy-added slots, immediately before locking.
+            if let Some(draft) = &run.opening_bonds {
+                let bans = draft.selected_bans(&season["modeDataDict"][&run.mode_id]);
+                let ids = args["identifiers"].as_array();
+                for (id, slot) in run.squad.as_object().into_iter().flatten() {
+                    let identifier = &season["charChessDataDict"][id]["identifier"];
+                    if ids.is_some_and(|list| list.contains(identifier))
+                        && opening_bonds::slot_excluded(package, &data.shared, season, id, slot, &bans)
+                    {
+                        return Err(RuleError::bad_request("所选自选干员受本局盟约限制，请重新选择"));
+                    }
+                }
+            }
             select_diy(&mut run, season, &args["identifiers"])?;
             true
         }
@@ -1905,6 +1941,17 @@ pub fn socket_command(
         }
         _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
     };
+    if changed && !team && action == "pause" && run.phase == Phase::Paused {
+        run.resume_check = Some(ResumeCheck {
+            round: run.round, fingerprint: run.resume_fingerprint()?, unchanged: None,
+        });
+    }
+    if changed && !team && action == "resume" && run.resume_check.is_some() {
+        let check = run.resume_fingerprint()?;
+        if let Some(receipt) = &mut run.resume_check {
+            receipt.unchanged = Some(receipt.round == run.round && receipt.fingerprint == check);
+        }
+    }
     if changed || corrected_boss_board {
         run.save(state)?;
     }
@@ -2296,7 +2343,10 @@ pub fn http_command(
             let regulation = is_regulation_summary() && super::data::is_regulation_version(&run.version_id);
             state.set_value(
                 &receipt,
-                json!({"gameId": run.scene_id, "response": result, "soloRegulationSummary": regulation}),
+                json!({"gameId": run.scene_id, "response": result, "soloRegulationSummary": regulation,
+                    "resumeRound": run.resume_check.as_ref().map(|check| check.round),
+                    "resumeMatched": run.resume_check.as_ref().and_then(|check| check.unchanged),
+                    "settledAt": time.business, "version": run.version_id}),
             )?;
             state.remove_value(&Run::path(activity))?;
             Ok(native_solo_settlement_response(result, regulation))

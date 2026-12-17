@@ -43,6 +43,12 @@ struct Args {
     /// JSON 规划配置（可省略字段）；显式传入的旧 CLI 参数覆盖配置。
     #[arg(long)]
     config: Option<PathBuf>,
+    /// 在只读副本上重放用户确认的历史，仅规划余下的上线时段。
+    #[arg(long, requires = "config", conflicts_with_all = [
+        "prove_optimal", "verify_optimal_proof", "check_quality", "check_tree", "check_seat",
+        "compare", "show_config", "list_presets", "sample_all_operators"
+    ])]
+    resume_day: Option<PathBuf>,
     /// 从常用玩法加载起点；配置文件和显式参数仍可覆盖。
     #[arg(long)]
     preset: Option<String>,
@@ -367,12 +373,17 @@ fn main_inner() -> Result<()> {
     if let Some((hash, _)) = &source {
         ensure!(hash.as_str() == Some(package.content_hash.as_str()), "本机服务与所选资源版本不一致，请切换到正在使用的资源");
     }
+    let mut resumed = None;
+    let input_hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes));
     let mut report = if args.compare.is_empty() {
         let mut options = match &verification {
             Some(report) => report.configuration.clone(),
             None => load_options(args.config.as_deref(), args.preset.as_deref())?,
         };
         args.apply_overrides(&mut options);
+        if let Some(path) = args.resume_day.as_deref() {
+            resumed = Some(planner::resume::prepare(path, &input_hash, &state, &package, &mut options)?);
+        }
         anyhow::ensure!(!args.proof_trade_first || args.proof_root_cover.is_some() || args.proof_root_cells.is_some(),
             "--proof-trade-first requires a cursorVersion:5 --proof-root-cover or --proof-root-cells manifest");
         let check = if args.prove_optimal || verifying {
@@ -409,7 +420,9 @@ fn main_inner() -> Result<()> {
             (None, Some(path), planner::Check::Proof(request)) => {
                 proof_cover::scan(path, &state, &package, options, request)?
             }
-            (None, None, check) => match planner::solve(&state, &package, options, true, check) {
+            (None, None, check) => match planner::solve(
+                resumed.as_ref().map(|(copy, _)| copy).unwrap_or(&state), &package, options, true, check
+            ) {
                 Ok(result) => result.details.expect("requested a full plan"),
                 Err(error) => match error.downcast::<proof::EmptyCell>() {
                     Ok(cell) => cell.report(),
@@ -426,6 +439,14 @@ fn main_inner() -> Result<()> {
             &package,
         )?
     };
+    if report.get("best").is_some() {
+        report["snapshotDigest"] = input_hash.into();
+    }
+    if let Some((_, receipt)) = resumed {
+        // 续排副本已经推进至错过的班次，不能将模拟时刻误标为源存档时间。
+        report["savedBuildingTs"] = receipt["sourceClock"].clone();
+        report["continuation"] = receipt;
+    }
     if let Some((_, version)) = source {
         report["liveStateVersion"] = version;
     }

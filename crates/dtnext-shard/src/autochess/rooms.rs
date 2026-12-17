@@ -44,12 +44,25 @@ impl RoomChanges {
     }
 }
 
+/// Server-lifetime observations, separate from the durable room. A cold start
+/// deliberately loses these marks rather than claiming an old socket is live.
+#[derive(Default)]
+struct ChannelMarks {
+    scene: String,
+    http: Option<std::time::Instant>,
+    team: Option<std::time::Instant>,
+    battle: Option<std::time::Instant>,
+    loads: Option<std::time::Instant>,
+    joins: u32,
+}
+
 pub(crate) struct RoomJournal {
     store: dtnext_store::AuxStore,
     // Room state, membership, and the matching index are written in one database transaction.
     writer: Mutex<BTreeMap<String, (u8, i32)>>,
     room_generation: AtomicU64,
     pending_rooms: Mutex<BTreeMap<String, PendingRoom>>,
+    channels: Mutex<BTreeMap<String, ChannelMarks>>,
 }
 
 impl RoomJournal {
@@ -69,6 +82,7 @@ impl RoomJournal {
             writer: Mutex::new(BTreeMap::new()),
             room_generation: AtomicU64::new(0),
             pending_rooms: Mutex::new(pending_rooms),
+            channels: Mutex::default(),
         }))
     }
 
@@ -267,6 +281,62 @@ impl RoomJournal {
         }
         pending_rooms.remove(uid);
         Ok(())
+    }
+
+    pub(super) fn observe_http(&self, uid: &str) {
+        let Ok(_guard) = self.lock() else { return; };
+        if let Ok(Some(room)) = self.member_room(uid) {
+            self.observe_join(&room, uid, "http", "");
+        }
+    }
+
+    fn observe_join(&self, room: &Room, uid: &str, command: &str, server: &str) {
+        let Ok(mut channels) = self.channels.lock() else { return; };
+        if channels.len() >= 4096 && !channels.contains_key(uid) {
+            let oldest = channels.iter().min_by_key(|(_, m)| m.battle.max(m.team).max(m.loads).max(m.http))
+                .map(|(id, _)| id.clone());
+            if let Some(id) = oldest { channels.remove(&id); }
+        }
+        let marks = channels.entry(uid.to_owned()).or_default();
+        if marks.scene != room.scene_id() {
+            *marks = ChannelMarks { scene: room.scene_id().to_owned(), ..Default::default() };
+        }
+        let time = std::time::Instant::now();
+        if command == "http" {
+            marks.http = Some(time);
+        } else if server == room.id() && command == "connect" {
+            marks.team = Some(time);
+        } else if server == room.scene_id() {
+            if command == "connect" {
+                marks.battle = Some(time);
+                marks.joins = marks.joins.saturating_add(1);
+            } else if command == "loadingReady" { marks.loads = Some(time); }
+        }
+    }
+
+    pub(super) fn player_diagnostics(
+        &self, uid: &str, now: i64, package: Option<&Package>, current: Option<&AutoChessData>,
+        legacy: Option<&AutoChessData>,
+    ) -> Result<Option<Value>, ShardError> {
+        let _lock = self.lock()?;
+        let Some(room) = self.member_room(uid)? else { return Ok(None); };
+        let catalogue = if is_legacy_activity(room.activity()) { legacy } else { current };
+        let Some(mut report) = room.player_diagnostics(uid, package, catalogue, now) else {
+            return Ok(None);
+        };
+        if let (Ok(channels), Some(seats)) = (self.channels.lock(), report["seats"].as_array_mut()) {
+            for (member, seat) in room.member_ids().zip(seats) {
+                if let Some(marks) = channels.get(member).filter(|m| m.scene == room.scene_id()) {
+                    let age = |time: std::time::Instant| time.elapsed().as_secs();
+                    seat["httpAge"] = json!(marks.http.map(age));
+                    seat["teamAge"] = json!(marks.team.map(age));
+                    seat["battleAge"] = json!(marks.battle.map(age));
+                    seat["loadAge"] = json!(marks.loads.map(age));
+                    seat["battleJoins"] = json!(marks.joins);
+                }
+            }
+        }
+        Ok(Some(report))
     }
 
     pub(super) fn has_active_member(&self, uid: &str, now: i64) -> Result<bool, ShardError> {
@@ -558,6 +628,7 @@ impl RoomJournal {
                     uid,
                     business_now,
                     identity(String::new()),
+                    &args["releaseHint"],
                     None,
                     now,
                 )?;
@@ -607,7 +678,7 @@ impl RoomJournal {
                     let previous = members(&candidate);
                     if candidate.release_stale_lobby(data, business_now) {
                         self.write(&candidate, &previous, now)?;
-                    } else if candidate.join(state, package, data, uid, business_now, identity(String::new()), Some(range), now)? == 0 {
+                    } else if candidate.join(state, package, data, uid, business_now, identity(String::new()), &args["releaseHint"], Some(range), now)? == 0 {
                         candidate.set_address(uid, string(args, "serverAddress"))?;
                         let result = candidate.match_result(uid)?;
                         self.prepare_room(uid, state, &candidate, &previous, now, frames, held)?;
@@ -616,7 +687,7 @@ impl RoomJournal {
                     next = self.next_matching_room(&prefix, &mut after, &qualifies)?;
                 }
                 let args = json!({"activityId":activity, "modeId":mode, "matchOpt":range, "matchFlag":true,
-                    "serverAddress":string(args, "serverAddress"),"phaseNow":now});
+                    "serverAddress":string(args, "serverAddress"),"phaseNow":now,"releaseHint":args["releaseHint"]});
                 let room = Room::new(
                     state,
                     package,
@@ -739,6 +810,11 @@ impl RoomJournal {
                         return Ok(Some(value));
                     }
                     self.write(room, &previous, now)?;
+                }
+                if action == "socket" && matches!(string(args, "command"), "connect" | "loadingReady")
+                    && value["left"] != true && value["phaseExpired"] != true
+                {
+                    self.observe_join(room, uid, string(args, "command"), string(args, "serverId"));
                 }
                 // 扣血和终局可能需要落盘，提交失败时不能提前推进已发布帧号。
                 if room.active_boss_round().is_none() {

@@ -129,35 +129,73 @@ pub(super) fn review(s: &Stage, result: &mut Solved) -> Result<()> {
     let plan = result.plan.as_ref().context("尚无可复盘的方案")?;
     ensure!(plan.identity == s.identity, "复盘版本、关卡或阵容不符");
     let mut world = World::observe(s, &plan.observation, &b)?;
-    world.deployment_dp = Some(Vec::new());
+    let mut trace = crate::sim::Review::default();
+    for action in &plan.actions {
+        for shift in [0, 1, 30] {
+            if let Some(t) = action.tick.checked_sub(shift)
+                && t > plan.observation.tick
+            {
+                trace.dp.insert(t, None);
+            }
+        }
+    }
+    world.review = Some(Box::new(trace));
     let end = world.replay(s, &plan.actions, &plan.skills, &b)?;
     ensure!(end == plan.outcome, "复盘结果不一致");
-    let dp = world.deployment_dp.context("缺少费用轨迹")?;
-    ensure!(dp.len() == result.guide.len(), "部署费用记录不符");
-    for (row, cost) in result.guide.iter_mut().zip(dp) {
-        row["available_dp"] = json!(cost);
+    let trace = world.review.context("缺少部署费用记录")?;
+    ensure!(trace.occupied.len() == result.guide.len(), "部署记录不符");
+    for (row, action) in result.guide.iter_mut().zip(&plan.actions) {
+        let t = action.tick;
+        row["available_dp"] = json!(
+            trace
+                .dp
+                .get(&t)
+                .copied()
+                .flatten()
+                .context("部署费用记录不符")?
+        );
+        row["occupied"] = json!(trace.occupied.get(&t).context("部署占位记录不符")?);
+        for shift in [1, 30] {
+            if let Some(frame) = t.checked_sub(shift)
+                && let Some(Some(dp)) = trace.dp.get(&frame)
+            {
+                row["earlier_dp"][shift.to_string()] = json!(dp);
+            }
+        }
     }
+    let members:Vec<_>=plan.observation.committed.iter().chain(&plan.actions).filter_map(|action|{
+        let op=s.ops.iter().find(|op|op.member.id==action.operator)?;
+        Some(json!({"id":op.member.id, "name":op.name, "phase":op.member.phase, "level":op.member.level,"cost":op.cost}))
+    }).collect();
     let leak = match (end.first_leak, world.leak_resources) {
-        (Some(i), Some((dp, slots))) => {
-            let advice = if end.first_death.is_some_and(|loss| loss.tick <= i.tick) {
+        (Some(i), Some((dp, slots, cell))) => {
+            let reserve = s
+                .ops
+                .iter()
+                .filter(|op| {
+                    !plan.observation.disabled.contains(&op.member.id)
+                        && !plan
+                            .observation
+                            .committed
+                            .iter()
+                            .chain(&plan.actions)
+                            .any(|a| a.tick < i.tick && a.operator == op.member.id)
+                })
+                .map(|op| op.cost)
+                .min();
+            let advice = if end.first_death.is_some_and(|loss| loss.tick < i.tick) {
                 "先看首个倒地，提前治疗或调整承伤顺序"
             } else if slots == 0 {
                 "部署位已满，先把现有输出或阻挡移向漏线"
-            } else if !s.ops.iter().any(|op| {
-                op.cost <= dp
-                    && !plan.observation.disabled.contains(&op.member.id)
-                    && !plan
-                        .observation
-                        .committed
-                        .iter()
-                        .chain(&plan.actions)
-                        .any(|a| a.tick < i.tick && a.operator == op.member.id)
-            }) {
-                "可用费用紧张，尝试降低前几步部署费用或提前开回费技能"
+            } else if reserve.is_none() {
+                "已无可增派的干员，优先调整漏线附近干员的朝向或提前开技"
+            } else if reserve.is_some_and(|cost| cost > dp) {
+                "费用不足以增援，尝试降低前几步部署费用或提前回费"
             } else {
-                "有剩余部署位，试着把低费拦截或开技提前到漏敌之前"
+                "有费用和空位，试着把低费拦截或开技提前到漏敌之前"
             };
-            json!({"tick":i.tick,"seconds":f64::from(i.tick)/f64::from(FPS),
+            let goal = (cell != crate::map::HIDDEN).then(|| s.board.rc(cell));
+            json!({"tick":i.tick,"seconds":f64::from(i.tick)/f64::from(FPS),"goal":goal,
                 "dp":dp,"slots":slots,"hp":i.hp,"spawn":i.index,"advice":advice})
         }
         (None, None) => Value::Null,
@@ -184,7 +222,9 @@ pub(super) fn review(s: &Stage, result: &mut Solved) -> Result<()> {
             "phase":op.member.phase,"level":op.member.level})
         })
         .collect();
-    result.review = Some(json!({"first_leak":leak,"alternatives":choices,
-        "elapsed_us":micros(started.elapsed()),"client_verified":false}));
+    result.review = Some(
+        json!({"first_leak":leak,"alternatives":choices,"members":members,
+        "elapsed_us":micros(started.elapsed()),"client_verified":false}),
+    );
     Ok(())
 }

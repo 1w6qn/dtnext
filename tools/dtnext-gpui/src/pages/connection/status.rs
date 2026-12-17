@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, px};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
 use gpui_component::{Sizable, button::ButtonVariants};
 use crate::{
     Desktop, Page, backend,
@@ -38,6 +38,9 @@ impl Desktop {
                                 && ui.local_status.state == State::Starting && started.elapsed().as_secs() < 8
                             { State::Starting } else { sample.state };
                             ui.local_status.sample = Some(sample);
+                            if ui.page == Page::Launch && ui.local_status.state == State::Ready {
+                                ui.ensure_save_overview(cx);
+                            }
                             cx.notify();
                         }
                     });
@@ -51,27 +54,32 @@ impl Desktop {
         if self.service.is_some() || self.server_watch.discovery == Discovery::Searching { return; }
         let generation = self.server_watch.restart(Discovery::Searching);
         let cmd = backend::desktop_script(&self.repo, "gpui/server-discover.ps1");
+        let selection = self.server_watch.selected.clone();
         cx.notify();
         let executor = cx.background_executor().clone();
         let scan = executor.spawn(async move {
-            External::discover(cmd.map_err(|_| Discovery::Unavailable)?)
+            External::discover(cmd.map_err(|_| (Discovery::Unavailable, Vec::new()))?, selection)
         });
         cx.spawn(async move |weak, cx| {
             let discovered = scan.await;
             let Ok(Some(probe)) = weak.update(cx, |ui, cx| {
                 if ui.server_watch.generation != generation || ui.service.is_some() { return None; }
                 ui.external_server = None;
+                ui.server_watch.choices.clear();
                 cx.notify();
                 match discovered {
                     Ok((server, probe, sample)) if probe.alive() => {
                         ui.local_status = Status::new(State::Stopped);
-                        ui.service_status = "未启动".into();
+                        ui.service_status = "发现已有实例 · 只读查看".into();
                         ui.server_watch.discovery = Discovery::Idle;
                         ui.external_server = Some((server, sample));
                         Some(probe)
                     }
                     other => {
-                        ui.server_watch.discovery = other.err().unwrap_or(Discovery::NotReady);
+                        let (state, choices) = other.err().unwrap_or((Discovery::NotReady, Vec::new()));
+                        ui.server_watch.discovery = state;
+                        ui.server_watch.choices = choices;
+                        ui.server_watch.selected = None;
                         None
                     }
                 }
@@ -103,6 +111,7 @@ impl Desktop {
         if self.server_watch.generation != generation || self.service.is_some() { return false; }
         if alive { return self.external_server.is_some(); }
         self.external_server = None;
+        self.server_watch.selected = None;
         if self.showing_local_status() { self.find_existing_server(cx); }
         cx.notify();
         false
@@ -138,35 +147,23 @@ impl Desktop {
     pub(super) fn render_home_server_status(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let local = self.connections.target == LaunchTarget::Local;
-        let verified_remote = self.connections.verified_version.as_ref()
-            .filter(|(address, _, _)| self.connections.origin() == Some(address.as_str()));
         let (label, color) = if local {
-            self.local_status_label()
-        } else if self.connections.origin().is_some() {
-            if verified_remote.is_some() { ("上次启动已校验", p.muted) }
-            else { ("启动时检查连接", p.muted) }
-        } else {
-            ("由官方客户端确认", p.muted)
-        };
-        div().flex().flex_wrap().min_w_0().max_w_full().items_center().gap_2()
-            .child(
-                div().flex().items_center().gap_1()
-                    .child(div().size(px(7.)).flex_none().rounded_full().bg(color))
-                    .child(div().text_sm().text_color(color).child(label)),
-            )
-            .when(local && self.external_server.is_some() && self.server_watch.discovery == Discovery::Idle, |d| {
-                d.child(div().text_sm().text_color(p.muted).child("已有服务 · 只读"))
-            })
-            .when_some(self.connections.origin().map(str::to_owned), |d, address| {
-                d.child(div().min_w_0().max_w_full().text_sm().text_color(p.muted).child(address))
-            })
-            .when_some(verified_remote, |d, (_, pc, resource)| {
-                d.child(div().text_sm().text_color(p.muted).child(format!("上次确认 · PC {pc} / {resource}")))
-            })
-            .when(local, |d| d.child(
-                button("launch-server-details", "服务器详情", false, true).small().ghost()
-                    .on_click(cx.listener(|ui, _, _, cx| ui.open_server_overview(cx))),
-            ))
+            if self.service.is_none() && self.external_server.is_none() && self.server_watch.discovery == Discovery::Idle {
+                ("启动时开启", p.muted)
+            } else if self.external_server.is_some() && self.service.is_none() {
+                ("已有实例 · 只读", p.muted)
+            } else {
+                self.local_status_label()
+            }
+        } else if self.connections.origin().is_some() { ("启动时核对目标", p.muted) }
+        else { ("由原客户端确认", p.muted) };
+        div().flex().items_center().gap_1().min_w_0()
+            .child(button("launch-server-details", format!("服务 · {label}"), false, true)
+                .small().ghost().text_color(color)
+                .on_click(cx.listener(move |ui, _, _, cx| {
+                    if local { ui.open_server_overview(cx); }
+                    else { ui.navigate(Page::Settings, cx); }
+                })))
     }
 
     pub(super) fn render_local_status_details(&self) -> Div {

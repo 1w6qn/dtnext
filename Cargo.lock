@@ -436,6 +436,7 @@ dependencies = [
  "fs2",
  "md-5",
  "reqwest",
+ "ring",
  "rustix",
  "serde",
  "serde_json",

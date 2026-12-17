@@ -85,6 +85,28 @@ function M:view()
   if P then result.paradox=P.view(self.paradox) end
   return result
 end
+-- Expose only the active local job identity, its safe stop action and a label
+-- to the common task ledger. Never publish the job object to the UI or API.
+local owners={
+  {'paradox','maaParadoxStop','悖论模拟'}, {'rerun','maaRerunStop','复刻活动'},
+  {'fight','maaFightStop','代理作战'}, {'recruit','maaRecruitBatchStop','公招'},
+  {'shift','maaShiftStop','基建换班'}, {'infrast','maaInfrastStop','基建'},
+  {'credit','maaCreditStop','信用访问'}, {'mall','maaMallStop','信用商店'},
+  {'theme','maaThemeStop','主题切换'}, {'close','maaCloseStop','退出倒计时'}}
+local running={running=true,stopping=true,queued=true,paused=true,pending=true,requested=true}
+function M:clientOwner()
+  for _,d in ipairs(owners) do
+    local job=self[d[1]]
+    if job and running[job.status] then
+      return job,d[2],d[3]
+    end
+  end
+  local cp=C.search or C.campaign or C.engine
+  if C.search or C.importing or running[(cp or C).status] then return cp or C,'maaStop','MAA 作业' end
+  if DTNEXT_MAA_PROGRESS and DTNEXT_MAA_PROGRESS.pendingReceipt and DTNEXT_MAA_PROGRESS.pendingReceipt() then
+    return DTNEXT_MAA_PROGRESS,nil,'养成回执'
+  end
+end
 function M:paradoxBusy() return P and P.pending(self.paradox) or false end
 function M:paradoxAction(action)
   if not self.enabled or not P then return nil,'悖论模拟模块不可用' end

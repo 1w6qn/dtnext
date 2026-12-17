@@ -43,6 +43,14 @@ fn array(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 
+pub(super) fn members(report: &Value) -> &[Value] {
+    if report["review"]["members"].is_array() {
+        array(&report["review"]["members"])
+    } else {
+        array(&report["guide"])
+    }
+}
+
 pub(super) fn source_line(request: &Request, v: &Value) -> String {
     if request.pool != Pool::Max {
         return format!("阵容：{}", request.source);
@@ -50,7 +58,7 @@ pub(super) fn source_line(request: &Request, v: &Value) -> String {
     let Some(owned) = &request.owned else {
         return "满级基础池试算 · 尚无存档快照，无法判断缺员".to_owned();
     };
-    let missing: Vec<_> = array(&v["guide"])
+    let missing: Vec<_> = members(v)
         .iter()
         .filter(|entry| entry["id"].as_str().is_some_and(|id| !owned.contains(id)))
         .filter_map(|entry| entry["name"].as_str())
@@ -104,7 +112,7 @@ impl Run {
             Criterion::Manual => (collisions, events.len()),
             Criterion::Operators => (count, events.len()),
             Criterion::Training => {
-                let guide = array(&self.raw["guide"]);
+                let guide = members(&self.raw);
                 (
                     guide
                         .iter()
@@ -131,18 +139,25 @@ impl Run {
             |i| {
                 let a = before.get(i);
                 let b = after.get(i);
-                let detail = |op: Option<&&Value>| {
+                let detail = |run: &Run, op: Option<&&Value>| {
                     op.map_or_else(
                         || "无".to_string(),
                         |op| {
                             let id = op["operator"].as_str().unwrap_or("?");
+                            let actor = members(&run.raw).iter().find(|m| m["id"] == id);
+                            let id = actor.and_then(|m| m["name"].as_str()).unwrap_or(id);
                             let location = if op["row"].is_number() {
-                                format!(
-                                    "({},{}) {}",
-                                    op["row"],
-                                    op["col"],
-                                    op["facing"].as_str().unwrap_or("")
-                                )
+                                let dir = match op["facing"].as_str() {
+                                    Some("right") => "→",
+                                    Some("up") => "↑",
+                                    Some("left") => "←",
+                                    Some("down") => "↓",
+                                    _ => "?",
+                                };
+                                let cost = actor
+                                    .and_then(|m| m["cost"].as_u64())
+                                    .map_or_else(String::new, |n| format!(" · {n}费"));
+                                format!("({},{}) {dir}{cost}", op["row"], op["col"])
                             } else {
                                 "开技".to_owned()
                             };
@@ -155,8 +170,8 @@ impl Run {
                     i + 1,
                     tick(a),
                     tick(b),
-                    detail(a),
-                    detail(b)
+                    detail(self, a),
+                    detail(other, b)
                 )
             },
         );
@@ -166,11 +181,19 @@ impl Run {
             Criterion::Operators => "干员 / 总操作",
             Criterion::Training => "精英阶段合计 / 等级合计",
         };
-        let recommendation = if self.rank() != other.rank() {
+        let recommendation = if self.rank() == 0 && other.rank() == 0 {
+            "两份均未通过，仅供诊断"
+        } else if self.rank() != other.rank() {
             if self.rank() > other.rank() {
                 "主解战果更好"
             } else {
                 "改稿战果更好"
+            }
+        } else if self.outcome["leaked"] != other.outcome["leaked"] {
+            if self.outcome["leaked"].as_u64() < other.outcome["leaked"].as_u64() {
+                "主解漏敌更少"
+            } else {
+                "改稿漏敌更少"
             }
         } else if a == b {
             "本项相同"
@@ -227,7 +250,10 @@ impl Ui {
 impl Desktop {
     pub(crate) fn reject_plan_edit(&mut self, msg: &str, cx: &mut Context<Self>) {
         if self.page == Page::Solve
-            && let Some(Visual::Battle(sheet)) = self.tasks.results.get_mut(&Page::Solve)
+            && let Some(Visual::Battle(sheet)) = self
+                .tasks
+                .results
+                .get_mut(&Page::Solve)
                 .and_then(|result| result.visual.as_mut())
         {
             sheet.edit_error = Some(msg.to_string());
@@ -235,7 +261,7 @@ impl Desktop {
         }
     }
 
-    fn show_current(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_current(&mut self, cx: &mut Context<Self>) {
         if self.tasks.busy() {
             return;
         }
@@ -313,13 +339,13 @@ impl Desktop {
             if change.is_none() {
                 request.round = request.round.wrapping_add(1);
                 request.budget = self.battle.budget;
-                if let Some(tick) = lock {
-                    request.lock = Some((run.file.clone(), tick));
-                }
+                request.lock = lock.map(|tick| (run.file.clone(), tick));
+                request.resume = lock.is_none().then(|| run.file.clone());
             }
             request.edit = change;
             let repo = self.repo.clone();
             let dir = backend::report_dir(&repo, "battle-plan")?;
+            request.pause_file = dir.join("pause.request");
             self.battle.issue = None;
             self.battle.pending = Some(request.clone());
             Ok(TaskCommand::deferred_json(
@@ -371,7 +397,11 @@ impl Desktop {
         let p = self.appearance.palette();
         let ui = &self.battle;
         let ready = !self.tasks.busy();
-        if self.tasks.origin == Some(Page::Solve) && self.tasks.can_cancel() && ui.pending.is_some()
+        if self.tasks.origin == Some(Page::Solve)
+            && self.tasks.can_cancel()
+            && ui.pending.as_ref().is_some_and(|job| {
+                job.edit.is_none() && job.pause_file.parent() == self.tasks.directory.as_deref()
+            })
         {
             pane = pane.child(
                 div()
@@ -384,12 +414,22 @@ impl Desktop {
                             .small()
                             .outline()
                             .on_click(cx.listener(|ui, _, _, cx| {
-                                if ui.tasks.origin == Some(Page::Solve) && ui.tasks.can_cancel() {
-                                    ui.tasks.cancel();
-                                    ui.battle.issue = Some(
-                                        "本轮已请求停止；上次已复验方案仍在，继续时会另开一轮。"
-                                            .into(),
-                                    );
+                                if ui.tasks.origin == Some(Page::Solve)
+                                    && ui.tasks.can_cancel()
+                                    && let Some(job) = ui.battle.pending.as_ref()
+                                    && job.pause_file.parent() == ui.tasks.directory.as_deref()
+                                {
+                                    let msg = match std::fs::File::create_new(&job.pause_file) {
+                                        Ok(_) => {
+                                            "已请求暂停，当前候选结束后会保留已复验的最好结果。"
+                                                .into()
+                                        }
+                                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                            "正在暂停…".into()
+                                        }
+                                        Err(e) => format!("暂停请求未写入：{e}"),
+                                    };
+                                    ui.battle.issue = Some(msg);
                                     cx.notify();
                                 }
                             })),
@@ -398,7 +438,7 @@ impl Desktop {
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("仅保留已返回的方案，不保存本轮尚未复验的进度。"),
+                            .child("在候选边界暂停。续算会复验已有结果，不重写开局。"),
                     ),
             );
         }

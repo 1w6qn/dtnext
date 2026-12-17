@@ -884,6 +884,96 @@ fn effective_ap(state: &mut PlayerState, now: i64) -> i64 {
     cur
 }
 
+struct SweepPlan {
+    inst: String,
+    ap_cost: i64,
+    ap_return: i64,
+    kills: i64,
+    gain: CampaignGain,
+    gained: i64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sweep_plan(
+    state: &mut PlayerState, package: &Package, now: i64, stage_id: &str, item_id: &str,
+    inst_id: Option<i64>, root: &Value, remaining: i64,
+) -> Result<Result<SweepPlan, &'static str>, RuleError> {
+    let Ok(kind) = stage_kind(root, package, now, stage_id) else {
+        return Ok(Err("剿灭委托未开放，或轮换期已结束"));
+    };
+    if check_campaign_unlock(state, package, kind, stage_id).is_err() {
+        return Ok(Err("请先完成剿灭前置主线和关卡条件"));
+    }
+    let sweep_start = campaign_root(package)
+        .and_then(|root| root.table("CampaignConstTable"))
+        .and_then(|table| table.i64("SweepStartTime"))
+        .unwrap_or(i64::MAX);
+    if kind == CampaignStageKind::Training { return Ok(Err("演习委托不可扫荡")); }
+    if now < sweep_start { return Ok(Err("当前活动期尚未开放扫荡")); }
+    if remaining <= 0 { return Ok(Err("本周合成玉额度已满")); }
+    let kills = root
+        .get("sweepMaxKills")
+        .and_then(|sweep| sweep.get(stage_id))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if kills <= 0 {
+        return Ok(Err("缺少本关有效歼灭记录，请先完成实际委托"));
+    }
+    if crate::item::item_type_name(package, item_id).as_deref() != Some("EXTERMINATION_AGENT") {
+        return Ok(Err("缺少可用的剿灭代理卡"));
+    }
+    let Some(inst) = agent_instance(state, item_id, inst_id, now) else {
+        return Ok(Err("没有可用的代理卡，或代理卡已过期"));
+    };
+    let Some(stage) = package.record("stage_table", "Stages", stage_id) else {
+        return Ok(Err("内容包缺少此委托"));
+    };
+    let ap_cost = stage.i64("ApCost").unwrap_or(0).max(0);
+    if effective_ap(state, now) < ap_cost {
+        return Ok(Err("理智不足，需先达到本关开战消耗"));
+    }
+    let gains = gain_ladders(package, stage_id, kind)?;
+    let Some(mut gain) = gains
+        .iter()
+        .rev()
+        .find(|gain| gain.kill_cnt <= kills)
+        .copied()
+    else {
+        return Ok(Err("未达到可领取的击杀档位"));
+    };
+    if gain.diamond_shd <= 0 {
+        return Ok(Err("当前歼灭记录没有可领取的合成玉"));
+    }
+    // 本周只需较低收益档即可封顶时，按该档返还理智，避免仍收取全歼理智。
+    if let Some(lower) = gains
+        .iter()
+        .find(|candidate| candidate.kill_cnt <= gain.kill_cnt && candidate.diamond_shd >= remaining)
+    {
+        gain = *lower;
+    }
+    let gained = gain.diamond_shd.min(remaining);
+    let ap_return = gain.ap_return.min(ap_cost);
+    Ok(Ok(SweepPlan { inst, ap_cost, ap_return, kills, gain, gained }))
+}
+
+pub(crate) fn sweep_preview(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> String {
+    let mut root = root_value(state);
+    if refresh_root(&mut root, package, now, return_training_window(state, package, now)).is_err() {
+        return "剿灭排期无法核对".to_owned();
+    }
+    let (_, _, remaining) = budget(&root, package, now);
+    let card = state.object_keys(&["consumable"]).unwrap_or_default().into_iter().find(|item| {
+        crate::item::item_type_name(package, item).as_deref() == Some("EXTERMINATION_AGENT")
+            && agent_instance(state, item, None, now).is_some()
+    });
+    match sweep_plan(state, package, now, id, card.as_deref().unwrap_or(""), None, &root, remaining) {
+        Ok(Ok(plan)) => format!("当前歼灭 {} · 合成玉 +{} · 净耗 {} 理智、1 张代理卡",
+            plan.kills, plan.gained, plan.ap_cost - plan.ap_return),
+        Ok(Err(reason)) => reason.to_owned(),
+        Err(_) => "剿灭配置不完整，无法核对".into(),
+    }
+}
+
 /// 代理指挥只接受当前常驻/轮换委托及合格的 sweepMaxKills 纪录；收益与返还读官方阶梯。
 pub fn battle_sweep(
     state: &mut PlayerState,
@@ -896,60 +986,11 @@ pub fn battle_sweep(
     let mut root = root_value(state);
     refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     let (before, _, remaining) = budget(&root, package, now);
-    let Ok(kind) = stage_kind(&root, package, now, stage_id) else {
-        return Ok(reject_sweep(before));
-    };
-    if check_campaign_unlock(state, package, kind, stage_id).is_err() {
-        return Ok(reject_sweep(before));
-    }
-    let sweep_start = campaign_root(package)
-        .and_then(|root| root.table("CampaignConstTable"))
-        .and_then(|table| table.i64("SweepStartTime"))
-        .unwrap_or(i64::MAX);
-    if kind == CampaignStageKind::Training || now < sweep_start || remaining <= 0 {
-        return Ok(reject_sweep(before));
-    }
-    let kills = root
-        .get("sweepMaxKills")
-        .and_then(|sweep| sweep.get(stage_id))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if kills <= 0
-        || crate::item::item_type_name(package, item_id).as_deref() != Some("EXTERMINATION_AGENT")
-    {
-        return Ok(reject_sweep(before));
-    }
-    let Some(inst) = agent_instance(state, item_id, inst_id, now) else {
-        return Ok(reject_sweep(before));
-    };
-    let Some(stage) = package.record("stage_table", "Stages", stage_id) else {
-        return Ok(reject_sweep(before));
-    };
-    let ap_cost = stage.i64("ApCost").unwrap_or(0).max(0);
-    if effective_ap(state, now) < ap_cost {
-        return Ok(reject_sweep(before));
-    }
-    let gains = gain_ladders(package, stage_id, kind)?;
-    let Some(mut gain) = gains
-        .iter()
-        .rev()
-        .find(|gain| gain.kill_cnt <= kills)
-        .copied()
+    let Ok(SweepPlan { inst, ap_cost, ap_return, kills, gain, gained }) =
+        sweep_plan(state, package, now, stage_id, item_id, inst_id, &root, remaining)?
     else {
         return Ok(reject_sweep(before));
     };
-    if gain.diamond_shd <= 0 {
-        return Ok(reject_sweep(before));
-    }
-    // 本周只需较低收益档即可封顶时，按该档返还理智，避免仍收取全歼理智。
-    if let Some(lower) = gains
-        .iter()
-        .find(|candidate| candidate.kill_cnt <= gain.kill_cnt && candidate.diamond_shd >= remaining)
-    {
-        gain = *lower;
-    }
-    let gained = gain.diamond_shd.min(remaining);
-    let ap_return = gain.ap_return.min(ap_cost);
     let owned = state
         .get_i64(&["consumable", item_id, &inst, "count"])
         .unwrap_or(0);

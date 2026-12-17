@@ -85,7 +85,7 @@ data-package official replay --session run/native-gpui/official/session.json --s
 
 ### 用客户端桥导入（游戏内登录）
 
-先用 `scripts/start-client.ps1 -Mode Private -EnableSaveImport` 启动本机私服和装有本项目桥的 PC 客户端。首次使用须让脚本构建新版桥。用 F8 切换到官服，停在原生登录界面，然后在仓库根目录运行：
+先用 `scripts/start-client.ps1 -Mode Private -EnableSaveImport` 启动本机私服和装有本项目桥的 PC 客户端。首次使用须让脚本构建新版桥。从游戏主页「工具箱 → 连接与诊断」切换到官服，停在原生登录界面，然后在仓库根目录运行：
 
 ```powershell
 pwsh -NoProfile -File scripts/import-official-save.ps1 -Uid 1

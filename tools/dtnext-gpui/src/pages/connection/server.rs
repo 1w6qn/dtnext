@@ -15,8 +15,17 @@ use crate::{
     window::{button, card, page_tabs},
 };
 
+struct StopPreview {
+    pid: u32,
+    slot: String,
+    release: String,
+    client: Option<u32>,
+    at: std::time::Instant,
+}
+
 #[derive(Default)]
 pub(crate) struct ServerPage {
+    stop_preview: Option<StopPreview>,
     tab: ServerTab,
     pub(super) old_saves_open: bool,
     following: bool,
@@ -204,6 +213,112 @@ impl Desktop {
         true
     }
 
+    pub(crate) fn preview_service_stop(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.service.as_ref().filter(|s| !s.stopping) else { return; };
+        self.server_page.stop_preview = Some(StopPreview {
+            pid: s.id(), slot: s.slot.clone(), release: s.release_id.clone(),
+            client: self.inspected_running_client(cx).map(|(id, _)| id),
+            at: std::time::Instant::now(),
+        });
+        self.open_server_overview(cx);
+    }
+
+    fn confirm_service_stop(&mut self, cx: &mut Context<Self>) {
+        let Some(preview) = self.server_page.stop_preview.take() else { return; };
+        if self.tasks.busy() || self.block_squad_exit("停服", cx) { return; }
+        let client = self.inspected_running_client(cx).map(|(id, _)| id);
+        let Some(service) = &mut self.service else { return; };
+        if service.id() != preview.pid || service.slot != preview.slot || service.release_id != preview.release
+            || client != preview.client || preview.at.elapsed().as_secs() > 60
+        {
+            self.service_status = "实例、客户端或确认时效已经改变，未停服。请重新核对。".into();
+        } else if let Err(error) = service.stop() {
+            self.service_status = format!("未能确认停服：{error:#}");
+        } else {
+            self.saves.invalidate_preview();
+            self.local_status = crate::service_status::Status::new(crate::service_status::State::Stopping);
+            self.discard_inactive_server_query();
+            self.service_status = "已请求停服，正在等待保存回执。".into();
+        }
+        cx.notify();
+    }
+
+    fn reconnect_hosted_server(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.busy() || self.service.is_some() || self.profile_error.is_some()
+            || self.server_watch.discovery != Discovery::Idle || self.block_squad_exit("接回服务", cx)
+        {
+            return;
+        }
+        let Some((info, sample)) = &self.external_server else { return; };
+        let result = self.release().and_then(|release| {
+            LocalService::reconnect(&self.repo, release, self.profiles.active(), info, sample)
+        });
+        match result {
+            Ok(server) => {
+                self.watch_local_service(Ok(server), cx);
+                self.service_status = "已接回此档本机服务。编辑权限仍关闭，停服需单独确认。".into();
+            }
+            Err(error) => self.service_status = format!("未接回：{error:#}"),
+        }
+        cx.notify();
+    }
+
+    fn instance_options(&self, cx: &Context<Self>) -> Div {
+        let p = self.appearance.palette();
+        let mut body = div().flex().flex_col().gap_2().min_w_0();
+        if let Some(preview) = self.server_page.stop_preview.as_ref()
+            .filter(|request| self.service.as_ref().is_some_and(|s| !s.stopping && s.id() == request.pid))
+        {
+            let impact = preview.client.map_or_else(
+                || "没有检测到已核验客户端。仍连着该服务的游戏都会断开。".to_owned(),
+                |id| format!("检测到本机客户端 PID {id}。仍连着此档的客户端都会断开。"),
+            );
+            body = body.child(div().flex().flex_col().gap_2().p_3().rounded_md().bg(p.selected)
+                .child(format!("确认停止「{}」 · {} · 进程 {}", self.profiles.active().name, preview.slot, preview.pid))
+                .child(div().text_sm().text_color(p.warning).child(impact))
+                .child(div().text_sm().child(if self.tasks.busy() {
+                    "仍有任务在运行，等操作回执后再确认。"
+                } else {
+                    "工具箱没有待提交的编队改动。游戏内未结算的操作无法核实，建议先在游戏内保存或暂离。"
+                }))
+                .child(div().flex().flex_wrap().gap_2()
+                    .child(button("confirm-local-stop", "保存并停止", true, !self.tasks.busy())
+                        .on_click(cx.listener(|ui, _, _, cx| ui.confirm_service_stop(cx))))
+                    .child(button("cancel-local-stop", "继续托管", false, true)
+                        .on_click(cx.listener(|ui, _, _, cx| { ui.server_page.stop_preview = None; cx.notify(); })))));
+        }
+        if self.service.is_none() && self.server_watch.discovery != Discovery::Searching {
+            if !self.server_watch.choices.is_empty() {
+                body = body.child(div().text_sm().child("选择实例只查看状态，不会接管或停止它。"));
+            }
+            for (index, instance) in self.server_watch.choices.iter().enumerate() {
+                let item = instance.clone();
+                let label = format!("{} · PID {} · 端口 {}", item.slot.as_deref().unwrap_or("其他窗口"), item.pid, item.game);
+                body = body.child(gpui_component::button::Button::new(("choose-instance", index))
+                    .label(label).on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.server_watch.selected = Some(item.clone());
+                        ui.find_existing_server(cx);
+                    })));
+            }
+            if let Some((server, _)) = &self.external_server {
+                if let (Some(slot), Some(release)) = (&server.slot, &server.release) {
+                    let name = self.profiles.slots.iter().find(|s| &s.id == slot)
+                        .map_or("未收录", |s| s.name.as_str());
+                    let matching = self.profiles.active().id == *slot && self.release().is_ok_and(|r| r.id == *release);
+                    body = body.child(div().text_sm().child(format!("只读查看 · {name} · {slot} · 版本 {}", release.chars().take(12).collect::<String>())))
+                        .child(div().flex().flex_wrap().gap_2()
+                            .child(button("reconnect-host", "接回此档服务", false, matching && !self.tasks.busy())
+                                .on_click(cx.listener(|ui, _, _, cx| ui.reconnect_hosted_server(cx))))
+                            .when(!matching, |row| row.child(div().text_sm().text_color(p.warning)
+                                .child("请先选择此档和对应资源，不会自动切换。"))));
+                } else {
+                    body = body.child(div().text_sm().child("旧版实例只读，停服请回原窗口。"));
+                }
+            }
+        }
+        body
+    }
+
     pub(crate) fn render_server(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let service = self.service.as_ref();
@@ -233,7 +348,7 @@ impl Desktop {
                         button(
                             "service",
                             if service.is_some() {
-                                "正常停服"
+                                "停服前核对"
                             } else {
                                 "启动本机服务"
                             },
@@ -260,7 +375,10 @@ impl Desktop {
                     )
                     .when(service.is_none(), |row| row.child(
                         button("server-refresh", "重新查找", false, self.server_watch.discovery != Discovery::Searching)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.find_existing_server(cx))),
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                            ui.server_watch.selected = None;
+                            ui.find_existing_server(cx);
+                        })),
                     )),
             )
             .child(
@@ -271,9 +389,10 @@ impl Desktop {
                     .child(if self.server_watch.discovery == Discovery::Searching {
                         "正在查找本机服务…".into()
                     } else if self.external_server.is_some() && self.service.is_none() {
-                        "已有本机服务 · 只读接入，停服请回到启动它的窗口。".into()
+                        self.service_status.clone()
                     } else { self.service_status.clone() }),
             )
+            .child(self.instance_options(cx))
             .child(page_tabs(ServerTab::ALL, tab, true, cx, Self::select_server_tab))
             .child(
                 div()
@@ -330,7 +449,7 @@ impl Desktop {
                     p.text,
                 ))
         };
-        card(cx, "本机服务", "只管理由当前窗口启动的服务。")
+        card(cx, "本机服务", "关闭工具箱不会停止本机服务。接回同档同版本的实例后，可单独确认停服。")
             .child(self.render_local_status_details())
             .child(summary)
             .when_some(service, |d, s| {

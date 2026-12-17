@@ -148,7 +148,7 @@ fn one(
         return Ok(r);
     }
     let start = Instant::now();
-    let v = solve(c, e, None, limits, ms, Observation::default(), false)?;
+    let v = solve(c, e, None, limits, ms, Default::default(), false)?;
     if rounds > 0 && v.reason.as_deref() == Some("random_spawn_group") {
         // Share the absolute cutoff with the initial attempt. All branches
         // must reproduce the same fixed timeline before a file is published.

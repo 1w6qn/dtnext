@@ -13,7 +13,13 @@ pub fn has_solo_run(root: &Value, runs: &Value) -> bool {
         .any(|id| runs.get(id).is_some())
 }
 
-fn solo_progress(run: &Value, activity: &str) -> Option<Value> {
+pub(super) fn bond_name(data: Option<&AutoChessData>, id: &str) -> String {
+    let row = data.map(|d| &d.shared["bondInfoDict"][id]);
+    row.and_then(|v| v["bondName"].as_str().or_else(|| v["name"].as_str()))
+        .filter(|s| !s.is_empty()).unwrap_or(id).chars().take(80).collect()
+}
+
+fn solo_progress(run: &Value, activity: &str, data: Option<&AutoChessData>) -> Option<Value> {
     if run["activityId"].as_str()? != activity {
         return None;
     }
@@ -26,8 +32,29 @@ fn solo_progress(run: &Value, activity: &str) -> Option<Value> {
             run["pausedPreparationPhase"].as_str().unwrap_or("preparation")
         }
     });
+    let version = run["versionId"].as_str()?;
+    let season = data.and_then(|d| d.season(activity, version));
+    let mode = season.and_then(|s| s["modeDataDict"].get(run["modeId"].as_str()?));
+    let matching = data.map(|catalog| catalog.content_hash == run["contentHash"].as_str().unwrap_or("")
+        && mode.is_some());
+    let mode_bans = mode.and_then(|m| m["inactiveBondIdList"].as_array())
+        .into_iter().flatten().filter_map(Value::as_str).take(64)
+        .map(|id| bond_name(data, id)).collect::<Vec<_>>();
+    let draft = &run["openingBonds"];
+    let selected = draft["selected"].as_u64().filter(|i| *i < 2).map(|v| v as usize);
+    let names = |list: &Value| list.as_array().into_iter().flatten().filter_map(Value::as_str)
+        .take(64).map(|id| bond_name(data, id)).collect::<Vec<_>>();
+    let check = &run["resumeCheck"];
     Some(json!({
-        "version": run["versionId"].as_str()?,
+        "version": version,
+        "matching": matching,
+        "modeBans": mode_bans,
+        "globalBans": names(&draft["addon"]),
+        "personalBans": selected.map(|index| names(&draft["core"][1-index])),
+        "selectedGroup": selected.map(|index| names(&draft["core"][index])),
+        "resumeUntil": run["legacyReconnectUntil"].as_i64(),
+        "checkedRound": check["round"].as_u64(),
+        "resumeMatched": check["unchanged"].as_bool(),
         "mode": run["modeId"].as_str()?,
         "phase": phase,
         "resumePhase": resume,
@@ -83,7 +110,7 @@ pub fn view(
                 })).collect();
             Some(json!({
                 "id": id, "version": version, "current": is_current,
-                "solo": runs.get(id).and_then(|run| solo_progress(run, id)),
+                "solo": runs.get(id).and_then(|run| solo_progress(run, id, data)),
                 "trophies": row["trophyNum"].as_i64(),
                 "earned": row["farmCoin"].as_i64(),
                 "balance": shop_id.and_then(|id| root["shop"]["seasonShop"][id]["coin"].as_i64()),

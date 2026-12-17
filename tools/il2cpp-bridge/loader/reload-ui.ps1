@@ -19,7 +19,7 @@ $names = @(
     'builtin/battle/presentation/stats.lua', 'builtin/battle/lua/ui_battle_buffs.lua',
     'builtin/battle/presentation/timeline.lua', 'builtin/battle/presentation/video.lua',
     'builtin/maa/lua/ui_maa.lua',
-    'builtin/stronghold-helper/lua/ui_stronghold.lua', 'ui/local_panels.lua', 'ui/server_console.lua',
+    'builtin/stronghold-helper/lua/ui_stronghold.lua', 'ui/local_panels.lua', 'ui/tasks.lua', 'ui/server_console.lua',
     'ui/window.lua', 'ui/overlay.lua'
 )
 function ConvertTo-LuaBlock([string]$Value) {

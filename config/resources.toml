@@ -46,3 +46,9 @@ source = "../data/crisisV2"
 # source = "../run/resource-snapshots/HighGoodList.json"  # 或受信任的 HTTP(S) 地址
 # sha256 = "<64 位 SHA-256>"
 # merge_missing = false  # 仅固定 SHA-256 的 gacha/gacha_detail_table.json 可设 true
+
+# 仅自动切换 current.json 需要。公钥由维护者经独立受信渠道预置，
+# 不能从候选本身取公钥。未配置时仍可在本机 prepare 和检查候选。
+# [trust]
+# public_key = "<32 字节 Ed25519 公钥，64 位十六进制>"
+# signature = "../data/release-trust/{release}.sig"

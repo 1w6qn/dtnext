@@ -1,4 +1,7 @@
 //! Decode action journals without linking any search engine. Untagged JSON stays read-only.
+mod events;
+pub(crate) mod player;
+mod recording;
 use anyhow::{Result, ensure};
 use serde_json::Value;
 

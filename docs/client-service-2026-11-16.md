@@ -22,7 +22,7 @@
 
 ## 游戏内切换与恢复官服
 
-游戏已运行时，按 F8（或自定义快捷键）打开插件面板，进入“官服／私服切换”，在允许切换的空闲状态选择模式；私服须预先就绪。具体场景限制见[切换说明](client-server-switching.md)。
+游戏已运行时，从游戏主页设置入口旁打开「工具箱」，进入“官服／私服切换”，在允许切换的空闲状态选择模式；私服须预先就绪。具体场景限制见[切换说明](client-server-switching.md)。
 
 游戏关闭时可用：
 
@@ -30,7 +30,7 @@
 ./dev.ps1 run client -Mode Official
 ```
 
-`-ConfigureOnly` 只保存下次启动使用的模式。例如 `./dev.ps1 run client -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用 F8 面板。
+`-ConfigureOnly` 只保存下次启动使用的模式。例如 `./dev.ps1 run client -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用主页「工具箱」。
 
 ## 常用参数
 

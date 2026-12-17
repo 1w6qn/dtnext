@@ -1,3 +1,5 @@
+#[path = "stats.rs"]
+mod stats;
 use crate::source::read_file;
 use anyhow::{Context, Result, bail, ensure};
 use dtnext_data::{Package, Record, resources::sha256};
@@ -273,6 +275,7 @@ impl OperatorPool {
         for (id, m) in requested {
             let row = pkg
                 .record("character_table", "Characters", &id)
+                .or_else(||pkg.record("char_patch_table", "PatchChars", &id))
                 .with_context(|| format!("未知干员: {id}"))?;
             ensure!(
                 id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true),
@@ -319,8 +322,12 @@ fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
     if let Some(module) = &m.module {
         let entry = pkg.record("uniequip_table", "EquipDict", &module.id)
             .context("所选模组不在当前发布中")?;
-        ensure!(module.level <= 3 && [entry.str("CharId"), entry.str("TmplId")].contains(&Some(m.id.as_str())),
-            "所选模组与干员或等级不符");
+        let owner = entry.str("TmplId").filter(|s| !s.is_empty()).or_else(||entry.str("CharId"));
+        ensure!(owner==Some(m.id.as_str()), "所选模组与干员职业不符");
+        if module.advanced(pkg)? {
+            let requirement = (entry.i64("UnlockEvolvePhase").unwrap_or_default(),entry.i64("UnlockLevel").unwrap_or_default());
+            ensure!((i64::from(m.phase),i64::from(m.level))>=requirement,"干员未达到所选模组的解锁等级");
+        }
     }
     let rank = m.skill_level.unwrap_or_default();
     ensure!(rank <= 10, "技能等级必须为 0–10");
@@ -441,13 +448,14 @@ fn build(
             b.f32(key).unwrap_or_default() as f64,
         ) as f32
     };
-    let hp = int("MaxHp");
-    let attack = int("Atk");
-    let defense = int("Def");
-    let cost = int("Cost");
-    let block = u8::try_from(int("BlockCnt"))?;
+    let bonus=stats::Bonus::read(pkg,row,&member)?;
+    let hp = int("MaxHp").checked_add(bonus.hp).context("生命值超限")?;
+    let attack = int("Atk").checked_add(bonus.attack).context("攻击力超限")?;
+    let defense = int("Def").checked_add(bonus.defense).context("防御力超限")?;
+    let cost = int("Cost").checked_add(bonus.cost).context("费用超限")?;
+    let block = u8::try_from(int("BlockCnt").checked_add(bonus.block).context("阻挡数超限")?)?;
     let base_attack_time = float("BaseAttackTime");
-    let attack_speed = float("AttackSpeed");
+    let attack_speed = float("AttackSpeed") + bonus.speed as f32;
     let interval = period(base_attack_time, attack_speed)?;
     ensure!(
         hp > 0 && attack > 0 && defense >= 0 && cost >= 0 && block <= 16,
@@ -493,7 +501,7 @@ fn build(
         air,
         aoe,
         air_first: kind == "fastshot",
-        res: float("MagicResistance").round() as i32,
+        res: (float("MagicResistance").round() as i32).checked_add(bonus.res).context("法抗超限")?,
         hits: match kind {
             "centurion" | "crusher" => block.max(1),
             "ringhealer" => 3,

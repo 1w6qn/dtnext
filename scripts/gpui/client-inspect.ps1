@@ -48,6 +48,8 @@ catch [IO.FileNotFoundException] {
 }
 catch { $resourceVersionMessage = $_.Exception.Message }
 $bridgeStatus = Get-DesktopBridgeStatus $path $install
+$bridgeVersionMismatch = $false
+$bridgeCompatibility = Get-DesktopBridgeCompatibility $bridgeStatus $version $install ([ref]$bridgeVersionMismatch)
 $bridge = @(Get-DesktopBridgeInventory $path $install $repo $bridgeStatus)
 $plugins = $null
 $pluginMessage = $null
@@ -62,6 +64,6 @@ try {
 $instances = @(Get-Process Arknights -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq (Join-Path $path 'Arknights.exe') })
 [ordered]@{ found=$true; path=$path; version=$version; versionMessage=$versionMessage; resourceVersion=$resourceVersion; resourceVersionMessage=$resourceVersionMessage; source=$source;
     sampledAtMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    resourceToolsMissing=$resourceToolsMissing; bridgeStatus=$bridgeStatus; bridge=$bridge; running=($instances.Count -gt 0);
+    resourceToolsMissing=$resourceToolsMissing; bridgeStatus=$bridgeStatus; bridgeCompatibility=$bridgeCompatibility; bridgeVersionMismatch=$bridgeVersionMismatch; bridge=$bridge; running=($instances.Count -gt 0);
     pid=if ($instances.Count -eq 1) { $instances[0].Id } else { $null };
     configuredPlugins=$plugins; pluginMessage=$pluginMessage } | ConvertTo-Json -Depth 8

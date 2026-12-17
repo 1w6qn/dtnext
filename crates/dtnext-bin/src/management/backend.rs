@@ -104,7 +104,7 @@ async fn read_partition(
     key: &str,
 ) -> Result<Option<Vec<u8>>, BackendError> {
     match query(handle, |reply| ControlRequest::ReadPartition {
-        uid: uid.to_string(), key: key.to_string(), reply,
+        uid: uid.to_string(), key: key.to_string(), now: None, reply,
     }).await? {
         ControlReply::Partition(bytes) => Ok(bytes),
         _ => Err(BackendError("unexpected partition reply".to_string())),
@@ -170,8 +170,16 @@ impl Backend for RouterBackend {
         }))
     }
 
-    async fn read_partition(&self, uid: &str, key: &str) -> Result<Option<Vec<u8>>, BackendError> {
+    async fn read_partition(&self, uid: &str, key: &str, now: i64) -> Result<Option<Vec<u8>>, BackendError> {
         let handle = self.controls.handle_for(uid);
+        if key.starts_with("journey") {
+            return match query(handle, |reply| ControlRequest::ReadPartition {
+                uid: uid.to_string(), key: key.to_string(), now: Some(now), reply,
+            }).await? {
+                ControlReply::Partition(bytes) => Ok(bytes),
+                _ => Err(BackendError("unexpected player view reply".to_owned())),
+            };
+        }
         read_partition(handle, uid, key).await
     }
 
