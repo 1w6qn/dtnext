@@ -85,10 +85,10 @@ data-package official replay --session run/native-gpui/official/session.json --s
 
 ### 用客户端桥导入（游戏内登录）
 
-先用 `scripts/start-client.ps1 -Mode Private -EnableSaveImport` 启动本机私服和装有本项目桥的 PC 客户端。首次使用须让脚本构建新版桥。用 F8 切换到官服，停在原生登录界面，然后在仓库根目录运行：
+先用 `cargo xtask audit client -Mode Private -EnableSaveImport` 启动本机私服和装有本项目桥的 PC 客户端。首次使用须让脚本构建新版桥。用 F8 切换到官服，停在原生登录界面，然后在仓库根目录运行：
 
 ```powershell
-pwsh -NoProfile -File scripts/import-official-save.ps1 -Uid 1
+cargo xtask audit import -Uid 1
 ```
 
 看到登录提示后，在游戏的官方登录界面输入账号密码，完成客户端要求的验证并进入大厅。脚本预览本次登录取得的玩家存档，输入 `IMPORT` 后写入所选私服 UID。切回私服并登录即可加载。密码和验证只在官方客户端处理，脚本通过本机管理面提交玩家存档。使用其他 `WorkDir` 启动私服时，通过 `-LaunchPath` 指定对应的 `launch.state.json`。

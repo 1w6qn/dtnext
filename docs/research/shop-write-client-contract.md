@@ -140,7 +140,7 @@ wire 路径统一按 `/shop/*` 表示（ServiceCode 里 16 条 raw 值无前导�
 
 ## 4. 可疑映射核实（type-map 的 6 个问题点）
 
-> 结论：**6 处全部是映射抽取问题，不是"客户端没有契约"**；应写入 `contracts/type-overrides.json`（带 evidence），再让 `scripts/type-map.ps1`/生成器消费。
+> 结论：**6 处全部是映射抽取问题，不是"客户端没有契约"**；应写入 `contracts/type-overrides.json`（带 evidence），再让 `cargo xtask contract type-map --reference <目录>` 读取。
 
 | # | 端点 | type-map 现状 | 客户端真实契约 | 根因 |
 |---|---|---|---|---|

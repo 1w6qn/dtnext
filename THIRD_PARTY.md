@@ -4,7 +4,7 @@
 
 组件链接指向对应版本的 crates.io 页面。许可表达式沿用上游声明，版权和许可全文见各版本源码。GPUI 使用本地修补的 proc-macro-error2 2.0.1，将 proc_macro 公开以修复重导出兼容性问题。桌面包附带补丁说明及 MIT、Apache-2.0 许可原文。
 
-更新依赖后在仓库根目录运行 `pwsh -NoProfile -File scripts/third-party.ps1` 重新生成。
+更新依赖后在仓库根目录运行 `cargo xtask release third-party` 重新生成。
 
 | 组件与版本 | 上游许可 | 目标 |
 | --- | --- | --- |

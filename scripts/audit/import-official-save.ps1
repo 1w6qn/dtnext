@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateLength(1, 64)][string]$Uid = '1',
-    [string]$LaunchPath = (Join-Path $PSScriptRoot '../run/client-service/launch.state.json'),
+    [string]$LaunchPath = (Join-Path $PSScriptRoot '../../run/client-service/launch.state.json'),
     [string]$BridgeExe,
     [string]$Pipe = '\\.\pipe\dtnext-il2cpp-bridge',
     [ValidateRange(30, 600)][int]$TimeoutSeconds = 180
@@ -17,7 +17,7 @@ if (-not $BridgeExe) {
     if (-not $BridgeExe) { throw '启动记录缺少桥程序路径，请指定 -BridgeExe。' }
 }
 $BridgeExe = (Resolve-Path -LiteralPath $BridgeExe).Path
-Import-Module (Join-Path $PSScriptRoot 'lib/ClientAudit.psm1')
+Import-Module (Join-Path $PSScriptRoot 'ClientAudit.psm1')
 
 function Get-CaptureState([string]$Path) {
     try { [IO.File]::ReadAllText($Path) } catch [IO.IOException] { }

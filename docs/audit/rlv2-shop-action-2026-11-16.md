@@ -55,7 +55,7 @@ implemented、网络层却直接返回 404 的状态已消除。
   ACTIVE_TOOL 与 r4 FRAGMENT 的发货分区。
 - `cargo test -p dtnext-contract --test rlv2_shop_contract`：验证四条商店路由均为
   implemented 且绑定到正确 Handler。
-- `scripts/contract.ps1 -Check` 与 `scripts/type-map.ps1 -Check` 作为生成物门禁。
+- 契约检查与类型映射检查作为生成物门禁。
 
 ## 剩余 WEAK
 

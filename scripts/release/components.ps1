@@ -5,23 +5,18 @@ param(
     [switch]$DesktopOnly
 )
 
-. (Join-Path $PSScriptRoot '../lib/tool-catalog.ps1')
-$catalog = Get-DtnextToolCatalog
-$service = @('server','data-package','base-plan')
-$desktop = $service + @('battle-plan','bridge-cli','bridge-dll','gui')
-foreach ($id in $catalog.Keys) {
-    if ($Platform -ceq 'windows-x64-service' -and $id -cnotin $service) { continue }
-    if ($DesktopOnly -and $id -cnotin $desktop) { continue }
-    $spec = $catalog[$id]
-    $gui = $spec['Gui'] -eq $true
-    if ($gui -ne ($Platform -ceq 'windows-x64-gpui')) { continue }
-    $path = if ($Platform -ceq 'linux-x64') { $spec['UnixPath'] } else { $spec['WindowsPath'] }
+$catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../tools/xtask/catalog.json') -Raw | ConvertFrom-Json -AsHashtable
+foreach ($spec in $catalog) {
+    if ($Platform -ceq 'windows-x64-service' -and !$spec['service']) { continue }
+    if ($DesktopOnly -and !$spec['desktop']) { continue }
+    if (($spec.id -ceq 'gui') -ne ($Platform -ceq 'windows-x64-gpui')) { continue }
+    $path = if ($Platform -ceq 'linux-x64') { $spec['unix'] } else { $spec.windows }
     if (-not $path) { continue }
     [pscustomobject]@{
-        Id = $id
-        Package = $spec.Package
+        Id = $spec.id
+        Package = $spec.package
         File = [IO.Path]::GetFileName($path)
         Path = $path
-        CheckHelp = $spec['CheckHelp'] -ne $false
+        CheckHelp = $spec['checkHelp'] -ne $false
     }
 }

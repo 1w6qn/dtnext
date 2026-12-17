@@ -23,10 +23,10 @@ param(
     [string]$CustomContent
 )
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'lib/ClientLaunch.psm1') -Scope Local
+Import-Module (Join-Path $PSScriptRoot 'ClientLaunch.psm1') -Scope Local
 $gameRunningMessage = '游戏正在运行。请正常退出后重试；本脚本不会结束游戏进程。'
 $AuthMode = $AuthMode.ToLowerInvariant()
-$repo = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $loader = Join-Path $repo 'tools/il2cpp/bridge/loader'
 if ($Port -eq $ManagePort) { throw '游戏端口与管理端口必须不同。' }
 if (-not $WorkDir) { $WorkDir = Join-Path $repo 'run/client-service' }
@@ -85,7 +85,7 @@ $voucherSource = if ($VoucherPath) {
 $resourceRoot = Join-Path $repo 'data/resources'
 $useResourceRelease = -not $Package -and (Test-Path -LiteralPath (Join-Path $resourceRoot 'current.json') -PathType Leaf)
 if (-not $Package -and -not $useResourceRelease) {
-    . (Join-Path $PSScriptRoot 'lib/content-package.ps1')
+    . (Join-Path $PSScriptRoot 'content-package.ps1')
     $Package = Get-LegacyDesktopContentPackage $repo
     if (-not $Package) { throw '没有可用内容包，请指定 Package。' }
 }
@@ -110,14 +110,9 @@ foreach ($child in @('bin', 'state', 'state/logs', 'logs', 'backups', 'data')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $WorkDir $child) | Out-Null
 }
 if (-not $SkipBuild) {
-    $cargo = Get-Command cargo -ErrorAction SilentlyContinue
-    if (-not $cargo) {
-        . (Join-Path $repo 'scripts/env.ps1')
-        $cargo = Get-Command cargo -ErrorAction Stop
-    }
     Push-Location $repo
     try {
-        & $cargo.Source build -p dtnext-bin -p il2cpp-bridge --target-dir $BuildTargetDir
+        & cargo xtask build server bridge-cli --target-dir $BuildTargetDir
         if ($LASTEXITCODE -ne 0) { throw '服务或客户端桥构建失败，未启动游戏。' }
     } finally { Pop-Location }
 }

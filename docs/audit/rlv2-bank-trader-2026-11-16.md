@@ -64,7 +64,7 @@
   withdrawLimit 边界。原交易者返回分支已替换，旧验证不覆盖当前逻辑。
 - `cargo test -p dtnext-contract --test rlv2_shop_contract`：7 条商店族路由
   implemented 且绑定正确 Handler。
-- `scripts/contract.ps1 -Check`、`scripts/type-map.ps1 -Check` 通过。
+- 契约检查、类型映射检查通过。
 
 ## 剩余 WEAK
 

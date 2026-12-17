@@ -35,9 +35,9 @@ param(
     [string]$CustomContent
 )
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'lib/ClientLaunch.psm1') -Scope Local
+Import-Module (Join-Path $PSScriptRoot 'ClientLaunch.psm1') -Scope Local
 $gameRunningMessage = '游戏正在运行。请正常退出客户端后切换官服／私服；未结束任何进程。'
-$repo = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $loader = Join-Path $repo 'tools/il2cpp/bridge/loader'
 
 if ($Mode -eq 'History') {

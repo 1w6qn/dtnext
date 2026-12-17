@@ -58,10 +58,10 @@ identity/ca-cert.pem
 
 ```powershell
 # 1) 生成签名身份与 CA（只需一次；--force 覆盖会改变签名，需卸载重装）
-cargo run -p apk-build -- keygen --out-dir tmp/apk-build/identity
+cargo xtask run apk-build keygen --out-dir tmp/apk-build/identity
 
 # 2) 改包（示例：注入模块 + 追加 dex + 一个 stored payload + bootstrap 组件）
-cargo run -p apk-build -- build `
+cargo xtask run apk-build build `
   --input <official.apk> `
   --output dist/DoctorateNext-local.apk `
   --expect-sha256 241ef60e814e872c88883f3d84005d503ba5ef6f4d70e65886c00f59662498a6 `
@@ -74,11 +74,11 @@ cargo run -p apk-build -- build `
   --host 127.0.0.1 --host localhost --host as.hypergryph.com
 
 # 3) 复核签名/对齐/manifest（可对交付文件离线跑）
-cargo run -p apk-build -- verify --apk dist/DoctorateNext-local.apk `
+cargo xtask run apk-build verify --apk dist/DoctorateNext-local.apk `
   --report dist/DoctorateNext-local.apk.build.json
 
 # 4) 查看 manifest/resources/签名事实
-cargo run -p apk-build -- inspect --apk dist/DoctorateNext-local.apk
+cargo xtask run apk-build inspect --apk dist/DoctorateNext-local.apk
 ```
 
 `build` 退出码非 0 表示至少一条 `checks` 失败（报告仍会写出，便于诊断）；`verify` 退出码非 0 表示签名/对齐/manifest/报告对不上。
@@ -221,7 +221,7 @@ cargo run -p apk-build -- inspect --apk dist/DoctorateNext-local.apk
 
 ```powershell
 # 产物身份 + 签名 + 对齐 + manifest（不依赖构建目录）
-cargo run -p apk-build -- verify --apk dist/DoctorateNext-local.apk --report dist/DoctorateNext-local.apk.build.json
+cargo xtask run apk-build verify --apk dist/DoctorateNext-local.apk --report dist/DoctorateNext-local.apk.build.json
 
 # 外部 oracle：Java apksig 反验 v2/v3
 cmd /c "java -jar tmp\obs\OpenBachelorG-master\uber-apk-signer.jar -a dist\DoctorateNext-local.apk --verify > tmp\verify.log 2>&1"

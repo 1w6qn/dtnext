@@ -18,14 +18,14 @@ foreach ($file in 'rustc.exe', 'cargo.exe') {
     }
 }
 $initial = @{}
-foreach ($name in 'PATH','CARGO_HOME','RUSTUP_HOME','CARGO_NET_OFFLINE','RUSTC','TEMP','TMP','TMPDIR','GPUI_FXC_PATH') {
+foreach ($name in 'PATH','CARGO_HOME','RUSTUP_HOME','RUSTUP_TOOLCHAIN','CARGO_NET_OFFLINE','RUSTC','TEMP','TMP','TMPDIR','GPUI_FXC_PATH') {
     $initial[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 Push-Location -LiteralPath $repo
 try {
     $changes = git status --porcelain=v1 --untracked-files=all
     if ($LASTEXITCODE -ne 0 -or $changes) { throw '请从已提交的干净工作区构建本机管理包。' }
-    . (Join-Path $PSScriptRoot '../env.ps1')
+    . (Join-Path $PSScriptRoot 'env.ps1')
     if ($Offline) { $env:CARGO_NET_OFFLINE = 'true' }
     $env:RUSTC = $null
     $build = Join-Path $PSScriptRoot 'build.ps1'

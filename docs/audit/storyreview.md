@@ -186,7 +186,7 @@ TOP 遗留（按优先级）：
 - **R2 组奖励完成度无服务端校验【推断】**：`act13mini` 0 条故事仍可领 5000 龙门币等；官方是否纯客户端门控未知。若官服有校验，本实现应判 DEV。修复方向：按 `InfoUnlockDatas` 的 `storyCanShow/storyDependence` 与存档条目比对，全部解锁才允许 `rts=now`。
 - **R3 mark/trail 的客户端调用点缺失【未验证】**：2.7.71 C# 只有类定义/消费点，无发送方；可能 hotfix、UI 已移除或 IL2CPP 元数据外调用。若实际无调用，服务端实现仍无害，但无法用真机验收。
 - **R4 拒绝形态未验证【未验证】**：余额不足我们返回 HTTP 400（无 result 字段的端点）；官服对「已解锁重试 / 余额不足 / 未知 storyId」的具体响应（200 零值 vs 4xx）未真机校验。
-- **R5 type-map 缺口【读码】**：`crates/dtnext-contract/src/generated.rs:1734` mark 映射为 `EnvelopeKind::Plain, response=None`（与契约 delta + 客户端 `PlayerDeltaResponse` 不一致）；`:1736` rewardGroup `None`；`:1737` trailReward 被后缀匹配成 `RetroTrailRewardRequest/Response`（retro 的类，请求字段 retroId/rewardId 与本端点 groupId/rewardIdList 不同）；`:1738` unlock `None`。契约已人工补 wire，运行时用契约布局不受影响，但 `-Check` 的服务码/类型映射统计会把这些算作缺口，建议后续重生成 type-map 时修。
+- **R5 type-map 缺口【读码】**：`crates/dtnext-contract/src/generated.rs:1734` mark 映射为 `EnvelopeKind::Plain, response=None`（与契约 delta + 客户端 `PlayerDeltaResponse` 不一致）；`:1736` rewardGroup `None`；`:1737` trailReward 被后缀匹配成 `RetroTrailRewardRequest/Response`（retro 的类，请求字段 retroId/rewardId 与本端点 groupId/rewardIdList 不同）；`:1738` unlock `None`。契约已人工补 wire，运行时用契约布局不受影响，但契约检查的服务码/类型映射统计会把这些算作缺口，建议后续重生成 type-map 时修。
 - **R6 种子数据的未来形状【推断】**：组 key 前缀推断依赖「storyId 以组 key 开头」，当前 132 条 USE_ITEM 全满足；若未来内容包出现不满足的 USE_ITEM 条目，`unlockStoryByCoin` 会因 `coin_story(group_key)` 找不到而静默返回 unlockTs=0（不可用）。修复方向：unlock 也走 `package_story_group` 反查组（O(2061) 可接受，或索引化）。
 - **R7 真实档作为权威的局限【推断】**：真实档可能由参考实现/迁移工具生成，其大量 rc=0 条目（894 条）不能单独证明官服登录播种策略；本文件所有「官服行为」推断均需真机或第二份官服档复核。
 - **R8 探针覆盖不足【未验证】**：`markStoryAcceKnown`、`rewardGroup`、`trailReward` 本次无真实请求断言（只有静态读码 + 内容包/真实档形状）；后续应补三个 case：标记幂等、act13mini 组奖励、targetStoryCount 提前领取的负例。

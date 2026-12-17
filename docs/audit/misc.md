@@ -79,7 +79,7 @@ TOP 修复/遗留（路径 + 一句修法）：
 - `reslock.rs:85-101` 读/整分区写（缺失补 `{inventory:{},consumable:{}}`）；`:254-274` `apply_reslock` 在线与 WAL 重放共用；服务端不校验 classifyType（容器由客户端选端点决定），只校验资格/余额/存在性/计数>0。
 - WAL：reslock worker `lib.rs:6039-6060` **先** `log_record(OP_RESLOCK=96，persist.rs:951)` 后 apply；replay `lib.rs:15040-15075` 失败 `warn!("...replay reslock failed; skipping...")`。template worker `lib.rs:6582-6627`、perf worker `lib.rs:6630-6649` 则是先改 state、changed 才 `log_record`（op=127/128，persist.rs:1036/1038），replay `:16089-16129`。
 - `performance_story.rs:23-58` 的 `root_record("display_meta_table","clz_Torappu_DisplayMetaData").list("StoryVariantData")` Key/Value 读法与 schema `dict__string__clz_Torappu_StoryVariantData` 匹配；`:61-91` 未登记/空 id 400，`unlock` 非 object 时重建。
-- 契约元数据缺口（**已修，第一百七十四切片**）：原 `contracts/type-map.json` 的 reslock lockInventory/lockConsumable 为 `request:null / response:null / envelope:plain`（unlock* 两条才是全量 delta）；templateTrap、performanceStory 为 None/Plain（但客户端请求类存在）；admin/getVersion 无 `AdminVersionResponse` 字段定义（该条保留：官方客户端没有此类，admin 是运维面自定义版本，不改）。修法：`contracts/type-overrides.json` 4 条带 evidence 的手工映射 + `scripts/type-map.ps1` 重生成；`generated.rs` 头部统计随之变为 188 request+response / 151 unmatched。
+- 契约元数据缺口（**已修，第一百七十四切片**）：原 `contracts/type-map.json` 的 reslock lockInventory/lockConsumable 为 `request:null / response:null / envelope:plain`（unlock* 两条才是全量 delta）；templateTrap、performanceStory 为 None/Plain（但客户端请求类存在）；admin/getVersion 无 `AdminVersionResponse` 字段定义（该条保留：官方客户端没有此类，admin 是运维面自定义版本，不改）。修法：`contracts/type-overrides.json` 4 条带 evidence 的手工映射 + 类型映射生成器重生成；`generated.rs` 头部统计随之变为 188 request+response / 151 unmatched。
 - 客户端日志：dtnext tracing 写 stdout（stderr 为空），审计断言口径用「stdout/stderr 无 WARN/ERROR」。
 
 ### 本轮审计（第一百三十三切片（原计划 132A））
@@ -177,5 +177,5 @@ TOP 修复/遗留（路径 + 一句修法）：
   - `/templateTrap/setTrapSquad` → `SetTemplateTrapRequest` / `SetTemplateTrapResponse`（envelope=delta），并显式列出 `trapDomainId/trapSquad` 字段（类在 `Torappu.UI.TemplateTrap/` 子目录，生成器只解析根协议类字段，类名对了但字段为空）；
   - `/performanceStory/startStory` → 仅 request `PerformanceStoryRequest`（response 保持 null；2.7.71 CS 树没有具体响应类）；
   - 12 条 `/user/*`（login/register/sendSmsCode/changePassword/changePhone/changePhoneCheck/checkIdCard/authenticateUserIdentity/loginBySmsCode/updateAgreement/v1/guestLogin/checkIn）：切片171 手工对齐的字段没有持久化，重生成时被冲掉（QA17 MF-2）；给 [类型映射生成器](../../tools/contract-gen/src/type_map.rs) 的 `OverrideDef` 增加 `request_fields`/`response_fields` 后按 HEAD 逐项持久化，重生成后与 HEAD 语义 diff 只剩 confidence（exact→manual-override）。
-- 重新生成：`scripts/type-map.ps1` → 348 paths / 192 request+response / 6 request_only / 147 unmatched / 30 manual overrides（`-Check` up to date）；`scripts/contract.ps1` → 315 endpoints / 348 service codes / 311 covered / 348 type mappings。
+- 重新生成：类型映射生成器 → 348 paths / 192 request+response / 6 request_only / 147 unmatched / 30 manual overrides（检查结果为 up to date）；契约生成器 → 315 endpoints / 348 service codes / 311 covered / 348 type mappings。
 - 未修（非缺陷）：`admin/getVersion` 仍无客户端类（运维面自定义响应，不映射）。

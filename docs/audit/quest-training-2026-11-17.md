@@ -34,7 +34,7 @@
 5. 强制结束本轮拥有的隔离服务，保存原始 WAL，以空快照副本启动并实际重放 **26 条记录**。52 个分区逐值一致；dnExt 仅 `sync.refreshGate.v` 不同，其余隐藏业务状态一致。该字段是进程内 PlayerState.version 的缓存门控，重启重算不是持久业务事实（见 sync_refresh.rs）。
 6. 使用本机原旧构建生成 **11 条真实旧 WAL**，覆盖重复槽位、空白名字、普通关隐藏标记、坏缓存数量旧解释、训练场旧 START/FINISH。新实现恢复后 **53 个分区完全一致**，没有把旧首通按新胜负规则撤销。
 7. 实际正常关停写入状态库检查点，分别记录 seq=27／53 分区和 seq=30／4 个脏分区，再次启动后核对全量玩家状态。训练场 pending 在登录时间从 1794888000 变为 1794888060 后仍按开战快照解密，首通成功发 200；再次检查点恢复后进度和余额保留。重开前后仍仅进程缓存版本号变化。
-8. 受影响服务 `cargo build -p dtnext-bin` 通过。交付构建 SHA256 为 `e2baf80b2aaf6355f6ab5732e1b3fb1c4cc4506a7dac92658c4e6866cef1ebe8`。完整请求与 26 条 WAL 批次使用前一契约一致构建 `965e56358da3`，最终仅追加余额溢出预检；受影响拒绝与成功首通、检查点恢复均使用交付构建复验。领域隔离生成／检查通过，最终全量 `contract.ps1 -Check`（含并发新增后的 347 条清单）及 `type-map.ps1 -Check` 通过，修改范围的 diff 空白检查通过。
+8. 受影响服务 `cargo build -p dtnext-bin` 通过。交付构建 SHA256 为 `e2baf80b2aaf6355f6ab5732e1b3fb1c4cc4506a7dac92658c4e6866cef1ebe8`。完整请求与 26 条 WAL 批次使用前一契约一致构建 `965e56358da3`，最终仅追加余额溢出预检；受影响拒绝与成功首通、检查点恢复均使用交付构建复验。领域隔离生成／检查通过，最终全量契约检查（含并发新增后的 347 条清单）及类型映射检查通过，修改范围的 diff 空白检查通过。
 
 证据入口为 `final/verification.json`、`final/http-results.json`、`final/native-dto-results.json`、`final/http-raw-wal/`、`legacy/`、`final/pending-key-facts.json` 和 `final/environment-restored.json`。完整 HTTP 快照不含公开 dnExt；隐藏分区仅通过本地管理面读取核验。
 

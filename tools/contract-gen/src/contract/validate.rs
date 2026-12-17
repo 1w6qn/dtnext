@@ -765,7 +765,7 @@ pub(super) fn validate_types(rows: &[Row], type_map: &TypeMapFile) -> Result<()>
         }
         let Some(entry) = lookup.get(row.path.as_str()) else {
             bail!(
-                "endpoint {} has no client type mapping (run scripts/type-map.ps1, or mark \"type_source\": \"internal\")",
+                "endpoint {} has no client type mapping (run cargo xtask contract type-map, or mark \"type_source\": \"internal\")",
                 row.path
             );
         };

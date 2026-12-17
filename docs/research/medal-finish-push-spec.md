@@ -89,7 +89,7 @@
   { "name": "push_message", "wire": "pushMessage", "kind": "json", "source": "compat" }
   ```
 - `check_response_layout`（`main.rs:1133-1192`）只校验 `source=client` 的字段；`source=compat` 的 push_message 不需要 type-map 条目（现有两条先例即如此）。
-- 契约计数不变：端点数/服务码数/覆盖数/type mapping 数都不受影响，`-Check` 应通过；生成的 `*_body` 函数多一个 `&[u8]` 参数，**每个 Shard 调用点要补一个 push 字节参数**。
+- 契约计数不变：端点数/服务码数/覆盖数/type mapping 数都不受影响，`cargo xtask contract --check` 应通过；生成的 `*_body` 函数多一个 `&[u8]` 参数，**每个 Shard 调用点要补一个 push 字节参数**。
 - 改动点数量（当前代码）：
   - 12 个 battleFinish 端点共 **18 个** `*_battle_finish_body` 调用点（含 shell/重复分支：`lib.rs:6841, 7588, 7846, 8593, 8614, 8761, 8782, 8927, 8948, 9087, 9235, 9241, 9329, 9354, 9719, 9743, 9844` 等）。
   - `/gacha/finishNormalGacha`：1 处 `lib.rs:6371`；`/building/settleManufacture`：1 处 `:17144`；`/building/workshopSynthesis`：1 处 `:17172`；`/user/checkIn`：1 处 `:18418`。
@@ -177,7 +177,7 @@
   3. WAL：op115 已记录 `slotId/charId/filterTags/tags`，重放时 `finish_normal_gacha` 会再次 `record_recruit`，但重放不推；状态回填与 live 一致（现有模式）。
   4. syncData 的 refresh 仍保留：fts 已写则不会识别为"首次点亮"，不会重复推。
 - 覆盖：2 枚；客户端效果 = 招募累计达标瞬间弹章（与官方"完成即弹"的期望一致）。
-- 契约/质量门：310/348/309/348 不变；`contract.ps1 -Check` 通过；无 tests。
+- 契约/质量门：310/348/309/348 不变；`cargo xtask contract --check` 通过；无 tests。
 
 ### Phase 2：battleFinish 的 5 个已有达成列表端点事件推（推荐，改动小）
 
@@ -212,7 +212,7 @@
 2. **Phase 1 无完成**：计数未达标 → 响应 `pushMessage` 为空/省略（按实现口径），不误弹。
 3. **Phase 2 战斗**：种子存档中某 `PassStageSome` 差一场 → `/quest/battleFinish` 首次响应含本场达成 id；重复相同 battleFinish 无 push；`log_battle_medals` 的 WAL 内容与响应 idList 一致。
 4. **WAL/重启**：SIGKILL -9 后重启，重放后状态与重启前一致，`stderr` 空，且重放路径未产生 push（检查日志无推送/客户端响应无 push——重放本身无响应，主要断言状态一致）。
-5. **契约**：`scripts/contract.ps1 -Check` 仍输出 `up to date (310 endpoints, 348 service codes, 309 covered, 348 type mappings, ...)`。
+5. **契约**：`cargo xtask contract --check` 仍输出 `up to date (310 endpoints, 348 service codes, 309 covered, 348 type mappings, ...)`。
 6. **质量门**：`cargo build --workspace --all-targets` 0 warning；无 `tests`/`#[cfg(test)]`。
 
 ### 7.2 真机验证（必须，Phase 1 完成后）
@@ -277,8 +277,8 @@
    - WAL `OP_RECRUIT_FINISH` op115 payload 保持 `{slotId,charId,filterTags,tags}`（:6329-6336），不新增字段：重放调用 `finish_normal_gacha` 确定性重算；**重放路径不发送响应、不推**。结算函数以 `fts > 0` 幂等跳过，重放不会重复点亮/重复推。
 4. `contracts/endpoints.json`
    - `/gacha/finishNormalGacha`（entry :6962-7006，`response_layout` :6987-7004）的 `fields` 在 `char_get` 与 `playerDataDelta` 之间插入：`{"name":"push_message","wire":"pushMessage","kind":"json","source":"compat"}`。
-   - 重新生成：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/contract.ps1` → `crates/dtnext-contract/src/generated.rs`；`finish_normal_gacha_body`（当前 :8407-8412）增加 `push_message: &[u8]` 参数。
-   - 预期计数不变：310 endpoints / 348 service codes / 309 covered / 348 type mappings；`RESPONSE_COUNT` 仍 259；`-Check` 通过。
+   - 重新生成：`cargo xtask contract` → `crates/dtnext-contract/src/generated.rs`；`finish_normal_gacha_body`（当前 :8407-8412）增加 `push_message: &[u8]` 参数。
+   - 预期计数不变：310 endpoints / 348 service codes / 309 covered / 348 type mappings；`RESPONSE_COUNT` 仍 259；`cargo xtask contract --check` 通过。
 5. `tmp/slice-medal-push/probe.mjs` + `tmp/slice-medal-push/NOTES.md`（探针与实施记录；NOTES 已有调研笔记，可追加）。
 
 ### 11.3 推送 JSON 与调用口径
@@ -313,7 +313,7 @@
 3. 第二次 finish / 重复请求：无 push（`fts > 0` 幂等）。
 4. 随后 syncData：不补推该章；勋章整段 canonical 逐字节稳定。
 5. SIGKILL -9 重启：状态一致（`fts` 保持）、stderr 空；WAL 重放不产生 push。
-6. 质量门：`cargo build --workspace --all-targets` 0 warning；`scripts/contract.ps1 -Check` 输出 310/348/309/348；仓库无 tests / `#[cfg(test)]`。
+6. 质量门：`cargo build --workspace --all-targets` 0 warning；`cargo xtask contract --check` 输出 310/348/309/348；仓库无 tests / `#[cfg(test)]`。
 
 ### 11.6 验收与交接
 

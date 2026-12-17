@@ -24,7 +24,7 @@ function Assert-Exit([string]$Phase) {
 }
 $matrix = & (Join-Path $PSScriptRoot 'components.ps1') $Platform
 if ($Platform -ceq 'windows-x64-gpui') {
-    . (Join-Path $PSScriptRoot '../lib/gpui-fxc.ps1')
+    . (Join-Path $PSScriptRoot 'gpui-fxc.ps1')
     Initialize-GpuiShaderCompiler
 }
 Push-Location -LiteralPath $repo

@@ -90,8 +90,8 @@ C# `PlayerCrisisV2Season.PermanentMapInfo` 具有独立的 `scoreSingle`，其�
 
 - `cargo build -p dtnext-bin --offline` 通过。
 - `cargo check --workspace --offline` 通过。
-- `scripts/type-map.ps1 -Check`：348 条映射、40 条人工映射，生成物一致。
-- `scripts/contract.ps1 -Check`：329 条现有端点声明，生成物一致；本次续修没有增加声明。
+- 类型映射检查：348 条映射、40 条人工映射，生成物一致。
+- 契约检查：329 条现有端点声明，生成物一致；本次续修没有增加声明。
 - 本轮修改文件的 `git diff --check` 通过。
 - 本轮临时 Rust 探针源码全部删除，未新增持久化测试；隔离服务全部停止。
 

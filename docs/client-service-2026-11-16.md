@@ -4,21 +4,21 @@
 
 ## 从游戏外启动
 
-[独立桌面包](operations/github-release.md#windows-桌面版)可直接启动 EXE，无需 PowerShell。源码开发从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，在仓库根目录用 PowerShell 7 执行 `./dev.ps1 run gui`。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `./dev.ps1 run gui -BuildOnly -Offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
+[独立桌面包](operations/github-release.md#windows-桌面版)可直接启动 EXE，无需 PowerShell。源码开发从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，在仓库根目录执行 `cargo xtask gui`。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `cargo xtask gui --build-only --offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
 
 可从[鹰角官网下载页](https://ak.hypergryph.com/download)安装国服 PC 游戏。完整版打开后进入工具箱，按 `Ctrl+K` 搜「开始游戏」即可选择服务器与存档。程序会在后台自动检测安装目录。检测依次查看已登记安装、运行中的游戏、鹰角启动器注册信息和常见非 C 盘路径，仅接受文件完整且主程序签名有效的安装。在「设置 → 游戏安装」可查看命中结果、重新检测或选目录；同一来源命中多个安装时不会擅自选择。
 
-通过命令行启动时先正常退出游戏，在仓库根目录使用 PowerShell 7。PC 客户端需要匹配的运行时桥与代理。例如，指定内容包和种子存档后启动私服：
+客户端审计命令需要 PowerShell 7。先正常退出游戏，再在仓库根目录执行。PC 客户端需要匹配的运行时桥与代理。例如，指定内容包和种子存档后启动私服：
 
 ```powershell
-./dev.ps1 run client -Mode Private -SeedSave "<player.json>" -Package "data/pkg/<content_hash>"
+cargo xtask audit client -Mode Private -SeedSave "<player.json>" -Package "data/pkg/<content_hash>"
 ```
 
-`Private` 复用 `start-client-service.ps1`：构建服务与桥、备份配置、启动隔离服务，就绪后启动游戏。游戏端口默认 8443，管理端口默认 8444，监听本机回环；已有合适产物可追加 `-SkipBuild` 复用。
+`Private` 复用同一套服务启动脚本：构建服务与桥、备份配置、启动隔离服务，就绪后启动游戏。游戏端口默认 8443，管理端口默认 8444，监听本机回环；已有合适产物可追加 `-SkipBuild` 复用。
 
 省略 `-Package` 时优先使用 `data/resources/current.json` 指向的已发布内容包及配套配置。没有发布时从 `data/pkg` 选择最近修改的内容包。显式指定 `-Package` 可使用独立内容包。
 
-内部私服脚本 `pwsh -NoProfile -File scripts/start-client-service.ps1` 仍可用。未指定 `-SeedSave` 时，新建档使用内置初始进度；仅在需要导入指定进度时显式传入种子，不会自动读取其它仓库的个人存档。
+可通过 `cargo xtask audit service` 直接启动隔离服务。未指定 `-SeedSave` 时，新建档使用内置初始进度；仅在需要导入指定进度时显式传入种子，不会自动读取其它仓库的个人存档。
 
 ## 游戏内切换与恢复官服
 
@@ -27,10 +27,10 @@
 游戏关闭时可用：
 
 ```powershell
-./dev.ps1 run client -Mode Official
+cargo xtask audit client -Mode Official
 ```
 
-`-ConfigureOnly` 只保存下次启动使用的模式。例如 `./dev.ps1 run client -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用 F8 面板。
+`-ConfigureOnly` 只保存下次启动使用的模式。例如 `cargo xtask audit client -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用 F8 面板。
 
 ## 常用参数
 
@@ -44,20 +44,20 @@
 | `AuthMode` | 默认 `single`。用 `dev` 为同一隔离服务准备多个测试账号 |
 | `ServiceOnly` | 只启动隔离服务的游戏 API 和管理面，用于准备场景夹具 |
 | `FrozenTime` | 固定隔离服务的时间，传 Unix 秒。核对历史开放窗口时同时指定新的 `WorkDir` 和对应种子。 |
-| `AutoChessRegulationPath` | 传给 `start-client-service.ps1` 的可选 V3_1 活动表 JSON。当发布包未映射规程活动结构时，只补充服务器的规程数据，不替换客户端资源或旧盟约数据。 |
+| `AutoChessRegulationPath` | 传给 `cargo xtask audit service` 的可选 V3_1 活动表 JSON。当发布包未映射规程活动结构时，只补充服务器的规程数据，不替换客户端资源或旧盟约数据。 |
 | `EnableSaveImport` | 开启管理面的[存档导入](data/02-player-state.md#官服存档导入)。未传 `SeedSave` 时，新建档使用内置初始进度 |
 | `GameDir`、`InstallStatePath` | 匹配的游戏目录与桥安装状态 |
 | `BuildTargetDir` | 构建输出，默认 `target/client-service-build` |
 | `SkipBuild`、`ServerExe`、`BridgeDll`、`BridgeExe` | 复用指定产物 |
 
-其余参数以 `scripts/start-client.ps1` 与 `scripts/start-client-service.ps1` 的 `param` 为准。
+其余参数见[客户端脚本](../scripts/audit/start-client.ps1)和[隔离服务脚本](../scripts/audit/start-client-service.ps1)的 `param`。
 
 准备好友互操作时，可先在独立 `WorkDir` 用 `-AuthMode dev -ServiceOnly` 启动服务，调用 `New-ClientAuditSession -Uid` 为每个测试账号建立本机会话。夹具就绪后用 `Stop-ClientAuditServer` 正常停服。沿用目录、种子和时钟参数，以默认 `single` 启动 PC，主账号即为 UID `1`。需要数字发件人 UID 的线索投递可以复用这套流程。
 
 
 ## 漫游历史活动
 
-Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI 的「历史活动」页进入。直接打开历史页可运行 `./dev.ps1 run client -Mode History`。页面自动读取所选发布的活动目录。按名称或 ID 搜索，选中原版或复刻，再选择存档槽和时段。自动模式使用新槽首日或已有槽上次停留的时间，也可指定作战日或领奖期。找不到期次时可用 `-Package <目录>` 打开另一内容包。
+Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI 的「历史活动」页进入。运行 `cargo xtask gui --history` 可直接打开历史页。客户端联调也可用 `cargo xtask audit client -Mode History`，或用 `cargo xtask audit history -List` 列出期次。页面自动读取所选发布的活动目录。按名称或 ID 搜索，选中原版或复刻，再选择存档槽和时段。自动模式使用新槽首日或已有槽上次停留的时间，也可指定作战日或领奖期。找不到期次时可用 `-Package <目录>` 打开另一内容包。
 
 在「历史活动 → 已有存档」按来源、活动期次、槽名、内容哈希和上次业务时间辨认原档。默认只读查找 `run/activity-history` 和 `run/native-gui/history`，显式指定历史根目录时只查该目录。缺少原包时，点「打开本机资源」恢复或导入对应发布，返回「历史活动」会自动刷新已有存档。在外部补回文件后，点「刷新存档与原包」。时钟不可读时先检查存档占用和完整性。「选回原包」只核对期次和原档时钟，不会启动游戏或改写存档。
 
@@ -69,19 +69,19 @@ Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI �
 
 首次进入新槽，默认从当前窗口所选档位的本机服务读取拥有的干员名单。显式提供 `-MainWorkDir` 时按指定目录读取命令行私服的阵容。主档不可用时可选择初始干员。名单用于初始化旧内容包所含干员的基础养成。新槽在服务就绪时一次保存阵容和时钟，启动中断后可以用同样的选择重试。已有槽继续原进度。正常退出游戏后，启动器会停服保存并还原进入前的插件配置；游戏运行时请保持启动器打开。如果配置已被外部修改，不覆盖它。漫游不改主服存档与发布指针。
 
-漫游使用独立的本机服务和历史时钟，不修改普通私服的时钟、账号存档、社交库或支付配置。先在仓库根目录运行 `. ./scripts/env.ps1`，并准备所选期次的内容包：
+漫游使用独立的本机服务和历史时钟，不修改普通私服的时钟、账号存档、社交库或支付配置。准备所选期次的内容包，在仓库根目录运行：
 
 ```powershell
 $pkg = 'data/pkg/<content_hash>'
-cargo run --offline -p dtnext-bin -- --package $pkg --history-list
-cargo run --offline -p dtnext-bin -- --package $pkg --history-activity act29sre
+cargo xtask run --offline server --package $pkg --history-list
+cargo xtask run --offline server --package $pkg --history-activity act29sre
 ```
 
 列表按活动开始时间从新到旧排列，可查活动 ID、原作战窗口和领奖截止 Unix 秒。选中活动后默认从首日开场启动；省略日期再次启动时沿用该槽上次的历史时间。停服后可以加 `--history-day 2` 前进到第 2 个 24 小时区间，`--history-at <Unix秒>` 选择原时段内的精确时间，或加 `--history-rewards` 进入作战关停后的领奖期（没有单独领奖期的活动会拒绝）。时钟在每次启动期间固定，日常刷新和活动前置仍使用原规则。
 
 同一内容包、活动 ID 和存档槽共用 `run/activity-history/<content_hash>/act-<activity_id>/slot-<slot>` 下的独立进度。默认槽只允许向前推进；想从更早节点重玩，加 `--history-slot <新名称>`，不会覆盖原槽。可加 `--seed-save <旧存档.json>` 新建同一期的种子档，种子刷新时间不得晚于所选时刻。不同包之间不自动迁移存档。
 
-PC 客户端已安装桥时，关闭游戏后运行 `./dev.ps1 run client -Mode Private -ConfigureOnly -Port 18444`，然后手动启动匹配该期的客户端。漫游服务默认监听 `127.0.0.1:18444`；选择其他端口时，`--listen` 和上述 `-Port` 保持一致。退出客户端后可用相同命令把 `-Port` 改回普通私服端口，或按上文恢复官服。
+PC 客户端已安装桥时，关闭游戏后运行 `cargo xtask audit client -Mode Private -ConfigureOnly -Port 18444`，然后手动启动匹配该期的客户端。漫游服务默认监听 `127.0.0.1:18444`；选择其他端口时，`--listen` 和上述 `-Port` 保持一致。退出客户端后可用相同命令把 `-Port` 改回普通私服端口，或按上文恢复官服。
 
 时间表来自所选内容包，不是玩法完成度清单。已移除的旧玩法仍需规则实现及对应客户端和资源。手动分发仍可用 `--asset-profile <文件.toml>`，不能与自动匹配同时启用。
 
@@ -90,8 +90,8 @@ PC 客户端已安装桥时，关闭游戏后运行 `./dev.ps1 run client -Mode 
 加 `--history-assets windows` 启用 Windows 热更；也可按归档与客户端分别选 `android` 或 `ios`：
 
 ```powershell
-cargo run --offline -p dtnext-bin -- --package $pkg --history-activity act55side --history-assets windows
-./dev.ps1 run client -Mode Private -ConfigureOnly -Port 18444 -HistoryResources
+cargo xtask run --offline server --package $pkg --history-activity act55side --history-assets windows
+cargo xtask audit client -Mode Private -ConfigureOnly -Port 18444 -HistoryResources
 ```
 
 服务器使用 `data/resource-cache/resource-history/<Platform>/index.csv`。可用 `--history-asset-root` 指定另一份归档。自动选择只考虑同平台国服、原活动开场前七天到所选时间（领奖期不越过原作战截止）的已验证清单，且清单必须包含该活动的资源标识。已有原版只需归档一次；可通过 `--history-resource-version` 精确指定已登记版本，但不能越过所选时点。没有合适版本时明确失败，不混用其他平台、不拼接其他活动、不伪造资源。

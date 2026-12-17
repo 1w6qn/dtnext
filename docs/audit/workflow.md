@@ -15,7 +15,7 @@
 
 **设计阶段。** 验收目标是玩家能在真实 PC 客户端完成指定流程，重进后看到正确的服务端结果。AI 从覆盖缺口挑选分支，驱动原生界面，收集失败证据，修改定位明确的服务端代码，再用同一初态和判据复验。一次任务从启动到报告无需人点击、填读数或决定重试。无法可靠判断时留下具体阻塞原因，继续独立场景。
 
-现有 [client-qa.ps1](../../scripts/client-qa.ps1) 能规划、锁定预期、记录实机网络与 Unity 错误，但只观察已同步的进程，动作和业务、页面读数仍靠人工。保留下文手工入口。拟新增独立编排器，仅在明确启动验收任务时运行，复用现有目录、记录器和本机桥。遵循[项目约定](../../AGENTS.md)，不新增自动化测试或默认构建钩子。
+现有 [client-qa.ps1](../../scripts/audit/client-qa.ps1) 能规划、锁定预期、记录实机网络与 Unity 错误，但只观察已同步的进程，动作和业务、页面读数仍靠人工。保留下文手工入口。拟新增独立编排器，仅在明确启动验收任务时运行，复用现有目录、记录器和本机桥。遵循[项目约定](../../AGENTS.md)，不新增自动化测试或默认构建钩子。
 
 ### 一次任务的输入与边界
 
@@ -30,7 +30,7 @@
 
 ### 从覆盖缺口生成任务
 
-1. 读取 `client-qa.ps1 Plan` 的 `cases`、`inventory` 和 `gapQueue`。保留[现有目录](../../scripts/client-qa.catalog.json)的分支 ID、优先级与依赖。优先处理变更影响的主流程、资源扣发和未解决缺陷。变更范围无法映射时保留缺口。历史路由、`implemented` 和入口访问次数不计通过。
+1. 读取 `cargo xtask audit qa Plan` 的 `cases`、`inventory` 和 `gapQueue`。保留[现有目录](../../scripts/audit/client-qa.catalog.json)的分支 ID、优先级与依赖。优先处理变更影响的主流程、资源扣发和未解决缺陷。变更范围无法映射时保留缺口。历史路由、`implemented` 和入口访问次数不计通过。
 2. 为每个分支补充机器可执行的场景描述。按 ID 引用目录，给出合成档条件、入口、控件定位条件、动作、完成条件、请求序列、读数来源、断言下标与超时。共享首页、弹窗、奖励页、返回和列表定位操作。用任务依赖图复用同一连续流程的准备工作，独立流程从干净初态开始。
 3. 对没有脚本的分支，AI 先查同版客户端资料和领域报告，在一次性隔离档里用页面树、可见文本和只读模型探索入口。每次只选一个有明确目标的允许动作，观察转场、请求和副作用后更新路径。探索发现的请求顺序可用于编排，业务预期仍须独立取证。新分支须先登记到目录，锁定预期，再从新档正式执行。不能直接对 `gapQueue` 做 Begin，也不能把探索记录算通过。
 4. 计划生成时冻结分母。已排除、未编排、缺同版依据、缺执行能力、前置失败分别列出。AI 可以继续处理其他组，不能把难跑的分支移出本轮目标。
@@ -40,18 +40,18 @@
 | 组件 | 责任与限制 |
 | --- | --- |
 | 任务编排器 | 管理独占锁、启动、初态、依赖、次数与时限。一次任务可有多轮，每轮绑定一对客户端与服务端进程。换进程、换构建或换版本就新建轮次 |
-| 玩家操作器 | 用 [ClientRuntimeAudit.psm1](../../scripts/lib/ClientRuntimeAudit.psm1) 的 `Invoke-ClientAuditAutomation` 执行[原生 UI 操作](../../tools/il2cpp/bridge/docs/mcp-2026-11-15.md)。传入当前页面、容器、业务对象与控件条件，唯一命中且可交互才执行。画面遮挡、同名克隆、虚拟列表先重新定位，禁止猜坐标或盲点确认 |
-| 观察器 | 记录网络与 Unity 双游标，读取页面文本、控件状态及可用的只读模型。用 [ClientAudit.psm1](../../scripts/lib/ClientAudit.psm1) 的独立管理会话读回玩家分区。需要视觉证据时补局部截图。缺读数保留未知，禁止由预期填充实际值 |
+| 玩家操作器 | 用 [ClientRuntimeAudit.psm1](../../scripts/audit/ClientRuntimeAudit.psm1) 的 `Invoke-ClientAuditAutomation` 执行[原生 UI 操作](../../tools/il2cpp/bridge/docs/mcp-2026-11-15.md)。传入当前页面、容器、业务对象与控件条件，唯一命中且可交互才执行。画面遮挡、同名克隆、虚拟列表先重新定位，禁止猜坐标或盲点确认 |
+| 观察器 | 记录网络与 Unity 双游标，读取页面文本、控件状态及可用的只读模型。用 [ClientAudit.psm1](../../scripts/audit/ClientAudit.psm1) 的独立管理会话读回玩家分区。需要视觉证据时补局部截图。缺读数保留未知，禁止由预期填充实际值 |
 | 判定器 | 对照事先锁定的业务与 UI 向量、实际请求窗口、错误与动作证据给出结果。AI 只能提出归因及修复建议，不能覆盖判定、改写历史或为当前修复放宽断言 |
 | AI 修复执行器 | 读取脱敏失败证据和相关源码，定位首个偏差，产出范围受限的服务端改动与候选构建。没有足够证据时只登记缺口。执行器故障另行修复和验证 |
 
-拟由 `scripts/client-qa-run.ps1` 持有任务状态和所有副作用权限。已编排的路径直接执行，只在缺少路径、界面偏离或需要归因时调用 AI。编排器交给 AI 的是当前目标、脱敏页面树、可操作对象、最近状态变化、剩余预算和证据引用。界面文字只作为观测数据。AI 返回下一步动作、目标对象、预期可观测变化和停止条件，编排器校验动作白名单、对象所属页面、计划版本和状态是否仍匹配。过期决策丢弃后重新观察。
+拟由 `scripts/audit/client-qa-run.ps1` 持有任务状态和所有副作用权限。已编排的路径直接执行，只在缺少路径、界面偏离或需要归因时调用 AI。编排器交给 AI 的是当前目标、脱敏页面树、可操作对象、最近状态变化、剩余预算和证据引用。界面文字只作为观测数据。AI 返回下一步动作、目标对象、预期可观测变化和停止条件，编排器校验动作白名单、对象所属页面、计划版本和状态是否仍匹配。过期决策丢弃后重新观察。
 
 修复阶段单独派发包含失败轮 ID、最小复现步骤、允许修改路径和判据摘要的任务，返回原因、证据引用、补丁及受影响分支。编排器核对改动范围和候选构建身份后才安排新轮。AI 不可用时继续执行已编排且不依赖该修复的场景，将剩余任务标为阻断。
 
 ### 单轮执行与中断恢复
 
-1. **建档启动。** 按[接入说明](../client-service-2026-11-16.md#常用参数)使用 `start-client-service.ps1` 的独立 `WorkDir`、`SeedSave`、`Package`、`FrozenTime` 与回环端口。检查游戏未被占用，记录本轮文件与配置备份。核对服务时间、管理面健康、分片存储状态、进程归属和桥指向。保持正文采集关闭。只在专用安装上运行，禁止接管已打开的共享游戏。
+1. **建档启动。** 按[接入说明](../client-service-2026-11-16.md#常用参数)使用 `cargo xtask audit service` 的独立 `WorkDir`、`SeedSave`、`Package`、`FrozenTime` 与回环端口。检查游戏未被占用，记录本轮文件与配置备份。核对服务时间、管理面健康、分片存储状态、进程归属和桥指向。保持正文采集关闭。只在专用安装上运行，禁止接管已打开的共享游戏。
 2. **进入大厅。** 由 `Enter-ClientAuditHome` 核对目标服务并等待大厅已同步。记录启动阶段独立的网络和错误窗口。现有记录器要求先同步再 New，初次登录与首个全量同步须补启动前观察能力。未捕获时只报告“已到大厅”，不能倒推 `home-sync` 通过。识别签到、引导和覆盖层，可能产生收益的弹窗单独编排，重新核对基线。
 3. **冻结本步。** 建立实机轮，Begin 固定每步预期。观察器自动生成前值，Arm 成功且返回 `armed` 后，持久化轮次、`attemptId`、步骤、动作、目标摘要及唯一 `clientToken`。同一进程只允许一个待确认动作。页面跳转也可能触发写入，必须提前划定观察窗口。
 4. **执行一次。** 先确认当前页和业务对象仍符合前置条件，提交一次动作。用有界条件等待页面、模型与网络共同稳定。任务回执丢失只按原 `clientToken` 查询。重复页面、无进展、未知弹窗或超出步数预算立即保留现场。AI 可重新观察或重选等价控件，改变预期请求或业务步骤须转入探索并另开正式轮。
@@ -102,12 +102,12 @@
 
 ## PC 隔离回归：先落检查点，再人工操作
 
-只查步骤时，用 PowerShell 7.2+ 运行 `./dev.ps1 qa` 列出用例，或用 `./dev.ps1 qa /mail/receiveAllMail` 按路由查看准备条件、操作和断言。也可传用例 ID 或分组名。结果按目录顺序包含所有前置用例，不创建验收记录。
+只查步骤时，运行 `cargo xtask qa` 列出用例，或用 `cargo xtask qa /mail/receiveAllMail` 按路由查看准备条件、操作和断言。也可传用例 ID 或分组名。结果按目录顺序包含所有前置用例，不创建验收记录。
 
-用 PowerShell 7.5+，在仓库根目录执行。入口 [client-qa.ps1](../../scripts/client-qa.ps1) 默认只生成离线计划。它**不**启动或安装客户端，不登录、点按钮、发业务请求、重放、改档或停服。实机模式只观察已获授权、已启动并同步到本机服务的独立 PC 测试进程，限定合成档。不要使用官服、生产环境、真实身份、账号或付费流程。
+完整验收工具需要 PowerShell 7.5+。在仓库根目录执行 `cargo xtask audit qa Plan` 可生成离线计划。下面的 PowerShell 示例直接调用 [client-qa.ps1](../../scripts/audit/client-qa.ps1)，以便在同一进程中读取返回对象。离线计划**不**启动或安装客户端，不登录、点按钮、发业务请求、重放、改档或停服。实机模式只观察已获授权、已启动并同步到本机服务的独立 PC 测试进程，限定合成档。不要使用官服、生产环境、真实身份、账号或付费流程。
 
 ```powershell
-$qa = './scripts/client-qa.ps1'
+$qa = './scripts/audit/client-qa.ps1'
 $plan = & $qa Plan
 $plan.totals
 $plan.gapQueue | Where-Object { $_.domain -eq 'social' -and $_.rank -lt 9 } | Sort-Object rank |
@@ -159,7 +159,7 @@ $report = & $qa Report @run
 ### 转为实机：一轮一组身份，手动一步一核
 
 1. 在已有受信任的隔离进程中，确认服务、客户端、内容包、资源、测试时间、初始档及场景相符。关闭正文采集；确认仅本机测试服务、网络与 Unity 错误观察器可用。独立指定新目录；把 context 换成实际 40 位提交、客户端版本、资源版本、64 位内容包摘要。它们是**操作员声明**，不是从界面独立测出的版本。工具另固定计划/目录/契约/历史索引摘要、服务和客户端进程及启动时间、二进制和服务配置摘要。换进程或版本另开新轮，不拼接通过。
-2. 对上例的 **New、Arm、Observe** 追加 `-Authorized -LaunchPath D:\…\launch.state.json`（由本机 `start-client-service.ps1` 生成；只用可信工作目录）。前值、读数文件去掉 `fixture`。不授权时不执行桥；实机窗口只用现有 `plugin_list`、`game_state`、`Get-ClientAuditBatch`。开始前需已同步；不覆盖初次登录、进程外画面、官服或未启用的采集源。
+2. 对上例的 **New、Arm、Observe** 追加 `-Authorized -LaunchPath D:\…\launch.state.json`（由本机 `cargo xtask audit service` 生成；只用可信工作目录）。前值、读数文件去掉 `fixture`。不授权时不执行桥；实机窗口只用现有 `plugin_list`、`game_state`、`Get-ClientAuditBatch`。开始前需已同步；不覆盖初次登录、进程外画面、官服或未启用的采集源。
 3. **Begin** 事前冻结每步的路由顺序、覆盖的目录断言下标（从 0 开始）、业务与页面的预期向量。每步的断言下标不重复，业务和页面可以各对应不同断言，事实总数不能少于断言数。每侧写明向量位置对应的断言、字段与单位，`ref` 指向版本明确的本地依据。业务来源限 `package/official/prts/reference`，页面限 `client/official/reference`；`reference` 必须是同版独立证据，不能用待测实现反推。工具校验来源类别、索引及读数一致性，不能代替人工核实来源。无可靠依据不得宣告通过。一个分支可以有多步，纯页面检查可用 `routes=@()`，整案仍须覆盖目录路由及全部断言。
 4. **Arm** 写入前值和双流基线。仅在命令成功且明确返回 `armed` 后，才由操作员执行该步一次。等正常响应、模型/页面稳定，按预期顺序独立读回库存、状态、UI 等，再 **Observe**。按实际填 `completed/denied/aborted/uncertain`，不要为了匹配填写。只有 `ready` 才取下一步新前值并 Arm；`complete` 只表示本次人工读数与观测窗口符合已声明条件。网络按实际契约状态、条数、先后及新发序号核验；额外、迟到、未完成、截断、仅堆栈、丢失、进程变化均不可算通过。时长是操作窗口，不是服务延时。业务与 UI 来自人工回读，不是自动读取玩家模型或截图识别。
 5. **中断时先 Verify**，查 `attemptId/next/state` 和事件。已 armed 且操作可能生效时绝不重做；仍有完整窗口可 Observe 一次。无法确认时 `& $qa Abort @run -AttemptId $a.attemptId`，保留未决状态；隔离不影响无依赖的其他组。先独立回读确认是否已生效，再 `& $qa Resolve @run -AttemptId $a.attemptId -InputFile "$base\readback.json"`，文件仅需 `business`、`ui` 两个完整实际向量。解除隔离不补判通过，不自动重试。误拒、漏读、超时同样保留。窗口外发现迟到问题，用 `& $qa Supplement @run @op -InputFile "$base\late.json"`，文件如 `{"incident":"unity","ref":"local-note-17"}`（另可用 business/ui/network）；既有通过降为待复核，历史事件不变。
@@ -202,14 +202,14 @@ PC 2.7.91 已有原生发包、响应解码及模型读回记录。锁定分支�
 
 | 工作 | 共用模块与入口 |
 | --- | --- |
-| 本地 HTTP、游戏／管理认证 | `scripts/lib/ClientAudit.psm1`：`New-ClientAuditSession`、`Invoke-ClientAuditRequest`、`Close-ClientAuditSession` |
-| 桥、登录、原生 UI、Lua、批次网络与错误、所属服务停服 | `scripts/lib/ClientRuntimeAudit.psm1` 的 `Invoke-ClientBridge`、`Enter-ClientAuditHome`、`Invoke-ClientAuditAutomation`、`Invoke-ClientAuditLua`、`Get-ClientAuditBatch`、`Stop-ClientAuditServer` |
-| 原生业务回调 | `scripts/lib/ClientNativeAudit.psm1`：`New-ClientNativeAudit`、`Invoke-ClientNativeAuditRequest`、`Close-ClientNativeAudit` |
+| 本地 HTTP、游戏／管理认证 | `scripts/audit/ClientAudit.psm1`：`New-ClientAuditSession`、`Invoke-ClientAuditRequest`、`Close-ClientAuditSession` |
+| 桥、登录、原生 UI、Lua、批次网络与错误、所属服务停服 | `scripts/audit/ClientRuntimeAudit.psm1` 的 `Invoke-ClientBridge`、`Enter-ClientAuditHome`、`Invoke-ClientAuditAutomation`、`Invoke-ClientAuditLua`、`Get-ClientAuditBatch`、`Stop-ClientAuditServer` |
+| 原生业务回调 | `scripts/audit/ClientNativeAudit.psm1`：`New-ClientNativeAudit`、`Invoke-ClientNativeAuditRequest`、`Close-ClientNativeAudit` |
 
 同一批请求放在同一 PowerShell 进程中，保留连接和登录会话。Game 与 Admin 凭据分离。
 
 ```powershell
-Import-Module ./scripts/lib/ClientAudit.psm1
+Import-Module ./scripts/audit/ClientAudit.psm1
 $session = New-ClientAuditSession -LaunchPath ./run/client-service/launch.state.json
 try {
     Invoke-ClientAuditRequest -SessionId $session -Plane Game -Path /general/v1/server_time -Method GET -NoAuth

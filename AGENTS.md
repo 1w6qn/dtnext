@@ -20,7 +20,7 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 - 同一会话已读且未变化的材料直接复用；先用 `rg -n` 定位，再读取有关函数／段落。常规工具输出约 1000–2000 tokens，完整证据落盘，只回传结论、失败项和路径。
 - 独立读取可批处理；依赖操作、写入及恢复按顺序执行。子任务传最小必要上下文，独立任务优先 `fork_turns="none"`；委派后复用结论，主代理负责集成。
 - 一批相关修复集中处理；生成、构建和部署仅在需要对应产物时执行，已有结果直接复用。出现新失败或改动时，只补查受影响部分。
-- 用户明确要求审计或客户端联调时，按需查阅 [审计执行流程](docs/audit/workflow.md)；其中的检查按本轮目标裁剪，不默认逐路由或整域回归。操作复用 `scripts/lib/ClientAudit.psm1` 的连接和认证会话，该共用工具结束时保留。
+- 用户明确要求审计或客户端联调时，按需查阅 [审计执行流程](docs/audit/workflow.md)；其中的检查按本轮目标裁剪，不默认逐路由或整域回归。操作复用 `scripts/audit/ClientAudit.psm1` 的连接和认证会话，该共用工具结束时保留。
 - 发现异常先查看当前状态与最小差异，再修复／继续；已经成功或可能已生效的写请求不整段重放。最终回复只写结果、提交哈希和必要限制，报告仅在任务要求时整理。
 
 ## Git 提交
@@ -43,19 +43,19 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 
 ## 按需构建与检查
 
-在仓库根目录用 PowerShell 7+ 运行 [dev.ps1](dev.ps1)。`./dev.ps1 help` 列出任务和可运行工具。构建脚本通过 `scripts/env.ps1` 使用 `tmp/rust` 下的本地 Rust 工具链，本机 MinGW 链接器路径在 `.cargo/config.toml`，换机器时先核对路径。
+在仓库根目录运行 [cargo xtask](tools/xtask/src/main.rs)。`cargo xtask help` 列出任务和工具。入口由系统 Cargo 编译，Windows 主工作区优先使用 `tmp/rust` 下的 GNU 工具链，GPUI 使用 MSVC。换机器时先核对 `.cargo/config.toml` 的 MinGW 链接器路径。
 
 ```powershell
-./dev.ps1 check -Plan                  # 预览相对 HEAD 的改动及未跟踪文件涉及的检查
-./dev.ps1 check dtnext-rules server    # 仅检查指定包或工具，也可传源码文件路径
-./dev.ps1 build -ServerOnly            # 只构建服务端，去掉 -ServerOnly 构建主工作区
-./dev.ps1 build -Release               # release 工作区构建
-./dev.ps1 run data-package --help      # 按工具目录构建并运行，后续参数交给工具
+cargo xtask check --plan                  # 预览相对 HEAD 的改动及未跟踪文件涉及的检查
+cargo xtask check dtnext-rules server    # 仅检查指定包或工具，也可传源码文件路径
+cargo xtask build --server-only            # 只构建服务端，去掉 --server-only 构建主工作区
+cargo xtask build --release               # release 工作区构建
+cargo xtask run data-package --help      # 按工具目录构建并运行，后续参数交给工具
 ```
 
-`check` 未指定目标时读取本地改动，合并同一工作区的 Cargo 包，分别处理独立工具、GPUI、契约一致性、验收目录和 PowerShell 语法。根 Cargo 清单、锁文件或链接配置变更会选中主工作区。参数 `-Offline` 禁用 Cargo 联网。工作树含其他任务的改动时显式指定本轮目标。检查不启动客户端，按路由查手工验收步骤见[审计流程](docs/audit/workflow.md#pc-隔离回归先落检查点再人工操作)。
+`check` 未指定目标时读取本地改动，合并同一工作区的 Cargo 包，分别处理独立工具、GPUI、契约一致性、验收目录和 PowerShell 语法。根 Cargo 清单、锁文件或链接配置变更会选中主工作区。参数 `--offline` 禁用 Cargo 联网。工作树含其他任务的改动时显式指定本轮目标。检查不启动客户端，按路由查手工验收步骤见[审计流程](docs/audit/workflow.md#pc-隔离回归先落检查点再人工操作)。
 
-直接调用 Cargo 前先执行 `. ./scripts/env.ps1`。开发构建仅保留工作区代码的调试行号，需要查看局部变量时在构建前设置 `$env:CARGO_PROFILE_DEV_DEBUG = '2'`。避免无关的全仓格式化。
+专项审计和发布使用 `cargo xtask audit` 和 `cargo xtask release`，需要 PowerShell。开发构建仅保留工作区代码的调试行号，需要查看局部变量时在构建前设置 `$env:CARGO_PROFILE_DEV_DEBUG = '2'`。避免无关的全仓格式化。
 
 **本项目不新增自动化测试**（约定见 `docs/design.md` 开头）。默认只审阅本轮差异；文档、注释和格式调整不触发构建。确需确认编译时，仅对受影响 crate 做一次检查或构建，已有成功结果直接复用。
 
@@ -66,12 +66,12 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 修改端点时编辑 `contracts/` 中对应清单，并更新处理分支；`crates/dtnext-contract/src/generated.rs` 由生成器维护。
 
 ```powershell
-./dev.ps1 contract         # 重新生成
-./dev.ps1 contract -Check  # 按需核对生成文件
-./dev.ps1 contract -Report # 按需查看覆盖情况
+cargo xtask contract         # 重新生成
+cargo xtask contract --check  # 按需核对生成文件
+cargo xtask contract --report # 按需查看覆盖情况
 ```
 
-客户端类型映射来自外部反编译树；修改该映射时使用 `scripts/type-map.ps1 -Reference <目录>`（或设置 `ARKNIGHTS_REF`），并核对 `contracts/type-overrides.json` 中的人工覆盖。
+客户端类型映射来自外部反编译树；修改该映射时使用 `cargo xtask contract type-map --reference <目录>`（或设置 `ARKNIGHTS_REF`），并核对 `contracts/type-overrides.json` 中的人工覆盖。
 
 ## Subagent routing
 

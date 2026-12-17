@@ -79,7 +79,7 @@ function Get-ClientQaPlan {
     if ($spec.version -ne 3) { throw '需复核新版契约清单结构。' }
     Assert-QaStrings $spec.files 'contracts/endpoints.json:files'
     $index = Read-QaSource "$root/docs/audit/client-route-index.csv"
-    $catalog = Read-QaSource "$root/scripts/client-qa.catalog.json"
+    $catalog = Read-QaSource "$PSScriptRoot/client-qa.catalog.json"
     $book = $catalog.text | ConvertFrom-Json
     if ($book.version -ne 1 -or $book.cases -isnot [array] -or !$book.cases.Count) { throw '客户端用例目录为空或版本不符。' }
 

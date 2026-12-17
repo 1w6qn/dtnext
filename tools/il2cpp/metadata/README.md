@@ -6,7 +6,7 @@
 的类型名与方法代码 RVA。
 
 进程内功能由 [il2cpp-bridge](../bridge/README.md) 维护。离线查询和导出不需要启动游戏。
-示例在仓库根目录的 PowerShell 7 中执行，直接调用 Cargo 前先运行 `. ./scripts/env.ps1`。
+在仓库根目录运行以下命令。
 
 支持 **v29 和 v31 元数据文件**。本地 PC 样本为 v29，只有 v29 支持配套 x64 DLL 离线绑定。v31 已用自建样例核对表结构，尚未拿到真实 v31 文件。读取 v31 时请省略 `--dll` 并清空 `IL2CPP_DLL` 环境变量。
 
@@ -16,32 +16,32 @@
 
 ```powershell
 # 默认读取官方客户端路径，也可以用 --metadata 或 IL2CPP_METADATA 指定
-cargo run -q -p il2cpp-metadata -- info
-cargo run -q -p il2cpp-metadata -- sections
-cargo run -q -p il2cpp-metadata -- images
-cargo run -q -p il2cpp-metadata -- types --filter PlayerData --limit 20
-cargo run -q -p il2cpp-metadata -- type Torappu.PlayerData
-cargo run -q -p il2cpp-metadata -- type Torappu.PlayerData --json
-cargo run -q -p il2cpp-metadata -- methods --type Torappu.PlayerData --filter Init
-cargo run -q -p il2cpp-metadata -- fields --type Torappu.PlayerData --filter m_
-cargo run -q -p il2cpp-metadata -- strings --filter IL2CPP --limit 20
-cargo run -q -p il2cpp-metadata -- dump --out tmp/types.json --limit 2000
+cargo xtask run il2cpp-metadata info
+cargo xtask run il2cpp-metadata sections
+cargo xtask run il2cpp-metadata images
+cargo xtask run il2cpp-metadata types --filter PlayerData --limit 20
+cargo xtask run il2cpp-metadata type Torappu.PlayerData
+cargo xtask run il2cpp-metadata type Torappu.PlayerData --json
+cargo xtask run il2cpp-metadata methods --type Torappu.PlayerData --filter Init
+cargo xtask run il2cpp-metadata fields --type Torappu.PlayerData --filter m_
+cargo xtask run il2cpp-metadata strings --filter IL2CPP --limit 20
+cargo xtask run il2cpp-metadata dump --out tmp/types.json --limit 2000
 
 # 绑定二进制（--dll 或 IL2CPP_DLL），额外输出字段偏移、类型名、方法 RVA
 $dll = "D:\Game\Hypergryph Launcher\games\Arknights\GameAssembly.dll"
-cargo run -q -p il2cpp-metadata -- registrations --dll $dll
-cargo run -q -p il2cpp-metadata -- type Torappu.PlayerData --dll $dll
+cargo xtask run il2cpp-metadata registrations --dll $dll
+cargo xtask run il2cpp-metadata type Torappu.PlayerData --dll $dll
 
 # 导出表：进程内桥注入后要用的 il2cpp C API
-cargo run -q -p il2cpp-metadata -- exports --dll $dll --filter il2cpp_ --limit 10
-cargo run -q -p il2cpp-metadata -- api --dll $dll        # 35 个桥 API 是否齐全
+cargo xtask run il2cpp-metadata exports --dll $dll --filter il2cpp_ --limit 10
+cargo xtask run il2cpp-metadata api --dll $dll        # 35 个桥 API 是否齐全
 
 # 用同一构建的元数据与 DLL 核对覆盖率、导出和查询结果
-./dev.ps1 run il2cpp-metadata coverage --dll $dll --json > tmp/coverage.json
-./dev.ps1 run il2cpp-metadata coverage --dll $dll --profile tools/il2cpp/bridge/model-members.json --baseline tmp/coverage.json --json
-./dev.ps1 run il2cpp-metadata dump --dll $dll --out tmp/bound.json
-./dev.ps1 run il2cpp-metadata find-fields --contains UITextSlider --dll $dll
-./dev.ps1 run il2cpp-metadata find-returns --contains PlayerData --dll $dll --json
+cargo xtask run il2cpp-metadata coverage --dll $dll --json > tmp/coverage.json
+cargo xtask run il2cpp-metadata coverage --dll $dll --profile tools/il2cpp/bridge/model-members.json --baseline tmp/coverage.json --json
+cargo xtask run il2cpp-metadata dump --dll $dll --out tmp/bound.json
+cargo xtask run il2cpp-metadata find-fields --contains UITextSlider --dll $dll
+cargo xtask run il2cpp-metadata find-returns --contains PlayerData --dll $dll --json
 ```
 
 离线命令接受 `--json`。使用 `dump` 时文档写入指定文件，标准输出为导出摘要。
@@ -53,13 +53,13 @@ Windows 专用的 `runtime` 仅提供文本输出。
 下列命令默认只读取元数据。末行的类型名筛选还需要同一构建的 DLL。
 
 ```powershell
-./dev.ps1 run il2cpp-metadata stats --limit 10
-./dev.ps1 run il2cpp-metadata stats --by namespace --image Assembly-CSharp.dll --namespace Torappu --json
-./dev.ps1 run il2cpp-metadata types --image mscorlib.dll --filter System.String
-./dev.ps1 run il2cpp-metadata properties --type System.String --filter Length --json
-./dev.ps1 run il2cpp-metadata events --image Assembly-CSharp.dll --filter transition
-./dev.ps1 run il2cpp-metadata parameters --type System.String --method Substring
-./dev.ps1 run il2cpp-metadata parameters --type System.String --contains int --dll $dll --limit 10 --json
+cargo xtask run il2cpp-metadata stats --limit 10
+cargo xtask run il2cpp-metadata stats --by namespace --image Assembly-CSharp.dll --namespace Torappu --json
+cargo xtask run il2cpp-metadata types --image mscorlib.dll --filter System.String
+cargo xtask run il2cpp-metadata properties --type System.String --filter Length --json
+cargo xtask run il2cpp-metadata events --image Assembly-CSharp.dll --filter transition
+cargo xtask run il2cpp-metadata parameters --type System.String --method Substring
+cargo xtask run il2cpp-metadata parameters --type System.String --contains int --dll $dll --limit 10 --json
 ```
 
 `stats` 按镜像分组，`--by namespace` 则在每个镜像下按命名空间分组。组按类型数降序排列。`total` 是匹配组数，`totals` 汇总全部匹配组的类型、字段、方法、参数、属性和事件。`--offset` 和 `--limit` 只影响 `items`，`--limit 0` 只看总数。
@@ -78,18 +78,18 @@ Windows 专用的 `runtime` 仅提供文本输出。
 以下示例在仓库根目录执行。`$dll` 见上文，`$oldDat` 和 `$oldDll` 是上一个构建配套的文件。`--metadata` 指定当前构建。
 
 ```powershell
-./dev.ps1 run il2cpp-metadata generics --image mscorlib.dll --limit 5
-./dev.ps1 run il2cpp-metadata inheritance --type System.Exception --limit 10
-./dev.ps1 run il2cpp-metadata nested --type System.String
-./dev.ps1 run il2cpp-metadata interfaces --type System.String --dll $dll
-./dev.ps1 run il2cpp-metadata references --type System.String --dll $dll --limit 10
-./dev.ps1 run il2cpp-metadata dependencies --image Assembly-CSharp.dll
-./dev.ps1 run il2cpp-metadata enums --type System.DayOfWeek --json
-./dev.ps1 run il2cpp-metadata defaults --type System.DayOfWeek --filter Sunday
-./dev.ps1 run il2cpp-metadata attributes --type System.String --limit 3
-./dev.ps1 run il2cpp-metadata signature --type System.String --method Substring --params int,int --returns string --dll $dll
-./dev.ps1 run il2cpp-metadata diff --baseline $oldDat --baseline-dll $oldDll --dll $dll --json
-./dev.ps1 run il2cpp-metadata schema-diff --baseline $oldDat --type System.String
+cargo xtask run il2cpp-metadata generics --image mscorlib.dll --limit 5
+cargo xtask run il2cpp-metadata inheritance --type System.Exception --limit 10
+cargo xtask run il2cpp-metadata nested --type System.String
+cargo xtask run il2cpp-metadata interfaces --type System.String --dll $dll
+cargo xtask run il2cpp-metadata references --type System.String --dll $dll --limit 10
+cargo xtask run il2cpp-metadata dependencies --image Assembly-CSharp.dll
+cargo xtask run il2cpp-metadata enums --type System.DayOfWeek --json
+cargo xtask run il2cpp-metadata defaults --type System.DayOfWeek --filter Sunday
+cargo xtask run il2cpp-metadata attributes --type System.String --limit 3
+cargo xtask run il2cpp-metadata signature --type System.String --method Substring --params int,int --returns string --dll $dll
+cargo xtask run il2cpp-metadata diff --baseline $oldDat --baseline-dll $oldDll --dll $dll --json
+cargo xtask run il2cpp-metadata schema-diff --baseline $oldDat --type System.String
 ```
 
 - `generics` 输出类型或方法泛型参数及约束。`inheritance` 与 `nested` 展开上下层关系，返回方向和深度。`interfaces` 显示直接接口及实现者。`dependencies` 支持查看程序集引用和被引用关系。
@@ -102,9 +102,9 @@ Windows 专用的 `runtime` 仅提供文本输出。
 
 ```powershell
 @('stats --limit 0', 'enums --type System.DayOfWeek', '["properties","--type","System.String"]') |
-  ./dev.ps1 run il2cpp-metadata batch --json
-./dev.ps1 run il2cpp-metadata batch --input tmp/queries.txt --dll $dll --json
-./dev.ps1 run il2cpp-metadata shell --dll $dll
+  cargo xtask run il2cpp-metadata batch --json
+cargo xtask run il2cpp-metadata batch --input tmp/queries.txt --dll $dll --json
+cargo xtask run il2cpp-metadata shell --dll $dll
 ```
 
 每行一条离线查询或 JSON 字符串数组。忽略空行和以 `#` 开头的行。只在启动时指定输入、DLL 和索引目录，整个会话共享同一份解析结果。`batch --json` 输出按行号排列的数组，每项带 `line` 和 `result`。失败项另有 `error`，其余行继续，存在失败时进程以非零状态退出。`shell` 支持唯一命令前缀、`help`、`complete 前缀`、`history`、`!编号`、`exit`。Windows 交互终端还支持 Tab 补全和上下键历史。历史只在会话内保存。
@@ -112,13 +112,13 @@ Windows 专用的 `runtime` 仅提供文本输出。
 ## 导出、索引和诊断
 
 ```powershell
-./dev.ps1 run il2cpp-metadata export --kind all --image mscorlib.dll --namespace System --out tmp/system.html --progress
-./dev.ps1 run il2cpp-metadata export --kind field --out tmp/fields.csv
-./dev.ps1 run il2cpp-metadata export --kind method --filter Substring --out tmp/methods.md
-./dev.ps1 run il2cpp-metadata export --out tmp/types.jsonl
-./dev.ps1 run il2cpp-metadata cache --cache-dir tmp/metadata-index --json
-./dev.ps1 run il2cpp-metadata type System.String --cache-dir tmp/metadata-index
-./dev.ps1 run il2cpp-metadata diagnose --limit 20 --json
+cargo xtask run il2cpp-metadata export --kind all --image mscorlib.dll --namespace System --out tmp/system.html --progress
+cargo xtask run il2cpp-metadata export --kind field --out tmp/fields.csv
+cargo xtask run il2cpp-metadata export --kind method --filter Substring --out tmp/methods.md
+cargo xtask run il2cpp-metadata export --out tmp/types.jsonl
+cargo xtask run il2cpp-metadata cache --cache-dir tmp/metadata-index --json
+cargo xtask run il2cpp-metadata type System.String --cache-dir tmp/metadata-index
+cargo xtask run il2cpp-metadata diagnose --limit 20 --json
 ```
 
 `export` 默认每个类型一行，`--kind` 可选 `type`、`field`、`method`、`property`、`event`、`parameter` 或 `all`。`--limit` 限制导出的记录数。按后缀识别格式，或指定 `--format csv|markdown|jsonl|html`。已有文件需要 `--overwrite`。HTML 内嵌本次导出的记录，支持搜索、组合筛选、分页和按所属类型查看成员。完整绑定信息仍用 `dump --dll`。两种导出均支持 `--progress`，进度及当前进程内存写入标准错误，内存统计支持 Windows 和 Linux。

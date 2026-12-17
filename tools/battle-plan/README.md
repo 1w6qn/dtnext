@@ -13,8 +13,7 @@
 **命令行**：在主仓库根目录用 PowerShell 7，复用主工作区的工具链与构建目录。已有本地依赖时可加 `--offline`。
 
 ```powershell
-. ./scripts/env.ps1
-cargo build --locked -p dtnext-planner --bin dtnext-planner
+cargo xtask build battle-plan
 $p = Join-Path $PWD 'target/debug/dtnext-planner.exe'
 $resource = @('--resources','data/resources','--cache','data/resource-cache/bundles')
 # 缓存覆盖不足时，可加同版本本机游戏安装目录：

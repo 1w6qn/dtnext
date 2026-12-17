@@ -50,7 +50,7 @@ WAL 追加失败会标记该 writer 故障，后续 checked 提交拒绝继续�
 4. **迟到／崩溃窗口**：真实 WalWriter 构造源已提交助战 outbox、目标已日结并领过 81 宿舍信用的状态；次日恢复投递后目标仅重开 20，今天次数保持 0、昨日次数为 1、receipt=1、源队列清空。补领后 181→201，重复为空。另一 fixture 构造目标已收礼但源未 ack，恢复仅确认一次，源 120、目标礼物 1、receipt 1，没有重复发奖。
 5. **真实 HTTP WAL**：最终批次产生 45 条真实记录（shard0=23、shard1=22），从 base_seq=0 的状态库强杀恢复。三账号共 **159 分区业务值一致**；原始逐值比较有三处且仅三处 `dnExt.sync.refreshGate.v` 缓存版本差异，未把它写成原始完全相等。强杀后的文件复制有 shard0/state.redb 锁冲突；实际 WAL 文件均保留，基线完整内容另有 `final/initial.json`，没有把不完整库副本当作恢复证据。
 6. **检查点与冷启**：正常 Ctrl+C 后离线库与恢复后状态 **159 分区原始逐值全等**。日界领取后再落检查点冷启，159 分区业务值仍相等；原始差异仍仅三处上述内部缓存版本号，奖励未重新开启。
-7. **构建／契约**：最终 `cargo build -p dtnext-bin -p dtnext-shard --bin dtnext --example tmp_social_gaps --target-dir target/social-gaps-build`、contract/type-map `-Check`、受影响文件 `git diff --check` 通过。未新增自动化测试；临时手工探针／fixture 源码和临时脚本在验收结束删除，公共审计工具保留。
+7. **构建／契约**：最终 `cargo build -p dtnext-bin -p dtnext-shard --bin dtnext --example tmp_social_gaps --target-dir target/social-gaps-build`、契约与类型映射检查、受影响文件 `git diff --check` 通过。未新增自动化测试；临时手工探针／fixture 源码和临时脚本在验收结束删除，公共审计工具保留。
 
 汇总及精确指纹见 [verification.json](../../run/client-service/social-gaps-2026-11-16/verification.json)。最终批次主要证据：`final-run/http-progress.json`、`battle-edges.json`、`next-day.json`、`wal-equality.json`、`checkpoint-equality.json`、`cold-equality.json`、`committed-before-ack.json`；迟到投递见根目录 `late-delivery-final.json`，数值／边界见 `rules-final.json`、`rule-edges-final.json`。同目录较早批次保留，不混算最终构建覆盖。
 

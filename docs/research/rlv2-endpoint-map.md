@@ -202,7 +202,7 @@ createGame -> chooseInitialRelic -> chooseInitialRecruitSet -> activeRecruitTick
 
 ## 4 串行实现顺序建议
 
-约束：每条路由都要同步改 contracts/endpoints.json、crates/dtnext-contract/src/generated.rs、crates/dtnext-net 的 Handler+分发、crates/dtnext-shard（WAL op 与 dispatch）、crates/dtnext-rules；这些文件被所有切片共用，且当前另有 rlv2 迷雾/交互端点调研任务在并行。必须串行、每片完成即跑 contract.ps1 -Check 与探针，再开下一片。WAL 下一个可用 op 为 226（persist.rs:1220-1244，当前最大 225）。
+约束：每条路由都要同步改 contracts/endpoints.json、crates/dtnext-contract/src/generated.rs、crates/dtnext-net 的 Handler+分发、crates/dtnext-shard（WAL op 与 dispatch）、crates/dtnext-rules；这些文件被所有切片共用，且当前另有 rlv2 迷雾/交互端点调研任务在并行。必须串行、每片完成即跑 `cargo xtask contract --check` 与探针，再开下一片。WAL 下一个可用 op 为 226（persist.rs:1220-1244，当前最大 225）。
 
 | 顺序 | 切片 | 路由 | 关键实现点 | 完成判据 |
 | --- | --- | --- | --- | --- |

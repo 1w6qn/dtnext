@@ -303,7 +303,7 @@
 - 修正 ④ `Sbv2FinishQuest`：`quest.complete` 精确匹配参数（去掉 `starts_with("参数_")` 前缀推断；内容数据无 `mainline3c_*` 这样的子任务）。
 - 修正 ⑤ `Sbv3QuestFinish`：见「细节 24」questLine 映射（原实现直接判 `quest.complete` 是否含任务 id，官方档只有 line id ⇒ 永远不亮）。
 - 新增 ⑥ `Sbv3DeployBuilding`（2_10，1 枚）：见「细节 24」。
-- 回归：真实档 1190 枚零差异（唯一变更 `medal_player_joingame_06`）、官方真实抓包 `1002.json` 勋章分区逐字节不变且 `medal_sandbox_1_09` 保持已达成；`cd /d D:\develop\DoctorateNext && .\scripts\env.ps1; cargo build --release -p dtnext-bin` 后 54 断言全绿；contract 310/348/309/348。
+- 回归：真实档 1190 枚零差异（唯一变更 `medal_player_joingame_06`）、官方真实抓包 `1002.json` 勋章分区逐字节不变且 `medal_sandbox_1_09` 保持已达成；`cargo build --release -p dtnext-bin` 后 54 断言全绿；contract 310/348/309/348。
 - 教训：真实档 `fts>0` 冻结会把错误的回算口径完全隐藏（真实档 Sbv2 分区为空、10 枚已达成），必须用「带真进度的官方抓包 / 参考存档 + 删条目重算」才能暴露；`docs/audit/mission.md` 的语义描述必须与代码同步，否则下一轮还会照着旧口径修。
 - 未验证：`Sbv3DeployBuilding` 依赖 itemId 命名约定而非内容表 trapType；`Sbv2CatchAnimal` 是否应去重（同一动物多节点重复捕获）；`challenge.best.day` 与「当前挑战局天数」取 max 在跨局场景是否等价（无真机验证）。
 

@@ -4,23 +4,23 @@ DoctorateNext 是用 Rust 编写的明日方舟（Arknights）本机工具箱和
 
 ## 快速开始
 
-在仓库根目录用 PowerShell 7+ 运行[开发入口](dev.ps1)。脚本使用 `tmp/rust` 下的工具链，换机器时核对[环境脚本](scripts/env.ps1)和 [MinGW 路径](.cargo/config.toml)。
+安装 Rust 后，在仓库根目录运行 [cargo xtask](tools/xtask/src/main.rs)。Windows 主工作区优先使用 `tmp/rust` 下的 GNU 工具链，换机器时请核对 [MinGW 路径](.cargo/config.toml)。
 
-```powershell
-./dev.ps1 run
+```sh
+cargo xtask run
 ```
 
 默认增量构建并启动服务端，加载[开发配置](config/dtnext.toml)。游戏 API 监听 `127.0.0.1:8443`，[管理控制台](http://127.0.0.1:8444/console)凭据在 `run/admin-token`，分片日志与状态库在 `run/logs`。
 
 默认使用最小玩家状态。联调时可在配置中设置 `package` 和 `seed_save`，或直接指定[内容包](docs/resource-updates.md)和[存档](docs/data/02-player-state.md#官服存档导入)。
 
-```powershell
-./dev.ps1 run server --package "data/pkg/<content_hash>" --seed-save "<player.json>"
+```sh
+cargo xtask run server --package "data/pkg/<content_hash>" --seed-save "<player.json>"
 ```
 
 ## Windows 桌面与 PC 客户端
 
-完整解压[独立桌面包](docs/operations/github-release.md#windows-桌面版)，双击 `start-gui.vbs` 或直接打开 `target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe`，运行无需 PowerShell。源码仓库的 [start-gui.vbs](start-gui.vbs) 在缺少 EXE 时通过 PowerShell 构建。完整版先打开工具箱；管理版只提供管理功能。首次编译、游戏安装和资源准备见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
+完整解压[独立桌面包](docs/operations/github-release.md#windows-桌面版)，双击 `start-gui.vbs` 或直接打开 `target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe`，运行无需 PowerShell。源码仓库的 [start-gui.vbs](start-gui.vbs) 在缺少 EXE 时通过 `cargo xtask gui --build-only` 构建。完整版先打开工具箱；管理版只提供管理功能。首次编译、游戏安装和资源准备见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
 
 | 想做什么 | 从工具箱进入 |
 | --- | --- |
@@ -31,6 +31,6 @@ DoctorateNext 是用 Rust 编写的明日方舟（Arknights）本机工具箱和
 
 ## 代码导航
 
-`./dev.ps1 help` 列出任务和工具，`./dev.ps1 check -Plan` 预览本地改动对应的检查项。
+`cargo xtask help` 列出任务和工具，`cargo xtask check --plan` 预览本地改动对应的检查项。
 
 [源码与工具](docs/README.md#常用代码定位) · [分层架构](docs/design.md#2-分层架构) · [开发约定](AGENTS.md#按需构建与检查) · [配置说明](docs/configuration.md) · [文档导航](docs/README.md)

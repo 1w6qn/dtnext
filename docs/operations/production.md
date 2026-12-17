@@ -7,11 +7,11 @@
 从仓库根目录运行：
 
 ```powershell
-pwsh -NoProfile -File scripts/build.ps1 -Production
-# 已缓存锁定依赖时，可追加 -Offline
+cargo xtask build --production
+# 已缓存锁定依赖时，可追加 --offline
 ```
 
-仅构建 `dtnext` 和 `data-package`，使用锁定依赖并打印真实产物路径、字节数及 SHA-256。默认在 `target/production/`（跨目标或设置 `CARGO_TARGET_DIR` 时看实际输出）。部署一对来自同一次构建的产物。其他平台可使用：
+仅构建 `dtnext` 和 `data-package`，使用锁定依赖并打印真实产物路径、字节数及 SHA-256。默认在 `target/production/`（跨目标或设置 `CARGO_TARGET_DIR` 时看实际输出）。部署一对来自同一次构建的产物。等价的 Cargo 构建命令为：
 
 ```sh
 cargo build --locked --profile production -p dtnext-bin -p data-package

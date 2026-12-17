@@ -24,11 +24,10 @@
 构建命令（仓库根目录 PowerShell）：
 
 ```powershell
-. ./scripts/env.ps1
 cargo build -p dtnext-bin --target-dir target/save-repair-build
 ```
 
-未新增自动化测试。使用临时诊断 CLI、隔离进程和 `scripts/lib/ClientAudit.psm1` 的复用连接／鉴权会话执行手工核验，证据保存在忽略目录 `tmp/save-repair-2026-11-17/`。
+未新增自动化测试。使用临时诊断 CLI、隔离进程和 `scripts/audit/ClientAudit.psm1` 的复用连接／鉴权会话执行手工核验，证据保存在忽略目录 `tmp/save-repair-2026-11-17/`。
 
 | 检查 | 观察结果 | 证据 |
 | --- | --- | --- |

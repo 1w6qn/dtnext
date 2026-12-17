@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $here '../../../../scripts/lib/ClientUninstall.ps1')
+. (Join-Path $here '../ClientUninstall.ps1')
 $stateFile = Join-Path $here 'install.state.json'
 $backupDir = Join-Path $here 'backup'
 $plan = Get-ClientUninstallPlan $stateFile $backupDir $GameDir -Bridge

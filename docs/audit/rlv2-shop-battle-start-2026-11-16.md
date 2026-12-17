@@ -67,8 +67,8 @@
   ：22/22 + 1/1 通过。
 - `cargo test -p dtnext-contract --test rlv2_shop_contract`：1/1 通过。
 - `cargo check -p dtnext-shard -p dtnext-net --all-targets`：通过。
-- `scripts/contract.ps1 -Check`：335 endpoints / 348 service codes / 328 covered。
-- `scripts/type-map.ps1 -Check`：348 paths / 45 manual overrides / up to date。
+- 契约检查：335 endpoints / 348 service codes / 328 covered。
+- 类型映射检查：348 paths / 45 manual overrides / up to date。
 
 ## 剩余 WEAK
 

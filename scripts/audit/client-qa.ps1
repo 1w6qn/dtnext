@@ -13,10 +13,10 @@ param(
 
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
-. "$PSScriptRoot/lib/client-qa-journal.ps1"
-. "$PSScriptRoot/lib/client-qa-capture.ps1"
-. "$PSScriptRoot/lib/client-qa-report.ps1"
-Import-Module "$PSScriptRoot/lib/ClientQaCoverage.psm1"
+. "$PSScriptRoot/client-qa-journal.ps1"
+. "$PSScriptRoot/client-qa-capture.ps1"
+. "$PSScriptRoot/client-qa-report.ps1"
+Import-Module "$PSScriptRoot/ClientQaCoverage.psm1"
 if ($Action -eq 'Plan') { return Get-ClientQaPlan }
 
 function Read-Context {
@@ -174,7 +174,7 @@ function Invoke-Step {
 }
 
 $Root=Get-LocalPath $Root
-if ($LaunchPath) { Import-Module "$PSScriptRoot/lib/ClientRuntimeAudit.psm1" }
+if ($LaunchPath) { Import-Module "$PSScriptRoot/ClientRuntimeAudit.psm1" }
 if ($Action -eq 'New') {
     if ([IO.Directory]::Exists($Root)) { throw '目录已存在。请用新目录，或 Verify/Report 恢复旧轮。' }
     $plan=Get-ClientQaPlan

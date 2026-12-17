@@ -16,7 +16,7 @@
 
 ## 生成链
 
-按[契约生成命令](../../AGENTS.md#契约生成)运行 `scripts/contract.ps1`。`tools/contract-gen` 合并各域清单，检查方法与路径组合的唯一性及客户端类型，排序后生成 `crates/dtnext-contract/src/generated.rs`。仅在更新客户端类型映射时，才需要通过 `scripts/type-map.ps1` 调用 `contract-gen type-map` 读取外部反编译目录。
+按[契约生成命令](../../AGENTS.md#契约生成)运行 `cargo xtask contract`。`tools/contract-gen` 合并各域清单，检查方法与路径组合的唯一性及客户端类型，排序后生成 `crates/dtnext-contract/src/generated.rs`。更新客户端类型映射时，用 `cargo xtask contract type-map --reference <目录>` 读取外部反编译目录。
 
 ## 请求体与路由
 

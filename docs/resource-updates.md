@@ -51,7 +51,6 @@ data-package inspect-installed --game-dir "<Windows 游戏目录>"
 在仓库根目录执行：
 
 ```powershell
-. ./scripts/env.ps1
 cargo build -p data-package -p dtnext-bin
 
 # schema 是构建输入，不从不明地址自动下载。指定匹配客户端版本的 schema JSON 目录。
@@ -251,7 +250,7 @@ dtnext --asset-profile data/resource-cache/resource-history/profiles/android-cn-
 
 在测试配置顶层设置 `version_test_account_dir = "D:/develop/DoctorateNext/run/version-test"`，保留 `[resource_update]`，使用本机回环监听和 `auth_mode = "single"`。将测试配置另存于日常配置之外。不使用 `seed_save`、独立 `package`、混合资源或真实支付。启动时选当前已验证发布，也可用 `--resource-release <发布 ID>` 固定到历史发布；该发布必须包含同版本内容包。
 
-服务启动时按发布 ID 分隔玩家、社交和配置数据库。桌面版首次打开且没有存档库清单时，默认选中「满配测试」共享槽。可在界面切换到普通档，也可用 `scripts/start-gpui.ps1 -Maxed:$false` 或直接启动前设置 `DTNEXT_GUI_MAXED=0` 选择普通开局。已有清单以保存的选择为准。
+服务启动时按发布 ID 分隔玩家、社交和配置数据库。桌面版首次打开且没有存档库清单时，默认选中「满配测试」共享槽。可在界面切换到普通档，也可用 `cargo xtask gui --no-maxed` 或直接启动前设置 `DTNEXT_GUI_MAXED=0` 选择普通开局。已有清单以保存的选择为准。
 
 新建满配档按所选发布的实际内容包初始化，在私有分区记录内容哈希。同一共享槽跨发布沿用存档，启动时补齐解锁进度；内容哈希变化时追加缺少的可获取干员、升变职业和模组，不重置已有培养、装备选择、货币、材料或对局记录，不删除其他版本的干员。变更由所属分片写入 WAL。普通档不受影响。旧测试档和导入到测试槽的存档沿用原有解锁行为，未带托管标记时不追加干员、职业或模组。
 

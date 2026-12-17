@@ -792,7 +792,7 @@ fn render(manifest: &ServiceCodeManifest, scan: &Scan, overrides: &OverrideFile)
         note: "Path->type candidates derived from client class-name conventions; method bodies are \
                stubbed by Cpp2Il so call sites carry no literals. ground_truth holds the rare \
                BindToResponse<T>(\"path\") bindings used to measure the heuristic. Do not hand-edit: \
-               run scripts/type-map.ps1 against the reference tree."
+               run cargo xtask contract type-map against the reference tree."
             .to_string(),
         stats,
         ground_truth: scan.binds.clone(),

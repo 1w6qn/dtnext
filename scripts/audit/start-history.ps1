@@ -12,7 +12,7 @@ param(
     [ValidateRange(0,366)][int]$Day, [switch]$Rewards
 )
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'lib/ClientLaunch.psm1') -Scope Local
+Import-Module (Join-Path $PSScriptRoot 'ClientLaunch.psm1') -Scope Local
 function Get-DesktopClientVersion([string]$GameDir) {
     $path = Join-Path $GameDir 'Arknights_Data/globalgamemanagers'
     if ((Get-Item -LiteralPath $path).Length -gt 16MB) { throw '无法识别游戏版本。' }
@@ -24,13 +24,16 @@ function Get-DesktopClientVersion([string]$GameDir) {
     if ($versions.Count -ne 1) { throw '无法识别唯一的游戏版本，已取消私服启动。' }
     return $versions[0]
 }
-$repo = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not ($List -or $CheckActivity -or $EnterActivity -or $VerifyActivityService)) {
-    $gpui = @{ History = $true }
+    $gpui = @('xtask','gui','--history')
     foreach ($key in @('GameDir','InstallStatePath','Package','ServerExe','AssetRoot','HistoryRoot','MainWorkDir','StartupTimeoutSeconds')) {
-        if ($PSBoundParameters.ContainsKey($key)) { $gpui[$key] = $PSBoundParameters[$key] }
+        if ($PSBoundParameters.ContainsKey($key)) {
+            $flag = ($key -creplace '([a-z])([A-Z])','$1-$2').ToLowerInvariant()
+            $gpui += @("--$flag", $PSBoundParameters[$key])
+        }
     }
-    & (Join-Path $PSScriptRoot 'start-gpui.ps1') @gpui
+    & cargo @gpui
     exit $LASTEXITCODE
 }
 if (-not $AssetRoot) { $AssetRoot = Join-Path $repo 'data/resource-cache/resource-history' }
@@ -45,7 +48,7 @@ if (-not $ServerExe) {
 }
 if (-not $ServerExe) { throw '找不到 dtnext.exe，请先构建 dtnext-bin。' }
 $ServerExe = (Resolve-Path -LiteralPath $ServerExe).Path
-. (Join-Path $PSScriptRoot 'lib/content-package.ps1')
+. (Join-Path $PSScriptRoot 'content-package.ps1')
 if (-not $Package) { $Package = Get-CurrentHistoryContentPackage $repo }
 if (-not $Package) { throw '找不到内容包，请先准备资源或用 -Package 指定内容包。' }
 $Package = (Resolve-Path -LiteralPath $Package).Path

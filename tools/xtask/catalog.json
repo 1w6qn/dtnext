@@ -1,0 +1,13 @@
+[
+  {"id":"server","package":"dtnext-bin","windows":"target/debug/dtnext.exe","unix":"bin/dtnext","desktop":true,"service":true},
+  {"id":"data-package","package":"data-package","windows":"target/debug/data-package.exe","unix":"bin/data-package","desktop":true,"service":true},
+  {"id":"base-plan","package":"dtnext-base-plan","windows":"target/debug/dtnext-base-plan.exe","unix":"bin/dtnext-base-plan","desktop":true,"service":true},
+  {"id":"battle-plan","package":"dtnext-planner","windows":"target/debug/dtnext-planner.exe","unix":"bin/dtnext-planner","desktop":true},
+  {"id":"bench","package":"dtnext-bench","windows":"target/debug/dtnext-bench.exe","unix":"bin/dtnext-bench"},
+  {"id":"apk-build","package":"apk-build","windows":"target/debug/apk-build.exe","unix":"bin/apk-build"},
+  {"id":"contract-gen","package":"contract-gen","windows":"target/debug/contract-gen.exe","unix":"bin/contract-gen"},
+  {"id":"il2cpp-metadata","package":"il2cpp-metadata","windows":"target/debug/il2cpp-metadata.exe","unix":"bin/il2cpp-metadata"},
+  {"id":"bridge-cli","package":"il2cpp-bridge","windows":"target/debug/il2cpp-bridge.exe","desktop":true},
+  {"id":"bridge-dll","package":"il2cpp-bridge","windows":"target/debug/il2cpp_bridge.dll","desktop":true,"checkHelp":false},
+  {"id":"gui","package":"dtnext-gpui","windows":"target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe","desktop":true,"checkHelp":false}
+]

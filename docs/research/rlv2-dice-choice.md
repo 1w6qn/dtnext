@@ -301,7 +301,7 @@ REROLL 后的 response494（同一 index `e_57`）：
 
 ### 6.1 S（约 1 个切片，净增 180-280 行）
 
-- `contracts/endpoints.json` 增加 `rlv2/diceChoice`：request `RoguelikeDiceChoiceRequest`，response `RoguelikeDiceChoiceResponse`，envelope `delta`，body 一个 `choice:string,required`，response_layout 仅 `playerDataDelta`（+可选 `pushMessage`）；跑 `scripts/contract.ps1` 重新生成。
+- `contracts/endpoints.json` 增加 `rlv2/diceChoice`：request `RoguelikeDiceChoiceRequest`，response `RoguelikeDiceChoiceResponse`，envelope `delta`，body 一个 `choice:string,required`，response_layout 仅 `playerDataDelta`（+可选 `pushMessage`）；跑 `cargo xtask contract` 重新生成。
 - `crates/dtnext-rules/src/rlv2.rs`：新增 `dice_choice()`：
   - 找 pending[0] 的 DICE；`LEAVE` 与 `REROLL` 分支；
   - REROLL：校验 `rerollCount>0`、`module.dice.count>0`；`count-1`；旧 result push 到 `_history`；同组重投；同 index；`rerollCount-1`；状态保持 `PENDING`；

@@ -291,41 +291,41 @@ TOP 遗留（按优先级）：
    - `/reslock/lockConsumable` → `ItemRepoReslockConsumableRequest/Response`（delta）；
    - `/templateTrap/setTrapSquad` → `SetTemplateTrapRequest/SetTemplateTrapResponse`（delta），并显式列出 `trapDomainId/trapSquad` 字段（类在 `Torappu.UI.TemplateTrap/` 子目录，生成器只解析根协议类，类名对了但字段为空）；
    - `/performanceStory/startStory` → request `PerformanceStoryRequest`（响应类在 2.7.71 CS 树不存在，保持 null）。
-3. QA17 发现重生成回归（MF-2）：切片171 手工对齐的 12 条 `/user/*` 映射没有持久化到 overrides，全量重生成后被冲掉（4 条变 null、6 条 `fields=[]`、`checkIn`/`login` 字段错乱）。修法不是回退文件（回退会让 `type-map -Check` 失败），而是给 [类型映射生成器](../../tools/contract-gen/src/type_map.rs) 的 `OverrideDef` 增加 `request_fields`/`response_fields`，把这 12 条字段按 HEAD 逐项持久化（confidence 记为 manual-override），重生成后与 HEAD 语义 diff 只剩 confidence 与 4 条本切片目标。
+3. QA17 发现重生成回归（MF-2）：切片171 手工对齐的 12 条 `/user/*` 映射没有持久化到 overrides，全量重生成后被冲掉（4 条变 null、6 条 `fields=[]`、`checkIn`/`login` 字段错乱）。修法不是回退文件（回退会让类型映射检查失败），而是给 [类型映射生成器](../../tools/contract-gen/src/type_map.rs) 的 `OverrideDef` 增加 `request_fields`/`response_fields`，把这 12 条字段按 HEAD 逐项持久化（confidence 记为 manual-override），重生成后与 HEAD 语义 diff 只剩 confidence 与 4 条本切片目标。
    重新生成后 type-map：348 paths / 192 request+response / 6 request_only / 147 unmatched / 30 overrides。
 
 ## 验证与边界
 
 - `tmp/s176/probe.mjs`：giveUpGame 无对局 `{result:"ok"}` 且不写档不写 WAL、有对局八节 null、二次幂等、kill -9 重放一致；`createGame→chooseInitialRelic→chooseInitialRecruitSet→giveUpGame` 全链路回归（含错误主题/难度 400 不写档、真实档 syncData 稳定）。
 - `tmp/s187/probe.mjs`：diceChoice LEAVE/REROLL（真实档零差异、mutation/reward、档位重投、8/12 面、400 边界、kill -9 重放）。
-- 回归：`tmp/s174/probe.mjs` 54/0（A45 断言已随 giveUpGame 新 wire 更新，QA17 复核确认）、`tmp/s175/probe.mjs` 19/0；`build --workspace --all-targets` 0 warning、`contract.ps1 -Check` 315 endpoints / 348 codes / 311 covered / 348 mappings、`type-map.ps1 -Check` up to date。
+- 回归：`tmp/s174/probe.mjs` 54/0（A45 断言已随 giveUpGame 新 wire 更新，QA17 复核确认）、`tmp/s175/probe.mjs` 19/0；`build --workspace --all-targets` 0 warning、契约检查 315 endpoints / 348 codes / 311 covered / 348 mappings、类型映射检查 up to date。
 - 边界：本审计已覆盖到第一百八十六切片（diceChoice）；`/rlv2/gameSettle` 与 BATTLE_SHOP 消费端点仍未实现，取证见 `docs/research/rlv2-shop-data.md`（336 行）、`docs/research/rlv2-game-settle.md`、`docs/research/rlv2-dice-choice.md`（353 行）。
 
 ## 附二：第一百七十五切片（finishEvent）落地状态
 
 - 代码：`crates/dtnext-rules/src/rlv2_map.rs`（新增 800 行，六主题 zone1 生成）+ `rlv2.rs:550` `finish_event`；`crates/dtnext-shard/src/persist.rs:1230` `OP_RLV2_FINISH_EVENT=218`、`crates/dtnext-shard/src/lib.rs:11938` worker / `:12503` 重放、`crates/dtnext-net/src/server.rs:5401` handler。
-- 契约：`contracts/endpoints.json` `/rlv2/finishEvent` `planned → implemented`、`handler:"rlv2-finish-event"`、response_layout 只有 `playerDataDelta`；重生成 `generated.rs` 后 `contract.ps1 -Check` = 315 endpoints / 348 codes / **312 covered** / 348 mappings。
+- 契约：`contracts/endpoints.json` `/rlv2/finishEvent` `planned → implemented`、`handler:"rlv2-finish-event"`、response_layout 只有 `playerDataDelta`；重生成 `generated.rs` 后契约检查 = 315 endpoints / 348 codes / **312 covered** / 348 mappings。
 - 探针：`tmp/s177/probe.mjs` **158 断言 / 0 FAIL**（六主题 wire 形状、列高/类型/边界、WAL op218 重放、kill -9 前后 zone 逐字节一致、真实档 syncData 零差异、finishEvent p50 0.4ms）；回归 `tmp/s176` 51/0、`tmp/s174` 54/0。
 - 已知偏差与后续切片：`record`/`module`/`innerMission`/`population.cost` 未写（细节 5、R10）；rogue_3 预测与迷雾推进：`confirmPredict` 已由第一百七十六切片实现（见附三），`module.vision`/shadow 已由第一百八十三切片实现（见附八）；`createGame` 未生成 `GAME_INIT_MODE_RELIC`（CHALLENGE 首项缺口，D1）；`gameSettle`/`moveTo`/战斗闭环仍为 planned。
 
 ## 附三：第一百七十六切片（confirmPredict）落地状态
 
 - 代码：`crates/dtnext-rules/src/rlv2.rs` `confirm_predict`（无局/无 PREDICT 双 400、只写 `current.player`）+ `crates/dtnext-shard/src/persist.rs:1232` `OP_RLV2_CONFIRM_PREDICT=219`、`crates/dtnext-shard/src/lib.rs:11969` worker / 重放、`crates/dtnext-net/src/server.rs:5415` handler。
-- 契约：`contracts/endpoints.json` 新增 `/rlv2/confirmPredict`（`surface:"generic"`、body optional-object 空字段、response_layout 只有 `playerDataDelta`）；重生成 `generated.rs` 后 `contract.ps1 -Check` = 316 endpoints / 348 codes / **312 covered** / 348 mappings。
+- 契约：`contracts/endpoints.json` 新增 `/rlv2/confirmPredict`（`surface:"generic"`、body optional-object 空字段、response_layout 只有 `playerDataDelta`）；重生成 `generated.rs` 后契约检查 = 316 endpoints / 348 codes / **312 covered** / 348 mappings。
 - 探针：`tmp/s178/probe.mjs` **43 断言 / 0 FAIL**（无局 400 不写 WAL、rogue_3 全链 delta 只含 `current.player`、其余节逐字节不变、二次 400、两处 kill -9 重放、rogue_2 无 PREDICT 400、p50 0.26ms/p95 0.33ms）；回归 `tmp/s177` 158/0、`tmp/s176` 51/0、`tmp/s174` 54/0。
 - 后续：`/rlv2/moveTo`、`/rlv2/moveAndBattleStart`、`/rlv2/battleFinish`、`/rlv2/chooseBattleReward`、`/rlv2/finishBattleReward`、`/rlv2/gameSettle` 仍为 planned；战斗闭环调研见 `docs/research/rlv2-combat-loop.md`（进行中）。
 
 ## 附四：第一百七十七切片（moveAndBattleStart / battleFinish）落地状态
 
 - 代码：`crates/dtnext-rules/src/rlv2.rs` 新增 `move_and_battle_start`、`battle_finish_with_data`、`battle_finish`、`apply_battle_exp` 与 `next_event_index`/`set_event_seq`（`dnExt["rlv2","eventSeq"]`；`create_game`/`finish_event` 同步改）；`crates/dtnext-shard/src/persist.rs` 新增 `OP_RLV2_MOVE_AND_BATTLE_START=220`/`OP_RLV2_BATTLE_FINISH=221`，`crates/dtnext-shard/src/lib.rs` worker 与重放臂；`crates/dtnext-net/src/server.rs` 新增 `Handler::Rlv2MoveAndBattleStart`/`Handler::Rlv2BattleFinish`。
-- 契约：`contracts/endpoints.json` 两条 `planned→implemented`（`/rlv2/moveAndBattleStart` response_layout = 顶层 `battleId` + `playerDataDelta`；`/rlv2/battleFinish` 只有 `playerDataDelta`，body `data` required）；重生成后 `contract.ps1 -Check` = 318 endpoints / 348 codes / **314 covered** / 348 mappings。
+- 契约：`contracts/endpoints.json` 两条 `planned→implemented`（`/rlv2/moveAndBattleStart` response_layout = 顶层 `battleId` + `playerDataDelta`；`/rlv2/battleFinish` 只有 `playerDataDelta`，body `data` required）；重生成后契约检查 = 318 endpoints / 348 codes / **314 covered** / 348 mappings。
 - 探针：`tmp/s179/probe.mjs` **90 断言 / 0 FAIL**（真实档零差异、三星/二星/败三分支、错误路径、op220/op221 两处 kill -9 重放、p50 0.7/0.9ms）；回归 `tmp/s177` 158/0（C4 已按事件创建计数修正）、`tmp/s178` 43/0、`tmp/s176` 51/0、`tmp/s174` 54/0；build all-targets/release 0 warning。
 - 后续：`chooseBattleReward`/`finishBattleReward`（奖励组生成 + `map` 展开 + `show` 语义）、`moveTo`/SCENE/BATTLE_SHOP（证据见 `docs/research/rlv2-move-scene.md`）、`gameSettle`（`GAME_SETTLE` 收尾与结算页）。
 
 ## 附五：第一百七十八切片（chooseBattleReward / finishBattleReward）落地状态
 
 - 代码：`crates/dtnext-rules/src/rlv2.rs` 新增 `choose_battle_reward`、`finish_battle_reward` 与发奖分发表（`roguelike_item_type`/`grant_reward_item`/`gain_recruit_ticket`/`add_inventory_relic`/`consumable_add`；全部以 `rlv2.current` 为上下文，背包/骰子/胶囊写兄弟节）；`crates/dtnext-shard/src/persist.rs` 新增 `OP_RLV2_CHOOSE_BATTLE_REWARD=222`/`OP_RLV2_FINISH_BATTLE_REWARD=223`，`crates/dtnext-shard/src/lib.rs` worker 与重放臂；`crates/dtnext-net/src/server.rs` 新增两个 handler。
-- 契约：`contracts/endpoints.json` 新增 `/rlv2/chooseBattleReward`（body `index/sub` required）与 `/rlv2/finishBattleReward`（空 body），`planned→implemented`；重生成后 `contract.ps1 -Check` = 320 endpoints / 348 codes / **316 covered** / 348 mappings。
+- 契约：`contracts/endpoints.json` 新增 `/rlv2/chooseBattleReward`（body `index/sub` required）与 `/rlv2/finishBattleReward`（空 body），`planned→implemented`；重生成后契约检查 = 320 endpoints / 348 codes / **316 covered** / 348 mappings。
 - 探针：`tmp/s181/probe.mjs` **36 断言 / 0 FAIL**（9 组奖励逐组、券/钥匙/骰子/HP 夹取、二次 finish 400、op222 kill -9 重放、两次 sync 逐字节相同、p50 0.34ms/p95 0.49ms）；回归 s179 90/0、s178 43/0、s177 158/0、s176 51/0、s174 54/0。
 - 后续：奖励**生成**（分组/金币/概率/`show`）待回调；`moveTo` 与层推进（含 finishBattleReward 的层终点分支）证据见 `docs/research/rlv2-move-scene.md`（367 行）；`gameSettle` 仍 planned。
 
@@ -369,7 +369,7 @@ TOP 遗留（按优先级）：
 ### 阶段2：`/rlv2/gameSettle` 接网
 
 - 代码：`crates/dtnext-rules/src/rlv2.rs` `give_up_game`（:537，对局中放弃写 `record.brief` + `GAME_SETTLE` pending）与 `battle_finish`（:1768，失败/终战写 `GAME_SETTLE`+`detailStr`、:1750-1754 局内计数）、`crates/dtnext-rules/src/rlv2_settle.rs`（`build_detail_str` :439、`run_counter_add` :1011）；`crates/dtnext-shard/src/persist.rs` `OP_RLV2_GAME_SETTLE=230`；`lib.rs` 变体/dispatch/worker :12423/重放 :13257/`take_delta_part_with_forced` :21809；`crates/dtnext-net/src/server.rs` handler :5551。
-- 契约：`contracts/endpoints.json` 新增 `/rlv2/gameSettle`（`surface:"generic"`、body 空对象、response_layout `game`/`outer`/`playerDataDelta`）；重生成后 `contract.ps1 -Check` = **327 endpoints / 348 codes / 322 covered / 348 mappings**（gameSettle 不在客户端 `ServiceCode.cs`，不计 covered，与 createGame/giveUpGame 同）。
+- 契约：`contracts/endpoints.json` 新增 `/rlv2/gameSettle`（`surface:"generic"`、body 空对象、response_layout `game`/`outer`/`playerDataDelta`）；重生成后契约检查 = **327 endpoints / 348 codes / 322 covered / 348 mappings**（gameSettle 不在客户端 `ServiceCode.cs`，不计 covered，与 createGame/giveUpGame 同）。
 - 探针：`tmp/s186/probe.mjs` **108 断言 / 0 FAIL**（无局 400、giveUp 写 GAME_SETTLE、端点全响应形状与 forced delta、无 pending 400、battleFinish 失败/终战两阶段 crafted seed、真实档零差异、kill -9 重放 save/current 逐字节一致 4 处）；Lead 独立复跑 108/0。
 - 遗留 WEAK：见细节 17 与 R31。
 
@@ -385,7 +385,7 @@ TOP 遗留（按优先级）：
 - **助战列表**：按 PRTS 通用规则仅在初始招募阶段开放；`getTicketAssistList` 由网络层从好友与已登记社交账号读取助战资料，按内容包职业和 `MaxSquadAssistDisplayNum` 筛选。规则层还要求票 `needAssist=true`、state=1 且 `ProfessionList` 包含该职业，写入 `assistList[profession]` 的 `{orig,recruit}` 快照并保留 `needAssist` 原值。WAL op=284 冻结完整筛选结果，重放不查询社交数据。
 - **助战招募**：`recruitAssistChar` 只从票内已冻结名单中取 `recruit` 投影，校验初始招募阶段、票资格、职业、UID、干员与希望后，按内容包信赖上限置满信赖并消费对应希望；随后移除 RECRUIT、追加 troop 干员并累加 `dnExt.rlv2.run.assistRecruits`。WAL op=285 记录四个请求字段；response102 抓包的 `chars` 与 `playerDataDelta` 均已实现，`troopInstId` 保持候选值，troop 内 `instId` 使用局内序号。
 - **存票闭环**：op=286 按 `StashableTickets` 与 `GameConst.recruitStashMaxNum` 存入变体 id，关闭原票并移除对应 pending；op=287 接受原票索引或存票 id，消费一张并创建/激活新票，候选用 `record.ts` 重放。规则位于 `crates/dtnext-rules/src/rlv2/recruit.rs`，协议分发在 `crates/dtnext-net/src/server/game_modes/rlv2.rs`，分片写入与恢复在 `crates/dtnext-shard/src/rlv2.rs` / `src/replay/rlv2.rs`。
-- **剩余 WEAK**：`powerScore` 暂沿用现有社交助战路由的占位值；stash/use 没有配对抓包；真实客户端流程未回归。本轮通过 rules/shard/net 编译与 `contract.ps1 -Check`，不以编译结果替代行为验证。PRTS 证据采用集成战略通用规则页 r448680（2026-11-08），具体主题仍以内容包为准。
+- **剩余 WEAK**：`powerScore` 暂沿用现有社交助战路由的占位值；stash/use 没有配对抓包；真实客户端流程未回归。本轮通过 rules/shard/net 编译与契约检查，不以编译结果替代行为验证。PRTS 证据采用集成战略通用规则页 r448680（2026-11-08），具体主题仍以内容包为准。
 
 
 ## RL06 黑流树海局内推送

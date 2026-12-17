@@ -37,7 +37,7 @@
 
 ## 新文件放在哪里
 
-- Rust 模块按职责分目录，用 `mod`、同名子目录和 `snake_case.rs`，避免长前缀和多处 `#[path]`。跨工具脚本放 [scripts/](../scripts/)。
+- Rust 模块按职责分目录，用 `mod`、同名子目录和 `snake_case.rs`，避免长前缀和多处 `#[path]`。开发命令放 [tools/xtask/](../tools/xtask/)，[scripts/](../scripts/) 只放[审计](../scripts/audit/)和[发布](../scripts/release/)脚本。
 - 随仓配置放 [config/](../config/)，契约放 [contracts/](../contracts/)，[data/](../data/) 按[数据清单](data/01-tables.md)区分规则与生成物。`run/`、`target/`、`tmp/` 分别存放运行数据、构建产物和临时文件或本机工具链。
 - 跨组件手册放 [operations/](operations/)，工具用法放对应工具目录。同一主题只维护一份正文。新手册用小写连字符命名，不带日期，保留已有稳定入口。
 - [data/](data/) 记录格式与协议，[research/](research/) 记录机制依据，[audit/](audit/) 标明版本、日期与范围，[kb/](kb/) 存放知识库索引。一次性审计或实验文件名注明 `YYYY-MM-DD`。

@@ -411,7 +411,7 @@ M 的风险：r2/r3 的 isPerfect/earn 字段在扁平快照缺失，只能用 r
 6. finish：pending 清空、state=WAIT_MOVE、迷雾刷新不变。
 7. extraBattleInfo 路径：构造 trap_760/box 计数，exDrop 组数与 cap 符合预期；无 extra 字段时兜底 0。
 8. WAL：kill -9 后重放，rewards 与 live 一致（同 seed/同 payload）；不得重复发奖。
-9. 契约：无新端点，contract -Check 仍 310/348/309/348。
+9. 契约：无新端点，`cargo xtask contract --check` 仍 310/348/309/348。
 10. 质量门：cargo build --workspace --all-targets 0 warning；无 #[cfg(test)]/tests；stderr 空。
 
 ## 11. 未证实/风险

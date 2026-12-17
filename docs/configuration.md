@@ -9,7 +9,7 @@
 | [resources.toml](../config/resources.toml) | `data-package update / prepare`，也由主配置的 `[resource_update].config` 指定 | 更新器 TOML 所在目录 |
 | 自备资源分发配置 | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
 | [外部支付配置](operations/external-pay.md) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
-| PC 启动器生成的 `dtnext.client.toml` | `scripts/start-client-service.ps1` 生成并加载；从脚本参数调整，不手改生成物 | 启动器所选工作目录 |
+| PC 启动器生成的 `dtnext.client.toml` | `cargo xtask audit service` 生成并加载；从启动参数调整，不手改生成物 | 启动器所选工作目录 |
 | 客户端的 `dtnext-plugins.json` | IL2CPP 桥；和服务端 TOML 独立 | 见[客户端接入](client-service-2026-11-16.md)与[桥文档](../tools/il2cpp/bridge/README.md) |
 
 顶层键放在首个 TOML 表之前。省略可选小节使用默认值，表头不能重复。主配置、日志、管理和资源更新小节拒绝未知字段。修改后重启生效，独立历史档的时间保持不变。

@@ -72,7 +72,7 @@
 
 遵守 `docs/design.md` 的无自动化测试约定，没有新增持久化测试。
 使用临时 Rust example 加载真实内容包、构造最小状态并打印前后结果，人工核对后删除。
-运行命令：`cargo run -q -p dtnext-rules --example mission_semantics_probe`（先加载 `scripts/env.ps1`）。
+运行命令：`cargo run -q -p dtnext-rules --example mission_semantics_probe`（使用项目本地工具链）。
 
 | 场景 | 修前 | 修后 |
 | --- | --- | --- |
@@ -105,7 +105,7 @@
 ### CHAR 奖励与新号/历史组补充核验
 
 独立临时 harness 直接引用当前三个 crate 并加载同一真实内容包，未修改共享测试或生产 fixture。
-运行前使用 `scripts/env.ps1` 指向既有项目内 CARGO_HOME / RUSTUP_HOME / TEMP；
+运行前将 CARGO_HOME / RUSTUP_HOME / TEMP 指向项目内已有目录；
 命令为 `cargo run --offline --manifest-path tmp/mission-readonly-review/Cargo.toml --target-dir target --quiet`。
 核验结束后已删除该临时目录。
 

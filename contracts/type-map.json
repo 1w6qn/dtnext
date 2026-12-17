@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "reference/arknights-2.7.71-csharp (Cpp2Il decompiled client 2.7.71)",
-  "note": "Path->type candidates derived from client class-name conventions; method bodies are stubbed by Cpp2Il so call sites carry no literals. ground_truth holds the rare BindToResponse<T>(\"path\") bindings used to measure the heuristic. Do not hand-edit: run scripts/type-map.ps1 against the reference tree.",
+  "note": "Path->type candidates derived from client class-name conventions; method bodies are stubbed by Cpp2Il so call sites carry no literals. ground_truth holds the rare BindToResponse<T>(\"path\") bindings used to measure the heuristic. Do not hand-edit: run cargo xtask contract type-map against the reference tree.",
   "stats": {
     "files": 23170,
     "classes": 24518,

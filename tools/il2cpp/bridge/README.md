@@ -36,7 +36,7 @@ Android 客户端已有 ARM64 兼容层：共享 IL2CPP/xLua 运行时、原生�
 [HGSDK 抓包说明](docs/hgsdk-capture-2026-11-15.md)。
 
 ```powershell
-cargo build -p il2cpp-bridge          # 产出 target\debug\il2cpp_bridge.dll 和 il2cpp-bridge.exe
+cargo xtask build bridge-cli          # 产出 target\debug\il2cpp_bridge.dll 和 il2cpp-bridge.exe
 cargo check -p il2cpp-bridge          # 检查桥代码能否编译
 
 # 方式一：独立宿主（不注入、不启动游戏，直接 il2cpp_init 后开管道）
@@ -558,7 +558,7 @@ ObjectTranslatorPool.Find 获取当前 Lua 状态的 translator，并使用精�
 
 ```powershell
 pwsh tools\il2cpp\bridge\loader\build.ps1     # 编出代理
-cargo build -p il2cpp-bridge                  # 编出 il2cpp_bridge.dll
+cargo xtask build bridge-cli                  # 编出 il2cpp_bridge.dll
 pwsh tools\il2cpp\bridge\loader\install.ps1 -GameDir 'D:\Game\Hypergryph Launcher\games\Arknights'
 # 启动 Arknights.exe（这次不需要启动器登录，GameAssembly.dll 约 6 秒后加载）
 target\debug\il2cpp-bridge.exe info           # -> apiCount 30, GameAssembly @ 0x7fff4e220000
@@ -681,7 +681,7 @@ il2cpp-bridge plugin-config --check .\dtnext-plugins.json
 ```
 
 校验命令与桥加载配置使用同一套规则，只输出规范化的 JSON，不连接游戏或覆盖文件。
-构建 Windows 桌面程序后，可在仓库根目录运行 `.\scripts\check-client-plugins.ps1`，它调用桌面端的只读校验任务，先检查本机校验工具是否认识当前规范，避免旧构建误报配置损坏；默认不输出配置内容。
+构建 Windows 桌面程序后，可在仓库根目录运行 `cargo xtask client-plugins`，它调用桌面端的只读校验任务，先检查本机校验工具是否认识当前规范，避免旧构建误报配置损坏；默认不输出配置内容。
 已有 v1 字段无需改名；只在明确修改设置时保存。未纳入规范的本地 Lua 包仍自行管理其配置与状态。
 
 ### 游戏内界面规范

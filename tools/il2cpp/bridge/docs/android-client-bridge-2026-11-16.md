@@ -10,7 +10,6 @@
 `android/build.py` 不下载 SDK、不重打包游戏，输出目录必须尚不存在。
 
 ```powershell
-. ./scripts/env.ps1
 rustup target add aarch64-linux-android
 
 # 准备官方 Dobby 源码，固定本次审核的版本。

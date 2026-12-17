@@ -128,8 +128,7 @@
 已构建产物位于 `target/debug/il2cpp_bridge.dll`；正常退出游戏后再运行下面的安全更新脚本。
 
 ```powershell
-. ./scripts/env.ps1
-cargo build -p il2cpp-bridge
+cargo xtask build bridge-cli
 target/debug/il2cpp-bridge.exe mcp --list-tools
 # 正常退出游戏后，保留旧 DLL 备份并更新：
 pwsh -NoProfile -File tools/il2cpp/bridge/loader/update-bridge.ps1

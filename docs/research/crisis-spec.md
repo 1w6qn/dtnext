@@ -321,14 +321,14 @@ V2 静态数据：loadCrisisV2Season() 从 data/crisisV2/<season>.json 读 {info
 
 ## 10. DoctorateNext 落地步骤（建议）
 
-1. 契约：contracts/endpoints.json 追加 18 条，字段形态参考 tower（endpoints.json:8653-8733）：method POST、envelope delta、priority 1、status 200、state implemented、source client-observed、type_source internal、service 无前导斜杠、path 带前导斜杠、body.mode optional-object、body.fields 按 §1、handler kebab-case、auth true、response_layout（delta 必有 playerDataDelta；额外字段 json/i64/bool/string）。随后 scripts/contract.ps1 重新生成 crates/dtnext-contract/src/generated.rs（当前 tower 响应 helper 例：generated.rs:7253 tower_battle_finish_body）。
+1. 契约：contracts/endpoints.json 追加 18 条，字段形态参考 tower（endpoints.json:8653-8733）：method POST、envelope delta、priority 1、status 200、state implemented、source client-observed、type_source internal、service 无前导斜杠、path 带前导斜杠、body.mode optional-object、body.fields 按 §1、handler kebab-case、auth true、response_layout（delta 必有 playerDataDelta；额外字段 json/i64/bool/string）。随后用 `cargo xtask contract` 重新生成 crates/dtnext-contract/src/generated.rs（当前 tower 响应 helper 例：generated.rs:7253 tower_battle_finish_body）。
 2. 规则层：crates/dtnext-rules/src/game_modes/crisis.rs（V1+V2 可同文件，或拆 crisis.rs/crisis_v2.rs）；lib.rs 增加 pub mod 与 pub use（现有 53 模块，lib.rs:6-57、tower 导出 :81-86）。只依赖 (Package, 只读 crisis JSON 表, PlayerState, now)；时间/UD 由调用方传；玩家状态用 state.get(&["crisis"]) / set_value 整分区读改写（tower 先例 tower.rs:488-495）。
 3. 数据层：新增 CrisisSeasonTables 只读加载器（外置 data/crisis、data/crisisV2，启动期一次加载，按 config.activities.crisisV1/V2 选季）；先例 shop 的 SHOP_DIR 外置加载（shop.rs:22、:99）与 config.shop_path（config.rs:50-52）、shard 持有注入（shard lib.rs:133-135）。V1 从 pkg 读 crisis_table SeasonInfo 校验赛季；V2 从 pkg 读 crisis_v2_table SeasonInfoDataMap/ConstData（root_record+table）。地图 JSON 缺失时行为：getInfo 返回最小体（同参考），battleStart 400，其余空响应。
 4. 分片层：ShardRequest 增 18 变体（参照 TowerBattleStart/TowerBattleFinish，lib.rs:1355-1368）；Worker 方法；WAL op 从 164 起分配（当前最大 OP=163，persist.rs 的 OP_SHOP_USE_VOUCHER_SKIN；tower 在 138-144 区间）；pendingBattle 存玩家分区（tower 先例 tower.rs:52/:769/:834-847）并在 persist.rs replay 的 match 中加臂（先例 tower 在 lib.rs:10683-10726）。
 5. 网络层：dtnext-net/src/server.rs 的 match handler 增加 18 臂，解析 dtnext_contract::request::XxxRequest、取 auth uid、转发 ShardRequest（先例 server.rs:3883-3916）；响应由 generated.rs 的 crisis_*_body 或 shard 手拼（先例 tower_plain_body lib.rs:14544-14557）。
 6. 内容导入：从参考仓库挑当前客户端版本可用赛季（V1 cc1..cc12/ccbeta 中选活动配置；V2 cc1..cc4），复制到 DN data/ 下；记录 blake3、赛季 id、来源路径。不要直接把参考实现整份 data 目录塞进仓库而不加版本说明。
 7. 经济安全：V1/V2 shop 在缺少商品定义前保持"只记录 + items 空"（与参考一致并在文档标注），或直接 result:1 fail-closed；不要顺手实现"扣 crisis 币发物品"（无价格表证据）【未确认】。
-8. 验证与提交：按 §8 的 13 条 HTTP 探针用真实存档手工验证（禁止自动化测试/测试脚本）；提交前确认 contracts 生成物与 endpoints.json 同步（scripts/contract.ps1 -Check）。
+8. 验证与提交：按 §8 的 13 条 HTTP 探针用真实存档手工验证（禁止自动化测试/测试脚本）；提交前确认 contracts 生成物与 endpoints.json 同步（`cargo xtask contract --check`）。
 
 ## 11. 未确认清单
 

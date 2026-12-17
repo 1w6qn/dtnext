@@ -83,4 +83,4 @@
 
 原始服务在副本验证期间保持离线，恢复前检查的状态文件哈希全部一致；恢复后、客户端登录前的 13 分区与原快照完全一致。最终原始客户端停在主页，`localService.synced=true`、Overlay 隐藏；登录后 12 个非 status 分区不变，status 仅更新 `lastOnlineTs`，资产未变化。独立 18543／18544 服务已正常停止。
 
-生产构建、契约生成检查、类型映射生成器 `scripts/type-map.ps1 -Reference D:/develop/DoctorateTs/reference/arknights-2.7.71-csharp -Check` 和 `git diff --check` 通过。类型映射经生成器规范化，规范化前后 JSON 语义相同。按仓库约定不新增永久自动化测试、不运行 `cargo test`；临时探针与验证脚本在结束时清理，证据保留。未提交代码。
+生产构建、契约生成检查、类型映射检查（参考目录 `D:/develop/DoctorateTs/reference/arknights-2.7.71-csharp`） 和 `git diff --check` 通过。类型映射经生成器规范化，规范化前后 JSON 语义相同。按仓库约定不新增永久自动化测试、不运行 `cargo test`；临时探针与验证脚本在结束时清理，证据保留。未提交代码。
