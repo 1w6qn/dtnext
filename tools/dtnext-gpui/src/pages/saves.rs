@@ -367,7 +367,7 @@ impl SavesPage {
 
     pub(crate) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            import_file: input(window, cx, "选择非 C 盘的存档 JSON", String::new()),
+            import_file: input(window, cx, "选择本机存档 JSON", String::new()),
             tab: SaveTab::default(),
             selected_backup: None,
             library: overview::Library::new(window, cx),

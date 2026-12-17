@@ -322,7 +322,41 @@ fn main_inner() -> Result<()> {
         .transpose()?;
     let seed = args.proof_witness.as_deref().map(read_proof).transpose()?;
     let candidate = args.proof_policy_candidate.as_deref().map(read_proof).transpose()?;
-    let user = load_snapshot(&args)?;
+    let live = args.save.as_deref() == Some(Path::new("-"));
+    let mut source = None;
+    let user = if live {
+        ensure!(
+            !args.prove_optimal && !verifying && args.compare.is_empty()
+                && !args.check_tree && !args.check_quality && args.check_seat.is_none(),
+            "在线快照只用于日常排班"
+        );
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        const WIRE_LIMIT: u64 = 260 * 1024;
+        let mut wire = Vec::new();
+        std::io::stdin().lock().take(WIRE_LIMIT + 1).read_to_end(&mut wire)?;
+        ensure!(wire.len() as u64 <= WIRE_LIMIT, "基建投影超过传输限制");
+        let envelope: serde_json::Value = dtnext_json::from_slice(&wire).context("无法读取基建快照")?;
+        ensure!(envelope["encoding"] == "gzip+base64", "基建投影编码不匹配");
+        let expected = envelope["bytes"].as_u64().context("缺少基建投影长度")?;
+        ensure!((1..=LIMIT).contains(&expected), "基建投影过大");
+        let packed = STANDARD.decode(envelope["payload"].as_str().context("缺少基建投影")?)?;
+        let mut data = Vec::new();
+        flate2::read::GzDecoder::new(packed.as_slice()).take(expected + 1).read_to_end(&mut data)?;
+        ensure!(data.len() as u64 == expected, "基建快照不完整");
+        let mut view: serde_json::Value = dtnext_json::from_slice(&data).context("无法读取基建投影")?;
+        ensure!(
+            view["schema"] == 1 && view["stateVersion"].is_u64()
+                && view["contentHash"].is_string() && view["user"]["status"]["uid"] == "1"
+                && view["user"]["building"]["roomSlots"].is_object(),
+            "基建投影与当前存档不符，请刷新后重试"
+        );
+        let user = view["user"].take();
+        source = Some((view["contentHash"].take(), view["stateVersion"].take()));
+        user
+    } else {
+        load_snapshot(&args)?
+    };
     let bytes = serde_json::to_vec(&user)?;
     let state = PlayerState::from_save_json(&bytes).context("load player state")?;
     let dir = args
@@ -330,7 +364,10 @@ fn main_inner() -> Result<()> {
         .as_deref()
         .context("planning requires --package")?;
     let package = Package::open(dir).with_context(|| format!("open {}", dir.display()))?;
-    let report = if args.compare.is_empty() {
+    if let Some((hash, _)) = &source {
+        ensure!(hash.as_str() == Some(package.content_hash.as_str()), "本机服务与所选资源版本不一致，请切换到正在使用的资源");
+    }
+    let mut report = if args.compare.is_empty() {
         let mut options = match &verification {
             Some(report) => report.configuration.clone(),
             None => load_options(args.config.as_deref(), args.preset.as_deref())?,
@@ -389,6 +426,9 @@ fn main_inner() -> Result<()> {
             &package,
         )?
     };
+    if let Some((_, version)) = source {
+        report["liveStateVersion"] = version;
+    }
     serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;
     println!();
     Ok(())

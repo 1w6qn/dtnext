@@ -1,6 +1,6 @@
 # 文档导航
 
-如何在本机启动见[项目首页](../README.md#快速开始)；修改代码前先看[开发约定](../AGENTS.md)。
+如何在本机启动见[项目首页](../README.md#怎么装)；修改代码前先看[开发约定](../AGENTS.md)。
 
 ## 使用与运维
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | 配置或部署服务 | [主配置字段](configuration.md) · [生产构建与启动](operations/production.md) · [可选的外部支付](operations/external-pay.md) |
 | 启动 PC 客户端、选存档或进入历史活动 | [客户端接入](client-service-2026-11-16.md) · [官服／私服切换](client-server-switching.md) |
-| 查找工具、固定常用入口、切换游戏和存档 | [桌面快速开始](../README.md#windows-桌面与-pc-客户端) · [桌面操作与限制](gui-design.md#windows-原生桌面控制台) |
+| 查找工具、固定常用入口、切换游戏和存档 | [桌面快速开始](../README.md#怎么玩) · [桌面操作与限制](gui-design.md#windows-原生桌面控制台) |
 | 规划一关、调整部署、复核结果 | [本机离线规划](../tools/battle-plan/README.md) · [客户端独立演习](../tools/il2cpp-bridge/docs/client-solver.md) |
 | 更新和发布游戏资源 | [资源更新、校验与回退](resource-updates.md) |
 | 构建并发布服务器与工具 | [GitHub Actions 自动构建和标签发布](operations/github-release.md) |
@@ -39,5 +39,5 @@
 
 - Rust 模块按职责分目录，用 `mod`、同名子目录和 `snake_case.rs`，避免长前缀和多处 `#[path]`。跨工具脚本放 [scripts/](../scripts/)。
 - 随仓配置放 [config/](../config/)，契约放 [contracts/](../contracts/)，[data/](../data/) 按[数据清单](data/01-tables.md)区分规则与生成物。`run/`、`target/`、`tmp/` 分别存放运行数据、构建产物和临时文件或本机工具链。
-- 跨组件手册放 [operations/](operations/)，工具用法放对应工具目录。同一主题只维护一份正文。新手册用小写连字符命名，不带日期，保留已有稳定入口。
+- 跨组件手册放 [operations/](operations/)，工具用法放对应工具目录。同一主题只维护一份正文。旧手册移入 `docs/archive/` 后运行 `./dev.ps1 docs`，自动添加归档标识和现行入口；加 `-Plan` 只预览。新手册用小写连字符命名，不带日期，保留已有稳定入口。
 - [data/](data/) 记录格式与协议，[research/](research/) 记录机制依据，[audit/](audit/) 标明版本、日期与范围，[kb/](kb/) 存放知识库索引。一次性审计或实验文件名注明 `YYYY-MM-DD`。

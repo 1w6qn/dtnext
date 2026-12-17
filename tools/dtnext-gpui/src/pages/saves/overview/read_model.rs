@@ -72,6 +72,9 @@ pub(super) struct Operator {
     pub(super) gain_time: Option<i64>,
     pub(super) skin: Option<String>,
     pub(super) current_equip: Option<String>,
+    pub(super) default_skill_index: Option<i64>,
+    pub(super) equip_level: Option<i64>,
+    pub(super) equip_locked: Option<bool>,
     #[serde(default)]
     pub(super) skills: Vec<OwnedSkill>,
 }

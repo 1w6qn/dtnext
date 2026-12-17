@@ -83,13 +83,19 @@ try {
                         $form = $row.Value.tmpl.PSObject.Properties[[string]$row.Value.currentTmpl]
                         if ($form) { $profile = $form.Value }
                     }
+                    $equipId = $profile.currentEquip ?? $row.Value.currentEquip
+                    $modules = $profile.equip ?? $row.Value.equip
+                    $equipped = if ($equipId -and $modules) { $modules.PSObject.Properties[[string]$equipId].Value }
                     $skills = @(($profile.skills ?? $row.Value.skills) | Where-Object {$_.skillId} | ForEach-Object {
                         [ordered]@{id=$_.skillId; unlock=if ($null -ne $_.unlock) { [int]$_.unlock -eq 1 } else { $null }; specializeLevel=$_.specializeLevel}
                     })
                     [ordered]@{id=$row.Value.charId;level=$row.Value.level;phase=$row.Value.evolvePhase;
                         instanceId=$instanceId; gainTime=$row.Value.gainTime; favorPoint=$row.Value.favorPoint;
                         potential=$row.Value.potentialRank; skillLevel=$row.Value.mainSkillLvl;
-                        exp=$row.Value.exp; currentTmpl=$row.Value.currentTmpl; skills=$skills; currentEquip=($profile.currentEquip ?? $row.Value.currentEquip); skin=($profile.skin ?? $row.Value.skin)}
+                        defaultSkillIndex=($profile.defaultSkillIndex ?? $row.Value.defaultSkillIndex);
+                        currentEquip=$equipId; equipLevel=$equipped.level;
+                        equipLocked=if ($null -ne $equipped.locked) { [int]$equipped.locked -ne 0 } else { $null };
+                        exp=$row.Value.exp; currentTmpl=$row.Value.currentTmpl; skills=$skills; skin=($profile.skin ?? $row.Value.skin)}
                 }
             }
         }

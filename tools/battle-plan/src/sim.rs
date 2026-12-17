@@ -395,6 +395,11 @@ pub struct World {
     leaked: usize,
     deaths: usize,
     first_leak: Option<Incident>,
+    /// Actual resources at the first leak, before commands on that frame.
+    /// Kept out of the signed Outcome for old-plan compatibility.
+    pub(crate) leak_resources: Option<(i32, usize)>,
+    /// Enabled only for a single, explicit post-search review.
+    pub(crate) deployment_dp: Option<Vec<i32>>,
     first_death: Option<Incident>,
     trace: u64,
 }
@@ -457,6 +462,8 @@ impl World {
             leaked: 0,
             deaths: 0,
             first_leak: None,
+            leak_resources: None,
+            deployment_dp: None,
             first_death: None,
             trace: 0xcbf2_9ce4_8422_2325,
         };
@@ -721,6 +728,9 @@ impl World {
             "illegal_tile"
         );
         ensure!(op.cost <= self.dp, "insufficient_dp");
+        if let Some(log) = self.deployment_dp.as_mut() {
+            log.push(self.dp);
+        }
         self.dp -= op.cost;
         self.disabled[p.op] = true;
         self.units.push(Unit {
@@ -876,6 +886,10 @@ impl World {
             if e.node + 1 == track.nodes.len() {
                 self.leaked += 1;
                 self.lives = self.lives.saturating_sub(s.enemies[e.spawn.enemy].life);
+                self.leak_resources.get_or_insert((
+                    self.dp,
+                    s.rules.limit.saturating_sub(self.units.len() - self.deaths),
+                ));
                 self.first_leak.get_or_insert(Incident {
                     tick: t,
                     index: e.spawn.ordinal,

@@ -37,6 +37,7 @@ pub(crate) struct TaskCommand {
 
 enum ProcessCommand {
     Ready(Command),
+    WithInput(Box<dyn FnOnce() -> Result<(Command, Vec<u8>)> + Send>),
     Deferred(Box<dyn FnOnce() -> Result<Command> + Send>),
 }
 
@@ -56,6 +57,21 @@ impl TaskCommand {
     pub fn json(command: Command, directory: PathBuf, report: Report) -> Self {
         Self {
             command: ProcessCommand::Ready(command),
+            directory,
+            output: Output::Json(report),
+            cancellation: Cancellation::Allowed,
+            timeout: None,
+        }
+    }
+
+    /// 后台读取的敏感输入仅经匿名管道送入工具，不出现在命令行和报告目录。
+    pub fn json_with_input(
+        prepare: impl FnOnce() -> Result<(Command, Vec<u8>)> + Send + 'static,
+        directory: PathBuf,
+        report: Report,
+    ) -> Self {
+        Self {
+            command: ProcessCommand::WithInput(Box::new(prepare)),
             directory,
             output: Output::Json(report),
             cancellation: Cancellation::Allowed,
@@ -382,8 +398,20 @@ fn spawn_process(
     let worker_cancel = cancel.clone();
     let supervisor = thread::spawn(move || {
         let result = (|| -> Result<_> {
+            let mut input = None;
             let mut cmd = match process_command {
                 ProcessCommand::Ready(cmd) => cmd,
+                ProcessCommand::WithInput(prepare) => {
+                    if worker_cancel.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
+                    let (cmd, bytes) = prepare()?;
+                    if worker_cancel.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
+                    input = Some(bytes);
+                    cmd
+                }
                 ProcessCommand::Deferred(prepare) => {
                     if worker_cancel.load(Ordering::Relaxed) {
                         return Ok(None);
@@ -404,10 +432,18 @@ fn spawn_process(
                 .create_new(true)
                 .open(stdout_file.with_file_name("tool.log"))?;
             let mut process = cmd
-                .stdin(Stdio::null())
+                .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
                 .stdout(stdout)
                 .stderr(Stdio::piped())
                 .spawn()?;
+            let writer = input.map(|bytes| {
+                let stdin = process.stdin.take();
+                thread::spawn(move || -> Result<()> {
+                    use std::io::Write as _;
+                    stdin.context("工具输入管道不可用")?.write_all(&bytes)?;
+                    Ok(())
+                })
+            });
             let stderr = process.stderr.take().context("日志管道不可用")?;
             let drain = thread::spawn(move || {
                 use std::io::Write as _;
@@ -469,6 +505,12 @@ fn spawn_process(
                 thread::sleep(Duration::from_millis(120));
             };
             let _ = drain.join();
+            if let Some(writer) = writer {
+                let result = writer.join();
+                if status.is_some_and(|s| s.success()) {
+                    result.map_err(|_| anyhow::anyhow!("工具输入线程异常"))??;
+                }
+            }
             if timed_out {
                 anyhow::bail!("读取超时；请确认本机服务已就绪，再点「刷新存档」。");
             }

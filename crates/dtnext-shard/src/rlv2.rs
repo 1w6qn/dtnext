@@ -1,6 +1,7 @@
 //! RLV2 分片处理器：把协议请求适配到规则、WAL 与响应编码。
 
 use crate::player_ops::rlv2::Rlv2SarkazCommand;
+use dtnext_rules::rlv2::inspection::{Action, Observation};
 use super::*;
 use crate::persist::{
     OP_RLV2_SARKAZ,
@@ -11,6 +12,21 @@ use crate::persist::{
 };
 
 impl ShardWorker {
+    fn commit_observed_exploration(
+        &mut self, uid: &str, now: i64, op: u16, kind: Action, selected: Option<&str>,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, ShardReply), ShardError>,
+    ) -> ShardResult {
+        self.commit_rlv2_progression_request(uid, now, op, |staged, package| {
+            let before = Observation::capture(&mut staged.player);
+            let version = staged.player.version();
+            let result = action(staged, package)?;
+            if staged.player.version() != version {
+                before.record(&mut staged.player, &package.content_hash, now, kind, selected)?;
+            }
+            Ok(result)
+        })
+    }
+
     pub(super) fn enable_rlv2_hope_pricing(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
         if dtnext_rules::ext::ext_get_i64(state, &["rlv2", "hopePricingRevision"]).unwrap_or(0) >= 3 {
@@ -79,10 +95,10 @@ impl ShardWorker {
             activity_id: activity_id.map(str::to_string),
             blackstream_pool_revision: dtnext_rules::rlv2::BlackstreamPoolRevision::RarityV1,
         };
-        let reply = self.commit_rlv2_progression_request(
+        let reply = self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_CREATE_GAME,
+            OP_RLV2_CREATE_GAME, Action::Start, None,
             |player, package| {
                 if theme == "rogue_6" {
                     dtnext_rules::ext::ext_set_i64(&mut player.player, &["rlv2", "failureRecordingRevision"], 1)?;
@@ -114,10 +130,10 @@ impl ShardWorker {
         now: i64,
         select: &str,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
+        self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_CHOOSE_INITIAL_RELIC,
+            OP_RLV2_CHOOSE_INITIAL_RELIC, Action::Band, None,
             |player, package| {
                 let before = player.player.version();
                 let pushes = dtnext_rules::rlv2::choose_initial_relic(
@@ -140,10 +156,10 @@ impl ShardWorker {
         now: i64,
         select: &str,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
+        self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
+            OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET, Action::RecruitSet, Some(select),
             |player, package| {
                 let before = player.player.version();
                 dtnext_rules::rlv2::choose_initial_recruit_set(&mut player.player, package, now, select)?;
@@ -156,10 +172,10 @@ impl ShardWorker {
 
     /// /rlv2/giveUpGame：取消准备或生成正式探索的待结算事件。
     pub(super) fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_rlv2_progression_request(
+        self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_GIVE_UP_GAME,
+            OP_RLV2_GIVE_UP_GAME, Action::Leave, None,
             |player, package| {
                 let outcome = dtnext_rules::rlv2::give_up_game(&mut player.player, package, now)?;
                 let changed = matches!(outcome, dtnext_rules::rlv2::GiveUpOutcome::Cleared);
@@ -171,10 +187,10 @@ impl ShardWorker {
 
     /// /rlv2/finishEvent：确认当前开局事件，进层时按节点变化附带推送。
     pub(super) fn rlv2_finish_event(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_rlv2_progression_request(
+        self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_FINISH_EVENT,
+            OP_RLV2_FINISH_EVENT, Action::Event, None,
             |player, package| {
                 let version = player.player.version();
                 let pushes = dtnext_rules::rlv2::finish_event(&mut player.player, package, now)?;
@@ -200,8 +216,8 @@ impl ShardWorker {
         to: &serde_json::Value,
         squad: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_MOVE_AND_BATTLE_START,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_MOVE_AND_BATTLE_START, Action::EnterBattle, None,
             |player, package| {
                 let battle_id = dtnext_rules::rlv2::move_and_battle_start(
                     &mut player.player, package, now, to, squad,
@@ -232,6 +248,7 @@ impl ShardWorker {
                     .package
                     .clone()
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+                let before = Observation::capture(&mut worker.player);
                 let battle_id = {
                     dtnext_rules::rlv2::start_queued_battle(
                         &mut worker.player,
@@ -241,6 +258,7 @@ impl ShardWorker {
                         squad,
                     )?
                 };
+                before.record(&mut worker.player, &package.content_hash, now, Action::EnterBattle, Some(stage_id))?;
                 let part = worker.take_delta_part();
                 let battle_id_bytes =
                     serde_json::to_vec(&battle_id).unwrap_or_else(|_| b"\"\"".to_vec());
@@ -266,9 +284,12 @@ impl ShardWorker {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
+                let before = Observation::capture(&mut player.player);
                 let (report, finish) = dtnext_rules::rlv2::battle_finish_with_data(
                     &mut player.player, package, now, data, sky_snapshot,
                 )?;
+                before.record(&mut player.player, &package.content_hash, now,
+                    if finish.victory { Action::Victory } else { Action::Defeat }, None)?;
                 tracing::info!(
                     complete_state = report.complete_state, victory = finish.victory,
                     final_battle = finish.final_battle, "rlv2 battleFinish"
@@ -290,8 +311,8 @@ impl ShardWorker {
         index: i64,
         sub: i64,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_CHOOSE_BATTLE_REWARD,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_CHOOSE_BATTLE_REWARD, Action::Reward, None,
             |player, package| {
                 let (changed, pushes) = dtnext_rules::rlv2::choose_battle_reward(
                     &mut player.player, package, now, index, sub,
@@ -307,8 +328,8 @@ impl ShardWorker {
 
     /// /rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
     pub(super) fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_FINISH_BATTLE_REWARD,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_FINISH_BATTLE_REWARD, Action::Event, None,
             |player, package| {
                 let version = player.player.version();
                 let pushes = dtnext_rules::rlv2::finish_battle_reward(&mut player.player, package, now)?;
@@ -329,8 +350,8 @@ impl ShardWorker {
         now: i64,
         to: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_MOVE_TO,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_MOVE_TO, Action::Move, None,
             |player, package| {
                 let version = player.player.version();
                 dtnext_rules::rlv2::move_to(&mut player.player, package, now, to)?;
@@ -343,10 +364,10 @@ impl ShardWorker {
 
     /// /rlv2/selectChoice（场景选项结算；官方响应顶层 items + playerDataDelta）。
     pub(super) fn rlv2_select_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
-        self.commit_rlv2_progression_request(
+        self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_SELECT_CHOICE,
+            OP_RLV2_SELECT_CHOICE, Action::Branch, Some(choice),
             |player, package| {
                 let before = player.player.version();
                 let outcome = dtnext_rules::rlv2::select_choice(&mut player.player, package, now, choice)?;
@@ -425,8 +446,8 @@ impl ShardWorker {
         ticket_index: &str,
         option_id: &str,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_RECRUIT_CHAR,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_RECRUIT_CHAR, Action::Recruit, None,
             |player, package| {
                 let outcome = dtnext_rules::rlv2::recruit_char(
                     &mut player.player, package, now, ticket_index, option_id,
@@ -493,8 +514,8 @@ impl ShardWorker {
         assist_uid: &str,
         assist_char_id: &str,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_RECRUIT_ASSIST_CHAR,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_RECRUIT_ASSIST_CHAR, Action::Assist, None,
             |player, package| {
                 let outcome = dtnext_rules::rlv2::recruit_assist_char(
                     &mut player.player, package, now, ticket_index, profession, assist_uid, assist_char_id,
@@ -542,8 +563,8 @@ impl ShardWorker {
     }
 
     pub(super) fn rlv2_dice_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_DICE_CHOICE,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_DICE_CHOICE, Action::Dice, Some(choice),
             |player, package| {
                 let pushes = dtnext_rules::rlv2::dice_choice(&mut player.player, package, now, choice)?;
                 let pushes = rlv2_optional_push_bytes(&pushes);
@@ -556,8 +577,8 @@ impl ShardWorker {
 
     /// /rlv2/gameSettle：结算、领取委托报酬与清理当前局同一提交。
     pub(super) fn rlv2_game_settle(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_GAME_SETTLE,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_GAME_SETTLE, Action::Finish, None,
             |staged, package| {
                 let theme = staged.player.get(&["rlv2", "current", "game", "theme"])
                     .and_then(|value| value.as_str().map(str::to_string));
@@ -596,8 +617,8 @@ impl ShardWorker {
         recycle: &[String],
         leave: bool,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_SHOP_ACTION,
+        self.commit_observed_exploration(
+            uid, now, OP_RLV2_SHOP_ACTION, Action::Shop, None,
             |player, package| {
                 let (changed, pushes) = dtnext_rules::rlv2::shop_action_with_pushes(
                     &mut player.player, package, now, buy, recycle, leave,
@@ -675,8 +696,12 @@ impl ShardWorker {
     ) -> ShardResult {
         self.commit_user_request_checked(
             uid, now, OP_RLV2_CONFIRM_ZONE_REWARD,
-            |player, _| {
+            |player, package| {
+                let before = Observation::capture(&mut player.player);
                 let changed = dtnext_rules::rlv2::confirm_zone_reward(&mut player.player, item_type)?;
+                if let Some(package) = package.filter(|_| changed) {
+                    before.record(&mut player.player, &package.content_hash, now, Action::Zone, Some(item_type))?;
+                }
                 tracing::info!(changed, item_type, "rlv2 confirmZoneReward");
                 let part = if changed {
                     player.take_delta_part_with_forced(&[&["rlv2", "current", "player"]])
@@ -1026,10 +1051,10 @@ impl ShardWorker {
         now: i64,
         route: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_rlv2_progression_request(
+        self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_GRID_ZONE_MOVE_TO,
+            OP_RLV2_GRID_ZONE_MOVE_TO, Action::Move, None,
             |player, package| {
                 let pushes = dtnext_rules::rlv2::grid_move_to(&mut player.player, package, now, route)?;
                 let part = player.take_delta_part();
@@ -1047,10 +1072,10 @@ impl ShardWorker {
         squad: &serde_json::Value,
     ) -> ShardResult {
         let battle_id = training_battle_id(now, uid);
-        self.commit_rlv2_progression_request(
+        self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START,
+            OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START, Action::EnterBattle, Some(stage_id),
             move |player, package| {
                 let pushes = dtnext_rules::rlv2::grid_move_and_battle_start(
                     &mut player.player,
@@ -1078,10 +1103,10 @@ impl ShardWorker {
     }
 
     pub(super) fn rlv2_grid_zone_empty_step(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_rlv2_progression_request(
+        self.commit_observed_exploration(
             uid,
             now,
-            OP_RLV2_GRID_ZONE_EMPTY_STEP,
+            OP_RLV2_GRID_ZONE_EMPTY_STEP, Action::Move, None,
             |player, package| {
                 let pushes = dtnext_rules::rlv2::grid_empty_step(&mut player.player, package, now)?;
                 let pushes = rlv2_optional_push_bytes(&pushes);
