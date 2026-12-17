@@ -84,6 +84,10 @@ fn action_line(action: &Value, names: &Value) -> String {
 }
 
 pub(crate) fn result(report: &Value) -> Result<Vec<String>> {
+    anyhow::ensure!(
+        report["provenOptimal"] != true || report["optimalityProof"].is_object(),
+        "没有对应的完整证明凭据，不能标记为最优"
+    );
     let best = &report["best"];
     let shifts = best["shifts"].as_array().context("缺少基建排班明细")?;
     let mut lines = Vec::new();
@@ -209,6 +213,8 @@ pub(crate) struct PlannerUi {
     evening: usize,
     pending: Option<PlanKey>,
     daily: Option<Daily>,
+    previous: Option<Daily>,
+    origin: usize,
     inspect: bool,
 }
 
@@ -236,6 +242,8 @@ impl Default for PlannerUi {
             evening: 2,
             pending: None,
             daily: None,
+            previous: None,
+            origin: 0,
             inspect: false,
         }
     }
@@ -285,6 +293,9 @@ impl PlannerUi {
             },
             "change_staff": self.staffing != 2,
         });
+        if self.origin == 1 {
+            config["start"] = json!(Local::now().timestamp());
+        }
         if self.visit < 2 {
             let mut times = vec![EVENING[self.evening]];
             if self.visit == 1 {
@@ -316,11 +327,14 @@ fn choice(
 ) -> Div {
     div()
         .flex()
-        .flex_col()
-        .gap_1()
-        .child(title)
+        .items_center()
+        .flex_wrap()
+        .gap_2()
+        .child(div().w(px(108.)).text_sm().child(title))
         .child(
             div()
+                .flex_1()
+                .min_w(px(158.))
                 .flex()
                 .flex_wrap()
                 .gap_2()
@@ -342,6 +356,13 @@ fn choice(
 }
 
 impl Desktop {
+    pub(crate) fn plan_active_base(&mut self, cx: &mut Context<Self>) {
+        self.planner.slot = None;
+        self.planner.inspect = false;
+        self.planner.saves_open = false;
+        self.navigate(Page::Planner, cx);
+    }
+
     fn planner_slot(&self) -> &Slot {
         self.planner
             .slot
@@ -393,6 +414,10 @@ impl Desktop {
         if let Some(plan) = self.current_daily() {
             plan.apply_locks(&mut settings);
             if self.planner.quote {
+                anyhow::ensure!(
+                    plan.report["continuation"].is_null(),
+                    "续排期间不重新发放材料额度，请从调整计划开始一份新的日常方案"
+                );
                 self.planner.jade.apply(plan, &mut settings)?;
             }
         } else {
@@ -572,6 +597,7 @@ impl Desktop {
                 )),
         )
         .when_some(slots, |page, slots| page.child(slots))
+        .when(!state.options_open, |page| page
         .child(choice(cx, "几点上线（本地时间）", VISITS, state.visit, !busy, |s, i| {
             s.visit = i;
             if i == 0 {
@@ -585,18 +611,23 @@ impl Desktop {
         .child(choice(cx, "干员换班", STAFFING, state.staffing, !busy, |s, i| s.staffing = i))
         .when(state.staffing == 1, |page| page.child(div().text_xs()
             .text_color(self.appearance.palette().muted)
-            .child(format!("每班最多调 1 间，全程最多 4 房次。每调一间：{}（只影响排序）。", EFFORT[state.effort]))))
+            .child(format!("每班最多调 1 间，全程最多 4 房次。每调一间：{}（只影响排序）。", EFFORT[state.effort])))))
         .child(div().flex().items_center().flex_wrap().gap_2()
-            .child(button("planner-expand-options", if state.options_open { "收起更多设置" } else { "更多设置" }, false, !busy)
+            .child(button("planner-expand-options", if state.options_open { "返回上线时间" } else { "更多设置" }, false, !busy)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.planner.options_open = !this.planner.options_open;
                     cx.notify();
                 })))
-            .child(format!("{} · {} · {}", HOURS[state.hours], PRODUCTION[state.production], DRONES[state.natural_drones])))
-        .when(state.options_open, |page| {
-            page.child(choice(cx, "规划时长", HOURS, state.hours, !busy, |s, i| {
-                s.hours = if s.visit == 0 { i.max(1) } else { i };
+            .child(if state.options_open {
+                format!("{} · {} · {}", VISITS[state.visit], GOALS[state.objective], STAFFING[state.staffing])
+            } else {
+                format!("{} · {} · 无人机：{}", HOURS[state.hours], PRODUCTION[state.production], DRONES[state.natural_drones])
             }))
+        .when(state.options_open, |page| {
+            page.child(choice(cx, "起点", &["存档时钟", "现在（本地）"], state.origin, !busy, |s, i| s.origin = i))
+            .when(state.visit == 0, |page| page.child(choice(cx, "规划时长", &["48 小时", "72 小时"], state.hours.saturating_sub(1), !busy,
+                |s, i| s.hours = i + 1)))
+            .when(state.visit != 0, |page| page.child(choice(cx, "规划时长", HOURS, state.hours, !busy, |s, i| s.hours = i)))
             .child(choice(
                 cx,
                 "制造站生产",

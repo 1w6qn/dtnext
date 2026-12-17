@@ -1509,7 +1509,7 @@ pub(crate) fn solve(
         "provenOptimal": proof.as_ref().is_some_and(|p| p.complete),
         "replay": {"verified":true, "scope":"offline_building_rules", "best":replay},
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
-        "savedBuildingTs": clock,
+        "savedBuildingTs": clock.or_else(|| snapshot.fork().get_i64(&["status", "lastRefreshTs"])),
         "droneCapacity": opening.fork().get_i64(&["building", "status", "labor", "maxValue"]),
         "openingRooms": model.rooms.iter().map(|room| json!({
             "slot": room.id, "kind": room.kind,

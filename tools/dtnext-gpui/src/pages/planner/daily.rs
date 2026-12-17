@@ -167,11 +167,31 @@ impl Desktop {
         let lines = result(report)?;
         let shifts = report["best"]["shifts"].as_array().context("缺少排班")?;
         let visits = visits(report, shifts)?.into_iter().collect::<Vec<_>>();
-        self.tasks.visual = crate::visual::Visual::planner(report);
+        // 通用图表会自动把当前页切到「执行摘要」，日常结果优先留在逐班操作卡。
+        self.tasks.visual = None;
+        let same_window = self.current_daily().is_some_and(|prior| {
+            report["snapshotDigest"].is_string()
+                && report["replay"]["verified"] == true
+                && prior.report["replay"]["verified"] == true
+                && [
+                    "snapshotDigest",
+                    "contentHash",
+                    "startTs",
+                    "endTs",
+                    "continuation",
+                ]
+                .iter()
+                .all(|&key| report[key] == prior.report[key])
+        });
         let locks = self
             .current_daily()
             .map(|plan| plan.locks.clone())
             .unwrap_or_default();
+        self.planner.previous = if same_window {
+            self.planner.daily.take()
+        } else {
+            None
+        };
         self.planner.daily = Some(Daily {
             key,
             locks,
@@ -264,6 +284,15 @@ impl Desktop {
                     .child(format!("{} {mode}续排；以下只计剩余时段。", when(at))),
             )
         })
+        .when(
+            report["endTs"]
+                .as_i64()
+                .is_some_and(|end| Local::now().timestamp() > end),
+            |page| {
+                page.child(div().text_sm().text_color(self.appearance.palette().warning)
+                .child("本地时间已过计划末期。如按现实时间安排，请在更多设置中选择「现在」再算。"))
+            },
+        )
         .when(plan.conflicts(), |page| {
             page.child(
                 div()
@@ -293,7 +322,7 @@ impl Desktop {
                     ("plan-locks", "锁人 / 房间 / 配方", 1, true),
                     ("plan-timeline", "库存曲线", 2, true),
                     ("plan-resume", "这次没按计划换", 3, i + 1 < visits.len()),
-                    ("plan-jade", "搓玉成本", 4, true),
+                    ("plan-jade", "搓玉成本", 4, report["continuation"].is_null()),
                 ]
                 .into_iter()
                 .map(|(id, title, page, available)| {
@@ -319,6 +348,48 @@ impl Desktop {
                 .map(|v| div().text_sm().child(v)),
         )
         .child(div().text_sm().child(workload(report)))
+        .when_some(self.planner.previous.as_ref(), |page, prior| {
+            let delta = |key: &str| {
+                report["best"][key]
+                    .as_i64()
+                    .unwrap_or_default()
+                    .saturating_sub(prior.report["best"][key].as_i64().unwrap_or_default())
+            };
+            let rooms = |r: &Value| {
+                r["best"]["workload"]["staffRoomChanges"]
+                    .as_i64()
+                    .unwrap_or_default()
+            };
+            page.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button("compare-previous", "切换对照方案", false, done).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let plans = &mut this.planner;
+                                if let (Some(shown), Some(other)) =
+                                    (&plans.daily, &mut plans.previous)
+                                {
+                                    other.locks = shown.locks.clone();
+                                    std::mem::swap(&mut plans.daily, &mut plans.previous);
+                                    plans.panel = 0;
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    )
+                    .child(div().text_sm().child(format!(
+                        "同一快照、时段：龙门币 {:+} · 经验 {:+} · 合成玉 {:+} · 房次 {:+}",
+                        delta("netLmd"),
+                        delta("netExp"),
+                        delta("netOrundum"),
+                        rooms(report).saturating_sub(rooms(&prior.report))
+                    ))),
+            )
+        })
         .child(
             div().flex().flex_wrap().gap_3().children(
                 [
