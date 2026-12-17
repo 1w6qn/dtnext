@@ -52,7 +52,7 @@ impl Desktop {
                         .map(|kind| (kind, kind.unwrap_or("全部物品").to_owned(), true)).collect(),
                     Some(lib.item_kind), cx,
                     move |ui, key, _, _| {
-                        if ui.current_save_source() && ui.saves.library.display_revision() == revision {
+                        if ui.matches_save_source() && ui.saves.library.display_revision() == revision {
                             ui.saves.library.item_kind = key;
                             ui.saves.library.set_detail_page(Tab::Items, 0);
                         }
@@ -242,7 +242,7 @@ impl Desktop {
                             .min_w_0().rounded_md().justify_start().bg(p.surface)
                             .tooltip(format!("{name} · {}", op.active_id())).disabled(instance.is_none())
                             .on_click(cx.listener(move |ui, _, _, cx| {
-                                if ui.current_save_source() && ui.saves.library.display_revision() == revision {
+                                if ui.matches_save_source() && ui.saves.library.display_revision() == revision {
                                     ui.saves.library.operator_detail = instance;
                                     ui.saves.library.detail_from_status = false;
                                     cx.notify();
