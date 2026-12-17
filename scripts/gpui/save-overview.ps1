@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][int]$ServiceId,
     [Parameter(Mandatory)][int]$ManagePort,
-    [Parameter(Mandatory)][string]$ServiceWork
+    [Parameter(Mandatory)][string]$ServiceWork,
+    [ValidatePattern('^journey(Inbox[0-9]{1,6}|Gate[A-Za-z0-9_~-]{1,53}|Shop|Target[0-9]{1,19})$')][string]$Journey
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -18,6 +19,12 @@ for ($attempt = 0; $attempt -lt 4; $attempt++) {
     }
 }
 try {
+    if ($Journey) {
+        $view = Invoke-DesktopManageRequest $session "players/1/partitions/$Journey"
+        if ($view.uid -cne '1' -or $view.key -cne $Journey -or $null -eq $view.json) { throw '玩家详情与当前存档不符。' }
+        $view.json | ConvertTo-Json -Compress -Depth 32
+        return
+    }
     try {
         $row = Invoke-DesktopManageRequest $session 'players/1/partitions/status'
         if ($row.uid -cne '1' -or $row.key -cne 'status' -or $null -eq $row.json) {
@@ -31,6 +38,8 @@ try {
         return
     }
     $parts = Invoke-DesktopManageReads $session @('troop','inventory','buildingOverview','rlv2Overview','shop','replayIndex','gachaHistory','strongholdOverview')
+    # Keep the eight-request parallel ceiling. Old servers may not have this optional view.
+    $journey = (Invoke-DesktopManageReads $session @('journeyOverview'))['journeyOverview']
     $stronghold = $parts['strongholdOverview']
     $troop = $parts['troop']
     $chars = $troop.chars
@@ -83,13 +92,19 @@ try {
                         $form = $row.Value.tmpl.PSObject.Properties[[string]$row.Value.currentTmpl]
                         if ($form) { $profile = $form.Value }
                     }
+                    $equipId = $profile.currentEquip ?? $row.Value.currentEquip
+                    $modules = $profile.equip ?? $row.Value.equip
+                    $equipped = if ($equipId -and $modules) { $modules.PSObject.Properties[[string]$equipId].Value }
                     $skills = @(($profile.skills ?? $row.Value.skills) | Where-Object {$_.skillId} | ForEach-Object {
                         [ordered]@{id=$_.skillId; unlock=if ($null -ne $_.unlock) { [int]$_.unlock -eq 1 } else { $null }; specializeLevel=$_.specializeLevel}
                     })
                     [ordered]@{id=$row.Value.charId;level=$row.Value.level;phase=$row.Value.evolvePhase;
                         instanceId=$instanceId; gainTime=$row.Value.gainTime; favorPoint=$row.Value.favorPoint;
                         potential=$row.Value.potentialRank; skillLevel=$row.Value.mainSkillLvl;
-                        exp=$row.Value.exp; currentTmpl=$row.Value.currentTmpl; skills=$skills; currentEquip=($profile.currentEquip ?? $row.Value.currentEquip); skin=($profile.skin ?? $row.Value.skin)}
+                        defaultSkillIndex=($profile.defaultSkillIndex ?? $row.Value.defaultSkillIndex);
+                        currentEquip=$equipId; equipLevel=$equipped.level;
+                        equipLocked=if ($null -ne $equipped.locked) { [int]$equipped.locked -ne 0 } else { $null };
+                        exp=$row.Value.exp; currentTmpl=$row.Value.currentTmpl; skills=$skills; skin=($profile.skin ?? $row.Value.skin)}
                 }
             }
         }
@@ -100,7 +115,7 @@ try {
     $savedReplays = if ($parts.ContainsKey('replayIndex')) { ,@($parts['replayIndex']) }
     $drawHistory = if ($parts.ContainsKey('gachaHistory')) { ,@($parts['gachaHistory']) }
     [ordered]@{
-        found=$true; source='live'; uid='1'; name=$status.nickName; level=$status.level;
+        found=$true; journey=$journey; source='live'; uid='1'; name=$status.nickName; level=$status.level;
         gold=$status.gold; orundum=$status.diamondShard; ap=$status.ap; stage=$status.mainStageProgress;
         operatorCount=if ($null -ne $chars) {@($chars.PSObject.Properties).Count} else {$null};
         exp=$status.exp; maxAp=$status.maxAp; socialPoint=$status.socialPoint; recruitLicense=$status.recruitLicense;

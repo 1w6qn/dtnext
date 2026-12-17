@@ -20,6 +20,29 @@ local function strongholdSolo(controller)
   local round=B.number(B.get(ctx.center,'currentRound'))
   if type(mode)=='string' and mode:match('^mode_single_[%w_]+$') and round and round>=1 then return ctx.center,round end
 end
+-- One fail-closed policy for the scene toolbar, shortcuts and immediate actions.
+-- A regular solo stage is not evidence of a rehearsal; inspect the active input.
+function B.controlScope(c)
+  local mode=B.get(c,'gameMode')
+  if not c or B.get(c,'isFinished')~=false or B.get(c,'isMultiActivePlayers')~=false
+    or B.get(c,'isOnline')==true or B.get(mode,'isOnline')~=false
+    or B.get(c,'isAutoChessMode')==true then
+    return false,false,'联机、卫戍或状态未确认：仅显示信息'
+  end
+  local host=B.get(B.get(B.get(CS.Torappu,'Battle'),'BattleInOut'),'instance')
+  local input=B.get(host,'input')
+  if B.get(host,'hasInput')~=true or B.get(input,'isMultipleBattle')~=false
+    or B.get(B.get(input,'playerDataList'),'Count')~=1 or B.get(input,'isAutoBattle')~=false
+    or B.get(c,'isAutoReplayOn')~=false or B.get(input,'isFastBattle')~=false
+    or not B.get(c,'levelId') or B.get(B.get(input,'levelData'),'levelId')~=B.get(c,'levelId') then
+    return false,false,'仅手动单人作战可控制，代理与未知状态只读'
+  end
+  if B.get(input,'isPractise')~=true or B.get(mode,'isInCommonGameStage')~=true
+    or B.enum(B.get(mode,'gameModeType'))~=0 then
+    return true,false,'逐帧与帧存档仅限普通单人演习'
+  end
+  return true,true
+end
 local function pause(self,value)
   local ui=self.ui; if not B.alive(ui) then return false end
   if self.originalPause==nil then self.originalPause=ui.isPaused end
@@ -94,7 +117,12 @@ end
 function M:enable() self.enabled=true; self.error=nil; self.nextHud=0 end
 function M:disable() self:restore(); self.enabled=false; self.controller,self.ui=nil,nil; B.destroy(self.panel) end
 function M:action(action)
-  if not self.enabled or not B.alive(self.controller) then return end
+  if not self.enabled or not B.alive(self.controller) or B.context()~=self.controller then return false,'当前战斗已变化' end
+  -- The pre-existing Regulation-only lease validates its own solo context.
+  if action~='normal' and action~='speed-reset' and action~='hp' and action~='inspect' and action~='speed32' then
+    local solo,practice,why=B.controlScope(self.controller)
+    if not solo or (not practice and action~='speed3' and action~='speed16') then return false,why end
+  end
   if action=='normal' then self:restore()
   elseif action=='single' or action=='double' then self.mode=action; pause(self,true)
   elseif action=='hold' or action=='release' then self.mode=action; pause(self,action=='hold')
@@ -127,18 +155,20 @@ function M:frame(input)
         or B.get(c,'timeScale')~=32 then self:stopSpeed32() end
   end
   if not c or B.get(c,'isFinished',false) then B.destroy(self.panel); return end
-  if input.focused and not (DTNEXT_OVERLAY and DTNEXT_OVERLAY.visible) and ui and B.get(c,'isPlaying',false) then
+  local solo,practice=B.controlScope(c)
+  if (not practice and self.mode~='normal') or (not solo and self.appliedScale~=nil and not self.speed32Lease) then self:restore() end
+  if solo and input.focused and not (DTNEXT_OVERLAY and DTNEXT_OVERLAY.visible) and ui and B.get(c,'isPlaying',false) then
     local function down(key) return input[key] and not self.keys[key] end
     if down('C') then self:restore()
-    elseif down('1') then self.mode='single'; pause(self,true)
-    elseif down('2') then self.mode='double'; pause(self,true)
-    elseif down('F') then self.mode='hold'; pause(self,true)
-    elseif down('R') then self.mode='release'; pause(self,false) end
+    elseif practice and down('1') then self.mode='single'; pause(self,true)
+    elseif practice and down('2') then self.mode='double'; pause(self,true)
+    elseif practice and down('F') then self.mode='hold'; pause(self,true)
+    elseif practice and down('R') then self.mode='release'; pause(self,false) end
     if self.remaining then
       self.remaining=self.remaining-1
       if self.remaining<=0 then pause(self,true); self.remaining=nil end
     end
-    if down('X') then
+    if practice and down('X') then
       if self.mode=='single' or self.mode=='double' then
         if pause(self,false) then self.remaining=self.mode=='single' and 1 or 2 end
       elseif self.mode=='hold' then pause(self,false)

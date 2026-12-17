@@ -4,9 +4,9 @@
 
 ## 从游戏外启动
 
-桌面操作从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，在仓库根目录用 PowerShell 7 执行 `./dev.ps1 run gui`。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `./dev.ps1 run gui -BuildOnly -Offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
+发行版从[项目首页](../README.md#怎么装)进入。下文命令仅面向源码开发。需要查看构建错误或传入调试参数时，在仓库根目录用 PowerShell 7 执行 `./dev.ps1 run gui`。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `./dev.ps1 run gui -BuildOnly -Offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
 
-可从[鹰角官网下载页](https://ak.hypergryph.com/download)安装国服 PC 游戏。完整版打开后进入工具箱，按 `Ctrl+K` 搜「开始游戏」即可选择服务器与存档。程序会在后台自动检测安装目录。检测依次查看已登记安装、运行中的游戏、鹰角启动器注册信息和常见非 C 盘路径，仅接受文件完整且主程序签名有效的安装。在「设置 → 游戏安装」可查看命中结果、重新检测或选目录；同一来源命中多个安装时不会擅自选择。
+可从[鹰角官网下载页](https://ak.hypergryph.com/download)安装国服 PC 游戏。完整版在后台汇总已登记安装、运行中的游戏、启动器注册记录与常见本机目录，仅接受文件完整且主程序签名有效的安装。进入「设置 → 游戏安装」可查看版本、重新检测或选目录；多个来源命中不同安装时请点选。
 
 通过命令行启动时先正常退出游戏，在仓库根目录使用 PowerShell 7。PC 客户端需要匹配的运行时桥与代理。例如，指定内容包和种子存档后启动私服：
 
@@ -22,7 +22,7 @@
 
 ## 游戏内切换与恢复官服
 
-游戏已运行时，按 F8（或自定义快捷键）打开插件面板，进入“官服／私服切换”，在允许切换的空闲状态选择模式；私服须预先就绪。具体场景限制见[切换说明](client-server-switching.md)。
+游戏已运行时，从游戏主页设置入口旁打开「工具箱」，进入“官服／私服切换”，在允许切换的空闲状态选择模式；私服须预先就绪。具体场景限制见[切换说明](client-server-switching.md)。
 
 游戏关闭时可用：
 
@@ -30,7 +30,7 @@
 ./dev.ps1 run client -Mode Official
 ```
 
-`-ConfigureOnly` 只保存下次启动使用的模式。例如 `./dev.ps1 run client -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用 F8 面板。
+`-ConfigureOnly` 只保存下次启动使用的模式。例如 `./dev.ps1 run client -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用主页「工具箱」。
 
 ## 常用参数
 

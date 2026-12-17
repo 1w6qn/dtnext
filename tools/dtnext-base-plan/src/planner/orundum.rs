@@ -358,3 +358,94 @@ impl Model<'_> {
         Ok(spent)
     }
 }
+
+impl Model<'_> {
+    pub(super) fn orundum_catalog(&self, opening: &PlayerState, best: &Node) -> Value {
+        let mut start = opening.fork();
+        let mut end = best.state.fork();
+        let factories = self
+            .rooms
+            .iter()
+            .filter(|r| r.kind == "MANUFACTURE")
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>();
+        let trades = self
+            .rooms
+            .iter()
+            .filter(|r| {
+                r.kind == "TRADING"
+                    && start
+                        .get_i64(&["building", "roomSlots", &r.id, "level"])
+                        .is_some_and(|level| {
+                            level >= self.tick.trading.strategy_unlock_level.max(1)
+                        })
+            })
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>();
+        let mut recipes = Vec::new();
+        for recipe in self
+            .formulas
+            .values()
+            .filter(|f| f.item_id == SHARD && f.count > 0 && f.cost_point > 0 && !free_formula(f))
+        {
+            if !rules::formula_unlock::requirements_satisfied(
+                &mut start,
+                &recipe.require_rooms,
+                &recipe.require_stages,
+            ) {
+                continue;
+            }
+            let mut materials = Vec::new();
+            let mut wallet = 0_i64;
+            for cost in recipe.costs.iter().filter(|cost| cost.count > 0) {
+                if cost.ty == "GOLD" {
+                    wallet = wallet.saturating_add(cost.count);
+                    continue;
+                }
+                let id = cost.id.as_str();
+                let item = self.package.record("item_table", "Items", id);
+                let title = item.as_ref().and_then(|row| row.str("Name")).unwrap_or(id);
+                let sources = item
+                    .into_iter()
+                    .flat_map(|row| row.records("StageDropList"))
+                    .filter_map(|source| source.str("StageId"))
+                    .filter_map(|stage| self.package.record("stage_table", "Stages", stage))
+                    .filter_map(|stage| stage.str("Code"))
+                    .filter(|code| !code.is_empty())
+                    .take(4)
+                    .collect::<Vec<_>>();
+                materials.push(json!({
+                    "id":id, "name":title, "perBatch":cost.count, "stageCodes":sources,
+                    "opening":start.inventory_count(id), "closing":end.inventory_count(id),
+                    "reserved":self.options.daily.material_floor.get(id),
+                    "spent":best.orundum_materials_spent.get(id).copied().unwrap_or(0)
+                }));
+            }
+            recipes.push(json!({
+                "formula":recipe.formula_id, "partsPerBatch":recipe.count, "lmdPerBatch":wallet,
+                "materials":materials
+            }));
+        }
+        let mut prepaid = BTreeMap::new();
+        for slot in &factories {
+            if current_formula(&mut start, slot)
+                .and_then(|id| self.formulas.get(&id))
+                .is_some_and(|f| f.item_id == SHARD)
+            {
+                if let Some(count) = rules::ext::ext_get_i64(
+                    &mut start,
+                    &["building", "manufactureReservations", slot, "remaining"],
+                )
+                .filter(|count| *count > 0)
+                {
+                    prepaid.insert(*slot, count);
+                }
+            }
+        }
+        json!({
+            "factories":factories, "trades":trades, "recipes":recipes, "prepaidBatches":prepaid,
+            "openingShards":start.inventory_count(SHARD), "closingShards":end.inventory_count(SHARD),
+            "openingLmd":start.get_i64(&["status","gold"]).unwrap_or_default()
+        })
+    }
+}

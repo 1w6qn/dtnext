@@ -188,6 +188,7 @@ pub fn print_display_catalog(path: &Path) -> Result<()> {
             "operators": operators,
             "operatorDetails": operator_details(&package),
             "stageNames": stage_names(&package),
+            "journeyRules": dtnext_rules::battle::journey::catalog(&package),
             "skillNames": skill_names,
             "moduleNames": module_names,
         })
@@ -304,6 +305,9 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
         .and_then(|ext| ext.pointer_mut("/autochess/runs"))
         .map(Value::take)
         .unwrap_or(Value::Null);
+    overview["journey"] = dtnext_rules::battle::journey::project(
+        &status, dungeon.as_ref(), history.as_ref(), None,
+    );
     let journey = history.as_mut().and_then(|ext| ext.pointer_mut("/rlv2/journey")).map(Value::take);
     drop((history, dungeon));
     overview["shopStatus"] = optional("shop").filter(Value::is_object).unwrap_or(Value::Null);
@@ -348,6 +352,9 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
         "template",
         "1",
         Value::Null,
+    );
+    overview["journey"] = dtnext_rules::battle::journey::project(
+        &seed["status"], Some(&seed["dungeon"]), Some(&seed["dnExt"]), None,
     );
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
@@ -536,6 +543,11 @@ fn project(
             let current = row["currentTmpl"].as_str().filter(|id| !id.is_empty());
             let active = current.and_then(|id| row["tmpl"].get(id));
             let field = |key| active.and_then(|data| data.get(key)).or_else(|| row.get(key));
+            // 仅读当前形态、当前模组，不转交完整背包或账号档案。
+            let equip_id = field("currentEquip").and_then(Value::as_str).filter(|id| !id.is_empty());
+            let equip = equip_id.and_then(|id| field("equip")?.get(id));
+            let locked = equip.and_then(|v| v["locked"].as_bool()
+                .or_else(|| integer(&v["locked"]).map(|n| n != 0)));
             let skills: Vec<_> = field("skills").and_then(Value::as_array)
                 .into_iter().flatten().take(16).filter_map(|skill| {
                     let id = skill["skillId"].as_str().filter(|id| !id.is_empty())?;
@@ -557,7 +569,10 @@ fn project(
                 "exp": integer(&row["exp"]),
                 "currentTmpl": current,
                 "skills": skills,
-                "currentEquip": field("currentEquip").and_then(Value::as_str).filter(|id| !id.is_empty()),
+                "defaultSkillIndex": field("defaultSkillIndex").and_then(integer),
+                "currentEquip": equip_id,
+                "equipLevel": equip.and_then(|v| integer(&v["level"])),
+                "equipLocked": locked,
                 "skin": field("skin").and_then(Value::as_str).filter(|id| !id.is_empty()),
             }))
         })

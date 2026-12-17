@@ -1,5 +1,5 @@
 use super::{Overview, label};
-use crate::{Desktop, visual::badge, window::card};
+use crate::{Desktop, visual::badge, window::{button, card}};
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, PathBuilder, StatefulInteractiveElement,
     Styled, canvas, div, point, prelude::FluentBuilder, px,
@@ -12,6 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct RogueView {
     zone: Option<i64>,
     node: Option<(i64, i64)>,
+    plan: Vec<(i64, i64)>,
+    show_journey: bool,
+    journey_page: usize,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +41,71 @@ pub(super) struct Run {
     limited: bool,
     #[serde(default)]
     zones: Vec<Zone>,
+    #[serde(default)]
+    can_plan: bool,
+    #[serde(default)]
+    at_entrance: bool,
+    journey: Option<Journey>,
+    journey_status: Option<String>,
+}
+#[derive(Deserialize)]
+struct Journey {
+    theme: String,
+    package: String,
+    partial: bool,
+    ended: bool,
+    entries: Vec<Entry>,
+}
+#[derive(Deserialize)]
+struct Entry {
+    number: u64,
+    at: i64,
+    kind: String,
+    item: Option<String>,
+    point: Option<(i64, i64, i64)>,
+}
+
+impl Entry {
+    fn verb(&self) -> &'static str {
+        match self.kind.as_str() {
+            "start" => "开始探索",
+            "move" => "经过节点",
+            "enterBattle" => "开战",
+            "victory" => "战斗胜利",
+            "defeat" => "战斗失败",
+            "reward" => "领取奖励",
+            "event" => "处理事件",
+            "branch" => "选择分支",
+            "dice" => "骰子选择",
+            "shop" => "商店操作",
+            "zone" => "区域奖励",
+            "recruitSet" => "招募组合",
+            "recruit" => "招募",
+            "temporary" => "临时招募",
+            "assist" => "借用助战",
+            "band" => "选择分队",
+            "relic" => "获得藏品",
+            "lostRelic" => "移除藏品",
+            "leave" => "放弃探索",
+            "finish" => "完成结算",
+            _ => "探索记录",
+        }
+    }
+}
+
+impl Run {
+    fn verification(&self) -> &'static str {
+        match self.journey_status.as_deref() {
+            Some("versionMismatch") => "内容包已变化。请切回原版本，勿按旧记录续走。",
+            Some("mismatch") => "主题或开局与当前存档不同，已隔离旧记录。",
+            Some("invalid") => "记录格式无法核对。",
+            Some("matched") => "主题和内容包一致。",
+            Some("partial") => "只保留部分历程，当前记录与服务内容包一致。",
+            Some("offline") => "离线快照，连接原服务后再核对内容包。",
+            Some("tooLarge") => "记录超过展示限制，未载入。",
+            _ => "尚无可核对的开局记录。",
+        }
+    }
 }
 #[derive(Deserialize)]
 struct Zone {
@@ -141,6 +209,147 @@ fn theme_name(id: &str) -> &str {
 }
 
 impl Desktop {
+    fn rogue_journey(&self, run: &Run, cx: &mut Context<Self>) -> Div {
+        let palette = self.appearance.palette();
+        let Some(log) = &run.journey else {
+            return div().text_sm().text_color(palette.muted).child(run.verification());
+        };
+        let view = &self.saves.library.rogue;
+        let catalog = &self.saves.library.catalog;
+        const PER_PAGE: usize = 8;
+        let pages = log.entries.len().div_ceil(PER_PAGE).max(1);
+        let page = view.journey_page.min(pages - 1);
+        let visible = view.show_journey || !run.active;
+        let intro = div().flex().flex_wrap().items_center().gap_2()
+            .when(run.active, |bar| bar.child(
+                button("rogue-toggle-log", if visible { "收起历程" } else { "本局历程" }, false, true)
+                    .on_click(cx.listener(|ui, _, _, cx| {
+                        let view = &mut ui.saves.library.rogue;
+                        view.show_journey = !view.show_journey;
+                        view.journey_page = 0;
+                        cx.notify();
+                    }))))
+            .child(div().text_sm().text_color(palette.muted).child(run.verification()));
+        let panel = div().flex().flex_col().gap_1().child(intro);
+        if !visible { return panel; }
+        let rows = log.entries.iter().rev().skip(page * PER_PAGE).take(PER_PAGE).map(|row| {
+            let item = row.item.as_deref().map(|id| {
+                let name = catalog.operators.get(id).or_else(|| catalog.items.get(id))
+                    .or_else(|| catalog.stage_names.get(id)).map_or(id, String::as_str);
+                format!(" · {name}")
+            }).unwrap_or_default();
+            let position = row.point.map_or_else(String::new, |(key, x, y)| {
+                let zone = run.zones.iter().find(|zone| zone.key == key);
+                let floor = zone.map_or_else(|| format!("区域 {key}"), Zone::title);
+                format!(" · {floor} ({x}, {y})")
+            });
+            let time = if row.at == 0 { "旧轨迹".to_owned() } else {
+                chrono::DateTime::from_timestamp(row.at, 0)
+                    .map(|t| t.with_timezone(&chrono::Local).format("%m-%d %H:%M:%S").to_string())
+                    .unwrap_or_default()
+            };
+            div().text_sm().child(format!("#{}  {}  {}{item}{position}", row.number, time, row.verb()))
+        });
+        panel
+            .child(div().text_sm().child(format!("{} · {} · 包 {}{}",
+                theme_name(&log.theme), if log.ended { "上次探索" } else { "进行中" },
+                log.package, if log.partial { " · 部分记录" } else { "" })))
+            .child(div().flex().flex_col().gap_1().children(rows))
+            .when(pages > 1, |panel| panel.child(div().flex().flex_wrap().gap_2().items_center()
+                .child(button("rogue-older", "更早", false, page + 1 < pages)
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.saves.library.rogue.journey_page = (page + 1).min(pages - 1);
+                        cx.notify();
+                    })))
+                .child(div().text_sm().child(format!("{} / {pages}", page + 1)))
+                .child(button("rogue-newer", "较新", false, page > 0)
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.saves.library.rogue.journey_page = page.saturating_sub(1);
+                        cx.notify();
+                    })))))
+    }
+
+    fn rogue_branches(&self, run: &Run, zone: &Zone, cx: &mut Context<Self>) -> Div {
+        let palette = self.appearance.palette();
+        let view = &self.saves.library.rogue;
+        let provenance = if run.journey.as_ref().is_some_and(|journey| !journey.partial)
+            && !matches!(run.journey_status.as_deref(), Some("versionMismatch" | "mismatch")) {
+            "首层种子由服务端按生成时间、主题和难度派生。迷雾与随机结果不会提前公开。"
+        } else {
+            "本局原始种子来源尚未核实。迷雾与随机结果不会提前公开。"
+        };
+        let panel = div().flex().flex_col().gap_2()
+            .child(div().text_xs().text_color(palette.muted).child(provenance));
+        if run.current_zone != Some(zone.key) || !run.can_plan || run.limited
+            || matches!(run.journey_status.as_deref(), Some("versionMismatch" | "mismatch" | "invalid")) {
+            return panel.child(div().text_sm().text_color(palette.muted).child(
+                "仅在当前层地图完整、等待移动且没有版本冲突时预选路线。"));
+        }
+        let key = zone.key;
+        let plan = &view.plan;
+        let current = zone.nodes.iter().find(|node| node.current);
+        let last = plan.last().and_then(|at| zone.nodes.iter().find(|n| (n.x, n.y) == *at)).or(current);
+        let entry_x = zone.nodes.iter().map(|n| n.x).min();
+        let choices = zone.nodes.iter().filter_map(|node| {
+            let pos = (node.x, node.y);
+            if node.current || node.visited || plan.contains(&pos) { return None; }
+            let locked = if let Some(origin) = last {
+                origin.next.iter().find(|e| (e.x, e.y) == pos)?.key
+            } else if run.at_entrance && entry_x == Some(node.x) {
+                false
+            } else {
+                return None;
+            };
+            Some((node, locked))
+        }).collect::<Vec<_>>();
+        let path = plan.iter().filter_map(|pos| {
+            let node = zone.nodes.iter().find(|n| (n.x, n.y) == *pos)?;
+            Some(format!("{} ({}, {})", node.label().1, node.x, node.y))
+        }).collect::<Vec<_>>().join(" → ");
+        let buttons = choices.iter().enumerate().map(|(index, (node, locked))| {
+            let pos = (node.x, node.y);
+            let kind = node.label().1;
+            let step = plan.len();
+            let costs = if *locked { " · 锁路，需核对消耗" } else { "" };
+            let stage = node.stage.as_deref().filter(|_| !node.hidden)
+                .map(|id| format!(" · {}", label(&self.saves.library.catalog.stage_names, id)))
+                .unwrap_or_default();
+            Button::new(("rogue-plan", index)).label(format!("{kind} ({}, {}){costs}", node.x, node.y))
+                .tooltip(format!("{kind}{stage}{costs}"))
+                .on_click(cx.listener(move |ui, _, _, cx| {
+                    let view = &mut ui.saves.library.rogue;
+                    if view.plan.len() == step {
+                        view.zone = Some(key);
+                        view.plan.push(pos);
+                        view.node = Some(pos);
+                        cx.notify();
+                    }
+                }))
+        });
+        panel
+            .child(div().text_sm().child("预选路线 · 仅显示公开连线，实际消耗和移动请在游戏内确认。"))
+            .when(!plan.is_empty(), |panel| panel
+                .child(div().text_sm().text_color(palette.accent).child(path))
+                .child(div().flex().flex_wrap().gap_2()
+                    .child(button("rogue-undo", "退一步", false, true)
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            let view = &mut ui.saves.library.rogue;
+                            view.plan.pop();
+                            view.node = view.plan.last().copied();
+                            cx.notify();
+                        })))
+                    .child(button("rogue-reset", "重选", false, true)
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            let view = &mut ui.saves.library.rogue;
+                            view.plan.clear();
+                            view.node = None;
+                            cx.notify();
+                        })))))
+            .when(choices.is_empty(), |panel| panel.child(div().text_sm().text_color(palette.muted)
+                .child("没有更多可见的后续连线。")))
+            .child(div().flex().flex_wrap().gap_2().children(buttons))
+    }
+
     pub(super) fn render_rogue(
         &self,
         overview: &Overview,
@@ -159,7 +368,7 @@ impl Desktop {
                 cx,
                 "没有进行中的探索",
                 "此存档开始集成战略后，地图和当前进度会显示在这里。",
-            );
+            ).child(self.rogue_journey(run, cx));
         }
         let p = self.appearance.palette();
         let view = &self.saves.library.rogue;
@@ -222,6 +431,7 @@ impl Desktop {
             format!("{mode} · {source}"),
         )
         .child(div().flex().flex_wrap().gap_2().children(stats))
+        .child(self.rogue_journey(run, cx))
         .when(run.limited, |panel| {
             panel.child(
                 div()
@@ -262,6 +472,7 @@ impl Desktop {
                 b.on_click(cx.listener(move |ui, _, _, cx| {
                     ui.saves.library.rogue.zone = Some(key);
                     ui.saves.library.rogue.node = None;
+                    ui.saves.library.rogue.plan.clear();
                     cx.notify();
                 }))
             }));
@@ -309,6 +520,7 @@ impl Desktop {
         };
         panel
             .child(floor_tabs)
+            .when(!zone.nodes.is_empty(), |d| d.child(self.rogue_branches(run, zone, cx)))
             .when(!zone.nodes.is_empty(), |d| {
                 d.child(self.draw_rogue_map(zone, chosen_coords, cx))
             })

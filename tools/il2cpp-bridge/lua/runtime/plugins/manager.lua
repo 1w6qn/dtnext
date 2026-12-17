@@ -216,6 +216,19 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
 for _,key in ipairs({'rngCheckpoint','rngRestore','rngAdvance','rngReseed','rngCopy','rngPaste'}) do
   combat(key,key,'battle-rng',key,{type='action'})
 end
+-- Keep the existing bridge schema as the source of defaults and ranges.
+local statsSchema=rules.plugins['battle-stats'] or {}
+for _,def in ipairs(M.catalog) do if def.id=='battle' then
+  local function stat(field,key,label,options)
+    if statsSchema[field] then
+      def.settings[#def.settings+1]=combat(key,label,'battle-stats',field,options)
+    end
+  end
+  stat('fontSize','statsFontSize','统计字号',{unit=' px'})
+  stat('density','statsDensity','统计行距',{labels={compact='紧凑',normal='标准',relaxed='宽松'}})
+  stat('align','statsAlign','统计对齐',{labels={left='左对齐',center='居中',right='右对齐'}})
+  stat('position','statsPosition','击杀区停靠',{labels={['left-below']='下方靠左',['right-below']='下方靠右',left='左侧',right='右侧'}})
+end end
 local function bindSettings(id, settings)
   for _,row in ipairs(settings) do
     if row.type~='action' then
@@ -277,6 +290,7 @@ function M:RefreshFrames()
     local plugin=(DTNEXT_PLUGINS or {})[def.id]
     local cfg=self:Get(def.id)
     if cfg and cfg.enabled and plugin and plugin.enabled and plugin.frame and not self.frameFault[def.id]
+      and not self.errors[def.id] and not self.updateErrors[def.id]
       and (not plugin.wantsFrame or plugin:wantsFrame()) then
       self.framePlugins[#self.framePlugins+1]=plugin
       self.needsInput=self.needsInput or plugin.needsInput==true
@@ -295,6 +309,7 @@ function M:Apply(id)
       if not plugin.enabled then plugin:enable() end
     elseif plugin.enabled or plugin.installed then plugin:disable() end
   end)
+  if not ok and id~='local-service' and type(plugin.disable)=='function' then pcall(plugin.disable,plugin) end
   self.applied[id] = true; self.errors[id] = not ok and tostring(err) or nil
   self.updateErrors[id]=nil
   self.frameFault[id]=nil; self:RefreshFrames()
@@ -372,7 +387,8 @@ function M:Update()
     if plugin then
       if not self.applied[id] then self:Apply(id) end
       local cfg = self:Get(id)
-      if cfg.enabled and plugin.enabled and type(plugin.update)=='function' and stamp >= (self.nextRun[id] or 0) then
+      if cfg and cfg.enabled and plugin.enabled and not self.errors[id] and not self.updateErrors[id]
+        and type(plugin.update)=='function' and stamp >= (self.nextRun[id] or 0) then
         self.nextRun[id] = stamp + (plugin.intervalMs or cfg.scanIntervalMs or 2000) / 1000
         local started = clock()
         local ok, err = pcall(plugin.update, plugin)
@@ -380,6 +396,11 @@ function M:Update()
         local nextError = not ok and tostring(err) or nil
         if self.updateErrors[id] ~= nextError then
           self.updateErrors[id] = nextError
+          if nextError then
+            -- Quarantine only the failing worker. Never change a live service route.
+            if id~='local-service' and type(plugin.disable)=='function' then pcall(plugin.disable,plugin) end
+            self:RefreshFrames()
+          end
           self.revision = self.revision + 1
         end
       end

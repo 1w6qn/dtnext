@@ -5,9 +5,13 @@ mod atlas;
 mod batch;
 #[path = "workshop.rs"]
 mod workshop;
+#[path = "practice.rs"]
+mod practice;
+#[path = "session.rs"]
+mod session;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
-use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, run, serve};
+use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, serve};
 use crate::{
     Catalog, DISCLAIMER, Engine, Entry, FPS, Job, MODEL, Observation, Options, Plan, Prepared,
     Settings, Stage, World, read_file,
@@ -156,6 +160,15 @@ enum Action {
         /// 在搜索计时之外单独复演，输出换人候选、部署前费用和首漏复盘
         #[arg(long)]
         review: bool,
+        /// 首个模型可行解复验通过后即返回，未清场的近似解仍只用于诊断
+        #[arg(long)]
+        first_clear: bool,
+        /// 读取上一次的已验证方案；保留已有开局，在同阵容、同关卡尝试改进
+        #[arg(long, conflicts_with_all=["observation","lock_plan"])]
+        resume_plan: Option<PathBuf>,
+        /// 出现此标记文件时在候选边界停下并返回已复验的最好方案；不会修改标记
+        #[arg(long)]
+        pause_file: Option<PathBuf>,
         /// 只从已验证、同身份方案的前缀继续，不更改锁定动作
         #[arg(long, requires = "lock_through", conflicts_with = "observation")]
         lock_plan: Option<PathBuf>,
@@ -182,6 +195,9 @@ enum Action {
         /// 不信任原报告，在同一模型下重新枚举并验证每个分支
         #[arg(long)]
         all_variants: bool,
+        /// 从已验证的本机存档方案生成普通演习输入，不连接或启动游戏
+        #[arg(long, conflicts_with = "all_variants")]
+        practice: bool,
     },
     /// 严格复验并在终端显示部署图与按帧操作表
     Show {
@@ -409,7 +425,7 @@ fn solve(
     variant: Option<u64>,
     limits: Limits,
     ms: Option<u64>,
-    obs: Observation,
+    input: session::Input,
     compact: bool,
 ) -> Result<Solved> {
     let start = Instant::now();
@@ -421,7 +437,7 @@ fn solve(
         Ok(p) => {
             out.warnings = p.stage.warnings.iter().cloned().collect();
             out.placements = p.placements();
-            Job::new(Arc::new(p), obs, limits.into(), &b)
+            Job::new(Arc::new(p), input.observation, limits.into(), &b)
         }
         Err(err) => {
             out.elapsed_us = micros(start.elapsed());
@@ -462,8 +478,11 @@ fn solve(
     };
     let prep = Arc::clone(job.prepared());
     out.preparation_us = micros(start.elapsed());
-    let mut engine = Engine::build(job, None, 0);
-    let mut r = run(&mut engine, &b, |_| {});
+    // Perfect plans would immediately stop the engine at the first replay.
+    // For comparison rounds keep those as the GUI baseline and try fresh seeds.
+    let prior = input.prior.as_ref().filter(|p|p.outcome.end != crate::End::Perfect);
+    let mut engine = Engine::build(job, prior, limits.seed);
+    let (mut r, reason) = session::search(&mut engine, &b, input.first_clear, input.pause);
     if compact
         && r.stop == Stop::Perfect
         && let Some(best) = &mut r.best
@@ -477,6 +496,7 @@ fn solve(
         r.overrun = b.deadline().map_or(Duration::ZERO, |d| d.elapsed());
     }
     out.finish(r, &prep);
+    if let Some(reason) = reason {out.stop=reason;}
     out.attempts = u64::from(engine.attempts());
     if let Some(err) = engine.last_error {
         out.reason = Some(err)
@@ -634,6 +654,9 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         budget_ms: None,
         compact: false,
         review: false,
+        first_clear: false,
+        pause_file: None,
+        resume_plan: None,
         lock_plan: None,
         lock_through: None,
         out: None,
@@ -699,10 +722,19 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
             compact,
             sheet,
             review,
+            first_clear,
+            pause_file,
+            resume_plan,
             lock_plan,
             lock_through,
         } => {
-            let obs = if let (Some(path), Some(tick)) = (lock_plan, lock_through) {
+            let prior = resume_plan.as_deref().map(load_plan).transpose()?;
+            let obs = if let Some(plan)=&prior {
+                ensure!(plan.identity.stage == c.stage(&stage)?.id && plan.identity.variant==variant,
+                    "继续搜索时关卡或分支不符");
+                c.verify(plan, &Budget::unlimited())?;
+                plan.observation.clone()
+            } else if let (Some(path), Some(tick)) = (lock_plan, lock_through) {
                 let old = load_plan(&path)?;
                 ensure!(old.identity.stage == c.stage(&stage)?.id && old.identity.variant == variant,
                     "锁定开局与当前关卡或分支不符");
@@ -718,7 +750,7 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
                 variant,
                 limits,
                 budget_ms,
-                obs,
+                session::Input {observation:obs, prior, first_clear, pause:pause_file},
                 compact,
             )?;
             if review && let Some(plan) = &solved.plan {
@@ -750,7 +782,7 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         Action::Adjust(edit) => print(&edit.apply(&c)?)?,
         Action::Verify {
             plan,
-            all_variants: true,
+            all_variants: true, ..
         } => {
             let p = plan.read(&c)?;
             let cert = crate::variants::verify_all(&c, &p, &Budget::unlimited())?;
@@ -760,16 +792,19 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         }
         Action::Verify {
             plan,
-            all_variants: false,
+            all_variants: false, practice,
         } => {
             let p = plan.read(&c)?;
             let b = Budget::unlimited();
             let s = c.verify(&p, &b)?;
-            print(
-                &json!({"verified":true,"client_verified":false,"scope":DISCLAIMER,
+            let mut result = json!({"verified":true,"client_verified":false,"scope":DISCLAIMER,
                 "identity":p.identity,"warnings":s.warnings,"actions":p.actions.len(),"skills":p.skills.len(),
-                "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())}),
-            )?
+                "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())});
+            if practice {
+                result["practice"] = practice::seal(&c, &s, &p,
+                    cli.roster.as_deref().context("演习需指定所选存档的 --roster 快照")?)?;
+            }
+            print(&result)?
         }
         Action::Show { plan } => {
             let p = plan.read(&c)?;

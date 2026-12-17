@@ -168,6 +168,13 @@ impl ShardWorker {
             |staged, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+                let wallet = |state: &mut PlayerState| {
+                    [("合成玉", "diamondShard"), ("寻访券", "gachaTicket"),
+                     ("十连券", "tenGachaTicket"), ("中坚寻访券", "classicGachaTicket"),
+                     ("中坚十连券", "classicTenGachaTicket")]
+                        .map(|(name, key)| (name, state.get_i64(&["status", key]).unwrap_or(0)))
+                };
+                let before = wallet(&mut staged.player);
                 let outcome = tickets.draw(
                     &mut staged.player,
                     package,
@@ -179,6 +186,14 @@ impl ShardWorker {
                 )?;
                 let history = history_entry(package, now, pool_id, &outcome);
                 append_history(&mut staged.player, history.clone())?;
+                let amounts = before.into_iter().zip(wallet(&mut staged.player))
+                    .filter_map(|((name, a), (_, b))| (a != b).then(|| (name.to_owned(), a, b))).collect();
+                dtnext_rules::battle::journey::record(&mut staged.player, dtnext_rules::battle::journey::Receipt {
+                    at: now, kind: "draw".into(), subject: pool_id.to_owned(),
+                    action: format!("寻访 {} 次", outcome.chars.len()), amounts,
+                    gifts: outcome.chars.iter().map(|c| (c.char_id.clone(),1)).collect(),
+                    ..Default::default()
+                })?;
                 let delta = staged.take_delta_part();
                 let encode = |value: Value| {
                     serde_json::to_vec(&value)

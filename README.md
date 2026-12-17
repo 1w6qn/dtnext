@@ -1,36 +1,30 @@
 # DoctorateNext
 
-DoctorateNext 是用 Rust 编写的明日方舟（Arknights）本机工具箱和私服服务端。桌面可以独立查看存档、浏览历史活动、规划战斗与基建，也可以启动游戏。只需要服务端时可直接用命令行。版本覆盖和已知缺口见[审计记录](docs/audit/README.md)。
+在 Windows 上用一个工具箱启动已安装的明日方舟、管理本机存档、看历史活动和安排基建。项目不提供游戏、官方账号或游戏资源。
 
-## 快速开始
+[下载 Windows x64 桌面完整版](https://github.com/1w6qn/dtnext/releases/latest) · [其他版本与构建说明](docs/operations/github-release.md#产物清单)
 
-在仓库根目录用 PowerShell 7+ 运行[开发入口](dev.ps1)。脚本使用 `tmp/rust` 下的工具链，换机器时核对[环境脚本](scripts/env.ps1)和 [MinGW 路径](.cargo/config.toml)。
+<!-- desktop:start -->
+## 怎么装
 
-```powershell
-./dev.ps1 run
-```
+1. 从对应版本的发行页下载桌面完整版和 SHA256SUMS.txt，核对压缩包的 SHA-256。只需要管存档和基建时可选管理版，它不能启动游戏。
+2. 将整个压缩包解压到本机可写的新文件夹，双击根目录的 DoctorateNext.exe。无需另装 PowerShell，也不用改 PATH。若缺少 Visual C++ 运行库，按提示打开微软页面，安装 x64 版后重试。
+3. 升级不要覆盖解压。把新 ZIP 和同版 SHA256SUMS.txt 放在一起，在「构建版本 → 选择升级包」核对后确认。退出游戏、服务和桌面，再双击原入口切换。可在同一页退回上一版；窗口打不开时按住 Shift 双击原入口。
+4. 更换程序不回退存档。不要分享用过的整个文件夹。
 
-默认增量构建并启动服务端，加载[开发配置](config/dtnext.toml)。游戏 API 监听 `127.0.0.1:8443`，[管理控制台](http://127.0.0.1:8444/console)凭据在 `run/admin-token`，分片日志与状态库在 `run/logs`。
+## 怎么玩
 
-默认使用最小玩家状态。联调时可在配置中设置 `package` 和 `seed_save`，或直接指定[内容包](docs/resource-updates.md)和[存档](docs/data/02-player-state.md#官服存档导入)。
+- **开始游戏**：核对检测到的目录与 PC 版本。若有多个安装，点选一个。选择服务器和存档；用本机服务前，先确认对应资源和客户端组件可用。
+- **本机资源**：优先使用已安装游戏的匹配资源；缺少文件时，导入同一客户端和资源版本的完整发布，不要混用几个版本。
+- **只想规划**：在「基建规划」选本机存档，或在完整版「战斗规划」选关卡。查看方案不会直接改档。
 
-```powershell
-./dev.ps1 run server --package "data/pkg/<content_hash>" --seed-save "<player.json>"
-```
+## 怎么求助
 
-## Windows 桌面与 PC 客户端
+在「服务诊断」核对失败项。反馈时附上桌面版本、游戏版本、卡在哪一步和脱敏后的错误信息。不要发账号凭据、管理令牌、完整存档或整份日志。
+<!-- desktop:end -->
 
-完整解压[独立桌面包](docs/operations/github-release.md#windows-桌面版)，或在源码仓库根目录双击 [start-gui.vbs](start-gui.vbs)。完整版先打开工具箱；管理版只提供管理功能。首次编译、游戏安装和资源准备见[首次构建与接入](docs/client-service-2026-11-16.md#从游戏外启动)。
+[反馈问题](https://github.com/1w6qn/dtnext/issues) · [桌面操作与快捷键](docs/gui-design.md#windows-原生桌面控制台) · [资源准备](docs/resource-updates.md) · [版本覆盖与限制](docs/audit/README.md)
 
-| 想做什么 | 从工具箱进入 |
-| --- | --- |
-| 快速打开常用页面 | 按 `Ctrl+K`，搜「编队」「卫戍协议」或「插件」。可以固定到首页。 |
-| 启动游戏 | 打开「开始游戏」，选择服务器；本机私服再选存档。 |
-| 看一关怎么打 | 打开「战斗规划 → 离线规划」，选择已导入的资源，输入关卡并生成部署图。[模型边界和命令行示例](tools/battle-plan/README.md) |
-| 比较换班收益 | 选择已保存的本机档，打开「基建规划」。[规划手册](tools/dtnext-base-plan/usage.md) |
+## 从源码运行
 
-## 代码导航
-
-`./dev.ps1 help` 列出任务和工具，`./dev.ps1 check -Plan` 预览本地改动对应的检查项。
-
-[源码与工具](docs/README.md#常用代码定位) · [分层架构](docs/design.md#2-分层架构) · [开发约定](AGENTS.md#按需构建与检查) · [配置说明](docs/configuration.md) · [文档导航](docs/README.md)
+在仓库根目录用 PowerShell 7+ 执行 `./dev.ps1 run gui` 打开开发版桌面，或用 `./dev.ps1 run` 只启动服务端。工具链与参数见[开发约定](AGENTS.md#按需构建与检查)、[配置](docs/configuration.md)和[代码导航](docs/README.md)。

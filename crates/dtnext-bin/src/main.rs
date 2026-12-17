@@ -6,7 +6,9 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 mod activity_history;
+mod clock_sandbox;
 mod listeners;
+mod launcher_host;
 mod version_test_account;
 mod management;
 mod resources;
@@ -173,6 +175,13 @@ struct Args {
     /// 普通服务由本机启动器托管；输入管道关闭后写快照并正常停服。
     #[arg(long, requires = "config", conflicts_with_all = ["check_config", "prepare_resources", "check_asset_distribution"])]
     launcher_stdin: bool,
+    /// 独立桌面托管：绑定当前档位和唯一运行目录；关闭 GUI 不停服。
+    #[arg(long, requires_all = ["config", "resource_release"], conflicts_with_all = [
+        "launcher_stdin", "history_activity", "history_parent_stdin", "history_list",
+        "listen", "seed_save", "check_config", "prepare_resources", "check_asset_distribution",
+        "frozen_time", "package",
+    ])]
+    launcher_slot: Option<String>,
     /// 准备并检查候选资源发布，输出 JSON；不切 current、不启动服务。
     #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
     prepare_resources: bool,
@@ -248,6 +257,11 @@ impl std::fmt::Display for LoggedFailure {
 #[tokio::main]
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
+    let desktop_host = args.launcher_slot.as_deref().map(|slot| -> anyhow::Result<_> {
+        launcher_host::Host::start(slot,
+            args.config.as_deref().context("missing desktop config")?.as_ref(),
+            args.resource_release.as_deref().context("missing desktop release")?)
+    }).transpose()?;
     anyhow::ensure!(
         args.snapshot_uid.is_none() || args.inspect_save_snapshot.is_some() || args.export_save_replay.is_some(),
         "--snapshot-uid 只可用于读取存档快照",
@@ -420,6 +434,15 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.asset_distribution.as_ref(),
         ).await;
     }
+    // Historical slots have their own package/time validation and their own storage tree.
+    let _clock_lease = if history_dir.is_none() && !args.check_asset_distribution
+        && !args.asset_conflicts && test_root.is_none() {
+        clock_sandbox::prepare(&mut cfg, frozen, &listen, args.launcher_slot.is_some())?
+    } else {
+        anyhow::ensure!(test_root.is_none() || frozen.is_none(),
+            "不能把测试时钟用于版本测试账号；请使用独立的空 log_dir");
+        None
+    };
     // Refuse an incompatible instance before opening mutable config/account stores.
     // Asset-only checks and release preparation do not open the player store.
     if !args.check_asset_distribution && test_root.is_none() {
@@ -643,7 +666,7 @@ async fn run_server() -> anyhow::Result<()> {
     let mut social = dtnext_social::SocialStore::open(&social_path, router.clone())
         .with_context(|| format!("open social state: {social_path}"))?;
     // 首次导入 social.json 时遇到读取或解析错误须中止启动，避免丢失社交关系。
-    let imported = if history.is_none() && test_root.is_none() {
+    let imported = if history.is_none() && test_root.is_none() && frozen.is_none() {
         social.import_legacy("data/social.json").context("import legacy social state: data/social.json")?
     } else {
         false
@@ -780,6 +803,10 @@ async fn run_server() -> anyhow::Result<()> {
             tracing::info!("shutdown signal received");
             Ok(())
         }
+        _ = launcher_host::Host::stop_request(desktop_host.as_ref()) => {
+            tracing::info!("confirmed desktop shutdown");
+            Ok(())
+        }
         _ = launcher_input_closed(args.history_parent_stdin || args.launcher_stdin) => {
             tracing::info!("launcher closed its input pipe");
             Ok(())
@@ -800,6 +827,9 @@ async fn run_server() -> anyhow::Result<()> {
             Ok(()) => Err(error),
             Err(http) => Err(error.context(format!("HTTP server also failed: {http:#}"))),
         };
+    }
+    if http_result.is_ok() {
+        if let Some(host) = &desktop_host { host.record("stopped.json")?; }
     }
     tracing::info!("dtnext stopped");
     http_result

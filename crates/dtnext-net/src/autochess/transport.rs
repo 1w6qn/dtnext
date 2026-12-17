@@ -157,6 +157,9 @@ impl Ticket<'_> {
         args["serverId"] = json!(self.join.server_id);
         args["serverToken"] = json!(self.join.server_token);
         args["command"] = json!(command);
+        if command == "connect" && self.team {
+            args["releaseHint"] = json!(state.observed_build(self.join.uid));
+        }
         args["businessNow"] = json!(self.business_clock.server_time_seconds());
         if self.cooperative && self.team && command == "tick" {
             args["teamTick"] = json!(true);

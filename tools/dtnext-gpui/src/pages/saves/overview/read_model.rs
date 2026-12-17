@@ -14,6 +14,8 @@ pub(super) struct DisplayCatalog {
     pub(super) item_types: std::collections::BTreeMap<String, String>,
     #[serde(default, rename = "operatorDetails")]
     pub(super) operator_details: std::collections::BTreeMap<String, OperatorDetails>,
+    #[serde(default, rename = "journeyRules")]
+    pub(super) journey_rules: Value,
     #[serde(default, rename = "stageNames")]
     pub(super) stage_names: std::collections::BTreeMap<String, String>,
     #[serde(default, rename = "skillNames")]
@@ -55,6 +57,8 @@ pub(super) struct Overview {
     pub(super) rogue: Option<super::rogue::Run>,
     pub(super) building: Option<Value>,
     pub(super) stronghold: Option<Value>,
+    pub(super) journey: Option<Value>,
+    pub(super) progress: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +76,9 @@ pub(super) struct Operator {
     pub(super) gain_time: Option<i64>,
     pub(super) skin: Option<String>,
     pub(super) current_equip: Option<String>,
+    pub(super) default_skill_index: Option<i64>,
+    pub(super) equip_level: Option<i64>,
+    pub(super) equip_locked: Option<bool>,
     #[serde(default)]
     pub(super) skills: Vec<OwnedSkill>,
 }

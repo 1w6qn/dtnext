@@ -51,7 +51,7 @@ fn legacy_inbox_rows(uid: &str, body: Vec<u8>) -> Vec<(String, Vec<u8>)> {
 
 /// System senders are resource IDs in the native client, not display text.
 /// Legacy/template mail can contain labels; normalize only the outgoing view.
-fn system_sender<'a>(package: Option<&'a dtnext_data::Package>, sender: &'a str) -> &'a str {
+pub(super) fn system_sender<'a>(package: Option<&'a dtnext_data::Package>, sender: &'a str) -> &'a str {
     use dtnext_rules::mail::RHODES_ISLAND_SENDER_ID;
     if sender == "罗德岛" {
         return RHODES_ISLAND_SENDER_ID;
@@ -95,7 +95,7 @@ fn next_mail_id(sequence: &mut i64) -> Result<i64, ShardError> {
 
 impl ShardWorker {
     /// 读邮箱行；缺行返回 None（= 该账号尚未初始化）。
-    fn mail_row(&self, uid: &str) -> Result<Option<Vec<MailItem>>, ShardError> {
+    pub(super) fn mail_row(&self, uid: &str) -> Result<Option<Vec<MailItem>>, ShardError> {
         let Some(store) = self.store.as_ref() else {
             return Err(ShardError::unavailable("邮件存储需要分片持久化"));
         };
@@ -550,6 +550,11 @@ impl ShardWorker {
                     serde_json::json!(history),
                 )
                 .map_err(anyhow_to_shard)?;
+        }
+        if matches!(kind, MailReplyKind::Batch) && !claim.batch_rows.is_empty() {
+            let rows: Vec<_> = claim.batch_rows.iter().rev().take(1000).collect();
+            dtnext_rules::ext::ext_set(&mut prepared, &["playerJourney", "mailBatch"],
+                serde_json::json!({"at": now, "rows": rows}))?;
         }
         let extra = Self::mail_collection_extra(&mut prepared, archive_source, &history);
         if !extra.is_empty() {

@@ -36,11 +36,13 @@ mod gallery;
 mod mail;
 mod operator_backup;
 mod operator_building;
+mod base_plan_snapshot;
 mod operator_squad;
 mod operator_replay;
 mod operator_gold;
 mod pay;
 mod quest_battle;
+mod player_journey;
 mod crisis;
 mod replay;
 mod execution;
@@ -3271,8 +3273,8 @@ impl ShardWorker {
             ControlRequest::PlayerMeta { uid, reply } => {
                 let _ = reply.send(self.control_player_meta(&uid));
             }
-            ControlRequest::ReadPartition { uid, key, reply } => {
-                let _ = reply.send(self.control_read_partition(&uid, &key));
+            ControlRequest::ReadPartition { uid, key, now, reply } => {
+                let _ = reply.send(self.control_read_partition(&uid, &key, now));
             }
             ControlRequest::StrongholdAdmin { now, command, reply } => {
                 if !reply.is_closed() {
@@ -3388,11 +3390,22 @@ impl ShardWorker {
     }
 
     /// 读单个分区的完整 JSON 字节；分区不存在回 None，超过 1 MiB 回错误。
-    fn control_read_partition(&mut self, uid: &str, key: &str) -> ControlResult {
+    fn control_read_partition(&mut self, uid: &str, key: &str, now: Option<i64>) -> ControlResult {
         validate_control_token(uid, "uid")?;
         validate_control_token(key, "partition key")?;
         if !self.known_player(uid).map_err(|err| ControlError::new(err.to_string()))? {
             return Ok(ControlReply::Partition(None));
+        }
+        if let Some(now) = now.filter(|_| key.starts_with("journey")) {
+            return self.read_player_journey(uid, key, now);
+        }
+        if key == "basePlanSnapshot" {
+            let resources = self.resources.clone();
+            let player = self.player_mut(uid)
+                .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
+            let bytes = base_plan_snapshot::read(&mut player.player, &resources)
+                .map_err(|err| ControlError::new(err.to_string()))?;
+            return Ok(ControlReply::Partition(bytes));
         }
         let package = matches!(key, "buildingOverview" | "rlv2Overview").then(|| self.resources.package.clone()).flatten();
         let player = self

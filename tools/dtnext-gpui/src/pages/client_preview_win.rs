@@ -86,6 +86,8 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn EnumWindows(callback: unsafe extern "system" fn(Handle, isize) -> i32, param: isize) -> i32;
     fn IsWindowVisible(window: Handle) -> i32;
+    fn SetForegroundWindow(window: Handle) -> i32;
+    fn ShowWindowAsync(window: Handle, command: i32) -> i32;
     fn IsIconic(window: Handle) -> i32;
     fn GetWindow(window: Handle, command: u32) -> Handle;
     fn GetWindowThreadProcessId(window: Handle, pid: *mut u32) -> u32;
@@ -157,6 +159,16 @@ impl Target {
         ensure!(target.alive(), "客户端已退出，请重新检测");
         Ok(target)
     }
+    // Explicit "返回游戏" only. No synthetic clicks, focus-stealing fallback or other windows.
+    pub(super) fn activate(&self) -> Result<()> {
+        ensure!(self.alive(), "原游戏窗口已关闭");
+        unsafe {
+            if IsIconic(self.window) != 0 { ShowWindowAsync(self.window, 9); }
+            ensure!(self.alive() && SetForegroundWindow(self.window) != 0, "系统暂未允许切换窗口");
+        }
+        Ok(())
+    }
+
     pub fn alive(&self) -> bool {
         // WAIT_TIMEOUT means this exact process is still running. On unknown/invalid handles, fail closed.
         (unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == 258 })

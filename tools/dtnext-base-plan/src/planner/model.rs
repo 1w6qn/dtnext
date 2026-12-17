@@ -1,6 +1,6 @@
 //! 从内容包和开场存档建立可用配方、房间、候选干员与产出模型。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::{ensure, Result};
 use dtnext_data::Package;
@@ -70,7 +70,7 @@ impl<'a> Model<'a> {
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
         let mut rooms = Vec::new();
-        let mut locked = BTreeSet::new();
+        let mut locked = options.daily.locked_staff.clone();
         for (id, slot) in slots {
             let kind = slot["roomId"].as_str().unwrap_or_default();
             let capacity = rules::room_capacity(package, kind, level(&slot)).unwrap_or(0);
@@ -180,7 +180,10 @@ impl<'a> Model<'a> {
                 "unknown locked room: {id}"
             );
         }
+        options.daily.validate(&rooms, state)?;
         if let Some(plan) = &options.orundum {
+            ensure!(!options.daily.fixed_trades.contains(&plan.trade_slot),
+                "搓玉贸易站已锁定接单策略，请选择其他贸易站");
             orundum::validate(plan, options, &rooms, formulas, state, tick.trading)?;
         }
         rooms.sort_by(|a, b| a.id.cmp(&b.id));

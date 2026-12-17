@@ -405,7 +405,7 @@ impl Stage {
             warnings.insert("unsupported_roster_members_omitted".into());
         }
         if c.roster.ops.iter().any(|op| op.member.module.is_some() || op.member.potential_rank.unwrap_or(0) > 0) {
-            warnings.insert("已按存档绑定模组和潜能；仅计入模型支持的潜能特性，不推断额外数值和模组特效".into());
+            warnings.insert("已计入潜能与模组的常规固定属性；不模拟未支持的天赋、模组特效和再部署缩短".into());
         }
         if e.topic.is_some() {
             warnings.insert("rogue_base_only_no_run_buffs".into());

@@ -15,7 +15,9 @@ $script:desktopPluginSettings = [ordered]@{
     'enemy-hp' = @{ label='敌方血量'; options=@{ fontSize='字号'; scanIntervalMs='扫描间隔（毫秒）' } }
     'enemy-inspector' = @{ label='敌方详情'; options=@{ showRoute='显示路线'; highlight='高亮敌人'; refreshMs='刷新间隔（毫秒）'; position='面板位置' } }
     'battle-camera' = @{ label='自由相机'; options=@{ cameraSpeedPercent='相机速度（%）' } }
-    'battle-stats' = @{ label='战斗统计'; options=@{} }
+    'battle-stats' = @{ label='战斗统计'; options=@{
+        fontSize='统计字号'; density='行距'; align='文字对齐'; position='击杀区停靠'
+    } }
     'battle-buffs' = @{ label='入场增益'; options=@{} }
     'battle-timeline' = @{ label='帧存档'; options=@{} }
     'battle-tools' = @{ label='战斗快捷键'; explanation=$inGame }
@@ -74,7 +76,7 @@ function Get-DesktopPluginSettingsView($Schema, $Config, [string]$Dir, [bool]$Ru
             @{ id=$id; label=$plugin.label; section=$section; fields=$fields; explanation=[string]$plugin.explanation }
         }
     )
-    return @{ path=$Dir; running=$Running; rows=$rows; revision=(Get-DesktopPluginFingerprint $Config); change=$Change }
+    return @{ schema_version=$Schema.version; path=$Dir; running=$Running; rows=$rows; revision=(Get-DesktopPluginFingerprint $Config); change=$Change }
 }
 
 function Set-DesktopPluginSetting(
