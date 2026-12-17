@@ -7,13 +7,17 @@ use super::*;
 pub(super) struct PlanKey {
     slot: String,
     package: PathBuf,
+    server: Option<u32>,
 }
 
 pub(super) struct Daily {
     key: PlanKey,
-    report: Value,
-    visits: Vec<(i64, Vec<String>)>,
-    index: usize,
+    pub(super) report: Value,
+    pub(super) locks: super::locks::Locks,
+    pub(super) visits: Vec<(i64, Vec<String>)>,
+    pub(super) index: usize,
+    detailed: bool,
+    pub(super) actual: std::collections::BTreeSet<usize>,
 }
 
 pub(super) fn when(at: i64) -> String {
@@ -61,7 +65,7 @@ pub(super) fn workload(report: &Value) -> String {
     )
 }
 
-fn operators(list: &Value) -> Vec<i64> {
+pub(super) fn operators(list: &Value) -> Vec<i64> {
     list.as_array()
         .into_iter()
         .flatten()
@@ -145,6 +149,11 @@ impl Desktop {
         Ok(PlanKey {
             slot: self.planner_slot().id.clone(),
             package: self.release()?.package.clone(),
+            server: self
+                .service
+                .as_ref()
+                .filter(|service| service.work == self.planner_slot().work_dir(&self.repo))
+                .map(|service| service.id()),
         })
     }
 
@@ -159,18 +168,58 @@ impl Desktop {
         let lines = result(report)?;
         let shifts = report["best"]["shifts"].as_array().context("缺少排班")?;
         let visits = visits(report, shifts)?.into_iter().collect::<Vec<_>>();
-        self.tasks.visual = crate::visual::Visual::planner(report);
+        // 通用图表会自动把当前页切到「执行摘要」，日常结果优先留在逐班操作卡。
+        self.tasks.visual = None;
+        let same_window = self.current_daily().is_some_and(|prior| {
+            report["snapshotDigest"].is_string()
+                && report["replay"]["verified"] == true
+                && prior.report["replay"]["verified"] == true
+                && [
+                    "snapshotDigest",
+                    "contentHash",
+                    "startTs",
+                    "endTs",
+                    "continuation",
+                ]
+                .iter()
+                .all(|&key| report[key] == prior.report[key])
+        });
+        let locks = self
+            .current_daily()
+            .map(|plan| plan.locks.clone())
+            .unwrap_or_default();
+        self.planner.previous = if same_window {
+            self.planner.daily.take()
+        } else {
+            None
+        };
         self.planner.daily = Some(Daily {
             key,
+            locks,
             report: report.clone(),
             visits,
             index: 0,
+            detailed: false,
+            actual: Default::default(),
         });
+        self.planner.panel = 0;
         self.planner.inspect = true;
         Ok(lines)
     }
 
     pub(super) fn render_daily(&self, plan: &Daily, cx: &mut Context<Self>) -> Div {
+        if self.planner.panel == 1 {
+            return self.render_locks(plan, cx);
+        }
+        if self.planner.panel == 2 {
+            return self.render_timeline(plan, cx);
+        }
+        if self.planner.panel == 3 {
+            return self.render_resume(plan, cx);
+        }
+        if self.planner.panel == 4 {
+            return self.render_orundum(plan, cx);
+        }
         let report = &plan.report;
         let visits = &plan.visits;
         let i = plan.index;
@@ -182,6 +231,8 @@ impl Desktop {
         };
         let step = |this: &mut Desktop, forward: bool| {
             if let Some(plan) = &mut this.planner.daily {
+                plan.actual.clear();
+                plan.detailed = false;
                 plan.index = if forward {
                     (plan.index + 1).min(plan.visits.len().saturating_sub(1))
                 } else {
@@ -224,22 +275,160 @@ impl Desktop {
                     ),
                 ),
         )
-        .when_some(visits.get(i), |page, (_, rows)| {
+        .when_some(report["continuation"]["at"].as_i64(), |page, at| {
+            let mode = if report["continuation"]["current"] == true {
+                "按实际存档"
+            } else {
+                "按确认记录"
+            };
             page.child(
                 div()
-                    .id(("handover", i))
-                    .max_h(px(210.))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(rows.iter().map(|row| div().text_sm().child(row.clone()))),
-                    ),
+                    .text_sm()
+                    .child(format!("{} {mode}续排；以下只计剩余时段。", when(at))),
             )
         })
+        .when(
+            report["endTs"]
+                .as_i64()
+                .is_some_and(|end| Local::now().timestamp() > end),
+            |page| {
+                page.child(div().text_sm().text_color(self.appearance.palette().warning)
+                .child("本地时间已过计划末期。如按现实时间安排，请在更多设置中选择「现在」再算。"))
+            },
+        )
+        .when(plan.conflicts(), |page| {
+            page.child(
+                div()
+                    .text_sm()
+                    .child("现方案与锁定冲突。请按新约束重排后再操作。"),
+            )
+        })
+        .when_some(
+            visits.get(i).filter(|_| !plan.conflicts()),
+            |page, (at, rows)| {
+                let prior = report["best"]["shifts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|shift| shift["through"].as_i64() == Some(*at))
+                    .and_then(|shift| shift["operationsAtEnd"].as_array())
+                    .map_or(0, Vec::len);
+                // 收货和连续交单可能占满卡片；有后续换班时优先把换人露出来。
+                let foldable = prior > 2 && prior < rows.len();
+                let skip = if foldable && !plan.detailed { prior } else { 0 };
+                page.when(foldable, |page| {
+                    let label = if plan.detailed {
+                        "收起前序操作".to_owned()
+                    } else {
+                        format!("换班前先完成 {prior} 步 · 查看顺序")
+                    };
+                    page.child(
+                        button("plan-details", label, false, true).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                if let Some(plan) = &mut this.planner.daily {
+                                    plan.detailed = !plan.detailed;
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                    )
+                })
+                .child(
+                    div()
+                        .id((
+                            if skip == 0 {
+                                "handover"
+                            } else {
+                                "handover-folded"
+                            },
+                            i,
+                        ))
+                        .max_h(px(210.))
+                        .overflow_y_scroll()
+                        .child(
+                            div().flex().flex_col().gap_2().children(
+                                rows.iter()
+                                    .skip(skip)
+                                    .map(|row| div().text_sm().child(row.clone())),
+                            ),
+                        ),
+                )
+            },
+        )
+        .child(
+            div().flex().flex_wrap().gap_2().children(
+                [
+                    ("plan-locks", "锁人 / 房间 / 配方", 1, true),
+                    ("plan-timeline", "库存曲线", 2, true),
+                    ("plan-resume", "这次没按计划换", 3, i + 1 < visits.len()),
+                    ("plan-jade", "搓玉成本", 4, report["continuation"].is_null()),
+                ]
+                .into_iter()
+                .map(|(id, title, page, available)| {
+                    button(id, title, false, done && available).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.planner.panel = page;
+                            cx.notify();
+                        },
+                    ))
+                }),
+            ),
+        )
+        .when_some(visits.get(i), |page, (at, _)| {
+            page.child(
+                div()
+                    .text_sm()
+                    .child(super::timeline::at_visit(report, *at)),
+            )
+        })
+        .children(
+            super::jade::costs(report)
+                .into_iter()
+                .map(|v| div().text_sm().child(v)),
+        )
         .child(div().text_sm().child(workload(report)))
+        .when_some(self.planner.previous.as_ref(), |page, prior| {
+            let delta = |key: &str| {
+                report["best"][key]
+                    .as_i64()
+                    .unwrap_or_default()
+                    .saturating_sub(prior.report["best"][key].as_i64().unwrap_or_default())
+            };
+            let rooms = |r: &Value| {
+                r["best"]["workload"]["staffRoomChanges"]
+                    .as_i64()
+                    .unwrap_or_default()
+            };
+            page.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button("compare-previous", "切换对照方案", false, done).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let plans = &mut this.planner;
+                                if let (Some(shown), Some(other)) =
+                                    (&plans.daily, &mut plans.previous)
+                                {
+                                    other.locks = shown.locks.clone();
+                                    std::mem::swap(&mut plans.daily, &mut plans.previous);
+                                    plans.panel = 0;
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    )
+                    .child(div().text_sm().child(format!(
+                        "同一快照、时段：龙门币 {:+} · 经验 {:+} · 合成玉 {:+} · 房次 {:+}",
+                        delta("netLmd"),
+                        delta("netExp"),
+                        delta("netOrundum"),
+                        rooms(report).saturating_sub(rooms(&prior.report))
+                    ))),
+            )
+        })
         .child(
             div().flex().flex_wrap().gap_3().children(
                 [

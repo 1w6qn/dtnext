@@ -127,9 +127,14 @@ impl Node {
     }
 
     pub(super) fn json(&self, hours: i64) -> Value {
+        self.period_json(hours * 3600)
+    }
+
+    pub(super) fn period_json(&self, seconds: i64) -> Value {
+        let hours = seconds as f64 / 3600.;
         json!({
-            "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours as f64,
-            "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours as f64,
+            "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours,
+            "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours,
             "netOrundum": self.orundum, "orundumMaterialsSpent": self.orundum_materials_spent,
             "endGoldBars": self.bars, "ordersDelivered": self.orders,
             "decisionActions": self.changes, "dronesSpent": self.drones,

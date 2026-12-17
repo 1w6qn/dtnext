@@ -28,6 +28,10 @@ struct Client {
     #[serde(default)]
     resource_tools_missing: bool,
     bridge_status: Bridge,
+    #[serde(default)]
+    bridge_compatibility: String,
+    #[serde(default)]
+    bridge_version_mismatch: bool,
     running: bool,
     pid: Option<u32>,
 }
@@ -90,6 +94,7 @@ pub(crate) struct LaunchPage {
     inspected_input: String,
     client: Option<Inspection>,
     candidates: Vec<(String, String)>,
+    bridge_guide: Option<&'static str>,
     job: Option<ClientJob>,
     pub(crate) startup_inspecting: bool,
     startup_match_pending: bool,
@@ -113,6 +118,7 @@ impl LaunchPage {
     }
 
     pub(crate) fn inspecting(&mut self, input: String) {
+        self.bridge_guide = None;
         self.startup_inspecting = false;
         self.startup_match_pending = false;
         self.inspected_input = input;
@@ -320,7 +326,7 @@ impl Desktop {
                         client.running = true;
                         client.pid = u32::try_from(pid).ok();
                     }
-                    format!("{target}客户端进程已启动 · PID {pid}。")
+                    format!("{target}进程已启动，正在等待客户端反馈。")
                 } else {
                     format!("已请求启动{target}客户端。")
                 }
@@ -441,7 +447,7 @@ impl Desktop {
             None if self.connections.target == LaunchTarget::Local && self.launch.client.is_none() => {
                 return (
                     Next::Detect,
-                    "自动准备并启动",
+                    "开始游戏",
                     "将查找国服 PC 客户端，核对资源后启动本机私服。".into(),
                 );
             }
@@ -456,9 +462,12 @@ impl Desktop {
         if client.running {
             return (
                 Next::ClientStatus,
-                "查看运行中的客户端",
+                "返回游戏",
                 "已识别正在运行的客户端。切服或再次启动前需要先正常退出游戏。".into(),
             );
+        }
+        if client.bridge_version_mismatch && self.connections.target != LaunchTarget::Official {
+            return (Next::PickGame, "核对客户端桥", "客户端桥标注的版本与当前游戏不符，已暂停私服启动。".into());
         }
         if client.bridge_status == Bridge::Unverified {
             return (
@@ -477,7 +486,7 @@ impl Desktop {
             } else {
                 (
                     Next::PickGame,
-                    "选择已安装桥的客户端",
+                    "查看客户端桥",
                     "第三方服需要新版且已登记的客户端桥。".into(),
                 )
             };
@@ -485,7 +494,7 @@ impl Desktop {
         let mut auto_match = None;
         if self.connections.target == LaunchTarget::Local {
             if self.external_server.is_some() {
-                return (Next::ExistingServer, "查看已有服务器", "本机服务已在其他窗口运行。要更换服务，请先在原窗口正常停服。".into());
+                return (Next::ExistingServer, "查看已有服务器", "本机服务已在运行。可查看所属存档与版本，或接回匹配的托管实例。".into());
             }
             if self.service.as_ref().is_some_and(|s| s.stopping) {
                 return (Next::StopService, "正在停服…", self.service_status.clone());
@@ -506,7 +515,7 @@ impl Desktop {
             if client.resource_tools_missing && self.service.is_none() {
                 return (
                     Next::Maintenance,
-                    "前往项目维护",
+                    if self.repo.join("Cargo.toml").is_file() { "补齐本机工具" } else { "检查安装" },
                     client.resource_version_message.clone().unwrap_or_else(|| {
                         "缺少服务端或配套资源打包器。".into()
                     }),
@@ -560,7 +569,7 @@ impl Desktop {
             if client.bridge_status == Bridge::Clean {
                 return (
                     Next::PickGame,
-                    "选择已安装桥的客户端",
+                    "查看客户端桥",
                     "本机私服需要已登记的客户端桥。当前检测到原版安装，可切换目标进入官服。".into(),
                 );
             }
@@ -575,7 +584,7 @@ impl Desktop {
         } else if self.connections.target == LaunchTarget::Official {
             "启动官服客户端"
         } else {
-            "启动本机私服"
+            "开始游戏"
         };
         let detail = if self.connections.target == LaunchTarget::Official {
             "将使用官服登录与服务地址。"
@@ -615,7 +624,11 @@ impl Desktop {
             && self.service.is_none()
             && self.external_server.is_none()
             && !self.launch.resource_pinned
-            && self.using_default_resource_root(cx)
+            && (self.using_default_resource_root(cx)
+                || self.resources.scanned_root.as_ref().is_some_and(|root| {
+                    self.resources.registry.root.as_ref() == Some(root)
+                        && crate::path_text(root) == self.value(Field::ReleaseRoot, cx)
+                }))
     }
 
     fn launch_with_local_release(&mut self, cx: &mut Context<Self>) {
@@ -693,13 +706,27 @@ impl Desktop {
             }
             Next::Detect => self.inspect_client(cx),
             Next::ClientStatus => {
-                self.navigate(crate::Page::Client, cx);
-                self.refresh_client_live(cx);
+                let brought_back = self.inspected_running_client(cx)
+                    .context("仅检测到启动请求，尚未确认游戏进程")
+                    .and_then(|(pid, dir)| super::client_preview_win::Target::attach(
+                        pid, &std::path::Path::new(&dir).join("Arknights.exe")))
+                    .and_then(|target| target.activate());
+                self.launch.status = match brought_back {
+                    Ok(()) => String::new(),
+                    Err(err) => format!("{err:#}；可从任务栏返回游戏。"),
+                };
+                cx.notify();
             }
             Next::ExistingServer => self.open_server_overview(cx),
             Next::Remote => self.run_remote_client(cx),
             Next::PickGame => self.open_game_settings(cx),
-            Next::Maintenance => self.navigate(crate::Page::Maintenance, cx),
+            Next::Maintenance if self.repo.join("Cargo.toml").is_file() => {
+                self.run(crate::commands::Tool::BuildTools, cx);
+            }
+            Next::Maintenance => {
+                self.launch.status = "桌面版工具不完整。请完整解压同版本桌面包，再重新检测。".into();
+                cx.notify();
+            }
             Next::SaveLibrary => self.open_save_overview(cx),
             Next::PickResources if self.automatic_resources(cx) => {
                 self.launch_pending(Guided::Preparing, cx);

@@ -1,4 +1,5 @@
 pub(crate) mod registry;
+pub(crate) mod usage;
 
 use anyhow::{Context, Result, ensure};
 use dtnext_data::resources::{self, Manifest};
@@ -162,10 +163,6 @@ fn read_release(entry: &Path, id: &str) -> Result<(Release, Manifest)> {
     Ok((release, manifest))
 }
 
-fn same_version(a: &Release, b: &Release) -> bool {
-    a.client == b.client && a.assets == b.assets && a.package.file_name() == b.package.file_name()
-}
-
 fn equivalent_release(ra: &Release, a: &Manifest, rb: &Release, b: &Manifest) -> Result<bool> {
     let keys = |manifest: &Manifest| {
         manifest
@@ -223,14 +220,14 @@ fn equivalent_release(ra: &Release, a: &Manifest, rb: &Release, b: &Manifest) ->
     Ok(true)
 }
 
-/// Import only immutable, fully checked releases; a matching alias is not copied.
+/// Keep each verified fingerprint, even when its display is folded into an alias.
 pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
     let id = source
         .file_name()
         .and_then(|id| id.to_str())
         .filter(|id| hex64(id))
         .context("请选择以 64 位 SHA-256 命名、包含 release.json 的完整发布目录")?;
-    let (row, source_manifest) = read_release(source, id)?;
+    read_release(source, id)?;
     ensure!(root.is_dir(), "资源根路径必须是目录");
     ensure!(
         !root.ancestors().any(|dir| dir.join("Arknights.exe").is_file() && dir.join("Arknights_Data").is_dir()),
@@ -254,15 +251,6 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
             resources::verify_release_dir(source.to_owned(), id)?;
             return Ok(existing.id.clone());
         }
-        if same_version(existing, &row)
-            && resources::read_release_manifest(&existing.directory, &existing.id)
-                .and_then(|manifest| equivalent_release(existing, &manifest, &row, &source_manifest))
-                .unwrap_or(false)
-            && resources::verify_release_dir(existing.directory.clone(), &existing.id).is_ok()
-        {
-            resources::verify_release_dir(source.to_owned(), id)?;
-            return Ok(existing.id.clone());
-        }
     }
     let manifest_path = source.join("release.json");
     ensure!(
@@ -280,9 +268,9 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
     fs::create_dir(&stage)?;
     let result = (|| -> Result<()> {
         let mut remainder = 4 * 1024 * 1024 * 1024_u64;
-        for (entry, hash) in manifest.files {
-            ensure!(hex64(&hash), "发布文件摘要无效：{entry}");
-            let rel = resources::safe_relative(&entry)?;
+        for (entry, hash) in &manifest.files {
+            ensure!(hex64(hash), "发布文件摘要无效：{entry}");
+            let rel = resources::safe_relative(entry)?;
             ensure!(entry != "release.json", "发布文件不能覆盖清单");
             let from = source.join(rel);
             ensure!(
@@ -308,6 +296,7 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
             remainder -= size;
         }
         fs::write(stage.join("release.json"), &bytes)?;
+        resources::share_candidate_files(root, &stage, &manifest)?;
         resources::verify_release_dir(stage.clone(), id)?;
         let target = releases_dir.join(id);
         ensure!(!target.try_exists()?, "此指纹目录已存在，未覆盖任何文件");

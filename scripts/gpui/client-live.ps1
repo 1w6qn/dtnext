@@ -81,6 +81,10 @@ elseif ($client) {
             $r = $state['localService']
             $runtime.state = 'ready'; $runtime.reason = $null
             $runtime.scene = Clean-Line $state['scene']['name']
+            # Scene load / TCP readiness alone does not prove that game input is available.
+            $runtime.interactive = $state['scene'] -is [Collections.IDictionary] -and $state['overlay'] -is [Collections.IDictionary] -and
+                $state['overlay']['hud'] -is [Collections.IDictionary] -and $state['scene']['isLoaded'] -is [bool] -and $state['scene']['isLoaded'] -and
+                $state['overlay']['hud']['inputReady'] -is [bool] -and $state['overlay']['hud']['inputReady']
             if ($r -is [Collections.IDictionary]) {
                 $ep = [string]$r['endpoint']
                 $runtime.connection = [ordered]@{enabled=$r['enabled'];remote=$r['remote'];ready=$r['ready'];synced=$r['synced'];phase=(Clean-Line $r['phase']);error=(Clean-Line $r['error']);endpoint=$(if ($ep -match '^http://127\.0\.0\.1:[0-9]{1,5}$') { $ep })}

@@ -216,6 +216,19 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
 for _,key in ipairs({'rngCheckpoint','rngRestore','rngAdvance','rngReseed','rngCopy','rngPaste'}) do
   combat(key,key,'battle-rng',key,{type='action'})
 end
+-- Keep the existing bridge schema as the source of defaults and ranges.
+local statsSchema=rules.plugins['battle-stats'] or {}
+for _,def in ipairs(M.catalog) do if def.id=='battle' then
+  local function stat(field,key,label,options)
+    if statsSchema[field] then
+      def.settings[#def.settings+1]=combat(key,label,'battle-stats',field,options)
+    end
+  end
+  stat('fontSize','statsFontSize','统计字号',{unit=' px'})
+  stat('density','statsDensity','统计行距',{labels={compact='紧凑',normal='标准',relaxed='宽松'}})
+  stat('align','statsAlign','统计对齐',{labels={left='左对齐',center='居中',right='右对齐'}})
+  stat('position','statsPosition','击杀区停靠',{labels={['left-below']='下方靠左',['right-below']='下方靠右',left='左侧',right='右侧'}})
+end end
 local function bindSettings(id, settings)
   for _,row in ipairs(settings) do
     if row.type~='action' then

@@ -188,6 +188,7 @@ pub fn print_display_catalog(path: &Path) -> Result<()> {
             "operators": operators,
             "operatorDetails": operator_details(&package),
             "stageNames": stage_names(&package),
+            "journeyRules": dtnext_rules::battle::journey::catalog(&package),
             "skillNames": skill_names,
             "moduleNames": module_names,
         })
@@ -304,6 +305,9 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
         .and_then(|ext| ext.pointer_mut("/autochess/runs"))
         .map(Value::take)
         .unwrap_or(Value::Null);
+    overview["journey"] = dtnext_rules::battle::journey::project(
+        &status, dungeon.as_ref(), history.as_ref(), None,
+    );
     let journey = history.as_mut().and_then(|ext| ext.pointer_mut("/rlv2/journey")).map(Value::take);
     drop((history, dungeon));
     overview["shopStatus"] = optional("shop").filter(Value::is_object).unwrap_or(Value::Null);
@@ -348,6 +352,9 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
         "template",
         "1",
         Value::Null,
+    );
+    overview["journey"] = dtnext_rules::battle::journey::project(
+        &seed["status"], Some(&seed["dungeon"]), Some(&seed["dnExt"]), None,
     );
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);

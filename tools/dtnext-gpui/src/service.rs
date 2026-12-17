@@ -7,7 +7,7 @@ use std::{
     fs::{self, File},
     net::{Ipv4Addr, SocketAddrV4, TcpListener},
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, Command, Stdio},
 };
 
 pub(crate) struct OldSave {
@@ -86,8 +86,15 @@ pub(crate) enum ManageScript {
     Save,
 }
 
+enum ManagedProcess {
+    Own(Child),
+    Reconnected { pid: u32, probe: crate::service_status::Probe },
+}
+
 pub struct LocalService {
-    process: Child,
+    process: ManagedProcess,
+    pub slot: String,
+    run: PathBuf,
     _lease: File,
     pub work: PathBuf,
     pub log: PathBuf,
@@ -97,6 +104,7 @@ pub struct LocalService {
     pub writable: bool,
     pub client_version: String,
     pub resource_version: String,
+    pub release_id: String,
 }
 impl LocalService {
     pub fn start(
@@ -142,6 +150,7 @@ impl LocalService {
         let lease = opts
             .open(work.join("launcher.lock"))
             .context("同一个 GPUI 存档目录已由其他窗口使用")?;
+        selected.ensure_not_hosted(repo)?;
         let run = backend::report_dir(repo, "service")?;
         let config = run.join("server.toml");
         let log = run.join("service.log");
@@ -209,14 +218,17 @@ health_public = true
             .arg(config)
             .arg("--resource-release")
             .arg(&release.id)
-            .arg("--launcher-stdin")
-            .stdin(Stdio::piped())
+            .arg("--launcher-slot")
+            .arg(profile)
+            .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output)
             .spawn()
             .context("启动本机 DTNext 服务")?;
         Ok(Self {
-            process,
+            process: ManagedProcess::Own(process),
+            slot: profile.to_owned(),
+            run,
             _lease: lease,
             work,
             log,
@@ -226,6 +238,7 @@ health_public = true
             writable,
             client_version: release.client.clone(),
             resource_version: release.assets.clone(),
+            release_id: release.id.clone(),
         })
     }
     pub(crate) fn manage_command(
@@ -256,27 +269,104 @@ health_public = true
     pub(crate) fn status_probe(&self) -> crate::service_status::Probe {
         #[cfg(windows)]
         use std::os::windows::io::AsHandle;
+        let process = match &self.process {
+            ManagedProcess::Own(process) => process,
+            ManagedProcess::Reconnected { probe, .. } => return probe.duplicate(),
+        };
         crate::service_status::Probe {
             game: self.game_port, manage: self.manage_port,
             expected_pc: self.client_version.clone(), expected_resource: self.resource_version.clone(),
             #[cfg(windows)]
-            process: self.process.as_handle().try_clone_to_owned().ok(),
+            process: process.as_handle().try_clone_to_owned().ok(),
         }
     }
 
     pub fn id(&self) -> u32 {
-        self.process.id()
+        match &self.process {
+            ManagedProcess::Own(child) => child.id(),
+            ManagedProcess::Reconnected { pid, .. } => *pid,
+        }
     }
-    pub fn status(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        self.process.try_wait()
+
+    // A dead PID, trigger file, or closed window alone is not a successful receipt.
+    pub fn status(&mut self) -> Result<Option<bool>> {
+        let clean = match &mut self.process {
+            ManagedProcess::Own(child) => match child.try_wait()? {
+                Some(exit) => exit.success(),
+                None => return Ok(None),
+            },
+            ManagedProcess::Reconnected { probe, .. } if probe.alive() => return Ok(None),
+            ManagedProcess::Reconnected { .. } => true,
+        };
+        Ok(Some(clean && self.identity("stopped.json").is_ok()))
     }
-    pub fn stop(&mut self) {
+
+    fn identity(&self, file: &str) -> Result<Vec<u8>> {
+        let path = self.run.join(file);
+        ensure!(path.canonicalize()? == path && path.is_file(), "托管凭据位置已改变");
+        let bytes = backend::read_limit(&path, 2048)?;
+        let marker: serde_json::Value = dtnext_json::from_slice(&bytes)?;
+        ensure!(marker["schema"] == 1 && marker["pid"] == self.id() && marker["slot"] == self.slot
+            && marker["release"] == self.release_id
+            && marker["run"].as_str() == self.run.file_name().and_then(|s| s.to_str()),
+            "实例、档位或版本已变化，请重新确认");
+        Ok(bytes)
+    }
+
+    pub fn reconnect(
+        repo: &Path, release: &Release, selected: &crate::save_profiles::Slot,
+        external: &crate::service_status::External, sample: &crate::service_status::Sample,
+    ) -> Result<Self> {
+        use crate::service_status::State;
+        ensure!(external.slot.as_deref() == Some(selected.id.as_str())
+            && external.release.as_deref() == Some(release.id.as_str()),
+            "请先选回此实例使用的档位和资源版本");
+        ensure!(sample.checked.elapsed().as_secs() < 12 && sample.state == State::Ready
+            && sample.pc.as_deref() == Some(&release.client) && sample.resource.as_deref() == Some(&release.assets),
+            "服务状态或版本尚未核对，请重新查找");
+        let folder = external.run.as_deref().context("旧版服务只能在原启动窗口管理")?;
+        ensure!(folder.strip_prefix("service-").and_then(|s| s.split_once('-')).is_some_and(
+            |(ns, pid)| ns.parse::<u128>().is_ok() && pid.parse::<u32>().is_ok()), "无法定位启动记录");
+        let run = repo.join("run/native-gpui/reports").join(folder);
+        let work = selected.work_dir(repo);
+        ensure!(run.canonicalize()? == run && work.canonicalize()? == work, "实例目录指向其他位置");
+        let lease_path = work.join("launcher.lock");
+        ensure!(lease_path.canonicalize()? == lease_path, "启动锁已失效");
+        let mut opts = fs::OpenOptions::new();
+        opts.read(true).write(true);
+        #[cfg(windows)]
+        opts.share_mode(0);
+        let lease = opts.open(lease_path).context("该实例仍由别的窗口管理，仅允许查看")?;
+        let mut probe = external.probe().filter(|p| p.alive()).context("该进程已退出")?;
+        probe.expected_pc.clone_from(&release.client);
+        probe.expected_resource.clone_from(&release.assets);
+        let service = Self {
+            process: ManagedProcess::Reconnected { pid: external.pid, probe },
+            slot: selected.id.clone(),
+            log: run.join("service.log"), run, _lease: lease, work,
+            manage_port: external.manage, game_port: external.game, stopping: false, writable: false,
+            release_id: release.id.clone(), client_version: release.client.clone(),
+            resource_version: release.assets.clone(),
+        };
+        service.identity("host.json")?;
+        ensure!(!service.run.join("stop.request").try_exists()?
+            && !service.run.join("stopped.json").try_exists()?, "已有停服请求，请等待回执");
+        Ok(service)
+    }
+
+    pub fn stop(&mut self) -> Result<()> {
+        use std::io::Write;
+        ensure!(!self.stopping && self.status()?.is_none(), "实例正在停止或已经退出");
+        let receipt = self.identity("host.json")?;
+        let path = self.run.join("stop.request");
+        let pending = self.run.join(format!("stop-{}.tmp", std::process::id()));
+        let mut file = File::create_new(&pending)?;
+        file.write_all(&receipt)?;
+        file.sync_all()?;
+        drop(file);
+        ensure!(!path.try_exists()?, "已有停服请求，未重复发送");
+        fs::rename(pending, path)?;
         self.stopping = true;
-        drop(self.process.stdin.take());
-    }
-}
-impl Drop for LocalService {
-    fn drop(&mut self) {
-        self.stop();
+        Ok(())
     }
 }

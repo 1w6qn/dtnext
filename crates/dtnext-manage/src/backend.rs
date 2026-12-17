@@ -109,7 +109,7 @@ pub trait Backend: Send + Sync {
     async fn list_players(&self, prefix: &str, limit: usize) -> Result<PlayerList, BackendError>;
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError>;
     /// 读取单个分区的原始 JSON 字节；分区不存在返回 Ok(None)。
-    async fn read_partition(&self, uid: &str, key: &str) -> Result<Option<Vec<u8>>, BackendError>;
+    async fn read_partition(&self, uid: &str, key: &str, now: i64) -> Result<Option<Vec<u8>>, BackendError>;
     async fn stronghold_admin(
         &self,
         now: i64,

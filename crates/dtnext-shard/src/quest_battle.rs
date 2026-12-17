@@ -89,6 +89,7 @@ impl ShardWorker {
                 previous, &mut prepared, package, resources.shop.as_deref(), now,
             )?);
         }
+        dtnext_rules::battle::journey::record_finish(&mut prepared, now, pending.as_ref(), &outcome)?;
         let mut push = Self::quest_finish_push(act24_id, &mut outcome, &mut activities, activity_notices)?;
         let continued = match (round, package) {
             (Some(round), Some(package)) if outcome.applied => {

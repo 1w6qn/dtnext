@@ -57,6 +57,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("blackstream-data", "lua/runtime/automation/blackstream_data.lua"),
     chunk!("manager", "lua/runtime/plugins/manager.lua"),
     chunk!("plugin-lifecycle", "lua/runtime/plugins/lifecycle.lua"),
+    chunk!("player-tasks", "lua/runtime/plugins/tasks.lua"),
     plugin!("local-service"),
     chunk!(
         "official-save",
@@ -90,6 +91,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/stronghold-helper/lua/ui_stronghold.lua"
     ),
     chunk!("ui-local", "lua/ui/local_panels.lua"),
+    chunk!("ui-player-tasks", "lua/ui/tasks.lua"),
     chunk!("ui-server-console", "lua/ui/server_console.lua"),
     chunk!("ui-window", "lua/ui/window.lua"),
     chunk!("overlay", "lua/ui/overlay.lua"),

@@ -1,6 +1,8 @@
 //! 网络层持有账号凭据、鉴权配置和分片路由。
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use dtnext_rules::autochess::simulation::cooperative::ReleaseHint;
 
 use dtnext_shard::{ShardHandle, ShardRouter};
 
@@ -45,6 +47,9 @@ pub struct ServerState {
     arkhub_pixel_review_token: Option<[u8; 32]>,
     pub(crate) arkhub_pixel_public_origin: Option<url::Url>,
     autochess: Option<(u16, Option<String>)>,
+    // Only non-sensitive version fields from successful logins; never a
+    // credential, device identifier or raw login request.
+    observed_builds: Mutex<std::collections::BTreeMap<String, (Instant, ReleaseHint)>>,
     enemy_duel: crate::enemy_duel::Gateway,
     multiplay: crate::multiplay::Gateway,
     pub(crate) multiplay_policy: dtnext_config::MultiplayPolicy,
@@ -79,6 +84,7 @@ impl ServerState {
             arkhub_pixel_review_token: None,
             arkhub_pixel_public_origin: None,
             autochess: None,
+            observed_builds: Default::default(),
             enemy_duel: crate::enemy_duel::Gateway::default(),
             multiplay: crate::multiplay::Gateway::default(),
             multiplay_policy: Default::default(),
@@ -280,10 +286,32 @@ impl ServerState {
     ///
     /// single 模式接受任意 token（包括空值），dev 模式要求合法的开发账号 UID。
     pub fn login_body(&self, token: &str) -> Vec<u8> {
+        self.login_with_build(token, None, None)
+    }
+
+    pub(crate) fn observed_build(&self, uid: &str) -> Option<ReleaseHint> {
+        let builds = self.observed_builds.lock().ok()?;
+        let (at, build) = builds.get(uid)?;
+        (at.elapsed() <= Duration::from_secs(12 * 3600)).then(|| build.clone())
+    }
+
+    pub(crate) fn login_with_build(&self, token: &str, client: Option<&str>, assets: Option<&str>) -> Vec<u8> {
+        let observe = |uid: &str| {
+            let Ok(mut builds) = self.observed_builds.lock() else { return; };
+            builds.remove(uid);
+            if let Some(hint) = ReleaseHint::new(client, assets) {
+                if builds.len() >= 4096 {
+                    let oldest = builds.iter().min_by_key(|(_, entry)| entry.0).map(|(key, _)| key.clone());
+                    if let Some(oldest) = oldest { builds.remove(&oldest); }
+                }
+                builds.insert(uid.to_owned(), (Instant::now(), hint));
+            }
+        };
         let token = token.trim();
         let uid = match self.auth_mode {
             AuthMode::Managed => {
                 if let Some(uid) = self.accounts.as_ref().and_then(|a| a.game_uid(token)) {
+                    observe(&uid);
                     return serde_json::json!({
                         "result": 0, "uid": uid, "secret": token, "serviceLicenseVersion": 0,
                         "majorVersion": self.major_version
@@ -304,6 +332,7 @@ impl ServerState {
                 token
             }
         };
+        observe(uid);
         format!(
             r#"{{"result":0,"uid":"{}","secret":"{}","serviceLicenseVersion":0,"majorVersion":"{}"}}"#,
             uid, self.secret, self.major_version

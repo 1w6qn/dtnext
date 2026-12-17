@@ -102,6 +102,10 @@ local function status(uid,root)
   elseif job.dispatchFailed or B.clock()>=job.deadline then phase='unconfirmed' end
   return result(job,phase,ok and value or nil)
 end
+function M.pendingReceipt()
+  if not last or last.dispatchFailed or B.clock()>=last.deadline then return false end
+  return M.status().status=='pending'
+end
 function M.status()
   return status(session())
 end

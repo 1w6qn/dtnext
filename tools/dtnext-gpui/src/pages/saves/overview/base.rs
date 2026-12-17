@@ -108,7 +108,9 @@ impl Desktop {
         let view = &self.saves.library.base;
         let Some(model) = overview.building.as_ref().and_then(|raw| serde_json::from_value::<Model>(raw.clone()).ok())
         else {
-            return card(cx, "基建", "暂未取得基建数据，可刷新；旧版本服务可停服后查看存档快照。")
+            return card(cx, "基建", "暂未取得基建数据。进入基建后再刷新，可在游戏运行时只读排班。")
+                .child(button("base-plan-readonly", "查看排班", false, !self.tasks.busy())
+                    .on_click(cx.listener(|ui, _, _, cx| ui.plan_active_base(cx))))
                 .when_some(view.notice.as_ref(), |e, (_, notice)| e.child(notice.clone()));
         };
         if !model.initialized {
@@ -128,7 +130,10 @@ impl Desktop {
         });
         let stats = model.power.map(|n| format!("{n:+}"));
         let mut output = card(cx, "基建", source.to_owned())
-            .child(div().flex().flex_wrap().gap_2().when_some(drones, |e, s| e.child(badge(p, "无人机", s, p.accent)))
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(button("base-plan-active", "给此存档排班", true, !self.tasks.busy() && self.current_save_source())
+                    .on_click(cx.listener(|ui, _, _, cx| ui.plan_active_base(cx))))
+                .when_some(drones, |e, s| e.child(badge(p, "无人机", s, p.accent)))
                 .when_some(stats, |e, s| e.child(badge(p, "电力余额", s, p.accent))));
         if !write {
             output = output.child(div().text_sm().text_color(p.muted)
