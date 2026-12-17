@@ -800,7 +800,7 @@ async fn partition<B: Backend>(
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     require_read(state, headers)?;
-    let bytes = backend_call(state.ctx.backend.read_partition(uid, key)).await?;
+    let bytes = backend_call(state.ctx.backend.read_partition(uid, key, state.ctx.clock.server_time_seconds())).await?;
     let Some(bytes) = bytes else {
         return Err(ApiError::not_found("分区不存在"));
     };
