@@ -36,6 +36,7 @@ mod gallery;
 mod mail;
 mod operator_backup;
 mod operator_building;
+mod base_plan_snapshot;
 mod operator_squad;
 mod operator_replay;
 mod operator_gold;
@@ -3393,6 +3394,14 @@ impl ShardWorker {
         validate_control_token(key, "partition key")?;
         if !self.known_player(uid).map_err(|err| ControlError::new(err.to_string()))? {
             return Ok(ControlReply::Partition(None));
+        }
+        if key == "basePlanSnapshot" {
+            let resources = self.resources.clone();
+            let player = self.player_mut(uid)
+                .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
+            let bytes = base_plan_snapshot::read(&mut player.player, &resources)
+                .map_err(|err| ControlError::new(err.to_string()))?;
+            return Ok(ControlReply::Partition(bytes));
         }
         let package = matches!(key, "buildingOverview" | "rlv2Overview").then(|| self.resources.package.clone()).flatten();
         let player = self

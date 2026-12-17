@@ -328,28 +328,53 @@ impl Desktop {
             "无法读取存档列表，请在存档页检查后重试"
         );
         let slot = self.planner_slot();
-        anyhow::ensure!(
-            !self.planner_slot_running(slot),
-            "请先正常停止使用此存档的本机服务，再运行规划"
-        );
-        let expected = slot.snapshot_path(&self.repo);
-        anyhow::ensure!(expected.is_file(), "此存档还没有本机数据，请进入游戏后再试");
-        let snapshot = backend::local(&crate::path_text(&expected))?;
-        anyhow::ensure!(
-            snapshot == expected && snapshot.is_file(),
-            "存档快照不在 DoctorateNext 目录内"
-        );
         let release = self.release().context("请先准备本机游戏资源，再运行规划")?;
         let mut cmd = backend::tool_command(&self.repo, "base-plan", &["tmp", "temp"])?;
         let dir = backend::report_dir(&self.repo, "base-plan")?;
         let config = dir.join("planner-config.json");
         std::fs::write(&config, serde_json::to_vec_pretty(&self.planner.config())?)?;
-        cmd.arg("--snapshot-db")
-            .arg(snapshot)
-            .arg("--package")
+        cmd.arg("--package")
             .arg(&release.package)
             .arg("--config")
-            .arg(config);
+            .arg(&config);
+        if let Some(service) = self
+            .service
+            .as_ref()
+            .filter(|s| s.work == slot.work_dir(&self.repo))
+        {
+            anyhow::ensure!(!prove, "在线快照只用于日常排班");
+            anyhow::ensure!(!service.stopping, "服务正在结束，请稍后刷新");
+            let mut query = backend::desktop_script(&self.repo, "gpui/base-snapshot.ps1")?;
+            service.bind_manage_command(&mut query);
+            cmd.args(["--save", "-"]);
+            self.planner.pending = Some(self.plan_key()?);
+            return Ok(TaskCommand::json_with_input(
+                move || {
+                    let reply = query.output().context("读取在线快照失败，请刷新")?;
+                    anyhow::ensure!(
+                        reply.status.code() != Some(3),
+                        "还没有可读的基建快照。请先进一次基建再刷新，并确认本机服务支持在线排班。"
+                    );
+                    anyhow::ensure!(
+                        reply.status.success()
+                            && !reply.stdout.is_empty()
+                            && reply.stdout.len() <= 260 * 1024,
+                        "本窗口服务未返回完整基建快照，请确认仍在运行后再刷新。"
+                    );
+                    Ok((cmd, reply.stdout))
+                },
+                dir,
+                Report::OnSuccess(Self::receive_daily),
+            ));
+        }
+        let expected = slot.snapshot_path(&self.repo);
+        anyhow::ensure!(expected.is_file(), "此存档还没有本机数据，请进入基建后再试");
+        let snapshot = backend::local(&crate::path_text(&expected))?;
+        anyhow::ensure!(
+            snapshot == expected && snapshot.is_file(),
+            "存档快照不在 DoctorateNext 目录内"
+        );
+        cmd.arg("--snapshot-db").arg(snapshot);
         if prove {
             cmd.args([
                 "--prove-optimal",
@@ -379,13 +404,7 @@ impl Desktop {
         }
         let status = if self.profile_error.is_some() {
             Some(("无法读取存档列表。", "查看存档", Page::SaveLibrary))
-        } else if self.planner_slot_running(slot) {
-            Some((
-                "请先停止使用此存档的本机服务，或切换规划存档。",
-                "查看本机服务",
-                Page::Server,
-            ))
-        } else if !slot.snapshot_path(&self.repo).is_file() {
+        } else if !self.planner_slot_running(slot) && !slot.snapshot_path(&self.repo).is_file() {
             Some((
                 "此存档还没有本机数据。用它进入游戏后再试，或选择其他存档。",
                 "查看存档",
@@ -457,7 +476,11 @@ impl Desktop {
         card(
             cx,
             "基建排班",
-            "从存档时钟开始，按当前布局推算；只给操作建议，不改存档。",
+            if self.planner_slot_running(slot) {
+                "游戏可继续运行。读取本窗口服务已提交的基建状态，只推算，不写回。"
+            } else {
+                "按存档时钟和当前布局推算，只给操作建议，不改存档。"
+            },
         )
         .child(
             div()
@@ -539,10 +562,10 @@ impl Desktop {
             div().flex().flex_wrap().items_center().gap_2()
                 .child(button("plan", "运行规划", true, !busy && status.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Plan, cx))))
-                .when(state.options_open, |row| row.child(button("plan-prove", "单独核验最优性", false, !busy && status.is_none()).outline()
+                .when(state.options_open && !self.planner_slot_running(slot), |row| row.child(button("plan-prove", "单独核验最优性", false, !busy && status.is_none()).outline()
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::ProvePlan, cx))))),
         )
-        .when(state.options_open, |page| page.child(div().text_xs().text_color(self.appearance.palette().muted)
+        .when(state.options_open && !self.planner_slot_running(slot), |page| page.child(div().text_xs().text_color(self.appearance.palette().muted)
             .child("核验仅限固定布局和当前策略。软时限 30 秒、最多 2,000 次班次转移；不影响日常规划。")))
     }
 }
