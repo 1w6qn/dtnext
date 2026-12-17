@@ -207,11 +207,13 @@ $common = @{Exe=$server; BenchExe=$bench; Package=$pkg; SeedSave=$seed; Players=
     Connections=8; Port=$port; Rate=$rate; Duration=60; RealTime=$true
     LogDir='D:\qa\route-bench'}
 & ./scripts/bench-multi.ps1 @common -Warmup 0 -OneRequestPerPlayer -Mix config/bench/route-cold.json
-& ./scripts/bench-multi.ps1 @common -Warmup 5 -Mix config/bench/route-read.json
+# 保持实测请求速率，用预热时间覆盖全部匿名 UID；不要为凑样本提高速率。
+$warmSeconds = [math]::Max(5, [math]::Ceiling($common.Players / [double]$rate) + 2)
+& ./scripts/bench-multi.ps1 @common -Warmup $warmSeconds -Mix config/bench/route-read.json
 & ./scripts/bench-multi.ps1 @common -Warmup 0 -OneRequestPerPlayer -Mix config/bench/route-write.json -ReadbackMix config/bench/route-readback.json
 ```
 
-冷读每个 UID 只请求一次；进程启动至就绪的 `serverReadyMs` 是单独的 100ms 轮询粗测，不进入路由 P95，也不是清空磁盘缓存的冷启。热读在预热后计量，不冻结时钟、不只取缓存命中；示例权重是复测起点，不是实测比例。一次写入每 UID 只写一次，必须收到 4 号实际入驻的非空 delta；随后读回同一批 UID，回读另记到 `readback.json`，不并入写入 P95，也不声称重启后耐久性。确保 `Rate × Duration ≥ Players` 且每个重点路由有足够样本，否则延长观测或保留「样本不足」，不能提速刷次数冒充真实负载。
+冷读每个 UID 只请求一次；进程启动至就绪的 `serverReadyMs` 是单独的 100ms 轮询粗测，不进入路由 P95，也不是清空磁盘缓存的冷启。热读必须先让每个 UID 至少完成一个已核对的读取，再以持续运行的业务时钟测量；不只取缓存命中。示例权重是复测起点，不是实测比例。一次写入每 UID 只写一次，必须收到 4 号实际入驻的非空 delta；随后读回同一批 UID，回读另记到 `readback.json`，不并入写入 P95，也不声称重启后耐久性。确保 `Rate × Duration ≥ Players` 且每个重点路由有足够样本，否则延长观测或保留「样本不足」，不能提速刷次数冒充真实负载。
 
 每轮新目录中的 `context.json` 存模式、摘要、压力级别和就绪耗时；`bench.json` 记录预热/测量、成功/HTTP/传输/超时/业务失败、漏发、P95/P99。定速时另见 `requestLatency.p95Us`（发送至读完）和 `dispatchDelay.p95Us`（发压器等待）；主 `p95Us` 包括排队，不能用两个分位数相减来推导。JSON 契约检查支持原始和 gzip 响应、限制解码大小；业务校验在收完响应计时之后，仍消耗发压机 CPU。旧的无断言配方和冻钟 p99 闸门只作传输/缓存回归，不算真实负载报告。
 
