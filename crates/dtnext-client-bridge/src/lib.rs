@@ -15,6 +15,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(windows)]
+pub mod restore;
+
 pub const LOADER_DIR: &str = "tools/il2cpp/bridge/loader";
 pub const LOADER_DIST: &str = "tools/il2cpp/bridge/loader/dist";
 const PROXY_NAME: &str = "d3dcompiler_47.dll";
@@ -151,6 +154,10 @@ fn read_state(path: &Path) -> Result<Option<Value>> {
     if !path.try_exists()? {
         return Ok(None);
     }
+    Ok(Some(read_record(path)?.0))
+}
+
+fn read_record(path: &Path) -> Result<(Value, String)> {
     let meta = plain_metadata(path, false)?;
     ensure!(meta.len() <= STATE_LIMIT, "安装记录超过 64 KiB");
     let mut data = Vec::new();
@@ -159,7 +166,7 @@ fn read_state(path: &Path) -> Result<Option<Value>> {
     let state: Value = serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
         .context("安装记录无法读取")?;
     ensure!(state.is_object(), "安装记录必须是对象");
-    Ok(Some(state))
+    Ok((state, format!("{:x}", Sha256::digest(&data))))
 }
 
 fn state_field(state: &Value, key: &str) -> Result<String> {
