@@ -250,7 +250,7 @@ impl TemplateShopTables {
             .filter(|start| *start > now)
             .min()
             .unwrap_or(NEXT_SYNC_TIME);
-        if let Some(view) = data.as_object_mut() { view.remove("dtnextAct9d0Wallet"); view.remove("dtnextAct9d0ProgressCharacter"); }
+        if let Some(view) = data.as_object_mut() { view.remove("dtnextAct9d0Wallet"); view.remove("dtnextAct9d0ProgressCharacter"); view.remove("dtnextAct9d0DirectFurniture"); }
         Ok(GoodListOutcome {
             data,
             next_sync_time,
@@ -330,7 +330,7 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     let mut shop = Map::new();
     let normalized_id = raw.get("shopId").and_then(Value::as_str).unwrap_or(shop_id);
     shop.insert("shopId".to_string(), json!(normalized_id));
-    for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes", "dtnextAct9d0Wallet", "dtnextAct9d0ProgressCharacter"] {
+    for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes", "dtnextAct9d0Wallet", "dtnextAct9d0ProgressCharacter", "dtnextAct9d0DirectFurniture"] {
         if let Some(value) = raw.get(field) {
             shop.insert(field.to_string(), value.clone());
         }
@@ -1408,6 +1408,20 @@ fn local_act9d0_good_supported(
             match reward["type"].as_str() {
                 Some("MATERIAL" | "GOLD" | "CARD_EXP" | "TKT_GACHA") => true,
                 Some("FURN") => {
+                    if shop["dtnextAct9d0DirectFurniture"].as_bool() == Some(true) {
+                        // First-run catalogs grant the real furniture. Never use this opt-in
+                        // for an edition with its own duplicate-conversion definition.
+                        use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+                        return package.record("replicate_table", "Replications", edition).is_none()
+                            && reward["count"].as_i64() == Some(1)
+                            && good["availCount"].as_i64() == Some(1)
+                            && package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
+                                .and_then(|root| root.table("CustomData"))
+                                .and_then(|custom| custom.list("Furnitures"))
+                                .and_then(|rows| rows.find_by_str("Key", id))
+                                .and_then(|row| row.table("Value"))
+                                .is_some_and(|furn| furn.str("Id") == Some(id));
+                    }
                     let Some(replication) = replication_entries(package, edition) else { return false; };
                     let mut rows = matching_replication_items(replication, id);
                     let Some((row, item)) = rows.next() else { return false; };

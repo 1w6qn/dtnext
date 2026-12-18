@@ -29596,5 +29596,496 @@
       }
     },
     "dtnextAct9d0ProgressCharacter": "char_4213_skybx"
+  },
+  "shop_act56side": {
+    "shopId": "shop_act56side",
+    "shopName": "星光集市",
+    "type": "SHOP_RARITY_GROUP",
+    "price": {
+      "id": "act56side_token_gift",
+      "type": "ACTIVITY_ITEM",
+      "count": 1
+    },
+    "iconColorCodes": "808080",
+    "buttonColorCodes": "808080",
+    "dtnextAct9d0Wallet": true,
+    "dtnextAct9d0DirectFurniture": true,
+    "allPriceDict": [],
+    "shopGroup": {
+      "dtnext_act56side_gold": {
+        "shopGroupId": "dtnext_act56side_gold",
+        "sortId": 1,
+        "preGroup": null,
+        "bkgIconId": null,
+        "lockDesc": null,
+        "shopGood": {
+          "dtnext_act56side_7003_1": {
+            "goodId": "dtnext_act56side_7003_1",
+            "displayName": null,
+            "sortId": 1,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "7003",
+              "type": "TKT_GACHA",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 150,
+            "availCount": 3
+          },
+          "dtnext_act56side_mod_unlock_token_1": {
+            "goodId": "dtnext_act56side_mod_unlock_token_1",
+            "displayName": null,
+            "sortId": 2,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "mod_unlock_token",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 75,
+            "availCount": 2
+          },
+          "dtnext_act56side_30155_1": {
+            "goodId": "dtnext_act56side_30155_1",
+            "displayName": null,
+            "sortId": 3,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30155",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 100,
+            "availCount": 5
+          },
+          "dtnext_act56side_31114_1": {
+            "goodId": "dtnext_act56side_31114_1",
+            "displayName": null,
+            "sortId": 4,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "31114",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 40,
+            "availCount": 10
+          },
+          "dtnext_act56side_31044_1": {
+            "goodId": "dtnext_act56side_31044_1",
+            "displayName": null,
+            "sortId": 5,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "31044",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 35,
+            "availCount": 10
+          },
+          "dtnext_act56side_30044_1": {
+            "goodId": "dtnext_act56side_30044_1",
+            "displayName": null,
+            "sortId": 6,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30044",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 40,
+            "availCount": 10
+          },
+          "dtnext_act56side_furni_mfsRoom_ceilinglamp_02_1": {
+            "goodId": "dtnext_act56side_furni_mfsRoom_ceilinglamp_02_1",
+            "displayName": null,
+            "sortId": 7,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_mfsRoom_ceilinglamp_02",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 20,
+            "availCount": 1
+          },
+          "dtnext_act56side_furni_mfsRoom_smallTable_01_1": {
+            "goodId": "dtnext_act56side_furni_mfsRoom_smallTable_01_1",
+            "displayName": null,
+            "sortId": 8,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_mfsRoom_smallTable_01",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 50,
+            "availCount": 1
+          },
+          "dtnext_act56side_furni_mfsRoom_directionSign_01_1": {
+            "goodId": "dtnext_act56side_furni_mfsRoom_directionSign_01_1",
+            "displayName": null,
+            "sortId": 9,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_mfsRoom_directionSign_01",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 60,
+            "availCount": 1
+          },
+          "dtnext_act56side_furni_mfsRoom_rockingChair_01_1": {
+            "goodId": "dtnext_act56side_furni_mfsRoom_rockingChair_01_1",
+            "displayName": null,
+            "sortId": 10,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_mfsRoom_rockingChair_01",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 65,
+            "availCount": 1
+          },
+          "dtnext_act56side_furni_mfsRoom_bed_01_1": {
+            "goodId": "dtnext_act56side_furni_mfsRoom_bed_01_1",
+            "displayName": null,
+            "sortId": 11,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_mfsRoom_bed_01",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 170,
+            "availCount": 1
+          }
+        },
+        "progressGoods": {}
+      },
+      "dtnext_act56side_purple": {
+        "shopGroupId": "dtnext_act56side_purple",
+        "sortId": 2,
+        "preGroup": null,
+        "bkgIconId": null,
+        "lockDesc": null,
+        "shopGood": {
+          "dtnext_act56side_mod_update_token_2_1": {
+            "goodId": "dtnext_act56side_mod_update_token_2_1",
+            "displayName": null,
+            "sortId": 1,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "mod_update_token_2",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 15,
+            "availCount": 10
+          },
+          "dtnext_act56side_mod_update_token_1_1": {
+            "goodId": "dtnext_act56side_mod_update_token_1_1",
+            "displayName": null,
+            "sortId": 2,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "mod_update_token_1",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 5,
+            "availCount": 60
+          },
+          "dtnext_act56side_30063_1": {
+            "goodId": "dtnext_act56side_30063_1",
+            "displayName": null,
+            "sortId": 3,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30063",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 15,
+            "availCount": 15
+          },
+          "dtnext_act56side_31013_1": {
+            "goodId": "dtnext_act56side_31013_1",
+            "displayName": null,
+            "sortId": 4,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "31013",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 12,
+            "availCount": 10
+          },
+          "dtnext_act56side_4001_5000": {
+            "goodId": "dtnext_act56side_4001_5000",
+            "displayName": null,
+            "sortId": 5,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "4001",
+              "type": "GOLD",
+              "count": 5000
+            },
+            "progressGoodId": null,
+            "price": 7,
+            "availCount": 100
+          },
+          "dtnext_act56side_2004_2": {
+            "goodId": "dtnext_act56side_2004_2",
+            "displayName": null,
+            "sortId": 6,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "2004",
+              "type": "CARD_EXP",
+              "count": 2
+            },
+            "progressGoodId": null,
+            "price": 5,
+            "availCount": 25
+          },
+          "dtnext_act56side_2003_2": {
+            "goodId": "dtnext_act56side_2003_2",
+            "displayName": null,
+            "sortId": 7,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "2003",
+              "type": "CARD_EXP",
+              "count": 2
+            },
+            "progressGoodId": null,
+            "price": 3,
+            "availCount": 50
+          },
+          "dtnext_act56side_2002_2": {
+            "goodId": "dtnext_act56side_2002_2",
+            "displayName": null,
+            "sortId": 8,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "2002",
+              "type": "CARD_EXP",
+              "count": 2
+            },
+            "progressGoodId": null,
+            "price": 1,
+            "availCount": 120
+          },
+          "dtnext_act56side_3303_1": {
+            "goodId": "dtnext_act56side_3303_1",
+            "displayName": null,
+            "sortId": 9,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "3303",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 4,
+            "availCount": 25
+          },
+          "dtnext_act56side_3302_1": {
+            "goodId": "dtnext_act56side_3302_1",
+            "displayName": null,
+            "sortId": 10,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "3302",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 2,
+            "availCount": 50
+          }
+        },
+        "progressGoods": {}
+      },
+      "dtnext_act56side_grey": {
+        "shopGroupId": "dtnext_act56side_grey",
+        "sortId": 3,
+        "preGroup": null,
+        "bkgIconId": null,
+        "lockDesc": null,
+        "shopGood": {
+          "dtnext_act56side_30012_1": {
+            "goodId": "dtnext_act56side_30012_1",
+            "displayName": null,
+            "sortId": 1,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30012",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 2,
+            "availCount": 25
+          },
+          "dtnext_act56side_30032_1": {
+            "goodId": "dtnext_act56side_30032_1",
+            "displayName": null,
+            "sortId": 2,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30032",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 3,
+            "availCount": 25
+          },
+          "dtnext_act56side_30052_1": {
+            "goodId": "dtnext_act56side_30052_1",
+            "displayName": null,
+            "sortId": 3,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30052",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 3,
+            "availCount": 25
+          },
+          "dtnext_act56side_3261_1": {
+            "goodId": "dtnext_act56side_3261_1",
+            "displayName": null,
+            "sortId": 4,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "3261",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 6,
+            "availCount": 5
+          },
+          "dtnext_act56side_3401_10": {
+            "goodId": "dtnext_act56side_3401_10",
+            "displayName": null,
+            "sortId": 5,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "3401",
+              "type": "MATERIAL",
+              "count": 10
+            },
+            "progressGoodId": null,
+            "price": 2,
+            "availCount": 200
+          }
+        },
+        "progressGoods": {}
+      },
+      "dtnext_act56side_infinite": {
+        "shopGroupId": "dtnext_act56side_infinite",
+        "sortId": 4,
+        "preGroup": null,
+        "bkgIconId": null,
+        "lockDesc": null,
+        "shopGood": {
+          "dtnext_act56side_30103_1": {
+            "goodId": "dtnext_act56side_30103_1",
+            "displayName": null,
+            "sortId": 1,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30103",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 40,
+            "availCount": -1
+          },
+          "dtnext_act56side_30093_1": {
+            "goodId": "dtnext_act56side_30093_1",
+            "displayName": null,
+            "sortId": 2,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30093",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 35,
+            "availCount": -1
+          },
+          "dtnext_act56side_30083_1": {
+            "goodId": "dtnext_act56side_30083_1",
+            "displayName": null,
+            "sortId": 3,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30083",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 30,
+            "availCount": -1
+          },
+          "dtnext_act56side_30073_1": {
+            "goodId": "dtnext_act56side_30073_1",
+            "displayName": null,
+            "sortId": 4,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30073",
+              "type": "MATERIAL",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 25,
+            "availCount": -1
+          },
+          "dtnext_act56side_4001_20": {
+            "goodId": "dtnext_act56side_4001_20",
+            "displayName": null,
+            "sortId": 5,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "4001",
+              "type": "GOLD",
+              "count": 20
+            },
+            "progressGoodId": null,
+            "price": 1,
+            "availCount": -1
+          }
+        },
+        "progressGoods": {}
+      }
+    }
   }
 }
