@@ -18,6 +18,9 @@ pub(crate) fn can_confirm(
     if meta.ty == "DAILY" && meta.mission_group != daily_mission_group(pkg, now) {
         return false;
     }
+    if meta.ty == WEEKLY_MISSION_TYPE && !weekly_open(pkg, meta, now) {
+        return false;
+    }
     if meta.ty == SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE
         && (!active_special_operator_weekly_ids(pkg, now)
             .iter()
@@ -125,8 +128,7 @@ pub(crate) fn confirm_group(
         return Ok(out);
     };
     if !group_unlocked(state, &group)
-        || (group.start_ts > 0 && now < group.start_ts)
-        || (group.end_ts > 0 && now > group.end_ts)
+        || !group.is_open(now)
         || group.mission_ids.is_empty()
     {
         return Ok(out);

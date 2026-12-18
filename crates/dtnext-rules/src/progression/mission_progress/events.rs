@@ -13,9 +13,7 @@ pub fn on_set_assist_char_list(state: &mut PlayerState, pkg: &Package) -> Result
             {
                 continue;
             }
-            let before = state.version();
-            refresh_mission(state, pkg, &meta)?;
-            touched += usize::from(state.version() != before);
+            touched += usize::from(refresh_mission(state, pkg, &meta)?);
         }
     }
     Ok(touched)
@@ -34,9 +32,7 @@ pub(crate) fn refresh_growth_counts(
             {
                 continue;
             }
-            let before = state.version();
-            refresh_mission(state, pkg, &meta)?;
-            touched += usize::from(state.version() != before);
+            touched += usize::from(refresh_mission(state, pkg, &meta)?);
         }
     }
     Ok(touched)

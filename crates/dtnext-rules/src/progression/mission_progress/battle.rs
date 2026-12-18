@@ -50,18 +50,14 @@ pub(crate) fn advance_stage(
         }
         // 从已落库的关卡状态回算，保留星级门槛、多关卡之和与进度单调性。
         // 不能把某一关 completeTimes 无条件当作 CompleteAnyStage 的完成值。
-        let before = state.version();
-        refresh_mission(state, pkg, &meta)?;
-        if state.version() != before {
-            touched += 1;
-        }
+        touched += usize::from(refresh_mission(state, pkg, &meta)?);
     }
     touched += unlock_ready_missions(state, pkg, rules)?;
     touched += sync_sub_missions(state, pkg)?;
     Ok(touched)
 }
 
-/// 战斗开战事件：消耗理智类任务（CostAp 分支 0，按实际扣除理智累加）。
+/// 战斗结算按退款后的净消耗累计理智。
 pub fn on_cost_ap(state: &mut PlayerState, pkg: &Package, ap: i64) -> Result<usize, RuleError> {
     add_progress(state, pkg, "CostAp", ap)
 }

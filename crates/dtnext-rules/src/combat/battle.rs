@@ -663,7 +663,6 @@ fn battle_finish_checked(
         if !continuous::debit_ap(state, now, deferred)? {
             return Err(RuleError::bad_request("剩余理智不足以结算本场连续代理"));
         }
-        crate::mission_progress::on_cost_ap(state, package, deferred)?;
         if pending["continuousApShield"].as_bool() == Some(true) {
             state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 1)?;
         }
@@ -695,11 +694,8 @@ fn battle_finish_checked(
     let total_won_ap = ap_charged
         .checked_mul(runs)
         .ok_or_else(|| RuleError::internal("代理指挥+理智总额溢出"))?;
-    if multiple.is_some() && complete_state >= 2 {
-        if !continuous::debit_ap(state, now, total_won_ap)? {
-            return Err(RuleError::bad_request("剩余理智不足以结算代理指挥+"));
-        }
-        crate::mission_progress::on_cost_ap(state, package, total_won_ap)?;
+    if multiple.is_some() && complete_state >= 2 && !continuous::debit_ap(state, now, total_won_ap)? {
+        return Err(RuleError::bad_request("剩余理智不足以结算代理指挥+"));
     }
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
     if pending["entry"].as_str() == Some("quest") {
@@ -798,11 +794,14 @@ fn battle_finish_checked(
         if refund > 0 && !continuous && multiple.is_none() {
             dtnext_rules_core::item::refund_ap(state, now, refund)?;
         }
-        crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_charged.saturating_sub(refund))?;
+        // 多倍代理的回包还包含未打场次的费用，只有本场的净消耗可计入任务。
+        let ap_spent = ap_charged - refund;
+        crate::mission_progress::on_cost_ap(state, package, ap_spent)?;
+        crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_spent)?;
         crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
             stage_id: &stage.stage_id,
             started_at,
-            ap_spent: ap_charged.saturating_sub(refund),
+            ap_spent,
             rank: complete_state,
             kills,
             campaign: false,
@@ -828,7 +827,6 @@ fn battle_finish_checked(
         outcome.gold_gain = gain.gold_gain;
         outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
         if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
-        crate::mission_progress::on_cost_ap(state, package, ap_charged - outcome.ap_fail_return)?;
     }
     activity.before_progress(state, &mut outcome, &mut rewards)?;
     let state_before = {
@@ -893,10 +891,11 @@ fn battle_finish_checked(
     }
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
     activity.grant_rewards(state, &mut outcome, &mut rewards, total_won_ap, runs, drop_patterns)?;
+    // 此时剿灭和联锁竞赛的退款已确定，代理指挥+只计实际结算场次。
+    let ap_spent = total_won_ap.saturating_sub(outcome.ap_fail_return);
     // 「未许之地」起，信赖按净消耗理智发放，不再按通关星级选静态配置。
-    // 这里含代理指挥+的实际轮数和剿灭的阶梯退款；全权代理不经过本结算。
     outcome.favor_gain = if settlement_policy.net_ap_favor {
-        total_won_ap.saturating_sub(outcome.ap_fail_return)
+        ap_spent
     } else if let Some((_, gain)) = &campaign_gain {
         gain.favor
     } else {
@@ -939,14 +938,13 @@ fn battle_finish_checked(
             write_paradox_addon(state, now, &meta, complete_state)?;
         }
     }
-    activity.record_ap(state, &mut outcome, total_won_ap)?;
-    // 任务进度：关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀事件
-    // （语义对齐参考实现 mission/templates/stage.ts 的分支口径）。
-    crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, total_won_ap.saturating_sub(outcome.ap_fail_return))?;
+    activity.record_ap(state, &mut outcome, ap_spent)?;
+    crate::mission_progress::on_cost_ap(state, package, ap_spent)?;
+    crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_spent)?;
     crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
         stage_id: &stage.stage_id,
         started_at,
-        ap_spent: total_won_ap.saturating_sub(outcome.ap_fail_return),
+        ap_spent,
         rank: complete_state,
         kills,
         campaign: stage.is_campaign(),
@@ -964,13 +962,7 @@ fn battle_finish_checked(
         complete_times: outcome.complete_times_delta,
     };
     if complete_state >= 2 {
-        crate::mission::mission_only::record_battle(
-            state,
-            package,
-            now,
-            total_won_ap.saturating_sub(outcome.ap_fail_return),
-            kills,
-        )?;
+        crate::mission::mission_only::record_battle(state, package, now, ap_spent, kills)?;
         crate::mission::on_newcomer_unlock(state, package, &stage.stage_id, now)?;
         let enemy_stats = report.pointer("/battleData/stats/enemyStats")
             .filter(|rows| rows.is_array())

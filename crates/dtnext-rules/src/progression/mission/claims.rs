@@ -189,9 +189,6 @@ fn auto_confirm_missions_version(
     mission_type: &str,
     v2: bool,
 ) -> Result<MissionOutcome, RuleError> {
-    if mission_type == "MAIN" {
-        return auto_confirm_main_missions(state, pkg, now, v2);
-    }
     let mut out = MissionOutcome::default();
     if mission_type.is_empty() {
         return Ok(out);
@@ -199,26 +196,15 @@ fn auto_confirm_missions_version(
     if mission_type == guide_v3::BUCKET {
         guide_v3::refresh(state, pkg, now)?;
     }
-    let ids = state
-        .object_keys(&["mission", "missions", mission_type])
-        .unwrap_or_default();
-    for mission_id in ids {
-        confirm_one_version(state, pkg, now, &mission_id, &mut out, v2, true)?;
-    }
-    Ok(out)
-}
-
-fn auto_confirm_main_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    v2: bool,
-) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
-    // 主线任务页共用一次批领。每轮重新取任务键，以纳入领奖时创建或激活的后继。
+    let buckets: &[&str] = if mission_type == "MAIN" {
+        &["MAIN", "SUB"]
+    } else {
+        std::slice::from_ref(&mission_type)
+    };
+    // 存档键按字典序排列，后继可能排在前置之前，或在领奖时才创建。
     loop {
         let mut claimed = false;
-        for bucket in ["MAIN", "SUB"] {
+        for &bucket in buckets {
             let ids = state
                 .object_keys(&["mission", "missions", bucket])
                 .unwrap_or_default();

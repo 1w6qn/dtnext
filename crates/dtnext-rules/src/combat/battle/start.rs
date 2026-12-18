@@ -475,10 +475,6 @@ fn battle_start_checked(
         ext_set(state, &["battle", PENDING_BATTLE, "continuousApShield"], json!(true))?;
     }
     entry.save_setup(state, package, now, &stage.stage_id, options, activities)?;
-    // 剿灭预扣的理智可能全额退还，实际消耗在歼灭数结算时才确定。
-    if !stage.is_campaign() {
-        crate::mission_progress::on_cost_ap(state, package, ap_debit)?;
-    }
     Ok(StandardBattleStartOutcome {
         result: 0,
         stage_id: stage.stage_id.clone(),
@@ -531,9 +527,5 @@ pub fn battle_start_replay(
         ap_charged,
         None,
         false,
-    )?;
-    if let Some(package) = package {
-        crate::mission_progress::on_cost_ap(state, package, ap_charged)?;
-    }
-    Ok(())
+    )
 }

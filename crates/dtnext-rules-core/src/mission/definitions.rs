@@ -29,6 +29,13 @@ pub struct GroupDef {
     pub end_ts: i64,
 }
 
+impl GroupDef {
+    pub fn is_open(&self, now: i64) -> bool {
+        (self.start_ts <= 0 || now >= self.start_ts)
+            && (self.end_ts <= 0 || now <= self.end_ts)
+    }
+}
+
 /// 周期奖励定义（PeriodicalRewards 与 WeeklyRewards 合并视图）。
 #[derive(Debug, Clone, Default)]
 pub struct PeriodRewardDef {

@@ -33,7 +33,7 @@ use dtnext_rules_core::mission::{
     meta_from_record, meta_of, mission_refresh_index, param_at,
     period_rewards_for_group, periodic_predecessor, progress_entries, progress_full,
     saved_value, set_node, state_of, state_path, target_of, write_node,
-    MissionRefreshIndex, MissionTarget, RewardPeriod, SubGroup,
+    MissionRefreshIndex, RewardPeriod, SubGroup,
     LAST_REFRESH_PATH, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE, WEEKLY_MISSION_TYPE,
 };
 pub use battle::on_cost_ap;
@@ -179,8 +179,7 @@ fn refresh_mission(
     // guide_66 = 22795/500、sub_15 = 3/1），回算不得把已存档的大值写小。
     let value = value.max(stored_value).max(0);
     let target = target_of(meta);
-    write_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
-    Ok(MissionTarget::new(meta, target).reached(value))
+    write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
 }
 
 // —— 任务组（SUB 新手任务链）——
@@ -368,7 +367,7 @@ fn reseed_group_bucket(
     mission_ids: &[String],
 ) -> Result<usize, RuleError> {
     let mut rebuilt = Map::new();
-    let mut groups = HashSet::new();
+    let mut groups = std::collections::BTreeSet::new();
     for id in mission_ids {
         let Some(meta) = meta_of(pkg, id) else {
             continue;
@@ -397,14 +396,17 @@ fn reseed_daily(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usiz
         // 数据缺当期周期：不动存档，避免把日常任务整桶清空。
         return Ok(0);
     }
-    let ids = load_group(pkg, &group)
-        .map(|group| group.mission_ids)
-        .unwrap_or_default();
-    reseed_group_bucket(state, pkg, "DAILY", &ids)
+    let Some(def) = load_group(pkg, &group) else { return Ok(0) };
+    reseed_group_bucket(state, pkg, "DAILY", &def.mission_ids)
 }
 
-/// 每周任务播种：`MissionTable.Missions` 里全部 WEEKLY 类型任务（参考实现不按组过滤）。
-fn reseed_weekly(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+// 普通周任务组与周奖励档位使用各自的时间窗，不能从奖励组编号推算任务组。
+fn weekly_open(pkg: &Package, meta: &MissionDef, now: i64) -> bool {
+    meta.mission_group.is_empty()
+        || load_group(pkg, &meta.mission_group).is_some_and(|group| group.is_open(now))
+}
+
+fn reseed_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
     let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
         return Ok(0);
     };
@@ -413,7 +415,7 @@ fn reseed_weekly(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleEr
         let Some(meta) = meta_of(pkg, &id) else {
             continue;
         };
-        if meta.ty == WEEKLY_MISSION_TYPE {
+        if meta.ty == WEEKLY_MISSION_TYPE && weekly_open(pkg, &meta, now) {
             ids.push(id);
         }
     }
@@ -441,7 +443,7 @@ pub fn refresh_mission_period(
     }
     if reset.weekly {
         let owned_so = owned_special_operators(state, pkg);
-        touched += reseed_weekly(state, pkg)?;
+        touched += reseed_weekly(state, pkg, now)?;
         touched += seed_special_operator_weekly(state, pkg, now, true, &owned_so)?;
         if reset_rewards_ladder(state, pkg, true, now)? {
             touched += 1;
@@ -574,8 +576,7 @@ fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> Result
     if index.main_ids.iter().any(|id| state.get_i64(&["mission", "missionGroups", id]) == Some(1)) {
         return Ok(0);
     }
-    if (group.start_ts > 0 && now < group.start_ts)
-        || (group.end_ts > 0 && now > group.end_ts)
+    if !group.is_open(now)
         || group.mission_ids.is_empty()
         || group.mission_ids.iter().any(|mission_id| {
             meta_of(pkg, mission_id)

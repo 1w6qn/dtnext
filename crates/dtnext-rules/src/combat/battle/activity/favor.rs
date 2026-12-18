@@ -172,7 +172,7 @@ impl Battle<'_> {
         &self,
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
-        total_won_ap: i64,
+        ap_spent: i64,
     ) -> Result<(), RuleError> {
         if outcome.complete_times_delta > 0 && !outcome.campaign {
             outcome.year5_settled |= year5::record_ap(
@@ -180,7 +180,7 @@ impl Battle<'_> {
                 self.activities.package,
                 self.activities.started_at,
                 &self.stage.stage_id,
-                total_won_ap.saturating_sub(outcome.ap_fail_return),
+                ap_spent,
                 self.activities
                     .pending
                     .get("isRetro")
