@@ -29120,10 +29120,20 @@
         "bkgIconId": null,
         "lockDesc": null,
         "shopGood": {
+          "dtnext_act47sre_skybox_potential": {
+            "goodId": "dtnext_act47sre_skybox_potential",
+            "displayName": null,
+            "sortId": 1,
+            "goodType": "PROGRESS",
+            "item": null,
+            "progressGoodId": "dtnext_act47sre_skybox_potential_progress",
+            "price": 0,
+            "availCount": 0
+          },
           "dtnext_act47sre_7003_1": {
             "goodId": "dtnext_act47sre_7003_1",
             "displayName": null,
-            "sortId": 1,
+            "sortId": 2,
             "goodType": "NORMAL",
             "item": {
               "id": "7003",
@@ -29137,7 +29147,7 @@
           "dtnext_act47sre_30165_1": {
             "goodId": "dtnext_act47sre_30165_1",
             "displayName": null,
-            "sortId": 2,
+            "sortId": 3,
             "goodType": "NORMAL",
             "item": {
               "id": "30165",
@@ -29151,7 +29161,7 @@
           "dtnext_act47sre_30014_1": {
             "goodId": "dtnext_act47sre_30014_1",
             "displayName": null,
-            "sortId": 3,
+            "sortId": 4,
             "goodType": "NORMAL",
             "item": {
               "id": "30014",
@@ -29165,7 +29175,7 @@
           "dtnext_act47sre_31014_1": {
             "goodId": "dtnext_act47sre_31014_1",
             "displayName": null,
-            "sortId": 4,
+            "sortId": 5,
             "goodType": "NORMAL",
             "item": {
               "id": "31014",
@@ -29179,7 +29189,7 @@
           "dtnext_act47sre_31094_1": {
             "goodId": "dtnext_act47sre_31094_1",
             "displayName": null,
-            "sortId": 5,
+            "sortId": 6,
             "goodType": "NORMAL",
             "item": {
               "id": "31094",
@@ -29189,9 +29199,132 @@
             "progressGoodId": null,
             "price": 35,
             "availCount": 3
+          },
+          "dtnext_act47sre_furni_cloudRestaurant_stool_01": {
+            "goodId": "dtnext_act47sre_furni_cloudRestaurant_stool_01",
+            "displayName": null,
+            "sortId": 7,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_cloudRestaurant_stool_01",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 30,
+            "availCount": 2
+          },
+          "dtnext_act47sre_furni_cloudRestaurant_shelf_02": {
+            "goodId": "dtnext_act47sre_furni_cloudRestaurant_shelf_02",
+            "displayName": null,
+            "sortId": 8,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_cloudRestaurant_shelf_02",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 40,
+            "availCount": 1
+          },
+          "dtnext_act47sre_furni_cloudRestaurant_shelf_03": {
+            "goodId": "dtnext_act47sre_furni_cloudRestaurant_shelf_03",
+            "displayName": null,
+            "sortId": 9,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_cloudRestaurant_shelf_03",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 50,
+            "availCount": 1
+          },
+          "dtnext_act47sre_furni_cloudRestaurant_diners_01": {
+            "goodId": "dtnext_act47sre_furni_cloudRestaurant_diners_01",
+            "displayName": null,
+            "sortId": 10,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_cloudRestaurant_diners_01",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 65,
+            "availCount": 1
+          },
+          "dtnext_act47sre_furni_cloudRestaurant_curtain_01": {
+            "goodId": "dtnext_act47sre_furni_cloudRestaurant_curtain_01",
+            "displayName": null,
+            "sortId": 11,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_cloudRestaurant_curtain_01",
+              "type": "FURN",
+              "count": 1
+            },
+            "progressGoodId": null,
+            "price": 80,
+            "availCount": 1
           }
         },
-        "progressGoods": {}
+        "progressGoods": {
+          "dtnext_act47sre_skybox_potential_progress": [
+            {
+              "order": 1,
+              "price": 200,
+              "displayName": "天空盒的信物",
+              "item": {
+                "id": "p_char_4213_skybx",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            },
+            {
+              "order": 2,
+              "price": 240,
+              "displayName": "天空盒的信物",
+              "item": {
+                "id": "p_char_4213_skybx",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            },
+            {
+              "order": 3,
+              "price": 280,
+              "displayName": "天空盒的信物",
+              "item": {
+                "id": "p_char_4213_skybx",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            },
+            {
+              "order": 4,
+              "price": 320,
+              "displayName": "天空盒的信物",
+              "item": {
+                "id": "p_char_4213_skybx",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            },
+            {
+              "order": 5,
+              "price": 360,
+              "displayName": "天空盒的信物",
+              "item": {
+                "id": "p_char_4213_skybx",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            }
+          ]
+        }
       },
       "dtnext_act47sre_purple": {
         "shopGroupId": "dtnext_act47sre_purple",
@@ -29461,6 +29594,7 @@
         },
         "progressGoods": {}
       }
-    }
+    },
+    "dtnextAct9d0ProgressCharacter": "char_4213_skybx"
   }
 }

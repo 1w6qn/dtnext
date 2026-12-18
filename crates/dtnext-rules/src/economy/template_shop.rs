@@ -250,7 +250,7 @@ impl TemplateShopTables {
             .filter(|start| *start > now)
             .min()
             .unwrap_or(NEXT_SYNC_TIME);
-        if let Some(view) = data.as_object_mut() { view.remove("dtnextAct9d0Wallet"); }
+        if let Some(view) = data.as_object_mut() { view.remove("dtnextAct9d0Wallet"); view.remove("dtnextAct9d0ProgressCharacter"); }
         Ok(GoodListOutcome {
             data,
             next_sync_time,
@@ -330,7 +330,7 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     let mut shop = Map::new();
     let normalized_id = raw.get("shopId").and_then(Value::as_str).unwrap_or(shop_id);
     shop.insert("shopId".to_string(), json!(normalized_id));
-    for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes", "dtnextAct9d0Wallet"] {
+    for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes", "dtnextAct9d0Wallet", "dtnextAct9d0ProgressCharacter"] {
         if let Some(value) = raw.get(field) {
             shop.insert(field.to_string(), value.clone());
         }
@@ -621,14 +621,13 @@ impl TemplateShopTables {
             return Err(purchase_rejected());
         }
         if local_act9d0 {
-            if self.local_act9d0_shop(package, shop_id, now).is_none() {
+            let Some((package, edition)) = package.and_then(|package| {
+                self.local_act9d0_shop(Some(package), shop_id, now).map(|edition| (package, edition))
+            }) else {
                 log_rejection("wallet_edition");
                 return Err(purchase_rejected());
-            }
-            if good["goodType"].as_str() != Some("NORMAL")
-                || !matches!(good["item"]["type"].as_str(), Some("MATERIAL" | "GOLD" | "CARD_EXP" | "TKT_GACHA"))
-                || good["item"]["id"].as_str() == shop["price"]["id"].as_str()
-            {
+            };
+            if !local_act9d0_good_supported(package, edition, shop, group, good) {
                 log_rejection("unsupported_good");
                 return Err(purchase_rejected());
             }
@@ -1393,6 +1392,58 @@ fn configured_price(value: &Value) -> Result<i64, RuleError> {
         .and_then(Value::as_i64)
         .filter(|price| *price >= 0)
         .ok_or_else(|| RuleError::internal("模板商店价格缺失或无效"))
+}
+
+/// The local catalog may only extend normal stock with evidence-backed FBO
+/// furniture conversions and a declared character's native potential ladder.
+fn local_act9d0_good_supported(
+    package: &Package, edition: &str, shop: &Value, group: &Value, good: &Value,
+) -> bool {
+    match good["goodType"].as_str() {
+        Some("NORMAL") => {
+            let reward = &good["item"];
+            let Some(id) = reward["id"].as_str().filter(|id| Some(*id) != shop["price"]["id"].as_str()) else {
+                return false;
+            };
+            match reward["type"].as_str() {
+                Some("MATERIAL" | "GOLD" | "CARD_EXP" | "TKT_GACHA") => true,
+                Some("FURN") => {
+                    let Some(replication) = replication_entries(package, edition) else { return false; };
+                    let mut rows = matching_replication_items(replication, id);
+                    let Some((row, item)) = rows.next() else { return false; };
+                    let Some(replacement) = row.table("ReplicateTokenItem") else { return false; };
+                    let item_type = |record: Record<'_>| record.i64("Type")
+                        .and_then(|ty| package.enum_name(dtnext_rules_core::item::ITEM_TYPE_ENUM, ty));
+                    rows.next().is_none()
+                        && reward["count"].as_i64() == Some(1)
+                        && item.i64("Count").is_some_and(|limit| limit > 0 && Some(limit) == good["availCount"].as_i64())
+                        && item_type(item) == Some("FURN")
+                        && replacement.str("Id") == Some("REP_COIN")
+                        && item_type(replacement) == Some("REP_COIN")
+                        && replacement.i64("Count").is_some_and(|value| value > 0)
+                }
+                _ => false,
+            }
+        }
+        Some("PROGRESS") => {
+            let Some(character) = shop["dtnextAct9d0ProgressCharacter"].as_str()
+                .and_then(|id| package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)) else { return false; };
+            let Some(potential) = character.str("PotentialItemId").filter(|id| !id.is_empty()) else { return false; };
+            let Some(max) = character.i64("MaxPotentialLevel").filter(|n| *n > 0) else { return false; };
+            let Some(tiers) = good["progressGoodId"].as_str()
+                .and_then(|id| group["progressGoods"][id].as_array()) else { return false; };
+            dtnext_rules_core::item::item_type_name(package, potential).as_deref() == Some("MATERIAL")
+                && i64::try_from(tiers.len()).ok() == Some(max)
+                && tiers.iter().enumerate().all(|(index, tier)| {
+                    tier["order"].as_i64() == Some(index as i64 + 1)
+                        && tier["price"].as_i64().is_some_and(|price| price > 0)
+                        && tier["item"]["id"].as_str() == Some(potential)
+                        && tier["item"]["type"].as_str() == Some("MATERIAL")
+                        && tier["item"]["count"].as_i64() == Some(1)
+                })
+        }
+        _ => false,
+    }
 }
 
 fn item_bundle(item: &Value) -> Result<RewardBundle, RuleError> {
