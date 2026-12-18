@@ -37,8 +37,17 @@ pub(super) struct SingleInput {
     pub threshold: i64,
     #[serde(default)]
     pub featured_six_percent: Option<f64>,
+    #[serde(default)]
+    pub featured_five: Option<FeaturedGroup>,
     #[serde(default, rename = "source")]
     _source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FeaturedGroup {
+    pub names: Vec<String>,
+    pub group_percent: f64,
 }
 
 pub(super) struct SingleRule {

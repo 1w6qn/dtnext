@@ -179,8 +179,15 @@ pub(super) fn from_package(
     Some(detail)
 }
 
-pub(super) fn add_verified_single_six(detail: &mut Value, target: &str, percent: f64) -> bool {
-    if !(0.0 < percent && percent < 1.0) {
+pub(super) fn add_verified_single_group(
+    detail: &mut Value, rank: i64, ids: &[String], group_percent: f64,
+) -> bool {
+    let roster = avail_chars(detail, rank);
+    if !(0.0 < group_percent && group_percent < 1.0)
+        || ids.is_empty()
+        || !ids.iter().enumerate().all(|(i, id)| roster.contains(id) && !ids[..i].contains(id))
+        || !roster.iter().any(|id| !ids.contains(id))
+    {
         return false;
     }
     let (Some(up), Some(objects)) = (
@@ -189,16 +196,39 @@ pub(super) fn add_verified_single_six(detail: &mut Value, target: &str, percent:
     ) else {
         return false;
     };
-    if !up.is_empty() || objects.len() < 2 {
+    if up.iter().any(|entry| entry["rarityRank"].as_i64() == Some(rank)) || objects.len() < 2 {
         return false;
     }
-    let mut objects = objects.clone();
-    objects.splice(2..2, [text(2, "已核实的六星出现概率上升"), render("UP_CHAR")]);
-    detail["gachaObjList"] = json!(objects);
-    detail["upCharInfo"]["perCharList"] = json!([{
-        "rarityRank": SIX_STAR, "count": 1, "percent": percent, "charIdList": [target],
-    }]);
+    if up.is_empty() {
+        let mut objects = objects.clone();
+        objects.splice(2..2, [text(2, "已核实的出现概率上升"), render("UP_CHAR")]);
+        detail["gachaObjList"] = json!(objects);
+    }
+    if let Some(up) = detail.pointer_mut("/upCharInfo/perCharList").and_then(Value::as_array_mut) {
+        up.push(json!({
+            "rarityRank": rank, "count": ids.len(), "percent": group_percent / ids.len() as f64,
+            "charIdList": ids,
+        }));
+    }
     true
+}
+
+pub(super) fn add_verified_single_five(
+    package: &Package, detail: &mut Value, group: &super::audit_rules::FeaturedGroup,
+) {
+    let roster = avail_chars(detail, FIVE_STAR);
+    let ids = group.names.iter().map(|name| {
+        let mut matching = roster.iter().filter(|id| {
+            char_rarity(package, id) == Some(FIVE_STAR)
+                && package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+                    .and_then(|record| record.str("Name")) == Some(name.as_str())
+        });
+        let id = matching.next()?;
+        matching.next().is_none().then(|| id.clone())
+    }).collect::<Option<Vec<_>>>();
+    if let Some(ids) = ids {
+        add_verified_single_group(detail, FIVE_STAR, &ids, group.group_percent);
+    }
 }
 
 #[cfg(test)]
@@ -210,16 +240,24 @@ mod tests {
         let mut detail = json!({
             "gachaObjList": [text(0, "roster"), text(4, "notice"), render("AVAIL_CHAR")],
             "upCharInfo": {"perCharList": []},
+            "availCharInfo": {"perAvailList": [
+                {"rarityRank": SIX_STAR, "charIdList": ["target", "other"]},
+                {"rarityRank": FIVE_STAR, "charIdList": ["first", "second", "off"]},
+            ]},
         });
         let unchanged = detail.clone();
-        assert!(!add_verified_single_six(&mut detail, "target", 1.0));
+        let target = ["target".to_owned()];
+        assert!(!add_verified_single_group(&mut detail, SIX_STAR, &target, 1.0));
         assert_eq!(detail, unchanged);
-        assert!(add_verified_single_six(&mut detail, "target", 0.5));
+        assert!(add_verified_single_group(&mut detail, SIX_STAR, &target, 0.5));
         assert_eq!(detail["upCharInfo"]["perCharList"][0], json!({
             "rarityRank": SIX_STAR, "count": 1, "percent": 0.5, "charIdList": ["target"]
         }));
         assert!(detail["gachaObjList"].as_array().unwrap().contains(&render("UP_CHAR")));
-        assert!(!add_verified_single_six(&mut detail, "another", 0.5));
+        assert!(!add_verified_single_group(&mut detail, SIX_STAR, &target, 0.5));
+        let five = ["first".to_owned(), "second".to_owned()];
+        assert!(add_verified_single_group(&mut detail, FIVE_STAR, &five, 0.5));
+        assert_eq!(detail["upCharInfo"]["perCharList"][1]["percent"], 0.25);
     }
 }
 
@@ -231,12 +269,15 @@ pub(super) fn describe_verified_single(
     threshold: i64,
     target_name: &str,
 ) {
-    let ordinary = if detail.pointer("/upCharInfo/perCharList/0/rarityRank").and_then(Value::as_i64)
-        == Some(SIX_STAR)
-    {
-        "六星UP占比按本期公告。其余名单及出率为私服生成，五星UP未实现，不代表官服。"
+    let five = super::per_char_entry(detail, FIVE_STAR);
+    let ordinary = if let Some(five) = five {
+        let count = five["count"].as_f64().unwrap_or(0.0);
+        let total = five["percent"].as_f64().unwrap_or(0.0) * count * 100.0;
+        format!("六星UP占比按本期公告。五星UP干员合计占五星{total}%，组内等权为本服设置，官服未公布各自占比。其余名单及出率为私服生成，不代表官服。")
+    } else if super::per_char_entry(detail, SIX_STAR).is_some() {
+        "六星UP占比按本期公告。其余名单及出率为私服生成，五星UP未实现，不代表官服。".to_owned()
     } else {
-        "本池普通候选名单和普通出率使用私服生成数据，不代表官服。"
+        "本池普通候选名单和普通出率使用私服生成数据，不代表官服。".to_owned()
     };
     let Some(objects) = detail.get_mut("gachaObjList").and_then(Value::as_array_mut) else {
         return;

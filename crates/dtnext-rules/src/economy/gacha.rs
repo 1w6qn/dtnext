@@ -683,10 +683,15 @@ impl GachaTables {
                 if let Some(percent) = rule.featured_six_percent {
                     if !roster.iter().any(|id| id == &rule.target)
                         || !roster.iter().any(|id| id != &rule.target)
-                        || !generated_detail::add_verified_single_six(generated, &rule.target, percent)
+                        || !generated_detail::add_verified_single_group(
+                            generated, SIX_STAR, std::slice::from_ref(&rule.target), percent,
+                        )
                     {
                         return None;
                     }
+                }
+                if let Some(group) = &rule.featured_five {
+                    generated_detail::add_verified_single_five(package, generated, group);
                 }
                 (roster.iter().any(|id| id == &rule.target)
                     && roster.iter().any(|id| id != &rule.target))
@@ -868,7 +873,13 @@ mod verified_single_package_tests {
         let weight = per_char_entry(detail, SIX_STAR).unwrap();
         assert_eq!(weight["charIdList"], json!([rule.target]));
         assert_eq!(weight["percent"], 0.5);
-        assert!(per_char_entry(detail, FIVE_STAR).is_none());
+        let five = per_char_entry(detail, FIVE_STAR).unwrap();
+        assert_eq!(five["count"], 2);
+        assert_eq!(five["percent"], 0.25);
+        let names = string_list(five.get("charIdList")).into_iter().map(|id| {
+            package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id).unwrap().str("Name").unwrap()
+        }).collect::<Vec<_>>();
+        assert_eq!(names, ["响石", "嘉辛塔"]);
     }
 }
 
