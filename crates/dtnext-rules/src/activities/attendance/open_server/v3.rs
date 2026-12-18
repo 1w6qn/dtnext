@@ -570,4 +570,96 @@ mod resource_tests {
         assert_eq!(remaining_days(14, day, day + 4, &period), 12);
         assert_eq!(remaining_days(14, day, day + 16, &period), 0);
     }
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE from the CN 2.8.01 resource release"]
+    fn newcomer_resource_gates_survive_snapshot_and_respect_the_live_package() {
+        use crate::onboarding;
+        use crate::sync_refresh::{SyncCache, refresh_sync};
+        use dtnext_state::DungeonStageField::{CompleteTimes, StartTimes, State};
+
+        fn pass_stage(player: &mut PlayerState, stage: &str) {
+            let mut row = player.dungeon_stage_entry_with_defaults(stage);
+            row.set(StartTimes, 1);
+            row.set(CompleteTimes, 1);
+            row.set(State, 2);
+            player.put_dungeon_stage_entry(row).unwrap();
+        }
+
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE")
+            .expect("set DTNEXT_REGRESSION_PACKAGE to the CN 2.8.01 resource package directory");
+        let package = Arc::new(Package::open(path).expect("open the complete CN resource package"));
+        let resource_rules = ResourceRules::load(&package);
+        let rule = resource_rules.as_ref().as_ref().expect("typed newcomer resource rule");
+        assert_eq!((rule.unlock_stage.as_str(), rule.duration), ("main_00-10", 14));
+
+        let zone = |ty| {
+            package.keys("zone_table", "WeeklyAdditionInfo").expect("weekly zones")
+                .into_iter()
+                .find(|id| package.record("zone_table", "WeeklyAdditionInfo", id)
+                    .is_some_and(|row| weekly_type(&package, row) == Some(ty)
+                        && row.list("DaysOfWeek").is_some_and(|days| (1..7).contains(&days.len()))))
+                .expect("weekly zone for fixture")
+        };
+        let supply = zone("MATERIAL");
+        let chips = zone("EVOLVE");
+        let supply_periods = force_open_periods(&package, Some(&supply));
+        let base = game_day_key(START_TS) + 1;
+        let day = (base..base + 182).find(|&day| {
+            let now = game_day_start_from_key(day);
+            let supply_day = game_day_start_from_key(day + rule.duration);
+            let normally_open = |ts| {
+                let days = package.record("zone_table", "WeeklyAdditionInfo", &supply)
+                    .and_then(|row| row.list("DaysOfWeek")).expect("material schedule");
+                (0..days.len()).any(|i| days.i64(i) == Some(weekday_from_game_day(game_day_key(ts))))
+                    || force_open_at(&supply_periods, ts)
+            };
+            now >= START_TS && !normally_open(now) && !normally_open(supply_day)
+                && (day..day + rule.duration).all(|key| {
+                    !force_open_at(&rule.force_open, game_day_start_from_key(key))
+                })
+        }).expect("ordinary window with material schedule closed at both ends");
+        let now = game_day_start_from_key(day);
+        let mut cache = SyncCache::default();
+        let mut player = PlayerState::default_minimal();
+        onboarding::mark_new(&mut player).unwrap();
+        onboarding::initialize(&mut player, &package, now).unwrap();
+        assert!(onboarding::started(&mut player), "production first sync initialized the fixture");
+        assert_eq!(player.get_i64(&["status", "registerTs"]), Some(now));
+        assert_eq!(player.object_len(&["troop", "chars"]), Some(1));
+        refresh_sync(&mut player, &package, now, &mut cache).unwrap();
+        assert!(!resource_zone_available(&mut player, &package, &supply, now));
+        assert!(!resource_zone_available(&mut player, &package, &chips, now));
+        assert!(!player.contains(FULL_OPEN_REMAIN));
+        assert!(available_data(&mut player, &package, now).is_none());
+
+        // Apply only the stage progress as a fixture. The eligibility, first-clear hook,
+        // persisted state and refresh below are production rules, not battle or HTTP simulations.
+        pass_stage(&mut player, "main_00-10");
+        let mut imported = PlayerState::from_parts(player.snapshot_partitions(true)).unwrap();
+        refresh_daily(&mut imported, &package, now).unwrap();
+        assert!(!imported.contains(FULL_OPEN_REMAIN), "untimed import was not granted a new window");
+
+        on_resource_stage_clear(&mut player, &package, "main_00-10", now).unwrap();
+        assert_eq!(player.get_i64(FULL_OPEN_REMAIN), Some(14));
+        assert!(resource_zone_available(&mut player, &package, &supply, now));
+        assert!(!resource_zone_available(&mut player, &package, &chips, now));
+        assert!(available_data(&mut player, &package, now).is_none());
+
+        pass_stage(&mut player, "main_01-10");
+        let mut reopened = PlayerState::from_parts(player.snapshot_partitions(true)).unwrap();
+        let mut cache = SyncCache::default();
+        let day_13 = game_day_start_from_key(day + 13);
+        refresh_sync(&mut reopened, &package, day_13, &mut cache).unwrap();
+        assert!(available_data(&mut reopened, &package, day_13).is_some());
+        assert!(resource_zone_available(&mut reopened, &package, &chips, day_13));
+        assert_eq!(reopened.get_i64(FULL_OPEN_REMAIN), Some(1));
+        on_resource_stage_clear(&mut reopened, &package, "main_00-10", day_13).unwrap();
+        assert_eq!(reopened.get_i64(FULL_OPEN_REMAIN), Some(1), "repeated hook did not restart time");
+
+        let day_14 = game_day_start_from_key(day + 14);
+        refresh_sync(&mut reopened, &package, day_14, &mut cache).unwrap();
+        assert_eq!(reopened.get_i64(FULL_OPEN_REMAIN), Some(0));
+        assert!(!resource_zone_available(&mut reopened, &package, &supply, day_14));
+    }
 }
