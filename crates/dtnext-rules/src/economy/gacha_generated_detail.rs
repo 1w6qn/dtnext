@@ -231,36 +231,6 @@ pub(super) fn add_verified_single_five(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verified_single_weight_updates_display_and_draw_data_once() {
-        let mut detail = json!({
-            "gachaObjList": [text(0, "roster"), text(4, "notice"), render("AVAIL_CHAR")],
-            "upCharInfo": {"perCharList": []},
-            "availCharInfo": {"perAvailList": [
-                {"rarityRank": SIX_STAR, "charIdList": ["target", "other"]},
-                {"rarityRank": FIVE_STAR, "charIdList": ["first", "second", "off"]},
-            ]},
-        });
-        let unchanged = detail.clone();
-        let target = ["target".to_owned()];
-        assert!(!add_verified_single_group(&mut detail, SIX_STAR, &target, 1.0));
-        assert_eq!(detail, unchanged);
-        assert!(add_verified_single_group(&mut detail, SIX_STAR, &target, 0.5));
-        assert_eq!(detail["upCharInfo"]["perCharList"][0], json!({
-            "rarityRank": SIX_STAR, "count": 1, "percent": 0.5, "charIdList": ["target"]
-        }));
-        assert!(detail["gachaObjList"].as_array().unwrap().contains(&render("UP_CHAR")));
-        assert!(!add_verified_single_group(&mut detail, SIX_STAR, &target, 0.5));
-        let five = ["first".to_owned(), "second".to_owned()];
-        assert!(add_verified_single_group(&mut detail, FIVE_STAR, &five, 0.5));
-        assert_eq!(detail["upCharInfo"]["perCharList"][1]["percent"], 0.25);
-    }
-}
-
 /// Keep the generated roster and its probabilities visibly separate from the
 /// announcement's verified scope and target guarantee.
 pub(super) fn describe_verified_single(

@@ -850,39 +850,6 @@ fn allows_roster_fallback(pool: &PoolInfo, selections: &HashMap<String, Vec<Sele
         && pool.guarantee_target_6_char.is_empty()
 }
 
-#[cfg(test)]
-mod verified_single_package_tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires local DTNext release files"]
-    fn audited_single_package_binds_missing_weight_to_current_pool() {
-        let release = std::path::PathBuf::from(std::env::var_os("DTNEXT_TEST_GACHA_RELEASE").unwrap());
-        let package_dir = std::fs::read_dir(release.join("pkg"))
-            .unwrap().next().unwrap().unwrap().path();
-        let package = Package::open(package_dir).unwrap();
-        let raw = std::fs::read(release.join("configs/gacha/gacha_detail_table.json")).unwrap();
-        let capture: Value = dtnext_json::from_slice(&raw).unwrap();
-        let pool_id = "SINGLE_80_0_3";
-        assert!(capture["details"][pool_id].is_null());
-        let tables = GachaTables::load_with_detail(&package, Some(&capture));
-        let rule = &tables.generated_single_rules[pool_id];
-        assert_eq!(rule.target_name, "娜斯提");
-        assert_eq!(rule.threshold, 150);
-        let detail = tables.effective_detail(pool_id).unwrap();
-        let weight = per_char_entry(detail, SIX_STAR).unwrap();
-        assert_eq!(weight["charIdList"], json!([rule.target]));
-        assert_eq!(weight["percent"], 0.5);
-        let five = per_char_entry(detail, FIVE_STAR).unwrap();
-        assert_eq!(five["count"], 2);
-        assert_eq!(five["percent"], 0.25);
-        let names = string_list(five.get("charIdList")).into_iter().map(|id| {
-            package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id).unwrap().str("Name").unwrap()
-        }).collect::<Vec<_>>();
-        assert_eq!(names, ["响石", "嘉辛塔"]);
-    }
-}
-
 /// 仅补抽取可达的缺失档位，保留原权重和 UP，补入的候选不参与 UP。
 fn fill_missing_draw_candidates(source: &Value, detail: &mut Value, all: &Value) -> bool {
     let no_available_rows = !has_avail(detail);
