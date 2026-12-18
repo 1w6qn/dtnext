@@ -21,7 +21,7 @@ pub mod mission_only;
 
 pub use definitions::*;
 pub use events::*;
-pub use execution::{MissionEvent, ProgressUpdate, tracking};
+pub use execution::{tracking, MissionExecutor, MissionTemplate, ProgressUpdate};
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -306,19 +306,19 @@ pub fn write_mission_node(
 pub fn add_progress(
     state: &mut PlayerState,
     pkg: &Package,
-    template: &str,
+    template: MissionTemplate,
     delta: i64,
 ) -> Result<usize, RuleError> {
     if delta <= 0 {
         return Ok(0);
     }
-    MissionEvent::new(state, pkg).apply(template, |_, _| Some(ProgressUpdate::Increment(delta)))
+    MissionExecutor::new(state, pkg).apply(template, |_, _| Some(ProgressUpdate::Increment(delta)))
 }
 
 fn add_progress_where(
     state: &mut PlayerState,
     pkg: &Package,
-    template: &str,
+    template: MissionTemplate,
     delta: i64,
     accept: &dyn Fn(&MissionDef) -> bool,
 ) -> Result<usize, RuleError> {
@@ -327,11 +327,11 @@ fn add_progress_where(
     }
     // 旧日常共享独立计数；招募需要区分开始与完成，由完成事件单独通知。
     let mut touched = 0;
-    if template != "NormalGacha" {
+    if template != MissionTemplate::NormalGacha {
         let now = last_refresh_ts(state);
-        touched += act3d0_daily::advance(state, pkg, now, template, delta, accept)?;
+        touched += act3d0_daily::advance(state, pkg, now, template.as_str(), delta, accept)?;
     }
-    touched += MissionEvent::new(state, pkg).apply(template, |_, meta| {
+    touched += MissionExecutor::new(state, pkg).apply(template, |_, meta| {
         accept(meta).then_some(ProgressUpdate::Increment(delta))
     })?;
     Ok(touched)
@@ -384,7 +384,7 @@ pub fn periodic_predecessor<'a>(
 /// 只缓存内容定义。事件按模板定位，登录按玩家存档选取，周期刷新按组重建。
 pub struct MissionIndex {
     pub definitions: HashMap<String, Arc<MissionDef>>,
-    by_template: HashMap<String, Vec<Arc<MissionDef>>>,
+    by_template: HashMap<MissionTemplate, Vec<Arc<MissionDef>>>,
     pub weekly: Vec<Arc<MissionDef>>,
     periodic_limits: HashMap<String, i64>,
     pub groups: std::collections::BTreeMap<String, SubGroup>,
@@ -427,7 +427,7 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
             let limit = periodic_limits.get(&meta.id).copied().unwrap_or_else(|| target_of(meta));
             periodic_limits.entry(prior.id.clone()).and_modify(|v| *v = (*v).max(limit)).or_insert(limit);
         }
-        let mut by_template = HashMap::<String, Vec<Arc<MissionDef>>>::new();
+        let mut by_template = HashMap::<MissionTemplate, Vec<Arc<MissionDef>>>::new();
         let mut weekly = Vec::new();
         let mut ordered: Vec<_> = definitions.values().collect();
         ordered.sort_unstable_by(|a, b| a.id.cmp(&b.id));
@@ -436,7 +436,9 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
                 weekly.push(Arc::clone(meta));
             }
             if !uses_independent_counter(meta) {
-                by_template.entry(meta.template.clone()).or_default().push(Arc::clone(meta));
+                if let Some(template) = MissionTemplate::parse(&meta.template) {
+                    by_template.entry(template).or_default().push(Arc::clone(meta));
+                }
             }
         }
         MissionIndex { definitions, groups, by_template, weekly, periodic_limits }

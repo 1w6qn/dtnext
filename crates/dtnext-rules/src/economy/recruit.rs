@@ -895,7 +895,7 @@ pub fn boost_normal_gacha(
     complete_normal_slot(state, slot_id)?;
     Resource::of("TKT_INST_FIN", INSTANT_TICKET_ID, None).debit(state, None, "加急许可", 1)?;
     if let Some(package) = package {
-        dtnext_rules_core::mission::add_progress_branch(state, package, "BoostNormalGacha", "0", 1)?;
+        dtnext_rules_core::mission::MissionEvent::RecruitmentAccelerated.dispatch(state, package)?;
     }
     Ok(())
 }
@@ -961,11 +961,8 @@ pub fn finish_normal_gacha(
     };
     write_empty_slot(state, slot_id, &record.tags)?;
     let char_get = grant_public_recruit(state, package, now, &record.char_id)?;
-    if periodic_pending {
-        dtnext_rules_core::mission::on_periodic_recruit_finished(state, package)?;
-    }
-    dtnext_rules_core::mission::on_act3d0_recruit_finished(state, package, now)?;
-    dtnext_rules_core::mission::on_collection_recruit_finished(state, package, now)?;
+    dtnext_rules_core::mission::MissionEvent::RecruitmentFinished { now, periodic_pending }
+        .dispatch(state, package)?;
     let finished_medals = state.record_recruit_medals(package, now)?;
     Ok(FinishOutcome {
         char_get,

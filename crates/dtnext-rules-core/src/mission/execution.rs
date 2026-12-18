@@ -2,15 +2,48 @@
 
 use super::*;
 
+// 模板名仅在内容包边界转换。独立玩法的模板由其自身解析。
+macro_rules! mission_templates {
+    ($($name:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+        pub enum MissionTemplate { $($name),+ }
+
+        impl MissionTemplate {
+            pub(super) fn parse(name: &str) -> Option<Self> {
+                match name {
+                    $(stringify!($name) => Some(Self::$name),)+
+                    _ => None,
+                }
+            }
+
+            pub fn as_str(self) -> &'static str {
+                match self { $(Self::$name => stringify!($name),)+ }
+            }
+        }
+    };
+}
+
+mission_templates! {
+    BoostPotential, SquadFormation, ChangeSquadName, EditBusinessCard, SetBuildingAssist,
+    SendClue, VisitBuilding, RecoverCharBaseAp, NormalGacha, BoostNormalGacha, BuyShopItem,
+    DiyComfort, ManufactureItem, DeliveryOrder, WorkshopSynthesis, UpgradeSkill,
+    ReceiveSocialPoint, GainIntimacy, UpgradeSpecialization, AccelerateOrder,
+    StartInfoShare, WorkshopExBonus, CompleteBreakReward, GainTeamChar, SetAssistCharList,
+    EvolveChar, UpgradeChar, CompleteMainStage, CompleteStage, CompleteAnyStage,
+    CompleteStageAnyType, StageWithAssistChar, StageWithReplay, TakeOverReplay,
+    CompleteCampaign, StageWithEnemyKill, BattleWithEnemyKill, EnemyKillInAnyStage,
+    CostAp, Rlv2SettleGame, Rlv2SettleGameTimes,
+}
+
 /// 一次业务事件可通知多个模板。索引只持有内容定义，每次通知都读取候选态。
-pub struct MissionEvent<'a> {
+pub struct MissionExecutor<'a> {
     state: &'a mut PlayerState,
     package: &'a Package,
     index: Arc<MissionIndex>,
     external: fn(&Package, &MissionDef) -> bool,
 }
 
-impl<'a> MissionEvent<'a> {
+impl<'a> MissionExecutor<'a> {
     pub fn new(state: &'a mut PlayerState, package: &'a Package) -> Self {
         Self { state, package, index: mission_index(package), external: |_, _| false }
     }
@@ -22,10 +55,10 @@ impl<'a> MissionEvent<'a> {
 
     pub fn apply(
         &mut self,
-        template: &str,
+        template: MissionTemplate,
         mut evaluate: impl FnMut(&mut PlayerState, &MissionDef) -> Option<ProgressUpdate>,
     ) -> Result<usize, RuleError> {
-        let Some(tasks) = self.index.by_template.get(template) else {
+        let Some(tasks) = self.index.by_template.get(&template) else {
             return Ok(0);
         };
         let mut touched = 0;

@@ -11,7 +11,7 @@ use dtnext_rules_core::mission::{
     activity_definitions, activity_group, activity_mission, activity_missions, advance_collection_branch,
     battle_stat_count, binary_progress, complete_rewardless_activity_group, conditions_met, group_unlocked,
     int_or, mission_node, param_at, progress_full, saved_value, stage_state, state_of, state_path,
-    target_of, write_mission_node, write_node, ACTIVITY_CLASS, ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE,
+    write_mission_node, write_node, ACTIVITY_CLASS, ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE,
     SPECIAL_OPERATOR_MISSION_TYPE,
 };
 use dtnext_rules_core::reward::{merge_items, RewardBundle};
@@ -31,12 +31,12 @@ pub(crate) use super::mission_progress::{
 };
 use crate::{GrantedItem, RuleError};
 pub use dtnext_rules_core::mission::{
-    add_progress, daily_mission_group, daily_reward_group, is_unlocked, load_group, load_mission,
+    daily_mission_group, daily_reward_group, is_unlocked, load_group, load_mission,
     load_period_reward, weekly_reward_group, BattleMissionCtx, GroupDef, MissionDef,
     ActivityClaim, MissionOutcome, PeriodRewardDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
 };
 pub use dtnext_rules_core::mission::{
-    add_progress_branch, on_accelerate_order, on_boost_potential, on_change_squad_name,
+    on_accelerate_order, on_boost_potential, on_change_squad_name,
     on_complete_break_reward, on_delivery_order, on_edit_business_card, on_gain_intimacy,
     on_manufacture_settle, on_receive_social_point, on_recover_char_base_ap, on_recruit_start, on_send_clue,
     on_set_building_assist, on_shop_purchase, on_squad_formation, on_start_info_share, on_upgrade_skill,

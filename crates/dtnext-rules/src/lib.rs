@@ -198,7 +198,7 @@ pub use intimacy::{
     gain_intimacy, intimacy_gain, AllIntimacyOutcome, AssistIntimacyOutcome,
     IntimacyOutcome, PrivateDormIntimacyOutcome,
 };
-pub use labor::{buy_labor, BuyLaborOutcome, BuyLaborReject};
+pub use labor::{BuyLaborOutcome, BuyLaborReject};
 pub use manufacture::{
     accelerate_solution, accelerate_solution_with, accrue_manufacture, accrue_manufacture_with,
     change_manufacture_solution, load_manufact_formulas, manufact_capacity,
@@ -357,7 +357,7 @@ pub use medal_progress::{
     record_checkin, refresh_medals, BattleMedalOutcome, BattleMedalStats, MedalRefresh,
 };
 pub use mission::{
-    add_progress as mission_add_progress, auto_confirm_missions, confirm_mission,
+    auto_confirm_missions, confirm_mission,
     confirm_mission_group, confirm_mission_list, confirm_multi_group_missions, daily_reward_group,
     exchange_mission_rewards, load_group, load_mission, load_period_reward,
     on_accelerate_order as mission_on_accelerate_order,

@@ -135,5 +135,5 @@ pub fn on_gain_team_char(
     char_id: &str,
 ) -> Result<usize, RuleError> {
     let gained = newly_completed_powers(state, pkg, char_id);
-    add_progress(state, pkg, "GainTeamChar", gained)
+    add_progress(state, pkg, MissionTemplate::GainTeamChar, gained)
 }

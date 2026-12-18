@@ -13,11 +13,11 @@ pub(crate) fn advance_stage(
     stage_id: &str,
     rules: &MissionRules,
 ) -> Result<usize, RuleError> {
-    let mut event = MissionEvent::new(state, pkg).excluding(rules.external_progress);
+    let mut event = MissionExecutor::new(state, pkg).excluding(rules.external_progress);
     let mut touched = 0;
-    for template in ["CompleteMainStage", "CompleteStage", "CompleteAnyStage"] {
+    for template in [MissionTemplate::CompleteMainStage, MissionTemplate::CompleteStage, MissionTemplate::CompleteAnyStage] {
         touched += event.apply(template, |state, meta| {
-            if (template == "CompleteStage" && param_at(meta, 0) != "0")
+            if (template == MissionTemplate::CompleteStage && param_at(meta, 0) != "0")
                 || !contains_stage(meta, stage_id)
             {
                 return None;
@@ -33,7 +33,7 @@ pub(crate) fn advance_stage(
 
 /// 战斗结算按退款后的净消耗累计理智。
 pub fn on_cost_ap(state: &mut PlayerState, pkg: &Package, ap: i64) -> Result<usize, RuleError> {
-    add_progress(state, pkg, "CostAp", ap)
+    MissionEvent::SanitySpent(ap).dispatch(state, pkg)
 }
 
 fn periodic(meta: &MissionDef) -> bool {
@@ -47,10 +47,10 @@ pub(crate) fn advance_battle(
     main_boss_kills: impl Fn() -> i64,
     rules: &MissionRules,
 ) -> Result<usize, RuleError> {
-    let mut event = MissionEvent::new(state, pkg).excluding(rules.external_progress);
+    let mut event = MissionExecutor::new(state, pkg).excluding(rules.external_progress);
     let mut touched = 0;
     let rank = ctx.complete_state;
-    touched += event.apply("CompleteStage", |_, meta| {
+    touched += event.apply(MissionTemplate::CompleteStage, |_, meta| {
         let hit = match param_at(meta, 0) {
             "3" => ctx.is_practice && rank >= 2,
             _ if ctx.is_practice => false,
@@ -68,22 +68,22 @@ pub(crate) fn advance_battle(
     // 代理指挥+只提交一场战报，日周常使用已经扣除接管、降档的成功场数。
     let runs = |meta: &MissionDef| if periodic(meta) { ctx.complete_times.max(1) } else { 1 };
     if rank >= 2 {
-        touched += event.apply("CompleteMainStage", |_, meta| {
+        touched += event.apply(MissionTemplate::CompleteMainStage, |_, meta| {
             (param_at(meta, 1) == ctx.stage_id).then_some(Accumulate(1))
         })?;
     }
-    touched += event.apply("CompleteAnyStage", |_, meta| {
+    touched += event.apply(MissionTemplate::CompleteAnyStage, |_, meta| {
         (rank >= int_or(param_at(meta, 2), 2) && contains_stage(meta, &ctx.stage_id))
             .then_some(Accumulate(1))
     })?;
-    touched += event.apply("CompleteStageAnyType", |_, meta| {
+    touched += event.apply(MissionTemplate::CompleteStageAnyType, |_, meta| {
         (rank >= int_or(param_at(meta, 2), 2)).then(|| Accumulate(runs(meta)))
     })?;
     for (template, hit) in [
-        ("StageWithAssistChar", rank >= 2 && ctx.assist_friend),
-        ("StageWithReplay", ctx.is_replay),
-        ("TakeOverReplay", ctx.auto_replay_cancelled),
-        ("CompleteCampaign", rank >= 2 && ctx.campaign),
+        (MissionTemplate::StageWithAssistChar, rank >= 2 && ctx.assist_friend),
+        (MissionTemplate::StageWithReplay, ctx.is_replay),
+        (MissionTemplate::TakeOverReplay, ctx.auto_replay_cancelled),
+        (MissionTemplate::CompleteCampaign, rank >= 2 && ctx.campaign),
     ] {
         if hit {
             touched += event.apply(template, |_, _| Some(Accumulate(1)))?;
@@ -91,7 +91,7 @@ pub(crate) fn advance_battle(
     }
 
     let mut boss_kills = None;
-    touched += event.apply("StageWithEnemyKill", |_, meta| {
+    touched += event.apply(MissionTemplate::StageWithEnemyKill, |_, meta| {
         if periodic(meta) && meta.param.len() == 2 {
             return (rank >= 2).then(|| {
                 let count = boss_kills.get_or_insert_with(&main_boss_kills);
@@ -102,10 +102,10 @@ pub(crate) fn advance_battle(
         (!param_at(meta, 1).contains('_') || contains_stage(meta, &ctx.stage_id))
             .then_some(Maximum(ctx.kills))
     })?;
-    touched += event.apply("BattleWithEnemyKill", |_, meta| {
+    touched += event.apply(MissionTemplate::BattleWithEnemyKill, |_, meta| {
         contains_stage(meta, &ctx.stage_id).then_some(Maximum(ctx.kills))
     })?;
-    touched += event.apply("EnemyKillInAnyStage", |_, meta| {
+    touched += event.apply(MissionTemplate::EnemyKillInAnyStage, |_, meta| {
         (rank >= int_or(param_at(meta, 2), 2))
             .then(|| Accumulate(ctx.kills.saturating_mul(runs(meta))))
     })?;
