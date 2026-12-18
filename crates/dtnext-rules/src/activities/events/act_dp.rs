@@ -2,23 +2,22 @@ use std::collections::BTreeSet;
 
 use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::battle::{
-    STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, StandardBattleStage, resolve_stage_at,
-    stage_conditions_satisfied,
-};
+use crate::battle::{StandardBattleStage, resolve_stage_at, stage_conditions_satisfied};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
 use crate::medal_progress::{BattleMedalStats, record_battle_stats};
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
-use crate::{RuleError, quest};
+use crate::RuleError;
+use dtnext_rules_core::squad;
 
-const TABLE: &str = "activity_table";
 const TYPE: &str = "ACT_DP";
 const ACTIVITY_TYPE: i64 = 66;
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -235,7 +234,7 @@ fn formation_size(
     if let Some(assist) = assist {
         chars.insert(assist.to_owned());
     }
-    for slot in quest::parse_slots(&squad["slots"])?.into_iter().flatten() {
+    for slot in squad::parse_slots(&squad["slots"])?.into_iter().flatten() {
         let inst = slot.char_inst_id.to_string();
         let char_id = state
             .get_str(&["troop", "chars", &inst, "charId"])
@@ -246,7 +245,7 @@ fn formation_size(
         }
         if let Some(tmpl) = slot.current_tmpl {
             if !state.contains(&["troop", "chars", &inst, "tmpl", &tmpl])
-                || !crate::char_ops::template_unlocked(state, package, &tmpl)
+                || !dtnext_rules_core::character::template_unlocked(state, package, &tmpl)
             {
                 return Err(RuleError::bad_request("逐影编队干员形态未解锁"));
             }

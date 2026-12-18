@@ -9,15 +9,15 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-use crate::battle::{STAGE_TABLE, STAGES_CONTAINER};
 use crate::grant::{grant_confirmed_bundle, merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 pub const DIFFICULTY_ENUM: &str = "enum__Torappu_LevelData_Difficulty";
-pub const MILESTONE_CONTAINER: &str = "SixStarMilestoneInfo";
+pub use dtnext_rules_core::stage::MILESTONE_CONTAINER;
 const REWARD_ENUM: &str = "enum__Torappu_SixStarMilestoneRewardType";
 
 pub(crate) fn has_stage_access(

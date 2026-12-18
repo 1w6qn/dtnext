@@ -2,6 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
 
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_TYPE;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
@@ -12,8 +15,6 @@ pub(super) const ORIGINAL: &str = "act24side";
 pub(super) const RERUN: &str = "act24sre";
 pub(super) const IDS: [&str; 3] = [RERUN, ORIGINAL, COLLAB_SEQUEL];
 
-const TABLE: &str = "activity_table";
-const ITEM_TYPE: &str = "enum__Torappu_ItemType";
 
 #[derive(Clone, Copy)]
 pub(super) struct Window {
@@ -108,7 +109,7 @@ pub(super) fn stage_open(
 ) -> Option<bool> {
     let window = window(package, activity_id)?;
     let zone = package
-        .record("stage_table", "Stages", stage)?
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage)?
         .str("ZoneId")?;
     let (edition, section) = zone.rsplit_once('_')?;
     if !IDS.contains(&edition) || (edition == COLLAB_SEQUEL) != (activity_id == COLLAB_SEQUEL) {
@@ -232,7 +233,7 @@ fn read_tool<'a>(package: &'a Package, row: Record<'a>) -> Option<Tool<'a>> {
             "skill_stop" => Some("act50side_06"),
             _ => None,
         })
-        .and_then(|id| package.record("stage_table", "Stages", id)?.str("StageId"));
+        .and_then(|id| package.record(STAGE_TABLE, STAGES_CONTAINER, id)?.str("StageId"));
     Some(Tool {
         sort_id: positive(row, "SortId")?,
         stage_id,

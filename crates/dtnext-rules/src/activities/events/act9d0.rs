@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -189,7 +191,7 @@ fn token_family(record: Record<'_>) -> Option<&str> {
 
 fn native_zone<'a>(package: &'a Package, stage: &str) -> Option<(&'a str, &'a str, Record<'a>)> {
     let zone = package
-        .record("stage_table", "Stages", stage)?
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage)?
         .str("ZoneId")?;
     let (id, suffix) = zone.split_once('_')?;
     basic(package, id)?;
@@ -220,7 +222,7 @@ pub(crate) fn edition_for_stage<'a>(
                     .is_some_and(open)
                 && (*id != native
                     || package
-                        .record("stage_table", "StageValidInfo", stage)
+                        .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage)
                         .is_none_or(open))
         })
         .max_by_key(|(id, _)| basic(package, id).and_then(|row| row.i64("StartTime")))
@@ -229,9 +231,9 @@ pub(crate) fn edition_for_stage<'a>(
 
 fn linked_retro<'a>(package: &'a Package, stage: &str) -> Option<&'a str> {
     let zone = package
-        .record("retro_table", "StageList", stage)?
+        .record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?
         .str("ZoneId")?;
-    let root = package.root_record("retro_table", "clz_Torappu_RetroStageTable")?;
+    let root = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS)?;
     let rows = root.list("ZoneToRetro")?;
     (0..rows.len())
         .filter_map(|i| rows.table(i))
@@ -250,7 +252,7 @@ pub(crate) fn retro_id<'a>(package: &'a Package, stage: &str, now: i64) -> Optio
         return None;
     }
     let id = linked_retro(package, stage)?;
-    let retro = package.record("retro_table", "RetroActList", id)?;
+    let retro = package.record(RETRO_TABLE, RETRO_ACT_LIST, id)?;
     retro
         .i64("StartTime")
         .filter(|&start| start > 0 && now >= start)?;
@@ -261,7 +263,7 @@ pub(crate) fn retro_id<'a>(package: &'a Package, stage: &str, now: i64) -> Optio
 // 分区；常驻关、领奖期或其他同期活动的进度都不能作为限时参与凭据。
 fn linked_edition_open(package: &Package, retro_id: &str, stage: &str, now: i64) -> bool {
     let Some(ids) = package
-        .record("retro_table", "RetroActList", retro_id)
+        .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
         .and_then(|row| row.list("LinkedActId"))
     else {
         return false;
@@ -311,7 +313,7 @@ pub(crate) fn seed_retro_stages(
     now: i64,
 ) -> Result<(), RuleError> {
     if !package
-        .record("retro_table", "RetroActList", retro_id)
+        .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
         .and_then(|row| row.list("LinkedActId"))
         .is_some_and(|ids| {
             (0..ids.len())
@@ -321,7 +323,7 @@ pub(crate) fn seed_retro_stages(
     {
         return Ok(());
     }
-    for stage in package.keys("retro_table", "StageList").unwrap_or_default() {
+    for stage in package.keys(RETRO_TABLE, RETRO_STAGE_LIST).unwrap_or_default() {
         if !state.contains(&["dungeon", "stages", &stage])
             && retro_stage(package, &stage, now)
             && linked_retro(package, &stage) == Some(retro_id)
@@ -584,7 +586,7 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     // 首开和复刻沿用关卡。只索引静态归属，保留原表顺序以便依次检查前置关卡。
     let stages = package.cached_projection(|| {
         let mut entries = Vec::new();
-        for id in package.keys("stage_table", "Stages").unwrap_or_default() {
+        for id in package.keys(STAGE_TABLE, STAGES_CONTAINER).unwrap_or_default() {
             if let Some(family) =
                 native_zone(package, &id).and_then(|(_, _, detail)| token_family(detail))
             {

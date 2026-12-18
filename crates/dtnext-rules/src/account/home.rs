@@ -1,13 +1,13 @@
 //! 主页外观、低电量模式与 NPC 图鉴语音。背景和主题须有解锁时间，仅有解锁条件不足以证明拥有。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS, HANDBOOK_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::RuleError;
 
-const DISPLAY_META_TABLE: &str = "display_meta_table";
-const DISPLAY_META_CLASS: &str = "clz_Torappu_DisplayMetaData";
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
 
 /// 客户端认可的语音语种白名单（参考实现 `isVoiceLang`）。
@@ -33,7 +33,7 @@ fn home_background_data(package: &Package) -> Option<Record<'_>> {
 }
 
 pub(crate) fn starter_appearance(package: &Package) -> Option<(&str, &str)> {
-    let data = package.root_record(dtnext_rules_core::character::GAME_DATA_TABLE, dtnext_rules_core::character::GAME_DATA_CLASS)?;
+    let data = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
     let bg = data.str("DefaultCrpresetBgid")?;
     let theme = data.str("DefaultCrpresetThemeId")?;
     (background_known(package, bg) && theme_known(package, theme)).then_some((bg, theme))
@@ -203,7 +203,7 @@ pub fn set_low_power(state: &mut PlayerState, new_value: i64) -> Result<bool, Ru
 
 pub fn char_known(package: &Package, char_id: &str) -> bool {
     package
-        .record(crate::char_ops::CHARACTER_TABLE, "Characters", char_id)
+        .record(CHARACTER_TABLE, "Characters", char_id)
         .is_some()
 }
 
@@ -217,7 +217,7 @@ pub struct NpcAudioOutcome {
 /// NPC 图鉴音频独立于玩家 troop 实例；仅接受该 NPC 实际提供的语种。
 pub(crate) fn npc_audio_known(package: &Package, npc_id: &str) -> bool {
     package
-        .record("handbook_info_table", "NpcDict", npc_id)
+        .record(HANDBOOK_TABLE, "NpcDict", npc_id)
         .is_some_and(|npc| {
             npc.str("NpcId") == Some(npc_id) && npc.bool("NpcShowAudioInfoFlag") == Some(true)
         })

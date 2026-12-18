@@ -1,3 +1,4 @@
+use dtnext_rules_core::character::{PROFESSION_ENUM, CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::{
     array_mut, change_item, contains, item_count, members, multiply, number, quantity, string,
     values, Context,
@@ -274,7 +275,7 @@ pub(super) fn refresh_logistics_runes(ctx: &mut Context<'_>) {
             let Some(id) = char["charId"].as_str() else {
                 continue;
             };
-            let Some(record) = ctx.package.record("character_table", "Characters", id) else {
+            let Some(record) = ctx.package.record(CHARACTER_TABLE, CHARS_CONTAINER, id) else {
                 continue;
             };
             let Some(suffix) = values(&ctx.data["logisticsData"])
@@ -284,7 +285,7 @@ pub(super) fn refresh_logistics_runes(ctx: &mut Context<'_>) {
                         record.i64("Profession") == Some(expected)
                             || record.str("Profession").is_some_and(|name| {
                                 ctx.package
-                                    .enum_name(dtnext_rules_core::character::PROFESSION_ENUM, expected)
+                                    .enum_name(PROFESSION_ENUM, expected)
                                     == Some(name)
                             })
                     })

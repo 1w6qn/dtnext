@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::{quest, RuleError};
+use crate::RuleError;
+use dtnext_rules_core::squad;
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
     value
@@ -85,7 +86,7 @@ pub(super) fn player_squad(
     let Some(raw_slots) = model.get("slots") else {
         return Err(RuleError::bad_request("矢量突破编队缺少槽位"));
     };
-    let slots = quest::parse_slots(raw_slots)?;
+    let slots = squad::parse_slots(raw_slots)?;
     if slots.iter().flatten().count() > limit {
         return Err(RuleError::bad_request("矢量突破编队人数超过上限"));
     }

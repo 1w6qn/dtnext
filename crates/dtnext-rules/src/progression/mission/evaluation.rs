@@ -1,5 +1,6 @@
 //! 从当前玩家状态回算任务进度。
 
+use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::*;
 
 fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
@@ -121,7 +122,7 @@ fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
             if entry.get("locked").and_then(Value::as_i64) != Some(0) {
                 continue;
             }
-            let Some(def) = pkg.record("uniequip_table", "EquipDict", equip_id) else {
+            let Some(def) = pkg.record(UNIEQUIP_TABLE, "EquipDict", equip_id) else {
                 continue;
             };
             // INITIAL 是精二默认的干员证章；只有真正解锁的 ADVANCED 模组才计数。

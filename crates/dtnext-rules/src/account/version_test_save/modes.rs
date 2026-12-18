@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{MILESTONE_CONTAINER, STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::RETRO_TABLE;
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
-use crate::battle::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::training_ground::{TrainingGroundTables, CLEARED_STATE, PARTITION};
-use crate::{autochess, battle, campaign, construction, mainss, retro, six_star, tower, RuleError};
+use crate::{autochess, battle, campaign, construction, mainss, six_star, tower, RuleError};
 
 pub(super) fn complete_modes(
     state: &mut PlayerState,
@@ -105,11 +106,11 @@ fn open_retro_blocks(
     now: i64,
 ) -> Result<(), RuleError> {
     let mut ids = package
-        .keys(retro::RETRO_TABLE, "RetroActList")
+        .keys(RETRO_TABLE, "RetroActList")
         .unwrap_or_default();
     ids.sort_unstable();
     for id in ids {
-        let Some(row) = package.record(retro::RETRO_TABLE, "RetroActList", &id) else {
+        let Some(row) = package.record(RETRO_TABLE, "RetroActList", &id) else {
             continue;
         };
         let kind = package.enum_name("enum__Torappu_RetroType", row.i64("Type").unwrap_or(0));
@@ -129,12 +130,12 @@ fn open_retro_blocks(
 
 fn complete_mainss(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut groups = package
-        .keys(STAGE_TABLE, six_star::MILESTONE_CONTAINER)
+        .keys(STAGE_TABLE, MILESTONE_CONTAINER)
         .unwrap_or_default();
     groups.sort_unstable();
     for group in groups {
         let Some(stages) = package
-            .record(STAGE_TABLE, six_star::MILESTONE_CONTAINER, &group)
+            .record(STAGE_TABLE, MILESTONE_CONTAINER, &group)
             .and_then(|row| row.list("StageIdList"))
         else {
             continue;

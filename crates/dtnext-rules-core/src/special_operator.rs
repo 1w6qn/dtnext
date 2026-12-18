@@ -4,7 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-pub const TABLE: &str = "special_operator_table";
+pub use crate::tables::SPECIAL_OPERATOR_TABLE as TABLE;
 pub const NODE_TYPE: &str = "enum__Torappu_SpecialOperatorDetailNodeType";
 
 pub fn is_special_operator(pkg: &Package, char_id: &str) -> bool {

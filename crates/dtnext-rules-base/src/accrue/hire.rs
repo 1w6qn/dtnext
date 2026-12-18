@@ -1,5 +1,6 @@
 //! 人力办公室联络。存档 processPoint 是本次联络剩余工作量，不是累计量。
 
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use crate::ext::ext_get_i64;
 use crate::RuleError;
 use dtnext_data::Package;
@@ -61,7 +62,7 @@ pub(super) fn next_hire_full(
 fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Contact> {
     let level = state.get_i64(&["building", "roomSlots", slot, "level"])?;
     let phase = package
-        .root_record("building_data", "clz_Torappu_BuildingData")?
+        .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
         .table("HireData")?
         .list("Phases")?
         .table(usize::try_from(level.checked_sub(1)?).ok()?)?;

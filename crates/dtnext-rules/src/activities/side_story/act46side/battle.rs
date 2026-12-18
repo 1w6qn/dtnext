@@ -1,4 +1,7 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::{
+    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE,
+};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -32,7 +35,7 @@ pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
 
 pub(super) fn archive(package: &Package, now: i64) -> Option<Record<'_>> {
     package
-        .record("retro_table", "RetroActList", RETRO)
+        .record(RETRO_TABLE, RETRO_ACT_LIST, RETRO)
         .filter(|row| {
             row.i64("StartTime")
                 .is_some_and(|start| start > 0 && now >= start)
@@ -58,7 +61,7 @@ pub(crate) fn carry_archive_unlock(
             state
                 .get_i64(&["dungeon", "stages", id, "state"])
                 .is_some_and(|status| status >= 1)
-                && package.record("retro_table", "StageList", id).is_some()
+                && package.record(RETRO_TABLE, RETRO_STAGE_LIST, id).is_some()
         });
     if participated {
         state.set_value(&["retro", "block", RETRO, "locked"], json!(false))?;
@@ -71,9 +74,9 @@ pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
     stage_belongs(stage)
         && edition_at(package, now, false).is_none()
         && archive(package, now).is_some()
-        && package.record("retro_table", "StageList", stage).is_some()
+        && package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage).is_some()
         && package
-            .record("retro_table", "StageValidInfo", stage)
+            .record(RETRO_TABLE, "StageValidInfo", stage)
             .is_some_and(|row| {
                 matches!((row.i64("StartTs"), row.i64("EndTs")),
                 (Some(start), Some(end)) if start > 0 && now >= start && (end < 0 || now <= end))
@@ -186,7 +189,7 @@ fn trap_config<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> O
     }
     let domain = if let Some(edition) = edition_at(package, now, false) {
         package
-            .record("activity_table", "BasicInfo", edition)?
+            .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, edition)?
             .str("TrapDomainId")?
     } else {
         if !crate::retro::flag(state, &["retro", "block", RETRO, "open"]) {
@@ -195,7 +198,7 @@ fn trap_config<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> O
         archive(package, now)?.str("TrapDomainId")?
     };
     (domain == TRAP_DOMAIN).then_some(())?;
-    package.record("activity_table", "ActivityTraps", domain)
+    package.record(ACTIVITY_TABLE, "ActivityTraps", domain)
 }
 
 pub(crate) fn refresh_traps(
@@ -207,7 +210,7 @@ pub(crate) fn refresh_traps(
         return Ok(Vec::new());
     };
     let Some(missions) = package
-        .record("activity_table", "ActivityTrapMissions", TRAP_DOMAIN)
+        .record(ACTIVITY_TABLE, "ActivityTrapMissions", TRAP_DOMAIN)
         .and_then(|row| row.list("TrapMissions"))
     else {
         return Ok(Vec::new());

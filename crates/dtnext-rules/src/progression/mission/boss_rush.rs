@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use dtnext_rules_core::character::CHAR_PATCH_TABLE;
 use super::*;
 use crate::medal_progress::stat_number;
 
@@ -212,7 +213,7 @@ fn extra_sum(stats: &Value, event: &str) -> i64 {
 
 fn character<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
     pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, id)
-        .or_else(|| pkg.record(crate::char_ops::CHAR_PATCH_TABLE, "PatchChars", id))
+        .or_else(|| pkg.record(CHAR_PATCH_TABLE, "PatchChars", id))
 }
 
 fn has_power(pkg: &Package, char_id: &str, wanted: &str) -> bool {

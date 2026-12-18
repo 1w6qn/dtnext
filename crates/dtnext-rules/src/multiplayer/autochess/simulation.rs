@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_state::PlayerState;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -601,7 +602,7 @@ pub fn create_team(
     if !enum_is(
         package,
         &config["modeType"],
-        "enum__Torappu_ActAutoChessModeType",
+        super::data::MODE_TYPE_ENUM,
         "SINGLE",
     ) {
         return Ok(json!({"result": 3, "team": empty_team()}));
@@ -649,7 +650,7 @@ fn regulation_opening_bonds(
     stage_seed: i32,
 ) -> Option<opening_bonds::Draft> {
     if !super::data::is_regulation_version(version)
-        || !enum_is(package, &config["modeType"], "enum__Torappu_ActAutoChessModeType", "SINGLE")
+        || !enum_is(package, &config["modeType"], super::data::MODE_TYPE_ENUM, "SINGLE")
     {
         return None;
     }
@@ -1166,7 +1167,7 @@ fn regulation_solo_combat_seconds(
     }
     if (fast && graded)
         || !enum_is(package, &season["modeDataDict"][mode]["modeType"],
-            "enum__Torappu_ActAutoChessModeType", "SINGLE")
+            super::data::MODE_TYPE_ENUM, "SINGLE")
     {
         return Err(RuleError::internal("invalid AutoChess solo combat mode membership"));
     }
@@ -2041,7 +2042,7 @@ fn operate_economy(
                 let id = season["chessNormalIdLookupDict"][&good.chess_id].as_str()
                     .unwrap_or(&good.chess_id);
                 let char_id = text(&run.squad[id], "charId");
-                specialist = package.record("character_table", "Characters", char_id)
+                specialist = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
                     .and_then(|row| row.i64("Profession"))
                     .and_then(|value| package.enum_name("enum__Torappu_ProfessionCategory", value))
                     == Some("SPECIAL");

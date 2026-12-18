@@ -144,7 +144,7 @@ fn validate_squad(
         .ok_or_else(|| RuleError::bad_request("视相博物馆编队缺少槽位"))?;
     let mut instances = BTreeSet::new();
     let mut operators = BTreeSet::new();
-    for slot in crate::quest::parse_slots(slots)?.into_iter().flatten() {
+    for slot in dtnext_rules_core::squad::parse_slots(slots)?.into_iter().flatten() {
         let instance = slot.char_inst_id;
         let character = state
             .get(&["troop", "chars", &instance.to_string(), "charId"])

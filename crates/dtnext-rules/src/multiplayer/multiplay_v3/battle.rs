@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -356,7 +357,7 @@ fn first_clear(
     stars: i64,
 ) -> Result<Vec<Value>, RuleError> {
     let count = package
-        .record("stage_table", "Stages", stage)
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage)
         .and_then(|row| row.i64("DiamondOnceDrop"))
         .unwrap_or(0);
     if count <= 0 || previous >= 3 || stars < 3 {

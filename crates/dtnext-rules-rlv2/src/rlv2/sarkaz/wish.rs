@@ -1,3 +1,4 @@
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
 
 pub(super) const BELL: &str = "rogue_4_relic_explore_5";
@@ -48,7 +49,7 @@ fn subprofessions<'a>(pkg: &'a Package, current: &Value) -> Vec<(&'a str, i64)> 
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .or_else(|| character["tmplId"].as_str().filter(|id| !id.is_empty()));
-            let table = |id| pkg.record("character_table", "Characters", id);
+            let table = |id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id);
             let data = id
                 .and_then(table)
                 .or_else(|| table(character["charId"].as_str()?))?;

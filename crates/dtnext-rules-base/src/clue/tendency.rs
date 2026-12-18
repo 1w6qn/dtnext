@@ -1,5 +1,6 @@
 //! 定时线索的倾向。技能作用域和触发取内容包；权重换算是本服策略，不是官服概率表。
 
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_remove, ext_set, ext_set_i64};
@@ -337,7 +338,7 @@ fn named_faction<'a>(package: &'a Package, desc: &str) -> Option<&'a str> {
 }
 
 fn own_faction(package: &Package, constants: &ClueConstants, id: &str) -> Option<usize> {
-    let row = package.record("character_table", "Characters", id)?;
+    let row = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
     ["GroupId", "TeamId", "NationId"]
         .into_iter()
         .find_map(|field| {

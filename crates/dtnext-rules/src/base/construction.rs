@@ -1,6 +1,7 @@
 //! 基建蓝图槽位、狭义施工状态机、供电与建材结算。
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -644,7 +645,7 @@ fn first_base_rule(package: &Package) -> std::sync::Arc<Result<Option<FirstBaseR
             return Ok(None);
         }
         let native_stage = package
-            .record(dtnext_rules_core::stage::STAGE_TABLE, dtnext_rules_core::stage::STAGES_CONTAINER, &rule.stage_id)
+            .record(STAGE_TABLE, STAGES_CONTAINER, &rule.stage_id)
             .is_some_and(|stage| {
                 stage.pos() != 0
                     && stage.str("StageId") == Some(rule.stage_id.as_str())

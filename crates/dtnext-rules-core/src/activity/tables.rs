@@ -1,18 +1,19 @@
 //! 活动内容包的只读查询；期次选择和时间判定由调用方负责。
 
+use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_data::record::key_values;
 use dtnext_data::{List, Package, Record};
 
 /// 仅用于原本同时核对活动类型名、索引键与行内 Id 的活动。
 pub fn verified_basic<'a>(package: &'a Package, id: &str, kind: &str) -> Option<Record<'a>> {
-    let row = package.record("activity_table", "BasicInfo", id)?;
+    let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
     let name = package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)?;
     (name == kind && row.str("Id") == Some(id)).then_some(row)
 }
 
 pub fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
     package
-        .root_record("activity_table", "clz_Torappu_ActivityTable")?
+        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
         .table("Activity")?
         .list(field)
 }

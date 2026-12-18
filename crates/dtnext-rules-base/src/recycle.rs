@@ -1,5 +1,6 @@
 //! 回收站按已完成房间的业务时间累计。线格式见 2.7.91 PlayerBuildingRecycle。
 
+use dtnext_rules_core::tables::{BUILDING_TABLE as TABLE, BUILDING_ROOT_CLASS as BEAN};
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::building_skills::ActiveBuff;
 use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
@@ -24,8 +25,6 @@ pub fn enable_mood_cost_projection(state: &mut PlayerState, now: i64) -> Result<
 }
 
 const ROOM: &str = "RECYCLE";
-const TABLE: &str = "building_data";
-const BEAN: &str = "clz_Torappu_BuildingData";
 const ACTIVE: &[&str] = &["building", "recycleEnabledAt"];
 const COMPLETION_FIX: &[&str] = &["building", "recycleCompletionFixedAt"];
 const POOLS: &str = "RecycleRoomOutputPoolDatas";

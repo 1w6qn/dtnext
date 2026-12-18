@@ -10,9 +10,8 @@ use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
-pub const ITEM_TABLE: &str = "item_table";
-pub const ITEMS_CONTAINER: &str = "Items";
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 const CLASSIFY_TYPE_ENUM: &str = "enum__Torappu_ItemClassifyType";
 const MAX_COUNT: i64 = i32::MAX as i64;
 

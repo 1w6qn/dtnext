@@ -1,3 +1,4 @@
+use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_data::{Package, Record};
 
 #[derive(Clone, Copy)]
@@ -36,7 +37,7 @@ impl ActivityPeriod {
     }
 
     pub fn is_open(self, package: &Package, id: &str, now: i64) -> bool {
-        package.record("activity_table", "BasicInfo", id)
+        package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
             .is_some_and(|row| self.contains(row, now))
     }
 
@@ -46,7 +47,7 @@ impl ActivityPeriod {
         id: &str,
         now: i64,
     ) -> bool {
-        package.record("activity_table", "BasicInfo", id)
+        package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
             .is_some_and(|row| self.contains_with_positive_start(row, now))
     }
 }

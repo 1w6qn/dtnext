@@ -1,5 +1,5 @@
+use dtnext_rules_core::character::char_object;
 use super::*;
-use crate::char_ops::char_object;
 use crate::ext::{ext_get, ext_set};
 use crate::grant::grant_rewards_with_chars;
 

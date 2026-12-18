@@ -3,6 +3,7 @@
 //! 地图生成、抽取权重与结算分别归入 map、pools、settle；共享节点类型及内容表键由本领域统一维护。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::RLV2_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -232,7 +233,6 @@ use shop::{
 pub use shop::{buy_goods, leave_shop, refresh_shop, shop_action, shop_battle_start};
 pub use trader::{bank_put, bank_withdraw, confirm_trader_return};
 
-const RLV2_TABLE: &str = "roguelike_topic_table";
 const RLV2_DETAILS: &str = "Details";
 const RLV2_MODULES: &str = "Modules";
 

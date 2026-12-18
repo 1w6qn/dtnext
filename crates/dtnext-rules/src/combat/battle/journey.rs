@@ -2,6 +2,7 @@
 mod materials;
 pub use materials::target;
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use crate::ext::{ext_get, ext_get_i64, ext_write};
 use serde::{Deserialize, Serialize};
@@ -9,8 +10,8 @@ use serde_json::{Value, json};
 
 pub fn catalog(package: &Package) -> Value {
     let mut stages = serde_json::Map::new();
-    for id in package.keys("stage_table", "Stages").into_iter().flatten().take(20_000) {
-        let Some(row) = package.record("stage_table", "Stages", &id) else { continue };
+    for id in package.keys(STAGE_TABLE, STAGES_CONTAINER).into_iter().flatten().take(20_000) {
+        let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, &id) else { continue };
         if let Some(cost) = row.i64("ApCost") {
             stages.insert(id.to_string(), Value::from(cost.max(0)));
         }
@@ -63,7 +64,7 @@ pub fn live(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Val
     out["ap"] = json!(crate::item::current_ap(state, now));
     out["battle"] = json!(pending.as_ref().and_then(pending_view));
     if let Some(row) = pending.filter(|_| out["battle"].is_object()) {
-        let login = super::report::login_time_of(state);
+        let login = dtnext_rules_core::report::login_time_of(state);
         out["battle"]["sameSession"] = json!(row["loginTime"].as_i64()
             .filter(|_| login > 0).map(|t| t == login));
         out["battle"]["samePackage"] = json!(package.and_then(|pkg| {
@@ -197,7 +198,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     let ap = crate::item::current_ap(state, now);
     view["ap"] = json!(ap);
     let pending = ext_get(state, &["battle", super::PENDING_BATTLE]);
-    let login = super::report::login_time_of(state);
+    let login = dtnext_rules_core::report::login_time_of(state);
     if let Some(row) = pending.filter(|row| row["entry"] == "quest" && row["settled"] != 1
         && row.pointer("/act24side/activityId").is_none() && row["loginTime"].as_i64() == Some(login))
     {

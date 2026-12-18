@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +17,6 @@ use dtnext_rules_core::report::{
 mod challenge;
 mod normal;
 
-const TABLE: &str = "activity_table";
 const TYPE: &str = "TYPE_ACT42D0";
 const EXT: &str = "act42d0";
 pub const MAIN_ENTRY: &str = "main_03-08";
@@ -188,7 +188,7 @@ fn validate_squad(
 ) -> Result<(), RuleError> {
     let mut chars = BTreeSet::new();
     chars.extend(assist.map(str::to_owned));
-    for slot in crate::quest::parse_slots(&squad["slots"])?
+    for slot in dtnext_rules_core::squad::parse_slots(&squad["slots"])?
         .into_iter()
         .flatten()
     {
@@ -202,7 +202,7 @@ fn validate_squad(
         }
         if let Some(tmpl) = slot.current_tmpl {
             if !state.contains(&["troop", "chars", &inst, "tmpl", &tmpl])
-                || !crate::char_ops::template_unlocked(state, package, &tmpl)
+                || !dtnext_rules_core::character::template_unlocked(state, package, &tmpl)
             {
                 return Err(RuleError::bad_request("纷争演绎编队干员形态未解锁"));
             }

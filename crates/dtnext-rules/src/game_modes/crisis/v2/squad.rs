@@ -1,7 +1,7 @@
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE};
 use super::*;
 use std::sync::Arc;
 
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE};
 
 #[derive(Debug, Default)]
 pub(in crate::game_modes::crisis) struct ProfessionMasks {
@@ -99,7 +99,7 @@ pub(super) fn capture(
     squad: &Value,
     assist: &Value,
 ) -> Result<Vec<Value>, RuleError> {
-    let slots = crate::quest::parse_slots(&squad["slots"])?;
+    let slots = dtnext_rules_core::squad::parse_slots(&squad["slots"])?;
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
     for slot in slots.into_iter().flatten() {

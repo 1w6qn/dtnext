@@ -4,7 +4,7 @@ pub const ORIGINAL: &str = "act42side";
 pub const RERUN: &str = "act42sre";
 
 pub const TYPE: &str = "TYPE_ACT42SIDE";
-const TABLE: &str = "activity_table";
+use crate::tables::ACTIVITY_TABLE as TABLE;
 
 #[derive(Clone, Copy)]
 pub struct Schedule {

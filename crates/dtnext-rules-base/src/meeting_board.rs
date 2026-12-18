@@ -5,18 +5,13 @@ pub use history::public_card as public_board_visitor;
 pub use history::{visitor_card, visit as record_board_visit, emoji as record_board_emoji, emote_time};
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, CLUE_ROOT_CLASS, CLUE_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::clue::CLUE_TABLE;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::RuleError;
 
-/// building_data 表与根记录类名。
-const BUILDING_TABLE: &str = "building_data";
-const BUILDING_ROOT_CLASS: &str = "clz_Torappu_BuildingData";
-/// clue_data 根记录类名（与 clue.rs 同源）。
-const CLUE_ROOT_CLASS: &str = "clz_Torappu_MeetingClueData";
 /// messageLeaveBoardConstData 子表的类名。
 const MESSAGE_LEAVE_CLASS: &str = "clz_Torappu_MeetingClueData_MessageLeaveBoardConstData";
 

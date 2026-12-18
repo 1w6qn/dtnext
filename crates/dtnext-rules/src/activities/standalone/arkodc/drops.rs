@@ -1,5 +1,6 @@
 use dtnext_data::Package;
 
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use crate::battle::{seeded_stage_drop, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 
@@ -65,7 +66,7 @@ pub(crate) fn roll_drops(
 
 fn lucky_furniture(package: &Package, sample: u64) -> Option<RewardBundle> {
     let themes = package
-        .root_record("building_data", "clz_Torappu_BuildingData")?
+        .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
         .table("CustomData")?
         .list("Themes")?;
     let theme = (0..themes.len())

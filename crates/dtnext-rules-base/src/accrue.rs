@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use anyhow::Result;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -43,7 +44,7 @@ impl Default for BuildingConstants {
 /// 从内容包 building_data 根记录读基建常数；缺表/缺字段分别退回默认值。
 pub fn load_building_constants(package: &Package) -> BuildingConstants {
     let defaults = BuildingConstants::default();
-    let Some(root) = package.root_record("building_data", "clz_Torappu_BuildingData") else {
+    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
         return defaults;
     };
     BuildingConstants {

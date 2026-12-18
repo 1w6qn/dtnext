@@ -1,18 +1,22 @@
 //! 插曲首通后，由复刻活动补发未取得的活动限定首通奖励。
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::{
+    ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_STAGE_LIST, RETRO_TABLE,
+};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::act9d0;
 use crate::{GrantedItem, RewardBundle, RuleError};
 
-const ACTIVITY_TABLE: &str = "activity_table";
 const HISTORY: &str = "act9d0Retro";
 
 fn future_rerun(package: &Package, retro_id: &str, now: i64) -> bool {
     package
-        .record("retro_table", "RetroActList", retro_id)
+        .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
         .and_then(|row| row.list("LinkedActId"))
         .is_some_and(|ids| {
             (0..ids.len()).filter_map(|i| ids.str(i)).any(|id| {
@@ -46,7 +50,7 @@ pub(crate) fn refresh_permissions(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    let Some(root) = package.root_record("retro_table", "clz_Torappu_RetroStageTable") else {
+    let Some(root) = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS) else {
         return Ok(());
     };
     let tracked = state.get(&["dnExt", HISTORY, "stages"]);
@@ -135,7 +139,7 @@ pub fn retro_pass_reward(
     if !permitted {
         return Ok(Vec::new());
     }
-    let Some(retro) = package.record("retro_table", "RetroActList", retro_id) else {
+    let Some(retro) = package.record(RETRO_TABLE, RETRO_ACT_LIST, retro_id) else {
         return Ok(Vec::new());
     };
     let linked = retro
@@ -212,7 +216,7 @@ pub fn retro_pass_reward(
 
 fn stage_displays_coin(package: &Package, stage: &str, coin: &str) -> bool {
     package
-        .record("stage_table", "Stages", stage)
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage)
         .and_then(|row| row.table("StageDropInfo"))
         .and_then(|row| row.list("DisplayDetailRewards"))
         .is_some_and(|rows| {
@@ -239,7 +243,7 @@ fn first_clear_furniture<'a>(
         if !matches!(drop, "ONCE" | "COMPLETE") {
             continue;
         }
-        if package.enum_name(crate::item::ITEM_TYPE_ENUM, reward.i64("Type")?)? == "FURN" {
+        if package.enum_name(ITEM_TYPE_ENUM, reward.i64("Type")?)? == "FURN" {
             let id = reward.str("Id").filter(|id| !id.is_empty())?;
             if !furniture.insert(id) {
                 return None;
@@ -254,7 +258,7 @@ fn supplemental_furniture<'a>(
     activity_id: &str,
     stage: &str,
 ) -> Option<Vec<&'a str>> {
-    let live = package.record("stage_table", "Stages", stage)?;
+    let live = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?;
     let live_zone = live.str("ZoneId")?;
     let edition = act9d0::detail(package, activity_id)?;
     if !crate::activities::shared::tables::dictionary(edition, "ZoneDescList")
@@ -262,7 +266,7 @@ fn supplemental_furniture<'a>(
     {
         return None;
     }
-    let archived = package.record("retro_table", "StageList", stage)?;
+    let archived = package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?;
     let live = first_clear_furniture(package, live)?;
     let archived = first_clear_furniture(package, archived)?;
     Some(live.difference(&archived).copied().collect())

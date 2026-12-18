@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -34,7 +35,7 @@ fn refresh_music(
     messages: &mut Vec<Value>,
 ) -> Result<(), RuleError> {
     let Some(music) = package
-        .root_record("building_data", "clz_Torappu_BuildingData")
+        .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
         .and_then(|root| root.table("MusicData"))
     else {
         return Ok(());
@@ -153,7 +154,7 @@ fn refresh_formulas(
     for f in rows {
         if seen.insert(&f.formula_id) && baseline.is_some() {
             let name = package
-                .record("item_table", "Items", &f.item_id)
+                .record(ITEM_TABLE, ITEMS_CONTAINER, &f.item_id)
                 .and_then(|row| row.str("Name"))
                 .unwrap_or(&f.item_id);
             alerts.push(json!({"text":format!("加工站解锁新配方：{name}"),"param":[]}));

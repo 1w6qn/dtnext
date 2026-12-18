@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
 use super::{entries, rows, strings, Content, Progress, Upgrade};
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::random::next_u64;
 use crate::RuleError;

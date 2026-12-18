@@ -7,7 +7,7 @@ use crate::grant::RewardBundle;
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT55SIDE";
 const ACTIVITY_TYPE_ID: i64 = 69;
-pub(super) const TABLE: &str = "activity_table";
+pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
 pub(super) struct Activity {
     pub id: String,

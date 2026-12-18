@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -369,7 +370,7 @@ pub(super) fn card_profession(package: Option<&Package>, card: &Value) -> Option
     let package = package?;
     let patch = card["currentTmpl"]
         .as_str()
-        .and_then(|template| package.record("char_patch_table", "PatchChars", template));
+        .and_then(|template| package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template));
     let role = if let Some(record) = patch {
         dtnext_rules_core::character::profession_from_mask(package, record.i64("Profession")?)?.to_owned()
     } else {

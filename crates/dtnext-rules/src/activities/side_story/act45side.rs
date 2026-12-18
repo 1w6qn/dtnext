@@ -1,6 +1,7 @@
 //! 无忧梦呓的演出大厅和活动关卡。
 
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -9,7 +10,7 @@ use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::grant::{grant_rewards, RewardBundle};
-use crate::item::{GrantedItem, ITEM_TYPE_ENUM};
+use crate::item::GrantedItem;
 use crate::RuleError;
 
 pub(crate) const ID: &str = "act45side";

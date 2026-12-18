@@ -1,4 +1,7 @@
 use dtnext_data::Package;
+use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use serde::Deserialize;
 
 const NAME: &str = "recruit-slot-rules";
@@ -41,20 +44,20 @@ fn load(package: &Package, bytes: &[u8]) -> Result<Option<RecruitSlotRules>, Str
         return Err("multiple recruitment slot policies match the content package".into());
     }
     let native_slots = package
-        .root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|constants| constants.list("NormalGachaUnlockPrice"))
         .map(|slots| slots.len());
     // The prices in this legacy field are not charged; its entries identify the native slots.
     if native_slots != Some(policy.slots.len()) {
         return Err("recruitment policies do not cover the native slot count".into());
     }
-    let max_hire_level = package.record("building_data", "Rooms", "HIRE")
+    let max_hire_level = package.record(BUILDING_TABLE, "Rooms", "HIRE")
         .and_then(|room| room.list("Phases"))
         .map_or(0, |phases| phases.len());
     for gate in &policy.slots {
         match gate {
             Gate::StagePassed { id } => {
-                if package.record(dtnext_rules_core::stage::STAGE_TABLE, dtnext_rules_core::stage::STAGES_CONTAINER, id).is_none() {
+                if package.record(STAGE_TABLE, STAGES_CONTAINER, id).is_none() {
                     return Err(format!("unknown recruitment prerequisite stage: {id}"));
                 }
             }

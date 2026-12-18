@@ -1,5 +1,6 @@
 //! 愚人号各版本的任务进度、代币与战斗条件。
 
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_TABLE};
 use super::*;
 
 const DEEPSEA_ORIGINAL: &str = "act17side";
@@ -72,7 +73,7 @@ fn update_deepsea_missions(
         return Ok(0);
     };
     let in_window = if activity_id == DEEPSEA_RETRO {
-        pkg.record("retro_table", "RetroActList", activity_id)
+        pkg.record(RETRO_TABLE, RETRO_ACT_LIST, activity_id)
             .and_then(|act| act.i64("StartTime"))
             .is_some_and(|start| start >= 0 && now >= start)
     } else {

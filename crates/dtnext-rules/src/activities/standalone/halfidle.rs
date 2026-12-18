@@ -6,6 +6,7 @@ mod production;
 mod roster;
 mod tech;
 
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
 
@@ -22,7 +23,6 @@ use roster::{Recruit, Troop};
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const ID: &str = "act1vhalfidle";
 const TYPE: &str = "HALFIDLE_VERIFY1";
-const TABLE: &str = "activity_table";
 const SAVE: [&str; 3] = ["activity", TYPE, ID];
 const EXT: &str = "halfidle";
 

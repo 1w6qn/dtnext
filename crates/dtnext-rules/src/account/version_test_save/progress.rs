@@ -1,8 +1,10 @@
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
-use crate::battle::{COMPLETE_STATE, STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use crate::battle::COMPLETE_STATE;
 use crate::{performance_story, story_review, RuleError};
 
 pub(super) fn complete_stages(
@@ -19,7 +21,7 @@ pub(super) fn complete_stages(
         (
             "retro_table",
             "StageList",
-            package.keys("retro_table", "StageList").unwrap_or_default(),
+            package.keys(RETRO_TABLE, RETRO_STAGE_LIST).unwrap_or_default(),
         ),
     ] {
         for id in ids {
@@ -83,7 +85,7 @@ pub(super) fn complete_stages(
     }
 
     for id in package
-        .keys("activity_table", "HiddenStageData")
+        .keys(ACTIVITY_TABLE, "HiddenStageData")
         .unwrap_or_default()
     {
         if state
@@ -94,7 +96,7 @@ pub(super) fn complete_stages(
             continue;
         }
         let Some(missions) = package
-            .record("activity_table", "HiddenStageData", &id)
+            .record(ACTIVITY_TABLE, "HiddenStageData", &id)
             .and_then(|definition| definition.list("Missions"))
         else {
             continue;

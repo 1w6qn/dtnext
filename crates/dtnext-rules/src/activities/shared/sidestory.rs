@@ -9,6 +9,7 @@ pub(in crate::activities) use stages::{
     stage_state, stage_valid, valid_at,
 };
 
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use super::{battle::BattleStage, currency::ActivityWallet};
 use crate::{act54side, act55side, arkodc, grant::RewardBundle, RuleError};
 use dtnext_state::PlayerState;
@@ -96,7 +97,7 @@ pub(in crate::activities) fn lucky_furniture(
     theme_ids: &[&str],
 ) -> Option<RewardBundle> {
     let themes = package
-        .root_record("building_data", "clz_Torappu_BuildingData")?
+        .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
         .table("CustomData")?
         .list("Themes")?;
     // Retain table order, including repeated furniture entries, for replay stability.

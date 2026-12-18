@@ -8,6 +8,8 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::report::{battle_stats_payload, merge_activity_battle_stats, report_fields};
+use dtnext_rules_core::tables::{RETRO_TABLE, RETRO_STAGE_LIST};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
@@ -47,18 +49,16 @@ pub mod continuous;
 
 mod policy;
 pub mod drop_patterns;
-pub use dtnext_rules_core::report;
 pub mod archive;
 pub mod journey;
 
-use report::{battle_stats_payload, merge_activity_battle_stats, report_fields};
 
 pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};
 
 /// 关卡表（StageTable.Stages）。
 pub use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
 /// ItemType 枚举名（StageDropInfo 的 Type 整数 → 类型名）。
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 /// 关卡开局条件容器（`stage_table.StageStartConds`：stageId → requireChars/excludeAssists/isNotPass）。
 pub const STAGE_START_CONDS_CONTAINER: &str = "StageStartConds";
 /// 理智保护期容器（`stage_table.ApProtectZoneInfo`：zoneId → timeRanges）。
@@ -72,17 +72,14 @@ pub const AP_PROTECT_ZONE_CONTAINER: &str = "ApProtectZoneInfo";
 ///
 /// 有意**不**校验窗口结束：本仓定位是「已结束的活动仍可游玩」（真实官服存档里 2020-2021 的
 /// 活动关大量 state=3 且继续可查），窗口只用来阻止「提前进入未上线内容」。
-pub const STAGE_VALID_INFO_CONTAINER: &str = "StageValidInfo";
+pub use dtnext_rules_core::stage::STAGE_VALID_INFO_CONTAINER;
 /// 玩家等级曲线（gamedata_const.PlayerExpMap / PlayerApMap）。
 pub use dtnext_rules_core::character::{GAME_DATA_TABLE, GAME_DATA_CLASS};
-pub const PLAYER_EXP_MAP: &str = "PlayerExpMap";
-pub const PLAYER_AP_MAP: &str = "PlayerApMap";
+pub use dtnext_rules_core::character::{PLAYER_EXP_MAP, PLAYER_AP_MAP};
 /// 干员密录表（悖论模拟 mem_ 关卡不在 stage_table，只在这里收录）。
-pub const HANDBOOK_TABLE: &str = "handbook_info_table";
-pub const HANDBOOK_CLASS: &str = "clz_Torappu_HandbookInfoTable";
-pub const HANDBOOK_STAGE_CONTAINER: &str = "HandbookStageData";
+pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, HANDBOOK_CLASS, HANDBOOK_STAGE_CONTAINER};
 /// 手册解锁条件枚举名（`HandbookUnlockParam.UnlockType` → AWAKE / FAVOR / ...）。
-pub const DATA_UNLOCK_TYPE_ENUM: &str = "enum__Torappu_DataUnlockType";
+pub use dtnext_rules_core::tables::DATA_UNLOCK_TYPE_ENUM;
 /// 玩家存档分区；战斗凭证/回放等附加键落在服务端专用分区 `dnExt`（见 crate::ext）。
 pub const DUNGEON: &str = "dungeon";
 pub const PENDING_BATTLE: &str = "pendingBattle";
@@ -311,21 +308,10 @@ fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
 pub(crate) fn seeded_stage_drop(battle_id: &str, stage_id: &str, index: usize) -> u64 {
     let index_bytes = (index as u64).to_le_bytes();
     let mut state: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in battle_id
-        .as_bytes()
-        .iter()
-        .chain(stage_id.as_bytes().iter())
-        .chain(index_bytes.iter())
-    {
-        state ^= u64::from(*byte);
-        state = state.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    state ^= state >> 30;
-    state = state.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    state ^= state >> 27;
-    state = state.wrapping_mul(0x94d0_49bb_1331_11eb);
-    state ^= state >> 31;
-    state
+    crate::random::fnv1a_add(&mut state, battle_id.as_bytes());
+    crate::random::fnv1a_add(&mut state, stage_id.as_bytes());
+    crate::random::fnv1a_add(&mut state, &index_bytes);
+    crate::random::mix64(state)
 }
 
 /// 掷一关的 dt2/3/4 掉落，返回（普通, 特殊, 额外, 家具）四组待发放奖励。
@@ -551,7 +537,7 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
     if items.len() > 12 {
         return false;
     }
-    let Ok(slots) = crate::quest::parse_slots(slots) else {
+    let Ok(slots) = dtnext_rules_core::squad::parse_slots(slots) else {
         return false;
     };
     let mut instances = BTreeSet::new();
@@ -903,7 +889,7 @@ fn battle_finish_checked(
         let edition = obsidian_entry.map_or(ObsidianEdition::Permanent, |entry| entry.edition);
         resolve_obsidian_stage(package, &stage_id, edition, started_at).map(|(stage, _)| stage)
     } else if act9d0_retro {
-        package.record("retro_table", "StageList", &stage_id)
+        package.record(RETRO_TABLE, RETRO_STAGE_LIST, &stage_id)
             .map(|row| stage_from_record(package, &stage_id, &row, Some(started_at)))
     } else if crate::act12side::is_stage(&stage_id) {
         resolve_stage_at(package, &stage_id, now)
@@ -936,7 +922,7 @@ fn battle_finish_checked(
     }
     let activities = activity::Activities::from_pending(package, &stage_id, started_at, &pending);
     if activities.deep_sea.as_ref().is_some_and(|setup| setup.is_retro()) {
-        let Some(row) = package.record(crate::retro::RETRO_TABLE, "StageList", &stage_id) else {
+        let Some(row) = package.record(RETRO_TABLE, "StageList", &stage_id) else {
             return Ok(empty);
         };
         stage = stage_from_record(package, &stage_id, &row, Some(started_at));
@@ -1042,7 +1028,7 @@ fn battle_finish_checked(
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
     if pending["entry"].as_str() == Some("quest") {
         let record = if act9d0_retro {
-            package.record("retro_table", "StageList", &stage.stage_id)
+            package.record(RETRO_TABLE, RETRO_STAGE_LIST, &stage.stage_id)
         } else {
             stage_record_at(package, &stage.stage_id, started_at)
         };

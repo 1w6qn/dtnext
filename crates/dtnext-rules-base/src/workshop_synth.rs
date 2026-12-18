@@ -6,6 +6,8 @@
 //! 索引缺失时保留原物品。连续未产出次数由房间 statistic.noAddition 记录。
 
 use std::collections::{HashMap, HashSet};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, ITEMS_CONTAINER, ITEM_TABLE};
 use crate::random::fnv1a_add;
 
 use dtnext_data::Package;
@@ -19,7 +21,6 @@ use crate::mood::{
 use crate::workshop::to_buff_type;
 use crate::RuleError;
 
-const BUILDING_TABLE: &str = "building_data";
 const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
 /// Excel FormulaType 枚举类（`F_EVOLVE` / `F_ASC` / …；勋章按组计数用）。
 const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
@@ -460,8 +461,6 @@ pub struct SynthesisOutcome {
     pub gold_cost_per: i64,
 }
 
-/// `building_data` 根记录类名（`WorkshopBonus` 等顶层容器从这里读）。
-const BUILDING_ROOT_CLASS: &str = "clz_Torappu_BuildingData";
 /// 加工站蓄力表（charId → `ws_bonus{tier}_{threshold}` 列表）。
 const WORKSHOP_BONUS_FIELD: &str = "WorkshopBonus";
 /// 技能表容器名。
@@ -548,7 +547,7 @@ impl ItemCatalog {
 /// 读入 `item_table.Items` 建物品目录；内容包缺失/损坏时返回空目录（替换规则随之失效）。
 pub fn load_item_catalog(package: &Package) -> ItemCatalog {
     let mut catalog = ItemCatalog::default();
-    for (key, record) in package.indexed_records("item_table", "Items") {
+    for (key, record) in package.indexed_records(ITEM_TABLE, ITEMS_CONTAINER) {
         let Ok(item_id) = std::str::from_utf8(key) else {
             continue;
         };
@@ -604,7 +603,7 @@ impl CharNameIndex {
 /// 读入 `character_table.Characters` 建名称索引；内容包缺失时返回空索引（具名条件随之不生效）。
 pub fn load_char_names(package: &Package) -> CharNameIndex {
     let mut catalog = CharNameIndex::default();
-    let Some(char_ids) = package.keys("character_table", "Characters") else {
+    let Some(char_ids) = package.keys(CHARACTER_TABLE, CHARS_CONTAINER) else {
         return catalog;
     };
     for char_id in char_ids {

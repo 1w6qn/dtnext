@@ -1,22 +1,19 @@
 //! 由当前内容表构造独立测试服的初始存档；不借用玩家数据或发放真实购买凭证。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{
+    GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP, patch_default_skin, CHARACTER_TABLE,
+    CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, load_max_favor,
+};
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, UNIEQUIP_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::battle::{GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP};
-use crate::char_ops::{
-    patch_default_skin, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER,
-};
-use crate::{load_max_favor, RuleError};
+use crate::RuleError;
 
-#[path = "version_test_save/collections.rs"]
 mod collections;
-#[path = "version_test_save/modes.rs"]
 mod modes;
-#[path = "version_test_save/progress.rs"]
 mod progress;
-#[path = "version_test_save/rogue.rs"]
 mod rogue;
 
 const MATERIAL_STOCK: i64 = 9_999;
@@ -85,7 +82,7 @@ fn profile(
     let mut equip = Map::new();
     let mut current_equip = None;
     for id in module_ids {
-        let Some(row) = package.record("uniequip_table", "EquipDict", id) else {
+        let Some(row) = package.record(UNIEQUIP_TABLE, "EquipDict", id) else {
             continue;
         };
         let visible = grade.0 >= row.i64("ShowEvolvePhase").unwrap_or(2);
@@ -134,11 +131,11 @@ fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, Rul
     keys.sort();
     let mut modules = std::collections::BTreeMap::<String, Vec<String>>::new();
     let mut module_ids = package
-        .keys("uniequip_table", "EquipDict")
+        .keys(UNIEQUIP_TABLE, "EquipDict")
         .unwrap_or_default();
     module_ids.sort();
     for id in module_ids {
-        let Some(row) = package.record("uniequip_table", "EquipDict", &id) else {
+        let Some(row) = package.record(UNIEQUIP_TABLE, "EquipDict", &id) else {
             continue;
         };
         let Some(base) = row.str("CharId").filter(|base| !base.is_empty()) else {
@@ -253,7 +250,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
     };
     let mut inventory = Map::new();
     let keys = package
-        .keys("item_table", "Items")
+        .keys(ITEM_TABLE, ITEMS_CONTAINER)
         .ok_or_else(|| RuleError::internal("测试账号缺少道具表索引"))?;
     for id in keys {
         if matches!(

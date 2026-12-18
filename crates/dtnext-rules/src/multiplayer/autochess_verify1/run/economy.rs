@@ -1,5 +1,8 @@
 use std::collections::BTreeSet;
 
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+};
 use super::*;
 
 const CHAR_GOODS: &str = "charGoods";
@@ -273,9 +276,9 @@ impl Run {
                 .unwrap_or((text(row, "charId"), text(row, "tmplId")))
         };
         let record = if !template.is_empty() && template != actual {
-            package.record("char_patch_table", "PatchChars", template)
+            package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template)
         } else {
-            package.record("character_table", "Characters", actual)
+            package.record(CHARACTER_TABLE, CHARS_CONTAINER, actual)
         };
         let profession = record
             .and_then(|row| {

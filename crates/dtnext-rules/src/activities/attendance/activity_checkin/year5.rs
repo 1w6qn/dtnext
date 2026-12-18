@@ -1,5 +1,7 @@
 pub(crate) mod stages;
 
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use super::{
     activity_row_type, activity_state, activity_window, bad_request, detail, granted_json,
     require_type, write_activity, ITEM_ENUM, TABLE,
@@ -39,7 +41,7 @@ pub(crate) fn active(package: &Package, now: i64) -> bool {
 
 fn eligible_stage(package: &Package, stage_id: &str) -> bool {
     package
-        .record("stage_table", "Stages", stage_id)
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
         .is_some_and(|stage| {
             let kind = package.enum_name(
                 "enum__Torappu_StageType",
@@ -55,7 +57,7 @@ fn eligible_stage(package: &Package, stage_id: &str) -> bool {
 
 pub(crate) fn chapter_stage(package: &Package, stage_id: &str) -> bool {
     package
-        .record("stage_table", "Stages", stage_id)
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
         .and_then(|stage| stage.str("ZoneId"))
         == Some(ZONE_ID)
 }
@@ -170,7 +172,7 @@ pub(crate) fn record_ap(
     if !eligible_stage(package, stage_id)
         && !(is_retro
             && package
-                .record("retro_table", "StageList", stage_id)
+                .record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
                 .is_some())
     {
         return Ok(false);

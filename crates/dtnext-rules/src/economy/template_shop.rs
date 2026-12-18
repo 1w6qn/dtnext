@@ -32,6 +32,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::tables::{
+    DISPLAY_META_CLASS, DISPLAY_META_TABLE, ACTIVITY_TABLE, ACTIVITY_CLASS,
+};
 use crate::grant::{matching_replication_items, replication_entries};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -59,11 +63,8 @@ const ACT12_ORIGINAL_SHOP_ID: &str = "shop_act12side";
 const ACT12_RERUN_SHOP_ID: &str = "shop_act12sre";
 /// 没有未来扩充时的同步时间（历史官服响应为 -1）。
 const NEXT_SYNC_TIME: i64 = -1;
-/// 活动表：模板商店的营业窗口以内容包活动时间为准（外置表 startTime/endTime 仅兜底）。
-const ACTIVITY_TABLE: &str = "activity_table";
-const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
 
-/// 模板商店静态表（加载期归一为字典形态）。
+/// 模板商店静态表。营业窗口以内容包活动时间为准，外置表 startTime/endTime 仅兜底。
 #[derive(Debug, Clone)]
 pub struct TemplateShopTables {
     shops: Map<String, Value>,
@@ -1349,7 +1350,7 @@ pub(crate) fn grant_template_rewards(
                 package.ok_or_else(|| RuleError::internal("模板商店干员奖励需要内容包"))?;
             if reward.count > 8
                 || package
-                    .record("character_table", "Characters", &reward.id)
+                    .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)
                     .is_none()
             {
                 return Err(RuleError::internal("模板商店干员奖励无效"));
@@ -1377,8 +1378,8 @@ pub(crate) fn grant_template_rewards(
             let skins = package
                 .and_then(|package| {
                     package.root_record(
-                        crate::business_card::DISPLAY_META_TABLE,
-                        crate::business_card::DISPLAY_META_CLASS,
+                        DISPLAY_META_TABLE,
+                        DISPLAY_META_CLASS,
                     )
                 })
                 .and_then(|root| root.table("NameCardV2Data"))
@@ -1408,7 +1409,7 @@ pub(crate) fn grant_template_rewards(
             }
             items.push(json!({"id":reward.id,"type":reward.item_type,"count":1}));
         } else {
-            let granted = crate::shop_items::grant_rewards(
+            let granted = super::shop_items::grant_rewards(
                 state,
                 package,
                 now,

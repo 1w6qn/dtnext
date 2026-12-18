@@ -1,13 +1,13 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::ACTIVITY_ENUM;
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
 use super::{RecruitData, Rng};
 use crate::RuleError;
 
-const TABLE: &str = "activity_table";
 const FAMILY: &str = "RECRUIT_ONLY";
-const ACTIVITY_ENUM: &str = "enum__Torappu_ActivityType";
 
 struct Phase<'a> {
     activity_id: &'a str,

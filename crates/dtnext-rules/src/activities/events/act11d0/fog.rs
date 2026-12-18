@@ -1,9 +1,9 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use crate::battle::{STAGE_TABLE};
-use crate::item::ITEM_TYPE_ENUM;
 use crate::RuleError;
 
 const FOG_TABLE: &str = "StageFogInfo";

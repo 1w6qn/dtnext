@@ -1,12 +1,12 @@
 //! 仅修复能够从现有干员和内容定义确定的引用，不创建玩家资产。
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, SKIN_TABLE, SKINS_CONTAINER as SKINS,
+    CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+};
 use serde_json::{Map, Value};
 
-const CHARACTER_TABLE: &str = "character_table";
-const CHARACTERS: &str = "Characters";
-const SKIN_TABLE: &str = "skin_table";
-const SKINS: &str = "CharSkins";
 
 pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
     let Some(troop) = root.get_mut("troop").and_then(Value::as_object_mut) else {
@@ -122,7 +122,7 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
         {
             continue;
         }
-        let Some((profile, target)) = active_profile(character, base) else {
+        let Some((target, _, profile)) = dtnext_rules_core::character::active_profile_ref(character) else {
             continue;
         };
         if target != base || package.record(CHARACTER_TABLE, CHARACTERS, base).is_none() {
@@ -133,25 +133,6 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
         };
         repair_skill_index(entry, "skillIndex", skills);
     }
-}
-
-fn active_profile<'a>(
-    character: &'a Map<String, Value>,
-    base: &'a str,
-) -> Option<(&'a Map<String, Value>, &'a str)> {
-    let target = character
-        .get("currentTmpl")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .unwrap_or(base);
-    if let Some(profile) = character
-        .get("tmpl")
-        .and_then(Value::as_object)
-        .and_then(|map| map.get(target))
-    {
-        return Some((profile.as_object()?, target));
-    }
-    (target == base).then_some((character, base))
 }
 
 fn repair_character(character: &mut Map<String, Value>, base: &str, package: Option<&Package>) {
@@ -191,7 +172,7 @@ fn repair_character(character: &mut Map<String, Value>, base: &str, package: Opt
         package.record(CHARACTER_TABLE, CHARACTERS, base).is_some()
     } else {
         package
-            .record("char_patch_table", "PatchChars", &target)
+            .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &target)
             .is_some()
     };
     if !known {
@@ -310,7 +291,7 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
                 package.record(CHARACTER_TABLE, CHARACTERS, base).is_none()
             } else {
                 package
-                    .record("char_patch_table", "PatchChars", current)
+                    .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, current)
                     .is_none()
             }
         })

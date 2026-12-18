@@ -3,6 +3,7 @@ mod content;
 pub(crate) mod economy;
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -225,7 +226,7 @@ fn sync_map(
     let maximum = data.cards.len() as i64;
     let total = if mode == ORIGINAL {
         let start = package
-            .record("activity_table", "BasicInfo", ORIGINAL)
+            .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)
             .and_then(|row| row.i64("StartTime"))
             .ok_or_else(|| RuleError::internal("缺少叙拉古人首开时间"))?;
         let days = crate::reset::game_day_key(now) - crate::reset::game_day_key(start) + 1;

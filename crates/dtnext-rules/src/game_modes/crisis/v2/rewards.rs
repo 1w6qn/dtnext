@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -107,7 +109,7 @@ fn decode_reward(
         Some(Value::Number(number)) => number
             .as_i64()
             .and_then(|value| {
-                package.and_then(|pkg| pkg.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                package.and_then(|pkg| pkg.enum_name(ITEM_TYPE_ENUM, value))
             })
             .ok_or_else(invalid_reward)?,
         _ => return Err(invalid_reward()),
@@ -128,7 +130,7 @@ fn append_reward(
     if reward.item_type == "UNI_COLLECTION" {
         let package = package.ok_or_else(invalid_reward)?;
         let list = package
-            .record("item_table", "UniCollectionInfo", &reward.id)
+            .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
             .and_then(|row| row.list("UniqueItem"))
             .filter(|list| !list.is_empty())
             .ok_or_else(invalid_reward)?;
@@ -145,7 +147,7 @@ fn append_reward(
                 .ok_or_else(invalid_reward)?;
             let ty = row
                 .i64("Type")
-                .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
                 .ok_or_else(invalid_reward)?;
             append_reward(
                 RewardBundle::new(id, count, ty),
@@ -221,12 +223,12 @@ fn node_rewards(
 fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> Result<i64, RuleError> {
     let package = package.ok_or_else(invalid_reward)?;
     let item_type = package
-        .record("item_table", "Items", &reward.id)
+        .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
         .and_then(|item| item.i64("ItemType"))
-        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value));
-    let pack = package.record("item_table", "ItemPackInfos", &reward.id);
+        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
+    let pack = package.record(ITEM_TABLE, "ItemPackInfos", &reward.id);
     let timed_items = package
-        .keys("item_table", "ItemTimeLimit")
+        .keys(ITEM_TABLE, "ItemTimeLimit")
         .ok_or_else(invalid_reward)?;
     if reward.item_type != "ITEM_PACK"
         || reward.id != "itempack_mod_4"

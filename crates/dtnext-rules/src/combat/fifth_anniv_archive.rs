@@ -1,12 +1,13 @@
 //! EP14 尘封密室的开放状态和一次性奖励。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::activity_checkin::year5;
 use crate::battle::COMPLETE_STATE;
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 use crate::fifth_anniv::{ArchiveClaim, Outcome};
 use crate::grant::{grant_rewards, grant_rewards_with_chars, RewardBundle};
 use crate::RuleError;
@@ -20,7 +21,7 @@ const CLAIMED: i64 = 2;
 
 fn topic(package: &Package) -> Option<Record<'_>> {
     package
-        .record("activity_table", "MissionArchives", TOPIC)
+        .record(ACTIVITY_TABLE, "MissionArchives", TOPIC)
         .filter(|row| row.str("TopicId") == Some(TOPIC))
 }
 
@@ -32,7 +33,7 @@ fn rank(state: &mut PlayerState, stage_id: &str) -> i64 {
 
 fn released(package: &Package, now: i64) -> bool {
     package
-        .record("activity_table", "BasicInfo", year5::ID)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, year5::ID)
         .and_then(|activity| activity.i64("StartTime"))
         .is_some_and(|start| start > 0 && now >= start)
 }
@@ -75,7 +76,7 @@ fn archive_state(
         .list("Nodes")
         .ok_or_else(|| RuleError::internal("尘封密室节点配置缺失"))?;
     let missions = if opened {
-        crate::fifth_anniv_explore::completed_missions(state, package)
+        super::fifth_anniv_explore::completed_missions(state, package)
     } else {
         0
     };

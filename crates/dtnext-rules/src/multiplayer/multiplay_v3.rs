@@ -8,6 +8,8 @@ mod season;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -57,14 +59,14 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
     package
-        .record("activity_table", "BasicInfo", id)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
         .and_then(|row| package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?))
         == Some(FAMILY)
 }
 
 pub fn activity_ids(package: &Package) -> Vec<String> {
     let mut ids = package
-        .keys("activity_table", "BasicInfo")
+        .keys(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO)
         .unwrap_or_default();
     ids.retain(|id| is_activity(package, id));
     ids
@@ -475,7 +477,7 @@ fn temporary_operators(package: &Package, season: &Season) -> Value {
     let candidates: BTreeMap<_, _> = season.data["TempCharDataList"].as_array().into_iter().flatten().enumerate()
         .filter_map(|(index, config)| {
             let id = config["CharId"].as_str()?;
-            let character = package.record(crate::char_ops::CHARACTER_TABLE, crate::char_ops::CHARS_CONTAINER, id)?;
+            let character = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
             let skills = character.list("Skills").map_or(0, |skills| skills.len());
             let phase = config["EvolvePhase"].as_i64().or_else(|| config["EvolvePhase"].as_str()?.strip_prefix("PHASE_")?.parse().ok())?;
             let skills = vec![json!({"unlock":1,"specializeLevel":number(config,"SpecializeLevel")}); skills];

@@ -1,6 +1,7 @@
 //! RL06 常规层的实托邦及命运节点。地图／战斗调用方负责选择时机、投影和提交。
 //! `Weather` 是客户端 `current.module.weather`；第五层真箱落点只写入 dnExt。
 
+use dtnext_rules_core::tables::RLV2_TABLE;
 use crate::rlv2::push;
 use std::collections::BTreeMap;
 
@@ -87,7 +88,7 @@ pub(crate) fn generate_practopia(
         _ => 1,
     };
     let catalog = pkg
-        .record("roguelike_topic_table", "Modules", "rogue_6")?
+        .record(RLV2_TABLE, "Modules", "rogue_6")?
         .table("Weather")?;
     let rare = forced.is_none() && crate::random::next_f64(&mut seed) < 0.01;
     let main = weather_ids(catalog, "MainWeatherData", |row| {

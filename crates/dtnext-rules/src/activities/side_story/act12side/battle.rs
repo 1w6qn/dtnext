@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -77,7 +78,7 @@ pub(super) fn fog_config<'a>(
         "act12side_s04" | "act12side_lock04" => "act12side_lock04",
         _ => return None,
     };
-    Some((lock, package.record("stage_table", "StageFogInfo", lock)?))
+    Some((lock, package.record(STAGE_TABLE, "StageFogInfo", lock)?))
 }
 
 pub(crate) fn battle_charms(

@@ -1,6 +1,8 @@
 //! 个人资料、昵称、理智购买和源石兑换。
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -77,7 +79,7 @@ pub(crate) fn initialize_default_avatars(
     now: i64,
 ) -> Result<(), RuleError> {
     let Some(data) = package
-        .root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
+        .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
         .and_then(|root| root.table("PlayerAvatarData"))
     else {
         return Ok(());
@@ -139,7 +141,7 @@ pub fn avatar_known(package: &Package, avatar_id: &str) -> bool {
 }
 
 fn avatar_assistant(package: &Package, avatar_id: &str) -> Option<bool> {
-    let Some(root) = package.root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
+    let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
     else {
         return None;
     };
@@ -339,13 +341,13 @@ pub fn exchange_diamond_shard(
 fn constant(package: Option<&Package>, field: &str) -> Option<i64> {
     let package = package?;
     package
-        .root_record("gamedata_const", "clz_Torappu_GameDataConsts")?
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
         .i64(field)
 }
 
 fn flag(package: Option<&Package>, field: &str) -> Option<bool> {
     let package = package?;
     package
-        .root_record("gamedata_const", "clz_Torappu_GameDataConsts")?
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
         .bool(field)
 }

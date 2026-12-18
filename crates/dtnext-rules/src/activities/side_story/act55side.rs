@@ -3,6 +3,7 @@
 mod content;
 mod drops;
 
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
 
@@ -13,7 +14,7 @@ use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, Wallet
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::battle::{COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use crate::battle::COMPLETE_STATE;
 use crate::grant::grant_rewards_with_chars;
 
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};

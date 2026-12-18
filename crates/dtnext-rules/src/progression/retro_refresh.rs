@@ -5,11 +5,11 @@
 //! 主线活动常驻章节由活动规则投影，其余回溯块使用事相结晶解锁。
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{RETRO_ROOT_CLASS, RETRO_TABLE};
 use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Weak};
 
-use crate::retro::{RETRO_ROOT_CLASS, RETRO_TABLE};
 use crate::RuleError;
 
 const ACT_LIST: &str = "RetroActList";

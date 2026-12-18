@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::{
     super::{data::is_regulation_version, legacy::{self, LegacyOutcome}, AutoChessData},
-    cooperative::MODE_KIND_ENUM, enum_is, int, text, Phase, Run,
+    enum_is, int, text, Phase, Run,
 };
 use crate::RuleError;
 
@@ -53,7 +53,7 @@ fn known_cooperative_summary(
         && data.season(activity, version).is_some_and(|season| {
             enum_is(
                 package, &season["modeDataDict"][mode]["modeType"],
-                MODE_KIND_ENUM, "MULTI",
+                super::super::data::MODE_TYPE_ENUM, "MULTI",
             )
         })
 }

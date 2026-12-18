@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use dtnext_data::schema::SchemaField;
 use dtnext_data::{Kind, Package, Record};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde_json::{Map, Value};
 
 pub const ACTIVITY_ID: &str = "act3autochess";
 pub const VERSION_ID: &str = "V3_1";
 pub(super) const REGULATION_EXPANSION_ID: &str = "V3_1_1";
-const TABLE: &str = "activity_table";
 const LEGACY_TYPE: &str = "AUTOCHESS_SEASON";
-const MODE_TYPE_ENUM: &str = "enum__Torappu_ActAutoChessModeType";
+pub(super) const MODE_TYPE_ENUM: &str = "enum__Torappu_ActAutoChessModeType";
 const MODE_DIFFICULTY_ENUM: &str = "enum__Torappu_ActAutoChessModeDifficultyType";
 
 pub(super) fn is_regulation_version(version_id: &str) -> bool {

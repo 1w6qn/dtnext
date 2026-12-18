@@ -1,6 +1,9 @@
 //! 玛莉娅·临光的两期活动，共用关卡进度，各自保存新闻与证券。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
@@ -16,7 +19,6 @@ pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_a
 use dtnext_rules_core::activity::act13d5::TOKEN;
 
 pub(crate) const MEDAL_TEMPLATE: &str = "ActivityCasimirReadNews";
-const TABLE: &str = "activity_table";
 const RERUN_TOKEN: &str = "act13d5_token_securities_rep_1";
 const MAIN_ENTRY: &str = "main_01-10";
 const RETRO: &str = "permanent_sidestory_6_Maria_Nearl";
@@ -122,7 +124,7 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
     if !stage.starts_with("act13d5_") {
         return None;
     }
-    let stage = package.record("stage_table", "Stages", stage)?;
+    let stage = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?;
     if let Some(id) = edition_at(package, now, false) {
         let zone = stage.str("ZoneId")?.rsplit_once('_')?.1;
         let zone = package.record("zone_table", "ZoneValidInfo", &format!("{id}_{zone}"))?;
@@ -134,7 +136,7 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
     stage.starts_with("act13d5_")
         && edition_at(package, now, false).is_none()
-        && package.record("retro_table", "StageList", stage).is_some()
+        && package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage).is_some()
         && sidestory::archive_open(package, RETRO, now)
 }
 

@@ -3,6 +3,11 @@
 //! GP 直接领取仅限明确零价且有限购的礼包，月卡只通过已付款订单发货。
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE as CHAR_TABLE, CHARS_CONTAINER as CHAR_CONTAINER};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{
+    ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, GACHA_TABLE, GACHA_CLASS,
+};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -10,7 +15,7 @@ use crate::calendar::civil_from_days;
 use crate::grant::{merge_item, RewardBundle};
 use crate::item::{is_consumable_type, Resource};
 use crate::shop::{bought_count, good_window_open, skin_exists, store_key, ShopListKind, ShopTables};
-use crate::shop_items::{charge_consumable, grant_rewards};
+use super::shop_items::{charge_consumable, grant_rewards};
 use crate::template_shop::act38side as firework_exchange;
 use crate::{GrantedItem, RuleError};
 
@@ -53,16 +58,9 @@ impl BuyOutcome {
     }
 }
 
-const ITEM_TABLE: &str = "item_table";
-const ITEM_CONTAINER: &str = "Items";
-const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 const ITEM_TYPE_FIELD: &str = "ItemType";
 const DIAMOND: &str = "4002";
 const FURNI_COIN: &str = "3401";
-const GACHA_TABLE: &str = "gacha_table";
-const GACHA_CLASS: &str = "clz_Torappu_GachaData";
-const CHAR_TABLE: &str = "character_table";
-const CHAR_CONTAINER: &str = "Characters";
 const GP_TICKET_TYPE: &str = "GIFTPACKAGE_TKT";
 
 /// 货币来源（扣费口径）。
@@ -791,7 +789,7 @@ fn settle_flat_good(
     }
     record_purchase(state, store, good_id, count)?;
     let (item_id, item_ty, _) = item;
-    let items = crate::shop_items::grant_rewards_with_voucher(
+    let items = super::shop_items::grant_rewards_with_voucher(
         state,
         package,
         voucher,

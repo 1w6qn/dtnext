@@ -13,16 +13,13 @@ use crate::{ConfigBlobs, RuleError};
 
 pub const FILE_ROWS: &str = "credit-shop-rows.json";
 /// 内容包商店客户端表与类名（干员解锁组来源）。
-pub const SHOP_CLIENT_TABLE: &str = "shop_client_table";
-pub const SHOP_CLIENT_CLASS: &str = "clz_Torappu_ShopClientData";
+pub use dtnext_rules_core::tables::{SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS};
 pub const CREDIT_UNLOCK_FIELD: &str = "CreditUnlockGroup";
 /// 内容包物品表（名称与入账类型）。
-pub const ITEM_TABLE: &str = "item_table";
-pub const ITEM_CONTAINER: &str = "Items";
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER};
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 /// 内容包角色表（合同展示名）。
-pub const CHARACTER_TABLE: &str = "character_table";
-pub const CHARACTER_CONTAINER: &str = "Characters";
+pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 /// 干员合同入账类型与信物上限（PRTS：每名信用干员可买 6 个信物满潜）。
 pub const CHAR_TYPE: &str = "CHAR";
 /// 每日重置锚点：本地时区 04:00。

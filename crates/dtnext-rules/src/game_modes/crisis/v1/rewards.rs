@@ -1,3 +1,5 @@
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
 use crate::economy::consumable::{self, GrantSource};
 
@@ -95,11 +97,11 @@ fn grant_supply(
 ) -> Result<(), RuleError> {
     if let Some(pkg) = package {
         let ty = pkg
-            .record("item_table", "Items", &bundle.id)
+            .record(ITEM_TABLE, ITEMS_CONTAINER, &bundle.id)
             .and_then(|item| item.i64("ItemType"))
-            .and_then(|ty| pkg.enum_name(crate::item::ITEM_TYPE_ENUM, ty));
+            .and_then(|ty| pkg.enum_name(ITEM_TYPE_ENUM, ty));
         if ty != Some(bundle.item_type.as_str())
-            || pkg.record("item_table", "ItemTimeLimit", &bundle.id).is_some()
+            || pkg.record(ITEM_TABLE, "ItemTimeLimit", &bundle.id).is_some()
         {
             return Err(RuleError::internal("危机合约 V1 物资补给类型或期限不符"));
         }
@@ -357,7 +359,7 @@ pub(super) fn queue_season_boxes(
                 item.i64("Count") == Some(1)
                     && item
                         .i64("Type")
-                        .and_then(|ty| package.enum_name(crate::item::ITEM_TYPE_ENUM, ty))
+                        .and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty))
                         == Some("VOUCHER_MGACHA")
             })
             .and_then(|item| item.str("Id"))
@@ -398,7 +400,7 @@ pub fn v1_get_all_items_live(
             .as_i64()
             .filter(|count| (1..=MAX_CLIENT).contains(count));
         let ty = box_item["type"].as_str().or_else(|| {
-            package?.enum_name(crate::item::ITEM_TYPE_ENUM, box_item["type"].as_i64()?)
+            package?.enum_name(ITEM_TYPE_ENUM, box_item["type"].as_i64()?)
         });
         let allowed_type = ty == Some("VOUCHER_MGACHA");
         let (Some(id), Some(count), true) = (id, count, allowed_type) else {

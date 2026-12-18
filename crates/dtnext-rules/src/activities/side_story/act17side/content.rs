@@ -2,11 +2,9 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
-use crate::retro::{RETRO_ROOT_CLASS, RETRO_TABLE};
+use dtnext_rules_core::tables::{RETRO_ROOT_CLASS, RETRO_TABLE, ACTIVITY_TABLE, ACTIVITY_CLASS};
 use crate::RuleError;
 
-const ACTIVITY_TABLE: &str = "activity_table";
-const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
 const DETAIL_FIELD: &str = "TypeAct17sideData";
 const ACTIVITY_TYPE_ID: i64 = 13;
 

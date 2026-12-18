@@ -1,5 +1,6 @@
 //! 宿舍技能作用域、恢复目标、心情速率与宿舍投影。
 
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::*;
 
 const DORM_SCOPE_FIX: &[&str] = &["building", "dormSkillScopeFixAt"];
@@ -208,7 +209,7 @@ fn count_entities(
     let mut count = 0;
     for (_, char_id) in stationed {
         let meta = meta_cache.entry(char_id.clone()).or_insert_with(|| {
-            match package.record("character_table", "Characters", char_id) {
+            match package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) {
                 Some(rec) => (
                     rec.str("SubProfessionId").unwrap_or_default().to_string(),
                     rec.str("GroupId").map(|group| group.to_ascii_lowercase()),
@@ -977,7 +978,7 @@ pub(super) fn dorm_bonuses(
             for inst in &info.members {
                 let boosted = char_ids
                     .get(inst)
-                    .and_then(|id| package.record("character_table", "Characters", id))
+                    .and_then(|id| package.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
                     .and_then(|char| {
                         all_team_rates
                             .iter()
@@ -1063,7 +1064,7 @@ pub(super) fn dorm_bonuses(
         if let Some(character) = single_target
             .filter(|_| !single_team_rates.is_empty())
             .and_then(|inst| char_ids.get(&inst))
-            .and_then(|id| package.record("character_table", "Characters", id))
+            .and_then(|id| package.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
         {
             single_entries.extend(
                 single_team_rates

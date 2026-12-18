@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -181,7 +182,7 @@ struct Content<'a> {
 impl<'a> Content<'a> {
     fn read(package: &'a Package) -> Option<Self> {
         let row = package
-            .root_record("activity_table", "clz_Torappu_ActivityTable")?
+            .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
             .table("FifthAnnivExploreData")?;
         Some(Self {
             groups: records(&row, "ExploreGroupData")?,

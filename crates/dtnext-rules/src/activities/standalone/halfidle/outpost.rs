@@ -1,6 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{PROFESSION_ENUM, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
+use dtnext_rules_core::report::{
+    login_time_of, marked_cheat, match_stage_report, merge_activity_battle_stats, report_fields,
+};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -9,7 +14,6 @@ use super::{
     credit, entries, item_list, missions, production, roster, rows, strings,
     Content, Progress, Settlement, EXT,
 };
-use dtnext_rules_core::report::{login_time_of, marked_cheat, match_stage_report};
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
 use crate::combat::stage_progress::unlock_activity_stages;
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -100,7 +104,7 @@ pub(super) fn start(
         );
     } else {
         let mut selected = BTreeSet::new();
-        for slot in crate::quest::parse_slots(slots)?.into_iter().flatten() {
+        for slot in dtnext_rules_core::squad::parse_slots(slots)?.into_iter().flatten() {
             let id = slot.char_inst_id.to_string();
             let operator = progress
                 .troop
@@ -117,10 +121,10 @@ pub(super) fn start(
                     if operator.char_id == "char_002_amiya"
                         && operator.evolve_phase == 2
                         && package
-                            .record("char_patch_table", "PatchChars", &form)
+                            .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &form)
                             .is_some()
                         && matches!(form.as_str(), "char_1001_amiya2" | "char_1037_amiya3")
-                        && crate::char_ops::template_unlocked(state, package, &form) =>
+                        && dtnext_rules_core::character::template_unlocked(state, package, &form) =>
                 {
                     form
                 }
@@ -246,7 +250,7 @@ pub(super) fn finish(
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
         report[key].as_bool() == Some(true) || report[key].as_i64().is_some_and(|n| n != 0)
     });
-    let (_, rank, _) = battle::report::report_fields(&report);
+    let (_, rank, _) = report_fields(&report);
     let tutorial = content.constants.str("TutorialStageId") == Some(battle.stage.as_str());
     let clear =
         !aborted && (info.boss_state == 2 || tutorial && info.battle_process == 100 && rank >= 2);
@@ -290,7 +294,7 @@ pub(super) fn finish(
         entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
         if best_state < 2 {
             let diamond = package
-                .record(battle::STAGE_TABLE, battle::STAGES_CONTAINER, &battle.stage)
+                .record(STAGE_TABLE, STAGES_CONTAINER, &battle.stage)
                 .and_then(|stage| stage.i64("DiamondOnceDrop"))
                 .unwrap_or(0);
             if diamond > 0
@@ -329,7 +333,7 @@ pub(super) fn finish(
         });
         production::sync_rate(content, progress);
     }
-    battle::report::merge_activity_battle_stats(&mut report, Some(battle_data));
+    merge_activity_battle_stats(&mut report, Some(battle_data));
     let (skills, damage) = actions(package, &battle, &report["battleData"]["stats"]);
     missions::battle_event(
         state,
@@ -371,9 +375,9 @@ fn actions(
             return None;
         }
         dtnext_rules_core::character::char_profession(package, character).or_else(|| {
-            let record = package.record("char_patch_table", "PatchChars", character)?;
+            let record = package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, character)?;
             package
-                .enum_name(dtnext_rules_core::character::PROFESSION_ENUM, record.i64("Profession")?)
+                .enum_name(PROFESSION_ENUM, record.i64("Profession")?)
                 .map(str::to_owned)
         })
     };

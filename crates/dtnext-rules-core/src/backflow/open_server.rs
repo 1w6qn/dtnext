@@ -1,10 +1,10 @@
 //! 开服活动配置和资源关全服开放时段。
 
+use crate::stage::STAGE_TABLE;
 use dtnext_data::{Package, Record};
 
 /// open_server_table 根类（FlatBuffers 根记录）。
-pub const OPEN_SERVER_TABLE: &str = "open_server_table";
-pub const OPEN_SERVER_ROOT_CLASS: &str = "clz_Torappu_OpenServerSchedule";
+pub use crate::tables::{OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS};
 
 pub fn lookup<'a>(data: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
     let entries = data.list(field)?;
@@ -24,11 +24,11 @@ pub fn force_open_periods(package: &Package, zone: Option<&str>) -> Vec<(i64, i6
         return Vec::new();
     }
     package
-        .keys("stage_table", "ForceOpenTable")
+        .keys(STAGE_TABLE, "ForceOpenTable")
         .unwrap_or_default()
         .iter()
         .filter_map(|id| {
-            let period = package.record("stage_table", "ForceOpenTable", id)?;
+            let period = package.record(STAGE_TABLE, "ForceOpenTable", id)?;
             let open_zones = period.list("ForceOpenList")?;
             if !zones
                 .iter()

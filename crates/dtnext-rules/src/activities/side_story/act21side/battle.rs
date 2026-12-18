@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -57,7 +58,7 @@ pub(super) fn seed_stage_entries(
 pub(crate) fn escort_stage(package: &Package, id: &str) -> bool {
     stage_belongs(id)
         && package
-            .record("stage_table", "Stages", id)
+            .record(STAGE_TABLE, STAGES_CONTAINER, id)
             .is_some_and(|row| row.str("Code") == Some("IS-QT"))
 }
 

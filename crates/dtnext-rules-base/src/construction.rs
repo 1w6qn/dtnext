@@ -1,5 +1,5 @@
 /// 房间与解锁条件的所在表（内容包 manifest 的字段名）。
-pub const BUILDING_TABLE: &str = "building_data";
+pub use dtnext_rules_core::tables::BUILDING_TABLE;
 /// Rooms 容器（按 roomId 取记录）。
 pub const ROOMS_CONTAINER: &str = "Rooms";
 /// RoomUnlockConds 容器（按 condId 取记录）。

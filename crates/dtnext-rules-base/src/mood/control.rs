@@ -1,5 +1,6 @@
 //! 控制中枢技能条件、设施加成与中枢投影。
 
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
 use super::*;
 
 pub(super) fn control_aegir_personal_rate(
@@ -714,7 +715,7 @@ pub(super) fn parse_faction_term(description: &str) -> Option<(FactionKind, &str
 
 /// 干员是否属于派系关键词（sp=异格，g=GroupId，tag=TeamId，nation=NationId）。
 pub(super) fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
-    let Some(rec) = package.record("character_table", "Characters", char_id) else {
+    let Some(rec) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return false;
     };
     match kind {
@@ -935,7 +936,7 @@ pub(super) fn control_projection_from_active(
                     .split_once("<$cc.c.abyssal2_")
                     .and_then(|(_, tail)| tail.split_once('>'))
                     .map(|(code, _)| format!("cc.c.abyssal2_{code}"))
-                    .and_then(|term| package.record("gamedata_const", "TermDescriptionDict", &term))
+                    .and_then(|term| package.record(GAME_DATA_TABLE, "TermDescriptionDict", &term))
                     .and_then(|record| record.str("Description"))
                 {
                     if let [per, cap, ..] = parse_percent_values(term).as_slice() {

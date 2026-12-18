@@ -1,9 +1,11 @@
 //! First authenticated full sync for a fresh, unseeded game role.
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{RuleError, battle, char_grant, char_ops, home, user_profile};
+use crate::{RuleError, char_grant, home, user_profile};
 
 const PHASE: &[&str] = &["dnExt", "onboarding", "phase"];
 const PENDING: i64 = 1;
@@ -85,14 +87,14 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
         return Ok(());
     }
     let Some(ap) = package
-        .root_record(battle::GAME_DATA_TABLE, battle::GAME_DATA_CLASS)
-        .and_then(|row| row.list(battle::PLAYER_AP_MAP))
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+        .and_then(|row| row.list(PLAYER_AP_MAP))
         .and_then(|ap| ap.i64(0))
         .filter(|ap| *ap > 0)
         .or_else(|| {
             package
                 .tables
-                .get(battle::GAME_DATA_TABLE)
+                .get(GAME_DATA_TABLE)
                 .and_then(|table| table.json.as_deref())
                 .and_then(|bytes| dtnext_json::from_slice::<Value>(bytes).ok())
                 .and_then(|root| root["playerApMap"][0].as_i64())
@@ -103,9 +105,9 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
         return Ok(());
     };
     if package
-        .record("stage_table", "Stages", "main_00-01")
+        .record(STAGE_TABLE, STAGES_CONTAINER, "main_00-01")
         .is_none()
-        || package.record(char_ops::CHARACTER_TABLE, char_ops::CHARS_CONTAINER, AMIYA).is_none()
+        || package.record(CHARACTER_TABLE, CHARS_CONTAINER, AMIYA).is_none()
         || home::starter_appearance(package).is_none()
     {
         return Ok(());

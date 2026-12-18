@@ -1,8 +1,8 @@
 use dtnext_data::Package;
+use dtnext_rules_core::character::{PROFESSION_ENUM, CHARACTER_TABLE, CHARS_CONTAINER};
 use serde_json::Value;
 
 use crate::medal_progress::stat_number;
-use dtnext_rules_core::character::PROFESSION_ENUM;
 
 pub(super) fn matches(package: &Package, task: &str, stats: &Value, own: &[String]) -> bool {
     let extra = &stats["extraBattleInfo"];
@@ -32,7 +32,7 @@ fn deployed(package: &Package, stats: &Value, own: &[String], profession: &str) 
             && stat_number(row.get("Value")) > 0
             && own.iter().any(|char_id| char_id == id)
             && package
-                .record("character_table", "Characters", id)
+                .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
                 .and_then(|char| char.i64("Profession"))
                 .and_then(|category| package.enum_name(PROFESSION_ENUM, category))
                 == Some(profession)

@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -43,7 +44,7 @@ pub(crate) fn adjust_first_clear_rewards(stage_id: &str, rewards: &mut [RewardBu
 
 pub(crate) fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
     for hidden_id in [DV_S1, DV_S2] {
-        let Some(definition) = package.record("activity_table", "HiddenStageData", hidden_id)
+        let Some(definition) = package.record(ACTIVITY_TABLE, "HiddenStageData", hidden_id)
         else {
             continue;
         };
@@ -177,7 +178,7 @@ pub(crate) fn record_battle(
         return Ok(());
     }
     let Some(mission) = package
-        .record("activity_table", "HiddenStageData", hidden_id)
+        .record(ACTIVITY_TABLE, "HiddenStageData", hidden_id)
         .and_then(|definition| definition.list("Missions"))
         .and_then(|missions| missions.table(slot))
     else {

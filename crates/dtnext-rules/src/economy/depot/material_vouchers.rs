@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use dtnext_data::Package;
 
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use super::{ITEM_TABLE, ITEMS_CONTAINER, VoucherItem, item_type_name, real_type};
 
 /// Economic interpretation of VoucherRelateList, built once per immutable package.
@@ -37,7 +38,7 @@ impl MaterialVoucherPools {
                 let Some(expected_type) = item_type_name(package, voucher_id) else {
                     continue;
                 };
-                if package.enum_name(crate::item::ITEM_TYPE_ENUM, voucher_type)
+                if package.enum_name(ITEM_TYPE_ENUM, voucher_type)
                     != Some(expected_type.as_str())
                     || !seen.entry(voucher_id.to_owned()).or_default().insert(item_id.clone())
                 {

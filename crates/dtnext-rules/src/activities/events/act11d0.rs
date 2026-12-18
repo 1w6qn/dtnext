@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -45,7 +46,7 @@ pub(crate) fn stage_open(package: &Package, stage_id: &str, now: i64) -> Option<
     }
     if let Some(edition) = active_id(package, now) {
         let zone = package
-            .record("stage_table", "Stages", stage_id)
+            .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
             .and_then(|stage| stage.str("ZoneId"))
             .and_then(|zone| sidestory::edition_suffix(zone, RERUN, ORIGINAL));
         let open = zone

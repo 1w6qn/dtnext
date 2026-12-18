@@ -4,15 +4,13 @@ mod squad;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use self::content::{find_season, seasons, Season, StageKind};
-use crate::battle::{
-    resolve_stage_at,
-    stage_conditions_satisfied, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
-};
+use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{
@@ -490,7 +488,7 @@ pub fn start_battle(
         .filter_map(|slot| slot["currentTmpl"].as_str())
         .filter(|id| !id.is_empty())
     {
-        if !crate::char_ops::template_unlocked(state, package, tmpl) {
+        if !dtnext_rules_core::character::template_unlocked(state, package, tmpl) {
             return Err(RuleError::bad_request("出战干员形态未解锁"));
         }
     }

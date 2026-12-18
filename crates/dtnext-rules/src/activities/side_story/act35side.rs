@@ -9,6 +9,7 @@ mod stages;
 pub(crate) use stages::{live_zone, player_stage_open, retro_stage, stage_open};
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -88,7 +89,7 @@ impl RunState {
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
     package
-        .record("activity_table", "BasicInfo", id)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
         .and_then(|row| package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?))
         == Some(ACTIVITY_TYPE)
 }

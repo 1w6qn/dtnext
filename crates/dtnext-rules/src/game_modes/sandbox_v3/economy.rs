@@ -309,7 +309,7 @@ fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
             .as_str()
             .or_else(|| {
                 ctx.package
-                    .enum_name(crate::item::ITEM_TYPE_ENUM, number(&reward["type"]))
+                    .enum_name(dtnext_rules_core::reward::ITEM_TYPE_ENUM, number(&reward["type"]))
             })
             .context("基地升级奖励类型无效")?;
         let amount = number(&reward["count"]);

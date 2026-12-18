@@ -1,4 +1,6 @@
 use dtnext_data::Package;
+use dtnext_rules_core::report::report_fields;
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -7,7 +9,6 @@ use super::{
     quest_start, stage_record_at, ApMode, BattleStartOptions, StandardBattleFinishOutcome,
     StandardBattleStartOutcome, COMPLETE_STATE, DUNGEON, PENDING_BATTLE,
 };
-use super::report::report_fields;
 use crate::ext::{ext_get, ext_get_i64, ext_read, ext_remove, ext_set};
 use crate::grant::merge_items;
 use crate::{GrantedItem, RuleError};
@@ -111,7 +112,7 @@ pub enum Submission {
 
 fn activity_open(package: &Package, id: &str, now: i64) -> bool {
     package
-        .record("activity_table", "BasicInfo", id)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
         .is_some_and(|row| {
             row.i64("StartTime").is_some_and(|start| start <= now)
                 && row.i64("EndTime").is_some_and(|end| now <= end)
@@ -120,7 +121,7 @@ fn activity_open(package: &Package, id: &str, now: i64) -> bool {
 
 fn active_activity_zone(package: &Package, zone: &str, now: i64) -> bool {
     let Some(map) = package
-        .root_record("activity_table", "clz_Torappu_ActivityTable")
+        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
         .and_then(|root| root.list("ZoneToActivity"))
     else {
         return false;
@@ -252,7 +253,7 @@ pub(super) fn outstanding_notices(state: &mut PlayerState) -> Result<Vec<Value>,
 }
 
 pub fn take_previous_session_notices(state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
-    let login = super::report::login_time_of(state);
+    let login = dtnext_rules_core::report::login_time_of(state);
     if ext_get_i64(state, &["battle", PENDING_BATTLE, "loginTime"]).is_some_and(|ts| ts != login) {
         return outstanding_notices(state);
     }

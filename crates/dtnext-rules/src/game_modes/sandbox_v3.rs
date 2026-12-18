@@ -63,7 +63,7 @@ pub struct Content {
 
 impl Content {
     pub fn load(package: &Package) -> Result<Option<Self>> {
-        const TABLE: &str = "sandbox_perm_table";
+        use dtnext_rules_core::tables::SANDBOX_TABLE as TABLE;
         let Some(table) = package.table(TABLE) else {
             return Ok(None);
         };
@@ -225,11 +225,7 @@ fn seed(uid: &str, topic: &str, run: i64, tag: &str) -> u64 {
 }
 
 fn roll(seed: &mut u64, upper: u64) -> u64 {
-    *seed = seed.wrapping_add(0x9e3779b97f4a7c15);
-    let mut n = *seed;
-    n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
-    (n ^ (n >> 31)) % upper.max(1)
+    crate::random::next_u64(seed) % upper.max(1)
 }
 
 fn root_defaults(player: &mut PlayerState) -> Result<()> {

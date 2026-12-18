@@ -4,6 +4,9 @@
 //! 提供理智返还和收益；训练场景不产出合成玉。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::backflow::campaign::{active_period, campaign_root, in_period, CAMPAIGN_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Map, Value};
@@ -13,7 +16,6 @@ use crate::{GrantedItem, RuleError};
 
 const CAMPAIGNS_CONTAINER: &str = "Campaigns";
 const MISSIONS_CONTAINER: &str = "CampaignMissions";
-const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 const DEFAULT_TOTAL_FEE: i64 = 1200;
 const RETURN_OPEN: &[&str] = &["backflow", "currentV2", "campaignFullOpen"];
 const RETURN_WINDOW: &[&str] = &["campaign", "returnTraining"];
@@ -170,7 +172,7 @@ fn object_mut<'a>(root: &'a mut Value, key: &str) -> &'a mut Map<String, Value> 
 
 fn initial_total_fee(package: &Package) -> i64 {
     package
-        .root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|root| root.i64("InitCampaignTotalFee"))
         .filter(|value| *value > 0)
         .unwrap_or(DEFAULT_TOTAL_FEE)
@@ -902,7 +904,7 @@ fn sweep_plan(
     let Some(inst) = agent_instance(state, item_id, inst_id, now) else {
         return Ok(Err("没有可用的代理卡，或代理卡已过期"));
     };
-    let Some(stage) = package.record("stage_table", "Stages", stage_id) else {
+    let Some(stage) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
         return Ok(Err("内容包缺少此委托"));
     };
     let ap_cost = stage.i64("ApCost").unwrap_or(0).max(0);

@@ -1,11 +1,14 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::activity_checkin::year5;
-use crate::{fifth_anniv_archive, fifth_anniv_explore, GrantedItem, RuleError};
+use super::{fifth_anniv_archive, fifth_anniv_explore};
+use crate::{GrantedItem, RuleError};
 
 pub(crate) const EG6: &str = "spst_14-01";
 const EG6_PATH: &[&str] = &["dungeon", "cowLevel", EG6];
@@ -91,7 +94,7 @@ fn late_claim(state: &mut PlayerState, package: &Package, now: i64, command: &Co
         Command::Archive { .. }
             | Command::Explore(ExploreCommand::ClaimMission(_) | ExploreCommand::ClaimMissions(_))
     ) && package
-        .record("activity_table", "BasicInfo", year5::ID)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, year5::ID)
         .is_some_and(|row| {
             row.i64("EndTime").is_some_and(|end| now > end)
                 && row.i64("RewardEndTime").is_some_and(|end| now <= end)
@@ -141,7 +144,7 @@ fn refresh_hidden_story(
     battle: Option<(&str, i64, &Value)>,
 ) -> Result<(), RuleError> {
     let Some(conditions) = package
-        .record("stage_table", "Stages", EG6)
+        .record(STAGE_TABLE, STAGES_CONTAINER, EG6)
         .and_then(|row| row.list("S_extraCondition"))
         .filter(|list| !list.is_empty())
     else {

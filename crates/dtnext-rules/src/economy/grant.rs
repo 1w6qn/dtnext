@@ -2,6 +2,9 @@
 //! 家具收藏包按 UniCollectionInfo.UniqueItem 递归发放，数量乘以包数。
 
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{GACHA_TABLE, ITEM_TABLE};
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::sidestory::SideStory;
@@ -99,7 +102,7 @@ pub(crate) fn grant_activity_potential(
     use serde_json::{json, Value};
 
     let mapping = package
-        .record("item_table", "ActivityPotentialCharacters", &reward.id)
+        .record(ITEM_TABLE, "ActivityPotentialCharacters", &reward.id)
         .ok_or_else(|| RuleError::internal("活动文件夹缺少干员映射"))?;
     let char_id = mapping
         .str("CharId")
@@ -140,7 +143,7 @@ pub(crate) fn grant_activity_potential(
     };
     if copies > 0 {
         let max = package
-            .record(crate::char_ops::CHARACTER_TABLE, crate::char_ops::CHARS_CONTAINER, char_id)
+            .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
             .and_then(|record| record.i64("MaxPotentialLevel"))
             .unwrap_or(5);
         let current = state
@@ -148,7 +151,7 @@ pub(crate) fn grant_activity_potential(
             .unwrap_or(0);
         let next = current.saturating_add(copies).min(max);
         if next > current {
-            crate::char_ops::set_char_value(state, inst, "potentialRank", json!(next))?;
+            dtnext_rules_core::character::set_char_value(state, inst, "potentialRank", json!(next))?;
             crate::mission::on_boost_potential(state, package, next)?;
             char_get["potent"] = json!({"delta": next - current, "now": next});
         }
@@ -168,7 +171,7 @@ fn uni_collection_contents(
     pack_count: i64,
 ) -> Option<Vec<RewardBundle>> {
     let content = package
-        .record("item_table", "UniCollectionInfo", item_id)?
+        .record(ITEM_TABLE, "UniCollectionInfo", item_id)?
         .list("UniqueItem")?;
     let mut out: Vec<RewardBundle> = Vec::with_capacity(content.len());
     for index in 0..content.len() {
@@ -189,7 +192,7 @@ fn uni_collection_contents(
         }
         let content_type = bundle
             .i64("Type")
-            .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
             .map(str::to_string)
             .or_else(|| bundle.str("Type").map(str::to_string));
         let Some(content_type) = content_type else {
@@ -400,7 +403,7 @@ pub(crate) fn halfidle_pack_contents(
         return Err(invalid());
     }
     let contents = package
-        .record("item_table", "ItemPackInfos", HALFIDLE_ELITE_PACK)
+        .record(ITEM_TABLE, "ItemPackInfos", HALFIDLE_ELITE_PACK)
         .filter(|row| row.str("PackId") == Some(HALFIDLE_ELITE_PACK))
         .and_then(|row| row.list("Content"))
         .filter(|rows| !rows.is_empty())
@@ -494,7 +497,7 @@ pub(crate) fn grant_confirmed_bundle(
     let rewards: &[RewardBundle] = if reward.item_type == "UNI_COLLECTION" {
         let Some(package) = package else { return Ok(None) };
         let expected = package
-            .record("item_table", "UniCollectionInfo", &reward.id)
+            .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
             .and_then(|row| row.list("UniqueItem"))
             .map(|rows| rows.len());
         let Some(contents) = uni_collection_contents(package, &reward.id, reward.count)
@@ -566,13 +569,13 @@ pub(crate) fn grant_activity_rewards(
             .and_then(serde_json::Value::as_i64)
             .or_else(|| match reward.item_type.as_str() {
                 "LIMITED_TKT_GACHA_10" => package
-                    .record("gacha_table", "LimitTenGachaItem", &reward.id)?
+                    .record(GACHA_TABLE, "LimitTenGachaItem", &reward.id)?
                     .i64("EndTime"),
                 "LINKAGE_TKT_GACHA_10" => package
-                    .record("gacha_table", "LinkageGachaItem", &reward.id)?
+                    .record(GACHA_TABLE, "LinkageGachaItem", &reward.id)?
                     .i64("EndTime"),
                 "AP_SUPPLY" => package
-                    .record("item_table", "ApSupplies", &reward.id)
+                    .record(ITEM_TABLE, "ApSupplies", &reward.id)
                     .filter(|row| !row.bool("HasTs").unwrap_or(false))
                     .map(|_| -1),
                 _ => Some(-1),
@@ -732,7 +735,7 @@ pub(crate) fn replicate_furniture(
                 token.str("Id") == Some("REP_COIN")
                     && token
                         .i64("Type")
-                        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
                         == Some("REP_COIN")
             })
             .and_then(|token| token.i64("Count"))

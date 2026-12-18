@@ -7,14 +7,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{
+    DISPLAY_META_TABLE as TABLE, DISPLAY_META_CLASS as CLASS, ITEM_TABLE,
+};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::grant::{grant_reward, RewardBundle, RewardDecodeError};
 use crate::{GrantedItem, RuleError};
 
-const TABLE: &str = "display_meta_table";
-const CLASS: &str = "clz_Torappu_DisplayMetaData";
 const MAX_PACK_DEPTH: usize = 8;
 // 官方模板中的 f32 缩放包含 1.000008 等量化误差，不能按精确十进制边界拒绝。
 const SCALE_EPSILON: f64 = 0.0001;
@@ -104,7 +107,7 @@ fn owned_leaf(
 fn type_name(package: &Package, value: &Value) -> Result<String, RuleError> {
     if let Some(raw) = value.as_i64() {
         return package
-            .enum_name(crate::item::ITEM_TYPE_ENUM, raw)
+            .enum_name(ITEM_TYPE_ENUM, raw)
             .map(str::to_string)
             .ok_or_else(|| RuleError::bad_request("未知版面元素类型"));
     }
@@ -139,7 +142,7 @@ fn item_definition<'a>(package: &'a Package, ty: &str, id: &str) -> Option<Recor
             .list("AvatarList")?
             .find_by_str("AvatarId", id),
         "STICKER" => root.table("StickerData")?.dict_record("StickerMap", id),
-        "CHAR_SKIN" => package.record("skin_table", "CharSkins", id),
+        "CHAR_SKIN" => package.record(SKIN_TABLE, SKINS_CONTAINER, id),
         _ => None,
     }
 }
@@ -175,7 +178,7 @@ fn built_in_skin_owned(
     else {
         return false;
     };
-    let Some(root) = package.root_record("skin_table", "clz_Torappu_SkinTable") else {
+    let Some(root) = package.root_record(SKIN_TABLE, "clz_Torappu_SkinTable") else {
         return false;
     };
     characters.values().any(|character| {
@@ -378,7 +381,7 @@ fn expand_reward(
         return Ok(());
     }
     let contents = package
-        .record("item_table", "ItemPackInfos", &reward.id)
+        .record(ITEM_TABLE, "ItemPackInfos", &reward.id)
         .and_then(|record| record.list("Content"))
         .ok_or_else(|| RuleError::internal(format!("缺少形艺礼包内容：{}", reward.id)))?;
     for mut nested in rewards_from_list(package, contents)? {
@@ -680,7 +683,7 @@ pub fn collection_rewards(
             .ok_or_else(|| RuleError::internal("收藏套组物品 id 缺失"))?;
         let ty = item
             .i64("ItemType")
-            .and_then(|raw| package.enum_name(crate::item::ITEM_TYPE_ENUM, raw))
+            .and_then(|raw| package.enum_name(ITEM_TYPE_ENUM, raw))
             .ok_or_else(|| RuleError::internal("收藏套组物品类型缺失"))?;
         if !matches!(
             ty,

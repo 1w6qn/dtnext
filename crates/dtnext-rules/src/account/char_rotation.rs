@@ -3,6 +3,7 @@
 //! 编辑非当前预设只修改预设；切换当前预设时才完整校验并应用外观。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_state::{ObjectRow, PlayerState};
 use serde_json::{json, Map, Value};
 
@@ -35,7 +36,7 @@ fn package_required(package: Option<&Package>) -> Result<&Package, RuleError> {
 
 fn game_consts(package: &Package) -> Result<Record<'_>, RuleError> {
     package
-        .root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .ok_or_else(|| RuleError::internal("缺少界面配置常量"))
 }
 
@@ -205,8 +206,8 @@ impl<'a> OwnedAppearance<'a> {
         let skin = self
             .package
             .record(
-                crate::char_ops::SKIN_TABLE,
-                crate::char_ops::SKINS_CONTAINER,
+                SKIN_TABLE,
+                SKINS_CONTAINER,
                 skin_id,
             )
             .ok_or_else(|| RuleError::bad_request(format!("未知皮肤：{skin_id}")))?;

@@ -1,6 +1,8 @@
 //! 特勤干员培训：常驻干员等级、培训节点和特勤任务经验共用同一成长曲线。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::tables::RLV2_TABLE;
 use dtnext_rules_core::special_operator::{
     confirmed, detail, front_satisfied, mastery_levels, reaches, NODE_TYPE, TABLE,
 };
@@ -9,7 +11,6 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 use crate::equip::catalog::char_equips;
 use crate::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
@@ -398,7 +399,7 @@ pub(crate) fn training_value(
         .filter(|(key, _)| key.parse::<i64>().is_ok_and(|grade| grade >= minimum))
         .map(|(_, row)| row);
     let detail = by_band
-        .then(|| pkg.record("roguelike_topic_table", "Details", p(1)))
+        .then(|| pkg.record(RLV2_TABLE, "Details", p(1)))
         .flatten();
     let positive = |value: &Value| value.as_i64().unwrap_or(0) > 0;
     let mut bands = BTreeSet::new();

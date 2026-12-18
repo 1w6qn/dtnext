@@ -20,6 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
 use dtnext_data::Package;
 pub use dtnext_rules_core::character::{load_max_favor, DEFAULT_MAX_FAVOR};
@@ -626,13 +627,13 @@ fn dorm_comfort_by_floor(state: &mut PlayerState, package: &Package) -> HashMap<
 /// 宿舍槽位 → 地下楼层序号（B1=0 … B4=3），取自内容包 `building_data.Layouts` 的唯一布局。
 pub fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
     let mut ranks = HashMap::new();
-    let Some(layout_id) = package.keys("building_data", "Layouts").and_then(|mut keys| {
+    let Some(layout_id) = package.keys(BUILDING_TABLE, "Layouts").and_then(|mut keys| {
         keys.sort_unstable();
         keys.into_iter().next()
     }) else {
         return ranks;
     };
-    let Some(layout) = package.record("building_data", "Layouts", &layout_id) else {
+    let Some(layout) = package.record(BUILDING_TABLE, "Layouts", &layout_id) else {
         return ranks;
     };
     let mut storeys: Vec<(String, i64, i64)> = Vec::new();

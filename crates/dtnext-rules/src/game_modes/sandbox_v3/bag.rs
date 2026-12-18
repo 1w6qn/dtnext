@@ -1,7 +1,7 @@
 use dtnext_data::Package;
 use serde_json::{json, Value};
 
-pub(super) const ITEM_TYPE_ENUM: &str = "enum__Torappu_SandboxPermItemType";
+pub(super) use dtnext_rules_core::tables::SANDBOX_ITEM_TYPE as ITEM_TYPE_ENUM;
 
 #[derive(Clone, Copy)]
 pub(super) enum BagSlot {

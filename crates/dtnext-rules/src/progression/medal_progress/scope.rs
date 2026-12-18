@@ -269,7 +269,7 @@ pub(crate) fn settle_ungrouped_activity_medals(
     now: i64,
     activity_id: &str,
 ) -> Result<Vec<String>, RuleError> {
-    if let Some(ids) = pkg.record("activity_table", "BasicInfo", activity_id)
+    if let Some(ids) = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)
         .and_then(|record| record.list("UngroupedMedalIds"))
     {
         let mut ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();

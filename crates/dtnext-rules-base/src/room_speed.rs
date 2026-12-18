@@ -8,6 +8,10 @@
 //! 无法求值的条件技能保留整间房的原值，避免以部分结果覆盖导入数据。
 use std::collections::{HashMap, HashSet};
 
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+};
+use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use serde_json::Value;
 
 use dtnext_data::Package;
@@ -158,7 +162,7 @@ fn room_bean(room: &str) -> Option<&'static str> {
 /// 读内容包 building_data.<Room>Data.BasicSpeedBuff（每名/每间的基础效率）。
 fn basic_speed_buff(package: &Package, room: &str) -> Option<f64> {
     use crate::trading::BUILDING_TABLE;
-    const BUILDING_ROOT_CLASS: &str = "clz_Torappu_BuildingData";
+    use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
     let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
     let bean = room_bean(room)?;
     root.table(bean)?.f32("BasicSpeedBuff").map(f64::from)
@@ -405,7 +409,7 @@ fn gold_line_provider_value(description: &str, gold_lines: i64) -> i64 {
 /// 制造配方 → 配方类型（`BuffType`，如 `M_GOLD` = 赤金）。
 pub(crate) fn formula_buff_type(package: &Package, formula_id: &str) -> Option<String> {
     package
-        .record("building_data", "ManufactFormulas", formula_id)
+        .record(dtnext_rules_core::tables::BUILDING_TABLE, "ManufactFormulas", formula_id)
         .and_then(|record| record.str("BuffType").map(str::to_string))
 }
 
@@ -510,8 +514,8 @@ fn training_target(
     let char = dtnext_rules_core::character::char_object(state, trainee)?;
     let (char_id, _, profile) = dtnext_rules_core::character::active_profile(&char)?;
     let record = package
-        .record("char_patch_table", "PatchChars", &char_id)
-        .or_else(|| package.record("character_table", "Characters", &char_id));
+        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &char_id)
+        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id));
     let profession = crate::specialization::char_profession(
         package, &char_id, crate::building_skills::skill_data_fixes_enabled(state),
     );
@@ -601,7 +605,7 @@ pub(crate) fn training_mood_cost(
 
 fn sub_profession_name(package: &Package, sub_profession_id: &str) -> Option<String> {
     package
-        .record("uniequip_table", "SubProfDict", sub_profession_id)?
+        .record(UNIEQUIP_TABLE, "SubProfDict", sub_profession_id)?
         .str("SubProfessionName")
         .map(str::to_string)
 }
@@ -2492,7 +2496,7 @@ pub(crate) fn write_from_active(
                     .and_then(|id| {
                         package
                             .and_then(|package| {
-                                package.record("building_data", "ManufactFormulas", &id)
+                                package.record(dtnext_rules_core::tables::BUILDING_TABLE, "ManufactFormulas", &id)
                             })
                             .and_then(|formula| formula.i64("CostPoint"))
                     })

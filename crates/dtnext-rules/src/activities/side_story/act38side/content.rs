@@ -1,5 +1,6 @@
 //! 内容包提供委托日程、样片旋转和首通报酬。
 
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
 
@@ -10,7 +11,6 @@ use crate::activities::shared::currency::ShopCoin;
 use super::{Board, Cell, Mask, PlateSlot, ACTIVITY_TYPE, ORIGINAL, RERUN};
 use crate::{RewardBundle, RuleError};
 
-const TABLE: &str = "activity_table";
 const ORIGINAL_COIN: &str = "act38side_token_ticket";
 const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
 

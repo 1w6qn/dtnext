@@ -1,3 +1,4 @@
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
 
 pub(in crate::rlv2) const NODE: i64 = 16_384;
@@ -170,7 +171,7 @@ fn lineup_condition(pkg: &Package, current: &Value, player: &Value, squad: &Valu
         let member = &current["troop"]["chars"][id];
         member["currentTmpl"].as_str()
             .and_then(|form| pkg.record(dtnext_rules_core::character::CHAR_PATCH_TABLE, "PatchChars", form))
-            .or_else(|| pkg.record("character_table", "Characters", member["charId"].as_str()?))
+            .or_else(|| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, member["charId"].as_str()?))
             .and_then(|row| row.i64("Profession"))
             .and_then(|value| pkg.enum_name("enum__Torappu_ProfessionCategory", value))
             .is_some_and(|profession| excluded.contains(&profession))
@@ -242,7 +243,7 @@ pub(in crate::rlv2) fn battle_dice(
     // 一次部署和对应的自动技能属于同一次掷骰。只认本场配发的卡和实际使用的预投前缀。
     let deployed = outcome.deployments.get(&card).copied().unwrap_or_default();
     let triggered = pkg
-        .record("character_table", "Characters", &card)
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, &card)
         .and_then(|row| row.list("Skills"))
         .and_then(|skills| skills.table(0))
         .and_then(|skill| skill.str("SkillId"))

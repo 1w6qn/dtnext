@@ -1,11 +1,12 @@
 use dtnext_data::record::{key_values, strings};
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde::{Deserialize, Serialize};
 
 use crate::grant::{item_type_name, RewardBundle};
 
 pub(super) const TYPE: &str = "ENEMY_DUEL";
-const TABLE: &str = "activity_table";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ModeKind {
@@ -151,7 +152,7 @@ impl<'a> Activity<'a> {
         let end = row.i64("EndTs").unwrap_or(self.end).min(self.end);
         strings(row.list("StageIds"))
             .map(|id| {
-                let time = self.package.record("stage_table", "StageValidInfo", id)?;
+                let time = self.package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)?;
                 Some(StageWindow {
                     stage_id: id.to_owned(),
                     start: time.i64("StartTs")?.max(start),

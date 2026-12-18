@@ -1,5 +1,6 @@
 //! 招募资格、希望消耗、技能上限与候选干员投影。
 
+use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::*;
 
 pub(super) fn profession_id(profession: &str) -> Option<i64> {
@@ -136,7 +137,7 @@ fn cap_skill_profile(
         .map_or(-1, |index| index as i64);
     profile["defaultSkillIndex"] = json!(selected);
     if let Some(equip) = profile["currentEquip"].as_str()
-        .and_then(|id| pkg.record("uniequip_table", "EquipDict", id))
+        .and_then(|id| pkg.record(UNIEQUIP_TABLE, "EquipDict", id))
     {
         let required = (
             equip.i64("UnlockEvolvePhase").unwrap_or(0),

@@ -1,6 +1,7 @@
 //! 好友排序的活动公开投影；只读取被查询玩家，不暴露私有活动子树。
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -65,7 +66,7 @@ pub fn social_sort_activity(
             continue;
         }
         // BasicInfo 索引已指向字典 Value 的 BasicData，不再把记录当 Key/Value wrapper。
-        let Some(basic) = package.record("activity_table", "BasicInfo", activity_id) else {
+        let Some(basic) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id) else {
             continue;
         };
         if basic.str("Id") != Some(activity_id)

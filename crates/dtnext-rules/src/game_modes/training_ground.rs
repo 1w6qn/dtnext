@@ -21,13 +21,12 @@ use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
-pub const STORY_REVIEW_META_TABLE: &str = "story_review_meta_table";
-pub const STORY_REVIEW_META_ROOT_CLASS: &str = "clz_Torappu_StoryReviewMetaTable";
+pub use dtnext_rules_core::tables::{STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS};
 pub const TRAINING_CAMP_DATA: &str = "TrainingCampData";
 pub const STAGE_DATA: &str = "StageData";
 pub const CONSTS: &str = "Consts";
 pub const REWARD_ITEM: &str = "RewardItem";
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 /// 玩家存档里的训练场分区。
 pub const PARTITION: &str = "trainingGround";
 /// battleStart 写入、battleFinish 消费的战斗凭证键（落在 `dnExt.trainingGround.pending`）。

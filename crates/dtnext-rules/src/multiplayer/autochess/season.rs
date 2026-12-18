@@ -83,7 +83,7 @@ fn object<'a>(parent: &'a mut Map<String, Value>, name: &str) -> Result<&'a mut 
 
 fn mode_kind<'a>(package: &'a Package, row: &'a Value) -> &'a str {
     row.get("modeType").and_then(|value| {
-        value.as_str().or_else(|| package.enum_name("enum__Torappu_ActAutoChessModeType", value.as_i64()?))
+        value.as_str().or_else(|| package.enum_name(super::data::MODE_TYPE_ENUM, value.as_i64()?))
     }).unwrap_or("")
 }
 

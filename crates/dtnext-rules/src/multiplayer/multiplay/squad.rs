@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{catalog, field, stage_unlocked, Action, FAMILY, ID};
-use crate::{quest, RuleError};
+use crate::RuleError;
+use dtnext_rules_core::squad;
 
 const SQUAD_COUNT: usize = 6;
 
@@ -69,7 +70,7 @@ pub(super) fn edit(
                 if let Some(name) = source["name"].as_str().filter(|name| !name.is_empty()) {
                     squads[index]["name"] = json!(name);
                 }
-                if let Ok(slots) = quest::parse_slots(&source["slots"]) {
+                if let Ok(slots) = squad::parse_slots(&source["slots"]) {
                     squads[index]["slots"] = normalized_slots(state, &slots, false)?;
                 }
             }
@@ -98,7 +99,7 @@ pub(super) fn edit(
                         }
                     }
                 }
-                let slots = quest::parse_slots(&submitted)?;
+                let slots = squad::parse_slots(&submitted)?;
                 squads[index]["slots"] = normalized_slots(state, &slots, true)?;
             }
             Action::SetSquadName => {
@@ -128,7 +129,7 @@ pub(super) fn edit(
 
 fn normalized_slots(
     state: &mut PlayerState,
-    slots: &[Option<quest::SquadSlot>],
+    slots: &[Option<squad::SquadSlot>],
     strict: bool,
 ) -> Result<Value, RuleError> {
     let mut seen = BTreeSet::new();
@@ -147,7 +148,7 @@ fn normalized_slots(
             result.push(Value::Null);
             continue;
         }
-        result.push(quest::slot_json(slot));
+        result.push(squad::slot_json(slot));
     }
     Ok(Value::Array(result))
 }
@@ -159,7 +160,7 @@ fn int(value: &Value) -> i32 {
         .unwrap_or(0)
 }
 
-fn item(state: &mut PlayerState, slot: &quest::SquadSlot) -> Option<SquadItem> {
+fn item(state: &mut PlayerState, slot: &squad::SquadSlot) -> Option<SquadItem> {
     let inst_id = i32::try_from(slot.char_inst_id).ok().filter(|id| *id > 0)?;
     let operator = state.get(&["troop", "chars", &inst_id.to_string()])?;
     let char_id = operator["charId"].as_str()?;
@@ -230,7 +231,7 @@ pub(super) fn admission(state: &mut PlayerState, uid: &str) -> Value {
             .flatten()
             .take(SQUAD_COUNT)
             .map(|entry| {
-                let slots = quest::parse_slots(&entry["slots"]).ok()?;
+                let slots = squad::parse_slots(&entry["slots"]).ok()?;
                 let squad: Vec<_> = slots
                     .iter()
                     .flatten()

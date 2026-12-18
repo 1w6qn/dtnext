@@ -1,3 +1,4 @@
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
 
 const CYCLE_RECORDS: &str = "cycleRecords";
@@ -475,7 +476,7 @@ pub fn sweep_game(
             let payout = sweep_tally(package, &detail, &mut root, &tower, hard, best);
             if !payout.is_empty() {
                 let name = package
-                    .and_then(|pkg| pkg.record("item_table", "Items", SWEEP_ITEM))
+                    .and_then(|pkg| pkg.record(ITEM_TABLE, ITEMS_CONTAINER, SWEEP_ITEM))
                     .and_then(|record| record.str("Name"))
                     .unwrap_or("常态事务代理卡");
                 for (inst, count) in costs {

@@ -1,7 +1,10 @@
 //! A target reserves all direct costs before looking at recipes, so an ingredient cannot be
 //! double spent on another material or used both as a fee and as a direct upgrade payment.
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use dtnext_rules_core::character;
 use crate::{CharCostItem, WorkshopFormula, char_ops, item::Resource};
 use crate::battle::{self, GOLD_ID};
 
@@ -9,7 +12,7 @@ struct Sources(BTreeMap<String,Vec<String>>);
 
 fn drop_index(package: &Package) -> Sources {
     let mut map = BTreeMap::<String,BTreeSet<(i64,String)>>::new();
-    for (key,row) in package.indexed_records("stage_table","Stages") {
+    for (key,row) in package.indexed_records(STAGE_TABLE,STAGES_CONTAINER) {
         let Ok(id) = std::str::from_utf8(key) else { continue };
         let ap = row.i64("ApCost").unwrap_or(0);
         if row.bool("IsStoryOnly") == Some(true) || ap <= 0 {continue}
@@ -140,14 +143,14 @@ pub fn target(
     state: &mut PlayerState, package: &Package, now: i64, instance: i64,
     formulas: &HashMap<String,WorkshopFormula>,
 ) -> Option<Value> {
-    let operator = char_ops::char_object(state,instance)?;
-    let base = char_ops::char_id_of(&operator)?;
-    let (active,_,profile) = char_ops::active_profile(&operator)?;
+    let operator = character::char_object(state,instance)?;
+    let base = character::char_id_of(&operator)?;
+    let (active,_,profile) = character::active_profile(&operator)?;
     let mut choices = Vec::new();
     if !crate::special_operator::is_special_operator(package,&base) {
-        let phase = char_ops::char_i64(&operator,"evolvePhase").unwrap_or(0);
-        let current = char_ops::char_i64(&operator,"mainSkillLvl").unwrap_or(1).max(1);
-        let limit = package.record("character_table","Characters",&base)
+        let phase = character::char_i64(&operator,"evolvePhase").unwrap_or(0);
+        let current = character::char_i64(&operator,"mainSkillLvl").unwrap_or(1).max(1);
+        let limit = package.record(CHARACTER_TABLE,CHARS_CONTAINER,&base)
             .and_then(|r| r.list("AllSkillLvlup")).map(|v| v.len() as i64 + 1).unwrap_or(1);
         let mut prior = vec![];
         for to in current.saturating_add(1)..=limit.min(20) {

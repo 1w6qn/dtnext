@@ -7,16 +7,18 @@
 //!   已领（兼容数字与布尔标记）幂等；
 //! - getRetroPassReward：按原生待领权限、关联复刻与活动时间校验；缺失权威奖励内容时保留权限。
 use dtnext_data::Package;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{ITEM_CLASS, ITEM_TABLE};
 use dtnext_state::PlayerState;
 
 use crate::grant::RewardBundle;
-use crate::item::{item_type_name, ITEM_TYPE_ENUM};
+use crate::item::item_type_name;
 use crate::{GrantedItem, RuleError};
 
 /// 回溯表名。
-pub const RETRO_TABLE: &str = "retro_table";
+pub use dtnext_rules_core::tables::RETRO_TABLE;
 /// 回溯表根记录类名（顶层标量：InitRetroCoin / RetroCoinPerWeek / RetroUnlockCost 等）。
-pub const RETRO_ROOT_CLASS: &str = "clz_Torappu_RetroStageTable";
+pub use dtnext_rules_core::tables::RETRO_ROOT_CLASS;
 /// 轨迹奖励容器字段。
 pub const RETRO_TRAIL_LIST: &str = "RetroTrailList";
 /// 官方回溯块容器。
@@ -210,7 +212,7 @@ fn trail_stages(package: &Package, retro_id: &str) -> Vec<String> {
 /// 唯一物品上限。该标量字典必须遍历根向量，不能把索引偏移当成记录或整数值。
 fn unique_item_cap(package: &Package, item_id: &str) -> Option<i64> {
     let list = package
-        .root_record("item_table", "clz_Torappu_InventoryData")?
+        .root_record(ITEM_TABLE, ITEM_CLASS)?
         .list("UniqueInfo")?;
     for index in 0..list.len() {
         let Some(record) = list.table(index) else {
@@ -248,7 +250,7 @@ fn trail_reward_bundles(
         "CHAR_SKIN" if flag(state, &["skin", "characterSkins", &reward.id]) => return Vec::new(),
         "UNI_COLLECTION" => {
             let Some(list) = package
-                .record("item_table", "UniCollectionInfo", &reward.id)
+                .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
                 .and_then(|record| record.list("UniqueItem"))
             else {
                 return Vec::new();

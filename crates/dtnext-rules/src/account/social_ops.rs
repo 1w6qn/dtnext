@@ -3,14 +3,18 @@
 use std::collections::HashSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE,
+    PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
+};
+use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
 /// 名片勋章板模板表与根类（medal_table 顶层是 MedalData：MedalList + MedalTypeData）。
-pub const MEDAL_TABLE: &str = "medal_table";
-pub const MEDAL_ROOT_CLASS: &str = "clz_Torappu_MedalData";
+pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CLASS as MEDAL_ROOT_CLASS};
 
 /// 名片勋章板允许的类型（客户端 NameCardMedalType）。
 const MEDAL_BOARD_TYPES: [&str; 3] = ["EMPTY", "CUSTOM", "TEMPLATE"];
@@ -138,7 +142,7 @@ fn validate_assist_selection(
     let validate_template = |template: &str| -> Result<(), RuleError> {
         if let Some(package) = package {
             let legal = package
-                .record("char_patch_table", "Infos", char_id)
+                .record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
                 .and_then(|record| record.list("TmplIds"))
                 .is_some_and(|ids| (0..ids.len()).any(|index| ids.str(index) == Some(template)));
             if !legal {
@@ -159,7 +163,7 @@ fn validate_assist_selection(
     if let Some(template) = current_template {
         validate_template(template)?;
         if let Some(package) = package {
-            if !crate::char_ops::template_unlocked(state, package, template) {
+            if !dtnext_rules_core::character::template_unlocked(state, package, template) {
                 return Err(RuleError::bad_request(format!(
                     "助战职业模板尚未解锁: {template}"
                 )));
@@ -222,9 +226,9 @@ fn validate_assist_options(
         }
         if let Some(package) = package {
             let definition = if template == char_id {
-                package.record("character_table", "Characters", char_id)
+                package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
             } else {
-                package.record("char_patch_table", "PatchChars", template)
+                package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template)
             };
             let skill_definition = definition
                 .and_then(|definition| definition.list("Skills"))
@@ -257,7 +261,7 @@ fn validate_assist_options(
         }
         if let Some(package) = package {
             let equip = package
-                .record("uniequip_table", "EquipDict", equip_id)
+                .record(UNIEQUIP_TABLE, "EquipDict", equip_id)
                 .ok_or_else(|| RuleError::bad_request("助战模组不存在"))?;
             let equip_template = equip
                 .str("TmplId")
@@ -273,7 +277,7 @@ fn validate_assist_options(
 
 fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
     let parsed = package
-        .and_then(|package| package.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
+        .and_then(|package| package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS))
         .and_then(|root| root.list("FriendAssistRarityLimit"))
         .map(|list| {
             (0..list.len())
@@ -291,7 +295,7 @@ fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
 /// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
 fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
     package
-        .record("character_table", "Characters", char_id)
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
         .and_then(|record| record.i64("Rarity"))
         .unwrap_or(0)
 }

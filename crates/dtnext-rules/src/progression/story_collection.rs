@@ -1,6 +1,8 @@
 //! 故事集活动的开放窗口、关卡代币和客户端状态。
 
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
@@ -11,8 +13,6 @@ use crate::RuleError;
 
 pub mod legacy;
 
-const TABLE: &str = "activity_table";
-const ROOT: &str = "clz_Torappu_ActivityTable";
 const TYPE: &str = "MINISTORY";
 const DISPLAY_TYPE: &str = "enum__Torappu_ActivityDisplayType";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -96,8 +96,8 @@ pub(crate) fn stage_gate(package: &Package, stage: &str, now: i64) -> Option<boo
 fn stage_in_window(package: &Package, stage: &str, now: i64) -> bool {
     package
         .record(
-            battle::STAGE_TABLE,
-            battle::STAGE_VALID_INFO_CONTAINER,
+            STAGE_TABLE,
+            STAGE_VALID_INFO_CONTAINER,
             stage,
         )
         .is_none_or(|window| {
@@ -256,7 +256,7 @@ pub(crate) fn seed_stages(
 ) -> Result<(), RuleError> {
     let prefix = format!("{id}_");
     for stage_id in package
-        .keys(battle::STAGE_TABLE, "Stages")
+        .keys(STAGE_TABLE, "Stages")
         .into_iter()
         .flatten()
         .filter(|stage| stage.starts_with(&prefix))
@@ -371,7 +371,7 @@ pub(crate) fn battle_favor<'a>(
     let Some(package) = package else {
         return Vec::new();
     };
-    let Some(record) = package.record(battle::STAGE_TABLE, "Stages", stage) else {
+    let Some(record) = package.record(STAGE_TABLE, "Stages", stage) else {
         return Vec::new();
     };
     let zone = record.str("ZoneId");

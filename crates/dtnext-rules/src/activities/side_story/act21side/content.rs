@@ -2,11 +2,10 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
 
+use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
 use crate::RuleError;
 use crate::grant::RewardBundle;
 
-const ACTIVITY_TABLE: &str = "activity_table";
-const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
 
 pub(super) struct Content<'a> {
     pub areas: BTreeMap<&'a str, Area<'a>>,

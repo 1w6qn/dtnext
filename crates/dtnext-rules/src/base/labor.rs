@@ -5,6 +5,7 @@
 //! 先结算自然充能，兑换超出库存上限时不扣费。
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use dtnext_state::PlayerState;
 
 use crate::RuleError;
@@ -58,7 +59,7 @@ fn load_constants(package: Option<&Package>) -> LaborConstants {
             unlock_level: DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL,
         };
     };
-    let Some(root) = package.root_record("building_data", "clz_Torappu_BuildingData") else {
+    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
         return LaborConstants {
             ratio: DEFAULT_AP_TO_LABOR_RATIO,
             unlock_level: DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL,
@@ -103,7 +104,7 @@ fn control_level(state: &mut PlayerState, completed_only: bool) -> i64 {
 /// 制造和贸易共用无人机协助门槛；正在升级的中枢只计已完工等级。
 pub fn assist_unlocked(state: &mut PlayerState, package: Option<&Package>) -> bool {
     package
-        .and_then(|pkg| pkg.root_record("building_data", "clz_Torappu_BuildingData"))
+        .and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
         .and_then(|root| root.i64("LaborAssistUnlockLevel"))
         .is_some_and(|required| required >= 0 && control_level(state, true) >= required)
 }

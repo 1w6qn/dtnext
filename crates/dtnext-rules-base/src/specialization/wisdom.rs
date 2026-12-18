@@ -1,3 +1,4 @@
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use super::{assistance, is_dispersed, training_rooms, wisdom_points, wisdom_profession, WISDOM_CAP};
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::RuleError;
@@ -30,7 +31,7 @@ pub fn enable_training_wisdom(
 
 pub(super) fn cap(package: &Package) -> i64 {
     package
-        .root_record("building_data", "clz_Torappu_BuildingData")
+        .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
         .and_then(|root| root.i64("TrainingBonusMax"))
         .filter(|v| *v > 0)
         .unwrap_or(WISDOM_CAP)

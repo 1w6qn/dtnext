@@ -6,12 +6,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::item::{item_type_name, Resource};
 use crate::RuleError;
@@ -26,7 +27,7 @@ mod kernel_target;
 #[path = "gacha_audit_rules.rs"]
 mod audit_rules;
 
-pub const GACHA_TABLE: &str = "gacha_table";
+pub use dtnext_rules_core::tables::GACHA_TABLE;
 pub const RULE_TYPE_ENUM: &str = "enum__Torappu_GachaRuleType";
 
 /// 合成玉道具 id（Diamond 抽卡消耗）。
@@ -536,7 +537,7 @@ impl GachaTables {
             }
         }
         let mut limited_coin_end: HashMap<(String, String), i64> = HashMap::new();
-        if let Some(root) = package.root_record("shop_client_table", "clz_Torappu_ShopClientData") {
+        if let Some(root) = package.root_record(SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS) {
             if let Some(list) = root.list("LimitedShopSchedule") {
                 for index in 0..list.len() {
                     if let Some(rec) = list.table(index) {
@@ -2297,7 +2298,7 @@ fn item_cost_v3(package: &Package, id: &str, count: i64) -> Result<Cost, RuleErr
         return Err(RuleError::bad_request("抽卡道具数量必须为正"));
     }
     if package
-        .record("item_table", "Items", id)
+        .record(ITEM_TABLE, ITEMS_CONTAINER, id)
         .and_then(|record| record.i64("ItemType"))
         == Some(94)
     {

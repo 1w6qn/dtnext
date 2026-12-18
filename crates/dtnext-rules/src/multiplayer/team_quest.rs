@@ -6,6 +6,7 @@ pub mod teams;
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -15,7 +16,6 @@ use crate::ext::{ext_get, ext_set};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
 use crate::{GrantedItem, RuleError};
 
-const TABLE: &str = "activity_table";
 const FAMILY: &str = "TEAM_QUEST";
 pub const MAIN_ENTRY: &str = "main_03-08";
 const COOP_GOALS: [[i64; 3]; 9] = [

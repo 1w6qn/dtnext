@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -449,7 +450,7 @@ pub(super) struct Content<'a> {
 impl<'a> Content<'a> {
     pub(super) fn load(package: Option<&'a Package>) -> Result<Self, RuleError> {
         let load = || {
-            let root = package?.root_record("activity_table", "clz_Torappu_ActivityTable")?;
+            let root = package?.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
             let activity = super::configuration(package?)?;
             Some(Self {
                 activity,

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -51,7 +52,7 @@ fn history() -> &'static History {
 }
 
 fn window(package: &Package) -> Option<(i64, i64, i64)> {
-    if let Some(row) = package.record("activity_table", "BasicInfo", ID) {
+    if let Some(row) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID) {
         if package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?) != Some(FAMILY) {
             return None;
         }

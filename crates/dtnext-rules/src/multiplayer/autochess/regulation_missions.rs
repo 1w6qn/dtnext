@@ -1,4 +1,5 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -45,7 +46,7 @@ pub(super) fn settle(
 
 // 任务确认走通用活动入口，直接按业务时间定位当期奖励，避免重建完整棋局目录。
 fn open_season(package: &Package, now: i64) -> Option<Record<'_>> {
-    let root = package.root_record("activity_table", "clz_Torappu_ActivityTable")?;
+    let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
     let version = root
         .table("AutoChessData")?
         .records("VersionInfoDict")

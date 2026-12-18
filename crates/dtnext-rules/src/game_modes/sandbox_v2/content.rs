@@ -1,11 +1,11 @@
+use dtnext_rules_core::tables::SANDBOX_ITEM_TYPE as ITEM_TYPE;
+use dtnext_rules_core::tables::SANDBOX_TABLE as TABLE;
 use anyhow::{Context as _, Result};
 use dtnext_data::Package;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-const TABLE: &str = "sandbox_perm_table";
 const ROOT: &str = "clz_Torappu_SandboxPermTable";
-const ITEM_TYPE: &str = "enum__Torappu_SandboxPermItemType";
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

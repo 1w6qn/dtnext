@@ -1,4 +1,4 @@
-pub use dtnext_rules_core::ext::*;
+use dtnext_rules_core::ext::ext_set;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -17,7 +17,7 @@ fn move_value(state: &mut PlayerState, from: &[&str], to: &[&str]) -> bool {
 }
 
 /// 将业务分区中的旧扩展键移入 `dnExt`，返回本次迁移的键数。
-pub fn migrate(state: &mut PlayerState) -> usize {
+pub fn migrate_extensions(state: &mut PlayerState) -> usize {
     let mut moved = 0usize;
 
     // 战斗凭证 / 最近一局 / 回放（battle 内核，campaignV2、quest、rune、悖论模拟共用）。

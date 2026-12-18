@@ -9,6 +9,9 @@ pub use v2::{buy_v2, refresh_v2_progress};
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, SKINS_CONTAINER, SKIN_TABLE};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde::de::{MapAccess, Visitor};
 use serde::Deserialize;
@@ -357,7 +360,7 @@ impl Good {
     fn to_json(&self, package: &Package, season_id: &str, v2: bool, index: usize) -> Value {
         let rarity = self.rarity.clone().unwrap_or_else(|| {
             package
-                .record("item_table", "Items", &self.item.id)
+                .record(ITEM_TABLE, ITEMS_CONTAINER, &self.item.id)
                 .and_then(|item| item.i64("Rarity"))
                 .and_then(|value| package.enum_name("enum__Torappu_ItemRarity", value))
                 .unwrap_or("TIER_1")
@@ -393,13 +396,13 @@ impl Item {
     fn supported(&self, package: &Package) -> bool {
         match self.ty.as_str() {
             "CHAR" => package
-                .record("character_table", "Characters", &self.id)
+                .record(CHARACTER_TABLE, CHARS_CONTAINER, &self.id)
                 .is_some(),
             "CHAR_SKIN" => package
-                .record("skin_table", "CharSkins", &self.id)
+                .record(SKIN_TABLE, SKINS_CONTAINER, &self.id)
                 .is_some(),
             "FURN" => package
-                .root_record("building_data", "clz_Torappu_BuildingData")
+                .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
                 .and_then(|root| root.table("CustomData"))
                 .and_then(|custom| custom.list("Furnitures"))
                 .is_some_and(|list| {
@@ -414,9 +417,9 @@ impl Item {
                 || crate::item::status_field(ty).is_some() =>
             {
                 package
-                    .record("item_table", "Items", &self.id)
+                    .record(ITEM_TABLE, ITEMS_CONTAINER, &self.id)
                     .and_then(|item| item.i64("ItemType"))
-                    .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                    .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
                     == Some(ty)
             }
             _ => false,

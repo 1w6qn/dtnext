@@ -21,14 +21,11 @@ use crate::{GrantedItem, RuleError};
 /// 异格任务表 / 密录表 / 勋章表 / 信赖表。
 pub const CHAR_META_TABLE: &str = "char_meta_table";
 pub const CHAR_META_CLASS: &str = "clz_Torappu_CharMetaTable";
-pub const HANDBOOK_TABLE: &str = "handbook_info_table";
-pub const HANDBOOK_CLASS: &str = "clz_Torappu_HandbookInfoTable";
-pub const MEDAL_TABLE: &str = "medal_table";
-pub const MEDAL_CLASS: &str = "clz_Torappu_MedalData";
+pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, HANDBOOK_CLASS, MEDAL_TABLE, MEDAL_CLASS};
 pub use super::favor::{FAVOR_CLASS, FAVOR_TABLE};
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub const MISSION_COND_ENUM: &str = "enum__Torappu_SpCharMissionCondType";
-pub const UNLOCK_TYPE_ENUM: &str = "enum__Torappu_DataUnlockType";
+pub use dtnext_rules_core::tables::DATA_UNLOCK_TYPE_ENUM as UNLOCK_TYPE_ENUM;
 pub const CHAR_STORY_UNLOCK_TEMPLATE: &str = "CharStoryUnlock";
 
 /// 异格任务领奖结果。

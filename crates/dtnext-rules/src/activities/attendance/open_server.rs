@@ -39,7 +39,7 @@ pub const DATA_MAP_FIELD: &str = "DataMap";
 pub const CHAIN_LOGIN_CONTAINER: &str = "ChainLoginData";
 pub const CHECKIN_CONTAINER: &str = "CheckInData";
 /// 物品类型枚举。
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 /// 连签天数（ChainLoginData 0..6，第 7 档下标 6 为终奖）。
 pub const CHAIN_DAYS: usize = 7;
 /// 累计签到档位（CheckInData 0..13）。

@@ -1,22 +1,22 @@
 //! 干员升级、精英化与直升券。业务拒绝时仍返回 2xx 和空增量。
 use dtnext_data::Package;
-pub(crate) use dtnext_rules_core::character::official_skills;
 pub use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::character::{
+    official_skills, char_i64, char_id_of, char_object, cost_items, costs_affordable, pay_costs,
+    set_char_value, CharCostItem, CHARACTER_TABLE, CHARS_CONTAINER,
+};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::char_ops::{
-    char_i64, char_id_of, char_object, cost_items, costs_affordable, merge_costs, pay_costs,
-    set_char_value, CharCostItem, CHARACTER_TABLE, CHARS_CONTAINER, ITEM_TYPE_ENUM,
-};
+use crate::char_ops::merge_costs;
 use crate::equip::catalog::{char_equips, EquipInfo};
 use crate::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
 pub(crate) const AMIYA_CASTER: &str = "char_002_amiya";
 
-pub const ITEM_TABLE: &str = "item_table";
-pub const ITEMS_CONTAINER: &str = "Items";
+pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
 pub const EXP_ITEMS_CONTAINER: &str = "ExpItems";
 pub const GOLD_ITEM: &str = "4001";
 pub const GOLD_TYPE: &str = "GOLD";
@@ -825,7 +825,7 @@ pub fn upgrade_specialized_skill_use_item(
     ) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    let Some((_, template, profile)) = crate::char_ops::active_profile(&char) else {
+    let Some((_, template, profile)) = dtnext_rules_core::character::active_profile(&char) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
     let mut skills = profile
@@ -859,7 +859,7 @@ pub fn upgrade_specialized_skill_use_item(
     skill.insert("state".to_string(), json!(0));
     skill.insert("completeUpgradeTime".to_string(), json!(-1));
     crate::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
-    crate::char_ops::set_profile_value(
+    dtnext_rules_core::character::set_profile_value(
         state,
         char_inst_id,
         &char,

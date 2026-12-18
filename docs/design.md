@@ -143,7 +143,7 @@
 
 | 规则包 | 具体边界 |
 |---|---|
-| [dtnext-rules-core](../crates/dtnext-rules-core/src/lib.rs) | 共享错误和奖励类型、时间边界、确定性随机数、战报解析、干员数据查询及 `dnExt` 访问。共用的状态变更包括物品扣款、干员养成、信赖、任务推进、勋章累计和回流进度。奖励的实际发放、业务存档迁移留在上层。 |
+| [dtnext-rules-core](../crates/dtnext-rules-core/src/lib.rs) | 共享错误和奖励类型、时间边界、确定性随机数、[共用表键](../crates/dtnext-rules-core/src/tables.rs)、战报解析、[编队槽位解析](../crates/dtnext-rules-core/src/squad.rs)、干员数据查询及 `dnExt` 访问。共用的状态变更包括物品扣款、干员养成、信赖、任务推进、勋章累计和回流进度。玩法负责校验编队资格、选择抽样方式与种子。奖励的实际发放、[业务存档迁移](../crates/dtnext-rules/src/extension_migration.rs)留在上层。 |
 | [dtnext-rules-base](../crates/dtnext-rules-base/src/lib.rs) | 基建设施、技能、房间速度、心情、[时间推进](../crates/dtnext-rules-base/src/accrue/elapsed.rs)、换班和产出结算。需要跨领域发奖的回收操作由[服务端入口](../crates/dtnext-rules/src/base/recycle.rs)传入发奖逻辑。 |
 | [dtnext-rules-rlv2](../crates/dtnext-rules-rlv2/src/rlv2.rs) | 集成战略各阶段及主题规则。[入口](../crates/dtnext-rules/src/rlv2.rs)将内容包与奖励、收集活动、勋章和任务操作一起传入。跨域操作同步使用当前候选玩家，失败随本次操作丢弃。 |
 

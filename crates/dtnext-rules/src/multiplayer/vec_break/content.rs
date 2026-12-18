@@ -2,13 +2,13 @@ use dtnext_data::record::{key_values, strings};
 use std::sync::OnceLock;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde::Deserialize;
 
 use crate::grant::RewardBundle;
 
 use super::Version;
 
-const TABLE: &str = "activity_table";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StageKind {

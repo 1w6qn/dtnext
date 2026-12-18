@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::currency::ShopCoin;
@@ -176,7 +177,7 @@ fn roll_fragments(
         _ => return,
     };
     let Some(entries) = package
-        .record("activity_table", "StageRewardsData", edition)
+        .record(ACTIVITY_TABLE, "StageRewardsData", edition)
         .and_then(|row| row.list("StageRewardsDict"))
         .and_then(|rows| {
             (0..rows.len())

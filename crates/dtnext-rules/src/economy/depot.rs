@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -20,10 +22,9 @@ mod material_vouchers;
 
 
 /// 物品表/容器。
-pub const ITEM_TABLE: &str = "item_table";
-pub const ITEMS_CONTAINER: &str = "Items";
+pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
 /// 满潜能凭证反查表（charId -> ItemId）。
-pub const FULL_POTENTIAL_CONTAINER: &str = "FullPotentialCharacters";
+pub use dtnext_rules_core::tables::FULL_POTENTIAL_CONTAINER;
 /// 满潜能凭证的道具类型名；仍必须按 FullPotentialCharacters 绑定干员。
 pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
 pub(crate) const ARKODC_SUPPLY_PACK: &str = "randomMaterial_act53side";
@@ -313,8 +314,8 @@ fn real_type(package: &Package, id: &str) -> Option<String> {
     item_type_name(package, id).or_else(|| {
         package
             .record(
-                crate::char_ops::CHARACTER_TABLE,
-                crate::char_ops::CHARS_CONTAINER,
+                CHARACTER_TABLE,
+                CHARS_CONTAINER,
                 id,
             )
             .map(|_| "CHAR".to_string())
@@ -570,7 +571,7 @@ fn expand_reward(
             real_type(package, id).ok_or_else(|| RuleError::bad_request("收藏包物品不存在"))?;
         let declared_type = row
             .i64("Type")
-            .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value));
+            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
         if declared_type != Some(ty.as_str()) {
             return Err(RuleError::bad_request("凭证奖励包内容类型不匹配"));
         }
@@ -1254,8 +1255,8 @@ pub fn use_full_potential(
         return Ok(false);
     };
     let Some(record) = package.record(
-        crate::char_ops::CHARACTER_TABLE,
-        crate::char_ops::CHARS_CONTAINER,
+        CHARACTER_TABLE,
+        CHARS_CONTAINER,
         &char_id,
     ) else {
         return Ok(false);

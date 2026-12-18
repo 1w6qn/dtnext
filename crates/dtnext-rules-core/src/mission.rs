@@ -23,8 +23,7 @@ pub use events::*;
 
 pub const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
 pub const MISSION_TABLE: &str = "mission_table";
-pub const ACTIVITY_TABLE: &str = "activity_table";
-pub const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
+pub use crate::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
 const ACTIVITY_MISSION_FIELD: &str = "MissionData";
 pub const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
 const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";

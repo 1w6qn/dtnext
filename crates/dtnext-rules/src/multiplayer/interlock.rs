@@ -13,7 +13,8 @@ use crate::battle::{
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards_with_chars, GrantOutcome, RewardBundle};
-use crate::{quest, RuleError};
+use crate::RuleError;
+use dtnext_rules_core::squad;
 
 pub const ID: &str = "act1lock";
 pub use content::MAIN_ENTRY;
@@ -328,7 +329,7 @@ pub fn set_squad(
     let reserved = reserved(state, &activity, stage_id);
     let mut seen = BTreeSet::new();
     let mut squad = Vec::new();
-    for slot in quest::parse_slots(slots)? {
+    for slot in squad::parse_slots(slots)? {
         let Some(slot) = slot.filter(|slot| slot.char_inst_id != 0) else {
             squad.push(Value::Null);
             continue;
@@ -337,7 +338,7 @@ pub fn set_squad(
         if !owned(state, inst) || reserved.contains(&inst) || !seen.insert(inst) {
             return Err(RuleError::bad_request("联锁竞赛编队包含不可用干员"));
         }
-        squad.push(quest::slot_json(&slot));
+        squad.push(squad::slot_json(&slot));
     }
     ensure_save(state)?;
     state.set_value(&squad_path(stage_id), json!(squad))?;

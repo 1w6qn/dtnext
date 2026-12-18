@@ -151,11 +151,7 @@ impl Run<'_> {
     }
 
     fn sample(&mut self, len: usize) -> usize {
-        self.meta.rng = self.meta.rng.wrapping_add(0x9e3779b97f4a7c15);
-        let mut hash = self.meta.rng;
-        hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d049bb133111eb);
-        ((hash ^ (hash >> 31)) % len as u64) as usize
+        (crate::random::next_u64(&mut self.meta.rng) % len as u64) as usize
     }
 
     fn choose<T>(&mut self, mut pool: Vec<T>, count: usize) -> Vec<T> {

@@ -2,6 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, RwLock, Weak};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+};
+use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -81,9 +85,9 @@ pub(crate) fn profile<'a>(character: &'a Value, template: &str) -> Option<&'a Va
 
 pub(crate) fn definition<'a>(package: &'a Package, char_id: &str, template: &str) -> Option<Record<'a>> {
     if template.is_empty() || template == char_id {
-        package.record("character_table", "Characters", char_id)
+        package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
     } else {
-        package.record("char_patch_table", "PatchChars", template)
+        package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template)
     }
 }
 
@@ -172,7 +176,7 @@ fn equip_allowed(package: &Package, slot: &Value, equip_id: &str, owned: &Roster
     if equip_id.is_empty() {
         return true;
     }
-    let Some(equip) = package.record("uniequip_table", "EquipDict", equip_id) else {
+    let Some(equip) = package.record(UNIEQUIP_TABLE, "EquipDict", equip_id) else {
         return false;
     };
     let char_id = text(slot, "charId");
@@ -437,7 +441,7 @@ pub fn system_assist_candidate(
         ("level".to_owned(), json!(level)),
     ]);
     let visual_template = if template.is_empty() { char_id } else { template };
-    let Some(profile) = crate::char_ops::initial_template_profile(
+    let Some(profile) = dtnext_rules_core::character::initial_template_profile(
         package, &base_profile, char_id, visual_template,
     ) else { return Ok(Value::Null) };
     let properties = Value::Object(profile);

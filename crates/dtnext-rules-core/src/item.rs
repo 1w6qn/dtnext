@@ -1,3 +1,4 @@
+use crate::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_data::Package;
 use dtnext_state::{PlayerState, WalletCurrency};
 use crate::RuleError;
@@ -70,7 +71,7 @@ fn insufficient(name: &str) -> RuleError {
 /// 物品类型名 + 显示名（item_table.Items 缺失 → 400）。
 pub fn item_meta(pkg: &Package, item_id: &str) -> Result<(String, String), RuleError> {
     let rec = pkg
-        .record("item_table", "Items", item_id)
+        .record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
         .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
     let ty = rec.i64("ItemType").unwrap_or(0);
     let name = rec.str("Name").unwrap_or(item_id).to_string();
@@ -222,7 +223,7 @@ pub fn debit_gold(
 
 /// 内容包 → 物品类型名（诊断/测试用）。
 pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
-    let rec = pkg.record("item_table", "Items", item_id)?;
+    let rec = pkg.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
     let ty = rec.i64("ItemType").unwrap_or(0);
     pkg.enum_name(ITEM_TYPE_ENUM, ty).map(|s| s.to_string())
 }

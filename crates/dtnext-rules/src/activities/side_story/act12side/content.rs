@@ -1,5 +1,6 @@
 use dtnext_data::{Package, Record};
 
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::RuleError;
 use crate::grant::RewardBundle;
 
@@ -10,7 +11,6 @@ pub(super) const IDS: [&str; 2] = [ORIGINAL, RERUN];
 pub(super) const MAIN_ENTRY: &str = "main_01-10";
 pub(super) const CHARMS: &str = "charm_table";
 pub(super) const CHARM_LIST: &str = "CharmList";
-const TABLE: &str = "activity_table";
 
 pub(super) struct Window<'a> {
     pub start: i64,

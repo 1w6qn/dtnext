@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -148,8 +149,8 @@ impl ShopRewards {
             ("HOME_THEME", "tm_mainline_1") if self.activity == EP15 && reward.count == 1 => {
                 let themes = package
                     .root_record(
-                        crate::business_card::DISPLAY_META_TABLE,
-                        crate::business_card::DISPLAY_META_CLASS,
+                        DISPLAY_META_TABLE,
+                        DISPLAY_META_CLASS,
                     )
                     .and_then(|root| root.table("HomeBackgroundData"))
                     .and_then(|root| root.list("ThemeList"));
@@ -190,7 +191,7 @@ impl ShopRewards {
             _ => return Ok(None),
         };
         let valid_ap_sample = package
-            .record("item_table", "ApSupplies", AP_SAMPLE)
+            .record(ITEM_TABLE, "ApSupplies", AP_SAMPLE)
             .is_some_and(|supply| {
                 supply.bool("HasTs") == Some(true) && supply.i64("Ap").is_some_and(|ap| ap > 0)
             });

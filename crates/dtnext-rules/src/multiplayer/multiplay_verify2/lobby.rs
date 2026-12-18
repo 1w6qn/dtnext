@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{template_unlocked, CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{RuleError, char_ops, ext, multiplay_v3::collection::valid_slot_choice};
+use crate::{RuleError, ext, multiplay_v3::collection::valid_slot_choice};
 
 use super::{
     Action, EXT, ROOT, battle,
@@ -55,7 +56,7 @@ pub(super) fn set_squads(
                 &character["tmpl"][template]
             };
             if !form.is_object()
-                || (!template.is_empty() && !char_ops::template_unlocked(state, package, template))
+                || (!template.is_empty() && !template_unlocked(state, package, template))
                 || !valid_slot_choice(slot, form)
             {
                 return Err(RuleError::bad_request(
@@ -71,7 +72,7 @@ pub(super) fn set_squads(
                     let owned = &character["tmpl"][id];
                     if !choice.is_object()
                         || !owned.is_object()
-                        || !char_ops::template_unlocked(state, package, id)
+                        || !template_unlocked(state, package, id)
                         || !valid_slot_choice(choice, owned)
                     {
                         return Err(RuleError::bad_request(
@@ -225,7 +226,7 @@ pub(super) fn banned(state: &mut PlayerState, now: i64) -> bool {
 
 fn temporary_operators(package: &Package, data: &Content) -> Value {
     let chars: BTreeMap<_, _> = data.temp_char_data_list.iter().enumerate().filter_map(|(index, config)| {
-        let row = package.record(char_ops::CHARACTER_TABLE, char_ops::CHARS_CONTAINER, &config.char_id)?;
+        let row = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &config.char_id)?;
         let skills = row.list("Skills").map_or(0, |skills| skills.len());
         let phase = config.evolve_phase.strip_prefix("PHASE_")?.parse::<i64>().ok()?;
         let instance = 1_000_000 + index;

@@ -8,6 +8,8 @@
 
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::tables::ITEM_TABLE;
 use dtnext_state::PlayerState;
 
 use crate::RuleError;
@@ -97,7 +99,7 @@ fn apply_use_item(
     check_consumable_expiry(state, &req.item_id, req.inst_id.as_deref(), now)?;
     if ap_grant > 0 {
         let threshold = pkg
-            .root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
             .and_then(|record| record.i64("ApBuyThreshold"))
             .filter(|threshold| *threshold > 0)
             .ok_or_else(|| RuleError::bad_request("该物品无法使用（缺少理智上限配置）"))?;
@@ -196,12 +198,12 @@ pub fn grant_ap(state: &mut PlayerState, now: i64, qty: i64) -> Result<i64, Rule
 
 /// 客户端仓库说明：有期限的药剂到期后自动使用，兑换理智不超过上限。
 pub(crate) fn auto_use_expired_ap(state: &mut PlayerState, package: &Package, now: i64) -> Result<bool, RuleError> {
-    let Some(limit) = package.root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+    let Some(limit) = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|row| row.i64("ApBuyThreshold")).filter(|&limit| limit > 0) else { return Ok(false) };
     let mut used = false;
     let mut amount = 0i64;
     for id in state.object_keys(&["consumable"]).unwrap_or_default() {
-        let Some(ap) = package.record("item_table", "ApSupplies", &id)
+        let Some(ap) = package.record(ITEM_TABLE, "ApSupplies", &id)
             .filter(|row| row.bool("HasTs") == Some(true))
             .and_then(|row| row.i64("Ap")).filter(|&ap| ap > 0) else { continue };
         for inst in state.object_keys(&["consumable", &id]).unwrap_or_default() {
@@ -299,7 +301,7 @@ fn pack_content(
         return Err(RuleError::bad_request("数量必须为正整数"));
     }
     let list = pkg
-        .record("item_table", "ItemPackInfos", item_id)
+        .record(ITEM_TABLE, "ItemPackInfos", item_id)
         .and_then(|pack| pack.list("Content"))
         .filter(|list| !list.is_empty())
         .ok_or_else(invalid)?;
@@ -337,7 +339,7 @@ fn pack_content(
 
 /// AP_SUPPLY 对应理智数额（item_table.ApSupplies[itemId].ap）。
 fn ap_supply_value(pkg: &Package, item_id: &str) -> Option<i64> {
-    pkg.record("item_table", "ApSupplies", item_id)?.i64("Ap")
+    pkg.record(ITEM_TABLE, "ApSupplies", item_id)?.i64("Ap")
 }
 
 /// 修正后的礼包内容（份数倍乘后），供响应/测试断言。

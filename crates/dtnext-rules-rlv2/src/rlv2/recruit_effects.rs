@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::RARITY_ENUM;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -13,7 +14,6 @@ use dtnext_rules_core::random::SeededRng;
 
 use super::{RelicBuff, relic_buffs, rng_below, rng_chance, seed};
 
-const RARITY_ENUM: &str = "enum__Torappu_RarityRank";
 const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionID";
 const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
 

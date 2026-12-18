@@ -15,7 +15,9 @@ pub mod report;
 pub mod reset;
 pub mod reward;
 pub mod special_operator;
+pub mod squad;
 pub mod stage;
+pub mod tables;
 
 /// 启动时装配的单个配置分区，键已去掉分区前缀。
 pub type ConfigBlobs = std::collections::BTreeMap<String, Vec<u8>>;

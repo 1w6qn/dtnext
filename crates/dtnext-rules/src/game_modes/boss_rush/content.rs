@@ -1,10 +1,10 @@
 pub(super) use dtnext_data::record::{rows, strings};
 use dtnext_data::{Package, Record};
 
+use dtnext_rules_core::tables::ACTIVITY_CLASS as ROOT;
 use crate::grant::RewardBundle;
 
-pub(super) const TABLE: &str = "activity_table";
-const ROOT: &str = "clz_Torappu_ActivityTable";
+pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
 pub(super) struct Season<'a> {
     pub id: &'a str,

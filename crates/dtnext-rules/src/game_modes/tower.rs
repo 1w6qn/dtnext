@@ -9,6 +9,9 @@ use roster::{begin_halftime, refresh_owned_cards};
 pub use roster::{init_card, recruit};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{TOWER_TABLE, UNIEQUIP_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -19,7 +22,6 @@ use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::item::{grant, GrantedItem, Resource};
 use crate::RuleError;
 
-const TOWER_TABLE: &str = "climb_tower_table";
 const TOWER_CLASS: &str = "clz_Torappu_ClimbTowerTable";
 const TOWERS: &str = "Towers";
 const LEVELS: &str = "Levels";
@@ -29,11 +31,7 @@ const TACTICAL_BUFFS: &str = "TacticalBuffs";
 const SEASON_INFOS: &str = "SeasonInfos";
 const MISSION_DATA: &str = "MissionData";
 const MISSION_GROUP: &str = "MissionGroup";
-const UNIEQUIP_TABLE: &str = "uniequip_table";
 const EQUIP_DICT: &str = "EquipDict";
-const CHARACTER_TABLE: &str = "character_table";
-const CHARS_CONTAINER: &str = "Characters";
-const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
 
 /// 开战写入、结算消费的凭证位于 `dnExt.tower.pending`。
 const PENDING_BATTLE: &str = "pending";

@@ -1,3 +1,4 @@
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{
     ensure_active, flag, number, record_ap, rift_dialogue, roll, story, unlock_node, Context,
     MAIN_LAYOUT,
@@ -289,7 +290,7 @@ pub(super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Result<Value>
                 .context("invalid expedition operator record")?;
             let char_data = ctx
                 .package
-                .record("character_table", "Characters", char_id)
+                .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
                 .context("missing expedition operator content")?;
             let profession = char_data.i64("Profession").unwrap_or_default();
             ensure!(

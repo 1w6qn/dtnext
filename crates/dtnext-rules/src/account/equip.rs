@@ -8,16 +8,16 @@ use std::collections::BTreeMap;
 use catalog::EquipInfo;
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{
+    char_i64, char_id_of, char_key, char_object, cost_items, costs_affordable, pay_costs,
+    set_char_value, template_unlocked, CharCostItem, CHAR_PATCH_TABLE,
+};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::char_ops::{
-    char_i64, char_id_of, char_key, char_object, cost_items, costs_affordable, merge_costs,
-    pay_costs, set_char_value, template_unlocked, CharCostItem,
-};
+use crate::char_ops::merge_costs;
 use crate::RuleError;
 
-const CHAR_PATCH_TABLE: &str = "char_patch_table";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipOutcome {

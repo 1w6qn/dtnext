@@ -3,6 +3,8 @@
 //! 信用奖励取自 clue_data。跨玩家赠送由外层协调双方提交与投递。
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::tables::CLUE_ROOT_CLASS;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,8 +23,7 @@ pub use tendency::{
 };
 
 /// clue_data 表名与根记录类名。
-pub const CLUE_TABLE: &str = "clue_data";
-const CLUE_ROOT_CLASS: &str = "clz_Torappu_MeetingClueData";
+pub use dtnext_rules_core::tables::CLUE_TABLE;
 
 /// 缺表/缺字段时的官方缺省值（与 clue_data.json 实测一致）。
 const DEFAULT_INVENTORY_LIMIT: i64 = 10;
@@ -323,7 +324,7 @@ fn local_day(now: i64) -> i64 {
 /// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
 fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
     package
-        .record("character_table", "Characters", char_id)
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
         .and_then(|record| record.i64("Rarity"))
         .unwrap_or(0)
 }

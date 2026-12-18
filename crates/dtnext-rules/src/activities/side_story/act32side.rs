@@ -1,3 +1,4 @@
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::{Package, Record};
@@ -21,7 +22,6 @@ pub(crate) const FAVOR: [&str; 4] = [
     "char_4124_iana",
     "char_4126_fuze",
 ];
-const TABLE: &str = "activity_table";
 const DOMAIN: &[&str] = &["templateTrap", "domains", ID];
 const SHOP_COIN: &[&str] = &["tshop", SHOP, "coin"];
 const ACTIVITY_COIN: &[&str] = &["activity", TYPE, ID, "coin"];

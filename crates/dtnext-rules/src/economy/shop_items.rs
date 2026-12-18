@@ -3,6 +3,9 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 
 use super::consumable::{self, GrantSource};
@@ -116,14 +119,14 @@ fn consumable_expiry(
     reward: &RewardBundle,
 ) -> Result<i64, RuleError> {
     let item_type = package
-        .record("item_table", "Items", &reward.id)
+        .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
         .and_then(|item| item.i64("ItemType"))
-        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value));
+        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
     if item_type != Some(reward.item_type.as_str()) {
         return Err(RuleError::internal("商店消耗品类型与内容包不一致"));
     }
     let timed_items = package
-        .keys("item_table", "ItemTimeLimit")
+        .keys(ITEM_TABLE, "ItemTimeLimit")
         .ok_or_else(|| RuleError::internal("商店物品期限索引未加载"))?;
     let permanent = verified_permanent_type(&reward.id) == Some(reward.item_type.as_str())
         || (reward.item_type == "VOUCHER_PICK"
@@ -184,7 +187,7 @@ fn plan_reward(
         }
         let package = package.ok_or_else(|| RuleError::internal("商店家具收藏包需要内容包"))?;
         let contents = package
-            .record("item_table", "UniCollectionInfo", &reward.id)
+            .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
             .and_then(|record| record.list("UniqueItem"))
             .filter(|list| !list.is_empty())
             .ok_or_else(|| RuleError::internal("商店家具收藏包内容缺失或为空"))?;
@@ -198,7 +201,7 @@ fn plan_reward(
                 .ok_or_else(|| RuleError::internal("商店家具收藏包物品 ID 缺失"))?;
             let item_type = nested
                 .i64("Type")
-                .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
                 .ok_or_else(|| RuleError::internal("商店家具收藏包奖励类型无效"))?;
             let count = nested
                 .i64("Count")
@@ -232,7 +235,7 @@ fn plan_reward(
             let package = package.ok_or_else(|| RuleError::internal("商店干员奖励需要内容包"))?;
             if reward.count > 8
                 || package
-                    .record("character_table", "Characters", &reward.id)
+                    .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)
                     .is_none()
             {
                 return Err(RuleError::internal("商店干员奖励配置缺失或数量超限"));

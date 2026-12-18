@@ -4,6 +4,7 @@
 //! "简化实现"——不扣任何资源，只把 `event.building` 刷新到下一个 04:00/16:00 重置边界，
 //! 让客户端重新拉取基建事件。这里保持同一行为（202 + delta）。
 
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
 use dtnext_state::PlayerState;
 
@@ -157,7 +158,7 @@ fn solution_comfort(
     if is_dorm {
         let limit = package
             .and_then(|pkg| {
-                pkg.root_record(crate::furniture::BUILDING_TABLE, "clz_Torappu_BuildingData")
+                pkg.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
             })
             .and_then(|row| row.i64("FurniDuplicationLimit"))
             .filter(|limit| *limit > 0)

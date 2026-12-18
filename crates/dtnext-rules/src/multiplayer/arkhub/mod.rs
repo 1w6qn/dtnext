@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, num::NonZeroU32};
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{
+    MEDAL_CONTAINER, MEDAL_TABLE, ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT,
+};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -30,8 +33,6 @@ pub fn pixel_publish_period(now: i64) -> &'static str {
 }
 const PRIVATE: &[&str] = &["dnExt", "arkhub"];
 const MISSIONS: &[&str] = &["mission", "missions", "ACTIVITY"];
-const TABLE: &str = "activity_table";
-const ROOT: &str = "clz_Torappu_ActivityTable";
 
 pub fn configuration(package: &Package) -> Option<dtnext_data::Record<'_>> {
     let root = package.root_record(TABLE, ROOT)?.table("Activity")?;
@@ -146,7 +147,7 @@ pub fn execute(
                 .as_u64()
                 .filter(|n| *n < 4)
                 .ok_or_else(invalid)? as usize;
-            let slots = crate::quest::parse_slots(&args["slots"])?;
+            let slots = dtnext_rules_core::squad::parse_slots(&args["slots"])?;
             if slots.len() > max_slots {
                 return Err(invalid());
             }
@@ -165,7 +166,7 @@ pub fn execute(
                 .iter()
                 .map(|slot| {
                     slot.as_ref()
-                        .map(crate::quest::slot_json)
+                        .map(dtnext_rules_core::squad::slot_json)
                         .unwrap_or(Value::Null)
                 })
                 .collect();
@@ -664,7 +665,7 @@ fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> Result
     ];
     for (id, counter, extra) in counters {
         let Some(params) = package
-            .record(crate::medal::MEDAL_TABLE, crate::medal::MEDAL_CONTAINER, id)
+            .record(MEDAL_TABLE, MEDAL_CONTAINER, id)
             .and_then(|row| row.list("UnlockParam"))
         else {
             continue;

@@ -1,4 +1,6 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -117,7 +119,7 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
                         || current_phase > 0
                             && character
                                 .get_str("charId")
-                                .and_then(|id| package.record("character_table", "Characters", &id))
+                                .and_then(|id| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id))
                                 .and_then(|record| record.list("Phases"))
                                 .is_some_and(|phases| {
                                     (0..(current_phase as usize).min(phases.len())).any(|phase| {
@@ -148,7 +150,7 @@ fn resource_done(state: &mut PlayerState, package: &Package, description: &str) 
             difficulty.is_some_and(|difficulty| {
                 (id.starts_with("wk_") || id.starts_with("pro_"))
                     && package
-                        .record("stage_table", "Stages", id)
+                        .record(STAGE_TABLE, STAGES_CONTAINER, id)
                         .and_then(|stage| stage.i64("DailyStageDifficulty"))
                         == Some(difficulty)
             })

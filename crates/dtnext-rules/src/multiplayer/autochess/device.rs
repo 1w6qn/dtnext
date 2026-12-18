@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use serde_json::Value;
 
 use super::chess_pool::ordinal;
@@ -78,7 +79,7 @@ impl DeviceCatalog {
             })
             .filter_map(|key| {
                 let row = package
-                    .record("character_table", "Characters", key)
+                    .record(CHARACTER_TABLE, CHARS_CONTAINER, key)
                     .or_else(|| package.record("token_table", "Characters", key))?;
                 let phases = row.list("Phases")?;
                 let values = (0..phases.len())

@@ -34,7 +34,6 @@ const BUILDING_TTL_SECONDS: i64 = 15 * 60;
 const FINISHED_TTL_SECONDS: i64 = 24 * 60 * 60;
 // 规程公开规则未给出连续挂机的确切回合数，本服按三个完整休整期判定。
 const IDLE_ROUNDS: u8 = 3;
-pub(super) const MODE_KIND_ENUM: &str = "enum__Torappu_ActAutoChessModeType";
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -359,7 +358,7 @@ pub fn multi_mode(
                 enum_is(
                     package,
                     &season["modeDataDict"][mode]["modeType"],
-                    MODE_KIND_ENUM,
+                    super::super::data::MODE_TYPE_ENUM,
                     "MULTI",
                 )
             })

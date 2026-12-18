@@ -1,3 +1,4 @@
+use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use super::*;
 
 use super::stage::{ap_protect_period, owns_paradox_char, power_score_not_enough};
@@ -200,7 +201,7 @@ pub(super) fn quest_start(
                 return Ok(rejected());
             }
             let record = if options.is_retro && crate::act9d0::uses_shared_stages(package, &stage.stage_id) {
-                package.record("retro_table", "StageList", &stage.stage_id)
+                package.record(RETRO_TABLE, RETRO_STAGE_LIST, &stage.stage_id)
             } else {
                 stage_record_at(package, &stage.stage_id, now)
             };
@@ -402,7 +403,7 @@ fn battle_start_checked(
             .then(|| crate::act9d0::retro_id(package, requested, now))
             .flatten()
             .filter(|id| crate::retro::flag(state, &["retro", "block", id, "open"]))
-            .and_then(|_| package.record("retro_table", "StageList", requested))
+            .and_then(|_| package.record(RETRO_TABLE, RETRO_STAGE_LIST, requested))
             .map(|row| (stage_from_record(package, requested, &row, Some(now)), None))
     } else if crate::act17side::is_stage(requested) {
         resolve_stage(package, requested).map(|stage| (stage, None))

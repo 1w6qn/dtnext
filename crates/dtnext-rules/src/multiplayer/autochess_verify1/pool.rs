@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
@@ -76,7 +77,7 @@ fn equip_available(
     if equip.is_empty() {
         return true;
     }
-    let Some(row) = package.record("uniequip_table", "EquipDict", equip) else {
+    let Some(row) = package.record(UNIEQUIP_TABLE, "EquipDict", equip) else {
         return false;
     };
     let module = &profile["equip"][equip];

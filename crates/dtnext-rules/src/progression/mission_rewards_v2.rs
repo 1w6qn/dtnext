@@ -1,6 +1,7 @@
 //! 任务来源的消耗品有效期与奖励入账。
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
@@ -23,14 +24,14 @@ fn consumable_expiry(
         && reward.id == "EXTERMINATION_AGENT";
     if weekly_ap || daily_agent {
         let item_type = pkg
-            .record("item_table", "Items", &reward.id)
+            .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
             .and_then(|item| item.i64("ItemType"))
             .and_then(|value| pkg.enum_name("enum__Torappu_ItemType", value));
         if item_type != Some(reward.item_type.as_str()) {
             return Err(RuleError::internal("任务消耗品类型与内容包不一致"));
         }
         if weekly_ap {
-            let feature = pkg.record("item_table", "ApSupplies", &reward.id);
+            let feature = pkg.record(ITEM_TABLE, "ApSupplies", &reward.id);
             if !feature.is_some_and(|feature| {
                 feature.bool("HasTs") == Some(true) && feature.i64("Ap").unwrap_or(0) > 0
             }) {

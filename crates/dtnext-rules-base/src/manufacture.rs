@@ -16,10 +16,10 @@ pub fn has_manufacture_reservation(state: &mut PlayerState, slot: &str) -> bool 
 }
 
 /// 制造配方所在表与容器字段（manifest 里的字段名）。
-pub const BUILDING_TABLE: &str = "building_data";
+pub use dtnext_rules_core::tables::BUILDING_TABLE;
 pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
 /// building_data 的根记录类名。
-pub const BUILDING_DATA_CLASS: &str = "clz_Torappu_BuildingData";
+pub use dtnext_rules_core::tables::BUILDING_ROOT_CLASS as BUILDING_DATA_CLASS;
 /// 加速单位（秒/架无人机）缺省值；官方 `building_data.ManufactReduceTimeUnit = 180`。
 pub const DEFAULT_MANUFACT_REDUCE_TIME_UNIT: i64 = 180;
 /// 制造站基础容量所在的房间 bean 与相位字段。

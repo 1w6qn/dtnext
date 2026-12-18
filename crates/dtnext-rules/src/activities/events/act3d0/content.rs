@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_data::{List, Package, Record};
 
 pub(super) use crate::activities::shared::tables::dictionary as dict;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
@@ -173,7 +174,7 @@ pub(super) fn percentages(row: Record<'_>, pool: &str) -> BTreeMap<String, u64> 
 pub(super) fn reward(package: &Package, row: Record<'_>) -> Option<RewardBundle> {
     let id = row.str("Id").filter(|id| !id.is_empty())?;
     let count = row.i64("Count").filter(|&count| count > 0)?;
-    let kind = package.enum_name(crate::item::ITEM_TYPE_ENUM, row.i64("Type")?)?;
+    let kind = package.enum_name(ITEM_TYPE_ENUM, row.i64("Type")?)?;
     Some(RewardBundle::new(id, count, kind))
 }
 

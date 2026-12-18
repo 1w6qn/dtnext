@@ -2,13 +2,15 @@ use std::collections::BTreeSet;
 
 use dtnext_data::record::rows as entries;
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
+use dtnext_rules_core::tables::{
+    BUILDING_TABLE, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE, DISPLAY_META_CLASS,
+    DISPLAY_META_TABLE, MEDAL_CONTAINER, MEDAL_TABLE,
+};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::battle::{HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE};
-use crate::business_card::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
 use crate::grant::{grant_reward, RewardBundle};
-use crate::medal::{MEDAL_CONTAINER, MEDAL_TABLE};
 use crate::RuleError;
 
 fn dict_entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
@@ -84,10 +86,10 @@ fn complete_costumes(
     now: i64,
     owned: &BTreeSet<&str>,
 ) -> Result<(), RuleError> {
-    let mut keys = package.keys("skin_table", "CharSkins").unwrap_or_default();
+    let mut keys = package.keys(SKIN_TABLE, SKINS_CONTAINER).unwrap_or_default();
     keys.sort();
     for id in keys {
-        let Some(skin) = package.record("skin_table", "CharSkins", &id) else {
+        let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, &id) else {
             continue;
         };
         let Some(display) = skin.table("DisplaySkin") else {
@@ -119,7 +121,7 @@ fn complete_furniture(
     now: i64,
 ) -> Result<(), RuleError> {
     let catalog = package
-        .root_record(crate::furniture::BUILDING_TABLE, "clz_Torappu_BuildingData")
+        .root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
         .and_then(|root| root.table("CustomData"))
         .and_then(|data| data.list("Furnitures"));
     for (id, furniture) in dict_entries(catalog) {

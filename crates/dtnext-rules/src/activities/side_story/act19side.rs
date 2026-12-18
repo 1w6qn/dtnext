@@ -3,6 +3,7 @@
 pub(crate) mod drops;
 pub(crate) mod hidden;
 
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -36,7 +37,7 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
     [RERUN, ORIGINAL].into_iter().find(|id| {
-        let Some(basic) = package.record("activity_table", "BasicInfo", id) else {
+        let Some(basic) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id) else {
             return false;
         };
         let start = basic.i64("StartTime").unwrap_or_default();

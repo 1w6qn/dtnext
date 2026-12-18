@@ -1,3 +1,5 @@
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -6,13 +8,11 @@ use dtnext_state::PlayerState;
 
 use crate::activities::shared::milestone::Milestone;
 use crate::grant::RewardBundle;
-use crate::item::ITEM_TYPE_ENUM;
 use crate::RuleError;
 
 use super::market::{Good, Offer};
 use super::{ORIGINAL, RERUN, TYPE};
 
-const TABLE: &str = "activity_table";
 
 fn window(package: &Package, id: &str) -> Option<ActivityWindow> {
     let row = package.record(TABLE, "BasicInfo", id)?;

@@ -1,8 +1,8 @@
 //! 特勤干员任务板、训练与周常任务。
 
+use dtnext_rules_core::tables::SPECIAL_OPERATOR_TABLE;
 use super::*;
 
-const SPECIAL_OPERATOR_TABLE: &str = "special_operator_table";
 const SPECIAL_OPERATOR_CLASS: &str = "clz_Torappu_SpecialOperatorTable";
 const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
 

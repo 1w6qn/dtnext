@@ -24,22 +24,17 @@ pub use definitions::{
     MedalActivity, MedalDef, MedalDefs, SavedMedal, StageList, medal_defs, story_ids,
 };
 
-pub const MEDAL_TABLE: &str = "medal_table";
-pub const MEDAL_CONTAINER: &str = "MedalList";
+pub use crate::tables::{MEDAL_TABLE, MEDAL_CONTAINER};
 pub const FOOTBALL_TEMPLATE: &str = "Act1FootballScores";
-const TOWER_TABLE: &str = "climb_tower_table";
+use crate::tables::{TOWER_TABLE, ACTIVITY_CLASS};
 const TOWER_CONTAINER: &str = "Towers";
 /// 活动表：`activity_table.BasicInfo.<activityId>` 带 `StartTime` / `EndTime`，
 /// 用于判定活动关卡章是否处在活动期间（官服活动章只在活动期按通关事件累加）。
-pub const ACTIVITY_TABLE: &str = "activity_table";
-pub const ACTIVITY_BASIC_INFO: &str = "BasicInfo";
-/// 活动表根类（读 `ZoneToActivity` 映射需要根记录）。
-const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
+pub use crate::tables::{ACTIVITY_TABLE, ACTIVITY_BASIC_INFO};
 /// 区域 → 活动 id 映射（`activity_table.ZoneToActivity`，dict<string,string>）。
 const ACTIVITY_ZONE_MAP: &str = "ZoneToActivity";
 /// 关卡表（取 `Stages[stageId].ZoneId` 反查活动）。
-const STAGE_TABLE: &str = "stage_table";
-const STAGE_CONTAINER: &str = "Stages";
+use crate::stage::{STAGE_TABLE, STAGES_CONTAINER as STAGE_CONTAINER};
 /// 事件侧点亮集合（`dnExt.medal.pendingFinished`）：battleFinish / 干员密录等直写 `fts`
 /// 的路径把新达成 id 记在这里，下一轮 `refresh_medals` 并入 `newly_finished` 后清空，
 /// 供集齐章（空 Template + PreMedalIdList）在「前置章达成事件」上结算。

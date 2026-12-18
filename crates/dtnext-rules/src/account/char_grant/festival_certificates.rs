@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::RARITY_ENUM as RARITY;
 use serde::Deserialize;
 
 use crate::RuleError;
@@ -9,7 +10,6 @@ use crate::RuleError;
 const NAME: &str = "festival-contract-certificates";
 const BUNDLED: &[u8] =
     include_bytes!("../../../../../data/rule-data/festival-contract-certificates.json");
-const RARITY: &str = "enum__Torappu_RarityRank";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

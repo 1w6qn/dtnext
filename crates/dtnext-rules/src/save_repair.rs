@@ -253,7 +253,7 @@ fn repair_completed_training(root: &mut Map<String, Value>) {
         let inst = trainee["charInstId"].as_i64().filter(|id| *id > 0)?.to_string();
         let skill = usize::try_from(trainee["targetSkill"].as_i64()?).ok()?;
         let character = root["troop"]["chars"][&inst].as_object()?;
-        let (_, template, profile) = crate::char_ops::active_profile(character)?;
+        let (_, template, profile) = dtnext_rules_core::character::active_profile(character)?;
         let level = profile.get("skills")?.get(skill)?.get("specializeLevel")?.as_i64()?;
         (level == 3).then(|| (slot.clone(), inst, template, skill))
     }).collect();

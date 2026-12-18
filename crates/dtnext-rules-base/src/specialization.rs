@@ -18,6 +18,7 @@
 //! - `trainee.speed = 1 + room.buff.speed`，`maxPoint` 保留基础秒数；skill
 //!   `completeUpgradeTime = now + ceil(maxPoint/speed)`，换班改变速度后按剩余点数重算 ETA。
 
+use dtnext_rules_core::character::{CHAR_PATCH_TABLE, profession_from_mask, PATCH_CHARS_CONTAINER};
 use serde_json::{Map, Value};
 
 use dtnext_data::Package;
@@ -34,7 +35,6 @@ pub use wisdom::{enable_training_wisdom, training_wisdom_enabled};
 pub(crate) use wisdom::settle_assistance;
 
 pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, PROFESSION_ENUM};
-use dtnext_rules_core::character::{CHAR_PATCH_TABLE, profession_from_mask};
 
 /// 干员职业名（CharacterData.Profession → WARRIOR / PIONEER ...）。
 pub fn char_profession(package: &Package, char_id: &str, bit_mask: bool) -> Option<String> {
@@ -177,7 +177,7 @@ pub fn spec_cond(
         return None;
     }
     let record = package
-        .record("char_patch_table", "PatchChars", char_id)
+        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, char_id)
         .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))?;
     let skills = record.list("Skills")?;
     let skill = skills.table(skill_index as usize)?;
@@ -249,7 +249,7 @@ pub(crate) fn can_select_trainee(
         return false;
     }
     let Some(definitions) = package
-        .record("char_patch_table", "PatchChars", &char_id)
+        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &char_id)
         .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id))
         .and_then(|character| character.list("Skills"))
     else {

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{dungeon, records, *};
 
 #[derive(Deserialize, Serialize)]
@@ -77,8 +78,8 @@ pub(super) fn start(
         }
         let profession = package
             .record(
-                "character_table",
-                "Characters",
+                CHARACTER_TABLE,
+                CHARS_CONTAINER,
                 dungeon::text(&operator["charId"]),
             )
             .and_then(|row| row.i64("Profession"))

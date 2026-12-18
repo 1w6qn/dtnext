@@ -1,6 +1,7 @@
 //! 干员职业、技能、信赖上限与升变形态查询。
 
 use dtnext_data::{List, Package};
+use crate::favor::{FAVOR_CLASS, FAVOR_TABLE};
 use crate::{RuleError, reward::ITEM_TYPE_ENUM};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -10,14 +11,15 @@ pub const CHARS_CONTAINER: &str = "Characters";
 pub const SKIN_TABLE: &str = "skin_table";
 pub const SKINS_CONTAINER: &str = "CharSkins";
 pub const CHAR_PATCH_TABLE: &str = "char_patch_table";
+pub const PATCH_CHARS_CONTAINER: &str = "PatchChars";
 pub const PATCH_INFOS_CONTAINER: &str = "Infos";
 pub const GAME_DATA_TABLE: &str = "gamedata_const";
 pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
+pub const PLAYER_AP_MAP: &str = "PlayerApMap";
+pub const PLAYER_EXP_MAP: &str = "PlayerExpMap";
 
 /// 干员职业枚举（CharacterData.Profession）。
 pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
-const FAVOR_TABLE: &str = "favor_table";
-const FAVOR_ROOT_CLASS: &str = "clz_Torappu_FavorTable";
 /// 信赖上限缺省值（官方 `FavorTable.maxFavor`）。
 pub const DEFAULT_MAX_FAVOR: i64 = 25570;
 
@@ -34,16 +36,19 @@ pub fn assist_char_profession(package: &Package, char_id: &str) -> Option<String
     profession_from_mask(package, record.i64("Profession")?).map(str::to_owned)
 }
 
+/// 自定义 JSON 的基础干员用类别序号，原生记录用单一职业位。
+pub fn record_profession<'a>(package: &'a Package, record: &dtnext_data::Record<'_>) -> Option<&'a str> {
+    let value = record.i64("Profession")?;
+    if record.pos() == 0 {
+        package.enum_name(PROFESSION_ENUM, value)
+    } else {
+        profession_from_mask(package, value)
+    }
+}
+
 pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
     if let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) {
-        let value = record.i64("Profession")?;
-        // 自定义 JSON 的基础干员沿用类别序号。
-        let name = if record.pos() == 0 {
-            package.enum_name(PROFESSION_ENUM, value)
-        } else {
-            profession_from_mask(package, value)
-        };
-        return name.map(str::to_owned);
+        return record_profession(package, &record).map(str::to_owned);
     }
     let patch = package.record(CHAR_PATCH_TABLE, "PatchChars", char_id)?;
     profession_from_mask(package, patch.i64("Profession")?).map(str::to_owned)
@@ -51,7 +56,7 @@ pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
 
 /// 从内容包读信赖上限（缺表/缺字段回退 25570）。
 pub fn load_max_favor(package: &Package) -> i64 {
-    let Some(root) = package.root_record(FAVOR_TABLE, FAVOR_ROOT_CLASS) else {
+    let Some(root) = package.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
         return DEFAULT_MAX_FAVOR;
     };
     root.i64("MaxFavor")
@@ -112,21 +117,22 @@ pub fn char_i64(char: &Map<String, Value>, name: &str) -> Option<i64> {
 }
 
 /// 基础职业也可能保存在 tmpl[charId]，此时写本体字段不会生效。
-pub fn active_profile(char: &Map<String, Value>) -> Option<(String, Option<String>, Map<String, Value>)> {
-    let base = char_id_of(char)?;
+pub fn active_profile_ref(char: &Map<String, Value>) -> Option<(&str, Option<&str>, &Map<String, Value>)> {
+    let base = char.get("charId")?.as_str()?;
     let target = char
         .get("currentTmpl")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
-        .unwrap_or(&base);
-    let templates = char.get("tmpl").and_then(Value::as_object);
-    if let Some(profile) = templates.and_then(|map| map.get(target)) {
-        return Some((target.to_string(), Some(target.to_string()), profile.as_object()?.clone()));
+        .unwrap_or(base);
+    if let Some(profile) = char.get("tmpl").and_then(Value::as_object).and_then(|map| map.get(target)) {
+        return Some((target, Some(target), profile.as_object()?));
     }
-    if target != base {
-        return None;
-    }
-    Some((base, None, char.clone()))
+    (target == base).then_some((base, None, char))
+}
+
+pub fn active_profile(char: &Map<String, Value>) -> Option<(String, Option<String>, Map<String, Value>)> {
+    let (target, template, profile) = active_profile_ref(char)?;
+    Some((target.to_owned(), template.map(str::to_owned), profile.clone()))
 }
 
 /// Buildin*Map 是嵌套的 list_dict，record_list 只支持带类元数据的容器，须从根记录读取。

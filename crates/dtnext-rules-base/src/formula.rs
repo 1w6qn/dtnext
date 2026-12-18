@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use dtnext_data::{Package, Record};
 
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use super::formula_unlock::{RoomRequirement, StageRequirement};
 
 pub struct Fields<C> {
@@ -23,7 +24,7 @@ pub fn load<C, T>(
     build: impl Fn(Fields<C>, Record<'_>) -> T,
 ) -> HashMap<String, T> {
     let mut out = HashMap::new();
-    for (key, row) in package.indexed_records("building_data", field) {
+    for (key, row) in package.indexed_records(BUILDING_TABLE, field) {
         let (Some(id), Some(item)) = (row.str("FormulaId"), row.str("ItemId")) else {
             if let Ok(key) = std::str::from_utf8(key) {
                 tracing::warn!(formula_id = key, "{malformed}");

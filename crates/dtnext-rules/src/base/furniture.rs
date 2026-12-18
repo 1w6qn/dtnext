@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 use anyhow::Result;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -9,8 +10,7 @@ use dtnext_state::PlayerState;
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 
 /// `building_data` 根记录的表名与类名。
-pub const BUILDING_TABLE: &str = "building_data";
-const BUILDING_ROOT_CLASS: &str = "clz_Torappu_BuildingData";
+pub use dtnext_rules_core::tables::BUILDING_TABLE;
 /// 分解产物兜底（参考实现 `processedProductId ?? "30012"` / `processedProductCount ?? 2`）。
 pub const DEFAULT_PRODUCT_ID: &str = "30012";
 pub const DEFAULT_PRODUCT_COUNT: i64 = 2;

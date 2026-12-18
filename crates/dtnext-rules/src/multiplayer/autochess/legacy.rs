@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -704,7 +705,7 @@ pub(crate) fn confirm_missions(
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     let rewarding = package
-        .record("activity_table", "BasicInfo", activity)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
         .is_some_and(|row| {
             matches!((row.i64("StartTime"), row.i64("RewardEndTime")),
             (Some(start), Some(end)) if start <= now && now <= end)

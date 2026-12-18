@@ -1,6 +1,7 @@
 //! 基建分享与真实访客命令；由分片候选状态和 OP_SOCIAL_COMMIT 统一提交。
 //! 历史 OP_CLUE 仍走旧规则，不能用新分享语义重放历史日志。
 
+use dtnext_rules_core::tables::{CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::ext::{ext_get, ext_get_i64, ext_set};
 use crate::RuleError;
 use dtnext_data::Package;
@@ -73,7 +74,7 @@ fn receive_visit(
         .and_then(|slots| slots.into_iter().next())
     {
         let share = state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]).unwrap_or(0);
-        let duration = package.root_record(crate::clue::CLUE_TABLE, "clz_Torappu_MeetingClueData")
+        let duration = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)
             .and_then(|root| root.i64("CommunicationDuration"))
             .filter(|value| *value > 0).unwrap_or(86_400);
         // 原始访问时刻决定会话归属；迟到投递不计入后续新分享。

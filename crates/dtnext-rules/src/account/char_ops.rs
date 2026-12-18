@@ -1,23 +1,21 @@
 //! 干员技能、外观、职业切换、潜能与语音设置。
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::character::built_in_skin_allowed;
-pub(crate) use dtnext_rules_core::character::{
-    active_profile, char_i64, char_id_of, char_key, char_object, initial_template_profile,
-    patch_default_skin, template_unlocked,
-};
 pub use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, SKINS_CONTAINER,
     SKIN_TABLE,
 };
+use dtnext_rules_core::character::{
+    built_in_skin_allowed, active_profile, char_i64, char_id_of, char_key, char_object,
+    initial_template_profile, template_unlocked, cost_items, costs_affordable, pay_costs,
+    set_char_value, set_profile_value, GAME_DATA_CLASS, GAME_DATA_TABLE,
+};
+use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_CLASS, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::RuleError;
 
 pub use dtnext_rules_core::{character::CharCostItem, reward::ITEM_TYPE_ENUM};
-pub(crate) use dtnext_rules_core::character::{
-    cost_items, costs_affordable, pay_costs, set_char_value, set_profile_value,
-};
 /// 满潜私人信件的物品类型；具体 ID 通过 FullPotentialCharacters 绑定干员。
 pub const FULL_POTENTIAL_VOUCHER: &str = "VOUCHER_FULL_POTENTIAL";
 /// 潜能上限兜底（官方 MaxPotentialLevel 恒为 5）。
@@ -485,7 +483,7 @@ pub fn boost_potential(
     .into_iter()
     .filter_map(|field| record.str(field).filter(|id| !id.is_empty()));
     let available_letter = package
-        .record("item_table", crate::depot::FULL_POTENTIAL_CONTAINER, &char_id)
+        .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
         .filter(|entry| entry.i64("Ts").is_some_and(|start| start <= now))
         .and_then(|entry| entry.str("ItemId"));
     let full_voucher =
@@ -506,17 +504,9 @@ pub fn boost_potential(
                 return Ok(CharOutcome::empty(char_inst_id));
             }
             let rarity = record.i64("Rarity").unwrap_or(-1);
-            let profession = record.i64("Profession").and_then(|value| {
-                if record.pos() == 0 {
-                    // 自定义 JSON 保留原先的类别序号语义。
-                    return package.enum_name("enum__Torappu_ProfessionCategory", value);
-                }
-                // 原生 FlatBuffer 存的是 ProfessionID 的单一位，不是类别序号。
-                let mask = u64::try_from(value).ok().filter(|mask| mask.is_power_of_two())?;
-                package.enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros()))
-            });
+            let profession = dtnext_rules_core::character::record_profession(package, &record);
             let common = package
-                .root_record("item_table", "clz_Torappu_InventoryData")
+                .root_record(ITEM_TABLE, ITEM_CLASS)
                 .and_then(|root| root.list("PotentialItems"))
                 .is_some_and(|rarities| {
                     (0..rarities.len()).any(|index| {
@@ -541,7 +531,7 @@ pub fn boost_potential(
                 return Ok(CharOutcome::empty(char_inst_id));
             }
             let Some(required) = package
-                .root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+                .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
                 .and_then(|root| root.i64("CommonPotentialLvlUpCount"))
                 .filter(|value| *value > 0)
             else {

@@ -3,6 +3,8 @@
 use std::collections::{hash_map::Entry, HashMap};
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -54,7 +56,7 @@ impl ActivityExpiries {
         // ItemTimeLimit 是 int 值字典，没有可按行解码的记录。只在编译规则时枚举，
         // 保留缺索引与空索引的区别，结算不分配键列表。
         let timed_items = package
-            .keys("item_table", "ItemTimeLimit")
+            .keys(ITEM_TABLE, "ItemTimeLimit")
             .ok_or("物品期限索引未加载")?;
         let mut by_source = HashMap::<_, HashMap<_, _>>::new();
         for entry in entries {
@@ -129,9 +131,9 @@ pub(super) fn grant(
     let mut items = Vec::new();
     for reward in &stage.rewards {
         let native_type = package
-            .record("item_table", "Items", &reward.id)
+            .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
             .and_then(|item| item.i64("ItemType"))
-            .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value));
+            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
         if reward.item_type == RANDOM_MATERIAL_VOUCHER
             || native_type == Some(RANDOM_MATERIAL_VOUCHER)
         {

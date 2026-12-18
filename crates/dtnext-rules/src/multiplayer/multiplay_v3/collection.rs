@@ -70,7 +70,7 @@ pub(super) fn set_squads(
             } else {
                 let form = &character["tmpl"][template];
                 if !form.is_object()
-                    || !crate::char_ops::template_unlocked(state, package, template)
+                    || !dtnext_rules_core::character::template_unlocked(state, package, template)
                 {
                     return Err(RuleError::bad_request("促融共竞编队干员形态未解锁"));
                 }
@@ -88,7 +88,7 @@ pub(super) fn set_squads(
                     let owned = &character["tmpl"][id];
                     if !choice.is_object()
                         || !owned.is_object()
-                        || !crate::char_ops::template_unlocked(state, package, id)
+                        || !dtnext_rules_core::character::template_unlocked(state, package, id)
                         || !valid_slot_choice(choice, owned)
                     {
                         return Err(RuleError::bad_request("促融共竞编队干员形态配置未解锁"));

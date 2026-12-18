@@ -11,7 +11,7 @@ use crate::mood::read_building_ap;
 use crate::RuleError;
 
 /// 房间容量所在表与容器字段（manifest 里的字段名）。
-pub const BUILDING_TABLE: &str = "building_data";
+pub use dtnext_rules_core::tables::BUILDING_TABLE;
 pub const ROOMS_FIELD: &str = "Rooms";
 /// 训练室类型名（房间 slot 的 roomId 取值）。
 pub const TRAINING_ROOM: &str = "TRAINING";

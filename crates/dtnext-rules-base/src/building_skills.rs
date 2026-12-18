@@ -5,7 +5,7 @@ use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-pub(crate) const BUILDING_TABLE: &str = "building_data";
+pub(crate) use dtnext_rules_core::tables::BUILDING_TABLE;
 const CHARS_CONTAINER: &str = "Chars";
 pub(crate) const BUFFS_CONTAINER: &str = "Buffs";
 const ACTIVITY_ROOM_EXCLUSION: &[&str] = &["building", "activityRoomExclusionAt"];

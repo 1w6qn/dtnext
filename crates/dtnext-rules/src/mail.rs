@@ -2,6 +2,8 @@
 //! MailReward 和 MailGet 的 type 用枚举名，邮件类型和路由用序号。
 //! 客户端元信息的创建时间字段为 createTime，邮件本体为 createAt。
 
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{GACHA_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -383,7 +385,7 @@ fn ticket_source(kind: &str) -> Option<(&'static str, Option<bool>)> {
 
 fn ticket_expiry(package: &dtnext_data::Package, id: &str, kind: &str) -> Option<i64> {
     let (source, ten) = ticket_source(kind)?;
-    let row = package.record("gacha_table", source, id)?;
+    let row = package.record(GACHA_TABLE, source, id)?;
     if row.str("ItemId") != Some(id) {
         return None;
     }
@@ -392,7 +394,7 @@ fn ticket_expiry(package: &dtnext_data::Package, id: &str, kind: &str) -> Option
             return None;
         }
         let pool = row.str("GachaPoolId").filter(|pool| !pool.is_empty())?;
-        package.record("gacha_table", "GachaPoolClient", pool)?;
+        package.record(GACHA_TABLE, "GachaPoolClient", pool)?;
     }
     row.i64("EndTime").filter(|expiry| *expiry > 0)
 }
@@ -409,9 +411,9 @@ fn attachment_expiry(
         return Err(RuleError::internal("邮件附件的物品定义或数量无效"));
     }
     let catalog_type = package
-        .record("item_table", "Items", id)
+        .record(ITEM_TABLE, ITEMS_CONTAINER, id)
         .and_then(|row| row.i64("ItemType"))
-        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value));
+        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
     if ticket_source(kind).is_some() || catalog_type.and_then(ticket_source).is_some() {
         if catalog_type != Some(kind) {
             return Err(RuleError::internal("邮件附件的寻访券类型与内容包不符"));

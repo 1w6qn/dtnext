@@ -19,12 +19,13 @@
 //! - game.challenge 只按 mode==CHALLENGE 生成空 items + mission{before=brief.innerMission,...}，
 //!   706 单样本；
 //! - 黑流树海另结算生命游戏、源流样本、本月委托与实践者报酬。
-//!
-//! 行尾沿用仓库约定 CRLF；本文件不引入新依赖。
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER, PROFESSION_ENUM,
+};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
@@ -1104,13 +1105,8 @@ fn invalid() -> RuleError {
 
 // 失败、终战或放弃时写入 GAME_SETTLE 的摘要
 
-/// 干员表（职业统计用）。
-const CHARACTER_TABLE: &str = "character_table";
-const CHARACTERS_CONTAINER: &str = "Characters";
 /// 内容包枚举：节点类型（record.cntArrivedNodeType 的键名）。
 const EVENT_TYPE_ENUM: &str = "enum__Torappu_RoguelikeEventType";
-/// 内容包枚举：干员职业（record.cntRecruitProfession 的键名）。
-const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 
 /// 结算摘要：官方 GAME_SETTLE.content.result 的 brief / record 两段。
 pub struct SettleSummary {

@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::RLV2_TABLE as TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::rlv2::{ensure_outer_theme, theme_developments, unlock_difficulty_links};
 use crate::RuleError;
 
-const TABLE: &str = "roguelike_topic_table";
 
 fn entries<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = (&'a str, Record<'a>)> {
     record.records(field).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))

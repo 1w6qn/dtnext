@@ -3,14 +3,13 @@ use std::collections::BTreeMap;
 
 use dtnext_data::schema::SchemaField;
 use dtnext_data::{Kind, Package, Record};
+use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT};
 use serde_json::{json, Map, Value};
 
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(super) const ACTIVITY_TYPE: &str = "MULTIPLAY_V3";
-const TABLE: &str = "activity_table";
-const ROOT: &str = "clz_Torappu_ActivityTable";
 
 pub(super) struct Season {
     pub id: String,

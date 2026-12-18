@@ -1,11 +1,11 @@
 use dtnext_data::{List, Package, Record};
 
+use dtnext_rules_core::tables::ACTIVITY_TABLE as ACTIVITY;
 use crate::activities::shared::window::ActivityPeriod;
 pub(super) use crate::activities::shared::tables::dictionary as dict;
 
 use super::{ORIGINAL, PERMANENT, RERUN, TYPE};
 
-const ACTIVITY: &str = "activity_table";
 
 pub(super) fn activity_root(package: &Package) -> Option<Record<'_>> {
     package.root_record(ACTIVITY, "clz_Torappu_ActivityTable")

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 pub use dtnext_data::shop_schedule::ShopListKind;
 use dtnext_data::shop_schedule::{ListWindowPolicy, ShopGenerator, ShopSchedule};
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE as SHOP_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -14,12 +15,9 @@ use crate::gacha::GachaTables;
 use crate::{ConfigBlobs, RuleError};
 
 /// 皮肤表/容器（过滤 SkinGoodList 中不存在的 skinId）。
-pub const SKIN_TABLE: &str = "skin_table";
-pub const SKIN_CONTAINER: &str = "CharSkins";
+pub use dtnext_rules_core::character::{SKIN_TABLE, SKINS_CONTAINER as SKIN_CONTAINER};
 /// GP 礼包目录（内容包 `shop_client_table`）：只提供 goodId/展示名/条件类型，无价格/items。
-const SHOP_TABLE: &str = "shop_client_table";
 const SHOP_GP_CONTAINER: &str = "ShopGPDataDict";
-const SHOP_CLIENT_CLASS: &str = "clz_Torappu_ShopClientData";
 
 const FILE_LOW: &str = "LowGoodList.json";
 const FILE_HIGH: &str = "HighGoodList.json";

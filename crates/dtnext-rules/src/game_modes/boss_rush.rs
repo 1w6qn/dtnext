@@ -3,15 +3,13 @@ mod content;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use self::content::{rows, season, seasons, strings, wave_rewards, Season};
-use crate::battle::{
-    resolve_stage_at, stage_conditions_satisfied, STAGE_TABLE,
-    STAGE_VALID_INFO_CONTAINER,
-};
+use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::medal_progress::{record_battle_stats, stat_number, BattleMedalStats};
@@ -21,7 +19,8 @@ use crate::mission::{
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
-use crate::{quest, GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError};
+use dtnext_rules_core::squad;
 
 const TYPE: &str = "BOSS_RUSH";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -358,7 +357,7 @@ pub fn start(
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .unwrap_or(assist_base);
-    let slots = quest::parse_slots(request.own_slots)?;
+    let slots = squad::parse_slots(request.own_slots)?;
     let count = slots.iter().flatten().count() + fixed.len() + usize::from(!assist_base.is_empty());
     if count == 0 || count as i64 > limit {
         return Err(RuleError::bad_request("试炼编队人数不符"));
@@ -385,7 +384,7 @@ pub fn start(
                     tmpl,
                 ])
                 .is_none()
-                || !crate::char_ops::template_unlocked(state, package, tmpl)
+                || !dtnext_rules_core::character::template_unlocked(state, package, tmpl)
             {
                 return Err(RuleError::bad_request("试炼编队干员形态未解锁"));
             }
@@ -406,7 +405,7 @@ pub fn start(
         own_slots: Value::Array(
             slots
                 .iter()
-                .map(|slot| slot.as_ref().map_or(Value::Null, quest::slot_json))
+                .map(|slot| slot.as_ref().map_or(Value::Null, squad::slot_json))
                 .collect(),
         ),
         assist_char: assist.to_owned(),

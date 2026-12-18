@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
 
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::grant::RewardBundle;
 
-const ACTIVITY_TABLE: &str = "activity_table";
 const ARKVENT_TABLE: &str = "arkvent_table";
 
 pub(super) struct Activity {

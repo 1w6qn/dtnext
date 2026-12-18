@@ -12,8 +12,7 @@ use serde_json::{json, Value};
 
 use crate::RuleError;
 
-pub const DISPLAY_META_TABLE: &str = "display_meta_table";
-pub const DISPLAY_META_CLASS: &str = "clz_Torappu_DisplayMetaData";
+pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
 pub const STORY_VARIANT_FIELD: &str = "StoryVariantData";
 pub const PERFORMANCE_TEMPLATE_PREFIX: &str = "PerformanceStory";
 

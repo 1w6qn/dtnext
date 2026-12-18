@@ -15,15 +15,15 @@
 use std::collections::HashSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
-pub const MEDAL_TABLE: &str = "medal_table";
-pub const MEDAL_CONTAINER: &str = "MedalList";
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CONTAINER};
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub const DEFAULT_CUSTOM_INDEX: &str = "1";
 // 官方客户端 Torappu.UI.Medal.DIYConsts.MAX_DIY_MEDAL_COUNT。
 const MAX_CUSTOM_MEDALS: usize = 40;
@@ -193,15 +193,15 @@ fn grant_permanent_voucher_v2(
 ) -> Result<(), RuleError> {
     let item = reward.id.as_str();
     let item_type = package
-        .record("item_table", "Items", item)
+        .record(ITEM_TABLE, ITEMS_CONTAINER, item)
         .and_then(|row| row.i64("ItemType"))
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
     let timed_items = package
-        .keys("item_table", "ItemTimeLimit")
+        .keys(ITEM_TABLE, "ItemTimeLimit")
         .ok_or_else(|| RuleError::internal("物品期限索引未加载"))?;
     if item != "voucher_recruitR5_pick2"
         || item_type != Some("VOUCHER_PICK")
-        || package.record("item_table", "CharVoucherItems", item).is_none()
+        || package.record(ITEM_TABLE, "CharVoucherItems", item).is_none()
         || timed_items.iter().any(|id| id == item)
     {
         return Err(RuleError::internal("勋章选择券缺少已核验的永久期限定义"));

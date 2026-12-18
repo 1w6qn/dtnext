@@ -1,6 +1,7 @@
 use std::{borrow::Cow, sync::OnceLock};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -32,7 +33,7 @@ const HX_STAGES: [&str; 6] = [
 ];
 
 fn basic(package: &Package) -> Option<Record<'_>> {
-    let record = package.record("activity_table", "BasicInfo", ID)?;
+    let record = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
     let activity_type = record.i64("Type").unwrap_or_default();
     (package.enum_name("enum__Torappu_ActivityType", activity_type) == Some("DEFAULT"))
         .then_some(record)

@@ -1,5 +1,6 @@
 //! 常驻回归：资格、游戏日、任务、权益和领取均由服务端状态决定。
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
 use dtnext_rules_core::backflow::{
     build_missions, finish, group, is_true, open_server::{lookup, OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE},
     owned_current, refresh,
@@ -512,7 +513,7 @@ pub(crate) fn pack_offer(
         return None;
     }
     let data = table(pkg)?;
-    let product = pkg.record("shop_client_table", "ShopGPDataDict", good_id)?;
+    let product = pkg.record(SHOP_CLIENT_TABLE, "ShopGPDataDict", good_id)?;
     match product.i64("CondTrigPackageType")? {
         1 => {
             let pack = &cur["cumulativeLoginPack"];

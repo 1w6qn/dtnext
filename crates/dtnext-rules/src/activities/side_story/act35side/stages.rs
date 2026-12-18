@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::{
@@ -83,14 +85,14 @@ fn linked_archive<'a>(
     source_edition: &str,
     now: i64,
 ) -> Option<&'a str> {
-    let archived_zone = package.record("retro_table", "StageList", stage)?.str("ZoneId")?;
-    let root = package.root_record("retro_table", "clz_Torappu_RetroStageTable")?;
+    let archived_zone = package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?.str("ZoneId")?;
+    let root = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS)?;
     let mappings = root.list("ZoneToRetro")?;
     let id = (0..mappings.len())
         .filter_map(|i| mappings.table(i))
         .find(|entry| entry.str("Key") == Some(archived_zone))?
         .str("Value")?;
-    let record = package.record("retro_table", "RetroActList", id)?;
+    let record = package.record(RETRO_TABLE, RETRO_ACT_LIST, id)?;
     let editions = record.list("LinkedActId")?;
     (record.i64("StartTime").is_some_and(|ts| ts > 0 && ts <= now)
         && (0..editions.len()).any(|i| editions.str(i) == Some(source_edition)))
@@ -104,7 +106,7 @@ enum StageAccess<'a> {
 }
 
 fn stage_access<'a>(package: &'a Package, stage: &str, now: i64) -> Option<StageAccess<'a>> {
-    let zone = package.record("stage_table", "Stages", stage)?.str("ZoneId")?;
+    let zone = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.str("ZoneId")?;
     let index = package.cached_projection(|| StageWindows::compile(package));
     let source = index.0.get(zone)?;
     if let Some(active) = source.variants.iter()

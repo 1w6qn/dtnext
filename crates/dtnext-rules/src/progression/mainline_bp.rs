@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::STAGE_TABLE;
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::Value;
@@ -142,7 +144,7 @@ impl Content {
 
 pub fn active(package: &Package, now: i64) -> bool {
     package
-        .record("activity_table", "BasicInfo", ID)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)
         .is_some_and(|row| {
             row.i64("Type") == Some(37)
                 && row.i64("StartTime").is_some_and(|start| now >= start)
@@ -156,7 +158,7 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
 
 fn ended(package: &Package, now: i64) -> bool {
     package
-        .record("activity_table", "BasicInfo", ID)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)
         .and_then(|row| row.i64("RewardEndTime"))
         .is_some_and(|end| end > 0 && now > end)
 }
@@ -347,7 +349,7 @@ impl BattleBonus {
 
 fn drops_fragments(package: &Package, stage: &str) -> bool {
     let Some(list) = package
-        .record("stage_table", "TimelyTable", TIMELY_DROP)
+        .record(STAGE_TABLE, "TimelyTable", TIMELY_DROP)
         .and_then(|record| record.list("DropInfo"))
     else {
         return false;

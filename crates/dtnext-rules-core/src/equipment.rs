@@ -2,7 +2,7 @@
 
 use dtnext_data::{Package, Record};
 
-const TABLE: &str = "uniequip_table";
+use crate::tables::UNIEQUIP_TABLE as TABLE;
 const EQUIPS: &str = "EquipDict";
 
 pub struct EquipInfo<'a> {

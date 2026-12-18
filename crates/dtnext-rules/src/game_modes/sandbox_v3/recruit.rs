@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, slot_json, SquadSlot};
 use anyhow::{ensure, Context as _, Result};
 use dtnext_data::{Package, Record};
 use serde_json::{json, Map, Value};
@@ -8,7 +10,6 @@ use super::{
     add_unique, flag, list, number, roll, run_item, seed, stage, string, Action, Context, INIT_GAP,
     NORM_GAP,
 };
-use crate::quest::{parse_slots, parse_squad_slot, slot_json, SquadSlot};
 
 const MAX_ROSTER: usize = 12;
 const PLAYER_REPO: i64 = 0;
@@ -36,7 +37,7 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Resul
 }
 
 fn character<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    package.record("character_table", "Characters", id)
+    package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
 }
 
 fn owned(ctx: &mut Context<'_>, inst_id: i64) -> Result<Value> {
@@ -265,7 +266,7 @@ fn record_char(package: &Package, id: &str, char_type: i64) -> Result<Value> {
         .and_then(|list| list.table(phase))
         .and_then(|row| row.i64("MaxLevel"))
         .unwrap_or(1);
-    let skills: Vec<_> = crate::char_growth::official_skills(package, id)
+    let skills: Vec<_> = dtnext_rules_core::character::official_skills(package, id)
         .into_iter()
         .map(|(id, unlock)| {
             json!({
@@ -357,7 +358,7 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
     let mut temporary = Vec::new();
     let mut ids = ctx
         .package
-        .keys("character_table", "Characters")
+        .keys(CHARACTER_TABLE, CHARS_CONTAINER)
         .context("缺少招募干员表")?;
     ids.sort_unstable();
     for id in &ids {

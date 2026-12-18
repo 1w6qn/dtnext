@@ -1,4 +1,6 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, STAGES_CONTAINER};
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
 
 use crate::{RuleError, battle};
@@ -14,7 +16,7 @@ impl Archive {
             Self::Activity(id) => archive_open(package, id, now),
             Self::ListedStage(id) => {
                 archive_open(package, id, now)
-                    && package.record("retro_table", "StageList", stage).is_some()
+                    && package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage).is_some()
             }
         }
     }
@@ -90,7 +92,7 @@ pub(in crate::activities) fn valid_at(row: Record<'_>, now: i64) -> bool {
 
 pub(in crate::activities) fn stage_valid(package: &Package, stage: &str, now: i64) -> bool {
     package
-        .record(battle::STAGE_TABLE, battle::STAGE_VALID_INFO_CONTAINER, stage)
+        .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage)
         .is_some_and(|row| valid_at(row, now))
 }
 
@@ -103,7 +105,7 @@ pub(in crate::activities) fn edition_zone_open(
     now: i64,
 ) -> bool {
     package
-        .record("stage_table", "Stages", stage)
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage)
         .and_then(|row| row.str("ZoneId"))
         .and_then(|zone| edition_suffix(zone, first, second))
         .and_then(|suffix| {
@@ -114,7 +116,7 @@ pub(in crate::activities) fn edition_zone_open(
 
 pub(in crate::activities) fn archive_open(package: &Package, retro: &str, now: i64) -> bool {
     package
-        .record("retro_table", "RetroActList", retro)
+        .record(RETRO_TABLE, RETRO_ACT_LIST, retro)
         .and_then(|row| row.i64("StartTime"))
         .is_some_and(|start| start > 0 && now >= start)
 }

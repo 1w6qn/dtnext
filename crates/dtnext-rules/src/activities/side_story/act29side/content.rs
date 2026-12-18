@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
 
+use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
 use crate::RuleError;
 use crate::grant::RewardBundle;
 
@@ -15,8 +16,6 @@ pub(super) const FAVOR: [&str; 4] = [
 pub(crate) const ORIGINAL: &str = "act29side";
 pub(crate) const RERUN: &str = "act29sre";
 const ACTIVITY_IDS: [&str; 2] = [ORIGINAL, RERUN];
-const TABLE: &str = "activity_table";
-const CLASS: &str = "clz_Torappu_ActivityTable";
 const DETAIL: &str = "TypeAct29SideData";
 
 pub(super) struct Activity {

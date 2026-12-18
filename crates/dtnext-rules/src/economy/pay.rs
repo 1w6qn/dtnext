@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -385,8 +386,8 @@ fn deliver_subscription(
     }
     let Some(max_days) = package
         .root_record(
-            dtnext_rules_core::character::GAME_DATA_TABLE,
-            dtnext_rules_core::character::GAME_DATA_CLASS,
+            GAME_DATA_TABLE,
+            GAME_DATA_CLASS,
         )
         .and_then(|row| row.i64("MonthlySubRemainTimeLimitDays"))
         .filter(|days| *days >= 30)

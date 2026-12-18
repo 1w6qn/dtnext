@@ -1,14 +1,14 @@
 //! 寻访、招募与兑换共用干员建档，重复获取的信物和凭证按来源结算。
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{
+    char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
+};
 use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::{json, Value};
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
-use crate::char_ops::{
-    char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
-};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::item_type_name;
 use crate::{GrantedItem, RuleError};

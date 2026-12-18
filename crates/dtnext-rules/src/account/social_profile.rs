@@ -505,7 +505,9 @@ pub fn project_amiya_assist_templates(
     package: &dtnext_data::Package,
     profile: &mut Value,
 ) {
-    use crate::char_ops::{CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, initial_template_profile, template_unlocked};
+    use dtnext_rules_core::character::{
+        initial_template_profile, template_unlocked, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER,
+    };
     const AMIYA: &str = "char_002_amiya";
     let Some(forms) = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, AMIYA)
         .and_then(|patch| patch.list("TmplIds")) else { return; };

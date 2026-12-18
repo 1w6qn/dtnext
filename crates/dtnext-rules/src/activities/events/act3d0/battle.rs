@@ -1,10 +1,11 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::RETRO_TABLE;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use crate::battle::{StageDropEntry, StandardBattleStage, STAGES_CONTAINER, STAGE_TABLE};
+use crate::battle::{StageDropEntry, StandardBattleStage};
 use crate::grant::RewardBundle;
-use crate::retro::RETRO_TABLE;
 use crate::{GrantedItem, RuleError};
 
 use super::{ORIGINAL, ORIGINAL_FAVOR, RERUN};

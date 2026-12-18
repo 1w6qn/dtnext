@@ -339,7 +339,7 @@ fn tower_slots(value: &Value) -> Result<Vec<dtnext_rules::TowerSlot>, ShardError
     slots
         .iter()
         .map(|value| {
-            let slot = dtnext_rules::quest::parse_squad_slot(value)?;
+            let slot = dtnext_rules::parse_squad_slot(value)?;
             Ok(dtnext_rules::TowerSlot {
                 char_inst_id: slot.char_inst_id,
                 skill_index: value.get("skillIndex").map(|_| slot.skill_index),

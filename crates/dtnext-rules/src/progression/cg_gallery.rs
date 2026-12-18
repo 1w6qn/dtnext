@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::ext::{ext_get, ext_set};
 use crate::RuleError;
 
-pub const CG_TABLE: &str = "stage_table";
+pub use dtnext_rules_core::stage::STAGE_TABLE as CG_TABLE;
 pub const CG_CONTAINER: &str = "CgGalleryCgs";
 const COLLECTION_KEY: &str = "cgCollection";
 

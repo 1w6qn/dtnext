@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
@@ -109,7 +110,7 @@ pub fn unlock_fog(
         .ok_or_else(|| RuleError::bad_request("孤星秘密区块未开放"))?;
     let row = package
         .record(
-            "stage_table",
+            STAGE_TABLE,
             "StageFogInfo",
             &format!("{edition}_lock{index}"),
         )

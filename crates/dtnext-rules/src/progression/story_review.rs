@@ -29,6 +29,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::HANDBOOK_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -40,11 +41,10 @@ pub const STORY_REVIEW_TABLE: &str = "story_review_table";
 pub const REVIEWS_CONTAINER: &str = "StoryReviews";
 pub const STORY_TABLE: &str = "story_table";
 pub const STORIES_CONTAINER: &str = "Stories";
-pub const STORY_REVIEW_META_TABLE: &str = "story_review_meta_table";
-pub const STORY_REVIEW_META_ROOT_CLASS: &str = "clz_Torappu_StoryReviewMetaTable";
+pub use dtnext_rules_core::tables::{STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS};
 pub const MINI_ACT_TRIAL_DATA: &str = "MiniActTrialData";
 pub const MINI_ACT_TRIAL_MAP: &str = "MiniActTrialDataMap";
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub const STORY_REVIEW_COIN: &str = "STORY_REVIEW_COIN";
 
 /// 读整个 storyreview 分区（缺失时给空对象）。
@@ -201,8 +201,8 @@ fn character_story_unlocked(
     group_id: &str,
     now: i64,
 ) -> Option<bool> {
-    for char_id in package.keys("handbook_info_table", "HandbookDict")? {
-        let Some(character) = package.record("handbook_info_table", "HandbookDict", &char_id)
+    for char_id in package.keys(HANDBOOK_TABLE, "HandbookDict")? {
+        let Some(character) = package.record(HANDBOOK_TABLE, "HandbookDict", &char_id)
         else {
             continue;
         };

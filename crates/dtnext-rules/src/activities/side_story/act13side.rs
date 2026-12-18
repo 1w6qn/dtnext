@@ -6,6 +6,7 @@ mod daily;
 mod long_term;
 
 use dtnext_data::Package;
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -90,7 +91,7 @@ pub(crate) fn zone_open(package: &Package, now: i64, stage_id: &str) -> Option<b
         return Some(false);
     }
     let zone = package
-        .record("stage_table", "Stages", stage_id)?
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)?
         .str("ZoneId")?;
     let (_, suffix) = zone.split_once('_')?;
     let zone = format!("{id}_{suffix}");

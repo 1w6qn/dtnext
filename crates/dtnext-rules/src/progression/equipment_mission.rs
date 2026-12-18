@@ -17,19 +17,19 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{
+    CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, CHARACTER_TABLE, CHARS_CONTAINER as
+    CHARACTERS_CONTAINER, PROFESSION_ENUM,
+};
+use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 use super::str_list;
 
-const UNIEQUIP_TABLE: &str = "uniequip_table";
 const MISSION_CONTAINER: &str = "MissionList";
 const EQUIP_CONTAINER: &str = "EquipDict";
-const CHARACTER_TABLE: &str = "character_table";
-const CHARACTERS_CONTAINER: &str = "Characters";
-/// 干员职业枚举（`character_table.Characters[].Profession` 原始值 → 枚举名）。
-const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 /// 站位枚举：内容包 `Position` 是枚举原始值，客户端/数据实测 1 = MELEE、2 = RANGED。
 const POSITION_MELEE: i64 = 1;
 const POSITION_RANGED: i64 = 2;
@@ -543,15 +543,15 @@ impl BattleCtx {
             if selected != char_id {
                 let allowed = package
                     .record(
-                        crate::char_ops::CHAR_PATCH_TABLE,
-                        crate::char_ops::PATCH_INFOS_CONTAINER,
+                        CHAR_PATCH_TABLE,
+                        PATCH_INFOS_CONTAINER,
                         &char_id,
                     )
                     .and_then(|patch| patch.list("TmplIds"))
                     .is_some_and(|ids| (0..ids.len()).any(|i| ids.str(i) == Some(selected)));
                 if !allowed
                     || !state.contains(&["troop", "chars", inst_text.as_str(), "tmpl", selected])
-                    || !crate::char_ops::template_unlocked(state, package, selected)
+                    || !dtnext_rules_core::character::template_unlocked(state, package, selected)
                 {
                     ctx.has_unresolved_member = true;
                     continue;
@@ -597,7 +597,7 @@ impl BattleCtx {
 fn char_attr(package: &Package, char_id: &str, field: &str) -> Option<i64> {
     package
         .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)
-        .or_else(|| package.record(crate::char_ops::CHAR_PATCH_TABLE, "PatchChars", char_id))
+        .or_else(|| package.record(CHAR_PATCH_TABLE, "PatchChars", char_id))
         .and_then(|rec| rec.i64(field))
 }
 

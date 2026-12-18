@@ -5,6 +5,12 @@ mod act4;
 mod act6;
 mod battles;
 
+use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{
+    ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE, BUILDING_ROOT_CLASS, BUILDING_TABLE,
+    ITEMS_CONTAINER, ITEM_TABLE,
+};
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -19,7 +25,7 @@ const RAP_STAGE: &str = "act17d7_01";
 
 pub(crate) fn fun_data(package: &Package) -> Result<Record<'_>, RuleError> {
     package
-        .root_record("activity_table", "clz_Torappu_ActivityTable")
+        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
         .and_then(|root| root.table("ActFunData"))
         .ok_or_else(|| RuleError::internal("内容包缺少愚人节活动定义"))
 }
@@ -48,7 +54,7 @@ pub(crate) fn integer(value: &Value, key: &str) -> Result<i64, RuleError> {
 }
 
 fn activity_info<'a>(package: &'a Package, family: &str) -> Option<Record<'a>> {
-    let info = package.record("activity_table", "BasicInfo", family)?;
+    let info = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, family)?;
     (info
         .i64("Type")
         .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
@@ -78,7 +84,7 @@ fn archive_open(package: &Package, now: i64, reward: bool) -> bool {
 
 pub(crate) fn archive_open_since_2021(package: &Package, now: i64) -> bool {
     package
-        .record("activity_table", "BasicInfo", RAP_ACTIVITY)
+        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, RAP_ACTIVITY)
         .is_some_and(|info| in_window(info, now, false))
         || archive_open(package, now, false)
 }
@@ -413,19 +419,19 @@ pub(crate) fn grant(
         // 家具和头像不属于 ItemTable.Items，不能用普通物品索引把合法首通奖励拒掉。
         let known = match reward.item_type.as_str() {
             "FURN" => package
-                .root_record("building_data", "clz_Torappu_BuildingData")
+                .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
                 .and_then(|r| r.table("CustomData"))
                 .and_then(|r| dict(r, "Furnitures", &reward.id))
                 .is_some(),
             "PLAYER_AVATAR" => crate::user_profile::avatar_known(package, &reward.id),
             "CHAR_SKIN" => package
-                .record("skin_table", "CharSkins", &reward.id)
+                .record(SKIN_TABLE, SKINS_CONTAINER, &reward.id)
                 .is_some(),
             _ => {
                 package
-                    .record("item_table", "Items", &reward.id)
+                    .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
                     .and_then(|r| r.i64("ItemType"))
-                    .and_then(|t| package.enum_name(crate::item::ITEM_TYPE_ENUM, t))
+                    .and_then(|t| package.enum_name(ITEM_TYPE_ENUM, t))
                     == Some(reward.item_type.as_str())
             }
         };
@@ -457,7 +463,7 @@ pub(crate) fn grant(
     }
     for reward in rewards.iter().filter(|r| r.item_type == "FAVOR_ADD_ITEM") {
         let mapping = package
-            .record("item_table", "FavorCharacters", &reward.id)
+            .record(ITEM_TABLE, "FavorCharacters", &reward.id)
             .ok_or_else(|| RuleError::internal("信赖道具缺少干员映射"))?;
         let char_id = mapping
             .str("CharId")

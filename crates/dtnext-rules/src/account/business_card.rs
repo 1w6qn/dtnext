@@ -12,8 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::RuleError;
 
-pub const DISPLAY_META_TABLE: &str = "display_meta_table";
-pub const DISPLAY_META_CLASS: &str = "clz_Torappu_DisplayMetaData";
+pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
 
 const COMPONENT_ORDER: i64 = 1;
 const SKIN_ID: i64 = 2;

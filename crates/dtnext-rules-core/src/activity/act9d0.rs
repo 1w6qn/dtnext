@@ -3,7 +3,7 @@ use dtnext_state::PlayerState;
 use super::{stage_cleared, window::ActivityPeriod};
 
 pub const TYPE: &str = "TYPE_ACT9D0";
-const TABLE: &str = "activity_table";
+use crate::tables::ACTIVITY_TABLE as TABLE;
 pub const DETAILS: &str = "TypeAct9d0Data";
 pub const MAIN_ENTRY: &str = "main_01-10";
 

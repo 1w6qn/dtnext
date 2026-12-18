@@ -1,12 +1,11 @@
 pub(super) use dtnext_data::record::{rows, key_values as entries};
 use dtnext_data::{Package, Record};
 
-use crate::battle::{
-    resolve_stage_at, stage_conditions_satisfied, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
-};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
 use dtnext_state::PlayerState;
 
-pub(super) const TABLE: &str = "activity_table";
+pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 pub(super) const TYPE: &str = "ACT_FOOTBALL";
 
 pub(super) struct Cup<'a> {

@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -199,7 +201,7 @@ pub fn execute(
                 let reward = RewardBundle::new(
                     required_string(prize, "itemId")?,
                     positive_integer(prize, "count")?,
-                    enum_name(package, prize.get("itemType"), crate::item::ITEM_TYPE_ENUM)?,
+                    enum_name(package, prize.get("itemType"), ITEM_TYPE_ENUM)?,
                 );
                 available.push((required, id, reward));
             }
@@ -568,9 +570,9 @@ fn grant_rewards(
             items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
         } else if reward.item_type == "EMOTICON_SET" {
             let configured_type = package
-                .record("item_table", "Items", &reward.id)
+                .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
                 .and_then(|item| item.i64("ItemType"))
-                .and_then(|kind| package.enum_name(crate::item::ITEM_TYPE_ENUM, kind));
+                .and_then(|kind| package.enum_name(ITEM_TYPE_ENUM, kind));
             if reward.count != 1 || configured_type != Some("EMOTICON_SET") {
                 return Err(RuleError::internal("卫戍商店表情套组配置无效"));
             }
@@ -598,7 +600,7 @@ fn item_reward(
     Ok(RewardBundle::new(
         required_string(item, "id")?,
         checked_product(positive_integer(item, "count")?, multiplier)?,
-        enum_name(package, item.get("type"), crate::item::ITEM_TYPE_ENUM)?,
+        enum_name(package, item.get("type"), ITEM_TYPE_ENUM)?,
     ))
 }
 

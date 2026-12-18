@@ -1,13 +1,15 @@
 //! EP15 至 EP17 的限时与常驻关卡共用同一份通关存档。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::tables::RETRO_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::battle::{STAGE_TABLE, STAGES_CONTAINER, StandardBattleStage};
+use crate::battle::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
-const TABLE: &str = "activity_table";
 const TYPE: &str = "TYPE_MAINSS";
 pub(crate) const ENTRY: &str = "main_03-08";
 const FIRST_CLEAR_TOKEN_COUNT: i64 = 40;
@@ -179,7 +181,7 @@ impl StageTimes {
             start: row.i64("StartTime"),
             end: row.i64("EndTime"),
             limited: valid_from(STAGE_TABLE),
-            permanent: valid_from(crate::retro::RETRO_TABLE),
+            permanent: valid_from(RETRO_TABLE),
         })
     }
 

@@ -2,6 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use dtnext_rules_core::character::GAME_DATA_CLASS as GAME_CONST_CLASS;
+use dtnext_rules_core::character::GAME_DATA_TABLE;
+use dtnext_rules_core::tables::BUILDING_ROOT_CLASS as BUILDING_CLASS;
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use crate::reset::game_day_key;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -11,8 +15,6 @@ use crate::ext::{ext_get, ext_set};
 use crate::RuleError;
 
 const DAILY_PATH: &[&str] = &["socialCredit"];
-const GAME_CONST_CLASS: &str = "clz_Torappu_GameDataConsts";
-const BUILDING_CLASS: &str = "clz_Torappu_BuildingData";
 const MAX_EVENT_ID_BYTES: usize = 256;
 
 /// 宿舍公式由 PRTS「信用」oldid=410558 明确给出，并与官方包的10/50/5000交叉核对。
@@ -33,10 +35,10 @@ pub struct SocialCreditConstants {
 
 pub fn load_constants(package: &Package) -> Result<SocialCreditConstants, RuleError> {
     let game = package
-        .root_record("gamedata_const", GAME_CONST_CLASS)
+        .root_record(GAME_DATA_TABLE, GAME_CONST_CLASS)
         .ok_or_else(|| RuleError::bad_request("缺少官方助战信用常量"))?;
     let building = package
-        .root_record("building_data", BUILDING_CLASS)
+        .root_record(BUILDING_TABLE, BUILDING_CLASS)
         .ok_or_else(|| RuleError::bad_request("缺少官方宿舍信用常量"))?;
     let comfort_limit = building.i64("ComfortLimit").unwrap_or(0);
     if comfort_limit <= 0 {

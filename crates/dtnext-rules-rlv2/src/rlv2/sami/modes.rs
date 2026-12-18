@@ -1,5 +1,6 @@
 //! 探索者档案、深入调查及其局外报酬。
 use dtnext_data::record::key_values;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
 use crate::ext::{ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use dtnext_rules_core::reward::{RewardBundle};
@@ -703,7 +704,7 @@ fn challenge_tasks(
                     .filter(|ch| {
                         ch["charId"]
                             .as_str()
-                            .and_then(|id| pkg.record("character_table", "Characters", id))
+                            .and_then(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
                             .and_then(|row| row.i64("Rarity"))
                             .is_some_and(|rarity| arg.split(',').any(|id| id.parse() == Ok(rarity)))
                     })

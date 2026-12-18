@@ -1374,11 +1374,8 @@ impl Economy {
         if count == 0 {
             return None;
         }
-        self.rng = self.rng.wrapping_add(0x9e3779b97f4a7c15);
-        let mut value = self.rng;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
-        Some((((value ^ (value >> 31)) as u128 * count as u128) >> 64) as usize)
+        let value = crate::random::next_u64(&mut self.rng);
+        Some(((u128::from(value) * count as u128) >> 64) as usize)
     }
 
     fn reindex_shop_offers(&mut self, old_chars: i32, new_chars: i32, new_items: i32) {

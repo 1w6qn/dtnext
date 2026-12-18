@@ -1,6 +1,7 @@
 //! 基建音乐与副手设置。业务拒绝使用固定契约文案，越界副手位不扩展存档数组。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -23,7 +24,7 @@ pub fn music_known(package: &Package, music_id: &str) -> bool {
 }
 
 fn music_record<'a>(package: &'a Package, music_id: &str) -> Option<Record<'a>> {
-    let Some(root) = package.root_record("building_data", "clz_Torappu_BuildingData") else {
+    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
         return None;
     };
     let datas = root.table("MusicData")?.list("MusicDatas")?;

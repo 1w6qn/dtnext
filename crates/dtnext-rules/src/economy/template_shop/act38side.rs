@@ -1,10 +1,10 @@
 //! 狂欢夜集市使用既有目录。首开返场商品与其他获取渠道共享持有状态。
 
+use dtnext_rules_core::character::char_object;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::act38side::{shop_currency, ORIGINAL, RERUN};
-use crate::char_ops::char_object;
 
 pub(crate) const ERATO_PROGRESS: &str = "char_erato_progress";
 pub(crate) const ERATO_CERT_PROGRESS: &str = "OLD4";

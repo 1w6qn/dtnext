@@ -4,12 +4,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::Value;
 
-use super::battle::{
-    resolve_stage_at, stage_not_open_yet, DUNGEON, STAGES_CONTAINER, STAGE_TABLE,
-};
+use super::battle::{resolve_stage_at, stage_not_open_yet, DUNGEON};
 use crate::act20side;
 use crate::act27side::event as volcano;
 use crate::act32side::{self, battle as crystal_arrow};

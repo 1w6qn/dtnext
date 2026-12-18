@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
 use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
 
@@ -31,8 +32,7 @@ mod long_bound;
 pub use long_bound::{CrewOrderClock, CrewSeatCatalog, LongOrderBound};
 
 /// building_data 表名与根记录类名。
-pub const BUILDING_TABLE: &str = "building_data";
-const BUILDING_ROOT_CLASS: &str = "clz_Torappu_BuildingData";
+pub use dtnext_rules_core::tables::BUILDING_TABLE;
 
 /// 贵金属订单汇率缺省值（官方 building_data.goldItems["3003"] = 500）。
 pub const DEFAULT_GOLD_RATE: i64 = 500;

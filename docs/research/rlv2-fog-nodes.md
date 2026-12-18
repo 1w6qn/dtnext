@@ -303,7 +303,7 @@ finishBattleReward / 选到 VISION 的 chooseBattleReward / selectChoice:
   ~~~rust
   crate::ext::ext_set(state, &["rlv2", "truth", &zone_key], truth)?;
   ~~~
-  `dnExt` 不会出现在 `user_bytes`/delta（`crates/dtnext-rules/src/ext.rs:1-11`；`dtnext-state/src/lib.rs:51-53`），但会落 redb/WAL 重放，适合当作服务端旁路。
+  [`dnExt` 隐藏分区](../../crates/dtnext-rules-core/src/ext.rs)不出现在客户端全量状态或 delta 中，随玩家存档持久化并可从 WAL 恢复。
 - 旧存档没有 truth：对已存在 public stage 的节点直接用；无 stage 的 masked 目标按「请求 stageId 前缀/关卡池」兜底（需把 stage_id 传入 shard），仍无法判断则 400；不要凭空猜类型。
 
 ### 5.2 第二步：地图生成时按 vision 做初始揭示

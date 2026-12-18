@@ -1,9 +1,9 @@
 use dtnext_data::{Package, Record};
 
+use dtnext_rules_core::stage::STAGE_TABLE;
 use super::super::dict_value;
 use super::{active, COIN_ID, ZONE_ID};
 
-const STAGE_TABLE: &str = "stage_table";
 const DROP_GROUP: &str = "reDrop_act1mainss";
 const SPECIAL_DROP: i64 = 3;
 const FIRST_COMPLETE_DROP: i64 = 8;

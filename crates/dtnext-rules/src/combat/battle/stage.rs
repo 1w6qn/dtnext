@@ -1,3 +1,4 @@
+use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use super::*;
 
 /// 从内容包解析一关的配置（关卡不在 StageTable → None）。
@@ -43,7 +44,7 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
         || crate::act44side::retro_stage(package, stage_id, now)
         || snow_mountain::retro_stage(package, stage_id, now)
     {
-        package.record("retro_table", "StageList", stage_id)
+        package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
     } else {
         package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
     }
@@ -54,7 +55,7 @@ pub(crate) fn common_stage_prerequisites(package: &Package, id: &str) -> Vec<(St
     let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, id) else {
         return Vec::new();
     };
-    let retro = package.record("retro_table", "StageList", id);
+    let retro = package.record(RETRO_TABLE, RETRO_STAGE_LIST, id);
     // 周年章节会限时解除部分前置，缺少回溯记录时还可能走无前置的悖论模拟。
     if row.str("ZoneId") == Some(year5::ZONE_ID)
         || retro.is_some_and(|r| r.str("ZoneId") == Some(year5::ZONE_ID))
@@ -120,7 +121,7 @@ pub(super) fn stage_from_record(
     let archived_rewards = if crate::act12side::is_stage(&stage_id)
         && now.is_some_and(|now| crate::act12side::archived(package, now))
     {
-        package.record("retro_table", "StageList", &stage_id)
+        package.record(RETRO_TABLE, RETRO_STAGE_LIST, &stage_id)
     } else {
         None
     };

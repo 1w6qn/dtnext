@@ -7,6 +7,7 @@ mod mission;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -92,7 +93,7 @@ fn reward_id(package: &Package, now: i64) -> Option<&'static str> {
 
 pub(crate) fn archived(package: &Package, now: i64) -> bool {
     package
-        .record("retro_table", "RetroActList", ARCHIVE_ID)
+        .record(RETRO_TABLE, RETRO_ACT_LIST, ARCHIVE_ID)
         .and_then(|row| row.i64("StartTime"))
         .is_some_and(|start| now >= start)
 }
@@ -584,7 +585,7 @@ pub(crate) fn medal_progress(
     match medal {
         "medal_activity_12side_03" => {
             let rows = package
-                .record("activity_table", "MissionGroup", id)?
+                .record(ACTIVITY_TABLE, "MissionGroup", id)?
                 .list("MissionIds")?;
             let completed = (0..rows.len())
                 .filter_map(|index| rows.str(index))

@@ -1,11 +1,11 @@
 pub(super) use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::PlayerState;
 
 use super::ID;
 use crate::battle::{self, StandardBattleStage};
 
-const TABLE: &str = "activity_table";
 
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub const POINT: &str = "act1lock_point_reward";

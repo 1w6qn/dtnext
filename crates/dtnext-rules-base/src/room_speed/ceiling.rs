@@ -1,4 +1,5 @@
 //! 固定设施和养成的瞬时生产上界。资源池限定已核对的内容包，遇到未覆盖的技能退回仓容界。
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -503,7 +504,7 @@ pub fn manufacture_speed_ceiling(
                 .iter()
                 .map(|id| {
                     package
-                        .record("building_data", "ManufactFormulas", id)?
+                        .record(BUILDING_TABLE, "ManufactFormulas", id)?
                         .i64("CostPoint")
                 })
                 .collect::<Option<Vec<_>>>()

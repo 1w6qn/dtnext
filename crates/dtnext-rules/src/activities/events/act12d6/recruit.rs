@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Record;
 
+use dtnext_rules_core::character::{
+    official_skills, CHARACTER_TABLE, CHARS_CONTAINER, PROFESSION_ENUM,
+};
 use super::dungeon::{amount, blackboard};
 use super::*;
-use crate::char_growth::official_skills;
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER, max_potential_rank};
-use dtnext_rules_core::character::PROFESSION_ENUM;
+use crate::char_ops::max_potential_rank;
 use crate::random::next_u64;
 
 const ELITE_OPERATORS: [&str; 4] = [

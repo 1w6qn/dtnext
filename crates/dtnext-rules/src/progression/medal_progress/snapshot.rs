@@ -1,5 +1,6 @@
 //! 勋章回算所需的关卡、收藏与玩法存档快照。
 
+use dtnext_rules_core::tables::RLV2_TABLE;
 use super::*;
 
 pub(super) fn load_stages(state: &mut PlayerState) -> HashMap<Arc<str>, i64> {
@@ -201,7 +202,7 @@ pub(super) fn rlv2_bp_level(pkg: &Package, theme: &str, point: i64) -> i64 {
     if point <= 0 {
         return 0;
     }
-    let Some(detail) = pkg.record("roguelike_topic_table", "Details", theme) else {
+    let Some(detail) = pkg.record(RLV2_TABLE, "Details", theme) else {
         return 0;
     };
     let Some(milestones) = detail.list("Milestones") else {

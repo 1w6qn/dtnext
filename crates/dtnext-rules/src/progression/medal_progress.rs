@@ -9,6 +9,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, Weak};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MEDAL_CONTAINER, MEDAL_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -18,7 +20,6 @@ pub use dtnext_rules_core::medal::{
     record_workshop_group, settle_collection_medals, workshop_group_progress,
 };
 use dtnext_rules_core::medal::{
-    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MEDAL_CONTAINER, MEDAL_TABLE,
     Derived, MedalActivity, MedalDef, MedalDefs, SavedMedal, StageList,
     act38side, act44side, act46side, activity_consumption, activity_template_shop,
     apply_derived, bump_counter, counter_key, counter_progress, counter_value, entry_done,
@@ -89,8 +90,6 @@ pub(crate) use autochess_season::{
 };
 pub(crate) use autochess_verify1::record_autochess_verify1_medals;
 
-const CHARACTER_TABLE: &str = "character_table";
-const CHARACTER_CONTAINER: &str = "Characters";
 /// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
 const CAMPAIGN_FULL_KILLS: i64 = 400;
 const ARKODC_VAR_MEDAL: &str = "ArkodcVarSeqAtLeast";

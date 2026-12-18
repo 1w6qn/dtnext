@@ -6,17 +6,17 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::battle::{COMPLETE_STATE, FAIL_STATE, STAGE_TABLE, STAGES_CONTAINER};
+use crate::battle::{COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{RewardBundle, grant_rewards};
 use crate::medal_progress::stat_number;
 use crate::{GrantedItem, RuleError};
 
-pub const ACTIVITY_TABLE: &str = "activity_table";
-pub const ACTIVITY_ROOT_CLASS: &str = "clz_Torappu_ActivityTable";
+pub use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS as ACTIVITY_ROOT_CLASS};
 pub const ANNIV7TH_FIELD: &str = "Anniv7thData";
 
 const TERMINAL_UNLOCK: &[&str] = &["mainline", "clue", "unlock"];

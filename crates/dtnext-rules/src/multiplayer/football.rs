@@ -6,12 +6,15 @@ pub(crate) mod training;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::report::{
+    login_time_of, marked_cheat, match_stage_report, report_fields,
+};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use dtnext_rules_core::report::{login_time_of, marked_cheat, match_stage_report};
-use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
+use crate::battle::{COMPLETE_STATE, FAIL_STATE};
 use crate::combat::stage_progress::unlock_activity_stages;
 use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
@@ -145,7 +148,7 @@ pub fn start(
         .filter(|_| entry_open(state) && stage_open(state, package, stage_id, now))
         .ok_or_else(|| RuleError::bad_request("阵地足球关卡未开放"))?;
     let predefined = package
-        .record(battle::STAGE_TABLE, battle::STAGES_CONTAINER, stage_id)
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
         .and_then(|row| row.bool("IsPredefined"))
         .unwrap_or(false);
     if !predefined {
@@ -175,7 +178,7 @@ fn validate_squad(
     squad: &Value,
     assist_friend: Option<&str>,
 ) -> Result<(), RuleError> {
-    let slots = crate::quest::parse_slots(&squad["slots"])?;
+    let slots = dtnext_rules_core::squad::parse_slots(&squad["slots"])?;
     let mut operators = BTreeSet::new();
     for slot in slots.into_iter().flatten() {
         let instance = slot.char_inst_id;
@@ -235,7 +238,7 @@ pub fn finish(
     let stage = cup
         .stage(&battle.stage)
         .ok_or_else(|| RuleError::internal("阵地足球对局缺少关卡配置"))?;
-    let (_, rank, _) = battle::report::report_fields(&report);
+    let (_, rank, _) = report_fields(&report);
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
         report[key].as_bool() == Some(true) || integer(&report[key]).is_some_and(|flag| flag != 0)
     });

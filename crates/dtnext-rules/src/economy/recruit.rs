@@ -5,6 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::{GACHA_TABLE, GACHA_CLASS};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,15 +23,10 @@ pub use recruit_only::{
     has_open_entry as recruit_only_entry_open, refresh as refresh_recruit_only,
 };
 
-/// gacha_table 根类。
-const GACHA_TABLE: &str = "gacha_table";
-const GACHA_CLASS: &str = "clz_Torappu_GachaData";
 const GACHA_TAGS: &str = "GachaTags";
 const GACHA_RARITY_TABLE: &str = "RecruitRarityTable";
 const GACHA_SPECIAL_TABLE: &str = "SpecialTagRarityTable";
 const GACHA_DETAIL: &str = "RecruitDetail";
-const CHARACTER_TABLE: &str = "character_table";
-const CHARACTERS: &str = "Characters";
 /// 招聘许可 / 加急许可的 item id。
 const RECRUIT_LICENSE_ID: &str = "7001";
 const INSTANT_TICKET_ID: &str = "7002";
@@ -724,7 +722,7 @@ fn check_recruit_slot_unlock(
                 .unwrap_or(0)
                 <= crate::battle::FAIL_STATE
             {
-                let code = package.record(dtnext_rules_core::stage::STAGE_TABLE, dtnext_rules_core::stage::STAGES_CONTAINER, id)
+                let code = package.record(STAGE_TABLE, STAGES_CONTAINER, id)
                     .and_then(|stage| stage.str("Code"))
                     .unwrap_or(id);
                 return Err(RuleError::bad_request(format!("通关 {code} 后解锁招募位: {slot_id}")));

@@ -1,5 +1,6 @@
 //! 基建技能描述中的数值、关键词与干员显示名匹配。
 
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
 use dtnext_data::Package;
 
 /// 取锚点后的第一个无符号整数，允许数字包在富文本标签内。
@@ -36,7 +37,7 @@ pub fn keyword_after<'a>(description: &'a str, anchor: &str) -> Option<&'a str> 
 
 pub fn character_name<'a>(package: &'a Package, char_id: &str) -> Option<&'a str> {
     package
-        .record("character_table", "Characters", char_id)?
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?
         .str("Name")
 }
 
@@ -48,7 +49,7 @@ pub fn room_has_name(package: &Package, room_chars: &[String], name: &str) -> bo
 
 /// 官方术语（`gamedata_const.TermDescriptionDict`）名单里的干员显示名。
 pub fn term_member_names(package: &Package, term_id: &str) -> Vec<String> {
-    let Some(record) = package.record("gamedata_const", "TermDescriptionDict", term_id) else {
+    let Some(record) = package.record(GAME_DATA_TABLE, "TermDescriptionDict", term_id) else {
         return Vec::new();
     };
     record

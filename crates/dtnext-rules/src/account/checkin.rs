@@ -4,6 +4,7 @@
 //! 隐藏分区 dnExt.checkIn，旧 checkInRefreshDay 在首次成功请求时迁移。
 
 
+use dtnext_rules_core::favor::{FAVOR_CLASS, FAVOR_TABLE};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
@@ -14,15 +15,13 @@ use crate::{GrantedItem, RuleError};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
 pub const CHECKIN_ROOT_CLASS: &str = "clz_Torappu_CheckInTable";
-pub const OPEN_SERVER_TABLE: &str = "open_server_table";
-pub const OPEN_SERVER_ROOT_CLASS: &str = "clz_Torappu_OpenServerSchedule";
+pub use dtnext_rules_core::tables::{OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS};
 pub const CHECKIN_GROUPS: &str = "Groups";
 pub const CHECKIN_MONTHLY_SUB: &str = "MonthlySubItem";
-pub const HANDBOOK_INFO_TABLE: &str = "handbook_info_table";
+pub use dtnext_rules_core::tables::HANDBOOK_TABLE as HANDBOOK_INFO_TABLE;
 pub const TEAM_MISSION_CONTAINER: &str = "TeamMissionList";
-pub const CHARACTER_TABLE: &str = "character_table";
-pub const CHARACTERS_CONTAINER: &str = "Characters";
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER};
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 
 fn current_group(package: &Package, now: i64) -> Option<(String, Record<'_>)> {
     let keys = package.keys(CHECKIN_TABLE, CHECKIN_GROUPS)?;
@@ -406,7 +405,7 @@ fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i6
     let Some(char_keys) = state.object_keys(&["troop", "chars"]) else {
         return 0;
     };
-    let Some(favor) = package.root_record("favor_table", "clz_Torappu_FavorTable") else {
+    let Some(favor) = package.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
         return 0;
     };
     let Some(frames) = favor.list("FavorFrames") else {
