@@ -12,6 +12,7 @@ use dtnext_rules_core::character::{
     char_i64, char_id_of, char_key, char_object, cost_items, costs_affordable, pay_costs,
     set_char_value, template_unlocked, CharCostItem, CHAR_PATCH_TABLE,
 };
+use dtnext_rules_core::special_operator::is_special_operator;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -312,7 +313,7 @@ pub fn unlock_equipment(
     let Some(def) = load_equip(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    if crate::special_operator::is_special_operator(package, def.info.char_id) {
+    if is_special_operator(package, def.info.char_id) {
         return Ok(EquipOutcome::empty(char_inst_id));
     }
     let Some(char) = char_object(state, char_inst_id) else {
@@ -367,7 +368,7 @@ pub fn upgrade_equipment(
     let Some(def) = load_equip(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    if crate::special_operator::is_special_operator(package, def.info.char_id) {
+    if is_special_operator(package, def.info.char_id) {
         return Ok(EquipOutcome::empty(char_inst_id));
     }
     let Some(char) = char_object(state, char_inst_id) else {

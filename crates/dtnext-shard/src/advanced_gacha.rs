@@ -181,7 +181,7 @@ impl ShardWorker {
                 let history = history_entry(package, now, pool_id, &outcome);
                 append_history(&mut staged.player, history.clone())?;
                 let amounts = dtnext_rules::shop_buy::net_debits(before,&mut staged.player,Some(pool_id));
-                dtnext_rules::battle::journey::record(&mut staged.player, dtnext_rules::battle::journey::Receipt {
+                dtnext_rules::journey_receipts::record(&mut staged.player, dtnext_rules::journey_receipts::Receipt {
                     at: now, kind: "draw".into(), subject: pool_id.to_owned(),
                     action: format!("寻访 {} 次", outcome.chars.len()), amounts,
                     gifts: outcome.chars.iter().map(|c| (c.char_id.clone(),1)).collect(),

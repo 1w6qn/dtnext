@@ -7,7 +7,6 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use dtnext_rules_core::item::grant_ap;
-use crate::item::UseItemRequest;
 use crate::RuleError;
 
 
@@ -101,7 +100,7 @@ pub(crate) fn initialize_default_avatars(
     if icons.0.iter().any(|(id, since)| id == default && *since <= now) {
         for (id, since) in &icons.0 {
             if *since <= now && !state.contains(&["avatar", "avatar_icon", id]) {
-                crate::item::grant(state, now, id, "PLAYER_AVATAR", 1)?;
+                dtnext_rules_core::item::grant(state, now, id, "PLAYER_AVATAR", 1)?;
             }
         }
     }
@@ -210,13 +209,8 @@ pub fn use_rename_card(
     if result != NICKNAME_ACCEPTED {
         return Ok(RenameOutcome { result });
     }
-    let request = UseItemRequest {
-        item_id: item_id.to_string(),
-        inst_id: inst_id.map(str::to_string),
-        count: 1,
-    };
-    crate::item::check_consumable_expiry(state, item_id, request.inst_id.as_deref(), now)?;
-    dtnext_rules_core::item::Resource::of(&item_type, item_id, request.inst_id.as_deref())
+    dtnext_rules_core::item::consumable::check_expiry(state, item_id, inst_id, now)?;
+    dtnext_rules_core::item::Resource::of(&item_type, item_id, inst_id)
         .debit(state, Some((package, now)), item_id, 1)?;
     state.set_value(
         &["status", "nickName"],

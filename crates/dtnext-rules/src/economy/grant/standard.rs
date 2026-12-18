@@ -102,7 +102,7 @@ pub(super) fn grant_item(
             Ok(true)
         }
         _ => {
-            crate::item::grant(state, now, id, ty, reward.count)?;
+            dtnext_rules_core::item::grant(state, now, id, ty, reward.count)?;
             Ok(true)
         }
     }

@@ -22,6 +22,18 @@ use crate::activity_checkin::year5;
 mod unlock;
 pub(crate) use unlock::scan_unlock_chain;
 
+impl crate::multiplayer::stages::MultiplayerStages for PlayerState {
+    fn unlocked_stage(
+        &mut self,
+        package: &Package,
+        stage_id: &str,
+        now: i64,
+    ) -> Option<StandardBattleStage> {
+        let stage = resolve_stage_at(package, stage_id, now)?;
+        stage::stage_conditions_satisfied(self, &stage.unlock_conditions).then_some(stage)
+    }
+}
+
 pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {
     let mut stage = match stage_record_at(package, stage_id, now) {
         Some(row) => stage_from_record(package, stage_id, &row, now),
@@ -159,8 +171,8 @@ pub(crate) fn resolve_player_stage_at(
     }
     if requires_separate_entry(package, stage_id)
         || crate::multiplay_verify2::stage_belongs(package, stage_id)
-        || (crate::interlock::stage_belongs(stage_id)
-            && !crate::interlock::training_open(state, package, stage_id, now))
+        || (crate::multiplayer::interlock::stage_belongs(stage_id)
+            && !crate::multiplayer::interlock::training_open(state, package, stage_id, now))
     {
         return None;
     }

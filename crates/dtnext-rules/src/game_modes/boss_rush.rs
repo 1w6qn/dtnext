@@ -1,8 +1,10 @@
-mod content;
-
 use std::collections::BTreeSet;
 
+use dtnext_data::record::{rows, strings};
 use dtnext_data::Package;
+use dtnext_rules_core::activity::boss_rush::{
+    fixed_team_chars, season, seasons, wave_rewards, Season, TYPE,
+};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::medal::stat_number;
@@ -10,7 +12,6 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use self::content::{rows, season, seasons, strings, wave_rewards, Season};
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -25,7 +26,6 @@ use dtnext_rules_core::report::{
 use crate::{GrantedItem, RuleError};
 use dtnext_rules_core::squad;
 
-const TYPE: &str = "BOSS_RUSH";
 pub const MAIN_ENTRY: &str = "main_01-10";
 const PENDING: &[&str] = &["bossRush", "pending"];
 const WAVE_STAT: &str = "SIMPLE,trap_091_brctrl,bossrush_finished_wave";
@@ -73,11 +73,7 @@ pub struct Claim {
     pub items: Vec<Value>,
 }
 
-pub use dtnext_rules_core::activity::is_boss_rush as is_activity;
-
-pub fn rewarding(package: &Package, id: &str, now: i64) -> bool {
-    season(package, id).is_some_and(|season| (season.start..=season.reward_end).contains(&now))
-}
+pub use dtnext_rules_core::activity::{boss_rush::rewarding, is_boss_rush as is_activity};
 
 fn entry_open(state: &mut PlayerState) -> bool {
     state
@@ -135,63 +131,7 @@ fn initialize(state: &mut PlayerState, season: &Season<'_>) -> Result<(), RuleEr
         .constants()
         .and_then(|row| row.list("DefaultRelictList"));
     for relic in strings(defaults) {
-        unlock_relic(state, season, relic)?;
-    }
-    Ok(())
-}
-
-fn unlock_relic(
-    state: &mut PlayerState,
-    season: &Season<'_>,
-    relic: &str,
-) -> Result<(), RuleError> {
-    let path = ["activity", TYPE, season.id, "relic", "level", relic];
-    if state.get_i64(&path).unwrap_or(0) <= 0 && season.upgrade_cost(relic, 1).is_some() {
-        state.set_i64(&path, 1)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn unlock_mission_relics(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-    mission_id: &str,
-) -> Result<(), RuleError> {
-    if let Some(season) = season(package, id) {
-        for relic in season
-            .relics()
-            .filter(|row| row.str("RelicTaskId") == Some(mission_id))
-        {
-            if let Some(id) = relic.str("RelicId") {
-                unlock_relic(state, &season, id)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn add_mission_points(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-    item_id: &str,
-    points: i64,
-) -> Result<(), RuleError> {
-    if let Some(season) = season(package, id).filter(|season| {
-        season
-            .constants()
-            .and_then(|row| row.str("MilestonePointId"))
-            == Some(item_id)
-    }) {
-        let path = ["activity", TYPE, id, "milestone", "point"];
-        let previous = state.get_i64(&path).unwrap_or(0).max(0);
-        let added = points
-            .max(0)
-            .min(season.point_cap().saturating_sub(previous).max(0));
-        if added > 0 {
-            state.set_i64(&path, previous + added)?;
-        }
+        season.unlock_relic(state, relic)?;
     }
     Ok(())
 }
@@ -222,9 +162,7 @@ pub fn refresh(
 ) -> Result<Vec<String>, RuleError> {
     let mut stages = Vec::new();
     if entry_open(state) {
-        for season in
-            seasons(package).filter(|season| (season.start..=season.reward_end).contains(&now))
-        {
+        for season in seasons(package).filter(|season| season.rewarding(now)) {
             initialize(state, &season)?;
             stages.extend(unlock_stages(state, package, &season, now)?);
             refresh_boss_rush_missions(state, package, season.id)?;
@@ -240,7 +178,7 @@ fn active_season<'a>(
     now: i64,
 ) -> Result<Season<'a>, RuleError> {
     season(package, id)
-        .filter(|season| (season.start..=season.reward_end).contains(&now) && entry_open(state))
+        .filter(|season| season.rewarding(now) && entry_open(state))
         .ok_or_else(|| RuleError::bad_request("引航者试炼未开放"))
 }
 
@@ -299,16 +237,6 @@ fn current_relic_level(
     Ok(level)
 }
 
-pub(crate) fn fixed_team_chars(package: &Package, activity_id: &str, team_id: &str) -> Vec<String> {
-    strings(
-        season(package, activity_id)
-            .and_then(|season| season.team(team_id))
-            .and_then(|row| row.list("CharIdList")),
-    )
-    .map(str::to_owned)
-    .collect()
-}
-
 fn char_identity(id: &str) -> &str {
     match id {
         "char_1001_amiya2" | "char_1037_amiya3" => "char_002_amiya",
@@ -338,7 +266,7 @@ pub fn start(
             .ok_or_else(|| RuleError::bad_request("试炼关卡不可使用该小队"))?;
         (Some(team), team.i64("MaxCharNum").unwrap_or(0))
     };
-    let fixed: BTreeSet<String> = strings(team.and_then(|team| team.list("CharIdList")))
+    let fixed: BTreeSet<String> = fixed_team_chars(team)
         .map(|id| char_identity(id).to_owned())
         .collect();
     let assist_base = request

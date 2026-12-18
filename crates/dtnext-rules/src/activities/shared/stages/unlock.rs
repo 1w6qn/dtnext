@@ -88,7 +88,7 @@ fn can_unlock(
     {
         return false;
     }
-    if crate::interlock::stage_belongs(stage_id) && stage_not_open_yet(package, stage_id, now) {
+    if crate::multiplayer::interlock::stage_belongs(stage_id) && stage_not_open_yet(package, stage_id, now) {
         return false;
     }
     if let Some(open) = story_collection::stage_gate(package, stage_id, now) {

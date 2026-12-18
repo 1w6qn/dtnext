@@ -58,7 +58,7 @@ pub(super) struct ShardResources {
     pub(super) template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
     pub(super) crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     pub(super) server_notice: bytes::Bytes,
-    pub(super) system_marquee: Option<dtnext_rules::system_push::Marquee>,
+    pub(super) system_marquee: Option<dtnext_rules::push_refresh::Marquee>,
     pub(super) rune_archive: Arc<dtnext_rules::rune::Tables>,
     pub(super) gacha: Option<Arc<dtnext_rules::GachaTables>>,
     pub(super) pay: Option<Arc<dtnext_rules::PayTables>>,

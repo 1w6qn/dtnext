@@ -899,7 +899,7 @@ impl TemplateShopTables {
         if let (Some(package), Some(activity_id)) = (package, story_shop) {
             crate::system_push::settle_activity_medals(state, package, now, activity_id)?;
         }
-        crate::battle::journey::record(state, crate::battle::journey::Receipt {
+        crate::journey_receipts::record(state, crate::journey_receipts::Receipt {
             at: now, kind: "shop".into(), subject: format!("{shop_id}/{good_id}"),
             action: format!("兑换 {count} 份 · 消耗 {price}"),
             amounts: vec![("活动代币".into(),coin,remaining)],

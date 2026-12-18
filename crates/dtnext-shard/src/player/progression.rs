@@ -280,7 +280,7 @@ impl PlayerWorker {
         // 勋章 TotalCheckinCount 只统计签到成功次数，订阅奖励不计入。
         if !outcome.sign_in.is_empty() {
             dtnext_rules::record_checkin(&mut self.player);
-            dtnext_rules::system_push::settle_counter_medals(
+            dtnext_rules::medal_progress::settle_counter_medals(
                 &mut self.player,
                 package,
                 now,

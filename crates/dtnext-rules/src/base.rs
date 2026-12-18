@@ -6,7 +6,6 @@ pub use dtnext_rules_base::{
     specialization, trading, workshop, workshop_synth,
 };
 
-pub mod building_events;
 pub mod building_push;
 pub mod construction;
 pub mod inspection;

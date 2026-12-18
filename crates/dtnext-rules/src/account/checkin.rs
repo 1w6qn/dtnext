@@ -10,8 +10,9 @@ use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
+use crate::account_events::AccountProgress;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::grant_rewards;
+use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RuleError};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
@@ -237,13 +238,13 @@ pub fn check_in(
 
     // 奖励、领取记录和刷新锚在同一准备态提交；直接调用规则时也不留下部分发奖。
     let mut prepared = state.fork();
-    let sign_in = grant_rewards(&mut prepared, Some(package), now, &[reward])?;
+    let sign_in = prepared.grant_rewards(package, now, &[reward])?;
     if sign_in.is_empty() {
         return Err(RuleError::internal("签到奖励未实际发放"));
     }
-    let subscription_items = grant_rewards(&mut prepared, Some(package), now, &subscription)?;
+    let subscription_items = prepared.grant_rewards(package, now, &subscription)?;
     // 只在本次真正完成签到时领取本周事相结晶，与签到奖励和记录一起原子提交。
-    crate::retro_refresh::claim_on_checkin(&mut prepared, package, now)?;
+    prepared.checkin_claimed(package, now)?;
     write_partition(&mut prepared, &map)?;
     ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;
     *state = prepared;
@@ -320,7 +321,7 @@ pub fn long_term_check_in_reward(
             return Err(RuleError::internal("累计签到奖励配置无效"));
         }
         let mut prepared = state.fork();
-        let items = grant_rewards(&mut prepared, Some(package), now, &rewards)?;
+        let items = prepared.grant_rewards(package, now, &rewards)?;
         if items.is_empty() {
             return Err(RuleError::internal("累计签到奖励未实际发放"));
         }
@@ -388,7 +389,7 @@ pub fn team_collection_reward(
     }
 
     let mut prepared = state.fork();
-    let items = grant_rewards(&mut prepared, Some(package), now, &[reward])?;
+    let items = prepared.grant_rewards(package, now, &[reward])?;
     if items.is_empty() {
         return Err(RuleError::internal("团队收集奖励未实际发放"));
     }

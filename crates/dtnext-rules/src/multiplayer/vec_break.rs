@@ -11,8 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use self::content::{find_season, seasons, Season, StageKind};
-use crate::activities::shared::stages::resolve_stage_at;
-use dtnext_rules_core::stage::stage_conditions_satisfied;
+use crate::multiplayer::stages::MultiplayerStages;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::rewards::RewardGrants;
 use crate::medal_events::{BattleMedalStats, MedalEvents};
@@ -104,8 +103,7 @@ fn entry_open(state: &mut PlayerState, package: &Package, season: &Season<'_>, n
             if let Some(stage) = season.original_stage(id) {
                 return stage_state(state, &stage.prerequisite) >= 2;
             }
-            resolve_stage_at(package, id, now)
-                .is_some_and(|stage| stage_conditions_satisfied(state, &stage.unlock_conditions))
+            state.unlocked_stage(package, id, now).is_some()
         })
 }
 
@@ -280,9 +278,7 @@ fn stage_open(
     {
         return false;
     }
-    if !resolve_stage_at(package, id, now)
-        .is_some_and(|stage| stage_conditions_satisfied(state, &stage.unlock_conditions))
-    {
+    if state.unlocked_stage(package, id, now).is_none() {
         return false;
     }
     if kind == StageKind::Defense {

@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use dtnext_rules_core::activity::boss_rush::{fixed_team_chars, rewarding, season, TYPE as ACTIVITY};
 use dtnext_rules_core::character::CHAR_PATCH_TABLE;
-use super::*;
 use dtnext_rules_core::medal::stat_number;
 
-const ACTIVITY: &str = "BOSS_RUSH";
+use super::*;
 
 pub(crate) struct BossRushBattleMissionCtx<'a> {
     pub activity_id: &'a str,
@@ -33,7 +33,7 @@ pub(crate) fn record_boss_rush_battle(
     pkg: &Package,
     ctx: &BossRushBattleMissionCtx<'_>,
 ) -> Result<(), RuleError> {
-    if crate::boss_rush::rewarding(pkg, ctx.activity_id, ctx.started_at) {
+    if rewarding(pkg, ctx.activity_id, ctx.started_at) {
         update_missions(state, pkg, ctx.activity_id, Some(ctx))?;
     }
     Ok(())
@@ -59,11 +59,8 @@ fn update_missions(
         .unwrap_or_default();
     let mut squad = custom.clone();
     if let Some(ctx) = battle {
-        squad.extend(crate::boss_rush::fixed_team_chars(
-            pkg,
-            activity_id,
-            ctx.team_id,
-        ));
+        let team = season(pkg, activity_id).and_then(|season| season.team(ctx.team_id));
+        squad.extend(fixed_team_chars(team).map(str::to_owned));
     }
     for meta in &missions {
         update_mission(state, pkg, meta, battle, &custom, &squad)?;
@@ -404,10 +401,13 @@ pub(super) fn confirm_mission(
     out: &mut MissionOutcome,
 ) -> Result<(), RuleError> {
     let activity_id = meta.mission_group.as_str();
-    if !state.contains(&["activity", ACTIVITY, activity_id])
-        || !crate::boss_rush::rewarding(pkg, activity_id, now)
-        || !activity_reward_window_open(state, pkg, now, meta, group)
-    {
+    if !state.contains(&["activity", ACTIVITY, activity_id]) {
+        return Ok(());
+    }
+    let Some(season) = season(pkg, activity_id).filter(|season| season.rewarding(now)) else {
+        return Ok(());
+    };
+    if !activity_reward_window_open(state, pkg, now, meta, group) {
         return Ok(());
     }
     out.changed |= update_mission(state, pkg, meta, None, &[], &[])?;
@@ -418,7 +418,7 @@ pub(super) fn confirm_mission(
         return Ok(());
     }
     for reward in &meta.rewards {
-        crate::boss_rush::add_mission_points(state, pkg, activity_id, &reward.id, reward.count)?;
+        season.add_mission_points(state, &reward.id, reward.count)?;
         merge_items(
             &mut out.items,
             vec![GrantedItem {
@@ -431,7 +431,12 @@ pub(super) fn confirm_mission(
             "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": null
         }));
     }
-    crate::boss_rush::unlock_mission_relics(state, pkg, activity_id, &meta.id)?;
+    for relic in season.relics()
+        .filter(|row| row.str("RelicTaskId") == Some(meta.id.as_str()))
+        .filter_map(|row| row.str("RelicId"))
+    {
+        season.unlock_relic(state, relic)?;
+    }
     mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
     complete_rewardless_activity_group(state, activity_id, group)?;
     crate::system_push::settle_activity_medals(state, pkg, now, activity_id)?;

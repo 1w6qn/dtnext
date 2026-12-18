@@ -4,15 +4,14 @@ mod missions;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::mission::activity_battle_event_count;
+use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::reward::{GrantOutcome, RewardBundle};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use self::content::{available_stage, unlocked, Activity, Kind};
-use crate::battle::{
-    self, BattleStartOptions, StandardBattleFinishOutcome, StandardBattleStartOutcome,
-};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::rewards::RewardGrants;
 use crate::RuleError;
@@ -45,7 +44,7 @@ pub struct StageKeyDrop {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct BattleSetup {
+pub(crate) struct BattleSetup {
     pub use_special: bool,
     pub revision: i64,
     pub lock_keys: Vec<String>,
@@ -108,14 +107,19 @@ pub(crate) fn missions_open(state: &mut PlayerState, package: &Package, now: i64
     Activity::load(package).is_some_and(|activity| can_receive(state, &activity, now))
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(crate) fn refresh(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    unlock: impl FnOnce(&mut PlayerState, &str, i64) -> Result<(), RuleError>,
+) -> Result<(), RuleError> {
     let Some(activity) = Activity::load(package) else {
         return Ok(());
     };
     if can_receive(state, &activity, now) {
         ensure_save(state)?;
         if activity.playing(now) {
-            crate::activities::shared::stages::scan_unlock_chain(state, package, MAIN_ENTRY, 2, now)?;
+            unlock(state, MAIN_ENTRY, 2)?;
         }
         missions::refresh(state, package, now)?;
     } else if activity.ended(now) {
@@ -268,7 +272,7 @@ fn edit_stage(
     activity: &Activity<'_>,
     now: i64,
     stage_id: &str,
-) -> Result<(Kind, battle::StandardBattleStage), RuleError> {
+) -> Result<(Kind, StandardBattleStage), RuleError> {
     activity
         .stage_kind(stage_id)
         .filter(|kind| *kind != Kind::Training)
@@ -347,10 +351,14 @@ pub fn set_squad(
     Ok(())
 }
 
+pub(crate) trait InterlockReplays {
+    fn has_replay(&mut self, stage_id: &str) -> bool;
+    fn retire_replay(&mut self, stage_id: &str) -> Result<(), RuleError>;
+}
+
 fn invalidate_replays(state: &mut PlayerState, activity: &Activity<'_>) -> Result<(), RuleError> {
     for stage_id in activity.final_stages() {
-        battle::archive::retire(state, stage_id)?;
-        ext_remove(state, &["battle", battle::BATTLE_REPLAYS, stage_id])?;
+        state.retire_replay(stage_id)?;
         ext_remove(state, &["interlock", "replay", stage_id])?;
         if state
             .get_i64(&["dungeon", "stages", stage_id, "hasBattleReplay"])
@@ -442,24 +450,26 @@ pub fn set_defend(
     Ok(())
 }
 
-pub fn start(
+pub(crate) struct PreparedBattle {
+    pub stage: StandardBattleStage,
+    pub squad: Value,
+    pub setup: BattleSetup,
+}
+
+pub(crate) fn prepare_start(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     activity_id: &str,
-    request: Start<'_>,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+    request: &Start<'_>,
+) -> Result<Option<PreparedBattle>, RuleError> {
     let activity = activity_for_player(state, package, activity_id, now, false)?;
     let stage_id = request.stage_id;
     let (kind, mut stage) = edit_stage(state, package, &activity, now, stage_id)?;
-    let rejected = || StandardBattleStartOutcome {
-        result: 1,
-        ..Default::default()
-    };
     if (kind == Kind::Final) != request.final_trial
         || (!request.final_trial && (request.practice || request.replay))
     {
-        return Ok(rejected());
+        return Ok(None);
     }
     let special = special_defend(state);
     let revision = state.get_i64(REVISION).unwrap_or(0);
@@ -467,10 +477,10 @@ pub fn start(
         let replay = ext_get(state, &["interlock", "replay", stage_id]);
         let Some(replay) = replay.filter(|replay| replay["revision"].as_i64() == Some(revision))
         else {
-            return Ok(rejected());
+            return Ok(None);
         };
-        if request.practice || battle::load_battle_replay(state, stage_id).is_empty() {
-            return Ok(rejected());
+        if request.practice || !state.has_replay(stage_id) {
+            return Ok(None);
         }
         (
             replay["slots"].clone(),
@@ -491,7 +501,7 @@ pub fn start(
             .as_array()
             .is_some_and(|slots| slots.iter().any(|slot| !slot.is_null()))
     {
-        return Ok(rejected());
+        return Ok(None);
     }
     let lock_keys: Vec<_> = if request.final_trial {
         activity
@@ -509,79 +519,53 @@ pub fn start(
         stage.ap_cost += extra.ap;
         stage.ap_fail_return += extra.ap;
     }
-    let options = BattleStartOptions {
-        use_practice_ticket: request.practice,
-        is_replay: request.replay,
-        ..Default::default()
-    };
-    let outcome = battle::start_interlock(
-        state,
-        package,
-        now,
+    Ok(Some(PreparedBattle {
         stage,
-        &options,
-        &json!({"slots": slots}),
-        request.battle_id,
-    )?;
-    if outcome.result == 0 {
-        let setup = BattleSetup {
-            use_special,
-            revision,
-            lock_keys,
-        };
-        ext_set(
-            state,
-            &["battle", "pendingBattle", "entry"],
-            json!("interlock"),
-        )?;
-        ext_set(
-            state,
-            &["battle", "pendingBattle", "interlock"],
-            serde_json::to_value(setup)
-                .map_err(|error| RuleError::bad_request(error.to_string()))?,
-        )?;
-        if !request.final_trial {
-            ext_remove(state, &["interlock", "candidates", stage_id])?;
-        }
-    }
-    Ok(outcome)
+        squad: json!({"slots": slots}),
+        setup: BattleSetup { use_special, revision, lock_keys },
+    }))
 }
 
-pub fn finish(
+pub(crate) fn record_start(
+    state: &mut PlayerState,
+    request: &Start<'_>,
+    setup: BattleSetup,
+) -> Result<(), RuleError> {
+    ext_set(
+        state,
+        &["battle", "pendingBattle", "entry"],
+        json!("interlock"),
+    )?;
+    ext_set(
+        state,
+        &["battle", "pendingBattle", "interlock"],
+        serde_json::to_value(setup).map_err(|error| RuleError::bad_request(error.to_string()))?,
+    )?;
+    if !request.final_trial {
+        ext_remove(state, &["interlock", "candidates", request.stage_id])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn can_finish(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     activity_id: &str,
-    data: &str,
-    stats: Option<&Value>,
     final_trial: bool,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
-    let rejected = || StandardBattleFinishOutcome {
-        result: 1,
-        ..Default::default()
-    };
+) -> bool {
     let Some(activity) = Activity::load(package).filter(|activity| activity.rewarding(now)) else {
-        return Ok(rejected());
+        return false;
     };
     let Some(pending) = ext_get(state, &["battle", "pendingBattle"]) else {
-        return Ok(rejected());
+        return false;
     };
     let kind = pending["stageId"]
         .as_str()
         .and_then(|id| activity.stage_kind(id));
-    if activity_id != ID
-        || data.is_empty()
-        || pending["entry"] != "interlock"
-        || kind
-            != Some(if final_trial {
-                Kind::Final
-            } else {
-                Kind::Outpost
-            })
-    {
-        return Ok(rejected());
-    }
-    battle::battle_finish_with_stats(state, Some(package), now, data, stats)
+    activity_id == ID
+        && pending["entry"] == "interlock"
+        && kind == Some(if final_trial { Kind::Final } else { Kind::Outpost })
 }
 
 pub(crate) struct Settlement<'a> {
@@ -623,7 +607,7 @@ impl<'a> Settlement<'a> {
 
     pub fn configure_trial(
         &mut self,
-        stage: &mut battle::StandardBattleStage,
+        stage: &mut StandardBattleStage,
         complete_state: i64,
         report: &Value,
     ) -> Result<(), RuleError> {
@@ -639,7 +623,7 @@ impl<'a> Settlement<'a> {
         for key in &setup.lock_keys {
             if let Some(enemy) = self.activity.enemy(key) {
                 unassigned.entry(enemy).or_insert_with(|| {
-                    crate::activities::missions::activity_battle_event_count(
+                    activity_battle_event_count(
                         &stats["extraBattleInfo"],
                         &stats["enemyStats"],
                         enemy,
@@ -723,7 +707,7 @@ impl<'a> Settlement<'a> {
         now: i64,
         pending: &Value,
         stage_id: &str,
-        outcome: &StandardBattleFinishOutcome,
+        can_save_replay: bool,
     ) -> Result<(), RuleError> {
         ensure_save(state)?;
         if let Some(setup) = &self.setup {
@@ -744,11 +728,7 @@ impl<'a> Settlement<'a> {
                     &setup.lock_keys,
                     self.activity.outposts().collect::<Vec<_>>().as_slice(),
                 )?;
-                if outcome.complete_state == 3
-                    && !outcome.is_replay
-                    && !outcome.auto_replay_cancelled
-                    && setup.revision == state.get_i64(REVISION).unwrap_or(0)
-                {
+                if can_save_replay && setup.revision == state.get_i64(REVISION).unwrap_or(0) {
                     ext_set(
                         state,
                         &["battle", "pendingBattle", "canSaveInterlockReplay"],

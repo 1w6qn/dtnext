@@ -108,7 +108,7 @@ pub(super) fn try_grant(
         "ACTIVITY_ITEM" if crate::act38side::grant_currency(state, reward)? => Some(true),
         "ACTIVITY_ITEM" if crate::act44side::grant_currency(state, reward)? => Some(true),
         "ACTIVITY_ITEM" if SideStory::grant(state, reward)? => Some(true),
-        "ACTIVITY_ITEM" if crate::interlock::grant_points(state, package, now, reward)? => Some(true),
+        "ACTIVITY_ITEM" if crate::multiplayer::interlock::grant_points(state, package, now, reward)? => Some(true),
         "ACTIVITY_ITEM" if crate::activity_checkin::year5::grant_currency(state, reward)? => Some(true),
         "ACTIVITY_ITEM" if crate::mainss::grant_currency(state, package, reward)? => Some(true),
         "ACTIVITY_COIN"

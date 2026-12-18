@@ -105,7 +105,7 @@ pub struct StandardBattleStartOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct StandardBattleFinishOutcome {
     pub act24side: crate::act24side::BattleRewards,
-    pub interlock: crate::interlock::TrialDrops,
+    pub interlock: crate::multiplayer::interlock::TrialDrops,
     pub act36side_entered: bool,
     pub act36side_unlock: crate::act36side::HandbookUnlock,
     pub trap_unlocks: Vec<act32side::TrapUnlock>,
@@ -884,7 +884,7 @@ fn battle_finish_checked(
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
-        crate::item::grant(state, now, GOLD_ID, GOLD_TYPE, outcome.gold_gain)?;
+        dtnext_rules_core::item::grant(state, now, GOLD_ID, GOLD_TYPE, outcome.gold_gain)?;
         outcome.rewards.push(GrantedItem {
             id: GOLD_ID.to_string(),
             count: outcome.gold_gain,

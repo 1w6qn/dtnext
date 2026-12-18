@@ -455,7 +455,7 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
         let skill_index = entry.get("skillIndex").cloned().unwrap_or_else(|| json!(0));
         // SharedCharData.favorPoint 要求整数，仅在投影时取整以保留基建累计的小数。
         let favor_point = package
-            .and_then(|pkg| crate::progression::favor::shared_for_display(state, pkg, char.get("charId")?.as_str()?))
+            .and_then(|pkg| dtnext_rules_core::favor::shared_for_display(state, pkg, char.get("charId")?.as_str()?))
             .or_else(|| char.get("favorPoint").and_then(Value::as_f64))
             .filter(|value| value.is_finite())
             .map(|value| value.floor().clamp(0.0, i32::MAX as f64) as i64)

@@ -1,5 +1,5 @@
 use super::*;
-use crate::interlock::{missions_open, refresh_mission_nodes, ID};
+use crate::multiplayer::interlock::{missions_open, refresh_mission_nodes, ID};
 
 pub(super) fn claim(
     state: &mut PlayerState,

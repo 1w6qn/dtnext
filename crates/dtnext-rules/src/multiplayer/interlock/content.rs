@@ -4,9 +4,8 @@ use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::PlayerState;
 
 use super::ID;
-use crate::activities::shared::stages::resolve_stage_at;
-use dtnext_rules_core::stage::{stage_conditions_satisfied, StandardBattleStage};
-
+use crate::multiplayer::stages::MultiplayerStages;
+use dtnext_rules_core::stage::StandardBattleStage;
 
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub const POINT: &str = "act1lock_point_reward";
@@ -143,7 +142,6 @@ pub(super) fn available_stage(
     now: i64,
     stage_id: &str,
 ) -> Option<StandardBattleStage> {
-    let stage = resolve_stage_at(package, stage_id, now)?;
-    (unlocked(state) && stage_conditions_satisfied(state, &stage.unlock_conditions))
-        .then_some(stage)
+    let stage = state.unlocked_stage(package, stage_id, now)?;
+    unlocked(state).then_some(stage)
 }

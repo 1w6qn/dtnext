@@ -3,7 +3,7 @@ use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-use crate::grant::grant_rewards_with_chars;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 /// 官方任务定义绑定计数与奖励；当前名片和活动分享配置均为无限计数、无奖励。
@@ -51,7 +51,7 @@ pub fn confirm_share_mission(
     }
     let rewards = reward_bundles(package, row)?;
     let mut next = state.fork();
-    let items = grant_rewards_with_chars(&mut next, package, now, &rewards)?.reward_items;
+    let items = next.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
     next.set_i64(&count_path, count + 1)?;
     *state = next;
     Ok(items)

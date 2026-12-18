@@ -406,7 +406,7 @@ pub(super) fn send_like(
     }
     let event = format!("{}:{}", super::LIKE_EVENT, json!([id, scene, uid, partner]));
     if ext_get(state, &["socialOutbox", &event]).is_none() {
-        crate::social_events::queue(state, &event, &partner, super::LIKE_EVENT, now,
+        crate::account::social_events::queue(state, &event, &partner, super::LIKE_EVENT, now,
             json!({"activityId":id,"sceneId":scene,"sourceUid":uid,"partnerUid":partner}),
         )?;
     }

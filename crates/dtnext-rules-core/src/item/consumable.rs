@@ -192,3 +192,19 @@ pub fn grant(
     *state = next;
     Ok(())
 }
+
+/// 正的 ts 是消耗品实例的有效期；缺失/非正值保留永久条目语义，边界 ts==now 仍有效。
+pub fn check_expiry(
+    state: &mut PlayerState,
+    item_id: &str,
+    inst_id: Option<&str>,
+    now: i64,
+) -> Result<(), RuleError> {
+    let expiry = state
+        .get_i64(&["consumable", item_id, inst_id.unwrap_or(""), "ts"])
+        .unwrap_or(0);
+    if expiry > 0 && expiry < now {
+        return Err(RuleError::bad_request("物品已过期"));
+    }
+    Ok(())
+}

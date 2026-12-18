@@ -6,26 +6,9 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::{RuleError, char_grant, home, user_profile};
+pub use crate::onboarding_phase::{mark_new, pending, started};
 
-const PHASE: &[&str] = &["dnExt", "onboarding", "phase"];
-const PENDING: i64 = 1;
-const STARTED: i64 = 2;
 const AMIYA: &str = "char_002_amiya";
-
-pub fn mark_new(state: &mut PlayerState) -> Result<(), RuleError> {
-    if !state.contains(PHASE) {
-        state.set_i64(PHASE, PENDING)?;
-    }
-    Ok(())
-}
-
-pub fn pending(state: &mut PlayerState) -> bool {
-    state.get_i64(PHASE) == Some(PENDING)
-}
-
-pub fn started(state: &mut PlayerState) -> bool {
-    state.get_i64(PHASE) == Some(STARTED)
-}
 
 /// Older first syncs could consume onboarding without usable display data.
 /// Restore only missing defaults, without changing an existing public profile.
@@ -83,8 +66,7 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
         || state.get_str(&["status", "nickName"]).as_deref() != Some("Doctor")
         || !starter_roster(state)
     {
-        state.remove_value(PHASE)?;
-        return Ok(());
+        return crate::onboarding_phase::clear(state);
     }
     let Some(ap) = package
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
@@ -152,6 +134,5 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
     }
     home::initialize_starter_appearance(state, package, now)?;
     user_profile::initialize_default_avatars(state, package, now)?;
-    state.set_i64(PHASE, STARTED)?;
-    Ok(())
+    crate::onboarding_phase::mark_started(state)
 }

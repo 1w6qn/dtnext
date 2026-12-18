@@ -139,7 +139,9 @@
 
 ## 9. 规则层
 
-分片通过 [dtnext-rules](../crates/dtnext-rules/src/lib.rs) 调用规则。该包负责跨领域结算，以及 `activities`（限时活动）、`multiplayer`（多人玩法）、`game_modes`（独立模式）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）和 `account`（玩家、干员及社交）。
+分片通过 [dtnext-rules](../crates/dtnext-rules/src/lib.rs) 调用规则。包内按源码依赖从下到上依次为基建、账号、多人玩法、限时活动、经济、进度。关卡战斗、独立模式和集成战略入口并列在上层。各域只直接引用下层规则，需要反向触发结算时通过小接口同步调用。接口实现在当前候选态上运行，调用顺序由业务入口决定。
+
+[社交收件](../crates/dtnext-rules/src/social_events.rs)、[联锁竞赛开战和结算](../crates/dtnext-rules/src/interlock.rs)及[测试服存档构造](../crates/dtnext-rules/src/version_test_save.rs)在各域之外组合规则。各域可以写入[玩家历程回执](../crates/dtnext-rules/src/journey_receipts.rs)和[推送队列](../crates/dtnext-rules/src/system_push.rs)。[推送刷新](../crates/dtnext-rules/src/push_refresh.rs)负责跨域检查新解锁内容和提取待发消息。
 
 | 规则包 | 具体边界 |
 |---|---|
@@ -151,7 +153,7 @@
 
 读取奖励、合并回执和计算复刻补偿直接使用[公共奖励规则](../crates/dtnext-rules-core/src/reward.rs)。[发奖入口](../crates/dtnext-rules/src/economy/grant.rs)按顺序处理活动专属奖励、干员、收藏包和[普通物品](../crates/dtnext-rules/src/economy/grant/standard.rs)。只有活动未接管时才继续分发，活动拒绝或返回空明细均视为已处理。干员入职产生的信物和凭证直接记入背包或钱包。
 
-活动和多人玩法通过 [RewardGrants](../crates/dtnext-rules/src/rewards.rs) 在当前候选态上同步发奖，按需取得单件入账结果、合并明细或干员获取回执。活动专属的消耗品、潜能和形艺特辑礼包由 [ActivityRewards](../crates/dtnext-rules/src/activities/shared/rewards.rs) 提供。经济域实现这两个接口，在[分发活动物品](../crates/dtnext-rules/src/economy/grant/activity.rs)时调用各玩法的积分和货币规则。批量发奖优先尝试首期卫戍协议积分，单件和批量入口都处理协作积分。联锁竞赛保留独立的分发顺序。
+基建、账号、多人玩法和活动通过 [RewardGrants](../crates/dtnext-rules/src/rewards.rs) 在当前候选态上同步发奖，按需取得单件入账结果、合并明细或干员获取回执。活动专属的消耗品、潜能和形艺特辑礼包由 [ActivityRewards](../crates/dtnext-rules/src/activities/shared/rewards.rs) 提供。经济域实现这两个接口，在[分发活动物品](../crates/dtnext-rules/src/economy/grant/activity.rs)时调用各玩法的积分和货币规则。批量发奖优先尝试首期卫戍协议积分，单件和批量入口都处理协作积分。联锁竞赛保留独立的分发顺序。
 
 回归新闻和卫戍协议常驻商店通过 [ShopPreview](../crates/dtnext-rules/src/shop_goods.rs) 只读查询商品目录。卫戍商店自行处理主题和表情套组，其余商品通过 `ShopRewards` 逐件发放，保留模板商店的专属回执。回归活动通过 `ReturnPity` 重置回归池保底。[回归资格与礼包窗口](../crates/dtnext-rules-core/src/backflow.rs)、[理智与礼包展开](../crates/dtnext-rules-core/src/item.rs)及[消耗品实例](../crates/dtnext-rules-core/src/item/consumable.rs)由公共规则维护。
 
@@ -159,7 +161,9 @@
 
 [活动任务](../crates/dtnext-rules/src/activities/missions.rs)按期次计算进度、判定领奖窗口并选择奖励。[活动任务领取](../crates/dtnext-rules/src/progression/mission/activity_claims.rs)按入口处理重复 ID、发奖、联动勋章和生成回执。[活动勋章](../crates/dtnext-rules/src/activities/shared/medals.rs)提供期次、模板条件和战报判定，[勋章进度](../crates/dtnext-rules/src/progression/medal_progress.rs)负责累计、缓存和达成写回。
 
-活动域定义 `BattleMissions` 和 `ActivityMedals` 接口，进度域为候选玩家 `PlayerState` 实现这两个接口。专属战斗推进通用任务、首次获得配件计数和活动领奖结算均在原调用点同步完成，需要推送的勋章随当次回执返回。跨域共用的回溯、故事集关卡和活动窗口查询放在[公共活动规则](../crates/dtnext-rules-core/src/activity.rs)。
+账号通过 [AccountProgress](../crates/dtnext-rules/src/account_events.rs) 通知干员获取、养成、助战编队和签到变更。[进度域](../crates/dtnext-rules/src/progression/account.rs)区分普通养成和直升券，按事件依次推进任务与收集记录。基建分享和访客收件归入[账号社交](../crates/dtnext-rules/src/account/building_events.rs)，宿舍舒适度通过[公共任务事件](../crates/dtnext-rules-core/src/mission/events.rs)累计。
+
+活动域定义 `BattleMissions` 和 `ActivityMedals` 接口，进度域为候选玩家 `PlayerState` 实现这两个接口。专属战斗推进通用任务、首次获得配件计数和活动领奖结算均在原调用点同步完成，需要推送的勋章随当次回执返回。跨域共用的回溯、故事集关卡和活动窗口查询放在[公共活动规则](../crates/dtnext-rules-core/src/activity.rs)。引航者试炼与任务领取共用[赛季数据、试炼经验和遏制单元解锁规则](../crates/dtnext-rules-core/src/activity/boss_rush.rs)。
 
 联锁竞赛和协作模式在各自的 `missions.rs` 中处理任务刷新、战报累计与领取条件。[任务入口](../crates/dtnext-rules/src/progression/mission/activity_claims.rs)按玩法分派领取请求，和多人玩法共用[领取范围与回执类型](../crates/dtnext-rules-core/src/mission.rs)。卫戍协议各期独立判定模板和目标值，共用[勋章写入与集齐处理](../crates/dtnext-rules/src/multiplayer/autochess/medals.rs)。
 

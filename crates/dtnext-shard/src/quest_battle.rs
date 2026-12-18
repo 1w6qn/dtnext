@@ -85,7 +85,7 @@ impl ShardWorker {
         };
         if outcome.applied {
             let previous = &self.players.get(uid).expect("prepared battle player").player;
-            activity_notices.extend(dtnext_rules::system_push::reward_notices(
+            activity_notices.extend(dtnext_rules::push_refresh::reward_notices(
                 previous, &mut prepared, package, resources.shop.as_deref(), now,
             )?);
         }

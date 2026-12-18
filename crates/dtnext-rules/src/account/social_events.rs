@@ -1,4 +1,4 @@
-//! 社交跨玩家命令：纯规则计算；分片以同一 WAL 提交源变更及待投递记录。
+//! 社交命令的发送、确认和回执清理。分片以同一 WAL 提交源变更及待投递记录。
 use crate::{
     ext::{ext_get, ext_remove, ext_set},
     RuleError,
@@ -7,7 +7,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, RuleError> {
+pub(crate) fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, RuleError> {
     v.get(k)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
@@ -43,7 +43,7 @@ pub(crate) fn prune_board_receipts(state: &mut PlayerState, now: i64) -> Result<
     Ok(())
 }
 
-pub fn apply(
+pub(crate) fn apply_sender(
     state: &mut PlayerState,
     package: &Package,
     uid: &str,
@@ -51,9 +51,7 @@ pub fn apply(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let activity_event = action == "receive" && matches!(args["kind"].as_str(),
-        Some(crate::act20side::VOTE_EVENT_KIND | crate::multiplay_v3::LIKE_EVENT));
-    if matches!(action, "gift" | "visit" | "receive") && !activity_event {
+    if matches!(action, "gift" | "visit") {
         crate::social_credit::refresh_daily(state, package, now)?;
     }
     match action {
@@ -182,61 +180,6 @@ pub fn apply(
         "assistBind" => {
             let battle = text(args, "battleId")?;
             ext_set(state, &["socialAssist", battle], args.clone())?;
-            Ok(Value::Null)
-        }
-        "receive" => {
-            let event = text(args, "id")?;
-            if ext_get(state, &["socialReceipts", event]).is_some() {
-                return Ok(Value::Null);
-            }
-            let ts = args.get("ts").and_then(Value::as_i64).unwrap_or(now);
-            let payload = args.get("payload").unwrap_or(&Value::Null);
-            if (event.starts_with("board-visit:") || event.starts_with("board-emoji:"))
-                && crate::reset::game_week_key(ts) < crate::reset::game_week_key(now).saturating_sub(1) {
-                return Ok(Value::Null);
-            }
-            if event.starts_with("board-visit:") || event.starts_with("board-emoji:") {
-                prune_board_receipts(state, now)?;
-            }
-            match text(args, "kind")? {
-                "clue" => {
-                    if payload
-                        .get("ts")
-                        .and_then(Value::as_i64)
-                        .is_some_and(|end| end > now)
-                    {
-                        let constants = crate::clue::load_clue_constants(package);
-                        state.set_value(&["status", "uid"], json!(uid))?;
-                        crate::clue::accept_clue_gift(state, &constants, payload, now)?;
-                    }
-                }
-                "boardEmoji" => {
-                    crate::meeting_board::record_board_emoji(state, now, ts, text(payload,"uid")?, text(payload,"emoji")?)?;
-                }
-                "assist" => {
-                    crate::social_credit::record_delivered_assist(
-                        state,
-                        package,
-                        now,
-                        ts,
-                        text(payload, "event")?,
-                    )?;
-                }
-                crate::multiplay_v3::LIKE_EVENT => {
-                    crate::multiplay_v3::deliver_like(state, package, uid, now, ts, payload)?;
-                }
-                crate::act20side::VOTE_EVENT_KIND => {
-                    crate::act20side::receive_exhibition_vote(
-                        state,
-                        package,
-                        text(payload, "activityId")?,
-                        now,
-                        ts,
-                    )?;
-                }
-                _ => return Err(RuleError::bad_request("未知社交投递类型")),
-            }
-            ext_set(state, &["socialReceipts", event], json!(ts))?;
             Ok(Value::Null)
         }
         _ => Err(RuleError::bad_request("未知社交命令")),

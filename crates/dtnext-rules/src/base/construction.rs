@@ -6,6 +6,7 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::ext::{ext_get, ext_set_i64};
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 /// 房间布局变更前按旧速率结算；拒绝操作不提交候选态。
@@ -680,7 +681,7 @@ pub(crate) fn initialize_first_base(
         return Ok(());
     };
     if rule.stage_id != stage_id
-        || !crate::onboarding::started(state)
+        || !crate::onboarding_phase::started(state)
         || state.object_len(&["building", "roomSlots"]) != Some(0)
         || !state.get(&["building", "rooms"]).as_ref().and_then(Value::as_object)
             .is_some_and(|rooms| rooms.values().all(|room| room.as_object().is_some_and(|rows| rows.is_empty())))
@@ -1430,7 +1431,7 @@ pub fn degrade_room_with_refund(
             &item.id, item.count, dtnext_rules_core::reward::item_type_name(package, item.ty),
         ))
         .collect();
-    Ok((true, crate::grant::grant_rewards(state, Some(package), now, &rewards)?))
+    Ok((true, state.grant_rewards(package, now, &rewards)?))
 }
 
 pub fn degrade_room(

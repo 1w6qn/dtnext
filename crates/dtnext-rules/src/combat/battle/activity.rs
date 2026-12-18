@@ -97,7 +97,7 @@ pub(super) struct Activities<'a> {
     act27_id: Option<&'static str>,
     mainss_activity: Option<&'static str>,
     shared: SharedStage,
-    interlock: Option<crate::interlock::Settlement<'a>>,
+    interlock: Option<crate::multiplayer::interlock::Settlement<'a>>,
     obsidian_entry: Option<ObsidianBattleEntry>,
     deep_sea: Option<act17side::battle::Setup<'a>>,
     gunsmith: Option<act42side::Battle<'a>>,
@@ -128,8 +128,8 @@ impl<'a> Activities<'a> {
         } else {
             SharedStage::Other
         };
-        let interlock = if crate::interlock::stage_belongs(stage_id) {
-            Some(crate::interlock::Settlement::read(
+        let interlock = if crate::multiplayer::interlock::stage_belongs(stage_id) {
+            Some(crate::multiplayer::interlock::Settlement::read(
                 package, pending, stage_id, started_at, now,
             )?)
         } else {

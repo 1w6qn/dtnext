@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use dtnext_data::schema::SchemaField;
 use dtnext_data::{Kind, Package, Record};
+pub use dtnext_rules_core::activity::is_legacy_autochess as is_legacy_activity;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde_json::{Map, Value};
 
@@ -14,10 +15,6 @@ const MODE_DIFFICULTY_ENUM: &str = "enum__Torappu_ActAutoChessModeDifficultyType
 
 pub(super) fn is_regulation_version(version_id: &str) -> bool {
     matches!(version_id, VERSION_ID | REGULATION_EXPANSION_ID)
-}
-
-pub fn is_legacy_activity(activity_id: &str) -> bool {
-    matches!(activity_id, "act1autochess" | "act2autochess")
 }
 
 pub fn is_legacy_team_id(id: &str) -> bool {

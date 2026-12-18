@@ -147,7 +147,7 @@ impl ShardWorker {
             |staged, package| {
                 dtnext_rules::squad_formation(&mut staged.player, package, squad_id, &slots)?;
                 if let Some(id) = operation {
-                    use dtnext_rules::battle::journey::{record, Receipt};
+                    use dtnext_rules::journey_receipts::{record, Receipt};
                     record(&mut staged.player, Receipt {
                         at: now, kind: "squad".to_owned(), subject: key.clone(),
                         action: id.to_owned(), ..Default::default()

@@ -4,6 +4,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 pub mod april_fool;
+pub mod boss_rush;
 pub mod dyn_act;
 pub mod retro;
 pub mod story_collection;
@@ -43,4 +44,8 @@ pub fn boss_rush_stage_belongs(package: &Package, stage: &str) -> bool {
     stage
         .split_once('_')
         .is_some_and(|(id, _)| id.ends_with("bossrush") && is_boss_rush(package, id))
+}
+
+pub fn is_legacy_autochess(activity_id: &str) -> bool {
+    matches!(activity_id, "act1autochess" | "act2autochess")
 }

@@ -77,7 +77,7 @@ pub(super) fn apply_workshop(
         let _ = dtnext_rules::mission_on_workshop_ex_bonus(state, package);
     }
     if plan.applied > 0 {
-        dtnext_rules::system_push::settle_counter_medals(
+        dtnext_rules::medal_progress::settle_counter_medals(
             state, package, now, "BuildingWorkshopSynthesisGroupByID",
         )?;
         if clock.is_some() {

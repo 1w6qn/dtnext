@@ -175,7 +175,7 @@ pub fn upgrade_skill(
     let Some(char_id) = char_id_of(&char) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    if crate::special_operator::is_special_operator(package, &char_id) {
+    if dtnext_rules_core::special_operator::is_special_operator(package, &char_id) {
         return Ok(CharOutcome::empty(char_inst_id));
     }
     let current = char_i64(&char, "mainSkillLvl").unwrap_or(1);

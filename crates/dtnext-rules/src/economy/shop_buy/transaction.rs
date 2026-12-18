@@ -2,7 +2,7 @@
 //! or a full inventory snapshot. Compare totals, not timed item instance numbers.
 use dtnext_state::{PlayerState, WalletCurrency};
 use super::{BuyOutcome, ShopPurchase};
-use crate::{battle::journey::{record, Receipt}, RuleError};
+use crate::{journey_receipts::{record, Receipt}, RuleError};
 
 fn label(currency: WalletCurrency) -> &'static str {
     use WalletCurrency::*;

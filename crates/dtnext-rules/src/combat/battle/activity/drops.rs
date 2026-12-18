@@ -70,11 +70,11 @@ impl<'a> Battle<'a> {
             }
             let points = settlement.trial_points();
             if points > 0 {
-                crate::interlock::grant_points(
+                crate::multiplayer::interlock::grant_points(
                     state,
                     Some(package),
                     now,
-                    &RewardBundle::new(crate::interlock::POINT, points, "ACTIVITY_ITEM"),
+                    &RewardBundle::new(crate::multiplayer::interlock::POINT, points, "ACTIVITY_ITEM"),
                 )?;
             }
         }

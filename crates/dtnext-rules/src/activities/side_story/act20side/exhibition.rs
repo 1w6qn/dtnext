@@ -241,7 +241,7 @@ pub(super) fn pick(
     if let Some(target) = real_candidate_uid(candidate).filter(|target| *target != uid) {
         let day = crate::reset::latest_game_day_start(now);
         let event_id = format!("{VOTE_EVENT_KIND}:{}", json!([id, day, uid, target]));
-        crate::social_events::queue(
+        crate::account::social_events::queue(
             state,
             &event_id,
             target,

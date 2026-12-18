@@ -8,7 +8,7 @@
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::item::{item_meta, pack_content, Resource};
+use dtnext_rules_core::item::{consumable, grant, item_meta, pack_content, Resource};
 use dtnext_rules_core::tables::ITEM_TABLE;
 use dtnext_state::PlayerState;
 
@@ -75,7 +75,7 @@ fn apply_use_item(
     outcome: &mut UseItemOutcome,
 ) -> Result<(), RuleError> {
     let (item_type, item_name, pack, ap_grant) = use_item_plan(pkg, req)?;
-    check_consumable_expiry(state, &req.item_id, req.inst_id.as_deref(), now)?;
+    consumable::check_expiry(state, &req.item_id, req.inst_id.as_deref(), now)?;
     if ap_grant > 0 {
         let threshold = pkg
             .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
@@ -147,22 +147,6 @@ fn use_item_plan(
     Ok((item_type, item_name, pack, ap_grant))
 }
 
-/// 正的 ts 是消耗品实例的有效期；缺失/非正值保留永久条目语义，边界 ts==now 仍有效。
-pub(crate) fn check_consumable_expiry(
-    state: &mut PlayerState,
-    item_id: &str,
-    inst_id: Option<&str>,
-    now: i64,
-) -> Result<(), RuleError> {
-    let expiry = state
-        .get_i64(&["consumable", item_id, inst_id.unwrap_or(""), "ts"])
-        .unwrap_or(0);
-    if expiry > 0 && expiry < now {
-        return Err(RuleError::bad_request("物品已过期"));
-    }
-    Ok(())
-}
-
 /// 客户端仓库说明：有期限的药剂到期后自动使用，兑换理智不超过上限。
 pub(crate) fn auto_use_expired_ap(state: &mut PlayerState, package: &Package, now: i64) -> Result<bool, RuleError> {
     let Some(limit) = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
@@ -188,30 +172,6 @@ pub(crate) fn auto_use_expired_ap(state: &mut PlayerState, package: &Package, no
     let gain = amount.min(room);
     if gain > 0 { grant_ap(state, now, gain)?; }
     Ok(used)
-}
-
-/// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
-pub(crate) fn grant(
-    state: &mut PlayerState,
-    now: i64,
-    item_id: &str,
-    item_type: &str,
-    qty: i64,
-) -> Result<(), RuleError> {
-    match item_type {
-        "AP_GAMEPLAY" => {
-            grant_ap(state, now, qty)?;
-            Ok(())
-        }
-        "PLAYER_AVATAR" => {
-            state.set_value(
-                &["avatar", "avatar_icon", item_id],
-                serde_json::json!({ "ts": now, "src": "other" }),
-            )?;
-            Ok(())
-        }
-        _ => Resource::of(item_type, item_id, None).credit(state, qty).map(|_| ()),
-    }
 }
 
 /// AP_SUPPLY 对应理智数额（item_table.ApSupplies[itemId].ap）。

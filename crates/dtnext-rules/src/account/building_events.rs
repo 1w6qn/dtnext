@@ -1,5 +1,4 @@
-//! 基建分享与真实访客命令；由分片候选状态和 OP_SOCIAL_COMMIT 统一提交。
-//! 历史 OP_CLUE 仍走旧规则，不能用新分享语义重放历史日志。
+//! 基建分享与访客收件。访客记录、信用刷新和社交回执在同一候选态更新。
 
 use dtnext_rules_core::tables::{CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::ext::{ext_get, ext_get_i64, ext_set};
@@ -8,7 +7,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-/// 返回 None 时交还原社交命令；只接管本轮新增动作及真实访问收件。
+/// 未接管的动作交给通用社交命令处理。
 pub fn apply(
     state: &mut PlayerState,
     package: &Package,
@@ -64,7 +63,7 @@ fn receive_visit(
         if crate::reset::game_week_key(ts) < crate::reset::game_week_key(now).saturating_sub(1) {
             return Ok(());
         }
-        crate::social_events::prune_board_receipts(state, now)?;
+        crate::account::social_events::prune_board_receipts(state, now)?;
         crate::meeting_board::record_board_visit(state, package, now, ts, visitor, card)?;
     }
     crate::social_credit::refresh_daily(state, package, now)?;

@@ -172,7 +172,7 @@ fn collect_account_push(
         building = dtnext_rules::building_push::refresh(state, package, now, &resources.workshop_formulas)?;
         tower = cache.refresh_tower_push(state, package, now)?;
     }
-    messages.extend(dtnext_rules::system_push::refresh(
+    messages.extend(dtnext_rules::push_refresh::refresh(
         state, resources.package.as_deref(), resources.crisis.as_deref(), resources.shop.as_deref(),
         resources.system_marquee.as_ref(), now,
     )?);

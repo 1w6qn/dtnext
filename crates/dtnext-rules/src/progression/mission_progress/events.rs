@@ -1,4 +1,4 @@
-//! 养成、社交、招募与基建事件对任务进度的影响。
+//! 养成与助战设置事件对任务进度的影响。
 
 use super::*;
 
@@ -61,47 +61,4 @@ pub fn on_evolve_char(
     _new_phase: i64,
 ) -> Result<usize, RuleError> {
     refresh_growth_counts(state, pkg)
-}
-
-/// 事件：DIY 房间布置（`DiyComfort`）。
-///
-/// 内容包参数两种形状：`[0, 目标房间数, 舒适度阈值]` 与 `[1, 宿舍总氛围值目标]`。
-/// 两分支均按已建成宿舍快照回算，不能把同一房间反复保存视为新增宿舍或新增氛围值。
-pub fn on_diy_comfort(
-    state: &mut PlayerState,
-    pkg: &Package,
-    _comfort: i64,
-) -> Result<usize, RuleError> {
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Ok(0);
-    };
-    let mut touched = 0;
-    for mission_id in keys {
-        let Some(meta) = meta_of(pkg, &mission_id) else {
-            continue;
-        };
-        if meta.template != "DiyComfort" {
-            continue;
-        }
-        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
-            continue;
-        }
-        if !is_unlocked(state, pkg, &mission_id) {
-            continue;
-        }
-        let Some((_, value)) = first_progress(state, &meta) else {
-            continue;
-        };
-        let current = diy_comfort_value(state, &meta);
-        if current < 0 {
-            continue;
-        }
-        // 与其它状态回算保持一致：保留历史最高值及超过目标的真实总氛围值。
-        let target = target_of(&meta);
-        let next = value.max(current);
-        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
-            touched += 1;
-        }
-    }
-    Ok(touched)
 }

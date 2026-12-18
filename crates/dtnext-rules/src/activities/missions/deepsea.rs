@@ -159,32 +159,6 @@ pub(crate) fn on_deepsea_coin_gain(
     })
 }
 
-pub(crate) fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: &str, event: &str) -> i64 {
-    if let Some(value) = extra.get(format!("SIMPLE,{unit},{event}")) {
-        return battle_stat_count(value);
-    }
-    if event != "killed" {
-        return 0;
-    }
-    // 战报缺少自定义击杀事件时，按同一敌人的有效死亡数回算。
-    enemies
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let key = entry.get("Key")?;
-            if key["enemyId"].as_str() != Some(unit)
-                || !matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
-                || key["isInvalidKilled"].as_bool() == Some(true)
-                || battle_stat_count(&key["isInvalidKilled"]) != 0
-            {
-                return None;
-            }
-            Some(battle_stat_count(&entry["Value"]))
-        })
-        .fold(0, i64::saturating_add)
-}
-
 pub(super) fn activity_stage_condition(meta: &MissionDef, extra_info: &Value) -> bool {
     let Some(info) = extra_info.as_object() else {
         return false;

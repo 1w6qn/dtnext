@@ -188,7 +188,7 @@ impl Battle<'_> {
                 activities.now,
                 activities.pending,
                 stage_id,
-                outcome,
+                outcome.complete_state == 3 && !outcome.is_replay && !outcome.auto_replay_cancelled,
             )?;
         }
         Ok(())

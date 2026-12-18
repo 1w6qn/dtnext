@@ -1,5 +1,6 @@
 //! 任务、勋章、档案与成长奖励。
 
+mod account;
 pub mod cg_gallery;
 pub mod equipment_mission;
 pub(crate) use dtnext_rules_core::favor;

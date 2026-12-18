@@ -134,6 +134,90 @@ pub fn on_shop_purchase(
     Ok(touched)
 }
 
+/// DiyComfort：分支 0 统计达标宿舍数，分支 1 统计全部已建成宿舍的总氛围值。
+pub fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+    let branch = param_at(meta, 0);
+    if !matches!(branch, "0" | "1") || meta.param.len() < 2 {
+        return -1;
+    }
+    let need = int_or(param_at(meta, 2), 0);
+    if branch == "0" && need <= 0 {
+        return -1;
+    }
+    let mut value: i64 = 0;
+    for slot in state
+        .object_keys(&["building", "roomSlots"])
+        .unwrap_or_default()
+    {
+        if state
+            .get_str(&["building", "roomSlots", &slot, "roomId"])
+            .as_deref()
+            != Some("DORMITORY")
+            || state.get_i64(&["building", "roomSlots", &slot, "state"]) != Some(2)
+            || state
+                .get_i64(&["building", "roomSlots", &slot, "level"])
+                .unwrap_or(0)
+                < 1
+        {
+            continue;
+        }
+        let Some(comfort) = state.get_i64(&["building", "rooms", "DORMITORY", &slot, "comfort"])
+        else {
+            continue;
+        };
+        let comfort = comfort.max(0);
+        value = value.saturating_add(if branch == "0" {
+            i64::from(comfort >= need)
+        } else {
+            comfort
+        });
+    }
+    value
+}
+
+/// 事件：DIY 房间布置（`DiyComfort`）。
+///
+/// 内容包参数两种形状：`[0, 目标房间数, 舒适度阈值]` 与 `[1, 宿舍总氛围值目标]`。
+/// 两分支均按已建成宿舍快照回算，不能把同一房间反复保存视为新增宿舍或新增氛围值。
+pub fn on_diy_comfort(
+    state: &mut PlayerState,
+    pkg: &Package,
+    _comfort: i64,
+) -> Result<usize, RuleError> {
+    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
+        return Ok(0);
+    };
+    let mut touched = 0;
+    for mission_id in keys {
+        let Some(meta) = meta_of(pkg, &mission_id) else {
+            continue;
+        };
+        if meta.template != "DiyComfort" {
+            continue;
+        }
+        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
+            continue;
+        }
+        if !is_unlocked(state, pkg, &mission_id) {
+            continue;
+        }
+        let Some((_, value)) = first_progress(state, &meta) else {
+            continue;
+        };
+        let current = diy_comfort_value(state, &meta);
+        if current < 0 {
+            continue;
+        }
+        // 与其它状态回算保持一致：保留历史最高值及超过目标的真实总氛围值。
+        let target = target_of(&meta);
+        let next = value.max(current);
+        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
+            touched += 1;
+        }
+    }
+    Ok(touched)
+}
+
 /// 事件：制造站结算收集产物。
 ///
 /// `ManufactureItem` 分支：1 = 任意产出按数量累加；0 = 指定物品（Param[2]）累加数量；

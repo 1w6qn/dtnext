@@ -1,7 +1,7 @@
 //! 从当前玩家状态回算任务进度。
 
 use dtnext_rules_core::character::assist_rarity_limit;
-use dtnext_rules_core::mission::counter_or_stage_progress;
+use dtnext_rules_core::mission::{counter_or_stage_progress, diy_comfort_value};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 
 use super::*;
@@ -174,47 +174,6 @@ fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
         }
     }
     matched
-}
-
-/// DiyComfort：分支 0 统计达标宿舍数，分支 1 统计全部已建成宿舍的总氛围值。
-pub(super) fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    let branch = param_at(meta, 0);
-    if !matches!(branch, "0" | "1") || meta.param.len() < 2 {
-        return -1;
-    }
-    let need = int_or(param_at(meta, 2), 0);
-    if branch == "0" && need <= 0 {
-        return -1;
-    }
-    let mut value: i64 = 0;
-    for slot in state
-        .object_keys(&["building", "roomSlots"])
-        .unwrap_or_default()
-    {
-        if state
-            .get_str(&["building", "roomSlots", &slot, "roomId"])
-            .as_deref()
-            != Some("DORMITORY")
-            || state.get_i64(&["building", "roomSlots", &slot, "state"]) != Some(2)
-            || state
-                .get_i64(&["building", "roomSlots", &slot, "level"])
-                .unwrap_or(0)
-                < 1
-        {
-            continue;
-        }
-        let Some(comfort) = state.get_i64(&["building", "rooms", "DORMITORY", &slot, "comfort"])
-        else {
-            continue;
-        };
-        let comfort = comfort.max(0);
-        value = value.saturating_add(if branch == "0" {
-            i64::from(comfort >= need)
-        } else {
-            comfort
-        });
-    }
-    value
 }
 
 /// 历史存档可能保留空栏、已锁栏或失效实例，任务回算只计实际在岗的不同干员。

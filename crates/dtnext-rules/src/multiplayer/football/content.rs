@@ -2,8 +2,7 @@ pub(super) use dtnext_data::record::{rows, key_values as entries};
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use crate::activities::shared::stages::resolve_stage_at;
-use dtnext_rules_core::stage::stage_conditions_satisfied;
+use crate::multiplayer::stages::MultiplayerStages;
 use dtnext_state::PlayerState;
 
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -89,6 +88,5 @@ pub(super) fn stage_open(
             now >= window.i64("StartTs").unwrap_or_default()
                 && window.i64("EndTs").is_none_or(|end| end <= 0 || now <= end)
         })
-        && resolve_stage_at(package, stage_id, now)
-            .is_some_and(|stage| stage_conditions_satisfied(state, &stage.unlock_conditions))
+        && state.unlocked_stage(package, stage_id, now).is_some()
 }

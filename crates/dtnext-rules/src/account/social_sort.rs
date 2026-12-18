@@ -59,7 +59,7 @@ pub fn social_sort_activity(
         {
             continue;
         }
-        if activity_type == "AUTOCHESS_SEASON" && crate::autochess::data::is_legacy_activity(activity_id) {
+        if activity_type == "AUTOCHESS_SEASON" && dtnext_rules_core::activity::is_legacy_autochess(activity_id) {
             if let Some(public) = current(state, activity_type, activity_id) {
                 insert(&mut activities, activity_type, activity_id, public);
             }

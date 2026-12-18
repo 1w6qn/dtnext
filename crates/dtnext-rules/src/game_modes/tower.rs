@@ -9,10 +9,11 @@ use roster::{begin_halftime, refresh_owned_cards};
 pub use roster::{init_card, recruit};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::{TOWER_TABLE, UNIEQUIP_TABLE};
-use dtnext_rules_core::item::Resource;
+use dtnext_rules_core::item::{grant, Resource};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -20,7 +21,6 @@ use std::sync::Arc;
 
 use dtnext_rules_core::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::item::grant;
 use crate::RuleError;
 
 const TOWER_CLASS: &str = "clz_Torappu_ClimbTowerTable";
@@ -411,31 +411,6 @@ fn cycles_since(season_start: i64, now: i64) -> i64 {
         start = period_start(start - 1);
     }
     index
-}
-
-/// 1582 年后的公历日期（Howard Hinnant 的 civil_from_days）。
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    (year, month, day)
-}
-
-/// 公历日期 → 1970-01-01 起的天数。
-pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = year - if month <= 2 { 1 } else { 0 };
-    let era = year.div_euclid(400);
-    let yoe = year - era * 400;
-    let mp = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// 一个关卡（`levels[levelId]`）的作战报酬展示条目。

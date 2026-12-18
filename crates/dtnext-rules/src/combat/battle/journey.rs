@@ -4,7 +4,8 @@ pub use materials::target;
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
-use crate::ext::{ext_get, ext_get_i64, ext_write};
+use crate::ext::{ext_get, ext_get_i64};
+use crate::journey_receipts::{receipts, record, short, Receipt, RECEIPTS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -89,68 +90,6 @@ pub fn live(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Val
         Some(json!([short(key),count(dtnext_rules_core::mission::MISSION_STATE_ACTIVE),count(dtnext_rules_core::mission::MISSION_STATE_CLAIMED)]))
     }).collect::<Vec<_>>()));
     out
-}
-
-const RECEIPTS: &[&str] = &["playerJourney", "receipts"];
-const CAP: usize = 48;
-const BYTE_CAP: usize = 80 * 1024;
-
-fn short(value: &str) -> String {
-    value.chars().filter(|c| !c.is_control()).take(96).collect()
-}
-
-#[derive(Deserialize, Serialize, Default)]
-#[serde(rename_all="camelCase")]
-pub struct Receipt {
-    pub seq: u64,
-    pub at: i64,
-    pub kind: String,
-    pub subject: String,
-    pub action: String,
-    pub amounts: Vec<(String, i64, i64)>,
-    pub gifts: Vec<(String, i64)>,
-    pub first: Vec<(String, i64)>,
-    pub shortened: bool,
-}
-
-impl Receipt {
-    fn bounded(mut self) -> Self {
-        self.subject = short(&self.subject);
-        self.action = short(&self.action);
-        self.kind = short(&self.kind);
-        self.shortened |= self.gifts.len() > 24 || self.first.len() > 16 || self.amounts.len() > 8;
-        self.gifts.truncate(24);
-        self.first.truncate(16);
-        self.amounts.truncate(8);
-        for (id, _) in self.gifts.iter_mut().chain(&mut self.first) { *id = short(id); }
-        for (id, _, _) in &mut self.amounts { *id = short(id); }
-        self
-    }
-}
-
-fn receipts(value: &Value) -> Vec<Receipt> {
-    let mut rows = value.as_array().into_iter().flatten().rev().take(CAP)
-        .filter_map(|row| serde_json::from_value::<Receipt>(row.clone()).ok())
-        .filter(|row| matches!(row.kind.as_str(), "battle" | "draw" | "shop" | "store" | "squad"))
-        .map(Receipt::bounded).collect::<Vec<_>>();
-    rows.reverse();
-    rows
-}
-
-/// Called only on the candidate of an already successful business operation. WAL and receipt
-/// are committed together. No random seed, UID, raw client request or complete player delta.
-pub fn record(state: &mut PlayerState, mut row: Receipt) -> Result<(), crate::RuleError> {
-    let mut rows = ext_get(state, RECEIPTS).as_ref().map(receipts).unwrap_or_default();
-    row.seq = rows.last().map_or(1, |prev| prev.seq.saturating_add(1));
-    rows.push(row.bounded());
-    let mut size = 0;
-    let keep = rows.iter().rev().take(CAP).take_while(|row| {
-        size += serde_json::to_vec(row).map_or(BYTE_CAP, |b| b.len() + 1);
-        size <= BYTE_CAP
-    }).count();
-    rows.drain(..rows.len() - keep);
-    ext_write(state, RECEIPTS, &rows)?;
-    Ok(())
 }
 
 pub fn record_finish(

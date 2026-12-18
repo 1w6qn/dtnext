@@ -412,3 +412,27 @@ pub fn pack_content(
 pub fn pack_rewards(pkg: &Package, item_id: &str, uses: i64) -> Vec<GrantedItem> {
     pack_content(pkg, item_id, uses).unwrap_or_default()
 }
+
+/// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
+pub fn grant(
+    state: &mut PlayerState,
+    now: i64,
+    item_id: &str,
+    item_type: &str,
+    qty: i64,
+) -> Result<(), RuleError> {
+    match item_type {
+        "AP_GAMEPLAY" => {
+            grant_ap(state, now, qty)?;
+            Ok(())
+        }
+        "PLAYER_AVATAR" => {
+            state.set_value(
+                &["avatar", "avatar_icon", item_id],
+                serde_json::json!({ "ts": now, "src": "other" }),
+            )?;
+            Ok(())
+        }
+        _ => Resource::of(item_type, item_id, None).credit(state, qty).map(|_| ()),
+    }
+}

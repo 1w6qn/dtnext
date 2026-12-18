@@ -18,7 +18,7 @@ const MAIL: &str = "mail/seed.json";
 fn validate(key: &str, bytes: &[u8]) -> Result<()> {
     match key {
         SWITCH_RELEASES_KEY => parse_switch_releases(bytes).map(drop),
-        MARQUEE => dtnext_json::from_slice::<dtnext_rules::system_push::Marquee>(bytes)
+        MARQUEE => dtnext_json::from_slice::<dtnext_rules::push_refresh::Marquee>(bytes)
             .map(drop)
             .map_err(Into::into),
         server_notice::KEY => server_notice::validate(bytes),

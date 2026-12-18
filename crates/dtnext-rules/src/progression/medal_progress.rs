@@ -460,3 +460,13 @@ impl activity_medals::ActivityMedals for PlayerState {
         Ok(())
     }
 }
+
+pub fn settle_counter_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    template: &str,
+) -> Result<(), RuleError> {
+    let medals = settle_event_counter_medals(state, package, now, template)?;
+    crate::system_push::enqueue_medals(state, medals)
+}

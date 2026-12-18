@@ -72,8 +72,9 @@ pub use act55side::refresh_act55side_missions;
 pub(crate) use act5d0::record_act5d0_battle;
 pub use act5d0::refresh_act5d0;
 pub use act9d0::{record_act9d0_battle, refresh_act9d0_missions};
+pub(crate) use dtnext_rules_core::mission::activity_battle_event_count;
 pub(crate) use deepsea::{
-    activity_battle_event_count, deepsea_mission_ready, on_deepsea_battle_finish, on_deepsea_coin_gain,
+    deepsea_mission_ready, on_deepsea_battle_finish, on_deepsea_coin_gain,
     refresh_deepsea_missions, DeepSeaBattleMissionCtx,
 };
 pub(crate) use default_activity::record_battle as record_default_activity_battle;

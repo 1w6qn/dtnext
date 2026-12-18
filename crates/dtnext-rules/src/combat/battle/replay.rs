@@ -32,7 +32,7 @@ pub fn save_battle_replay(
     let pending = ext_get(state, &["battle", PENDING_BATTLE])
         .filter(|pending| pending["battleId"].as_str() == Some(battle_id));
     // 联锁和剿灭有独立的凭证/录像流程，不采用普通三星存档规则。
-    if !crate::interlock::stage_belongs(&stage_id)
+    if !crate::multiplayer::interlock::stage_belongs(&stage_id)
         && !stage_id.starts_with("camp_")
         && !pending.as_ref().is_some_and(|pending| {
             pending["settled"].as_i64() == Some(1)
@@ -42,8 +42,8 @@ pub fn save_battle_replay(
         return Ok(None);
     }
     archive::validate_save(state, &stage_id, replay)?;
-    if crate::interlock::stage_belongs(&stage_id)
-        && !crate::interlock::save_replay_setup(state, &stage_id, battle_id)?
+    if crate::multiplayer::interlock::stage_belongs(&stage_id)
+        && !crate::multiplayer::interlock::save_replay_setup(state, &stage_id, battle_id)?
     {
         return Ok(None);
     }
@@ -81,6 +81,18 @@ pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
                 .filter(|replay| !replay.trim().is_empty())
         })
         .unwrap_or_default()
+}
+
+impl crate::multiplayer::interlock::InterlockReplays for PlayerState {
+    fn has_replay(&mut self, stage_id: &str) -> bool {
+        !load_battle_replay(self, stage_id).is_empty()
+    }
+
+    fn retire_replay(&mut self, stage_id: &str) -> Result<(), RuleError> {
+        archive::retire(self, stage_id)?;
+        crate::ext::ext_remove(self, &["battle", BATTLE_REPLAYS, stage_id])?;
+        Ok(())
+    }
 }
 
 fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result<(), RuleError> {

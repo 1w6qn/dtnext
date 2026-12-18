@@ -1,5 +1,7 @@
 //! 活动任务领取分派与活动专属奖励结算。
 
+use dtnext_rules_core::activity::is_boss_rush;
+
 use super::*;
 use crate::medal_events::MedalEvents;
 
@@ -37,7 +39,7 @@ pub fn confirm_activity_missions(
         crate::act5d0::ORIGINAL | crate::act5d0::RERUN => {
             return act5d0_claims::confirm(state, pkg, now, activity_id, claim)
         }
-        crate::interlock::ID => return interlock::claim(state, pkg, now, claim),
+        crate::multiplayer::interlock::ID => return interlock::claim(state, pkg, now, claim),
         crate::multiplay::ID => return multiplay::claim(state, pkg, now, claim),
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             return act11d0_claims::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
@@ -78,7 +80,7 @@ pub fn confirm_activity_missions(
             (mainss::claim_open(state, pkg, now, id), DuplicateIds::Keep)
         }
         id if collection::is_activity(pkg, id) => return collection::confirm(state, pkg, now, id, claim),
-        id if crate::boss_rush::is_activity(pkg, id) => {
+        id if is_boss_rush(pkg, id) => {
             return boss_rush::confirm(state, pkg, now, id, claim)
         }
         id if crate::act9d0::is_activity(pkg, id) => {
@@ -265,7 +267,7 @@ pub(super) fn confirm_loaded_activity_mission(
     if collection::is_activity(pkg, &meta.mission_group) {
         return collection::confirm_mission(state, pkg, now, meta, out);
     }
-    if crate::boss_rush::is_activity(pkg, &meta.mission_group) {
+    if is_boss_rush(pkg, &meta.mission_group) {
         return boss_rush::confirm_mission(state, pkg, now, meta, group, out);
     }
     let generic_act9d0 = crate::act9d0::is_activity(pkg, &meta.mission_group)

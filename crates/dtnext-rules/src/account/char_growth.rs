@@ -6,12 +6,13 @@ use dtnext_rules_core::character::{
     set_char_value, CharCostItem, CHARACTER_TABLE, CHARS_CONTAINER,
 };
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::special_operator::is_special_operator;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::account_events::{AccountProgress, CharGrowth};
 use crate::char_ops::merge_costs;
 use crate::equip::catalog::{char_equips, EquipInfo};
-use dtnext_rules_core::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
 pub(crate) const AMIYA_CASTER: &str = "char_002_amiya";
@@ -485,7 +486,7 @@ pub fn upgrade_char(
     let Some(char_id) = char_id_of(&char) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    if crate::special_operator::is_special_operator(package, &char_id) {
+    if is_special_operator(package, &char_id) {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
     let phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
@@ -581,13 +582,11 @@ pub fn upgrade_char(
         set_char_value(state, char_inst_id, "exp", json!(exp))?;
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
-    crate::mission_progress::on_char_upgrade(state, package, char_inst_id)?;
-    let gained_exp = exp_total - remaining;
-    crate::mission::mission_only::record_char_exp(state, package, now, gained_exp)?;
-    dtnext_rules_core::mission::on_collection_char_training(state, package, now, gold, gained_exp)?;
-    if level_changed {
-        record_operator(state, package, now, char_inst_id, OperatorEvent::Level { previous: previous_level })?;
-    }
+    state.record_char_growth(package, now, char_inst_id, CharGrowth::Training {
+        exp: exp_total - remaining,
+        gold,
+        previous_level: level_changed.then_some(previous_level),
+    })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
@@ -608,7 +607,7 @@ pub fn evolve_char(
     let Some(char_id) = char_id_of(&char) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    if crate::special_operator::is_special_operator(package, &char_id) {
+    if is_special_operator(package, &char_id) {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
     let current_phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
@@ -671,9 +670,11 @@ pub fn evolve_char(
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    crate::mission_progress::on_evolve_char(state, package, dest_evolve_phase)?;
-    dtnext_rules_core::mission::on_collection_char_training(state, package, now, gold, 0)?;
-    record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: current_phase })?;
+    state.record_char_growth(package, now, char_inst_id, CharGrowth::Evolve {
+        previous: current_phase,
+        phase: dest_evolve_phase,
+        gold: Some(gold),
+    })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
@@ -689,7 +690,7 @@ fn prepare_voucher(
 ) -> Option<(Map<String, Value>, String, String)> {
     let char = char_object(state, char_inst_id)?;
     let char_id = char_id_of(&char)?;
-    if crate::special_operator::is_special_operator(package, &char_id) {
+    if is_special_operator(package, &char_id) {
         return None;
     }
     let rarity = rarity_index(package, &char_id)?;
@@ -754,8 +755,11 @@ pub fn evolve_char_use_item(
     set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    crate::mission_progress::on_evolve_char(state, package, 2)?;
-    record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: phase })?;
+    state.record_char_growth(package, now, char_inst_id, CharGrowth::Evolve {
+        previous: phase,
+        phase: 2,
+        gold: None,
+    })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
@@ -794,8 +798,7 @@ pub fn upgrade_char_level_max_use_item(
     dtnext_rules_core::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     set_char_value(state, char_inst_id, "level", json!(max_level))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
-    crate::mission_progress::refresh_growth_counts(state, package)?;
-    record_operator(state, package, now, char_inst_id, OperatorEvent::Level {
+    state.record_char_growth(package, now, char_inst_id, CharGrowth::MaxLevelVoucher {
         previous: char_i64(&char, "level").unwrap_or(1),
     })?;
     Ok(GrowthOutcome::done(char_inst_id))
