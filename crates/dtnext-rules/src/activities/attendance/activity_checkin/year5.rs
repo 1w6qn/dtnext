@@ -6,9 +6,10 @@ use super::{
     activity_row_type, activity_state, activity_window, bad_request, detail, granted_json,
     require_type, write_activity, ITEM_ENUM, TABLE,
 };
-use crate::grant::{grant_activity_rewards, RewardBundle};
+use crate::grant::grant_activity_rewards;
 use crate::RuleError;
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 

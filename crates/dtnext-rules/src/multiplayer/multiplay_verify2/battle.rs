@@ -1,13 +1,12 @@
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::{
-    RuleError,
-    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
-    grant::{RewardBundle, grant_reward},
-    medal_progress::settle_ungrouped_activity_medals,
+    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64}, grant::grant_reward,
+    medal_progress::settle_ungrouped_activity_medals, RuleError,
 };
 
 use super::super::multiplay_training as training;

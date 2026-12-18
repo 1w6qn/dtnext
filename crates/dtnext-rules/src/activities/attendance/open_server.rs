@@ -22,11 +22,12 @@
 //! 终奖 rewards 回数组。V3 的签到和里程碑使用独立的客户端分区。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::{grant_rewards, item_type_name, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
 pub mod v3;

@@ -155,15 +155,15 @@ pub(super) fn claim_rewards(
             reward.item_type = if reward.id.starts_with("furni_") {
                 "FURN".into()
             } else {
-                crate::item::item_type_name(pkg, &reward.id).ok_or_else(|| {
+                dtnext_rules_core::item::item_type_name(pkg, &reward.id).ok_or_else(|| {
                     RuleError::internal(format!("活动任务奖励类型缺失：{}", reward.id))
                 })?
             };
         }
         if reward.item_type == "FURN"
-            && crate::grant::has_furniture_conversion(pkg, &meta.mission_group, &reward.id)
+            && dtnext_rules_core::reward::has_furniture_conversion(pkg, &meta.mission_group, &reward.id)
         {
-            rewards.extend(crate::grant::replicate_furniture(
+            rewards.extend(dtnext_rules_core::reward::replicate_furniture(
                 state,
                 pkg,
                 &meta.mission_group,

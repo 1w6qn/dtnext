@@ -36,14 +36,13 @@ use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{
     DISPLAY_META_CLASS, DISPLAY_META_TABLE, ACTIVITY_TABLE, ACTIVITY_CLASS,
 };
-use crate::grant::{matching_replication_items, replication_entries};
+use dtnext_rules_core::reward::{matching_replication_items, replication_entries, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
 use crate::activities::shared::sidestory::SideStory;
-use crate::grant::RewardBundle;
 use crate::{ConfigBlobs, PlayerEdit, RuleError};
 
 mod casimir;
@@ -435,7 +434,7 @@ impl TemplateShopTables {
             {
                 return Err(purchase_rejected());
             }
-            crate::grant::sync_act46_currency(state, edition)?;
+            crate::act46side::currency::sync(state, edition)?;
         }
         let story_shop = match package {
             Some(package) => match crate::story_collection::prepare_shop(state, package, shop_id, now)? {
@@ -759,7 +758,7 @@ impl TemplateShopTables {
                     package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
                 rewards = match shop_id {
                     _ if firework_edition == Some(crate::act38side::RERUN) => {
-                        crate::grant::replicate_furniture(
+                        dtnext_rules_core::reward::replicate_furniture(
                             state,
                             package,
                             crate::act38side::RERUN,
@@ -770,7 +769,7 @@ impl TemplateShopTables {
                     "shop_act20sre" => {
                         crate::act20side::replicate_furniture(state, package, reward)?
                     }
-                    act19side::RERUN_SHOP => crate::grant::replicate_furniture(
+                    act19side::RERUN_SHOP => dtnext_rules_core::reward::replicate_furniture(
                         state,
                         package,
                         crate::act19side::RERUN,
@@ -783,9 +782,9 @@ impl TemplateShopTables {
                         volcano_event::convert_furniture(state, package, reward)?
                     }
                     act29side::RERUN_SHOP => {
-                        crate::grant::replicate_furniture(state, package, crate::act29side::RERUN, reward)?
+                        dtnext_rules_core::reward::replicate_furniture(state, package, crate::act29side::RERUN, reward)?
                     }
-                    act42side_economy::RERUN_SHOP => crate::grant::replicate_furniture(
+                    act42side_economy::RERUN_SHOP => dtnext_rules_core::reward::replicate_furniture(
                         state,
                         package,
                         act42side_economy::RERUN,
@@ -794,7 +793,7 @@ impl TemplateShopTables {
                     act44side::RERUN_SHOP => crate::act44side::replicate_reward(
                         state, package, crate::act44side::RERUN, reward,
                     )?,
-                    act46side::RERUN_SHOP => crate::grant::replicate_furniture(
+                    act46side::RERUN_SHOP => dtnext_rules_core::reward::replicate_furniture(
                         state, package, crate::act46side::RERUN, reward,
                     )?,
                     _ => crate::act21side::economy::replicate_furniture(state, package, reward)?,
@@ -813,9 +812,9 @@ impl TemplateShopTables {
             let mut converted = Vec::with_capacity(rewards.len());
             for reward in rewards {
                 if reward.item_type == "FURN"
-                    && crate::grant::has_furniture_conversion(package, edition, &reward.id)
+                    && dtnext_rules_core::reward::has_furniture_conversion(package, edition, &reward.id)
                 {
-                    converted.extend(crate::grant::replicate_furniture(state, package, edition, &reward)?);
+                    converted.extend(dtnext_rules_core::reward::replicate_furniture(state, package, edition, &reward)?);
                 } else {
                     converted.push(reward);
                 }

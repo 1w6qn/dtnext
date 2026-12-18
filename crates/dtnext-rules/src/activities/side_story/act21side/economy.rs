@@ -118,16 +118,16 @@ pub(crate) fn replicate_furniture(
     package: &Package,
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
-    let entries = crate::grant::replication_entries(package, RERUN)
+    let entries = dtnext_rules_core::reward::replication_entries(package, RERUN)
         .ok_or_else(|| RuleError::internal("缺少叙拉古人复刻家具转换表"))?;
-    let (entry, item) = crate::grant::matching_replication_items(entries, &reward.id)
+    let (entry, item) = dtnext_rules_core::reward::matching_replication_items(entries, &reward.id)
         .next()
         .ok_or_else(|| RuleError::internal("缺少叙拉古人复刻家具转换定义"))?;
     let limit = item
         .i64("Count")
         .filter(|count| *count > 0)
         .ok_or_else(|| RuleError::internal("叙拉古人复刻家具数量上限无效"))?;
-    crate::grant::split_furniture(state, reward, limit, |duplicates| {
+    dtnext_rules_core::reward::split_furniture(state, reward, limit, |duplicates| {
         entry
             .table("ReplicateTokenItem")
             .filter(|item| item.str("Id") == Some("REP_COIN"))

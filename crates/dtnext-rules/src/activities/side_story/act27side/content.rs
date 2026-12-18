@@ -1,4 +1,4 @@
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,7 +7,6 @@ use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::milestone::Milestone;
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 use super::market::{Good, Offer};

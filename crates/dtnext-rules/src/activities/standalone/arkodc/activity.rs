@@ -1,11 +1,11 @@
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{json, Value};
 
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 use super::{

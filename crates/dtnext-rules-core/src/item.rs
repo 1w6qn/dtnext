@@ -1,8 +1,16 @@
+use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_data::Package;
 use dtnext_state::{PlayerState, WalletCurrency};
 use crate::RuleError;
 pub use crate::reward::ITEM_TYPE_ENUM;
+
+/// 每日购买理智次数（仅在旧版内容包 BuyApTimeNoLimitFlag=false 时生效；参考实现 dailyRefresh 常量）。
+pub fn buy_ap_daily_limit(package: &Package) -> Option<i64> {
+    let unlimited = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+        .bool("BuyApTimeNoLimitFlag")?;
+    (!unlimited).then_some(10)
+}
 
 /// status 分区的余额字段（与旧实现 STATUS_TYPES 逐条对齐）。
 pub fn status_currency(item_type: &str) -> Option<dtnext_state::WalletCurrency> {

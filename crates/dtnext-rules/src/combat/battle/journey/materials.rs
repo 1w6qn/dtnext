@@ -1,11 +1,12 @@
 //! A target reserves all direct costs before looking at recipes, so an ingredient cannot be
 //! double spent on another material or used both as a fee and as a direct upgrade payment.
+use dtnext_rules_core::item::Resource;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dtnext_rules_core::character;
-use crate::{CharCostItem, WorkshopFormula, char_ops, item::Resource};
+use crate::{char_ops, CharCostItem, WorkshopFormula};
 use crate::battle::{self, GOLD_ID};
 
 struct Sources(BTreeMap<String,Vec<String>>);

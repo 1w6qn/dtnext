@@ -1,8 +1,9 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 pub(in crate::activities) struct Milestone {

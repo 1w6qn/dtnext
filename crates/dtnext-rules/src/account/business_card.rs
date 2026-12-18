@@ -241,7 +241,7 @@ pub fn edit_name_card(
 
     let changed = state.set_value(&["nameCardStyle"], style)?;
     if changed {
-        crate::mission::on_edit_business_card(state, package)?;
+        dtnext_rules_core::mission::on_edit_business_card(state, package)?;
     }
     Ok(changed)
 }

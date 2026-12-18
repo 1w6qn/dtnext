@@ -5,13 +5,13 @@
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::backflow::campaign::{active_period, campaign_root, in_period, CAMPAIGN_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Map, Value};
 
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
 const CAMPAIGNS_CONTAINER: &str = "Campaigns";
@@ -756,7 +756,7 @@ pub fn break_reward(
     commit_root(state, package, now, root)?;
     let items = grant_rewards(state, Some(package), now, &rewards)?;
     if newly_claimed && all_claimed {
-        crate::mission::on_complete_break_reward(state, package)?;
+        dtnext_rules_core::mission::on_complete_break_reward(state, package)?;
     }
     Ok(BreakRewardOutcome {
         fee_add,
@@ -898,7 +898,7 @@ fn sweep_plan(
     if kills <= 0 {
         return Ok(Err("缺少本关有效歼灭记录，请先完成实际委托"));
     }
-    if crate::item::item_type_name(package, item_id).as_deref() != Some("EXTERMINATION_AGENT") {
+    if dtnext_rules_core::item::item_type_name(package, item_id).as_deref() != Some("EXTERMINATION_AGENT") {
         return Ok(Err("缺少可用的剿灭代理卡"));
     }
     let Some(inst) = agent_instance(state, item_id, inst_id, now) else {
@@ -942,7 +942,7 @@ pub(crate) fn sweep_preview(state: &mut PlayerState, package: &Package, now: i64
     }
     let (_, _, remaining) = budget(&root, package, now);
     let card = state.object_keys(&["consumable"]).unwrap_or_default().into_iter().find(|item| {
-        crate::item::item_type_name(package, item).as_deref() == Some("EXTERMINATION_AGENT")
+        dtnext_rules_core::item::item_type_name(package, item).as_deref() == Some("EXTERMINATION_AGENT")
             && agent_instance(state, item, None, now).is_some()
     });
     match sweep_plan(state, package, now, id, card.as_deref().unwrap_or(""), None, &root, remaining) {
@@ -976,7 +976,7 @@ pub fn battle_sweep(
     state.set_i64(&["consumable", item_id, &inst, "count"], owned - 1)?;
     if ap_cost > 0 {
         crate::item::grant_ap(state, now, ap_return - ap_cost)?;
-        crate::mission::on_cost_ap(state, package, ap_cost - ap_return)?;
+        crate::mission_progress::on_cost_ap(state, package, ap_cost - ap_return)?;
     }
     crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
         stage_id,

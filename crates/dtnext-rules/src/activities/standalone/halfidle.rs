@@ -6,17 +6,18 @@ mod production;
 mod roster;
 mod tech;
 
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ITEM_TABLE};
 use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
 
 pub(crate) use dtnext_data::record::{rows, key_values as entries, strings};
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 use roster::{Recruit, Troop};
 
@@ -432,6 +433,37 @@ fn notify_items(
         }
     }
     Ok(())
+}
+
+pub(crate) const ELITE_PACK: &str = "act1vhalfidle_itempack_asc";
+
+pub(crate) fn elite_pack_contents(
+    package: &Package,
+    reward: &RewardBundle,
+) -> Result<Vec<RewardBundle>, RuleError> {
+    let invalid = || RuleError::internal("次生预案精英进阶信物的内容包定义无效");
+    if reward.id != ELITE_PACK || reward.item_type != "ITEM_PACK" {
+        return Err(invalid());
+    }
+    let contents = package
+        .record(ITEM_TABLE, "ItemPackInfos", ELITE_PACK)
+        .filter(|row| row.str("PackId") == Some(ELITE_PACK))
+        .and_then(|row| row.list("Content"))
+        .filter(|rows| !rows.is_empty())
+        .ok_or_else(invalid)?;
+    (0..contents.len())
+        .map(|index| {
+            let row = contents.table(index).ok_or_else(invalid)?;
+            let mut item = RewardBundle::from_record(package, row);
+            if !item.id.starts_with("act1vhalfidle_") || item.item_type != "ACTIVITY_ITEM" {
+                return Err(invalid());
+            }
+            item.count = item.count.checked_mul(reward.count)
+                .filter(|count| *count > 0)
+                .ok_or_else(invalid)?;
+            Ok(item)
+        })
+        .collect()
 }
 
 pub(crate) fn grant_activity_item(

@@ -8,7 +8,7 @@ use super::{
     binary_progress, mission_node, stage_state, state_path, write_mission_node, MissionOutcome,
     MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
 };
-use crate::grant::{merge_items, RewardBundle};
+use dtnext_rules_core::reward::{merge_items, GrantOutcome, RewardBundle};
 use crate::open_server::v3;
 use crate::{GrantedItem, RuleError};
 
@@ -360,7 +360,7 @@ pub(super) fn confirm(
         prepared.set_i64(v3::MILESTONE_POINTS, new_total)?;
     }
     let granted = if rewards.is_empty() {
-        crate::grant::GrantOutcome::default()
+        GrantOutcome::default()
     } else {
         v3::grant(&mut prepared, package, now, rewards)?
     };

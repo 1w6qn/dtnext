@@ -61,7 +61,7 @@ fn apply_start(
     }
     if writes.is_practice {
         if writes.practice_cost > 0 {
-            crate::item::Resource::Wallet(dtnext_state::WalletCurrency::PracticeTicket)
+            dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::PracticeTicket)
                 .debit(state, None, "演习券", writes.practice_cost)?;
         }
     } else if ap_debit > 0 && !crate::item::debit_ap(state, writes.ts, ap_debit)? {
@@ -574,7 +574,7 @@ fn battle_start_checked(
     }
     // 剿灭预扣的理智可能全额退还，实际消耗在歼灭数结算时才确定。
     if !stage.is_campaign() {
-        crate::mission::on_cost_ap(state, package, ap_debit)?;
+        crate::mission_progress::on_cost_ap(state, package, ap_debit)?;
     }
     Ok(StandardBattleStartOutcome {
         result: 0,
@@ -630,7 +630,7 @@ pub fn battle_start_replay(
         false,
     )?;
     if let Some(package) = package {
-        crate::mission::on_cost_ap(state, package, ap_charged)?;
+        crate::mission_progress::on_cost_ap(state, package, ap_charged)?;
     }
     Ok(())
 }

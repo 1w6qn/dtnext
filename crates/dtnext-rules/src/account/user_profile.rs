@@ -19,8 +19,6 @@ const NICKNAME_SPECIAL_CHARS: &str = "~!@#$%^&*()_+{}|:\"<>?[]\\;',./";
 /// 昵称敏感词（小写比较）。
 const NICKNAME_SENSITIVE_WORDS: &[&str] = &["admin", "ban", "banned", "forbidden", "root"];
 
-/// 每日购买理智次数（仅在旧版内容包 BuyApTimeNoLimitFlag=false 时生效；参考实现 dailyRefresh 常量）。
-const BUY_AP_DAILY_LIMIT: i64 = 10;
 const DEFAULT_AP_BUY_THRESHOLD: i64 = 999;
 const DEFAULT_ONE_DIAMOND_AP: i64 = 135;
 const DEFAULT_AP_BUY_COST: i64 = 1;
@@ -201,7 +199,7 @@ pub fn use_rename_card(
     inst_id: Option<&str>,
     nick_name: &str,
 ) -> Result<RenameOutcome, RuleError> {
-    let (item_type, _) = crate::item::item_meta(package, item_id)?;
+    let (item_type, _) = dtnext_rules_core::item::item_meta(package, item_id)?;
     if item_type != "RENAMING_CARD" && item_type != "RENAMING_CARD_2" {
         return Err(RuleError::bad_request(format!(
             "该物品不是改名卡：{item_id}"
@@ -217,7 +215,7 @@ pub fn use_rename_card(
         count: 1,
     };
     crate::item::check_consumable_expiry(state, item_id, request.inst_id.as_deref(), now)?;
-    crate::item::Resource::of(&item_type, item_id, request.inst_id.as_deref())
+    dtnext_rules_core::item::Resource::of(&item_type, item_id, request.inst_id.as_deref())
         .debit(state, Some((package, now)), item_id, 1)?;
     state.set_value(
         &["status", "nickName"],
@@ -234,17 +232,6 @@ pub struct BuyApOutcome {
     pub allowed: bool,
     /// 购买后的理智值（未购买时为当前值）。
     pub ap: i64,
-}
-
-/// 旧内容包有每日购买上限；共享刷新锚推进前同步重置，避免购买入口再读到新锚而漏重置。
-pub(crate) fn reset_buy_ap_daily_limit(
-    package: &Package,
-    state: &mut PlayerState,
-) -> Result<bool, RuleError> {
-    if flag(Some(package), "BuyApTimeNoLimitFlag").unwrap_or(true) {
-        return Ok(false);
-    }
-    Ok(state.set_i64(&["status", "buyApRemainTimes"], BUY_AP_DAILY_LIMIT)?)
 }
 
 /// 购买理智可以超过 maxAp，但整笔回复不得超过 ApBuyThreshold。
@@ -267,18 +254,18 @@ pub fn buy_ap(
             ap: current_ap,
         });
     }
-    let unlimited = flag(package, "BuyApTimeNoLimitFlag").unwrap_or(true);
+    let limit = package.and_then(dtnext_rules_core::item::buy_ap_daily_limit);
     let mut remain = 0;
-    if !unlimited {
+    if let Some(limit) = limit {
         // 分发前通常已重置额度，直接调用时也按 04:00 切日。
         let last_refresh = state.get_i64(&["status", "lastRefreshTs"]).unwrap_or(0);
         remain = state
             .get_i64(&["status", "buyApRemainTimes"])
-            .unwrap_or(BUY_AP_DAILY_LIMIT);
+            .unwrap_or(limit);
         if last_refresh > 0
             && (now + 4 * 3600).div_euclid(86_400) > (last_refresh + 4 * 3600).div_euclid(86_400)
         {
-            remain = BUY_AP_DAILY_LIMIT;
+            remain = limit;
             state.set_i64(&["status", "buyApRemainTimes"], remain)?;
             state.set_i64(&["status", "lastRefreshTs"], now)?;
         }
@@ -294,10 +281,10 @@ pub fn buy_ap(
     if diamond < cost {
         return Err(RuleError::bad_request("至纯源石不足"));
     }
-    if !unlimited {
+    if limit.is_some() {
         state.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
     }
-    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
+    dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
         .debit(state, package.map(|pkg| (pkg, now)), "至纯源石", cost)?;
     let ap = grant_ap(state, now, one_diamond_ap)?;
     Ok(BuyApOutcome { allowed: true, ap })
@@ -330,9 +317,9 @@ pub fn exchange_diamond_shard(
     let amount = count.checked_mul(rate)
         .ok_or_else(|| RuleError::bad_request("兑换数量超出上限"))?;
     let mut next = state.fork();
-    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
+    dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
         .debit(&mut next, None, "至纯源石", count)?;
-    let added = crate::item::Resource::Wallet(dtnext_state::WalletCurrency::DiamondShard)
+    let added = dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::DiamondShard)
         .credit(&mut next, amount)?;
     *state = next;
     Ok(DiamondShardOutcome::Ok { shard: added })
@@ -343,11 +330,4 @@ fn constant(package: Option<&Package>, field: &str) -> Option<i64> {
     package
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
         .i64(field)
-}
-
-fn flag(package: Option<&Package>, field: &str) -> Option<bool> {
-    let package = package?;
-    package
-        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
-        .bool(field)
 }

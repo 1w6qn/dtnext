@@ -7,10 +7,11 @@ use dtnext_rules_core::tables::{
     BUILDING_TABLE, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE, DISPLAY_META_CLASS,
     DISPLAY_META_TABLE, MEDAL_CONTAINER, MEDAL_TABLE,
 };
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::{grant_reward, RewardBundle};
+use crate::grant::grant_reward;
 use crate::RuleError;
 
 fn dict_entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {

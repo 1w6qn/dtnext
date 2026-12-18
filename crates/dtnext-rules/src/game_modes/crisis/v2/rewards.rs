@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use super::{
     json_str, map_stage_type, read_crisis_v2, store_crisis_v2, v2_check_entry,
 };
 use crate::economy::consumable::{self, GrantSource};
-use crate::grant::{RewardBundle, grant_rewards, merge_item};
+use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
 const COIN_TYPE: &str = "CRS_SHOP_COIN_V2";
@@ -66,8 +66,8 @@ fn invalid_reward() -> RuleError {
 
 /// 只接受发奖管线有明确存储语义的类型，不能落到未知类型的 inventory 兜底分支。
 fn direct_reward_type(ty: &str) -> bool {
-    crate::item::status_field(ty).is_some()
-        || crate::item::is_consumable_type(ty)
+    dtnext_rules_core::item::status_field(ty).is_some()
+        || dtnext_rules_core::item::is_consumable_type(ty)
         || matches!(
             ty,
             COIN_TYPE
@@ -260,11 +260,11 @@ fn check_reward_capacity(
         *total = total.checked_add(reward.count).ok_or_else(invalid_reward)?;
         let ty = reward.item_type.as_str();
         let id = reward.id.as_str();
-        let path = if let Some(field) = crate::item::status_field(ty) {
+        let path = if let Some(field) = dtnext_rules_core::item::status_field(ty) {
             vec!["status", field]
         } else if ty == "FURN" {
             vec!["building", "furniture", id, "count"]
-        } else if crate::item::is_consumable_type(ty) {
+        } else if dtnext_rules_core::item::is_consumable_type(ty) {
             // 本域消耗品走下方真实实例入口，数量上限由选中的实例统一核验。
             continue;
         } else if matches!(
@@ -433,7 +433,7 @@ pub fn v2_confirm_missions(
     }
     store_crisis_v2(&mut next, &root)?;
     for reward in others {
-        if crate::item::is_consumable_type(&reward.item_type) {
+        if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             let expiry = consumable_expiry(package, &reward)?;
             consumable::grant(&mut next, &reward.id, reward.count, expiry, GrantSource::Crisis)?;
             merge_item(

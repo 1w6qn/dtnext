@@ -1,3 +1,4 @@
+use dtnext_rules_core::reward::RewardBundle;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
@@ -5,7 +6,6 @@ use dtnext_data::{List, Package, Record};
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_TYPE;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 use super::COLLAB_SEQUEL;

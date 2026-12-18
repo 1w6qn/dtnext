@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 use dtnext_rules_core::report::report_fields;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE};
+use dtnext_rules_core::reward::merge_items;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -10,7 +11,6 @@ use super::{
     StandardBattleStartOutcome, COMPLETE_STATE, DUNGEON, PENDING_BATTLE,
 };
 use crate::ext::{ext_get, ext_get_i64, ext_read, ext_remove, ext_set};
-use crate::grant::merge_items;
 use crate::{GrantedItem, RuleError};
 
 const RUN_PATH: &[&str] = &["battle", PENDING_BATTLE, "continuous"];

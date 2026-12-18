@@ -90,7 +90,7 @@ fn reported_waves(report: &Value, total: i64) -> Option<i64> {
                 && fields.next().is_none()
                 && reported_total == total
                 && (0..=total).contains(&progress)
-                && crate::medal_progress::stat_number(Some(value)) > 0)
+                && dtnext_rules_core::medal::stat_number(Some(value)) > 0)
                 .then_some(progress)
         })
         .max()

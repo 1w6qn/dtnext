@@ -7,6 +7,7 @@ use crate::activities::shared::window::ActivityPeriod;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 pub(crate) const ORIGINAL: &str = "act17side";

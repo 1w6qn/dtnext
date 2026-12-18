@@ -206,13 +206,13 @@ pub fn upgrade_skill(
         "mainSkillLvl",
         Value::from(target_level),
     )?;
-    crate::mission::on_upgrade_skill(state, package, target_level)?;
-    crate::mission::collection::record_operator(
+    dtnext_rules_core::mission::on_upgrade_skill(state, package, target_level)?;
+    dtnext_rules_core::mission::collection::record_operator(
         state,
         package,
         now,
         char_inst_id,
-        crate::mission::collection::OperatorEvent::Skill { previous: current },
+        dtnext_rules_core::mission::collection::OperatorEvent::Skill { previous: current },
     )?;
     Ok(CharOutcome::done(char_inst_id))
 }
@@ -487,7 +487,7 @@ pub fn boost_potential(
         .filter(|entry| entry.i64("Ts").is_some_and(|start| start <= now))
         .and_then(|entry| entry.str("ItemId"));
     let full_voucher =
-        crate::item::item_type_name(package, item_id).as_deref() == Some(FULL_POTENTIAL_VOUCHER);
+        dtnext_rules_core::item::item_type_name(package, item_id).as_deref() == Some(FULL_POTENTIAL_VOUCHER);
     let mut count = 1;
     let target = if full_voucher {
         if available_letter != Some(item_id) || target_rank != max {
@@ -543,16 +543,16 @@ pub fn boost_potential(
     };
     let mut prepared = state.fork();
     if record.str("ActivityPotentialItemId") == Some(item_id)
-        && crate::item::item_type_name(package, item_id).as_deref() == Some("ACTIVITY_POTENTIAL")
+        && dtnext_rules_core::item::item_type_name(package, item_id).as_deref() == Some("ACTIVITY_POTENTIAL")
         && prepared
             .get_i64(&["consumable", item_id, "", "count"])
             .unwrap_or(0)
             >= count
     {
-        crate::item::Resource::of("ACTIVITY_POTENTIAL", item_id, None)
+        dtnext_rules_core::item::Resource::of("ACTIVITY_POTENTIAL", item_id, None)
             .debit(&mut prepared, Some((package, now)), item_id, count)?;
     } else if prepared.inventory_count(item_id) >= count {
-        crate::item::Resource::Inventory(item_id).debit(&mut prepared, Some((package, now)), item_id, count)?;
+        dtnext_rules_core::item::Resource::Inventory(item_id).debit(&mut prepared, Some((package, now)), item_id, count)?;
     } else {
         return Ok(CharOutcome::empty(char_inst_id));
     }
@@ -561,19 +561,19 @@ pub fn boost_potential(
         for token in personal_tokens {
             let count = prepared.inventory_count(token);
             if count > 0 {
-                crate::item::Resource::Inventory(token).debit(&mut prepared, Some((package, now)), token, count)?;
+                dtnext_rules_core::item::Resource::Inventory(token).debit(&mut prepared, Some((package, now)), token, count)?;
             }
             let count = prepared
                 .get_i64(&["consumable", token, "", "count"])
                 .unwrap_or(0);
             if count > 0 {
-                crate::item::Resource::of("ACTIVITY_POTENTIAL", token, None)
+                dtnext_rules_core::item::Resource::of("ACTIVITY_POTENTIAL", token, None)
                     .debit(&mut prepared, Some((package, now)), token, count)?;
             }
         }
     }
     set_char_value(&mut prepared, char_inst_id, "potentialRank", Value::from(target))?;
-    crate::mission::on_boost_potential(&mut prepared, package, target)?;
+    dtnext_rules_core::mission::on_boost_potential(&mut prepared, package, target)?;
     *state = prepared;
     Ok(CharOutcome::done(char_inst_id))
 }

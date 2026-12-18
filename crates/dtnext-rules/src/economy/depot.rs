@@ -7,13 +7,13 @@ use std::sync::LazyLock;
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{GrantOutcome, GrantedItem, ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::item::{is_consumable_type, item_type_name, status_field, Resource};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
-use crate::grant::{grant_rewards_with_chars, GrantOutcome, RewardBundle};
-use crate::item::{Resource, is_consumable_type, item_type_name, status_field, GrantedItem};
+use crate::grant::grant_rewards_with_chars;
 use crate::random::fnv1a_add;
 use crate::RuleError;
 

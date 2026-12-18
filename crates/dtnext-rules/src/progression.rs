@@ -8,6 +8,7 @@ pub mod mainline_bp;
 pub mod medal;
 pub mod medal_progress;
 pub mod mission;
+pub(crate) mod mission_progress;
 pub mod performance_story;
 pub mod retro;
 pub mod retro_pass;

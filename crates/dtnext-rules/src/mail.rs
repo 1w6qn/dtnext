@@ -424,10 +424,10 @@ fn attachment_expiry(
     }
     // 邮件没有逐项期限，不能把信件有效期当作理智药时长。
     // 次生预案专用包在通用发奖中直接展开，不会写入消耗品实例。
-    let immediate_pack = kind == "ITEM_PACK" && id == crate::grant::HALFIDLE_ELITE_PACK;
+    let immediate_pack = kind == "ITEM_PACK" && id == crate::halfidle::ELITE_PACK;
     if !immediate_pack
-        && (crate::item::is_consumable_type(kind)
-            || catalog_type.is_some_and(crate::item::is_consumable_type))
+        && (dtnext_rules_core::item::is_consumable_type(kind)
+            || catalog_type.is_some_and(dtnext_rules_core::item::is_consumable_type))
     {
         return Err(RuleError::internal("邮件消耗品缺少可核验的发放期限"));
     }
@@ -457,8 +457,8 @@ pub fn grant_claim_rewards(
     state: &mut dtnext_state::PlayerState,
     package: &dtnext_data::Package,
     now: i64,
-    rewards: &[crate::grant::RewardBundle],
-) -> Result<crate::grant::GrantOutcome, crate::RuleError> {
+    rewards: &[dtnext_rules_core::reward::RewardBundle],
+) -> Result<dtnext_rules_core::reward::GrantOutcome, crate::RuleError> {
     use crate::economy::consumable::{self, GrantSource};
     use crate::grant::{grant_rewards_with_chars, merge_item, merge_items, GrantOutcome};
     use crate::{GrantedItem, RuleError};

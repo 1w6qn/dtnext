@@ -16,10 +16,11 @@ use std::collections::HashSet;
 
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CONTAINER};
@@ -163,7 +164,7 @@ fn grant_medal_rewards_v2(
     for reward in rewards {
         if reward.item_type == "VOUCHER_PICK" {
             grant_permanent_voucher_v2(state, package, reward)?;
-            crate::grant::merge_item(
+            dtnext_rules_core::reward::merge_item(
                 &mut items,
                 GrantedItem {
                     id: reward.id.clone(),
@@ -171,11 +172,11 @@ fn grant_medal_rewards_v2(
                     ty: reward.item_type.clone(),
                 },
             );
-        } else if crate::item::is_consumable_type(&reward.item_type) {
+        } else if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             // 当前勋章表只有永久选择券；其它消耗品未核验期限时不能退回空实例键。
             return Err(RuleError::internal("勋章奖励消耗品缺少已核验的实例期限"));
         } else {
-            crate::grant::merge_items(
+            dtnext_rules_core::reward::merge_items(
                 &mut items,
                 grant_rewards(state, Some(package), now, std::slice::from_ref(reward))?,
             );

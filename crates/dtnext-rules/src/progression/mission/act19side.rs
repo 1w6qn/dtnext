@@ -97,12 +97,12 @@ pub(super) fn claim_rewards(
         let item_type = match reward.id.as_str() {
             id if id.starts_with("furni_") => "FURN".to_owned(),
             "char_135_halo" => "CHAR".to_owned(),
-            id => crate::item::item_type_name(pkg, id)
+            id => dtnext_rules_core::item::item_type_name(pkg, id)
                 .ok_or_else(|| RuleError::internal(format!("绿野幻梦任务奖励定义缺失：{id}")))?,
         };
         let reward = RewardBundle::new(&reward.id, reward.count, item_type);
         if meta.mission_group == RERUN && reward.item_type == "FURN" {
-            rewards.extend(crate::grant::replicate_furniture(
+            rewards.extend(dtnext_rules_core::reward::replicate_furniture(
                 state, pkg, RERUN, &reward,
             )?);
         } else {

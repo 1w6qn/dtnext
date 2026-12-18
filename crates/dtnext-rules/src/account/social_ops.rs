@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE,
+    assist_rarity_limit, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
     PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
 };
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
@@ -23,9 +23,6 @@ const MEDAL_BOARD_TYPES: [&str; 3] = ["EMPTY", "CUSTOM", "TEMPLATE"];
 pub struct AssistOutcome {
     pub count: usize,
 }
-
-/// 2.7.71 的 FriendAssistRarityLimit 首槽最多五星，其余两槽不限。
-const DEFAULT_ASSIST_RARITY_LIMIT: [i64; 3] = [4, -1, -1];
 
 /// 客户端 FriendAssistState.OverrideCharSelect 同样按 FriendAssistRarityLimit 下标限制每槽星级。
 pub fn set_assist_char_list(
@@ -93,22 +90,9 @@ pub fn set_assist_char_list(
         Value::Array(assist_char_list.to_vec()),
     )?;
     if let Some(package) = package {
-        crate::mission::on_set_assist_char_list(state, package)?;
+        crate::mission_progress::on_set_assist_char_list(state, package)?;
     }
     Ok(AssistOutcome { count: seen.len() })
-}
-
-/// 历史存档可能保留空栏、已锁栏或失效实例，任务回算只计实际在岗的不同干员。
-pub(crate) fn configured_assist_count(state: &mut PlayerState, package: &Package) -> i64 {
-    let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
-        return 0;
-    };
-    let unlocked = crate::meeting_board::unlocked_assist_slots(state)
-        .min(assist_rarity_limit(Some(package)).len());
-    entries.iter().take(unlocked)
-        .filter_map(|entry| entry["charInstId"].as_i64())
-        .filter(|id| state.contains(&["troop", "chars", &id.to_string(), "charId"]))
-        .collect::<HashSet<_>>().len() as i64
 }
 
 fn optional_selection_text<'a>(
@@ -273,23 +257,6 @@ fn validate_assist_options(
         }
     }
     Ok(())
-}
-
-fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
-    let parsed = package
-        .and_then(|package| package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS))
-        .and_then(|root| root.list("FriendAssistRarityLimit"))
-        .map(|list| {
-            (0..list.len())
-                .filter_map(|index| list.i64(index))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if parsed.is_empty() {
-        DEFAULT_ASSIST_RARITY_LIMIT.to_vec()
-    } else {
-        parsed
-    }
 }
 
 /// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
@@ -579,10 +546,10 @@ fn receive_social_point_inner(
     }
     state.set_value(&["social", "yesterdayReward"], reward)?;
     if point > 0 {
-        crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, point)?;
+        dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, point)?;
         // ReceiveSocialPoint 只统计领取昨日信用，不统计其他信用来源。
         if let Some(package) = package {
-            crate::mission::on_receive_social_point(state, package, point)?;
+            dtnext_rules_core::mission::on_receive_social_point(state, package, point)?;
         }
     }
     Ok(SocialPointOutcome { point })

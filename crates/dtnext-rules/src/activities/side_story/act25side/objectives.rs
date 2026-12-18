@@ -17,7 +17,7 @@ fn event(stats: &Value, name: &str) -> i64 {
         .into_iter()
         .flatten()
         .filter(|(key, _)| key.rsplit(',').next() == Some(name))
-        .map(|(_, value)| crate::medal_progress::stat_number(Some(value)).max(0))
+        .map(|(_, value)| dtnext_rules_core::medal::stat_number(Some(value)).max(0))
         .fold(0, i64::saturating_add)
 }
 

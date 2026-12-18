@@ -30,10 +30,11 @@ use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::HANDBOOK_TABLE;
+use dtnext_rules_core::reward::{merge_items, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::grant::{grant_rewards, merge_items, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::retro::{RestoreRewardOutcome, grant_restore_reward};
 use crate::{GrantedItem, RuleError};
 
@@ -813,7 +814,7 @@ pub fn unlock_story_by_coin(
         if state.inventory_count(&cost.item_id) < cost.count {
             return Err(RuleError::bad_request("事相碎片不足"));
         }
-        crate::item::Resource::Inventory(&cost.item_id).debit(state, Some((package, now)), "事相碎片", cost.count)?;
+        dtnext_rules_core::item::Resource::Inventory(&cost.item_id).debit(state, Some((package, now)), "事相碎片", cost.count)?;
         stories.push(json!({ "id": story_id, "uts": now, "rc": 0 }));
     }
     write_review(state, review)?;

@@ -1,8 +1,9 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-use crate::grant::{grant_rewards_with_chars, RewardBundle, RewardDecodeError};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 /// 官方任务定义绑定计数与奖励；当前名片和活动分享配置均为无限计数、无奖励。

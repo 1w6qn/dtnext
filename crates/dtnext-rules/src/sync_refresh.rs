@@ -2,6 +2,7 @@
 //! 仅由时间触发的变化最多延迟 [`GATE_TTL_SECS`] 秒。
 
 use dtnext_data::Package;
+use dtnext_rules_core::medal::MedalRefresh;
 use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
 use serde_json::json;
 use std::collections::HashSet;
@@ -10,7 +11,7 @@ use crate::rlv2::CheckedBlackstream;
 use crate::rlv2::CheckedSarkaz;
 
 use crate::ext::{ext_get, ext_set};
-use crate::medal_progress::{refresh_sync_medals, MedalRefresh, SyncMedals};
+use crate::medal_progress::{refresh_sync_medals, SyncMedals};
 use crate::mission;
 use crate::{recal_rune, tower, RecalRuneTables, RuleError};
 

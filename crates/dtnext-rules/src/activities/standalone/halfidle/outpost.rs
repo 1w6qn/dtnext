@@ -6,6 +6,7 @@ use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, merge_activity_battle_stats, report_fields,
 };
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,7 +18,7 @@ use super::{
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
 use crate::combat::stage_progress::unlock_activity_stages;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::{grant_reward, RewardBundle};
+use crate::grant::grant_reward;
 use crate::RuleError;
 
 #[derive(Deserialize, Serialize)]

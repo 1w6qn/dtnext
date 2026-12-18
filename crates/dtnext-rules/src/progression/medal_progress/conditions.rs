@@ -53,15 +53,7 @@ pub(super) fn evaluate(
             // （官服档 13 枚活动章 val 冻结在部分进度、fts=-1）。这类章退出回算，
             // 改由战斗结算的事件路径 `record_battle_stats` 在活动窗口内累加。
             // 活动配置已下架也不能退化成永久回算章；没有窗口证据时保留历史值。
-            let dorothy_rerun = raw.starts_with("act19side_")
-                && crate::act19side::edition_at(pkg, now, true) == Some(crate::act19side::RERUN);
-            // 崔林特尔梅之金和揭幕者们在复刻时继续按共享的关卡成绩评定。
-            let shares_stage_progress = raw.starts_with("act29side_")
-                || (raw.starts_with("act38side_")
-                    && crate::act38side::edition_at(pkg, now, true).is_some())
-                || (raw.starts_with("act46side_")
-                    && crate::act46side::edition_at(pkg, now, true) == Some(crate::act46side::RERUN));
-            if list.activity_owned && !dorothy_rerun && !shares_stage_progress {
+            if list.activity_owned && !ctx.editions.shares_stage_progress(raw) {
                 return None;
             }
             let target = match param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok()) {
@@ -244,7 +236,7 @@ pub(super) fn evaluate(
             progress: crate::act35side::cleared_courses(state, pkg, param.first()?)?,
             target: param_num(param, 1, 0),
         }),
-        crate::act44side::MEDAL_TEMPLATE => {
+        activity::act44side::MEDAL_TEMPLATE => {
             let target = param_num(param, 1, 0);
             let id = param.first()?;
             let (progress, target) = if id == crate::multiplay_verify2::ID {
@@ -256,7 +248,7 @@ pub(super) fn evaluate(
             };
             (target > 0).then_some(Derived::Progress { progress, target })
         }
-        crate::act42side::MEDAL_TEMPLATE => Some(Derived::Progress {
+        activity::act42side::MEDAL_TEMPLATE => Some(Derived::Progress {
             progress: crate::act42side::medal_progress(state, pkg, now)?,
             target: param_num(param, 1, 0),
         }),
@@ -274,7 +266,7 @@ pub(super) fn evaluate(
         "Act1ArcadeCollectAllBadge" => {
             crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
         }
-        crate::football::MEDAL_TEMPLATE => {
+        dtnext_rules_core::medal::FOOTBALL_TEMPLATE => {
             let activity = param.first()?;
             let target = param.get(1)?.parse::<i64>().ok()?;
             let net = param.get(2)?.parse::<i64>().ok()?;
@@ -380,7 +372,7 @@ pub(super) fn evaluate(
             else {
                 return None;
             };
-            let scores = crate::ext::ext_get(state, &["crisis", "v1Progress", season_id, "scores"]);
+            let scores = ext::ext_get(state, &["crisis", "v1Progress", season_id, "scores"]);
             let score = if stages.contains(';') {
                 scores.as_ref().map_or(temporary, |scores| {
                     stages.split(';').filter_map(|stage| scores[stage].as_i64()).max().unwrap_or(-1)
@@ -434,94 +426,7 @@ pub(super) fn evaluate(
             // param = [不同配方种数目标, 配方族]；旧次数 counter 不能当作去重配方数。
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 0, 0))
         }
-        "ActivityCoinCost" => {
-            // param = [活动 id, 代币物品 id（可能带 _rep_N 后缀）, 累计消耗目标]。
-            // 活动与商店关系来自 BasicInfo.TemplateShopId；无明确映射时不按名称猜测。
-            let mut activity = param.first().map(String::as_str).unwrap_or("");
-            let mut target = param_num(param, 2, 0);
-            if activity == crate::act17side::REISSUE {
-                activity = crate::act17side::score_shop_activity(pkg, now)?;
-                if activity == crate::act17side::ORIGINAL {
-                    target = 4000;
-                }
-            }
-            if activity.is_empty() || target <= 0 {
-                return None;
-            }
-            if crate::act27side::is_activity(activity) {
-                let edition = crate::act27side::reward_edition(pkg, now)?;
-                let original = counter_value(state, "ActivityCoinCost|shop_act27side");
-                let (progress, target) = if edition == crate::act27side::ORIGINAL {
-                    (original, 4000)
-                } else {
-                    (original.max(counter_value(state, "ActivityCoinCost|shop_act27sre")), target)
-                };
-                return Some(Derived::Progress { progress, target });
-            }
-            if matches!(activity, crate::act13side::ORIGINAL | crate::act13side::RERUN) {
-                let activity = crate::act13side::reward_period_id(pkg, now)?;
-                let original = counter_value(state, "ActivityCoinCost|shop_act13side");
-                let (progress, target) = if activity == crate::act13side::ORIGINAL {
-                    (original, 4000)
-                } else {
-                    (original.max(counter_value(state, "ActivityCoinCost|shop_act13sre")), target)
-                };
-                return Some(Derived::Progress { progress, target });
-            }
-            let Some(key) = counter_key(template, param) else {
-                return None;
-            };
-            let shop_id = activity_template_shop(pkg, activity)?;
-            let base = ctx.baselines.get(key.as_str()).copied().unwrap_or(0);
-            let mut spent = counter_value(state, &format!("ActivityCoinCost|{shop_id}"));
-            if activity == crate::act19side::RERUN {
-                let original = ctx.baselines
-                    .get("ActivityCoinCost|act19side")
-                    .copied()
-                    .unwrap_or(0)
-                    .saturating_add(counter_value(state, "ActivityCoinCost|shop_act19side"));
-                return Some(Derived::Progress {
-                    progress: original.max(base.saturating_add(spent)),
-                    target,
-                });
-            }
-            if activity == crate::act29side::RERUN {
-                // 两期货币分开消费，首开记录满足复刻下调的目标时仍可点亮。
-                let original = ctx.baselines
-                    .get("ActivityCoinCost|act29side")
-                    .copied()
-                    .unwrap_or(0)
-                    .saturating_add(counter_value(state, "ActivityCoinCost|shop_act29side"));
-                return Some(Derived::Progress {
-                    progress: original.max(base.saturating_add(spent)),
-                    target,
-                });
-            }
-            if activity == crate::act13d5::RERUN {
-                if let Some(original_shop) = activity_template_shop(pkg, crate::act13d5::ORIGINAL) {
-                    spent = spent.max(counter_value(
-                        state,
-                        &format!("ActivityCoinCost|{original_shop}"),
-                    ));
-                }
-            }
-            let mut progress = base.saturating_add(spent);
-            let original = match activity {
-                crate::act38side::RERUN => Some(crate::act38side::ORIGINAL),
-                crate::act44side::RERUN => Some(crate::act44side::ORIGINAL),
-                crate::act46side::RERUN => Some(crate::act46side::ORIGINAL),
-                _ => None,
-            };
-            if let Some(original) = original {
-                let original_key = format!("ActivityCoinCost|{original}");
-                let original_base = ctx.baselines.get(original_key.as_str()).copied().unwrap_or(0);
-                if let Some(original_shop) = activity_template_shop(pkg, original) {
-                    let original_spent = counter_value(state, &format!("ActivityCoinCost|{original_shop}"));
-                    progress = progress.max(original_base.saturating_add(original_spent));
-                }
-            }
-            Some(Derived::Progress { progress, target })
-        }
+        "ActivityCoinCost" => consumption::evaluate(pkg, ctx, state, param, now),
         _ => evaluate_progress(pkg, ctx, state, template, param, now)
             .map(|(progress, target)| Derived::Progress { progress, target }),
     }

@@ -3,13 +3,14 @@
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::activity_checkin::year5;
 use crate::battle::COMPLETE_STATE;
 use crate::fifth_anniv::{ArchiveClaim, Outcome};
-use crate::grant::{grant_rewards, grant_rewards_with_chars, RewardBundle};
+use crate::grant::{grant_rewards, grant_rewards_with_chars};
 use crate::RuleError;
 
 const TOPIC: &str = "mission_archive_main_14";
@@ -167,7 +168,7 @@ pub fn handle(
                         .record(CHARACTER_TABLE, CHARS_CONTAINER, character)
                         .and_then(|character| character.str("PotentialItemId"))
                         .filter(|token| {
-                            crate::item::item_type_name(package, token).as_deref()
+                            dtnext_rules_core::item::item_type_name(package, token).as_deref()
                                 == Some("MATERIAL")
                         })
                         .ok_or_else(|| RuleError::internal("尘封密室信物配置缺失"))?;

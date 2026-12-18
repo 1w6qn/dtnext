@@ -123,7 +123,7 @@ pub(crate) fn replicate_furniture(
     package: &Package,
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
-    crate::grant::replicate_furniture(state, package, RERUN, reward)
+    dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }
 
 /// 旧版 StageDropInfo 仅保留物品和展示档位，数量来自首开与复刻的关卡记录。

@@ -6,6 +6,7 @@ use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
@@ -14,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::RuleError;
 use crate::battle::{StandardBattleStage, seeded_stage_drop};
-use crate::grant::{RewardBundle, grant_rewards_with_chars};
+use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
 use crate::reset::latest_game_day_start;
 

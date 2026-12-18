@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::{merge_item, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::{grant_rewards, merge_item, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::{ConfigBlobs, GrantedItem, RuleError};
 
 mod v1;

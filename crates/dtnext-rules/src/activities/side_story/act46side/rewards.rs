@@ -3,7 +3,7 @@
 use std::collections::{hash_map::Entry, HashMap};
 
 use dtnext_data::Package;
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde::Deserialize;
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::content::{Stage, ACTIVITY_TYPE};
 use crate::economy::consumable::{self, GrantSource};
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 const RULES_FILE: &str = "activity-consumable-expiries";
@@ -62,7 +62,7 @@ impl ActivityExpiries {
         for entry in entries {
             if entry.activity_type.is_empty()
                 || entry.item_id.is_empty()
-                || !crate::item::is_consumable_type(&entry.item_type)
+                || !dtnext_rules_core::item::is_consumable_type(&entry.item_type)
                 || entry.instance_expiry.timestamp().is_none()
                 || entry.evidence.is_empty()
                 || entry.evidence.iter().any(|source| source.trim().is_empty())

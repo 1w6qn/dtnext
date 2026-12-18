@@ -3,13 +3,14 @@ use std::sync::OnceLock;
 
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{ID, STABLE};
 use crate::RuleError;
-use crate::grant::{RewardBundle, grant_rewards};
+use crate::grant::grant_rewards;
 
 const FAMILY: &str = "ROGUELIKE";
 const ACTIVITY: &[&str] = &["activity", FAMILY, ID];

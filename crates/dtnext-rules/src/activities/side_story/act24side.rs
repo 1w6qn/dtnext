@@ -8,10 +8,11 @@ mod hunt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::item::{current_ap, grant_ap};
 use crate::reset::game_day_key;
 use crate::RuleError;
@@ -191,7 +192,7 @@ pub fn eat(
     if current_ap(state, now).saturating_add(meal.ap) > 999 {
         return Ok(2);
     }
-    crate::item::debit_gold(state, package, now, meal.cost)?;
+    dtnext_rules_core::item::debit_gold(state, package, now, meal.cost)?;
     grant_ap(state, now, meal.ap)?;
     state.set_value(
         &["activity", TYPE, id, "meal"],

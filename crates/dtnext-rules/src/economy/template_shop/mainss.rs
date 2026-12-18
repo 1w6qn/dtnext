@@ -1,9 +1,10 @@
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE, ITEM_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::grant::{RewardBundle, grant_activity_rewards};
+use crate::grant::grant_activity_rewards;
 use crate::{GrantedItem, RuleError};
 
 pub(super) const EP15_SHOP: &str = "shop_act2mainss";

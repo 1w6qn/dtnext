@@ -149,6 +149,10 @@
 
 两个玩法包都依赖公共规则，互不依赖，也不引用上层 `dtnext-rules`。分片仍独占玩家并负责提交。只读进度查询供勋章和存档工具共用，新增主题时由玩法包提供对应查询。
 
+读取奖励、合并回执和计算复刻补偿直接使用[公共奖励规则](../crates/dtnext-rules-core/src/reward.rs)。[发奖入口](../crates/dtnext-rules/src/economy/grant.rs)按顺序处理[活动专属奖励](../crates/dtnext-rules/src/economy/grant/activity.rs)、干员、收藏包和[普通物品](../crates/dtnext-rules/src/economy/grant/standard.rs)。只有活动未接管时才继续分发，活动拒绝或返回空明细均视为已处理。干员入职产生的信物和凭证直接记入背包或钱包。
+
+[通用任务进度](../crates/dtnext-rules/src/progression/mission_progress.rs)负责事件累计、状态回算、周期刷新、领取资格和后继解锁。[任务入口](../crates/dtnext-rules/src/progression/mission.rs)负责玩法特例，通过 `MissionRules` 指定哪些任务独立维护进度，以及如何发奖和生成回执。发奖、里程碑联动与后继解锁同步使用同一候选态，保留各领取入口的结算顺序。
+
 静态配置由分片从配置库装入 `ConfigBlobs`，规则借用内存字节解析。规则层不做 IO、不直接读取系统时钟，影响结果的遍历保持确定顺序。新增写操作经分片的候选态提交；业务标识仅供诊断，恢复不根据标识重新执行规则。
 
 普通关卡结算与剧情通关共用[关卡进度](../crates/dtnext-rules/src/combat/stage_progress.rs)中的开放条件与解锁链。战斗勋章的计数与授予归入[战斗勋章](../crates/dtnext-rules/src/progression/medal_progress/battle.rs)。
@@ -306,7 +310,7 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 - **内容与刷新。** [活动表](../crates/dtnext-rules-core/src/activity/tables.rs)区分首个键命中与遍历有效行。[分片刷新](../crates/dtnext-shard/src/activities/refresh.rs)缺包或预检无需刷新时跳过。`commit_activity_refresh` 沿用入口的 WAL 操作号，只返回成功或错误。依赖解锁结果生成通知的入口单独处理。登录、同步和战斗各自保留刷新顺序，同一时刻重复刷新不得重复发奖或解锁。
 - [关卡开放](../crates/dtnext-rules/src/activities/shared/sidestory/stages.rs)先判断所属活动，再按各期策略选取开放分区。没有限时期次时才查常驻资格。`Archive::Activity` 只检查常驻开放时间，`Archive::ListedStage` 还要求关卡出现在常驻名单。阵地足球与次生预案通过[关卡解锁](../crates/dtnext-rules/src/combat/stage_progress.rs)按配置顺序补齐缺失或为空的记录，后续关卡可见本次已解锁的进度。资格、额外有效期和推送仍由活动决定。
 - [战斗掉落](../crates/dtnext-rules/src/activities/shared/sidestory/battle.rs)按开战时间判断信赖加成和代币期次。需要替换展示掉落的活动先清除占位货币，再按本期配置追加首通与普通奖励。特殊关卡、评级条件和附加代币由活动处理。
-- [商店余额](../crates/dtnext-rules/src/activities/shared/currency.rs)按各活动的入账方式维护镜像。`ShopCoin` 优先读商店余额，缺失时读取活动镜像。需要补齐商店购买记录的活动使用 `write`，只同步余额的活动使用 `write_mirrors`。余额上限、溢出处理和库存迁入沿用各活动规则。复刻家具按实际期次查询 [ReplicateList](../crates/dtnext-rules/src/economy/grant.rs)，各商店保留无效条目、兑换上限和凭证校验规则。
+- [商店余额](../crates/dtnext-rules/src/activities/shared/currency.rs)按各活动的入账方式维护镜像。`ShopCoin` 优先读商店余额，缺失时读取活动镜像。需要补齐商店购买记录的活动使用 `write`，只同步余额的活动使用 `write_mirrors`。余额上限、溢出处理和库存迁入沿用各活动规则。复刻家具按实际期次查询 [ReplicateList](../crates/dtnext-rules-core/src/reward/replication.rs)，各商店保留无效条目、兑换上限和凭证校验规则。
 - 任务、购买和里程碑领取记录按期次保存。任务在各期入口校验后复用任务组领取。里程碑共用阈值和已领取过滤，各期定义积分、档位、货币、奖励及存储路径。蚀刻章共用期限、活动币与任务组参数构造，保留历史记录与镀层规则。
 
 ### 已实现的活动

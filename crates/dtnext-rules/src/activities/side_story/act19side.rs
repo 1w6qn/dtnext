@@ -6,6 +6,7 @@ pub(crate) mod hidden;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
@@ -13,7 +14,6 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::battle::StandardBattleStage;
-use crate::grant::RewardBundle;
 use crate::{retro, RuleError};
 
 pub(crate) const ORIGINAL: &str = "act19side";

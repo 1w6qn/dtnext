@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -10,7 +11,7 @@ use super::{
     require_dyn_act_config, require_type, response_field,
 };
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{RuleError, grant::RewardBundle, item, random::next_u64};
+use crate::{item, random::next_u64, RuleError};
 
 const FAMILY: &str = "FLIP_ONLY";
 const GRILL: &str = "furni_act36d0_grill_01";
@@ -215,7 +216,7 @@ pub(super) fn raffle(
     let item_type = if matches!(item_id, STORAGE_BOX | GRILL) {
         "FURN".to_owned()
     } else {
-        item::item_type_name(package, item_id)
+        dtnext_rules_core::item::item_type_name(package, item_id)
             .filter(|item_type| item_type != "NONE")
             .ok_or_else(|| RuleError::internal(format!("翻牌奖励物品无效：{item_id}")))?
     };

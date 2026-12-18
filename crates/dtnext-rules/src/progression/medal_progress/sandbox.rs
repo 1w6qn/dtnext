@@ -180,7 +180,7 @@ pub(super) fn sandbox_progress(
                     }
                 }
             }
-            let recorded = state.object_rows(&[crate::ext::EXT, "medal", "sandboxV2Catches", theme])
+            let recorded = state.object_rows(&[ext::EXT, "medal", "sandboxV2Catches", theme])
                 .into_iter().flatten()
                 .filter(|(id, _)| in_wanted(id))
                 .filter_map(|(_, count)| count.as_i64())

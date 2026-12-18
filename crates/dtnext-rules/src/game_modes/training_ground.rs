@@ -13,12 +13,13 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use dtnext_rules_core::report::decrypt_is_cheat;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
 pub use dtnext_rules_core::tables::{STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS};
@@ -303,7 +304,7 @@ pub fn battle_finish(
     };
     // 首通不能把超出整数余额上限的奖励当作足额发放并消费凭证。
     for reward in &rewards {
-        if let Some(field) = crate::item::status_field(&reward.item_type) {
+        if let Some(field) = dtnext_rules_core::item::status_field(&reward.item_type) {
             let held = state.get_i64(&["status", field]).unwrap_or(0);
             if held.checked_add(reward.count).is_none() {
                 return Err(RuleError::bad_request("训练场奖励超过余额上限"));

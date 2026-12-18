@@ -363,7 +363,7 @@ fn first_clear(
     if count <= 0 || previous >= 3 || stars < 3 {
         return Ok(Vec::new());
     }
-    let reward = crate::grant::RewardBundle::new("4002", count, "DIAMOND");
+    let reward = dtnext_rules_core::reward::RewardBundle::new("4002", count, "DIAMOND");
     crate::grant::grant_reward(state, Some(package), now, &reward)?;
     Ok(vec![
         json!({"id":reward.id,"count":reward.count,"type":reward.item_type}),

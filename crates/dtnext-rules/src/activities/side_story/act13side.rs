@@ -7,14 +7,15 @@ mod long_term;
 
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::mission::{MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
 use crate::reset::game_day_key;
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
-use crate::mission::{MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 use self::content::Activity;
@@ -335,7 +336,7 @@ fn give_rewards(
         }
     }
     if after > before {
-        crate::item::Resource::Inventory(&org.prestige_id).credit(state, after - before)?;
+        dtnext_rules_core::item::Resource::Inventory(&org.prestige_id).credit(state, after - before)?;
         items.extend(
             org.ranks
                 .iter()

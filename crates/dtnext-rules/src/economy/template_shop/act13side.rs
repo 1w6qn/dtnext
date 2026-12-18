@@ -1,8 +1,8 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(super) const ORIGINAL: &str = "shop_act13side";
@@ -256,7 +256,7 @@ pub(super) fn convert_rewards(
             .get_i64(&["building", "furniture", &reward.id, "count"])
             .unwrap_or(0);
         let purchased = original_purchases(state, original_shop, &reward.id);
-        let to_convert = crate::grant::duplicate_count(reward.count, owned.max(purchased), cap);
+        let to_convert = dtnext_rules_core::reward::duplicate_count(reward.count, owned.max(purchased), cap);
         if to_convert == 0 {
             continue;
         }

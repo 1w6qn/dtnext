@@ -47,7 +47,7 @@ pub(super) fn claim_rewards(
         ) {
             out.push(RewardBundle::new(&reward.id, reward.count, "ACTIVITY_ITEM"));
         } else if meta.mission_group == RERUN && reward.item_type == "FURN" {
-            out.extend(crate::grant::replicate_furniture(
+            out.extend(dtnext_rules_core::reward::replicate_furniture(
                 state, pkg, RERUN, reward,
             )?);
         } else {

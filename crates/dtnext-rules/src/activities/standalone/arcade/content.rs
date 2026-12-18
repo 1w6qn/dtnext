@@ -1,9 +1,9 @@
+use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
 
 use crate::activities::shared::tables::dictionary;
-use crate::grant::{item_type_name, RewardBundle};
 use crate::RuleError;
 
 pub(super) const TYPE: &str = "ARCADE";

@@ -3,6 +3,7 @@ mod content;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::{GrantOutcome, RewardBundle};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,7 +13,7 @@ use crate::battle::{
     self, BattleStartOptions, StandardBattleFinishOutcome, StandardBattleStartOutcome,
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::{grant_rewards_with_chars, GrantOutcome, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 use dtnext_rules_core::squad;
 

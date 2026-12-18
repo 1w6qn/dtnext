@@ -1,9 +1,9 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 const ORIGINAL_TOKEN: &str = "act13side_token_model";

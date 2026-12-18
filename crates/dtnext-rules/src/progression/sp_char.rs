@@ -12,10 +12,11 @@
 //! 信赖显示值 0~200）。FAVOR 经 favor_table.FavorFrames 换算为存档内部 favorPoint。
 
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
 /// 异格任务表 / 密录表 / 勋章表 / 信赖表。
@@ -347,8 +348,8 @@ pub fn addon_story_unlock(
     }
     let mut finished = vec![medal_id];
     let collections =
-        crate::medal_progress::settle_collection_medals(state, package, now, &finished)?;
+        dtnext_rules_core::medal::settle_collection_medals(state, package, now, &finished)?;
     finished.extend(collections);
-    crate::medal_progress::mark_pending_finished(state, &finished);
+    dtnext_rules_core::medal::mark_pending_finished(state, &finished);
     Ok(finished)
 }

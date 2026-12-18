@@ -6,10 +6,11 @@ mod settlement;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use dtnext_rules_core::reward::RewardBundle;
 use serde_json::{Value, json};
 
 use super::{Action, Context, economy, flag, world};
-use crate::grant::{self, RewardBundle};
+use crate::grant;
 
 pub(super) use rift::reserve_rift;
 
@@ -469,7 +470,7 @@ fn grant_global(ctx: &mut Context<'_>, rows: &[Value]) -> Result<Vec<Value>> {
         let item_type = item["type"]
             .as_str()
             .map(str::to_owned)
-            .unwrap_or_else(|| grant::item_type_name(ctx.package, num(&item["type"])));
+            .unwrap_or_else(|| dtnext_rules_core::reward::item_type_name(ctx.package, num(&item["type"])));
         if ctx.basic["priceItemId"] == id {
             let credited = ctx.credit_prosperity(count)?;
             if credited > 0 {

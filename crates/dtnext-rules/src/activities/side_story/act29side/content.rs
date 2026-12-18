@@ -1,10 +1,10 @@
+use dtnext_rules_core::reward::RewardBundle;
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
 use crate::RuleError;
-use crate::grant::RewardBundle;
 
 pub(super) const TYPE: &str = "TYPE_ACT29SIDE";
 pub(super) const FAVOR: [&str; 4] = [

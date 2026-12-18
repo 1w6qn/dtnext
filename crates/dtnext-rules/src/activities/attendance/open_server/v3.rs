@@ -1,6 +1,8 @@
 use dtnext_data::{Package, Record};
 pub(crate) use dtnext_rules_core::backflow::open_server::lookup;
 use dtnext_rules_core::backflow::open_server::{force_open_at, force_open_periods};
+use dtnext_rules_core::reward::{GrantOutcome, RewardBundle};
+use dtnext_rules_core::mission::MISSION_STATE_CLAIMED;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -8,8 +10,7 @@ use super::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
 use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::{GrantOutcome, RewardBundle, grant_rewards_with_chars};
-use crate::mission::MISSION_STATE_CLAIMED;
+use crate::grant::grant_rewards_with_chars;
 
 // 「时间啊，向前！」版本中的新人欢迎系统于 2026-11-01 12:00（UTC+8）升级。
 const START_TS: i64 = 1_793_505_600;
@@ -321,7 +322,7 @@ pub(crate) fn grant(
     let mut result = GrantOutcome::default();
     for reward in &contents {
         let batch = std::slice::from_ref(reward);
-        if crate::item::is_consumable_type(&reward.item_type) {
+        if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             let items = crate::grant::grant_activity_rewards(
                 state,
                 package,
@@ -333,11 +334,11 @@ pub(crate) fn grant(
             result.reward_items.extend(items.iter().map(|item| {
                 json!({ "id": item.id, "count": item.count, "type": item.ty, "charGet": null })
             }));
-            crate::grant::merge_items(&mut result.items, items);
+            dtnext_rules_core::reward::merge_items(&mut result.items, items);
         } else {
             let outcome = grant_rewards_with_chars(state, package, now, batch)?;
             result.reward_items.extend(outcome.reward_items);
-            crate::grant::merge_items(&mut result.items, outcome.items);
+            dtnext_rules_core::reward::merge_items(&mut result.items, outcome.items);
         }
     }
     if result.reward_items.is_empty() {

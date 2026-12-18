@@ -6,16 +6,13 @@
 use std::collections::HashSet;
 
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{merge_items, GrantOutcome, ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::squad::{parse_slots, slot_json, SquadSlot};
 use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, ACTIVITY_TABLE};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
-use crate::grant::{
-    grant_confirmed_bundle, grant_rewards, grant_rewards_with_chars, merge_items, GrantOutcome,
-    RewardBundle,
-};
+use crate::grant::{grant_confirmed_bundle, grant_rewards, grant_rewards_with_chars};
 use crate::{GrantedItem, RuleError};
 
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER as STAGE_CONTAINER};
@@ -70,7 +67,7 @@ fn apply_squad_formation(
     let mut draft = state.fork();
     draft.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
     if let Some(package) = package {
-        crate::mission::on_squad_formation(&mut draft, package)?;
+        dtnext_rules_core::mission::on_squad_formation(&mut draft, package)?;
     }
     *state = draft;
     Ok(true)
@@ -105,7 +102,7 @@ fn apply_squad_name(
         Value::String(name.to_string()),
     )?;
     if let Some(package) = package {
-        crate::mission::on_change_squad_name(&mut draft, package)?;
+        dtnext_rules_core::mission::on_change_squad_name(&mut draft, package)?;
     }
     *state = draft;
     Ok(changed)
@@ -661,7 +658,7 @@ pub fn mainline_record_rewards(
         let outcome = grant_rewards_with_chars(&mut draft, package, now, &rewards)?;
         if !outcome.items.is_empty() {
             draft.set_i64(&["mainline", "record", stage_id], 1)?;
-            crate::grant::merge_items(&mut granted.items, outcome.items);
+            dtnext_rules_core::reward::merge_items(&mut granted.items, outcome.items);
             granted.reward_items.extend(outcome.reward_items);
         }
     }

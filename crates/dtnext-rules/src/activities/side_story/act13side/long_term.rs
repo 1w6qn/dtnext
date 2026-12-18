@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -6,7 +7,6 @@ use super::{
     content::{Activity, LongMission, LongRequirement},
     give_rewards, EXT, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, RERUN,
 };
-use crate::grant::RewardBundle;
 use crate::mission::{act13side_mission_progress, write_act13side_mission};
 use crate::RuleError;
 

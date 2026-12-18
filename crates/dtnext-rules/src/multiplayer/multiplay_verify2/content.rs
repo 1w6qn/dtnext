@@ -3,10 +3,11 @@ use std::{collections::BTreeMap, sync::OnceLock};
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 
-use crate::{RuleError, grant::RewardBundle};
+use crate::RuleError;
 
 use super::{FAMILY, ID, stage_score};
 

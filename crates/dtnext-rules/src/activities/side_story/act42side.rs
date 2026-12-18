@@ -25,7 +25,6 @@ const UNLOCKED: i64 = 1;
 const ACCEPTED: i64 = 2;
 const CAN_SUBMIT: i64 = 3;
 const COMPLETE: i64 = 4;
-pub(crate) use dtnext_rules_core::activity::act42side::MEDAL_TEMPLATE;
 
 pub enum Action<'a> {
     GetDailyRewards,

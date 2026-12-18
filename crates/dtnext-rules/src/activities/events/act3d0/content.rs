@@ -3,8 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_data::{List, Package, Record};
 
 pub(super) use crate::activities::shared::tables::dictionary as dict;
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use crate::grant::RewardBundle;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use crate::RuleError;
 
 use super::{ORIGINAL, RERUN, TYPE};

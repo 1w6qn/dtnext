@@ -254,7 +254,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
         .ok_or_else(|| RuleError::internal("测试账号缺少道具表索引"))?;
     for id in keys {
         if matches!(
-            crate::item::item_type_name(package, &id).as_deref(),
+            dtnext_rules_core::item::item_type_name(package, &id).as_deref(),
             Some("MATERIAL" | "CARD_EXP" | "SO_CHAR_EXP")
         ) {
             inventory.insert(id, json!(MATERIAL_STOCK));

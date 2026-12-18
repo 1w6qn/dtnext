@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -7,7 +8,7 @@ use super::{
     TABLE, activity_seed, bad_request, game_day_key, grant_activity_rewards, orundum_receipt,
     require_dyn_act_config, require_type, response_field,
 };
-use crate::{GrantedItem, RuleError, grant::RewardBundle, random::next_u64};
+use crate::{random::next_u64, GrantedItem, RuleError};
 
 const GRID_WIDTH: u8 = 10;
 const BOARD_SIZE: u64 = (GRID_WIDTH as u64) * (GRID_WIDTH as u64);

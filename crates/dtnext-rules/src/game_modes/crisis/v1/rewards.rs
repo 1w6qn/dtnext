@@ -82,7 +82,7 @@ fn grant(
             "VOUCHER_MGACHA" => {
                 grant_supply(state, package, bundle, items)?;
             }
-            _ => crate::grant::merge_items(items, grant_rewards(state, package, now, &[bundle])?),
+            _ => dtnext_rules_core::reward::merge_items(items, grant_rewards(state, package, now, &[bundle])?),
         }
     }
     Ok(())

@@ -2,9 +2,9 @@ use dtnext_data::record::{key_values, strings};
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 use serde::{Deserialize, Serialize};
 
-use crate::grant::{item_type_name, RewardBundle};
 
 pub(super) const TYPE: &str = "ENEMY_DUEL";
 

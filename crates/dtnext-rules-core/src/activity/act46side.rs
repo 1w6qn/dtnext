@@ -5,6 +5,12 @@ pub const RERUN: &str = "act46sre";
 
 pub const ACTIVITY_TYPE: &str = "TYPE_ACT46SIDE";
 
+pub const STAGE_PREFIX: &str = "act46side_";
+
+pub fn stage_belongs(stage: &str) -> bool {
+    stage.starts_with(STAGE_PREFIX)
+}
+
 fn times(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
     super::window::validated_times(basic_info(package, id)?)
 }

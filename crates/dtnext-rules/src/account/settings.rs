@@ -195,7 +195,7 @@ fn set_building_assist_inner(
             Value::Array(assist.iter().map(|value| Value::from(*value)).collect()),
         )?;
         if let Some(package) = package {
-            crate::mission::on_set_building_assist(state, package)?;
+            dtnext_rules_core::mission::on_set_building_assist(state, package)?;
         }
     }
     Ok(SetAssistOutcome {

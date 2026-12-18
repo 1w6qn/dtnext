@@ -4,16 +4,15 @@
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE as CHAR_TABLE, CHARS_CONTAINER as CHAR_CONTAINER};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{
     ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, GACHA_TABLE, GACHA_CLASS,
 };
+use dtnext_rules_core::item::{is_consumable_type, Resource};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::calendar::civil_from_days;
-use crate::grant::{merge_item, RewardBundle};
-use crate::item::{is_consumable_type, Resource};
 use crate::shop::{bought_count, good_window_open, skin_exists, store_key, ShopListKind, ShopTables};
 use super::shop_items::{charge_consumable, grant_rewards};
 use crate::template_shop::act38side as firework_exchange;
@@ -717,7 +716,7 @@ fn buy_store_good(
         )?;
     }
     if let (ShopListKind::Social, Some(pkg)) = (kind, package) {
-        crate::mission::on_shop_purchase(state, pkg, now, store, price.saturating_mul(count))?;
+        dtnext_rules_core::mission::on_shop_purchase(state, pkg, now, store, price.saturating_mul(count))?;
     }
     Ok(BuyOutcome::accepted(items))
 }
@@ -810,7 +809,7 @@ fn record_voucher_mission(
 ) -> Result<(), RuleError> {
     if cost > 0 && matches!(store, "LS" | "HS" | "ES") {
         if let Some(pkg) = package {
-            crate::mission::on_shop_purchase(state, pkg, now, store, 0)?;
+            dtnext_rules_core::mission::on_shop_purchase(state, pkg, now, store, 0)?;
         }
     }
     Ok(())
@@ -1403,7 +1402,7 @@ pub(super) fn buy_gp_good(
         let Some(reward) = crate::backflow::mark_pack_purchased(state, package, now, good_id)? else {
             return Ok(BuyOutcome::rejected());
         };
-        crate::grant::merge_items(&mut items, reward.items);
+        dtnext_rules_core::reward::merge_items(&mut items, reward.items);
         return Ok(BuyOutcome::accepted(items));
     }
     let avail = field_i64(&pack, "availCount").unwrap_or(0);

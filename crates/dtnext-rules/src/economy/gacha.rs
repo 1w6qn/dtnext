@@ -8,13 +8,13 @@ use std::fmt;
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
+use dtnext_rules_core::item::{item_type_name, Resource};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::item::{item_type_name, Resource};
 use crate::RuleError;
 
 #[path = "gacha_guarantee.rs"]
@@ -2250,7 +2250,7 @@ fn deduct_costs(
 
 /// 按消耗品券的 Int32 实例键扣费。
 fn consumable_cost_v3(cost: &Cost) -> bool {
-    crate::item::is_consumable_type(&cost.ty) || cost.ty == "LINKAGE_TKT_GACHA"
+    dtnext_rules_core::item::is_consumable_type(&cost.ty) || cost.ty == "LINKAGE_TKT_GACHA"
 }
 
 #[derive(Debug)]
@@ -2561,9 +2561,9 @@ fn grant_extra_item_v3(
     super::consumable::grant(
         state, &pool.lmtgsid, 1, end, super::consumable::GrantSource::LimitedGacha,
     )?;
-    crate::grant::merge_items(
+    dtnext_rules_core::reward::merge_items(
         &mut outcome.items,
-        vec![crate::item::GrantedItem {
+        vec![dtnext_rules_core::reward::GrantedItem {
             id: pool.lmtgsid.clone(),
             count: 1,
             ty: "LMTGS_COIN".to_string(),

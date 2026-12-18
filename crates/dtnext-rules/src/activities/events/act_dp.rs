@@ -4,13 +4,14 @@ use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::battle::{StandardBattleStage, resolve_stage_at, stage_conditions_satisfied};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::{RewardBundle, grant_rewards_with_chars};
+use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{BattleMedalStats, record_battle_stats};
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
@@ -346,7 +347,7 @@ fn all_clouds_opened_at(extra: &serde_json::Map<String, Value>) -> Option<i64> {
         if parts.next()? != "all_vase_unlock_time_sec"
             || parts.next().is_some()
             || seconds < 0
-            || crate::medal_progress::stat_number(Some(value)) <= 0
+            || dtnext_rules_core::medal::stat_number(Some(value)) <= 0
         {
             return None;
         }
@@ -520,7 +521,7 @@ pub fn finish(
                 enemy_stats: &stats["enemyStats"],
                 char_stats: &stats["charStats"],
                 extra_info: &Value::Object(extra),
-                total_heal: crate::medal_progress::stat_number(stats.get("totalHeal")).max(0),
+                total_heal: dtnext_rules_core::medal::stat_number(stats.get("totalHeal")).max(0),
                 deepsea_tech: None,
             },
         )?

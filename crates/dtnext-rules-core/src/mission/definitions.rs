@@ -258,6 +258,23 @@ impl RewardPeriod {
         Self { bucket, point_field, group }
     }
 
+    /// 单领与自动兑换共用当期档位内容，旧组的奖励 ID 不能在新周期重复兑换。
+    pub fn for_reward(pkg: &Package, now: i64, reward_id: &str) -> Option<(Self, PeriodRewardDef)> {
+        let mut reward = load_period_reward(pkg, reward_id)?;
+        let period = Self::current(pkg, now, reward.is_weekly);
+        if period.group.is_empty() || reward.group_id != period.group {
+            return None;
+        }
+        if !reward.is_weekly && collection::historical_daily_point(pkg, now).is_some() {
+            if let Some((_, current)) = period_rewards_for_group(pkg, false, &period.group, now)
+                .into_iter().find(|(_, def)| def.id == reward_id)
+            {
+                reward.rewards = current.rewards;
+            }
+        }
+        Some((period, reward))
+    }
+
     pub fn balance(&self) -> [&'static str; 3] {
         ["mission", "missionRewards", self.point_field]
     }

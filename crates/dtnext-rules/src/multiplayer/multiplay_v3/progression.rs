@@ -1,11 +1,9 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{
-    GrantedItem, RuleError,
-    grant::{RewardBundle, grant_rewards_with_chars},
-};
+use crate::{grant::grant_rewards_with_chars, GrantedItem, RuleError};
 
 use super::{FAMILY, Season, number};
 
@@ -154,7 +152,7 @@ pub(super) fn battle_rewards(
     });
     let mut granted = grant_rewards_with_chars(state, package, now, &bundles)?.items;
     let (increase, milestone_rewards) = add_points(state, package, season, now, points)?;
-    crate::grant::merge_items(&mut granted, milestone_rewards);
+    dtnext_rules_core::reward::merge_items(&mut granted, milestone_rewards);
     Ok(
         json!({"item":granted.iter().map(GrantedItem::to_json).collect::<Vec<_>>(),"milestoneAdd":increase,"gainDailyReward":gain_daily}),
     )
@@ -240,6 +238,6 @@ pub(super) fn event_count(events: &Value, event: &str) -> i64 {
                     .and_then(|key| key.rsplit(',').next())
                     == Some(event)
         })
-        .map(|(_, value)| crate::medal_progress::stat_number(Some(value)).max(0))
+        .map(|(_, value)| dtnext_rules_core::medal::stat_number(Some(value)).max(0))
         .fold(0, i64::saturating_add)
 }

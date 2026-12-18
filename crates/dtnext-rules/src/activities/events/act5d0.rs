@@ -1,4 +1,5 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::{replicate_furniture, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -6,7 +7,7 @@ use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
 use crate::RuleError;
 use crate::battle::{self, COMPLETE_STATE};
-use crate::grant::{RewardBundle, grant_rewards_with_chars, replicate_furniture};
+use crate::grant::grant_rewards_with_chars;
 
 pub const ORIGINAL: &str = "act5d0";
 pub const RERUN: &str = "act14d7";

@@ -1,9 +1,10 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{achievements, dict, entry, fun_data, grant, text};
-use crate::{grant::RewardBundle, RuleError};
+use crate::RuleError;
 
 const USER: [&str; 2] = ["aprilFool", "act6fun"];
 const PASS: i64 = 2;

@@ -1,14 +1,9 @@
 //! 复刻货单取 PRTS r451253 和客户端物品表。协议商品、分组编号沿用首开命名规则推定。
 
+use dtnext_rules_core::activity::act46side::RERUN;
 use serde_json::{json, Map, Value};
 
-use crate::act46side::{ORIGINAL, RERUN};
-
-pub(super) const RERUN_SHOP: &str = "shop_act46sre";
-pub(crate) const CURRENCIES: [(&str, &str, &str); 2] = [
-    (ORIGINAL, "shop_act46side", "act46side_token_detector"),
-    (RERUN, RERUN_SHOP, "act46side_token_detector_rep_1"),
-];
+pub(super) use crate::act46side::currency::{CURRENCIES, RERUN_SHOP};
 
 const START: i64 = 1_795_291_200;
 const END: i64 = 1_796_500_799;

@@ -1,11 +1,11 @@
 use dtnext_data::Package;
 use dtnext_rules_core::stage::STAGE_TABLE;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::RuleError;
 use crate::battle::{COMPLETE_STATE, StandardBattleStage};
-use crate::grant::RewardBundle;
 
 use super::content::{ORIGINAL, TYPE, charm, constants, random_stage_charms};
 use super::{

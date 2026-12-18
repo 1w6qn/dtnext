@@ -5,6 +5,7 @@ mod content;
 mod game;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -13,7 +14,6 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::milestone;
 use crate::activities::shared::window::ActivityPeriod;
 use crate::ext::{ext_get, ext_set};
-use crate::grant::RewardBundle;
 
 pub use battle::stage_belongs;
 pub(crate) use battle::{
@@ -25,7 +25,7 @@ use game::{Game, RESULT};
 
 const TYPE: &str = "TYPE_ACT44SIDE";
 pub(crate) const MAIN_ENTRY: &str = "main_01-10";
-pub(crate) use dtnext_rules_core::activity::act44side::{MEDAL_TEMPLATE, ORIGINAL, RERUN};
+pub(crate) use dtnext_rules_core::activity::act44side::{ORIGINAL, RERUN};
 
 pub(crate) const RETRO: &str = "permanent_sidestory_34_Ato";
 const FAVOR_CHARACTERS: [&str; 4] = [
@@ -318,7 +318,7 @@ pub(crate) fn replicate_reward(
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
     if activity_id == RERUN && reward.item_type == "FURN" {
-        crate::grant::replicate_furniture(state, package, activity_id, reward)
+        dtnext_rules_core::reward::replicate_furniture(state, package, activity_id, reward)
     } else {
         Ok(vec![reward.clone()])
     }

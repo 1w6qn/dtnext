@@ -42,7 +42,7 @@ fn combat_count(rows: &Value, id_field: &str, id: &str, counter: &str) -> i64 {
         .filter_map(|row| {
             let key = row.get("Key")?;
             (key.get(id_field)?.as_str()? == id && key.get("counterType")?.as_str()? == counter)
-                .then(|| crate::medal_progress::stat_number(row.get("Value")).max(0))
+                .then(|| dtnext_rules_core::medal::stat_number(row.get("Value")).max(0))
         })
         .fold(0, i64::saturating_add)
 }
@@ -63,7 +63,7 @@ fn extra_count(stats: &Value, enemy: &str, counter: &str) -> Option<i64> {
                 {
                     return None;
                 }
-                Some(crate::medal_progress::stat_number(Some(value)).max(0))
+                Some(dtnext_rules_core::medal::stat_number(Some(value)).max(0))
             })
             .fold(0, i64::saturating_add),
     )

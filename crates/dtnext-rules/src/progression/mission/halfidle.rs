@@ -111,8 +111,8 @@ fn claim_refreshed(
 
     let mut rewards = Vec::new();
     for reward in &meta.rewards {
-        if reward.id == crate::grant::HALFIDLE_ELITE_PACK {
-            rewards.extend(crate::grant::halfidle_pack_contents(pkg, reward)?);
+        if reward.id == crate::halfidle::ELITE_PACK {
+            rewards.extend(crate::halfidle::elite_pack_contents(pkg, reward)?);
         } else {
             rewards.push(reward.clone());
         }

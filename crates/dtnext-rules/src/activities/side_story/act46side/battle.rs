@@ -15,7 +15,8 @@ use crate::{RewardBundle, RuleError};
 
 pub const RETRO: &str = "permanent_sidestory_35_Ratracing_Our_Steps";
 pub const TRAP_DOMAIN: &str = "template_trap_46side";
-const PREFIX: &str = "act46side_";
+pub use dtnext_rules_core::activity::act46side::stage_belongs;
+use dtnext_rules_core::activity::act46side::STAGE_PREFIX;
 const ORIGINAL_COIN: &str = "act46side_token_detector";
 const RERUN_COIN: &str = "act46side_token_detector_rep_1";
 const DOMAIN: &[&str] = &["templateTrap", "domains", TRAP_DOMAIN];
@@ -24,10 +25,6 @@ const TRAP_UNLOCKS: [(&str, &str); 3] = [
     ("act46side_trap_unlock_2", "act46side_04"),
     ("act46side_trap_unlock_3", "act46side_07"),
 ];
-
-pub fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with(PREFIX)
-}
 
 pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
     cleared(state, MAIN_ENTRY)
@@ -153,7 +150,7 @@ pub(crate) fn adjust_drops(
     first: &mut Vec<RewardBundle>,
     normal: &mut Vec<RewardBundle>,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix(PREFIX) else {
+    let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
         return;
     };
     let Some(coin) = side_battle::edition_currency(

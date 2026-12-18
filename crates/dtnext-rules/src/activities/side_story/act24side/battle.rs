@@ -1,10 +1,10 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
-use crate::grant::{grant_rewards, RewardBundle};
-use crate::item::GrantedItem;
+use crate::grant::grant_rewards;
 use crate::RuleError;
 
 use super::content::{self, DropKind, RERUN, TYPE};

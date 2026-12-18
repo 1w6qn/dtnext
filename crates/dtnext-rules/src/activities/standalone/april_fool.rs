@@ -6,7 +6,7 @@ mod act6;
 mod battles;
 
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{
     ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE, BUILDING_ROOT_CLASS, BUILDING_TABLE,
     ITEMS_CONTAINER, ITEM_TABLE,
@@ -16,7 +16,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 const FAMILIES: [&str; 5] = ["act3fun", "act4fun", "act5fun", "act6fun", "act7fun"];

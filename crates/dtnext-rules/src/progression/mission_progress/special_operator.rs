@@ -1,6 +1,6 @@
 //! 特勤干员任务板、训练与周常任务。
 
-use dtnext_rules_core::tables::SPECIAL_OPERATOR_TABLE;
+use dtnext_rules_core::tables::{RLV2_TABLE, SPECIAL_OPERATOR_TABLE};
 use super::*;
 
 const SPECIAL_OPERATOR_CLASS: &str = "clz_Torappu_SpecialOperatorTable";
@@ -185,7 +185,7 @@ pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> R
     if owned.is_empty() { return Ok(()) }
     seed_special_operator(state, pkg, &owned)?;
     let totals: std::collections::BTreeMap<_, _> = owned.iter()
-        .map(|id| (id, crate::rlv2::training_progress(state, id))).collect();
+        .map(|id| (id, dtnext_rules_rlv2::rlv2::training_progress(state, id))).collect();
     for meta in &special_operator_missions(pkg).training {
         let Some(total) = totals.get(&meta.mission_group) else { continue };
         if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE || !conditions_met(state, pkg, meta) {
@@ -193,7 +193,7 @@ pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> R
         }
         let target = target_of(meta);
         let value = saved_value(state, meta);
-        let available = crate::special_operator::training_value(pkg, &meta.template, &meta.param, total);
+        let available = training_value(pkg, &meta.template, &meta.param, total);
         if available > value {
             set_node(state, meta, MISSION_STATE_ACTIVE, target, available)?;
         }
@@ -243,7 +243,7 @@ pub(crate) fn on_rlv2_settled(
 }
 
 /// 特勤干员任务：SpecialOperatorTable.NodeUnlockMissionData 以任务 id 为键（dict）。
-pub(super) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
+pub(crate) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let root = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)?;
     let list = root.list(SPECIAL_OPERATOR_MISSION_FIELD)?;
     for index in 0..list.len() {
@@ -261,4 +261,115 @@ pub(super) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Optio
         }
     }
     None
+}
+
+/// 从同一主题的已结算事实回算任务。难度、结局、分队和招募条件必须在同一桶命中。
+fn training_value(
+    pkg: &Package,
+    template: &str,
+    params: &[String],
+    totals: &Value,
+) -> i64 {
+    use std::collections::BTreeSet;
+    let p = |i: usize| params.get(i).map(String::as_str).unwrap_or("");
+    let n = |i| p(i).parse::<i64>().unwrap_or(0);
+    if p(0) != "1" {
+        return 0;
+    }
+    let normal_only = matches!(
+        template,
+        "Rlv2RecruitSpecificChar" | "Rlv2UpgradeSpecificChar" | "Rlv2GainItem" | "Rlv2ShopRecycle"
+    );
+    let by_band = matches!(template, "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt");
+    let (mode, minimum) = if normal_only {
+        ("NORMAL", 0)
+    } else if by_band {
+        ("NORMAL", n(2))
+    } else {
+        (p(2), n(3))
+    };
+    let buckets = totals["modes"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| key.as_str() == mode)
+        .flat_map(|(_, rows)| rows.as_object().into_iter().flatten())
+        .filter(|(key, _)| key.parse::<i64>().is_ok_and(|grade| grade >= minimum))
+        .map(|(_, row)| row);
+    let detail = by_band
+        .then(|| pkg.record(RLV2_TABLE, "Details", p(1)))
+        .flatten();
+    let positive = |value: &Value| value.as_i64().unwrap_or(0) > 0;
+    let mut bands = BTreeSet::new();
+    let mut progress = 0_i64;
+    for row in buckets {
+        let count = |key| row[key].as_i64().unwrap_or(0);
+        let delta = match template {
+            "Rlv2PassZoneSpec" => row["zones"][p(5)].as_i64().unwrap_or(0),
+            "Rlv2PassNodeSpec" => p(4)
+                .split(',')
+                .map(|ty| row["nodes"][ty].as_i64().unwrap_or(0))
+                .fold(0, i64::saturating_add),
+            "Rlv2CandleTimes" => count("candleTimes"),
+            "Rlv2SpZoneSteps" => count("spZoneSteps"),
+            "Rlv2MoveCostAp" => count("moveAp"),
+            "Rlv2MeetBandit" => count("bandits"),
+            "Rlv2RecruitSpecificChar" => row["recruits"][p(2)].as_i64().unwrap_or(0),
+            "Rlv2UpgradeSpecificChar" => row["upgrades"][p(2)].as_i64().unwrap_or(0),
+            "Rlv2GainItem" => row["items"][p(2)].as_i64().unwrap_or(0),
+            "Rlv2ShopRecycle" => row["recycles"][p(1)].as_i64().unwrap_or(0),
+            "Rlv2EliteBattleWithChar" => row["eliteWithChar"][p(4)].as_i64().unwrap_or(0),
+            "Rlv2StageSimpleEventMore" => row["stageEvents"][p(4)][p(5)].as_i64().unwrap_or(0),
+            _ => 0,
+        };
+        progress = progress.saturating_add(delta);
+
+        for (ending, outcome) in row["endings"].as_object().into_iter().flatten() {
+            for (band, record) in outcome["bands"].as_object().into_iter().flatten() {
+                if !positive(&record["count"]) {
+                    continue;
+                }
+                match template {
+                    "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt"
+                        if !band.is_empty()
+                            && (template == "Rlv2BandGradeCnt" || ending == p(4)) =>
+                    {
+                        let base = detail
+                            .as_ref()
+                            .and_then(|detail| detail.dict_record("BandRef", band))
+                            .and_then(|row| row.str("NormalBandId"))
+                            .filter(|base| !base.is_empty())
+                            .unwrap_or(band);
+                        bands.insert(base);
+                    }
+                    "Rlv2EndingModeGrade" if ending == p(4) => progress = 1,
+                    "Rlv2EndingWithBandChar"
+                        if p(4).split(',').any(|id| id == band)
+                            && positive(&record["recruited"][p(5)]["count"]) =>
+                    {
+                        progress = 1;
+                    }
+                    "Rlv2EndingWithCharPassSpBattle" | "Rlv2EndingWithCandleChar"
+                        if ending == p(6) =>
+                    {
+                        let member = &record["recruited"][p(4)];
+                        let key = if template == "Rlv2EndingWithCandleChar" {
+                            "maxCandleChars"
+                        } else {
+                            "maxSpBattles"
+                        };
+                        if positive(&member["count"]) && member[key].as_i64().unwrap_or(0) >= n(5) {
+                            progress = 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if by_band {
+        bands.len() as i64
+    } else {
+        progress.max(0)
+    }
 }

@@ -3,9 +3,9 @@ use std::sync::OnceLock;
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::reward::RewardBundle;
 use serde::Deserialize;
 
-use crate::grant::RewardBundle;
 
 use super::Version;
 

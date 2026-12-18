@@ -4,13 +4,13 @@ use dtnext_data::Package;
 use dtnext_rules_core::character::{
     char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
 };
+use dtnext_rules_core::item::{item_type_name, Resource};
+use dtnext_rules_core::reward::merge_item;
 use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::{json, Value};
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
-use crate::grant::{grant_rewards, RewardBundle};
-use crate::item::item_type_name;
 use crate::{GrantedItem, RuleError};
 
 mod festival_certificates;
@@ -42,33 +42,24 @@ const CLASSIC_TICKET_ID: &str = "classic_normal_ticket";
 const CLASSIC_TICKET_TYPE: &str = "CLASSIC_SHD";
 const DEFAULT_VOICE_LAN: &str = "CN_MANDARIN";
 
-/// 发一种道具并收集响应 items（数量 <= 0 时跳过）。
-fn push_grant(
+/// 入职补偿只包含信物和凭证，直接写入背包或钱包，避免再次分派干员奖励。
+fn credit_compensation(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
     items: &mut Vec<GrantedItem>,
     id: &str,
     count: i64,
     item_type: &str,
 ) -> Result<(), RuleError> {
-    if count <= 0 {
+    if count <= 0 || id.is_empty() {
         return Ok(());
     }
-    let granted = grant_rewards(
-        state,
-        Some(package),
-        now,
-        &[RewardBundle::new(id, count, item_type)],
-    )?;
-    crate::grant::merge_items(items, granted);
+    Resource::of(item_type, id, None).credit(state, count)?;
+    merge_item(items, GrantedItem { id: id.to_owned(), count, ty: item_type.to_owned() });
     Ok(())
 }
 
 fn push_festival_certificates(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
     items: &mut Vec<GrantedItem>,
     classic: bool,
     count: i64,
@@ -82,7 +73,7 @@ fn push_festival_certificates(
         (HGG_VOUCHER_ID, HGG_VOUCHER_TYPE, WalletCurrency::HggShard)
     };
     check_festival_reward_total(state.wallet_balance(currency), count)?;
-    push_grant(state, package, now, items, id, count, kind)
+    credit_compensation(state, items, id, count, kind)
 }
 
 fn check_festival_reward_total(current: i64, addition: i64) -> Result<(), RuleError> {
@@ -299,34 +290,28 @@ fn grant_char_inner(
         }
         create_char(state, package, now, inst_id, char_id)?;
         if crate::special_operator::is_special_operator(package, char_id) {
-            crate::mission::sync_special_training(state, package)?;
-            crate::mission::sync_special_weekly(state, package, now)?;
+            crate::mission_progress::sync_special_training(state, package)?;
+            crate::mission_progress::sync_special_weekly(state, package, now)?;
         }
         state.set_i64(&["troop", "curCharInstId"], inst_id + 1)?;
         if let Some(receipt) = &festival {
             push_festival_certificates(
                 state,
-                package,
-                now,
                 &mut items,
                 classic,
                 receipt.certificate_count(1),
             )?;
         } else if classic {
-            push_grant(
+            credit_compensation(
                 state,
-                package,
-                now,
                 &mut items,
                 CLASSIC_TICKET_ID,
                 10,
                 CLASSIC_TICKET_TYPE,
             )?;
         } else {
-            push_grant(
+            credit_compensation(
                 state,
-                package,
-                now,
                 &mut items,
                 HGG_VOUCHER_ID,
                 1,
@@ -369,7 +354,7 @@ fn grant_char_inner(
             if festival_contract && token_count != 0 {
                 check_festival_reward_total(state.inventory_count(potent_item), token_count)?;
             }
-            push_grant(state, package, now, &mut items, potent_item, token_count, &ty)?;
+            credit_compensation(state, &mut items, potent_item, token_count, &ty)?;
         } else if festival_contract {
             return Err(RuleError::internal("中坚甄选干员缺少对应的信物定义"));
         }
@@ -395,8 +380,6 @@ fn grant_char_inner(
             };
             push_festival_certificates(
                 state,
-                package,
-                now,
                 &mut items,
                 classic,
                 receipt.certificate_count(channel_copies),
@@ -409,10 +392,8 @@ fn grant_char_inner(
                 2 => 1,
                 _ => 0,
             };
-            push_grant(
+            credit_compensation(
                 state,
-                package,
-                now,
                 &mut items,
                 CLASSIC_TICKET_ID,
                 tickets,
@@ -424,49 +405,39 @@ fn grant_char_inner(
             let copies = count.saturating_sub(classic_count);
             let mul = if copies > 6 { 1.5_f64 } else { 1.0_f64 };
             match rarity {
-                _ if copies == 1 && source == GrantSource::PublicRecruit => push_grant(
-                    state, package, now, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE,
+                _ if copies == 1 && source == GrantSource::PublicRecruit => credit_compensation(
+                    state, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE,
                 )?,
-                5 => push_grant(
+                5 => credit_compensation(
                     state,
-                    package,
-                    now,
                     &mut items,
                     HGG_VOUCHER_ID,
                     (10.0 * mul).ceil() as i64,
                     HGG_VOUCHER_TYPE,
                 )?,
-                4 => push_grant(
+                4 => credit_compensation(
                     state,
-                    package,
-                    now,
                     &mut items,
                     HGG_VOUCHER_ID,
                     (5.0 * mul).ceil() as i64,
                     HGG_VOUCHER_TYPE,
                 )?,
-                3 => push_grant(
+                3 => credit_compensation(
                     state,
-                    package,
-                    now,
                     &mut items,
                     LGG_VOUCHER_ID,
                     30,
                     LGG_VOUCHER_TYPE,
                 )?,
-                2 => push_grant(
+                2 => credit_compensation(
                     state,
-                    package,
-                    now,
                     &mut items,
                     LGG_VOUCHER_ID,
                     5,
                     LGG_VOUCHER_TYPE,
                 )?,
-                _ => push_grant(
+                _ => credit_compensation(
                     state,
-                    package,
-                    now,
                     &mut items,
                     LGG_VOUCHER_ID,
                     1,
@@ -479,7 +450,7 @@ fn grant_char_inner(
 
     // 任务事件：新获得干员可能补齐某个势力（GainTeamChar，guide_43/guide_48）。
     if is_new {
-        crate::mission::on_gain_team_char(state, package, char_id)?;
+        crate::mission_progress::on_gain_team_char(state, package, char_id)?;
     }
 
     Ok(CharGetOutcome {

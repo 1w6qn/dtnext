@@ -1,16 +1,14 @@
 use std::collections::HashSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::mission::{activity_missions, MissionDef};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use super::content;
 use crate::RuleError;
-use crate::grant::RewardBundle;
-use crate::mission::{
-    MissionDef, activity_missions, advance_auto_activity_mission,
-    complete_rewardless_activity_group,
-};
+use crate::mission::{advance_auto_activity_mission, complete_rewardless_activity_group};
 
 const ORIGINAL_POINTS: &str = "act12side_point_cmemomedal";
 const RERUN_POINTS: &str = "act12side_point_cmemomedal_rep_1";

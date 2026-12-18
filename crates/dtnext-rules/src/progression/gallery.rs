@@ -8,14 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle, RewardDecodeError};
 use dtnext_rules_core::tables::{
     DISPLAY_META_TABLE as TABLE, DISPLAY_META_CLASS as CLASS, ITEM_TABLE,
 };
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::{grant_reward, RewardBundle, RewardDecodeError};
+use crate::grant::grant_reward;
 use crate::{GrantedItem, RuleError};
 
 const MAX_PACK_DEPTH: usize = 8;
@@ -416,7 +416,7 @@ pub(crate) fn grant_bundles(
                 }
             }
         }
-        crate::grant::merge_item(
+        dtnext_rules_core::reward::merge_item(
             &mut granted,
             GrantedItem {
                 id: reward.id,

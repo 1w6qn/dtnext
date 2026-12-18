@@ -6,11 +6,12 @@
 
 use dtnext_rules_core::favor::{FAVOR_CLASS, FAVOR_TABLE};
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::{grant_rewards, item_type_name, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";

@@ -88,7 +88,7 @@ pub(crate) fn multiplay_verify2_medal_progress(
             let total = stages()?.map(|stage| stage_score(state, stage).min(3)).sum();
             (total, target(2)?)
         }
-        crate::act44side::MEDAL_TEMPLATE => (
+        dtnext_rules_core::activity::act44side::MEDAL_TEMPLATE => (
             state
                 .get_i64(&["activity", FAMILY, ID, "milestone", "point"])
                 .unwrap_or(0),

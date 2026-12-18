@@ -6,12 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::RuleError;
 
 /// 重构符文数据所在表（与 crisis V2 共享表同根）。

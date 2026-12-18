@@ -1,8 +1,8 @@
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::RuleError;
-use crate::grant::RewardBundle;
 
 pub(super) const TYPE: &str = "TYPE_ACT12SIDE";
 pub(super) const ORIGINAL: &str = "act12side";

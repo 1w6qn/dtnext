@@ -20,12 +20,13 @@ use std::collections::BTreeMap;
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_ENUM;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT_CLASS, ACTIVITY_ENUM};
+use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::april_fool;
 use crate::reset::{game_day_key, latest_game_day_start};
-use crate::grant::{RewardBundle, RewardDecodeError, grant_activity_rewards};
+use crate::grant::grant_activity_rewards;
 use crate::{GrantedItem, RuleError};
 
 const MAX_CHECKIN_INDEX: i64 = 366;

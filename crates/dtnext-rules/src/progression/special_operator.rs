@@ -2,7 +2,6 @@
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::tables::RLV2_TABLE;
 use dtnext_rules_core::special_operator::{
     confirmed, detail, front_satisfied, mastery_levels, reaches, NODE_TYPE, TABLE,
 };
@@ -12,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
-use crate::mission::collection::{record_operator, OperatorEvent};
+use dtnext_rules_core::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
 // 电弧、机械师 PRTS 培训说明；经验阶梯从内容包读取。
@@ -47,7 +46,7 @@ pub fn unlock_training_node(
         return Err(RuleError::bad_request("尚未满足培训节点的等级或前置条件"));
     }
     if let Some(mission) = node.str("UnlockTaskId").filter(|id| !id.is_empty()) {
-        if !crate::mission::special_training_completed(state, pkg, char_id, mission) {
+        if !crate::mission_progress::special_training_completed(state, pkg, char_id, mission) {
             return Err(RuleError::bad_request("尚未完成该节点的特勤培训任务"));
         }
     }
@@ -72,7 +71,7 @@ pub fn unlock_training_node(
                     .map_err(|_| RuleError::bad_request("干员实例编号无效"))?;
                 reconcile_skills(&mut candidate, pkg, inst, char_id)?;
                 reconcile_equips(&mut candidate, inst, char_id, &char_equips(pkg, char_id))?;
-                crate::mission::on_evolve_char(&mut candidate, pkg, phase)?;
+                crate::mission_progress::on_evolve_char(&mut candidate, pkg, phase)?;
                 record_operator(&mut candidate, pkg, now, inst, OperatorEvent::Evolve { previous: current })?;
             }
         }
@@ -105,7 +104,7 @@ pub fn unlock_training_node(
             let existing = character["mainSkillLvl"].as_i64().unwrap_or(1);
             if level > existing {
                 candidate.set_i64(&["troop", "chars", inst, "mainSkillLvl"], level)?;
-                crate::mission::on_upgrade_skill(&mut candidate, pkg, level)?;
+                dtnext_rules_core::mission::on_upgrade_skill(&mut candidate, pkg, level)?;
                 let inst_id = inst.parse::<i64>()
                     .map_err(|_| RuleError::bad_request("干员实例编号无效"))?;
                 record_operator(&mut candidate, pkg, now, inst_id, OperatorEvent::Skill { previous: existing })?;
@@ -123,7 +122,7 @@ pub fn unlock_training_node(
                 if specialization > before {
                     skill["specializeLevel"] = json!(specialization);
                     candidate.set_value(&["troop", "chars", inst, "skills"], json!(skills))?;
-                    crate::mission::on_upgrade_specialization(&mut candidate, pkg, specialization)?;
+                    dtnext_rules_core::mission::on_upgrade_specialization(&mut candidate, pkg, specialization)?;
                 }
             }
         }
@@ -285,11 +284,11 @@ pub(crate) fn gain_exp(
     state.set_i64(&xp_path, if level >= cap { 0 } else { remaining })?;
     if level > level_before {
         if let Ok(inst) = inst.parse() {
-            crate::mission::on_char_upgrade(state, pkg, inst)?;
+            crate::mission_progress::on_char_upgrade(state, pkg, inst)?;
             record_operator(state, pkg, now, inst, OperatorEvent::Level { previous: level_before })?;
         }
     }
-    crate::mission::on_collection_char_training(state, pkg, now, 0, awarded)?;
+    dtnext_rules_core::mission::on_collection_char_training(state, pkg, now, 0, awarded)?;
     Ok(awarded)
 }
 
@@ -363,115 +362,4 @@ pub fn pin(state: &mut PlayerState, pkg: &Package, inst: &str) -> Result<bool, R
         return Ok(false);
     }
     Ok(state.set_value(&["mission", "pinnedSpecialOperator"], json!(char_id))?)
-}
-
-/// 从同一主题的已结算事实回算任务。难度、结局、分队和招募条件必须在同一桶命中。
-pub(crate) fn training_value(
-    pkg: &Package,
-    template: &str,
-    params: &[String],
-    totals: &Value,
-) -> i64 {
-    use std::collections::BTreeSet;
-    let p = |i: usize| params.get(i).map(String::as_str).unwrap_or("");
-    let n = |i| p(i).parse::<i64>().unwrap_or(0);
-    if p(0) != "1" {
-        return 0;
-    }
-    let normal_only = matches!(
-        template,
-        "Rlv2RecruitSpecificChar" | "Rlv2UpgradeSpecificChar" | "Rlv2GainItem" | "Rlv2ShopRecycle"
-    );
-    let by_band = matches!(template, "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt");
-    let (mode, minimum) = if normal_only {
-        ("NORMAL", 0)
-    } else if by_band {
-        ("NORMAL", n(2))
-    } else {
-        (p(2), n(3))
-    };
-    let buckets = totals["modes"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(key, _)| key.as_str() == mode)
-        .flat_map(|(_, rows)| rows.as_object().into_iter().flatten())
-        .filter(|(key, _)| key.parse::<i64>().is_ok_and(|grade| grade >= minimum))
-        .map(|(_, row)| row);
-    let detail = by_band
-        .then(|| pkg.record(RLV2_TABLE, "Details", p(1)))
-        .flatten();
-    let positive = |value: &Value| value.as_i64().unwrap_or(0) > 0;
-    let mut bands = BTreeSet::new();
-    let mut progress = 0_i64;
-    for row in buckets {
-        let count = |key| row[key].as_i64().unwrap_or(0);
-        let delta = match template {
-            "Rlv2PassZoneSpec" => row["zones"][p(5)].as_i64().unwrap_or(0),
-            "Rlv2PassNodeSpec" => p(4)
-                .split(',')
-                .map(|ty| row["nodes"][ty].as_i64().unwrap_or(0))
-                .fold(0, i64::saturating_add),
-            "Rlv2CandleTimes" => count("candleTimes"),
-            "Rlv2SpZoneSteps" => count("spZoneSteps"),
-            "Rlv2MoveCostAp" => count("moveAp"),
-            "Rlv2MeetBandit" => count("bandits"),
-            "Rlv2RecruitSpecificChar" => row["recruits"][p(2)].as_i64().unwrap_or(0),
-            "Rlv2UpgradeSpecificChar" => row["upgrades"][p(2)].as_i64().unwrap_or(0),
-            "Rlv2GainItem" => row["items"][p(2)].as_i64().unwrap_or(0),
-            "Rlv2ShopRecycle" => row["recycles"][p(1)].as_i64().unwrap_or(0),
-            "Rlv2EliteBattleWithChar" => row["eliteWithChar"][p(4)].as_i64().unwrap_or(0),
-            "Rlv2StageSimpleEventMore" => row["stageEvents"][p(4)][p(5)].as_i64().unwrap_or(0),
-            _ => 0,
-        };
-        progress = progress.saturating_add(delta);
-
-        for (ending, outcome) in row["endings"].as_object().into_iter().flatten() {
-            for (band, record) in outcome["bands"].as_object().into_iter().flatten() {
-                if !positive(&record["count"]) {
-                    continue;
-                }
-                match template {
-                    "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt"
-                        if !band.is_empty()
-                            && (template == "Rlv2BandGradeCnt" || ending == p(4)) =>
-                    {
-                        let base = detail
-                            .as_ref()
-                            .and_then(|detail| detail.dict_record("BandRef", band))
-                            .and_then(|row| row.str("NormalBandId"))
-                            .filter(|base| !base.is_empty())
-                            .unwrap_or(band);
-                        bands.insert(base);
-                    }
-                    "Rlv2EndingModeGrade" if ending == p(4) => progress = 1,
-                    "Rlv2EndingWithBandChar"
-                        if p(4).split(',').any(|id| id == band)
-                            && positive(&record["recruited"][p(5)]["count"]) =>
-                    {
-                        progress = 1;
-                    }
-                    "Rlv2EndingWithCharPassSpBattle" | "Rlv2EndingWithCandleChar"
-                        if ending == p(6) =>
-                    {
-                        let member = &record["recruited"][p(4)];
-                        let key = if template == "Rlv2EndingWithCandleChar" {
-                            "maxCandleChars"
-                        } else {
-                            "maxSpBattles"
-                        };
-                        if positive(&member["count"]) && member[key].as_i64().unwrap_or(0) >= n(5) {
-                            progress = 1;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    if by_band {
-        bands.len() as i64
-    } else {
-        progress.max(0)
-    }
 }

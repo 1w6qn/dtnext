@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::report::{battle_stats_payload, merge_activity_battle_stats, report_fields};
 use dtnext_rules_core::tables::{RETRO_TABLE, RETRO_STAGE_LIST};
+use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
@@ -24,7 +25,7 @@ use crate::act46side::battle as snow_mountain;
 use crate::activities::shared::{battle::{BattleReport, BattleStage}, sidestory::SideStory};
 use crate::activity_checkin::year5;
 use crate::ext::{ext_get, ext_set, EXT};
-use crate::grant::{grant_rewards, item_type_name, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::item::grant_ap;
 use crate::{GrantedItem, RuleError};
 
@@ -987,7 +988,7 @@ fn battle_finish_checked(
         if !continuous::debit_ap(state, now, deferred)? {
             return Err(RuleError::bad_request("剩余理智不足以结算本场连续代理"));
         }
-        crate::mission::on_cost_ap(state, package, deferred)?;
+        crate::mission_progress::on_cost_ap(state, package, deferred)?;
         if pending["continuousApShield"].as_bool() == Some(true) {
             state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 1)?;
         }
@@ -1023,7 +1024,7 @@ fn battle_finish_checked(
         if !continuous::debit_ap(state, now, total_won_ap)? {
             return Err(RuleError::bad_request("剩余理智不足以结算代理指挥+"));
         }
-        crate::mission::on_cost_ap(state, package, total_won_ap)?;
+        crate::mission_progress::on_cost_ap(state, package, total_won_ap)?;
     }
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
     if pending["entry"].as_str() == Some("quest") {
@@ -1241,7 +1242,7 @@ fn battle_finish_checked(
         outcome.gold_gain = gain.gold_gain;
         outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
         if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
-        crate::mission::on_cost_ap(state, package, ap_charged - outcome.ap_fail_return)?;
+        crate::mission_progress::on_cost_ap(state, package, ap_charged - outcome.ap_fail_return)?;
     }
     if let Some(settlement) = &interlock {
         outcome.ap_fail_return = settlement.refund.min(ap_charged);
@@ -1673,7 +1674,7 @@ fn battle_finish_checked(
     }
     if !drop_bundles.is_empty() {
         outcome.drop_rewards = grant_rewards(state, Some(package), now, &drop_bundles)?;
-        crate::grant::merge_items(&mut outcome.rewards, outcome.drop_rewards.clone());
+        dtnext_rules_core::reward::merge_items(&mut outcome.rewards, outcome.drop_rewards.clone());
     }
     if !unusual_bundles.is_empty() {
         outcome.unusual_rewards = grant_rewards(state, Some(package), now, &unusual_bundles)?;

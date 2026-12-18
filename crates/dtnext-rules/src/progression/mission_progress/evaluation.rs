@@ -1,6 +1,9 @@
 //! 从当前玩家状态回算任务进度。
 
+use dtnext_rules_core::character::assist_rarity_limit;
+use dtnext_rules_core::mission::counter_or_stage_progress;
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
+
 use super::*;
 
 fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
@@ -214,56 +217,31 @@ pub(super) fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i
     value
 }
 
+/// 历史存档可能保留空栏、已锁栏或失效实例，任务回算只计实际在岗的不同干员。
+fn configured_assist_count(state: &mut PlayerState, package: &Package) -> i64 {
+    let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
+        return 0;
+    };
+    let unlocked = dtnext_rules_base::meeting_board::unlocked_assist_slots(state)
+        .min(assist_rarity_limit(Some(package)).len());
+    entries.iter().take(unlocked)
+        .filter_map(|entry| entry["charInstId"].as_i64())
+        .filter(|id| state.contains(&["troop", "chars", &id.to_string(), "charId"]))
+        .collect::<HashSet<_>>().len() as i64
+}
+
 /// 从存档回算模板进度；返回 -1 表示该模板无法状态回算（保持原值）。
-pub(super) fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
-    if let Some(value) = act3d0_daily::cumulative(state, meta) {
+pub(crate) fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
+    if let Some(value) = counter_or_stage_progress(state, meta) {
         return value;
     }
     match meta.template.as_str() {
-        "CompleteMainStage" if meta.param.len() >= 3 => {
-            let stage_id = &meta.param[1];
-            let target = int_or(&meta.param[2], 1).max(1);
-            stage_complete_times(state, stage_id).min(target)
-        }
-        "CompleteStage" if meta.param.len() >= 2 => {
-            let branch = param_at(meta, 0);
-            let joined = param_at(meta, 1);
-            match branch {
-                // 分支 0：指定关卡（^ 分隔）三星通关各计 1 —— 用存档 completeTimes 回算。
-                "0" => {
-                    let target = int_or(param_at(meta, 2), 1).max(1);
-                    let mut times = 0;
-                    for one in joined.split('^') {
-                        if stage_state(state, one) >= 2 {
-                            times += stage_complete_times(state, one);
-                        }
-                    }
-                    times.min(target)
-                }
-                // 分支 2：任意关卡通关状态达到 param[1] 的次数（存档无法区分离散场次，保持原值）。
-                // 分支 3/4：演习 / 突袭关节，无法从存档回算。
-                _ => -1,
-            }
-        }
-        "CompleteAnyStage" if meta.param.len() >= 3 => {
-            let joined = &meta.param[1];
-            let mut need_state = int_or(&meta.param[2], 2);
-            if need_state > 3 {
-                need_state = 3;
-            }
-            for stage_id in joined.split('^') {
-                if stage_state(state, stage_id) >= need_state {
-                    return 1;
-                }
-            }
-            0
-        }
         "UpgradeChar" | "EvolveChar" if param_at(meta, 0) == "1" => growth_count(state, meta),
         "UpgradeSpecialization" if param_at(meta, 0) == "1" => mastery_attained(state, meta),
         "HasChar" => has_char_value(state, pkg, meta),
         "HasRoom" => has_room_value(state, meta),
         "SetAssistCharList" if param_at(meta, 0) == "1" => {
-            crate::social_ops::configured_assist_count(state, pkg).min(target_of(meta))
+            configured_assist_count(state, pkg).min(target_of(meta))
         }
         "DiyComfort" => diy_comfort_value(state, meta),
         "CharIntimacy" => char_intimacy_value(state, pkg, meta),
@@ -293,8 +271,8 @@ fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     let Some(chars) = state.object_rows(&["troop", "chars"]) else {
         return 0;
     };
-    let points = chars.map(|(_, row)| crate::progression::favor::whole_points(row.get_f64("favorPoint").unwrap_or(0.0)));
-    crate::progression::favor::percent_counts(pkg, points).into_iter()
+    let points = chars.map(|(_, row)| dtnext_rules_core::favor::whole_points(row.get_f64("favorPoint").unwrap_or(0.0)));
+    dtnext_rules_core::favor::percent_counts(pkg, points).into_iter()
         .filter(|(percent, _)| *percent >= need)
         .map(|(_, count)| count)
         .sum()

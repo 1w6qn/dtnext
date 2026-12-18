@@ -5,10 +5,11 @@ pub(crate) mod event;
 mod market;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
 use crate::RuleError;
 use crate::activities::shared::milestone;

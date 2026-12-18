@@ -161,7 +161,7 @@ fn enemy_count(rows: &[Value], id: &str, name: &str, discriminant: i64) -> i64 {
                 && (key["counterType"] == name || key["counterType"] == discriminant)
                 && key["isInvalidKilled"] != true
         })
-        .map(|row| crate::medal_progress::stat_number(row.get("Value")).max(0))
+        .map(|row| dtnext_rules_core::medal::stat_number(row.get("Value")).max(0))
         .fold(0, i64::saturating_add)
 }
 
@@ -206,7 +206,7 @@ fn meets_objective(stage: &str, rank: i64, stats: &Value) -> bool {
                 skills
                     .iter()
                     .filter(|row| row["Key"]["skillId"] == "sktok_vgctrl")
-                    .map(|row| crate::medal_progress::stat_number(row.get("Value")).max(0))
+                    .map(|row| dtnext_rules_core::medal::stat_number(row.get("Value")).max(0))
                     .reduce(i64::saturating_add)
             });
             // 这三个关卡没有固定灭迹人。清算每触发一次就会召唤一名。

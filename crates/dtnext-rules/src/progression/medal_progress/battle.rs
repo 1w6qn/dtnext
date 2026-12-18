@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -77,13 +78,13 @@ fn activity_cumulative_gate(
     if activity.is_empty() || (stats.complete_state < 2 && !count_defeat) {
         return false;
     }
-    if matches!(activity, crate::act44side::ORIGINAL | crate::act44side::RERUN) {
+    if matches!(activity, activity::act44side::ORIGINAL | activity::act44side::RERUN) {
         return crate::act44side::stage_belongs(stats.stage_id)
-            && crate::act44side::edition_at(pkg, now, false) == Some(activity);
+            && activity::act44side::active_id(pkg, now, false) == Some(activity);
     }
-    if matches!(activity, crate::act46side::ORIGINAL | crate::act46side::RERUN) {
-        return crate::act46side::stage_belongs(stats.stage_id)
-            && crate::act46side::edition_at(pkg, now, false) == Some(activity);
+    if matches!(activity, activity::act46side::ORIGINAL | activity::act46side::RERUN) {
+        return activity::act46side::stage_belongs(stats.stage_id)
+            && activity::act46side::edition_at(pkg, now, false) == Some(activity);
     }
     if crate::act9d0::is_activity(pkg, activity) && !crate::act9d0::custom_edition(activity) {
         return crate::act9d0::edition_for_stage(pkg, stats.stage_id, now) == Some(activity);
@@ -788,7 +789,7 @@ fn cumulative_battle_delta(
         "Act25SideSimpleEventAtLeast" => {
             let activity = param.first().map(String::as_str)?;
             if !crate::act25side::content::stage_belongs(stats.stage_id)
-                || crate::act25side::content::edition_at(pkg, now, false) != Some(activity)
+                || activity::act25side::edition_at(pkg, now, false) != Some(activity)
             {
                 return None;
             }

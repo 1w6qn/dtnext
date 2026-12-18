@@ -20,7 +20,7 @@ pub(super) fn task_rewards(
             {
                 "CHAR".to_owned()
             } else {
-                crate::item::item_type_name(pkg, &reward.id).ok_or_else(|| {
+                dtnext_rules_core::item::item_type_name(pkg, &reward.id).ok_or_else(|| {
                     RuleError::internal(format!("限时任务奖励缺少物品定义：{}", reward.id))
                 })?
             };

@@ -569,5 +569,5 @@ pub(crate) fn replicate_furniture(
     package: &Package,
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
-    crate::grant::replicate_furniture(state, package, RERUN, reward)
+    dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }

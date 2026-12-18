@@ -1,8 +1,8 @@
 pub(super) use dtnext_data::record::{rows, strings};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::ACTIVITY_CLASS as ROOT;
-use crate::grant::RewardBundle;
 
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
@@ -144,7 +144,7 @@ pub(super) fn wave_rewards(package: &Package, drop: Record<'_>, first: bool) -> 
         .filter_map(|row| {
             let id = row.str("Id")?;
             let count = row.i64("DropCount")?;
-            let item_type = crate::grant::item_type_name(package, row.i64("Type").unwrap_or(0));
+            let item_type = dtnext_rules_core::reward::item_type_name(package, row.i64("Type").unwrap_or(0));
             (count > 0).then(|| RewardBundle::new(id, count, item_type))
         })
         .collect()

@@ -1,5 +1,4 @@
-use super::{param_at, MissionDef};
-pub(super) use dtnext_rules_core::mission::act3d0_daily::*;
+use dtnext_rules_core::mission::{param_at, MissionDef};
 
 pub(super) fn stage_matches(meta: &MissionDef, stage_id: &str, now: i64) -> bool {
     let stages = param_at(meta, 1);

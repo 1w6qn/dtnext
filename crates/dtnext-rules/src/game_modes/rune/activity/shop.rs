@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 
 use anyhow::ensure;
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::{balance, check_entry, set_balance, ACTIVITY_PATH};
-use crate::grant::{grant_reward, RewardBundle};
+use crate::grant::grant_reward;
 use crate::rune::Tables;
 use crate::RuleError;
 

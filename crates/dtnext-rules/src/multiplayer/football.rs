@@ -10,6 +10,7 @@ use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, report_fields,
 };
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,7 +18,7 @@ use serde_json::{json, Value};
 use crate::battle::{COMPLETE_STATE, FAIL_STATE};
 use crate::combat::stage_progress::unlock_activity_stages;
 use crate::ext::{ext_read, ext_remove, ext_write};
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{self, BattleMedalStats};
 use crate::RuleError;
 
@@ -25,7 +26,6 @@ use content::{cups, rows, stage_open, Cup, TYPE};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const TRAP_DOMAIN: &str = "template_trap_1football";
-pub(crate) use dtnext_rules_core::medal::FOOTBALL_TEMPLATE as MEDAL_TEMPLATE;
 const EXT: &str = "football";
 
 #[derive(Serialize, Deserialize)]

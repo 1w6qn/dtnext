@@ -5,11 +5,6 @@ use dtnext_rules_core::mission::collection::{
 pub use dtnext_rules_core::mission::collection::{
     has_pending_refunds, is_activity, needs_refresh, refresh, take_refunds, Refund,
 };
-pub(crate) use dtnext_rules_core::mission::collection::{
-    active_rlv2_editions, advance, advance_in_activity, grant_points, historical_daily_point,
-    record_operator, OperatorEvent,
-};
-
 pub(super) fn confirm_mission(
     state: &mut PlayerState,
     pkg: &Package,

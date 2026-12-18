@@ -86,7 +86,7 @@ pub fn live(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Val
     out["missions"] = json!(missions.as_object().map(|buckets| buckets.iter().take(32).filter_map(|(key, rows)| {
         let rows = rows.as_object()?;
         let count = |flag: i64| rows.values().filter(|v| v["state"].as_i64() == Some(flag)).count();
-        Some(json!([short(key),count(crate::mission::MISSION_STATE_ACTIVE),count(crate::mission::MISSION_STATE_CLAIMED)]))
+        Some(json!([short(key),count(dtnext_rules_core::mission::MISSION_STATE_ACTIVE),count(dtnext_rules_core::mission::MISSION_STATE_CLAIMED)]))
     }).collect::<Vec<_>>()));
     out
 }

@@ -2,11 +2,12 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{dict, entry, fun_data, grant, stage_state};
-use crate::{grant::RewardBundle, RuleError};
+use crate::RuleError;
 
 const RANK_SIZE: usize = 20;
 

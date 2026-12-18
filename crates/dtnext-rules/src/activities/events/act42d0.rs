@@ -3,13 +3,14 @@ use std::collections::BTreeSet;
 use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::RuleError;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::{RewardBundle, grant_rewards_with_chars};
+use crate::grant::grant_rewards_with_chars;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };

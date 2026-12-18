@@ -1,8 +1,8 @@
+use dtnext_rules_core::reward::RewardBundle;
 use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT35SIDE";

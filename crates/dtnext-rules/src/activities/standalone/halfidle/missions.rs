@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::mission::MissionDef;
 use dtnext_state::{EXT_PARTITION, PlayerState};
 use serde_json::{Value, json};
 
-use crate::{RuleError, mission::MissionDef};
+use crate::RuleError;
 
 use super::{Content, ID, entries};
 

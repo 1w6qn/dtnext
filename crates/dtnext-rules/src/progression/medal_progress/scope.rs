@@ -153,7 +153,7 @@ impl MedalScope<'_> {
             }
             Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE
                 || matches!(def.id.as_str(), "medal_activity_38side_02" | "medal_activity_38side_05"),
-            Self::Informant => def.template == crate::act44side::MEDAL_TEMPLATE
+            Self::Informant => def.template == activity::act44side::MEDAL_TEMPLATE
                 && !def.id.starts_with("medal_activity_27side_"),
             Self::Gunsmith => def.id.starts_with("medal_activity_42side_"),
             Self::Act44SideMissions => act44side::is_mission_medal(&def.id),
@@ -235,11 +235,11 @@ pub(crate) fn settle_rl04_medals(
     let fixed_chars = record["troopChars"].as_array().into_iter().flatten()
         .filter(|character| character["type"].as_str() == Some("MONTHLY")).count() as i64;
     let counters = [
-        ("PermUpgrade", crate::rlv2::sarkaz_run_count(state, "permUpgrade")),
-        ("UseAlchemy", crate::rlv2::sarkaz_run_count(state, "alchemy")),
+        ("PermUpgrade", rlv2::sarkaz_run_count(state, "permUpgrade")),
+        ("UseAlchemy", rlv2::sarkaz_run_count(state, "alchemy")),
         ("Rlv2Recruit", count("cntRecruitChar").saturating_sub(fixed_chars)),
-        ("Rlv2PassZone", crate::rlv2::sarkaz_run_count(state, "passedZone3")),
-        ("Rlv2FinishBattleWithSpecChar", crate::rlv2::sarkaz_run_count(state, "tinmanWins")),
+        ("Rlv2PassZone", rlv2::sarkaz_run_count(state, "passedZone3")),
+        ("Rlv2FinishBattleWithSpecChar", rlv2::sarkaz_run_count(state, "tinmanWins")),
         ("Rlv2PassNode", passed_nodes),
     ];
     for (template, delta) in counters {
@@ -494,7 +494,7 @@ pub(crate) fn settle_lone_trail_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    if crate::act25side::content::edition_at(pkg, now, true).is_some() {
+    if activity::act25side::edition_at(pkg, now, true).is_some() {
         refresh_medals_inner(state, pkg, now, MedalScope::LoneTrail)?;
     }
     Ok(())

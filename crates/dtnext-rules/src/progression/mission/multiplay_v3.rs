@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::medal_progress::{settle_multiplay_v3_medals, stat_number};
+use crate::medal_progress::settle_multiplay_v3_medals;
+use dtnext_rules_core::medal::stat_number;
 
 const FAMILY: &str = "MULTIPLAY_V3";
 const EXT: &str = "multiplayV3";

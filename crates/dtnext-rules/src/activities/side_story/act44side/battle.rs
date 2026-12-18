@@ -1,11 +1,11 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::battle::StandardBattleStage;
-use crate::grant::RewardBundle;
 
 use super::{
     FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN, RETRO, content, edition_at, passed,

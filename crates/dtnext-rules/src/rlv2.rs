@@ -3,7 +3,7 @@ pub use dtnext_rules_rlv2::rlv2::*;
 
 use dtnext_data::Package;
 use dtnext_rules_rlv2::{Context, Services};
-use crate::{mission, medal_progress, special_operator};
+use crate::{medal_progress, mission_progress, special_operator};
 
 pub fn context(package: &Package) -> Context<'_> {
     Context { package, services: &SERVICES }
@@ -12,12 +12,12 @@ pub fn context(package: &Package) -> Context<'_> {
 static SERVICES: Services = Services {
     grant: crate::grant::grant_rewards_with_chars,
     spend_diamonds: |state, pkg, now, cost| {
-        crate::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
+        dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
             .debit(state, Some((pkg, now)), "至纯源石", cost)
     },
-    collection_editions: mission::collection::active_rlv2_editions,
+    collection_editions: dtnext_rules_core::mission::collection::active_rlv2_editions,
     advance_collection: |state, pkg, now, activity, template, delta, accept| {
-        mission::collection::advance_in_activity(state, pkg, now, activity, template, delta, accept)
+        dtnext_rules_core::mission::collection::advance_in_activity(state, pkg, now, activity, template, delta, accept)
     },
     weather_clear: medal_progress::record_rlv2_weather_clear,
     medals: |state, pkg, now, run| {
@@ -31,13 +31,13 @@ static SERVICES: Services = Services {
         }
     },
     progress: |state, pkg, now, run| {
-        mission::sync_special_training(state, pkg)?;
+        mission_progress::sync_special_training(state, pkg)?;
         let info = if owned_at_start(state, run.theme) {
             special_operator::settle_exp(state, pkg, now, run.theme, run.mode, run.score)?
         } else {
             Vec::new()
         };
-        mission::on_rlv2_settled(state, pkg, now, run.theme)?;
+        mission_progress::on_rlv2_settled(state, pkg, now, run.theme)?;
         Ok(info)
     },
 };

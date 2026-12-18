@@ -159,17 +159,9 @@ pub(crate) fn on_deepsea_coin_gain(
     })
 }
 
-pub(super) fn deepsea_stat_count(value: &Value) -> i64 {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .unwrap_or(0)
-        .max(0)
-}
-
 pub(crate) fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: &str, event: &str) -> i64 {
     if let Some(value) = extra.get(format!("SIMPLE,{unit},{event}")) {
-        return deepsea_stat_count(value);
+        return battle_stat_count(value);
     }
     if event != "killed" {
         return 0;
@@ -184,11 +176,11 @@ pub(crate) fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: 
             if key["enemyId"].as_str() != Some(unit)
                 || !matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
                 || key["isInvalidKilled"].as_bool() == Some(true)
-                || deepsea_stat_count(&key["isInvalidKilled"]) != 0
+                || battle_stat_count(&key["isInvalidKilled"]) != 0
             {
                 return None;
             }
-            Some(deepsea_stat_count(&entry["Value"]))
+            Some(battle_stat_count(&entry["Value"]))
         })
         .fold(0, i64::saturating_add)
 }
@@ -202,7 +194,7 @@ pub(super) fn activity_stage_condition(meta: &MissionDef, extra_info: &Value) ->
     let sum_matching = |stat: &str| {
         info.iter()
             .filter(|(key, _)| key.contains(stat))
-            .map(|(_, value)| deepsea_stat_count(value))
+            .map(|(_, value)| battle_stat_count(value))
             .fold(0i64, i64::saturating_add)
     };
     match param(0) {
@@ -210,7 +202,7 @@ pub(super) fn activity_stage_condition(meta: &MissionDef, extra_info: &Value) ->
             info.iter().any(|(key, value)| {
                 key.contains(param(3))
                     && key.contains(param(4))
-                    && deepsea_stat_count(value) >= need
+                    && battle_stat_count(value) >= need
             })
         }),
         "10" => limit(4).is_some_and(|need| sum_matching(param(3)) >= need),
@@ -240,7 +232,7 @@ fn deepsea_battle_progress(meta: &MissionDef, ctx: &DeepSeaBattleMissionCtx<'_>)
                 key["enemyId"].as_str() == Some(param(2))
                     && key["counterType"].as_str() == Some("HP_ZERO")
             })
-            .map(|row| deepsea_stat_count(&row["Value"]))
+            .map(|row| battle_stat_count(&row["Value"]))
             .fold(0i64, i64::saturating_add),
         ("CompleteStageCondition", _) if stage_matches(2) && reaches(1) => {
             i64::from(activity_stage_condition(meta, ctx.extra_info))

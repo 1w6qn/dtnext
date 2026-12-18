@@ -19,11 +19,12 @@ pub(crate) use content::{
 use std::collections::{BTreeMap, HashSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
 use crate::depot::FIREWORK_BUCKET;
-use crate::grant::{grant_activity_rewards, RewardBundle};
+use crate::grant::grant_activity_rewards;
 use crate::{GrantedItem, PlayerEdit, RuleError};
 
 use content::{Activity, Plates};

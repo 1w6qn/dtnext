@@ -1,6 +1,6 @@
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::{List, Package, Record};
 
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(super) use dtnext_rules_core::activity::act46side::ACTIVITY_TYPE;

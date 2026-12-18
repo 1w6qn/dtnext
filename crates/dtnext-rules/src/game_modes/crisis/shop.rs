@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, SKINS_CONTAINER, SKIN_TABLE};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 use serde::de::{MapAccess, Visitor};
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{CrisisEmptyOutcome, CrisisTables};
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::grant_rewards;
 use crate::RuleError;
 
 const CATALOG: &str = include_str!("../../../../../data/crisis-shop/prts-catalog.json");
@@ -414,7 +414,7 @@ impl Item {
                     })
                 }),
             ty if matches!(ty, "MATERIAL" | "CARD_EXP")
-                || crate::item::status_field(ty).is_some() =>
+                || dtnext_rules_core::item::status_field(ty).is_some() =>
             {
                 package
                     .record(ITEM_TABLE, ITEMS_CONTAINER, &self.id)
@@ -608,7 +608,7 @@ fn check_capacity(
     reward: &RewardBundle,
     unique_furniture: bool,
 ) -> Result<(), RuleError> {
-    let path = if let Some(field) = crate::item::status_field(&reward.item_type) {
+    let path = if let Some(field) = dtnext_rules_core::item::status_field(&reward.item_type) {
         vec!["status", field]
     } else if reward.item_type == "FURN" {
         vec!["building", "furniture", reward.id.as_str(), "count"]

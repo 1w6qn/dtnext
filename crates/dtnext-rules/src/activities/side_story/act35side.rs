@@ -10,12 +10,13 @@ pub(crate) use stages::{live_zone, player_stage_open, retro_stage, stage_open};
 
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_write};
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 use content::{Activity, Challenge, Milestone, ACTIVITY_TYPE};

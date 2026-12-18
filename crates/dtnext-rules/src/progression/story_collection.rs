@@ -3,12 +3,12 @@
 use dtnext_data::{List, Package, Record};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
 use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use crate::battle::{self, StandardBattleStage};
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub mod legacy;

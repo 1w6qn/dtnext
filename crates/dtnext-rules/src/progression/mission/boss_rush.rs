@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_rules_core::character::CHAR_PATCH_TABLE;
 use super::*;
-use crate::medal_progress::stat_number;
+use dtnext_rules_core::medal::stat_number;
 
 const ACTIVITY: &str = "BOSS_RUSH";
 

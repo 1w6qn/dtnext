@@ -1,11 +1,12 @@
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::RuleError;
 use crate::battle::StandardBattleStage;
-use crate::grant::{RewardBundle, grant_activity_rewards, grant_rewards_with_chars};
+use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
 const PARTITION: &str = "TYPE_ACT4D0";
 pub(super) const ACTIVITY_IDS: [&str; 3] = ["act4d0", "act6d5", "act7d5"];

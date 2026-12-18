@@ -40,10 +40,7 @@ pub struct UseItemOutcome {
 }
 
 pub use dtnext_rules_core::item::item_type_name;
-pub(crate) use dtnext_rules_core::item::{
-    debit_gold, first_shortage, is_consumable_type, item_meta, pay_materials,
-    status_field, Resource,
-};
+use dtnext_rules_core::item::{is_consumable_type, item_meta, status_field, Resource};
 
 /// 余额在 inventory[itemId] 的类型（旧实现 INVENTORY_TYPES）。
 fn is_inventory_type(item_type: &str) -> bool {

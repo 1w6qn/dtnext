@@ -10,10 +10,11 @@ use std::collections::BTreeSet;
 
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
+use dtnext_rules_core::reward::{merge_items, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-use crate::grant::{grant_confirmed_bundle, merge_items, RewardBundle};
+use crate::grant::grant_confirmed_bundle;
 use crate::{GrantedItem, RuleError};
 
 pub const DIFFICULTY_ENUM: &str = "enum__Torappu_LevelData_Difficulty";

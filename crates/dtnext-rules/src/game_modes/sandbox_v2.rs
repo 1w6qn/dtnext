@@ -117,7 +117,7 @@ impl Context<'_> {
         amount: i64,
         target: Option<&str>,
     ) -> Result<()> {
-        crate::mission::collection::advance(
+        dtnext_rules_core::mission::collection::advance(
             self.player,
             self.package,
             self.now,

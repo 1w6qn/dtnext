@@ -4,10 +4,10 @@
 //! 商品编号沿用样本存档中的活动前缀和序号，未留下购买记录的编号按商品顺序补齐。
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::grant::RewardBundle;
 
 pub(super) const ORIGINAL_SHOP: &str = "shop_act13d5";
 pub(super) const RERUN_SHOP: &str = "shop_act7sre";
@@ -182,7 +182,7 @@ pub(crate) fn rerun_rewards(
     else {
         return vec![reward];
     };
-    let duplicates = crate::grant::duplicate_count(reward.count, owned, limit);
+    let duplicates = dtnext_rules_core::reward::duplicate_count(reward.count, owned, limit);
     let Some(intel) = duplicates
         .checked_mul(unit_value)
         .filter(|value| *value > 0)

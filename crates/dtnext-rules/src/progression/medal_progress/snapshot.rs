@@ -165,18 +165,18 @@ pub(super) fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
             entry["record"] = state.get(&["rlv2", "outer", &theme, "record"]).unwrap_or_default();
         }
         if theme == "rogue_4" {
-            if let Some(grade) = crate::rlv2::sarkaz_best_normal_grade(&entry) {
+            if let Some(grade) = rlv2::sarkaz_best_normal_grade(&entry) {
                 row.ending_grade.insert("NORMAL".into(), grade);
             }
         }
         if theme == "rogue_2" {
-            if let Some(grade) = crate::rlv2::caerula_best_normal_grade(&entry) {
+            if let Some(grade) = rlv2::caerula_best_normal_grade(&entry) {
                 row.ending_grade.insert("NORMAL".into(), grade);
             }
         }
         if theme == "rogue_6" {
             for mode in ["NORMAL", "MONTH_TEAM"] {
-                let endings = crate::rlv2::blackstream_ending_clears(state, &entry, mode);
+                let endings = rlv2::blackstream_ending_clears(state, &entry, mode);
                 if let Some(grade) = endings.values().map(|ending| ending.grade).max() {
                     row.ending_grade.insert(mode.into(), grade);
                 }
@@ -363,7 +363,7 @@ pub(super) fn load_tower_best(state: &mut PlayerState) -> HashMap<String, (i64, 
 /// 已完成「无失误通关」的塔（`dnExt.tower.noMistake.<towerId>`；服务端专用分区）。
 pub(super) fn load_no_mistake(state: &mut PlayerState) -> HashSet<String> {
     let mut out = HashSet::new();
-    let Some(Value::Object(map)) = crate::ext::ext_get(state, &["tower", "noMistake"]) else {
+    let Some(Value::Object(map)) = ext::ext_get(state, &["tower", "noMistake"]) else {
         return out;
     };
     for (tower_id, value) in map {

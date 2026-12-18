@@ -7,10 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::{grant::RewardBundle, RuleError};
+use crate::RuleError;
 
 use super::{dict, fun_data, grant, integer, text};
 

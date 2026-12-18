@@ -10,12 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use self::content::ACTIVITY_TYPE as FAMILY;
 use self::content::Season;
-use crate::grant::RewardBundle;
 use crate::{GrantedItem, RuleError};
 
 const EXT: &str = "multiplayV3";

@@ -1,9 +1,9 @@
+use dtnext_rules_core::reward::RewardBundle;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
 
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
-use crate::grant::RewardBundle;
 
 const ARKVENT_TABLE: &str = "arkvent_table";
 

@@ -1,16 +1,19 @@
-//! 按物品类型发放奖励。干员入队和重复结算依赖内容包。
-//! 家具收藏包按 UniCollectionInfo.UniqueItem 递归发放，数量乘以包数。
+//! 发奖入口。单项发放返回是否入账，批量发放还需按活动和收藏包规则生成响应明细。
 
-use dtnext_data::{List, Package, Record};
+mod activity;
+mod standard;
+
+use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{GACHA_TABLE, ITEM_TABLE};
 use dtnext_state::PlayerState;
 
-use crate::activities::shared::sidestory::SideStory;
 use crate::{GrantedItem, RuleError};
+use standard::uni_collection_contents;
 
-pub use dtnext_rules_core::reward::{GrantOutcome, RewardBundle, RewardDecodeError, item_type_name};
+pub use dtnext_rules_core::reward::{
+    item_type_name, merge_item, merge_items, GrantOutcome, RewardBundle, RewardDecodeError,
+};
 
 /// 发货与 charGet 来自同一次干员获取，避免重复入队或合并丢失潜能/凭证明细。
 pub fn grant_rewards_with_chars(
@@ -152,60 +155,13 @@ pub(crate) fn grant_activity_potential(
         let next = current.saturating_add(copies).min(max);
         if next > current {
             dtnext_rules_core::character::set_char_value(state, inst, "potentialRank", json!(next))?;
-            crate::mission::on_boost_potential(state, package, next)?;
+            dtnext_rules_core::mission::on_boost_potential(state, package, next)?;
             char_get["potent"] = json!({"delta": next - current, "now": next});
         }
     }
     Ok(json!({
         "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": char_get,
     }))
-}
-
-/// 家具收藏包内容物（`item_table.UniCollectionInfo[id].UniqueItem`，份数已乘收藏包数量）。
-///
-/// 打包后的 `Type` 是 `enum__Torappu_ItemType` 序号（实测 55 条收藏包、内容物全为 `FURN`）；
-/// 缺配置返回 `None` 由调用方 fail-closed。参考实现 `inventory.ts:652-676`。
-fn uni_collection_contents(
-    package: &Package,
-    item_id: &str,
-    pack_count: i64,
-) -> Option<Vec<RewardBundle>> {
-    let content = package
-        .record(ITEM_TABLE, "UniCollectionInfo", item_id)?
-        .list("UniqueItem")?;
-    let mut out: Vec<RewardBundle> = Vec::with_capacity(content.len());
-    for index in 0..content.len() {
-        let Some(bundle) = content.table(index) else {
-            continue;
-        };
-        let Some(content_id) = bundle.str("Id") else {
-            continue;
-        };
-        let count = bundle
-            .i64("Count")
-            .unwrap_or(1)
-            .max(0)
-            .saturating_mul(pack_count)
-            .min(9999);
-        if content_id.is_empty() || count <= 0 {
-            continue;
-        }
-        let content_type = bundle
-            .i64("Type")
-            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-            .map(str::to_string)
-            .or_else(|| bundle.str("Type").map(str::to_string));
-        let Some(content_type) = content_type else {
-            tracing::warn!(
-                item = item_id,
-                content = content_id,
-                "reward granting: UNI_COLLECTION content type unknown; entry skipped"
-            );
-            continue;
-        };
-        out.push(RewardBundle::new(content_id, count, content_type));
-    }
-    Some(out)
 }
 
 /// 发放单个奖励；返回是否真的入账（缺少内容包的 CHAR 返回 false）。
@@ -218,209 +174,55 @@ pub fn grant_reward(
     if reward.id.is_empty() || reward.count <= 0 {
         return Ok(false);
     }
-    let id = reward.id.as_str();
-    let ty = reward.item_type.as_str();
-    if matches!(ty, "ACTIVITY_ITEM" | "ACT1VHALFIDLE_ITEM") && id.starts_with("act1vhalfidle_") {
-        let Some(package) = package else {
-            return Ok(false);
-        };
-        return crate::halfidle::grant_activity_item(state, package, now, reward);
+    if let Some(granted) = activity::try_grant(state, package, now, reward)? {
+        return Ok(granted);
     }
-    if ty == "ITEM_PACK" && id == HALFIDLE_ELITE_PACK {
+    let id = reward.id.as_str();
+    if reward.item_type == "CHAR" {
         let Some(package) = package else {
+            tracing::warn!(
+                item = id,
+                "reward granting: CHAR needs the content package; reward skipped"
+            );
             return Ok(false);
         };
-        for item in halfidle_pack_contents(package, reward)? {
-            if !crate::halfidle::grant_activity_item(state, package, now, &item)? {
-                return Err(RuleError::internal("次生预案精英进阶信物内容无法发放"));
-            }
+        // 数量通常是 1；上限截断避免畸形奖励数据把循环放大。
+        for _ in 0..reward.count.clamp(1, 8) {
+            let outcome = crate::char_grant::grant_char(state, package, now, id, "NORMAL")?;
+            tracing::info!(
+                char = id,
+                char_inst_id = outcome.char_inst_id,
+                is_new = outcome.is_new,
+                "reward granting: char"
+            );
         }
         return Ok(true);
     }
-    if matches!(ty, "FLOAT_PARADE" | "ACTIVITY_ITEM") {
-        if let Some(pkg) = package {
-            if ty == "ACTIVITY_ITEM" {
-                if let Some(granted) = crate::multiplay_verify2::grant_points(state, pkg, now, reward)? {
-                    return Ok(!granted.is_empty());
-                }
-                if let Some(granted) = crate::multiplay_v3::grant_points(state, pkg, now, reward)? {
-                    return Ok(!granted.is_empty());
-                }
-            }
-            if let Some(granted) = crate::mission::collection::grant_points(state, pkg, now, reward)? {
-                return Ok(granted);
-            }
-        }
+    if reward.item_type != "UNI_COLLECTION" {
+        return standard::grant_item(state, now, reward);
     }
-    match ty {
-        "EMOTICON_SET" => {
-            let path = ["emoticon", "unlockTheme"];
-            let mut themes = state.get(&path).and_then(|value| value.as_array().cloned()).unwrap_or_default();
-            if themes.iter().any(|theme| theme == id) {
-                return Ok(false);
-            }
-            themes.push(serde_json::json!(id));
-            state.set_value(&path, serde_json::Value::Array(themes))?;
-            Ok(true)
-        }
-        "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
-            if crate::act3d0::grant_activity_item(state, package, now, reward)? => Ok(true),
-        "ACTIVITY_COIN" | "ACTIVITY_ITEM" if crate::act11d0::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM"
-            if crate::story_collection::grant_currency(state, package, reward)?
-                || crate::story_collection::legacy::grant_currency(state, reward)? => Ok(true),
-        "CHARM" => crate::act12side::grant_charm(state, package, now, reward),
-        "ACTIVITY_ITEM" if crate::act12side::grant_activity_item(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act13d5::grant_securities(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act24side::grant_activity_item(state, package, now, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act27side::event::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act45side::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if grant_act46_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act13side::grant_activity_item(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act17side::grant_compass(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act19side::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_COIN" | "ACTIVITY_ITEM" | "ACT_CART_COMPONENT"
-            if crate::act20side::grant_item(state, package, now, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act21side::economy::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::template_shop::act25side::grant_currency(state, reward)? => {
-            Ok(true)
-        }
-        "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act32side::grant_currency(state, package, now, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act36side::grant_recipe(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act42side::economy::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act38side::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::act44side::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if SideStory::grant(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::interlock::grant_points(state, package, now, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::activity_checkin::year5::grant_currency(state, reward)? => Ok(true),
-        "ACTIVITY_ITEM" if crate::mainss::grant_currency(state, package, reward)? => Ok(true),
-        "ACTIVITY_COIN"
-            if match package {
-                Some(package) => crate::default_activity::grant_currency(state, package, now, reward)?,
-                None => false,
-            } =>
-        {
-            Ok(true)
-        }
-        "ACTIVITY_ITEM" | "ACTIVITY_COIN"
-            if match package {
-                Some(package) => crate::act9d0::grant_currency(state, package, now, reward)?,
-                None => false,
-            } =>
-        {
-            Ok(true)
-        }
-        "FURN" => {
-            let count_path = ["building", "furniture", id, "count"];
-            let in_use_path = ["building", "furniture", id, "inUse"];
-            let cur = state.get_i64(&count_path).unwrap_or(0);
-            state.set_i64(&count_path, cur.saturating_add(reward.count))?;
-            if !state.contains(&in_use_path) {
-                state.set_i64(&in_use_path, 0)?;
-            }
-            state.set_i64(&["building", "solution", "furnitureTs", id], now)?;
-            Ok(true)
-        }
-        "CHAR_SKIN" => {
-            state.set_i64(&["skin", "characterSkins", id], 1)?;
-            state.set_i64(&["skin", "skinTs", id], now)?;
-            Ok(true)
-        }
-        "HOME_BACKGROUND" => {
-            // 参考实现 background:get：整条背景记录（`{unlock}`）写入 background.bgs[id]。
-            state.set_value(
-                &["background", "bgs", id],
-                serde_json::json!({ "unlock": now }),
-            )?;
-            Ok(true)
-        }
-        "HOME_THEME" => {
-            if !state.contains(&["homeTheme", "themes", id]) {
-                state.set_value(&["homeTheme", "themes", id], serde_json::json!({"unlock": now}))?;
-            }
-            Ok(true)
-        }
-        "UNI_COLLECTION" => {
-            // 参考实现 inventory.ts:652-676：家具收藏包查 item_table.uniCollectionInfo 的内容物逐条转发。
-            let Some(package) = package else {
-                tracing::warn!(
-                    item = id,
-                    "reward granting: UNI_COLLECTION needs the content package; reward skipped"
-                );
-                return Ok(false);
-            };
-            let Some(contents) = uni_collection_contents(package, id, reward.count) else {
-                tracing::warn!(
-                    item = id,
-                    "reward granting: UNI_COLLECTION has no UniCollectionInfo.UniqueItem config; reward skipped"
-                );
-                return Ok(false);
-            };
-            let mut granted = false;
-            for nested in &contents {
-                if grant_reward(state, Some(package), now, nested)? {
-                    granted = true;
-                }
-            }
-            Ok(granted)
-        }
-        "CHAR" => {
-            let Some(package) = package else {
-                tracing::warn!(
-                    item = id,
-                    "reward granting: CHAR needs the content package; reward skipped"
-                );
-                return Ok(false);
-            };
-            // 数量通常是 1；上限截断避免畸形奖励数据把循环放大。
-            for _ in 0..reward.count.clamp(1, 8) {
-                let outcome = crate::char_grant::grant_char(state, package, now, id, "NORMAL")?;
-                tracing::info!(
-                    char = id,
-                    char_inst_id = outcome.char_inst_id,
-                    is_new = outcome.is_new,
-                    "reward granting: char"
-                );
-            }
-            Ok(true)
-        }
-        _ => {
-            crate::item::grant(state, now, id, ty, reward.count)?;
-            Ok(true)
-        }
-    }
-}
 
-pub(crate) const HALFIDLE_ELITE_PACK: &str = "act1vhalfidle_itempack_asc";
-
-pub(crate) fn halfidle_pack_contents(
-    package: &Package,
-    reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    let invalid = || RuleError::internal("次生预案精英进阶信物的内容包定义无效");
-    if reward.id != HALFIDLE_ELITE_PACK || reward.item_type != "ITEM_PACK" {
-        return Err(invalid());
+    let Some(package) = package else {
+        tracing::warn!(
+            item = id,
+            "reward granting: UNI_COLLECTION needs the content package; reward skipped"
+        );
+        return Ok(false);
+    };
+    let Some(contents) = uni_collection_contents(package, id, reward.count) else {
+        tracing::warn!(
+            item = id,
+            "reward granting: UNI_COLLECTION has no UniCollectionInfo.UniqueItem config; reward skipped"
+        );
+        return Ok(false);
+    };
+    let mut granted = false;
+    for nested in &contents {
+        if grant_reward(state, Some(package), now, nested)? {
+            granted = true;
+        }
     }
-    let contents = package
-        .record(ITEM_TABLE, "ItemPackInfos", HALFIDLE_ELITE_PACK)
-        .filter(|row| row.str("PackId") == Some(HALFIDLE_ELITE_PACK))
-        .and_then(|row| row.list("Content"))
-        .filter(|rows| !rows.is_empty())
-        .ok_or_else(invalid)?;
-    (0..contents.len())
-        .map(|index| {
-            let row = contents.table(index).ok_or_else(invalid)?;
-            let mut item = RewardBundle::from_record(package, row);
-            if !item.id.starts_with("act1vhalfidle_") || item.item_type != "ACTIVITY_ITEM" {
-                return Err(invalid());
-            }
-            item.count = item.count.checked_mul(reward.count)
-                .filter(|count| *count > 0)
-                .ok_or_else(invalid)?;
-            Ok(item)
-        })
-        .collect()
+    Ok(granted)
 }
 
 /// 批量发放并聚合成响应 items（同 type+id 合并，保留首次出现顺序）。
@@ -432,19 +234,9 @@ pub fn grant_rewards(
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut out: Vec<GrantedItem> = Vec::new();
     for reward in rewards {
-        if let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM" && reward.count > 0) {
-            if let Some(granted) = crate::autochess_verify1::progression::grant_points(state, package, now, reward)? {
-                merge_items(&mut out, granted);
-                continue;
-            }
-            if let Some(granted) = crate::multiplay_verify2::grant_points(state, package, now, reward)? {
-                merge_items(&mut out, granted);
-                continue;
-            }
-            if let Some(granted) = crate::multiplay_v3::grant_points(state, package, now, reward)? {
-                merge_items(&mut out, granted);
-                continue;
-            }
+        if let Some(granted) = activity::try_grant_batch(state, package, now, reward)? {
+            merge_items(&mut out, granted);
+            continue;
         }
         // 收藏包在响应里也按内容物展开（参考实现 `items:get` 收到的是 uniqueItem 列表）。
         if reward.item_type == "UNI_COLLECTION" {
@@ -526,22 +318,6 @@ pub(crate) fn grant_confirmed_bundle(
     Ok(Some(items))
 }
 
-/// 按 `type|id` 合并响应条目（参考实现 `mergeItemBundles` 同口径）。
-pub fn merge_item(dst: &mut Vec<GrantedItem>, item: GrantedItem) {
-    if let Some(existing) = dst.iter_mut().find(|d| d.id == item.id && d.ty == item.ty) {
-        existing.count = existing.count.saturating_add(item.count);
-    } else {
-        dst.push(item);
-    }
-}
-
-/// 合并两组响应条目。
-pub fn merge_items(dst: &mut Vec<GrantedItem>, src: Vec<GrantedItem>) {
-    for item in src {
-        merge_item(dst, item);
-    }
-}
-
 pub(crate) fn grant_activity_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -552,7 +328,7 @@ pub(crate) fn grant_activity_rewards(
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut items = Vec::new();
     for reward in rewards {
-        if !crate::item::is_consumable_type(&reward.item_type) {
+        if !dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             let granted = grant_rewards(state, Some(package), now, std::slice::from_ref(reward))?;
             if granted.is_empty() {
                 return Err(RuleError::internal(format!(
@@ -600,147 +376,4 @@ pub(crate) fn grant_activity_rewards(
         return Err(RuleError::internal("活动奖励未实际发放"));
     }
     Ok(items)
-}
-
-fn grant_act46_currency(state: &mut PlayerState, reward: &RewardBundle) -> Result<bool, RuleError> {
-    let Some((edition, shop, item)) = crate::template_shop::act46side::CURRENCIES
-        .into_iter()
-        .find(|(_, _, item)| *item == reward.id.as_str())
-    else {
-        return Ok(false);
-    };
-    credit_act46_currency(state, edition, shop, item, reward.count)?;
-    Ok(true)
-}
-
-pub(crate) fn sync_act46_currency(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {
-    if let Some((edition, shop, item)) = crate::template_shop::act46side::CURRENCIES
-        .into_iter()
-        .find(|(activity, _, _)| *activity == edition)
-    {
-        credit_act46_currency(state, edition, shop, item, 0)?;
-    }
-    Ok(())
-}
-
-fn credit_act46_currency(
-    state: &mut PlayerState,
-    edition: &str,
-    shop: &str,
-    item: &str,
-    gain: i64,
-) -> Result<(), RuleError> {
-    let shop_path = ["tshop", shop];
-    let shop_coin = ["tshop", shop, "coin"];
-    let activity_coin = ["activity", "TYPE_ACT46SIDE", edition, "coin"];
-    let inventory = ["inventory", item];
-    let saved = state
-        .get_i64(&shop_coin)
-        .or_else(|| state.get_i64(&activity_coin).filter(|count| *count != 0))
-        .or_else(|| state.get_i64(&inventory))
-        .unwrap_or(0);
-    let balance = saved
-        .checked_add(gain)
-        .filter(|_| saved >= 0)
-        .ok_or_else(|| RuleError::internal("观测站后勤处余额无效"))?;
-    if !state.contains(&shop_path) {
-        state.set_value(
-            &shop_path,
-            serde_json::json!({"coin": balance, "info": [], "progressInfo": {}}),
-        )?;
-    } else {
-        state.set_i64(&shop_coin, balance)?;
-    }
-    state.set_i64(&activity_coin, balance)?;
-    // 旧通用发奖曾将探测器写入背包，结转后只保留活动和商店余额。
-    if state.contains(&inventory) {
-        state.inventory_remove_with_delta(item)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn has_furniture_conversion(package: &Package, activity_id: &str, item_id: &str) -> bool {
-    furniture_conversion(package, activity_id, item_id).is_some()
-}
-
-pub(crate) fn replication_entries<'a>(package: &'a Package, edition: &str) -> Option<List<'a>> {
-    package
-        .record("replicate_table", "Replications", edition)?
-        .list("ReplicateList")
-}
-
-pub(crate) fn matching_replication_items<'a: 'id, 'id>(
-    entries: List<'a>,
-    item_id: &'id str,
-) -> impl Iterator<Item = (Record<'a>, Record<'a>)> + 'id {
-    entries.records().filter_map(move |row| {
-        let item = row.table("Item")?;
-        (item.str("Id") == Some(item_id)).then_some((row, item))
-    })
-}
-
-fn furniture_conversion<'a>(
-    package: &'a Package,
-    activity_id: &str,
-    item_id: &str,
-) -> Option<(dtnext_data::Record<'a>, dtnext_data::Record<'a>)> {
-    matching_replication_items(replication_entries(package, activity_id)?, item_id).next()
-}
-
-pub(crate) fn duplicate_count(count: i64, owned: i64, limit: i64) -> i64 {
-    let available = limit.saturating_sub(owned).max(0);
-    count.saturating_sub(available).max(0)
-}
-
-pub(crate) fn split_furniture(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-    limit: i64,
-    vouchers: impl FnOnce(i64) -> Result<i64, RuleError>,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    let owned = state
-        .get_i64(&["building", "furniture", &reward.id, "count"])
-        .unwrap_or(0)
-        .max(0);
-    let duplicates = duplicate_count(reward.count, owned, limit);
-    let furniture = reward.count - duplicates;
-    let mut rewards = Vec::with_capacity(2);
-    if furniture > 0 {
-        rewards.push(RewardBundle::new(&reward.id, furniture, "FURN"));
-    }
-    // 未超限时不读取凭证配置，部分条目只有家具定义。
-    if duplicates > 0 {
-        rewards.push(RewardBundle::new("REP_COIN", vouchers(duplicates)?, "REP_COIN"));
-    }
-    Ok(rewards)
-}
-
-pub(crate) fn replicate_furniture(
-    state: &mut PlayerState,
-    package: &Package,
-    activity_id: &str,
-    reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    let (entry, item) = furniture_conversion(package, activity_id, &reward.id)
-        .ok_or_else(|| RuleError::internal("缺少复刻家具转换定义"))?;
-    let valid = 1..=i64::from(i32::MAX);
-    let limit = item
-        .i64("Count")
-        .filter(|count| valid.contains(count))
-        .ok_or_else(|| RuleError::internal("复刻家具数量上限无效"))?;
-    split_furniture(state, reward, limit, |duplicates| {
-        entry
-            .table("ReplicateTokenItem")
-            .filter(|token| {
-                token.str("Id") == Some("REP_COIN")
-                    && token
-                        .i64("Type")
-                        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-                        == Some("REP_COIN")
-            })
-            .and_then(|token| token.i64("Count"))
-            .and_then(|count| count.checked_mul(duplicates))
-            .filter(|count| valid.contains(count))
-            .ok_or_else(|| RuleError::internal("复刻家具转换数量无效"))
-    })
 }

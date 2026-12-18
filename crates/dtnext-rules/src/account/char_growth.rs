@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 
 use crate::char_ops::merge_costs;
 use crate::equip::catalog::{char_equips, EquipInfo};
-use crate::mission::collection::{record_operator, OperatorEvent};
+use dtnext_rules_core::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
 pub(crate) const AMIYA_CASTER: &str = "char_002_amiya";
@@ -570,7 +570,7 @@ pub fn upgrade_char(
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
     let costs = cards.iter().map(|(id, count)| (id.as_str(), false, *count));
-    crate::item::pay_materials(state, Some((package, now)), costs.chain([("龙门币", true, gold)]))?;
+    dtnext_rules_core::item::pay_materials(state, Some((package, now)), costs.chain([("龙门币", true, gold)]))?;
     let previous_level = char_i64(&char, "level").unwrap_or(0);
     let level_changed = level != previous_level;
     let exp_changed = exp != char_i64(&char, "exp").unwrap_or(0);
@@ -581,10 +581,10 @@ pub fn upgrade_char(
         set_char_value(state, char_inst_id, "exp", json!(exp))?;
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
-    crate::mission::on_char_upgrade(state, package, char_inst_id)?;
+    crate::mission_progress::on_char_upgrade(state, package, char_inst_id)?;
     let gained_exp = exp_total - remaining;
     crate::mission::mission_only::record_char_exp(state, package, now, gained_exp)?;
-    crate::mission::on_collection_char_training(state, package, now, gold, gained_exp)?;
+    dtnext_rules_core::mission::on_collection_char_training(state, package, now, gold, gained_exp)?;
     if level_changed {
         record_operator(state, package, now, char_inst_id, OperatorEvent::Level { previous: previous_level })?;
     }
@@ -671,8 +671,8 @@ pub fn evolve_char(
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    crate::mission::on_evolve_char(state, package, dest_evolve_phase)?;
-    crate::mission::on_collection_char_training(state, package, now, gold, 0)?;
+    crate::mission_progress::on_evolve_char(state, package, dest_evolve_phase)?;
+    dtnext_rules_core::mission::on_collection_char_training(state, package, now, gold, 0)?;
     record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: current_phase })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
@@ -747,14 +747,14 @@ pub fn evolve_char_use_item(
     if phase >= 2 {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    crate::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
+    dtnext_rules_core::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     set_char_value(state, char_inst_id, "evolvePhase", json!(2))?;
     set_char_value(state, char_inst_id, "level", json!(1))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
     set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    crate::mission::on_evolve_char(state, package, 2)?;
+    crate::mission_progress::on_evolve_char(state, package, 2)?;
     record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: phase })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
@@ -791,10 +791,10 @@ pub fn upgrade_char_level_max_use_item(
     if char_i64(&char, "level").unwrap_or(1) >= max_level {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    crate::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
+    dtnext_rules_core::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     set_char_value(state, char_inst_id, "level", json!(max_level))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
-    crate::mission::refresh_growth_counts(state, package)?;
+    crate::mission_progress::refresh_growth_counts(state, package)?;
     record_operator(state, package, now, char_inst_id, OperatorEvent::Level {
         previous: char_i64(&char, "level").unwrap_or(1),
     })?;
@@ -858,7 +858,7 @@ pub fn upgrade_specialized_skill_use_item(
     skill.insert("specializeLevel".to_string(), json!(3));
     skill.insert("state".to_string(), json!(0));
     skill.insert("completeUpgradeTime".to_string(), json!(-1));
-    crate::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
+    dtnext_rules_core::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     dtnext_rules_core::character::set_profile_value(
         state,
         char_inst_id,
@@ -867,6 +867,6 @@ pub fn upgrade_specialized_skill_use_item(
         "skills",
         Value::Array(skills.into_iter().collect()),
     )?;
-    crate::mission::on_upgrade_specialization(state, package, 3)?;
+    dtnext_rules_core::mission::on_upgrade_specialization(state, package, 3)?;
     Ok(GrowthOutcome::done(char_inst_id))
 }

@@ -459,7 +459,7 @@ pub(super) fn confirm_loaded_activity_mission(
         let mut grants = Vec::new();
         for reward in &meta.rewards {
             if reward.item_type == "FURN" {
-                grants.extend(crate::grant::replicate_furniture(state, pkg, &meta.mission_group, reward)?);
+                grants.extend(dtnext_rules_core::reward::replicate_furniture(state, pkg, &meta.mission_group, reward)?);
             } else {
                 grants.push(reward.clone());
             }

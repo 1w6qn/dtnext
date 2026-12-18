@@ -7,13 +7,14 @@ use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
+use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::medal::stat_number;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::battle::{COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::{RewardBundle, grant_rewards};
-use crate::medal_progress::stat_number;
+use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
 pub use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS as ACTIVITY_ROOT_CLASS};

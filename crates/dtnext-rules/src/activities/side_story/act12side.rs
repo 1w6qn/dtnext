@@ -8,14 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE};
+use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::activities::shared::sidestory::stage_state;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::{RewardBundle, grant_rewards, grant_rewards_with_chars};
-use crate::item::GrantedItem;
+use crate::grant::{grant_rewards, grant_rewards_with_chars};
 
 use content::{CHARM_LIST, CHARMS, IDS, MAIN_ENTRY, ORIGINAL, RERUN, TYPE};
 

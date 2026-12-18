@@ -4,12 +4,11 @@ use std::collections::BTreeMap;
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 
 use super::consumable::{self, GrantSource};
-use crate::grant::{merge_item, merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 const MAX_COUNT: i64 = i32::MAX as i64;
@@ -148,7 +147,7 @@ struct PlannedReward {
 }
 
 fn ordinary_reward_supported(item_type: &str) -> bool {
-    crate::item::status_field(item_type).is_some()
+    dtnext_rules_core::item::status_field(item_type).is_some()
         || matches!(
             item_type,
             "MATERIAL"
@@ -219,7 +218,7 @@ fn plan_reward(
         }
         return Ok(());
     }
-    let expiry = if crate::item::is_consumable_type(&reward.item_type)
+    let expiry = if dtnext_rules_core::item::is_consumable_type(&reward.item_type)
         || reward.item_type == "LINKAGE_TKT_GACHA"
     {
         let package = package.ok_or_else(|| RuleError::internal("商店消耗品奖励需要内容包"))?;

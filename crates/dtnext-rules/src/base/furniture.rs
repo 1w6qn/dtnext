@@ -378,7 +378,7 @@ pub fn decompose_furniture(
     let (product_id, per) = index.product(furni_id);
     let total = per.saturating_mul(times);
     if total > 0 {
-        crate::item::Resource::Inventory(&product_id).credit(state, total)?;
+        dtnext_rules_core::item::Resource::Inventory(&product_id).credit(state, total)?;
     }
     out.applied = true;
     out.remaining = remaining;
@@ -405,7 +405,7 @@ pub fn decompose_furniture(
             if item_count <= 0 {
                 continue;
             }
-            crate::item::Resource::Inventory(&item_id).credit(state, item_count)?;
+            dtnext_rules_core::item::Resource::Inventory(&item_id).credit(state, item_count)?;
             merge_bundle(&mut gained, item_id, item_count);
         }
         // 只有真正掷过随机才推进计数器，保证官方数据下 dnExt 保持缺席。

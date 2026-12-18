@@ -1,10 +1,10 @@
+use dtnext_rules_core::reward::RewardBundle;
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
 use crate::RuleError;
-use crate::grant::RewardBundle;
 
 
 pub(super) struct Content<'a> {

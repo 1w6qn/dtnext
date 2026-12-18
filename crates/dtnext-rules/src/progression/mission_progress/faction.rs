@@ -18,7 +18,7 @@ struct PowerIndex {
 static POWER_INDEX: Mutex<Option<(usize, Arc<PowerIndex>)>> = Mutex::new(None);
 
 /// 从一个记录里读势力归属（字段名兼容 PowerData 与 CharacterData 直接字段）。
-pub(super) fn power_ids_of(record: &Record<'_>) -> Vec<String> {
+pub(crate) fn power_ids_of(record: &Record<'_>) -> Vec<String> {
     let mut out = Vec::new();
     for field in ["NationId", "GroupId", "TeamId", "PowerId"] {
         if let Some(value) = record.str(field).map(str::trim).filter(|v| !v.is_empty()) {

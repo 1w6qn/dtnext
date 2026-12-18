@@ -2,6 +2,7 @@
 
 pub(crate) mod battle;
 mod content;
+pub(crate) mod currency;
 mod game;
 mod rewards;
 
@@ -21,7 +22,7 @@ use game::{Game, RunState};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub use dtnext_rules_core::activity::act46side::edition_at;
-pub(crate) use dtnext_rules_core::activity::act46side::{MEDAL_TEMPLATE, ORIGINAL, RERUN};
+pub(crate) use dtnext_rules_core::activity::act46side::{ORIGINAL, RERUN};
 
 pub(crate) const FAVOR_CHARACTERS: [&str; 4] = [
     "char_1045_svash2",
@@ -88,7 +89,7 @@ pub fn refresh(
         return Ok(None);
     }
     let opened = refresh_activity(state, &activity, now, cleared_stage.is_none())?;
-    crate::grant::sync_act46_currency(state, id)?;
+    currency::sync(state, id)?;
     crate::mission::refresh_act46side_missions(state, package, now)?;
     Ok(opened.then_some(activity.id))
 }

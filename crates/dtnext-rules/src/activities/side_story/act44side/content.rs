@@ -2,11 +2,10 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use crate::RuleError;
 use crate::activities::shared::milestone::Milestone;
 use crate::activities::shared::window::ActivityWindow;
-use crate::grant::RewardBundle;
 
 pub(super) use dtnext_rules_core::activity::act44side::active_id;
 use dtnext_rules_core::activity::act44side::{details, schedule};

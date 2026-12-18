@@ -233,7 +233,7 @@ pub(crate) fn replicate_furniture(
     else {
         return Ok(vec![reward.clone()]);
     };
-    crate::grant::split_furniture(state, reward, limit, |duplicates| {
+    dtnext_rules_core::reward::split_furniture(state, reward, limit, |duplicates| {
         value
             .checked_mul(duplicates)
             .ok_or_else(|| RuleError::internal("孤星复刻家具兑换数量溢出"))

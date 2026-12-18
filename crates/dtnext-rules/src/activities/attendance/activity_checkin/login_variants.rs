@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
@@ -7,7 +8,7 @@ use super::{
     json_rewards, orundum_receipt, require_dyn_act_config, require_type,
     response_field, write_activity,
 };
-use crate::grant::{RewardBundle, grant_rewards_with_chars};
+use crate::grant::grant_rewards_with_chars;
 use crate::{RuleError, gallery, random};
 
 const PRAY: &str = "PRAY_ONLY";
@@ -198,7 +199,7 @@ pub(super) fn refresh_unique(
 fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
     let id = reward.id.as_str();
     let item_type = reward.item_type.as_str();
-    if let Some(field) = crate::item::status_field(item_type) {
+    if let Some(field) = dtnext_rules_core::item::status_field(item_type) {
         return state.get_i64(&["status", field]).unwrap_or(0) > 0;
     }
     match item_type {
@@ -213,7 +214,7 @@ fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
         "PLAYER_AVATAR" => state.contains(&["avatar", "avatar_icon", id]),
         "MAGAZINE_LEAF" => state.contains(&["gallery", "leafMap", id]),
         "STICKER" => state.contains(&["gallery", "stickerMap", id]),
-        _ if crate::item::is_consumable_type(item_type) => state
+        _ if dtnext_rules_core::item::is_consumable_type(item_type) => state
             .object_keys(&["consumable", id])
             .unwrap_or_default()
             .iter()

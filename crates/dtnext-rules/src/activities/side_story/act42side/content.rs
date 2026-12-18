@@ -2,9 +2,8 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use crate::RuleError;
-use crate::grant::RewardBundle;
 
 pub use dtnext_rules_core::activity::act42side::{ORIGINAL, RERUN, TYPE};
 pub(crate) use dtnext_rules_core::activity::act42side::{edition_at, schedule, Schedule};

@@ -10,7 +10,7 @@ pub use dtnext_rules_core::{
     ext::{self, ext_get, ext_object_keys, ext_remove, ext_set, EXT},
     random::{RandomSource as WorkshopRng, SeededRng},
     report::{decrypt_is_cheat, login_time_of},
-    reward::{GrantedItem, RewardBundle},
+    reward::{merge_item, merge_items, GrantedItem, RewardBundle},
     reset::{self, next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS},
     squad::{parse_slots, parse_squad_slot, SquadSlot},
     ConfigBlobs, RuleError,
@@ -294,7 +294,7 @@ pub use depot::{
 pub use gacha::{
     choose_pool_up, pool_detail, pool_rule_type, rule_container, GachaTables, PoolInfo, GACHA_TABLE,
 };
-pub use grant::{grant_reward, grant_rewards, merge_item, merge_items};
+pub use grant::{grant_reward, grant_rewards};
 pub use item::{check_use_item, grant_ap, use_item, use_items, UseItemOutcome, UseItemRequest};
 pub use pay::{
     confirm_order as pay_confirm_order, create_order as pay_create_order, gen_order_id,
@@ -329,6 +329,7 @@ pub use template_shop::{
 };
 
 mod progression;
+pub(crate) use progression::mission_progress;
 pub use progression::{
     cg_gallery, equipment_mission, gallery, mainline_bp, medal,
     medal_progress, mission, performance_story, retro, retro_pass,

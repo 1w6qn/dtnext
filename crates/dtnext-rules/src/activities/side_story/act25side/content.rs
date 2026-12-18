@@ -1,12 +1,12 @@
 use dtnext_data::Package;
 use dtnext_rules_core::stage::STAGE_TABLE;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
 use crate::battle::StandardBattleStage;
-use crate::grant::RewardBundle;
 
 pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
 

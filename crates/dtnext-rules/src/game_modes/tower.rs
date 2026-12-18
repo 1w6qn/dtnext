@@ -10,8 +10,9 @@ pub use roster::{init_card, recruit};
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::{TOWER_TABLE, UNIEQUIP_TABLE};
+use dtnext_rules_core::item::Resource;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ use std::sync::Arc;
 
 use dtnext_rules_core::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::item::{grant, GrantedItem, Resource};
+use crate::item::grant;
 use crate::RuleError;
 
 const TOWER_CLASS: &str = "clz_Torappu_ClimbTowerTable";

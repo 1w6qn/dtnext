@@ -7,12 +7,11 @@
 //!   已领（兼容数字与布尔标记）幂等；
 //! - getRetroPassReward：按原生待领权限、关联复刻与活动时间校验；缺失权威奖励内容时保留权限。
 use dtnext_data::Package;
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{ITEM_CLASS, ITEM_TABLE};
+use dtnext_rules_core::item::item_type_name;
 use dtnext_state::PlayerState;
 
-use crate::grant::RewardBundle;
-use crate::item::item_type_name;
 use crate::{GrantedItem, RuleError};
 
 /// 回溯表名。

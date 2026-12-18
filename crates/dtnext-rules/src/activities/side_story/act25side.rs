@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
-use crate::grant::{grant_rewards, RewardBundle};
-use crate::item::GrantedItem;
+use crate::grant::grant_rewards;
 use crate::reset::latest_game_day_start;
 use crate::{template_shop, RuleError};
 

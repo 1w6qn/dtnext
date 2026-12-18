@@ -4,6 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
@@ -12,7 +13,6 @@ use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};

@@ -8,12 +8,12 @@ use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{GACHA_TABLE, GACHA_CLASS};
+use dtnext_rules_core::item::Resource;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::char_grant::{grant_public_recruit, CharGetOutcome};
-use crate::item::Resource;
 use crate::RuleError;
 
 mod slot_rules;
@@ -843,7 +843,7 @@ pub fn normal_gacha(
             RecruitStartRecord { tags, selection: Some(RecruitSelection { char_id, filter_tags }) }
         }
     };
-    crate::item::debit_gold(state, package, now, gold)?;
+    dtnext_rules_core::item::debit_gold(state, package, now, gold)?;
     let select: Vec<Value> = tag_list
         .iter()
         .map(|tag| json!({ "tagId": tag, "pick": i64::from(record.selection.is_none()) }))
@@ -867,7 +867,7 @@ pub fn normal_gacha(
     }
     // 招募许可由专用规则扣减，不属于 /user/useItem 允许直接使用的物品。
     Resource::of("TKT_RECRUIT", RECRUIT_LICENSE_ID, None).debit(state, Some((package, now)), "招聘许可", 1)?;
-    crate::mission::on_recruit_start(state, package)?;
+    dtnext_rules_core::mission::on_recruit_start(state, package)?;
     Ok(record)
 }
 
@@ -894,7 +894,7 @@ pub fn boost_normal_gacha(
     complete_normal_slot(state, slot_id)?;
     Resource::of("TKT_INST_FIN", INSTANT_TICKET_ID, None).debit(state, None, "加急许可", 1)?;
     if let Some(package) = package {
-        crate::mission::add_progress_branch(state, package, "BoostNormalGacha", "0", 1)?;
+        dtnext_rules_core::mission::add_progress_branch(state, package, "BoostNormalGacha", "0", 1)?;
     }
     Ok(())
 }
@@ -961,10 +961,10 @@ pub fn finish_normal_gacha(
     write_empty_slot(state, slot_id, &record.tags)?;
     let char_get = grant_public_recruit(state, package, now, &record.char_id)?;
     if periodic_pending {
-        crate::mission::on_periodic_recruit_finished(state, package)?;
+        dtnext_rules_core::mission::on_periodic_recruit_finished(state, package)?;
     }
-    crate::mission::on_act3d0_recruit_finished(state, package, now)?;
-    crate::mission::on_collection_recruit_finished(state, package, now)?;
+    dtnext_rules_core::mission::on_act3d0_recruit_finished(state, package, now)?;
+    dtnext_rules_core::mission::on_collection_recruit_finished(state, package, now)?;
     crate::medal_progress::record_recruit(state);
     // 本次达标的 RecruitCount 勋章随领取响应推送。
     let finished_medals =

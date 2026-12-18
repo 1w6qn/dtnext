@@ -11,19 +11,18 @@ pub(crate) use dtnext_rules_core::backflow::{
     advance, campaign_open, owns_period, resource_open, Progress,
 };
 pub use dtnext_rules_core::backflow::{needs_status_refresh, projects_campaign};
+use dtnext_rules_core::reward::{merge_items, RewardBundle};
+pub use dtnext_rules_core::reward::GrantOutcome;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::{
-    RuleError,
-    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
-    grant::{RewardBundle, grant_rewards_with_chars, merge_items},
-    reset::{game_day_key, latest_game_day_start, next_daily_boundary},
+    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64}, grant::grant_rewards_with_chars,
+    reset::{game_day_key, latest_game_day_start, next_daily_boundary}, RuleError,
 };
 
 const MIN_OFFLINE: i64 = 30 * DAY;
 const UPGRADE: i64 = 1_773_115_200; // 2026-03-10 12:00 CST
-pub use crate::grant::GrantOutcome;
 
 const SESSION_RETURN: &[&str] = &["backflow", "sessionReturn"];
 
@@ -115,7 +114,7 @@ fn guide_done(state: &mut PlayerState, pkg: &Package) -> bool {
     mandatory.peek().is_some()
         && mandatory.all(|id| {
             state.get_i64(&["mission", "missions", "GUIDE_V3", id, "state"])
-                == Some(crate::mission::MISSION_STATE_CLAIMED)
+                == Some(dtnext_rules_core::mission::MISSION_STATE_CLAIMED)
         })
 }
 
@@ -464,7 +463,7 @@ fn claim_inner(
             );
             continue;
         }
-        if crate::item::is_consumable_type(&item.item_type) {
+        if dtnext_rules_core::item::is_consumable_type(&item.item_type) {
             let expiries = (item.item_type == "AP_SUPPLY").then(|| {
                 json!({
                     (&item.id): value_i64(&cur["finishTs"]).max(next_daily_boundary(now))

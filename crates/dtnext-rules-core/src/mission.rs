@@ -8,7 +8,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
-use crate::reset::{game_day_key, weekday_from_game_day};
+use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
 use crate::reward::{RewardBundle, ITEM_TYPE_ENUM};
 use crate::{str_list, RuleError};
 
@@ -51,6 +51,41 @@ pub fn stage_state(state: &mut PlayerState, stage_id: &str) -> i64 {
     state
         .get_i64(&["dungeon", "stages", stage_id, "state"])
         .unwrap_or(0)
+}
+
+pub fn stage_complete_times(state: &mut PlayerState, stage_id: &str) -> i64 {
+    state
+        .get_i64(&["dungeon", "stages", stage_id, "completeTimes"])
+        .unwrap_or(0)
+}
+
+/// 独立累计值优先于关卡存档。演习、突袭等无法区分场次的目标保留原进度。
+pub fn counter_or_stage_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<i64> {
+    if let Some(value) = act3d0_daily::cumulative(state, meta) {
+        return Some(value);
+    }
+    let stages = meta.param.get(1)?;
+    match meta.template.as_str() {
+        "CompleteMainStage" => {
+            let target = int_or(meta.param.get(2)?, 1).max(1);
+            Some(stage_complete_times(state, stages).min(target))
+        }
+        "CompleteStage" if param_at(meta, 0) == "0" => {
+            let target = int_or(param_at(meta, 2), 1).max(1);
+            let mut times = 0;
+            for stage in stages.split('^') {
+                if stage_state(state, stage) >= 2 {
+                    times += stage_complete_times(state, stage);
+                }
+            }
+            Some(times.min(target))
+        }
+        "CompleteAnyStage" => {
+            let required = int_or(meta.param.get(2)?, 2).min(3);
+            Some(i64::from(stages.split('^').any(|id| stage_state(state, id) >= required)))
+        }
+        _ => None,
+    }
 }
 
 pub fn int_or(text: &str, default: i64) -> i64 {
@@ -314,7 +349,7 @@ fn add_progress_where(
         let Some(meta) = meta_of(pkg, &mission_id) else {
             continue;
         };
-        if meta.template != template || meta.mission_group == act3d0_daily::GROUP {
+        if meta.template != template || uses_independent_counter(&meta) {
             continue;
         }
         if !accept(&meta) {
@@ -349,12 +384,17 @@ fn suffix_of(mission_id: &str) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
+/// 独立日常链按模板共享一份累计值，不再逐节点累计同一事件。
+pub fn uses_independent_counter(meta: &MissionDef) -> bool {
+    meta.mission_group == act3d0_daily::GROUP
+}
+
 // 周期任务的前置控制领取顺序，不是下一档的计数起点。只串联同组同条件、
 // 唯一前置且阈值递增的累计任务；独立活动与按场取最大值的模板不参与。
 fn periodic_counter_slot(meta: &MissionDef) -> Option<usize> {
     if !matches!(meta.ty.as_str(), "DAILY" | WEEKLY_MISSION_TYPE)
         || meta.mission_group.is_empty()
-        || meta.mission_group == act3d0_daily::GROUP
+        || uses_independent_counter(meta)
     {
         return None;
     }
@@ -464,6 +504,32 @@ impl MissionRefreshIndex {
 /// 上一次周期刷新时间（官方字段 `status.lastRefreshTs`；0 = 从未刷新）。
 pub fn last_refresh_ts(state: &mut PlayerState) -> i64 {
     state.get_i64(&LAST_REFRESH_PATH).unwrap_or(0)
+}
+
+pub fn mission_period_due(state: &mut PlayerState, now: i64) -> bool {
+    refresh_due(last_refresh_ts(state), now)
+}
+
+fn refresh_due(last: i64, now: i64) -> bool {
+    // 导入未来存档或业务时钟回拨时，保留刷新锚和未来周期的进度。
+    last <= 0 || game_day_key(last) < game_day_key(now)
+}
+
+pub struct PeriodReset {
+    pub changed: usize,
+    pub weekly: bool,
+}
+
+/// 换日先清理独立计数和已结束的限定日常。上层完成任务播种与兑换档位重建后才更新刷新锚。
+pub fn begin_period_reset(state: &mut PlayerState, now: i64) -> Result<Option<PeriodReset>, RuleError> {
+    let last = last_refresh_ts(state);
+    if !refresh_due(last, now) {
+        return Ok(None);
+    }
+    Ok(Some(PeriodReset {
+        changed: act3d0_daily::reset(state, last, now)?,
+        weekly: last <= 0 || game_week_key(last) < game_week_key(now),
+    }))
 }
 
 fn activity_mission_list(pkg: &Package) -> Option<dtnext_data::List<'_>> {

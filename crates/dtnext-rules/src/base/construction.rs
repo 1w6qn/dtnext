@@ -917,7 +917,7 @@ fn unlock_satisfied(
 }
 
 fn can_afford(state: &mut PlayerState, cost: &BuildCost) -> Option<BuildReject> {
-    if let Some((id, need, have)) = crate::item::first_shortage(
+    if let Some((id, need, have)) = dtnext_rules_core::item::first_shortage(
         state, cost.items.iter().map(|item| (item.id.as_str(), item.ty == ITEM_TYPE_GOLD, item.count)),
     ) {
         return Some(BuildReject::CannotAfford { id: id.to_owned(), need, have });
@@ -944,7 +944,7 @@ fn apply_cost(
     now: i64,
     cost: &BuildCost,
 ) -> Result<(), RuleError> {
-    crate::item::pay_materials(
+    dtnext_rules_core::item::pay_materials(
         state, Some((package, now)),
         cost.items.iter().map(|item| (item.id.as_str(), item.ty == ITEM_TYPE_GOLD, item.count)),
     )?;
@@ -1426,8 +1426,8 @@ pub fn degrade_room_with_refund(
     }
     touch_max_level(state, room_id, level)?;
     let rewards: Vec<_> = phase.build_cost.items.into_iter().filter(|item| item.count > 0)
-        .map(|item| crate::grant::RewardBundle::new(
-            &item.id, item.count, crate::grant::item_type_name(package, item.ty),
+        .map(|item| dtnext_rules_core::reward::RewardBundle::new(
+            &item.id, item.count, dtnext_rules_core::reward::item_type_name(package, item.ty),
         ))
         .collect();
     Ok((true, crate::grant::grant_rewards(state, Some(package), now, &rewards)?))

@@ -9,8 +9,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, Weak};
 
 use dtnext_data::Package;
+use dtnext_rules_core::{activity, ext};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MEDAL_CONTAINER, MEDAL_TABLE};
+use dtnext_rules_rlv2::rlv2;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -31,7 +33,7 @@ mod act42d0;
 mod autochess_season;
 mod autochess_verify1;
 mod battle;
-mod edition_params;
+mod consumption;
 mod conditions;
 mod counters;
 mod definitions;
@@ -73,15 +75,12 @@ pub(crate) use scope::{
     settle_ungrouped_activity_medals, settle_volcano_medals, settle_wolumonde_medals,
 };
 use scope::MedalScope;
-use definitions::{
-    act19side_original_params, ideal_city_original_params, siracusano_original_params,
-    tuning_original_params, volcano_original_params, wolumonde_original_params,
-};
+use definitions::Editions;
 
 pub use battle::{
     record_battle_stats, BattleMedalOutcome, BattleMedalStats,
 };
-pub(crate) use dtnext_rules_core::medal::stat_number;
+use dtnext_rules_core::medal::stat_number;
 
 pub(crate) use act42d0::{settle_act42d0_claim_medals, settle_act42d0_medals};
 pub(crate) use autochess_season::{
@@ -149,6 +148,7 @@ fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
 /// 刷新一轮内共享的存档快照，避免每枚勋章都重扫干员列表与任务表。
 struct Ctx<'a> {
     defs: &'a MedalDefs,
+    editions: Editions,
     /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
     chars: std::cell::OnceCell<Vec<MedalChar>>,
     first_gain: Option<HashMap<String, i64>>,
@@ -278,7 +278,7 @@ impl Rlv2Medals {
             return None;
         };
         // 黑流树海还会合并隐藏进度中的结局，新增和移除该子树都要重算。
-        let progress = state.object_stamp(&[crate::ext::EXT, "rlv2"]);
+        let progress = state.object_stamp(&[ext::EXT, "rlv2"]);
         let valid = cached.as_ref().is_some_and(|last| {
             last.outer.matches(&outer) && match (&last.progress, &progress) {
                 (Some(a), Some(b)) => a.matches(b),
@@ -396,20 +396,9 @@ fn refresh_with_defs(
         sandbox_v3: HashMap::new(),
         baselines,
         themes: None,
+        editions: Editions::load(pkg, now),
     };
 
-    let wolumonde_edition = crate::act11d0::edition_at(pkg, now, true);
-    let casimir_open = crate::act13d5::edition_at(pkg, now, true).is_some();
-    let ideal_city_edition = crate::act20side::reward_id(pkg, now);
-    let act19side_edition = crate::act19side::edition_at(pkg, now, true);
-    let siracusano_edition = crate::act21side::edition_at(pkg, now, true);
-    let lone_trail_edition = crate::act25side::content::edition_at(pkg, now, true);
-    let volcano_edition = crate::act27side::reward_edition(pkg, now);
-    let tuning_edition = crate::mission::act29side_reward_edition(pkg, now);
-    let firework_edition = crate::act38side::edition_at(pkg, now, true);
-    let gunsmith_edition = crate::act42side::content::edition_at(pkg, now, true);
-    let ruin_edition = crate::act44side::edition_at(pkg, now, true);
-    let snow_edition = crate::act46side::edition_at(pkg, now, true);
     let saved = if scope.is_full() { defs.saved_entries(state) } else { Vec::new() };
     for (index, def) in defs.iter().enumerate() {
         let entry = saved.get(index).copied();
@@ -418,89 +407,7 @@ fn refresh_with_defs(
         {
             continue;
         }
-        let medal_id = &def.id;
-        if !casimir_open && def.activity == MedalActivity::Casimir {
-            continue;
-        }
-        let template = def.template.as_str();
-        let wolumonde = def.activity == MedalActivity::Wolumonde;
-        let ideal_city = def.activity == MedalActivity::IdealCity;
-        let act19side = def.activity == MedalActivity::Act19side;
-        let siracusano = def.activity == MedalActivity::Siracusano;
-        let tuning = def.activity == MedalActivity::Tuning;
-        let volcano = def.activity == MedalActivity::Volcano;
-        let lone_trail = def.activity == MedalActivity::LoneTrail;
-        let firework = def.activity == MedalActivity::Firework;
-        let gunsmith = def.activity == MedalActivity::Gunsmith;
-        let ruin = def.activity == MedalActivity::Ruin;
-        let snow = def.activity == MedalActivity::Snow;
-        if (wolumonde && wolumonde_edition.is_none())
-            || (ideal_city && ideal_city_edition.is_none())
-            || (act19side && (act19side_edition.is_none() || !crate::act19side::entered(state)))
-            || (siracusano && siracusano_edition.is_none())
-            || (lone_trail && lone_trail_edition.is_none())
-            || (volcano && volcano_edition.is_none())
-            || (tuning && tuning_edition.is_none())
-            || (firework && firework_edition.is_none())
-            || (gunsmith && gunsmith_edition.is_none())
-            || (ruin && ruin_edition.is_none())
-            || (snow && snow_edition.is_none())
-        {
-            continue;
-        }
-        let params = if volcano && volcano_edition == Some(crate::act27side::ORIGINAL) {
-            volcano_original_params(pkg, def)
-        } else if siracusano && siracusano_edition == Some(crate::act21side::ORIGINAL) {
-            siracusano_original_params(pkg, def)
-        } else if wolumonde && wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
-            wolumonde_original_params(def)
-        } else if act19side && act19side_edition == Some(crate::act19side::ORIGINAL) {
-            act19side_original_params(pkg, def)
-        } else if ideal_city && ideal_city_edition == Some(crate::act20side::ORIGINAL) {
-            ideal_city_original_params(pkg, def)
-        } else if tuning && tuning_edition == Some(crate::act29side::ORIGINAL) {
-            tuning_original_params(pkg, def)
-        } else {
-            None
-        };
-        let param = params.as_deref().unwrap_or(&def.params);
-        let dossoles = def.activity == MedalActivity::Dossoles;
-        // 活动专用规则回退到通用模板时同样复用干员快照，期次覆盖参数时独立回算。
-        let evaluate_default = |ctx: &mut Ctx, state: &mut PlayerState| {
-            if let (Some(roster), Some(slot), None) = (roster, def.roster_slot, &params) {
-                *roster.values[slot].get_or_init(|| evaluate(pkg, ctx, state, def, param, now))
-            } else {
-                evaluate(pkg, ctx, state, def, param, now)
-            }
-        };
-        let policy = if template == "ActivityCoinCost" { consumption.get(def) } else { None };
-        let derived = if let Some(policy) = policy {
-            let baseline = ctx.baselines.get(policy.baseline_key()).copied().unwrap_or(0);
-            policy.evaluate(pkg, state, baseline, now, |state| {
-                evaluate(pkg, &mut ctx, state, def, param, now)
-            })
-        } else if dossoles {
-            let Some(edition) = crate::act12side::medal_edition(pkg, now) else {
-                continue;
-            };
-            match medal_id.as_str() {
-                "medal_activity_12side_03" | "medal_activity_12side_04"
-                | "medal_activity_12side_11" | "medal_activity_12side_12" => {
-                    crate::act12side::medal_progress(state, pkg, edition, medal_id, param, &ctx.claimed)
-                        .map(|(progress, target)| Derived::Progress { progress, target })
-                }
-                "medal_activity_12side_05" if crate::act12side::original_edition(edition) => {
-                    let spent = counter_value(state, "ActivityCoinCost|shop_act12side");
-                    Some(Derived::Progress { progress: spent, target: 10_000 })
-                }
-                "medal_activity_12side_06" | "medal_activity_12side_07" | "medal_activity_12side_08"
-                | "medal_activity_12side_09" | "medal_activity_12side_10"
-                    if crate::act12side::active_id(pkg, now).is_none() => None,
-                _ => evaluate_default(&mut ctx, state),
-            }
-        } else {
-            evaluate_default(&mut ctx, state)
-        };
+        let derived = ctx.evaluate_definition(pkg, state, def, now, roster, &consumption);
         let Some(derived) = derived else {
             continue;
         };

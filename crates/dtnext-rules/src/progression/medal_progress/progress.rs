@@ -174,7 +174,7 @@ pub(super) fn evaluate_progress(
                 stage_sum.max(counter_progress(&ctx.baselines, state, template, param, target)
                     .and_then(progress_pair).map(|(value, _)| value).unwrap_or(0))
             } else if theme == "rogue_2" {
-                stage_sum.max(crate::rlv2::caerula_progress_value(state, "passedNodes"))
+                stage_sum.max(rlv2::caerula_progress_value(state, "passedNodes"))
             } else {
                 stage_sum
             };
@@ -209,12 +209,12 @@ pub(super) fn evaluate_progress(
                 "Rlv2Recruit" => ("recruits", param_num(param, 1, 0)),
                 _ => ("highmoreWins", param_num(param, 3, 0)),
             };
-            (target > 0).then(|| (crate::rlv2::caerula_progress_value(state, key), target))
+            (target > 0).then(|| (rlv2::caerula_progress_value(state, key), target))
         }
         "Rlv2UnlockBand" if param.first().is_some_and(|theme| theme == "rogue_2") => {
             let band = state.get(&["rlv2", "outer", "rogue_2", "collect", "band"])?;
             let count = band.as_object()?.iter().filter(|(id, row)| {
-                crate::rlv2::caerula_band_unlocked(id)
+                rlv2::caerula_band_unlocked(id)
                     && row["state"].as_i64() == Some(1)
             }).count();
             Some((count as i64, param_num(param, 1, 0)))
@@ -257,7 +257,7 @@ pub(super) fn evaluate_progress(
             let need = param_num(param, 1, 200);
             let counts = ctx.favor.get_or_insert_with(|| {
                 let chars = ctx.chars.get_or_init(|| char_entries(state));
-                crate::progression::favor::percent_counts(pkg, chars.iter().map(|entry| entry.favor_points))
+                dtnext_rules_core::favor::percent_counts(pkg, chars.iter().map(|entry| entry.favor_points))
             });
             let hits = counts.iter().filter(|(percent, _)| *percent >= need).map(|(_, count)| count).sum();
             Some((hits, param_num(param, 0, 0)))
@@ -397,7 +397,7 @@ pub(super) fn evaluate_progress(
         "CrisisTempClearSome" => {
             let season_id = param.first()?;
             let rotations = param.get(1)?;
-            let completed = crate::ext::ext_get(state, &["crisis", "v1Progress", season_id, "completedRotations"])?;
+            let completed = ext::ext_get(state, &["crisis", "v1Progress", season_id, "completedRotations"])?;
             let hits = rotations.split(';').filter(|round| completed[*round].as_bool() == Some(true)).count() as i64;
             Some((hits, param_num(param, 2, 0)))
         }
@@ -442,7 +442,7 @@ pub(super) fn evaluate_progress(
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
-        "ActivityHoldTaichi" if crate::act9d0::rewarding(pkg, param.first()?, now) => {
+        "ActivityHoldTaichi" if activity::act9d0::rewarding(pkg, param.first()?, now) => {
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
@@ -456,7 +456,7 @@ pub(super) fn evaluate_progress(
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 3, 0))
                 .and_then(progress_pair)
         }
-        "CrisisUseAssist" | "CrisisV2UseAssist" | crate::act46side::MEDAL_TEMPLATE => {
+        "CrisisUseAssist" | "CrisisV2UseAssist" | activity::act46side::MEDAL_TEMPLATE => {
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
@@ -567,7 +567,7 @@ pub(super) fn evaluate_progress(
             Some((progress, target))
         }
         "Act25SideFinInvestigation" => {
-            let edition = crate::act25side::content::edition_at(pkg, now, true)?;
+            let edition = ctx.editions.lone_trail?;
             let target = param_num(param, 0, 0);
             (target > 0).then(|| (crate::act25side::completed_areas(state, edition), target))
         }

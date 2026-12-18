@@ -2,11 +2,11 @@
 
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::reward::{merge_items, GrantOutcome, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
 use crate::economy::consumable::{self, GrantSource};
-use crate::grant::{merge_items, GrantOutcome, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 /// 按实际来源确定有效期，不能把活动赠送的同名理智药也套成周常期限。
@@ -65,7 +65,7 @@ pub(super) fn grant_rewards(
         if reward.id.is_empty() || reward.count <= 0 {
             continue;
         }
-        if crate::item::is_consumable_type(&reward.item_type) {
+        if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             let (expiry, source) = if source_type == super::ACTIVITY_MISSION_TYPE
                 && reward.id == crate::depot::ARKODC_SUPPLY_PACK
                 && reward.item_type == "VOUCHER_MGACHA"

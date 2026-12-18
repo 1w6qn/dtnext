@@ -6,10 +6,11 @@ mod content;
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
 use crate::RuleError;
 
@@ -369,7 +370,7 @@ pub fn draw(
     state.set_i64(&coin_path, balance - price)?;
     outcome.items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     if id == ORIGINAL {
-        crate::mission::on_act3d0_draw(state, package, now, count)?;
+        dtnext_rules_core::mission::on_act3d0_draw(state, package, now, count)?;
     }
     Ok(outcome)
 }
@@ -482,7 +483,7 @@ pub(crate) fn grant_activity_item(
     state.set_i64(path, next)?;
     if id == ORIGINAL && item == "token_Obsidian" {
         if let Some(package) = package {
-            crate::mission::on_act3d0_obsidian_gain(state, package, now, reward.count)?;
+            dtnext_rules_core::mission::on_act3d0_obsidian_gain(state, package, now, reward.count)?;
         }
     }
     Ok(true)

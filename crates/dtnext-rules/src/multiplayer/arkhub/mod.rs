@@ -722,12 +722,12 @@ fn update_mission(
     let path = [MISSIONS[0], MISSIONS[1], MISSIONS[2], id];
     let mut mission = state.get(&path).unwrap_or_else(|| json!({}));
     let status = mission["state"].as_i64().unwrap_or(0);
-    if status == crate::mission::MISSION_STATE_CLAIMED {
+    if status == dtnext_rules_core::mission::MISSION_STATE_CLAIMED {
         return Ok(());
     }
     let prior = mission["progress"][0]["value"].as_i64().unwrap_or(0);
     let value = value.max(prior).clamp(0, target);
-    mission["state"] = json!(crate::mission::MISSION_STATE_ACTIVE);
+    mission["state"] = json!(dtnext_rules_core::mission::MISSION_STATE_ACTIVE);
     mission["progress"] = json!([{"value": value, "target": target}]);
     write(state, &path, mission)
 }

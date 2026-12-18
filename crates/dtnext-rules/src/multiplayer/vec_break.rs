@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::medal::stat_number;
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -15,7 +16,7 @@ use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{
     record_battle_stats, settle_activity_medal_group, settle_ungrouped_activity_medals,
-    stat_number, BattleMedalStats,
+    BattleMedalStats,
 };
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,

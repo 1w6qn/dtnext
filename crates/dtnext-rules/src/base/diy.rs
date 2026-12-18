@@ -271,7 +271,7 @@ fn apply_diy_solution(
     // 任务事件：DIY 布置（参考实现 misc.ts 在写档后 emit DiyComfort；会客室 slot_36 不计）。
     if comfort > 0 {
         if let Some(package) = package {
-            let _ = crate::mission::on_diy_comfort(state, package, comfort);
+            let _ = crate::mission_progress::on_diy_comfort(state, package, comfort);
         }
     }
     Ok(out)

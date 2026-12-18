@@ -1,9 +1,9 @@
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::Package;
 
 use super::{COIN, stage_open};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::battle::{COMPLETE_STATE, StandardBattleStage, seeded_stage_drop};
-use crate::grant::RewardBundle;
 
 const EARLY_MATERIALS: [&str; 6] = ["30011", "30021", "30031", "30041", "30051", "30061"];
 // TL-1 至 TL-3 的联合样本只公开高频组合。使用覆盖全部样本的单项频数。

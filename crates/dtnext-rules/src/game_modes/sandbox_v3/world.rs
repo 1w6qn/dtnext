@@ -452,7 +452,7 @@ fn next_day(ctx: &mut Context<'_>) -> Result<()> {
         run_item(ctx, id, number(amount))?;
     }
     economy::init_shop(ctx)?;
-    crate::mission::collection::advance(
+    dtnext_rules_core::mission::collection::advance(
         ctx.player,
         ctx.package,
         ctx.now,

@@ -1,10 +1,10 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 
 use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, FAVOR, ID, TYPE};
 use crate::activities::shared::sidestory;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
-use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {

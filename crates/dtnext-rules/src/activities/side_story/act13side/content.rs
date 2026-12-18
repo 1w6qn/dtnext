@@ -1,10 +1,11 @@
+use dtnext_rules_core::reward::RewardBundle;
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
 use super::{ORIGINAL, RERUN, TYPE};
-use crate::{grant::RewardBundle, RuleError};
+use crate::RuleError;
 
 const DETAIL: &str = "TypeAct13SideData";
 

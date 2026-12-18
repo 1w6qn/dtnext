@@ -1,13 +1,11 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{
-    GrantedItem, RuleError, ext,
-    grant::{RewardBundle, grant_rewards_with_chars},
-};
+use crate::{ext, grant::grant_rewards_with_chars, GrantedItem, RuleError};
 
 use super::{
     EXT, ID, ROOT,

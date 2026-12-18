@@ -1,4 +1,12 @@
+//! 奖励定义、入账前的转换与响应合并。实际入账由规则入口负责。
+
 use dtnext_data::{List, Package, Record};
+
+mod replication;
+pub use replication::{
+    duplicate_count, has_furniture_conversion, matching_replication_items, replicate_furniture,
+    replication_entries, split_furniture,
+};
 
 /// 物品类型枚举名（item_table 里 ItemType 字段引用它）。
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
@@ -112,4 +120,20 @@ impl RewardBundle {
 pub struct GrantOutcome {
     pub items: Vec<GrantedItem>,
     pub reward_items: Vec<serde_json::Value>,
+}
+
+/// 按类型和 ID 合并，保留首次出现的顺序。
+pub fn merge_item(dst: &mut Vec<GrantedItem>, item: GrantedItem) {
+    if let Some(existing) = dst.iter_mut().find(|d| d.id == item.id && d.ty == item.ty) {
+        existing.count = existing.count.saturating_add(item.count);
+    } else {
+        dst.push(item);
+    }
+}
+
+/// 合并两组响应条目。
+pub fn merge_items(dst: &mut Vec<GrantedItem>, src: Vec<GrantedItem>) {
+    for item in src {
+        merge_item(dst, item);
+    }
 }
