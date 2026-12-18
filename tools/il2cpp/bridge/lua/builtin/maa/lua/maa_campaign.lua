@@ -127,6 +127,14 @@ function R:tickInner(context)
       return
     end
     if self:acceptResult(context) then return end
+    -- The native controller can finish before the settlement view is mounted.
+    -- This is only a bounded wait for the same battle, never a result receipt.
+    if context.screen=='battle_ending' and self.runBattleId~=nil and context.battleId==self.runBattleId
+      and context.stageId==self.selection.stageId then
+      if self.phase~='await_result' then self:change('await_result',context.clock) end
+      if context.clock-self.phaseStarted>90 then error('等待原生结算超时',0) end
+      return
+    end
     if self.missingBattleAt and context.clock-self.missingBattleAt>90 then error('战斗／结算状态持续不可读，等待超时',0) end
     if context.screen=='battle' then
       if self.runToken and context.battleToken~=nil and context.battleToken~=self.runToken then error('当前战斗已被替换',0) end

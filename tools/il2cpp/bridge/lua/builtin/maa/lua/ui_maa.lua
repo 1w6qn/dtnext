@@ -91,6 +91,8 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     local names={searching='在线找作业',empty='尚未导入',ready='就绪',running='执行中',paused='已暂停',completed='已完成',stopped='已停止',error='执行异常'}
     local index=math.max(0,math.floor(tonumber(cache.index) or 0))
     local total=math.max(0,math.floor(tonumber(cache.total) or 0))
+    -- The runner's cursor may point one step beyond the final action.
+    index=math.min(index,total)
     local phases={navigate='选关',formation='编队',start='开战',battle='战斗',await_result='等待结算',settle='结算',loading='加载'}
     local currentPhase=cache.campaign and cache.campaignPhase or cache.phase
     local phase=compact(phases[currentPhase] or currentPhase or '',48):gsub('<','‹'):gsub('>','›')
