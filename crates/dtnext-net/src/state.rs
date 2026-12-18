@@ -257,12 +257,7 @@ impl ServerState {
     pub(crate) fn autochess_address(&self, request_host: &str) -> Option<String> {
         let (port, host) = self.autochess.as_ref()?;
         let host = host.as_deref().unwrap_or(request_host);
-        if host.is_empty() || host.len() > 253
-            || !host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-        {
-            return None;
-        }
-        Some(format!("{host}:{port}"))
+        crate::gateway_address::hostname(host, *port)
     }
 
     pub(crate) fn autochess_uid_is_valid(&self, uid: &str) -> bool {

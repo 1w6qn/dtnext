@@ -7,6 +7,7 @@ mod bindings;
 pub mod capture;
 pub mod enemy_duel;
 mod gallery;
+mod gateway_address;
 pub mod multiplay;
 mod multiplay_client_logs;
 pub mod multiplay_v3;

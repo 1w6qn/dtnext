@@ -5,7 +5,6 @@ mod wire;
 
 use std::collections::BTreeMap;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -142,24 +141,7 @@ impl Gateway {
     }
 
     pub(crate) fn address(&self, request_host: &str) -> Option<String> {
-        let (port, host) = self.address.as_ref()?;
-        let host = host.as_deref().unwrap_or(request_host);
-        if let Ok(ip) = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<IpAddr>()
-        {
-            return Some(SocketAddr::new(ip, *port).to_string());
-        }
-        if host.is_empty()
-            || host.len() > 253
-            || !host
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-        {
-            return None;
-        }
-        Some(format!("{host}:{port}"))
+        crate::gateway_address::resolve(self.address.as_ref()?, request_host)
     }
 
     fn worker(&self) -> io::Result<&mpsc::Sender<Job>> {

@@ -3,7 +3,6 @@ mod wire;
 
 use std::collections::BTreeMap;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -67,21 +66,7 @@ impl Gateway {
     }
 
     pub(crate) fn address(&self, request_host: &str) -> Option<String> {
-        let (port, host) = self.address.as_ref()?;
-        let host = host.as_deref().unwrap_or(request_host);
-        let ip = host.trim_start_matches('[').trim_end_matches(']');
-        if let Ok(ip) = ip.parse::<IpAddr>() {
-            return Some(SocketAddr::new(ip, *port).to_string());
-        }
-        if host.is_empty()
-            || host.len() > 253
-            || !host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        {
-            return None;
-        }
-        Some(format!("{host}:{port}"))
+        crate::gateway_address::resolve(self.address.as_ref()?, request_host)
     }
 
     fn rooms(&self) -> MutexGuard<'_, BTreeMap<String, Room>> {
