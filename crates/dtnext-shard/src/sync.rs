@@ -114,6 +114,7 @@ impl ShardWorker {
             dtnext_rules::clue::refresh_received_clue_day(state, ts)?;
             let mut messages = Vec::new();
             if matches!(kind, AccountSync::Data { .. }) {
+                dtnext_rules::settings::initialize_building_assist_slots(state)?;
                 player.sync_cache.refresh_recal_rune(state, &resources.recal_rune, ts)?;
                 if let Some(package) = package {
                     dtnext_rules::activity_checkin::refresh(state, package, ts,

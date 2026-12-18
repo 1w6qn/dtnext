@@ -590,7 +590,7 @@ const MINIMAL_SAVE: &str = r#"{
     "2":{"squadId":"2","name":"","slots":[null,null,null,null,null,null,null,null,null,null,null,null]},
     "3":{"squadId":"3","name":"","slots":[null,null,null,null,null,null,null,null,null,null,null,null]}
   } },
-  "building": { "status": {}, "chars": {}, "roomSlots": {}, "rooms": {}, "furniture": {} },
+  "building": { "status": {}, "chars": {}, "roomSlots": {}, "rooms": {}, "furniture": {}, "assist": [-1, -1, -1, -1, -1] },
   "pushFlags": { "hasGifts": 0, "hasFriendRequest": 0, "hasClues": 0, "hasFreeLevelGP": 0, "status": 0 },
   "homeTheme": { "selected": "default", "themes": {} },
   "background": { "selected": "bg_black", "bgs": {} }
