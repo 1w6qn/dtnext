@@ -102,10 +102,9 @@ pub(crate) fn player_stage_open(
     stage: &str,
     now: i64,
 ) -> bool {
-    !stage_belongs(stage)
-        || (entry_unlocked(state)
-            && (!retro_stage(package, stage, now)
-                || retro::block_open(state, RETRO)))
+    sidestory::player_stage_open(
+        state, stage_belongs(stage), entry_unlocked, || retro_stage(package, stage, now), RETRO,
+    )
 }
 
 pub(crate) fn seed_stage_entries(

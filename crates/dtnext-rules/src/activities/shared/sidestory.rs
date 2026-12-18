@@ -17,6 +17,17 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use dtnext_data::Package;
 
+pub(in crate::activities) fn player_stage_open(
+    state: &mut PlayerState,
+    belongs: bool,
+    entry_unlocked: fn(&mut PlayerState) -> bool,
+    retro_stage: impl FnOnce() -> bool,
+    retro_id: &str,
+) -> bool {
+    !belongs || (entry_unlocked(state)
+        && (!retro_stage() || dtnext_rules_core::activity::retro::block_open(state, retro_id)))
+}
+
 /// 固定商店按代币和商店 ID 双向查找，故事集的钱包仍由内容包动态构造。
 pub(crate) struct SideStory {
     pub kind: BattleStage,
