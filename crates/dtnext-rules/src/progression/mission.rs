@@ -107,6 +107,18 @@ pub(crate) fn refresh_with_operators(
     Ok(touched)
 }
 
+pub(crate) fn on_newcomer_voucher_exchange(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    store: &str,
+) -> Result<(), RuleError> {
+    if guide_v3::VOUCHER_STORES.contains(&store) {
+        guide_v3::refresh(state, pkg, now)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn on_newcomer_unlock(
     state: &mut PlayerState,
     pkg: &Package,

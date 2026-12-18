@@ -808,10 +808,11 @@ fn record_voucher_mission(
     store: &str,
     cost: i64,
 ) -> Result<(), RuleError> {
-    if cost > 0 && matches!(store, "LS" | "HS" | "ES") {
-        if let Some(pkg) = package {
+    if let Some(pkg) = package.filter(|_| cost > 0) {
+        if matches!(store, "LS" | "HS" | "ES") {
             dtnext_rules_core::mission::on_shop_purchase(state, pkg, now, store, 0)?;
         }
+        crate::mission::on_newcomer_voucher_exchange(state, pkg, now, store)?;
     }
     Ok(())
 }

@@ -159,8 +159,10 @@ fn resource_done(state: &mut PlayerState, package: &Package, description: &str) 
     })
 }
 
+pub(super) const VOUCHER_STORES: [&str; 4] = ["LS", "HS", "CLASSIC", "ES"];
+
 fn exchange_done(state: &mut PlayerState) -> bool {
-    ["LS", "HS", "CLASSIC", "ES"].iter().any(|store| {
+    VOUCHER_STORES.iter().any(|store| {
         state
             .get(&["shop", store, "info"])
             .as_ref()
