@@ -58,7 +58,7 @@ pub fn clear_stale_team(state: &mut PlayerState, activity: &str) -> Result<(), R
 pub(in crate::multiplayer) fn has_entry_clear(state: &mut PlayerState) -> bool {
     // 通关包括 PASS（二星）和 COMPLETE（三星）。
     state.get_i64(&["dungeon", "stages", "main_01-10", "state"])
-        .is_some_and(|rank| rank > crate::battle::FAIL_STATE)
+        .is_some_and(|rank| rank > dtnext_rules_core::stage::FAIL_STATE)
 }
 
 pub fn check_entry(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {

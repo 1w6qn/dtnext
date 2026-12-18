@@ -4,7 +4,7 @@ use crate::activities::shared::currency::credit_shop_coin;
 
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
-use crate::battle::{StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use crate::{RewardBundle, RuleError};
 
 use super::{content, ORIGINAL, RERUN, TYPE};

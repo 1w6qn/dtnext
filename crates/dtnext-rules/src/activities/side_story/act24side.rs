@@ -61,7 +61,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                         && !state.contains(&["dungeon", "stages", stage])
                         && stage_open(package, stage, now) == Some(true)
                     {
-                        crate::combat::stage_progress::scan_unlock_chain(state, package, anchor, rank, now)?;
+                        crate::activities::shared::stages::scan_unlock_chain(state, package, anchor, rank, now)?;
                     }
                 }
             }
@@ -323,7 +323,7 @@ pub fn alchemy(
         if weight == 0 {
             break;
         }
-        let roll = crate::battle::seeded_stage_drop(seed, gacha_box, index) % weight;
+        let roll = dtnext_rules_core::random::seeded_stage_drop(seed, gacha_box, index) % weight;
         let selected = weights
             .scan(0u64, |sum, weight| {
                 *sum = sum.saturating_add(weight);
@@ -414,7 +414,7 @@ pub(crate) fn grant_activity_item(
             state.set_i64(&["activity", TYPE, COLLAB_SEQUEL, "unlockItemMap", &reward.id], 1)?;
             let rank = stage_rank(state, "act50side_08");
             if rank >= 2 {
-                crate::combat::stage_progress::scan_unlock_chain(state, package, "act50side_08", rank, now)?;
+                crate::activities::shared::stages::scan_unlock_chain(state, package, "act50side_08", rank, now)?;
             }
             return Ok(true);
         }

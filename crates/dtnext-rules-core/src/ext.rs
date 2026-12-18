@@ -80,3 +80,8 @@ pub fn ext_object_keys(state: &mut PlayerState, path: &[&str]) -> Vec<String> {
         _ => Vec::new(),
     }
 }
+
+pub const PENDING_BATTLE: &str = "pendingBattle";
+
+/// 最近一次开战凭证（不随结算删除）：battleId → stageId 的反查来源。
+pub const LAST_BATTLE: &str = "lastBattle";

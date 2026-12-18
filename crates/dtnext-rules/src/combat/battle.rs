@@ -7,23 +7,18 @@
 
 use std::collections::BTreeSet;
 
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::report::{battle_stats_payload, merge_activity_battle_stats, report_fields};
-use dtnext_rules_core::tables::{RETRO_TABLE, RETRO_STAGE_LIST};
-use dtnext_rules_core::reward::{item_type_name, RewardBundle};
+use dtnext_data::Package;
+use dtnext_rules_core::report::report_fields;
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
 use super::stage_progress;
-pub(crate) use super::stage_progress::stage_conditions_satisfied;
-pub use super::stage_progress::UNLOCK_RANK_ENUM;
-use crate::act20side::{self, battle as cart};
-use crate::act27side::event as volcano;
-use crate::act32side::{self, battle as crystal_arrow};
+pub(crate) use dtnext_rules_core::stage::stage_conditions_satisfied;
+pub use dtnext_rules_core::stage::{paradox_meta, resolve_stage, UNLOCK_RANK_ENUM};
+pub use dtnext_rules_core::squad::squad_char_stats;
+use crate::act32side;
 use crate::act3d0::battle as obsidian;
-use crate::act46side::battle as snow_mountain;
-use crate::activities::shared::{battle::{BattleReport, BattleStage}, sidestory::SideStory};
-use crate::activity_checkin::year5;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::grant_rewards;
 use crate::item::grant_ap;
@@ -32,11 +27,11 @@ use crate::{GrantedItem, RuleError};
 mod stage;
 mod start;
 mod replay;
-pub use stage::{paradox_meta, resolve_stage, squad_char_stats, stage_not_open_yet};
-pub(crate) use stage::{
-    common_stage_prerequisites, resolve_player_stage_at, resolve_stage_at, stage_record_at,
+pub use crate::activities::shared::stages::stage_not_open_yet;
+pub(crate) use crate::activities::shared::stages::{
+    resolve_player_stage_at, resolve_stage_at, stage_record_at,
 };
-use stage::{resolve_obsidian_stage, stage_from_record, stage_start_cond};
+use stage::stage_start_cond;
 pub use start::{
     BattleStartOptions, MiniBattleStart, battle_start, battle_start_replay, campaign_battle_start,
     paradox_battle_start, six_star_battle_start,
@@ -82,83 +77,13 @@ pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, HANDBOOK_CLASS, HANDBOOK_STA
 /// 手册解锁条件枚举名（`HandbookUnlockParam.UnlockType` → AWAKE / FAVOR / ...）。
 pub use dtnext_rules_core::tables::DATA_UNLOCK_TYPE_ENUM;
 /// 玩家存档分区；战斗凭证/回放等附加键落在服务端专用分区 `dnExt`（见 crate::ext）。
-pub const DUNGEON: &str = "dungeon";
-pub const PENDING_BATTLE: &str = "pendingBattle";
-/// 金币（4001 GOLD）与剿灭合成玉（4003 DIAMOND_SHD）。
-pub const GOLD_ID: &str = "4001";
-pub const GOLD_TYPE: &str = "GOLD";
+pub use dtnext_rules_core::stage::DUNGEON;
+pub use dtnext_rules_core::ext::PENDING_BATTLE;
+pub use dtnext_rules_core::item::{GOLD_ID, GOLD_TYPE};
 pub const CAMPAIGN_DIAMOND_ID: &str = "4003";
 pub const CAMPAIGN_DIAMOND_TYPE: &str = "DIAMOND_SHD";
-/// 关卡 state：1 = 已尝试/失败过，2 = 通关（二星），3 = 三星通关（真实存档实证）。
-///
-/// 与客户端 `Torappu.PlayerStageState` 枚举一一对应：UNLOCKED=0 / PLAYED=1 / PASS=2 /
-/// COMPLETE=3（CS 反编译只有 4 个成员，不存在 4）。参考实现里「completeState==4」的分支
-/// 没有任何枚举/数据依据，本仓不落 4。
-pub const FAIL_STATE: i64 = 1;
-pub const COMPLETE_STATE: i64 = 3;
-/// 首通奖励的掉落类型（DisplayDetailRewards.DropType）。
-const FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
-
-/// 关卡静态配置的窄视图。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct StandardBattleStage {
-    pub stage_id: String,
-    pub zone_id: String,
-    pub ap_cost: i64,
-    pub ap_fail_return: i64,
-    pub exp_gain: i64,
-    pub gold_gain: i64,
-    pub pass_favor: i64,
-    pub complete_favor: i64,
-    pub practice_ticket_cost: i64,
-    /// 推荐战力（`StageData.DangerLevel`，如 "精英2 LV.30"；"-" 表示无提示）。
-    pub danger_level: String,
-    pub first_rewards: Vec<RewardBundle>,
-    /// 普通/特殊/额外掉落（DisplayDetailRewards 的 DropType 2/3/4；首通 dt1/8 见 first_rewards）。
-    pub drop_entries: Vec<StageDropEntry>,
-    /// 关卡解锁条件（StageData.UnlockCondition：{StageId, CompleteState} 列表）：
-    /// 要求 dungeon.stages[stageId].state >= completeState 才能开战。
-    pub unlock_conditions: Vec<(String, i64)>,
-}
-
-/// DisplayDetailRewards 的一条可结算掉落（DropType NORMAL/SPECIAL/ADDITIONAL）。
-///
-/// 内容包只给 Type/Id/DropType/OccPercent 四个字段（不提供数量），因此每命中一次发 1 件；
-/// 概率桶口径见 `drop_chance`（社区参考实现反推，非官服证据；见 tmp/s153/NOTES.md）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct StageDropEntry {
-    pub drop_type: i64,
-    pub occ_percent: i64,
-    pub item_id: String,
-    pub item_type: String,
-}
-
-/// 干员密录（悖论模拟）关卡的手册元数据。
-///
-/// `mem_` 前缀关卡不在 `stage_table.Stages`，只在
-/// `handbook_info_table.HandbookStageData` 里收录；结算时手册还提供首通奖励
-/// （`RewardItem`，如 4003 合成玉 200）与进度落点（`troop.addon.<charId>.stage`）。
-#[derive(Debug, Clone, Default)]
-pub struct ParadoxMeta {
-    pub char_id: String,
-    pub stage_id: String,
-    pub zone_id: String,
-    pub level_id: String,
-    pub rewards: Vec<RewardBundle>,
-    /// 手册解锁条件 `UnlockParam[AWAKE].UnlockParam1`（精英化阶段；0 = 无此条件）。
-    pub unlock_phase: i64,
-    /// 手册解锁条件 `UnlockParam[AWAKE].UnlockParam2`（等级）。
-    pub unlock_level: i64,
-    /// `StageGetTime`：手册关卡开放时间戳（0 = 不限制）。
-    pub unlock_ts: i64,
-}
-
-impl StandardBattleStage {
-    /// 剿灭关判定：关卡 id 或区域 id 以 camp 开头（StageType 字段常为 null，不依赖它）。
-    pub fn is_campaign(&self) -> bool {
-        self.stage_id.starts_with("camp_") || self.zone_id.starts_with("camp")
-    }
-}
+pub use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE, ParadoxMeta, StageDropEntry, StandardBattleStage};
+pub(crate) use dtnext_rules_core::random::seeded_stage_drop;
 
 /// battleStart 结果（battleId 由 shard 生成；被拒时为空串）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -275,8 +200,6 @@ pub struct StartWrites<'a> {
     pub escort_task: Option<&'a str>,
 }
 
-// 存档小工具（dungeon 分区整对象读改写，与 campaign/tower 同口径）
-
 /// OccurPercent 档位 → 命中百分比。
 ///
 /// 枚举本身只给「频度词」（ALWAYS/ALMOST/USUAL/OFTEN/SOMETIMES/NEVER），具体数值取社区参考
@@ -303,23 +226,11 @@ fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
     }
 }
 
-/// 单条掉落的确定性随机值。
-///
-/// 种子 = battleId（每次开战唯一）+ stageId + 条目序号；同一场战斗内可复现，跨战斗随机。
-pub(crate) fn seeded_stage_drop(battle_id: &str, stage_id: &str, index: usize) -> u64 {
-    let index_bytes = (index as u64).to_le_bytes();
-    let mut state: u64 = 0xcbf2_9ce4_8422_2325;
-    crate::random::fnv1a_add(&mut state, battle_id.as_bytes());
-    crate::random::fnv1a_add(&mut state, stage_id.as_bytes());
-    crate::random::fnv1a_add(&mut state, &index_bytes);
-    crate::random::mix64(state)
-}
-
 /// 掷一关的 dt2/3/4 掉落，返回（普通, 特殊, 额外, 家具）四组待发放奖励。
 fn roll_stage_drops(
     stage: &StandardBattleStage,
     battle_id: &str,
-    rank: i64,
+    material_count: impl Fn(&str, u64) -> Option<i64>,
 ) -> (
     Vec<RewardBundle>,
     Vec<RewardBundle>,
@@ -330,11 +241,10 @@ fn roll_stage_drops(
     let mut unusual = Vec::new();
     let mut additional = Vec::new();
     let mut furniture = Vec::new();
-    let crystal_arrow_materials = rank == COMPLETE_STATE && act32side::stage_belongs(&stage.stage_id);
     for (index, entry) in stage.drop_entries.iter().enumerate() {
         let roll = seeded_stage_drop(battle_id, &stage.stage_id, index);
-        let count = if crystal_arrow_materials && entry.drop_type == 2 {
-            crystal_arrow::material_count(&stage.stage_id, &entry.item_id, roll)
+        let count = if entry.drop_type == 2 {
+            material_count(&entry.item_id, roll)
         } else {
             None
         }
@@ -365,123 +275,6 @@ fn write_pending_battle(state: &mut PlayerState, pending: &Value) -> Result<(), 
     let notices = continuous::outstanding_notices(state)?;
     crate::system_push::enqueue_messages(state, notices)?;
     ext_set(state, &["battle", PENDING_BATTLE], pending.clone())?;
-    Ok(())
-}
-
-/// 出战编队干员实例 ID（请求格式：`{ slots: [{ charInstId }] }`）。
-/// 有序去重，历史重复槽位也只能累计一次信赖。
-pub(crate) fn squad_inst_ids(squad: &Value) -> Vec<i64> {
-    let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    slots
-        .iter()
-        .filter_map(|slot| slot.get("charInstId").and_then(Value::as_i64))
-        .filter(|id| *id > 0)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_battle_favor(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    activities: &activity::Activities<'_>,
-    started_at: i64,
-    stage: &str,
-    squad: &Value,
-    gain: i64,
-    obsidian_bonus: &[i64],
-    boosted_chars: &[&str],
-    mainline_bp: Option<&crate::mainline_bp::BattleBonus>,
-    main_buff: Option<&crate::mission::main_buff::FavorBonus>,
-    mainss_favored: &[&str],
-) -> Result<(), RuleError> {
-    if gain <= 0 {
-        return Ok(());
-    }
-    let cap = package.map(dtnext_rules_core::character::load_max_favor);
-    let story = SideStory::for_stage(stage);
-    let has_event_bonus = crate::act11d0::stage_belongs(stage)
-        || crate::act19side::stage_belongs(stage)
-        || act20side::stage_belongs(stage)
-        || crate::act21side::stage_belongs(stage)
-        || crate::interlock::stage_belongs(stage)
-        || crate::act25side::content::stage_belongs(stage)
-        || crate::act29side::stage_belongs(stage)
-        || act32side::stage_belongs(stage)
-        || crate::act36side::is_stage(stage)
-        || crate::act38side::stage_belongs(stage)
-        || activities.gunsmith.is_some()
-        || crate::act44side::stage_belongs(stage)
-        || crate::act45side::stage_belongs(stage)
-        || snow_mountain::stage_belongs(stage)
-        || story.is_some();
-    for inst in squad_inst_ids(squad) {
-        let mut points = gain as f64;
-        if obsidian_bonus.contains(&inst) {
-            points *= 1.5;
-        }
-        let inst = inst.to_string();
-        if let Some(package) = package.filter(|_| has_event_bonus) {
-            if let Some(char_id) = state.get_str(&["troop", "chars", &inst, "charId"]) {
-                if crate::act11d0::stage_belongs(stage) {
-                    points = crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain);
-                } else if crate::act21side::stage_belongs(stage) {
-                    points = crate::act21side::economy::favor_gain(package, stage, started_at, &char_id, gain);
-                } else if crate::act25side::content::stage_belongs(stage)
-                    || crate::act45side::stage_belongs(stage)
-                {
-                    let bonus = if crate::act45side::stage_belongs(stage) {
-                        crate::act45side::favor_bonus(package, started_at, &char_id)
-                    } else {
-                        crate::act25side::content::favor_bonus(package, started_at, &char_id)
-                    };
-                    if bonus {
-                        points *= 1.5;
-                    }
-                } else if let Some(gunsmith) = &activities.gunsmith {
-                    if gunsmith.favor_bonus(&char_id) {
-                        points *= 1.5;
-                    }
-                } else if cart::favor_bonus(package, stage, started_at, &char_id)
-                    || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
-                    || crate::act19side::favor_bonus(package, stage, started_at, &char_id)
-                    || crate::interlock::favor_bonus(package, stage, started_at, &char_id)
-                    || crystal_arrow::favor_bonus(package, stage, started_at, &char_id)
-                    || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
-                    || crate::act38side::favor_bonus(package, stage, started_at, &char_id)
-                    || crate::act44side::favor_bonus(package, stage, started_at, &char_id)
-                    || snow_mountain::favor_bonus(package, stage, started_at, &char_id)
-                    || story.is_some_and(|story| (story.favor_bonus)(package, stage, started_at, &char_id))
-                {
-                    points *= 1.5;
-                }
-            }
-        }
-        if !boosted_chars.is_empty()
-            && state
-                .get_str(&["troop", "chars", &inst, "charId"])
-                .is_some_and(|id| boosted_chars.contains(&id.as_str()))
-        {
-            points *= 1.5;
-        }
-        if !mainss_favored.is_empty()
-            && state.get_str(&["troop", "chars", &inst, "charId"])
-                .is_some_and(|id| mainss_favored.contains(&id.as_str()))
-        {
-            points *= 1.5;
-        }
-        if mainline_bp.is_some() || main_buff.is_some() {
-            if let Some(char_id) = state.get_str(&["troop", "chars", &inst, "charId"]) {
-                let percent = mainline_bp.map_or(0, |bonus| bonus.favor_percent(&char_id))
-                    + main_buff.map_or(0, |bonus| bonus.percent(&char_id));
-                points *= 1.0 + percent as f64 / 100.0;
-            }
-        }
-        crate::progression::favor::add_points(state, package, &inst, points, cap)?;
-    }
     Ok(())
 }
 
@@ -668,36 +461,6 @@ pub fn paradox_battle_finish(
     battle_finish(state, package, now, data)
 }
 
-/// 失败结算把本关敌人写进 `dexNav.enemy.stage[stageId]`（参考实现失败分支）。
-pub(crate) fn write_dex_enemy(
-    state: &mut PlayerState,
-    stage_id: &str,
-    enemies: Vec<Value>,
-) -> Result<(), RuleError> {
-    let mut dex = match state.get(&["dexNav"]) {
-        Some(value) if value.is_object() => value,
-        _ => json!({}),
-    };
-    let dex_map = dex.as_object_mut().expect("dex object");
-    if !dex_map.get("enemy").map(Value::is_object).unwrap_or(false) {
-        dex_map.insert("enemy".to_string(), json!({ "enemies": {}, "stage": {} }));
-    }
-    let enemy = dex_map
-        .get_mut("enemy")
-        .and_then(Value::as_object_mut)
-        .expect("enemy object");
-    if !enemy.get("stage").map(Value::is_object).unwrap_or(false) {
-        enemy.insert("stage".to_string(), json!({}));
-    }
-    let stages = enemy
-        .get_mut("stage")
-        .and_then(Value::as_object_mut)
-        .expect("enemy stage object");
-    stages.insert(stage_id.to_string(), Value::Array(enemies));
-    state.set_value(&["dexNav"], dex)?;
-    Ok(())
-}
-
 /// 演习也可能把未通关关卡标为 FAIL；敌情以历次正式尝试的实际遭遇为准。
 fn record_failed_encounters(
     state: &mut PlayerState,
@@ -719,7 +482,7 @@ fn record_failed_encounters(
         .collect();
     if !added.is_empty() {
         recorded.extend(added.iter().cloned().map(Value::String));
-        write_dex_enemy(state, stage_id, recorded)?;
+        dtnext_rules_core::stage::write_dex_enemy(state, stage_id, recorded)?;
     }
     Ok(added)
 }
@@ -818,86 +581,18 @@ fn battle_finish_checked(
             "当前内容与开战版本不同，未结算或发奖。请恢复开战时的资源和自定义内容，再提交本场。",
         ));
     }
-    if crate::boss_rush::stage_belongs(package, &stage_id)
-        || crate::act_dp::stage_belongs(package, &stage_id)
-        || crate::football::stage_belongs(package, &stage_id)
-        || crate::act42d0::stage_belongs(package, &stage_id)
-    {
+    if activity::requires_special_entry(package, &stage_id) {
         return Ok(empty);
     }
-    let act24_id = pending
-        .get("act24side")
-        .and_then(|value| value.get("activityId"))
-        .and_then(Value::as_str);
-    let activity_stage = BattleStage::classify(&stage_id);
-    let terra_battle = activity_stage == BattleStage::Act36Side;
-    let brawl_battle = activity_stage == BattleStage::Act5d0;
-    let dorothy_battle = activity_stage == BattleStage::Act19Side;
-    let mainss_activity = crate::mainss::activity_for_stage(package, &stage_id);
-    let crystal_arrow_battle = activity_stage == BattleStage::Act32Side;
-    let arkodc_battle = activity_stage == BattleStage::ArkOdc;
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
     let settlement_policy = policy::for_settlement(package, &pending, started_at)?;
-    let act9d0_retro = pending["act9d0Retro"].as_bool() == Some(true);
-    let default_battle = !act9d0_retro
-        && crate::default_activity::stage_open(package, &stage_id, started_at) == Some(true);
-    let act9d0_edition = (!act9d0_retro && !default_battle)
-        .then(|| crate::act9d0::edition_for_stage(package, &stage_id, started_at))
-        .flatten()
-        .filter(|id| !crate::act9d0::custom_edition(id));
-    let mut interlock = if crate::interlock::stage_belongs(&stage_id) {
-        let Some(settlement) = crate::interlock::Settlement::read(
-            package, &pending, &stage_id, started_at, now,
-        ) else {
-            return Ok(empty);
-        };
-        Some(settlement)
-    } else {
-        None
-    };
-    if crystal_arrow_battle && !crystal_arrow::stage_open(package, &stage_id, started_at) {
+    let Some(mut activities) = activity::Activities::from_pending(
+        package, &pending, &stage_id, started_at, now,
+    ) else {
         return Ok(empty);
-    }
-    if crate::arkodc::stage_belongs(&stage_id)
-        && (!arkodc_battle || !crate::arkodc::stage_open(package, &stage_id, started_at)
-            || !crate::arkodc::rewarding(package, now))
-    {
-        return Ok(empty);
-    }
-    let act27_id = volcano::stage_belongs(&stage_id)
-        .then(|| volcano::edition(package, started_at, false))
-        .flatten();
-    let report_policy = if act27_id.is_some() || act9d0_edition.is_some() || default_battle {
-        BattleReport::MergeStatsAndKills
-    } else {
-        activity_stage.report()
     };
-    if report_policy != BattleReport::Standard
-        || act24_id.is_some()
-        || crate::quest::zone_mission_id(&stage_id).is_some()
-        || mainss_activity == Some("act4mainss")
-        || interlock.is_some()
-    {
-        merge_activity_battle_stats(&mut report, battle_data);
-    }
-    let kills = if report_policy == BattleReport::MergeStatsAndKills {
-        report_fields(&report).2
-    } else {
-        kills
-    };
-    let obsidian_entry = pending_obsidian(&pending);
-    let stage = if obsidian::is_stage(&stage_id) {
-        let edition = obsidian_entry.map_or(ObsidianEdition::Permanent, |entry| entry.edition);
-        resolve_obsidian_stage(package, &stage_id, edition, started_at).map(|(stage, _)| stage)
-    } else if act9d0_retro {
-        package.record(RETRO_TABLE, RETRO_STAGE_LIST, &stage_id)
-            .map(|row| stage_from_record(package, &stage_id, &row, Some(started_at)))
-    } else if crate::act12side::is_stage(&stage_id) {
-        resolve_stage_at(package, &stage_id, now)
-    } else {
-        resolve_stage_at(package, &stage_id, started_at)
-    };
-    let Some(mut stage) = stage else {
+    let kills = activities.merge_report(&stage_id, &mut report, battle_data, kills);
+    let Some(mut stage) = activities.resolve_stage(&stage_id) else {
         return Ok(empty);
     };
     // New simulation receipts are deliberately not practice and bypass ordinary settlement.
@@ -921,32 +616,14 @@ fn battle_finish_checked(
             ..Default::default()
         });
     }
-    let activities = activity::Activities::from_pending(package, &stage_id, started_at, &pending);
-    if activities.deep_sea.as_ref().is_some_and(|setup| setup.is_retro()) {
-        let Some(row) = package.record(RETRO_TABLE, "StageList", &stage_id) else {
-            return Ok(empty);
-        };
-        stage = stage_from_record(package, &stage_id, &row, Some(started_at));
+    if activities.restore_retro_stage(&stage_id, &mut stage).is_none() {
+        return Ok(empty);
     }
     if stage.is_campaign() != campaign_entry || !(1..=COMPLETE_STATE).contains(&complete_state) {
         return Ok(empty);
     }
-    if crate::act21side::escort_stage(package, &stage_id) {
-        let Some(task_id) = pending.get("escortTask").and_then(Value::as_str) else {
-            return Ok(empty);
-        };
-        ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
-        crate::act21side::complete_escort(
-            state, package, started_at, &stage_id, task_id, complete_state,
-            &report["battleData"]["stats"],
-        )?;
-        return Ok(StandardBattleFinishOutcome {
-            applied: true,
-            changed: true,
-            stage_id: Some(stage_id),
-            complete_state,
-            ..Default::default()
-        });
+    if let Some(outcome) = activities.finish_escort(state, &stage_id, complete_state, &report)? {
+        return Ok(outcome);
     }
     let campaign_kind = pending.get("campaignKind").and_then(Value::as_i64);
     let campaign_gain = if campaign_entry {
@@ -963,10 +640,8 @@ fn battle_finish_checked(
         .get("isPractice")
         .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
         .unwrap_or(false);
-    if let Some(settlement) = &mut interlock {
-        if !is_practice {
-            settlement.configure_trial(&mut stage, complete_state, &report)?;
-        }
+    if !is_practice {
+        activities.configure_trial(&mut stage, complete_state, &report)?;
     }
     let ap_charged = pending
         .get("apCharged")
@@ -1028,24 +703,19 @@ fn battle_finish_checked(
     }
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
     if pending["entry"].as_str() == Some("quest") {
-        let record = if act9d0_retro {
-            package.record(RETRO_TABLE, RETRO_STAGE_LIST, &stage.stage_id)
-        } else {
-            stage_record_at(package, &stage.stage_id, started_at)
-        };
         let eligible = complete_state == COMPLETE_STATE
             && !assist_friend
             && !is_practice
             && multiple.is_none()
             && (!is_replay || auto_replay_cancelled)
-            && record.and_then(|row| row.bool("CanBattleReplay")) == Some(true);
+            && activities.can_replay(&stage.stage_id);
         ext_set(state, &["battle", PENDING_BATTLE, "replaySaveEligible"], json!(eligible))?;
     }
     let mut outcome = StandardBattleFinishOutcome {
         applied: true,
         result: 0,
         stage_id: Some(stage.stage_id.clone()),
-        mainss: mainss_activity.is_some(),
+        mainss: activities.mainss(),
         complete_state,
         is_practice,
         campaign: stage.is_campaign(),
@@ -1090,80 +760,16 @@ fn battle_finish_checked(
         }
         return Ok(outcome);
     }
-    if terra_battle {
-        outcome.act36side_unlock = crate::act36side::record_discoveries(
-            state,
-            package,
-            &stage.stage_id,
-            started_at,
-            &report["battleData"]["stats"],
-        )?;
-    }
-    if act24_id == Some(crate::act24side::COLLAB_SEQUEL) {
-        crate::act24side::record_encounters(state, package, &report["battleData"]["stats"])?;
-    }
-    if act20side::stage_belongs(&stage.stage_id) && act20side::active_id(package, started_at).is_some() {
-        let (_, extra_info, _) = battle_stats_payload(&report);
-        let accessories: Vec<String> = serde_json::from_value(pending["cartParts"].clone()).unwrap_or_default();
-        crate::mission::record_act20side_battle(
-            state, package, started_at,
-            &crate::mission::Act20sideBattle {
-                stage_id: &stage.stage_id, stars: complete_state, kills, clears: i64::from(complete_state >= 2),
-                extra_info: &extra_info, accessories: &accessories,
-            },
-        )?;
-    }
-    if let Some(id) = act27_id {
-        volcano::record_campaign(state, package, id, &stage.stage_id, kills)?;
-    }
-    if crystal_arrow_battle {
-        crystal_arrow::record_campaign(state, package, &stage.stage_id, started_at, kills)?;
-    }
-    if act9d0_edition.is_some() {
-        crate::act9d0::record_campaign(state, package, started_at, now, &stage.stage_id, kills)?;
-    }
-    if arkodc_battle {
-        crate::arkodc::record_campaign(state, package, &stage.stage_id, started_at, kills)?;
-    }
-    crate::mission::on_act3d0_enemy_kills(state, package, now, kills)?;
-    if let Some(entry) = obsidian_entry.filter(|entry| entry.edition == ObsidianEdition::Original) {
-        let refund = if complete_state == FAIL_STATE { entry.ticket_fail_return } else { 0 };
-        crate::mission::on_act3d0_battle(
-            state,
-            package,
-            now,
-            &stage.stage_id,
-            i64::from(complete_state >= 2),
-            entry.ticket_cost - refund,
-        )?;
-    }
-    // 首开和复刻共享关卡 ID；过期战斗可结算关卡，但不能带入另一期的任务和标志物。
-    let dossoles_id = crate::act12side::is_stage(&stage.stage_id)
-        .then(|| crate::act12side::active_id(package, started_at))
-        .flatten()
-        .filter(|id| crate::act12side::active_id(package, now) == Some(*id));
-    let charms: Vec<_> = pending.get("act12Charms")
-        .and_then(Value::as_array)
-        .into_iter().flatten()
-        .filter_map(Value::as_str).map(str::to_owned).collect();
-    let activity_battle = dossoles_id.map(|activity_id| crate::act12side::MissionBattle {
-        activity_id,
-        stage_id: &stage.stage_id,
-        complete_state,
-        kills,
-        charms: &charms,
-        stats: report.get("battleData").and_then(|data| data.get("stats")),
-    });
+    let victory_state = complete_state.clamp(1, COMPLETE_STATE);
+    let mut activity = activities.battle(&stage, &report, &battle_id, victory_state);
+    activity.record_encounters(state, &mut outcome)?;
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
-        let mut refund = if multiple.is_some() || continuous || stage.zone_id == year5::ZONE_ID || outcome.mainss || interlock.is_some() {
-            pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(stage.ap_fail_return)
-        } else {
-            stage.ap_fail_return
-        };
-        if settlement_policy.full_failure_refund && !continuous && interlock.is_none() {
-            refund = ap_charged;
-        }
+        let mut refund = activity.failure_refund(
+            settlement_policy.full_failure_refund && !continuous,
+            ap_charged,
+            multiple.is_some() || continuous,
+        );
         {
             let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
             let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
@@ -1202,35 +808,15 @@ fn battle_finish_checked(
             campaign: false,
             squad: &squad,
         })?;
-        if let Some(entry) = obsidian_entry {
-            outcome.item_return =
-                obsidian::refund_tickets(state, &entry, entry.ticket_fail_return)?;
-        }
-        if let Some(battle) = &activity_battle {
-            crate::act12side::on_battle(state, package, now, battle)?;
-            crate::medal_progress::settle_dossoles_medals(state, package, now)?;
-        }
+        activity.on_failure(state, &mut outcome)?;
         return Ok(outcome);
     }
-    // PlayerBattleRank 和 PlayerStageState 的上限均为 COMPLETE=3。
-    // 写入 4 会让交替提交 3 和 4 的战报重复触发首通奖励。
-    let victory_state = complete_state.clamp(1, COMPLETE_STATE);
     let (exp_scale, gold_scale) = match victory_state {
         COMPLETE_STATE => (1.2, 1.2),
         2 => (1.0, 1.0),
         _ => (0.0, 0.0),
     };
-    let mut first_reward_bundles = stage.first_rewards.clone();
-    let year5_drops = (!campaign_entry && stage.zone_id == year5::ZONE_ID)
-        .then(|| year5::stages::temporary_drops(package, &stage.stage_id, started_at))
-        .flatten();
-    crate::mainss::first_rewards(package, &stage.stage_id, started_at, &mut first_reward_bundles);
-    if dorothy_battle {
-        crate::act19side::hidden::adjust_first_clear_rewards(
-            &stage.stage_id,
-            &mut first_reward_bundles,
-        );
-    }
+    let mut rewards = activity.prepare_rewards(ap_charged);
     outcome.exp_scale = exp_scale;
     outcome.gold_scale = gold_scale;
     outcome.exp_gain = ((stage.exp_gain as f64 * exp_scale).floor() as i64).saturating_mul(runs);
@@ -1244,27 +830,7 @@ fn battle_finish_checked(
         if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
         crate::mission_progress::on_cost_ap(state, package, ap_charged - outcome.ap_fail_return)?;
     }
-    if let Some(settlement) = &interlock {
-        outcome.ap_fail_return = settlement.refund.min(ap_charged);
-        outcome.interlock = settlement.drops.clone();
-        if outcome.ap_fail_return > 0 {
-            grant_ap(state, now, outcome.ap_fail_return)?;
-        }
-        let points = settlement.trial_points();
-        if points > 0 {
-            crate::interlock::grant_points(
-                state,
-                Some(package),
-                now,
-                &RewardBundle::new(crate::interlock::POINT, points, "ACTIVITY_ITEM"),
-            )?;
-        }
-    }
-    let main_buff = if campaign_entry {
-        None
-    } else {
-        crate::mission::main_buff::battle_bonus(state, package, started_at, &stage)
-    };
+    activity.before_progress(state, &mut outcome, &mut rewards)?;
     let state_before = {
         let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
         let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
@@ -1295,84 +861,7 @@ fn battle_finish_checked(
     {
         crate::construction::initialize_first_base(state, package, &stage.stage_id, now)?;
     }
-    if complete_state >= 2 || campaign_entry {
-        outcome.carving_unlock =
-            crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
-    }
-    if complete_state >= 2 {
-        crate::quest::record_zone_mission(state, package, &stage.stage_id, victory_state, &report["battleData"]["stats"])?;
-        crate::act13d5::on_stage_clear(state, package, now, &stage.stage_id)?;
-        crate::act9d0::on_clear(state, package, now, &stage.stage_id)?;
-        if brawl_battle {
-            crate::mission::record_act5d0_battle(
-                state, package, started_at, &stage.stage_id, victory_state,
-                &report["battleData"]["stats"],
-            )?;
-        } else if stage.stage_id == crate::act5d0::MAIN_ENTRY && state_before < 2 {
-            crate::act5d0::refresh(state, package, now)?;
-        }
-        if stage.stage_id == crate::act19side::MAIN_ENTRY && state_before < 2 {
-            crate::act19side::refresh(state, package, now)?;
-        }
-        if dorothy_battle {
-            crate::mission::record_act19side_battle(
-                state, package, started_at, &stage.stage_id, complete_state,
-            )?;
-            crate::act19side::hidden::record_battle(
-                state,
-                package,
-                &stage.stage_id,
-                complete_state,
-                &report["battleData"]["stats"],
-            )?;
-        }
-        outcome.informant_unlock =
-            crate::act44side::refresh(state, package, now, Some(&stage.stage_id))?;
-        outcome.newspaper_unlocks =
-            crate::act55side::refresh(state, package, now, Some(&stage.stage_id))?;
-        outcome.tuning_unlock =
-            crate::act29side::on_battle_clear(state, package, now, &stage.stage_id, state_before)?;
-        if crystal_arrow_battle {
-            outcome.trap_unlocks = crystal_arrow::record_clear(
-                state, package, &stage.stage_id, started_at, complete_state,
-            )?;
-        }
-        if snow_mountain::stage_belongs(&stage.stage_id) {
-            outcome.snow_trap_unlocks = snow_mountain::record_trap_clear(
-                state, package, started_at, &stage.stage_id,
-            )?;
-            crate::mission::record_act46side_battle(
-                state, package, started_at, &stage.stage_id, complete_state,
-            )?;
-        }
-    }
-    if terra_battle {
-        crate::mission::record_act36side_clear(
-            state,
-            package,
-            started_at,
-            &stage.stage_id,
-            complete_state,
-        )?;
-    }
-    if let Some(battle) = &activity_battle {
-        crate::act12side::on_battle(state, package, now, battle)?;
-    }
-    if stage.stage_id == "act20side_tr01" && complete_state >= 2 {
-        act20side::refresh_workshop(state, package, now)?;
-    }
-    if state_before < 2 && complete_state >= 2 && !campaign_entry {
-        act20side::notify_workshop_unlock(state, package, &stage.stage_id, now)?;
-    }
-    if outcome.complete_times_delta > 0 && !campaign_entry {
-        crate::mission::advance_act55side_missions(state, package, started_at, &stage.stage_id)?;
-        outcome.tarot = crate::act54side::battle_clear(
-            state, package, now, started_at, &stage, &battle_id, state_before >= 2,
-        )?;
-        if crate::act54side::stage_belongs(&stage.stage_id) {
-            crate::mission::refresh_act54side_missions(state, package, started_at)?;
-        }
-    }
+    activity.record_progress(state, &mut outcome, state_before)?;
     // 六星关卡推演计分：行动完成时每个词条等级 1 分，重复只补尚未给出的等级；
     // 章节（里程碑组）之间互不继承。剿灭入口不参与。
     if !campaign_entry {
@@ -1388,66 +877,10 @@ fn battle_finish_checked(
     }
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
-        if !act9d0_retro {
-            crate::act9d0::record_participation(state, package, &stage.stage_id, started_at)?;
-        }
-        outcome.mainss |= crate::mainss::on_clear(state, package, &stage.stage_id, started_at, now)?;
-        if mainss_activity == Some("act4mainss") {
-            crate::mainline_clue::record_battle(state, package, &stage.stage_id, &report)?;
-        }
+        activity.before_unlock(state, &mut outcome)?;
         outcome.unlock_stages =
             stage_progress::on_stage_clear(state, package, &stage.stage_id, victory_state, now)?;
-        if stage.stage_id == crate::default_activity::MAIN_ENTRY
-            && crate::default_activity::rewarding(package, now)
-        {
-            crate::default_activity::refresh(state, package, now)?;
-            crate::mission::refresh_default_activity_missions(state, package, now)?;
-        }
-        if arkodc_battle || (stage.stage_id == crate::arkodc::MAIN_STAGE && state_before < 2) {
-            outcome.arkodc_push = crate::arkodc::on_stage_clear(
-                state, package, now, &stage.stage_id, state_before < 2,
-            )?;
-        }
-        outcome.firework_unlocks =
-            crate::act38side::refresh(state, package, now, Some(&stage.stage_id))?;
-        crate::act21side::on_public_stage_clear(state, package, &stage.stage_id, started_at)?;
-        outcome.activity_push.extend(crate::act25side::on_stage_clear(state, package, now, &stage.stage_id)?);
-        if stage.stage_id == act32side::MAIN_ENTRY {
-            act32side::refresh(state, package, now)?;
-        }
-        if stage.stage_id == crate::act36side::MAIN_ENTRY
-            && state_before < 2
-            && crate::act36side::rewarding(package, now)
-        {
-            crate::act36side::refresh(state, package, now)?;
-            outcome.act36side_entered = true;
-        }
-        if crate::act45side::stage_belongs(&stage.stage_id) {
-            crate::mission::record_act45side_battle(state, package, started_at, &stage.stage_id, victory_state)?;
-        } else if stage.stage_id == crate::act45side::MAIN_ENTRY {
-            crate::mission::refresh_act45side_missions(state, package, now)?;
-        }
-        if crate::act45side::stage_belongs(&stage.stage_id) || stage.stage_id == crate::act45side::MAIN_ENTRY {
-            outcome.act45side_push = crate::act45side::refresh(state, package, now)?;
-        }
-    }
-    let act13side_victory = outcome.complete_times_delta > 0
-        && stage.stage_id.starts_with("act13side_")
-        && crate::act13side::playing(package, now)
-        && pending
-            .get("entry")
-            .and_then(Value::as_str)
-            .is_none_or(|entry| entry == "quest");
-    if act13side_victory {
-        crate::act13side::battle::record_win(
-            state,
-            package,
-            now,
-            &stage.stage_id,
-            victory_state,
-            &report["battleData"]["stats"],
-            &squad,
-        )?;
+        activity.after_unlock(state, &mut outcome, state_before)?;
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
@@ -1459,238 +892,7 @@ fn battle_finish_checked(
         });
     }
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
-    let mainline_bp = if !campaign_entry {
-        crate::mainline_bp::settle_battle(
-            state, package, started_at, now, &stage, total_won_ap, victory_state == COMPLETE_STATE,
-        )?
-    } else {
-        crate::mainline_bp::BattleBonus::default()
-    };
-    outcome.mainline_bp = mainline_bp.active;
-    outcome.main_buff = main_buff.is_some();
-    if !campaign_entry && victory_state >= 2 {
-        outcome.main_buff |= crate::mission::main_buff::on_clear(state, package, now, &stage)?;
-    }
-    let mut first_rewards_for_battle = Vec::new();
-    let mut drops = Vec::new();
-    let mut unusual = Vec::new();
-    let mut additional = Vec::new();
-    let mut furniture = Vec::new();
-    for round in 0..runs {
-        let battle_id = if round == 0 { battle_id.clone() } else { format!("{battle_id}:multiple:{round}") };
-        // 额外场次只生成常规掉落；首通候选仍只来自真正的战报。
-        let mut first_reward_bundles = if round == 0 {
-            std::mem::take(&mut first_reward_bundles)
-        } else {
-            Vec::new()
-        };
-        let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, mut furniture_bundles) =
-            if campaign_entry {
-                Default::default()
-            } else if let Some((normal, furniture)) = crate::act19side::drops::roll(
-                package, started_at, &stage.stage_id, &battle_id, victory_state,
-            ) {
-                (normal, Vec::new(), Vec::new(), furniture)
-            } else if let Some((normal, furniture)) = crate::arkodc::roll_drops(
-                package, &stage.stage_id, &battle_id, victory_state,
-            ) {
-                (normal, Vec::new(), Vec::new(), furniture)
-            } else {
-                let observed = if victory_state == COMPLETE_STATE {
-                    drop_patterns::DropPatterns::roll(
-                        drop_patterns, &stage, &battle_id, started_at, &mut outcome.drop_coverage,
-                    )
-                } else {
-                    None
-                };
-                observed.unwrap_or_else(|| roll_stage_drops(&stage, &battle_id, victory_state))
-            };
-        if let Some(drop_info) = year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
-            let (first, regular) = year5::stages::token_rewards(drop_info, ap_charged);
-            if first > 0 {
-                first_reward_bundles.push(RewardBundle::new(year5::COIN_ID, first, "ACTIVITY_ITEM"));
-            }
-            if regular > 0 {
-                unusual_bundles.push(RewardBundle::new(year5::COIN_ID, regular, "ACTIVITY_ITEM"));
-            }
-        }
-        if !campaign_entry {
-            if brawl_battle {
-                crate::act5d0::adjust_drops(
-                    package, started_at, &stage.stage_id, &battle_id, victory_state, &mut drop_bundles,
-                );
-            }
-            if victory_state == COMPLETE_STATE {
-                outcome.mainss |= crate::mainss::repeat_rewards(
-                    state, package, &stage, started_at, ap_charged, &mut unusual_bundles,
-                );
-            }
-            if crate::story_collection::entered(state) {
-                outcome.story_collection |= crate::story_collection::adjust_drops(
-                    package, started_at, &stage, victory_state, ap_charged,
-                    &mut first_reward_bundles, &mut unusual_bundles, &mut additional_bundles,
-                );
-                outcome.story_collection |= crate::story_collection::legacy::adjust_drops(
-                    package, started_at, &stage, victory_state, ap_charged,
-                    &mut first_reward_bundles, &mut unusual_bundles, &mut additional_bundles,
-                );
-            }
-            if stage.stage_id == crate::story_collection::MAIN_ENTRY
-                && crate::story_collection::has_open_rewards(package, now)
-            {
-                crate::story_collection::refresh(state, package, now)?;
-                outcome.story_collection = true;
-            }
-            crate::act38side::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            crate::act44side::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            snow_mountain::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            crate::act13d5::adjust_drops(
-                package,
-                started_at,
-                &stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            if default_battle {
-                crate::default_activity::adjust_drops(
-                    package, started_at, &stage, victory_state,
-                    &mut first_reward_bundles, &mut drop_bundles,
-                );
-            } else if !act9d0_retro {
-                crate::act9d0::adjust_drops(
-                    package, started_at, &stage, victory_state,
-                    &mut first_reward_bundles, &mut drop_bundles,
-                );
-            }
-            crate::act29side::adjust_stage_drops(
-                package, started_at, &stage, victory_state, &battle_id,
-                &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
-            );
-            crystal_arrow::adjust_drops(
-                package, started_at, &stage, victory_state,
-                &mut first_reward_bundles, &mut drop_bundles,
-            );
-            crate::act11d0::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            if dorothy_battle {
-                crate::act19side::adjust_drops(
-                    package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-                );
-            }
-            crate::act12side::adjust_drops(
-                package, dossoles_id, &stage, victory_state, &battle_id,
-                &mut first_reward_bundles, &mut drop_bundles,
-            );
-            crate::act13side::battle::adjust_stage_drops(
-                package,
-                now,
-                &stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            cart::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            crate::act21side::economy::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            crate::act25side::content::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            crate::act45side::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            volcano::adjust_drops(
-                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            if terra_battle {
-                crate::act36side::adjust_drops(
-                    &stage,
-                    victory_state,
-                    &battle_id,
-                    &mut first_reward_bundles,
-                    &mut drop_bundles,
-                );
-            }
-            if let Some(gunsmith) = &activities.gunsmith {
-                gunsmith.adjust_drops(&stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
-            }
-            crate::act54side::adjust_drops(
-                package, started_at, &stage, victory_state, &battle_id,
-                &mut first_reward_bundles, &mut drop_bundles,
-            );
-            if arkodc_battle {
-                crate::arkodc::adjust_drops(
-                    package, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-                );
-            }
-            crate::act55side::adjust_drops(
-                package, started_at, &stage, victory_state, &battle_id,
-                &mut first_reward_bundles, &mut drop_bundles, &mut furniture_bundles,
-            );
-        }
-        if let Some(entry) = obsidian_entry {
-            obsidian::add_drops(
-                entry.edition,
-                &stage.stage_id,
-                victory_state,
-                started_at,
-                (seeded_stage_drop(&battle_id, &stage.stage_id, 0) % 3) as i64 - 1,
-                &mut first_reward_bundles,
-                &mut unusual_bundles,
-            );
-        }
-        if let Some(deep_sea) = &activities.deep_sea {
-            deep_sea.adjust_drops(&stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
-        }
-        if round == 0 {
-            first_rewards_for_battle = first_reward_bundles;
-        }
-        drops.extend(drop_bundles);
-        unusual.extend(unusual_bundles);
-        additional.extend(additional_bundles);
-        furniture.extend(furniture_bundles);
-    }
-    let mut first_reward_bundles = first_rewards_for_battle;
-    let (drop_bundles, mut unusual_bundles, additional_bundles, furniture_bundles) =
-        (drops, unusual, additional, furniture);
-    if outcome.first_clear && act9d0_retro {
-        crate::retro_pass::record_clear(state, package, &stage.stage_id, started_at)?;
-    }
-    if let Some(settlement) = &interlock {
-        settlement.rewards(victory_state, &mut first_reward_bundles, &mut unusual_bundles);
-    }
-    if outcome.first_clear && !first_reward_bundles.is_empty() {
-        outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
-    }
-    if !drop_bundles.is_empty() {
-        outcome.drop_rewards = grant_rewards(state, Some(package), now, &drop_bundles)?;
-        dtnext_rules_core::reward::merge_items(&mut outcome.rewards, outcome.drop_rewards.clone());
-    }
-    if !unusual_bundles.is_empty() {
-        outcome.unusual_rewards = grant_rewards(state, Some(package), now, &unusual_bundles)?;
-    }
-    if mainline_bp.points > 0 {
-        outcome.unusual_rewards.push(crate::mainline_bp::fragment_item(mainline_bp.points));
-    }
-    if !additional_bundles.is_empty() {
-        outcome.additional_rewards = grant_rewards(state, Some(package), now, &additional_bundles)?;
-    }
-    if !furniture_bundles.is_empty() {
-        outcome.furniture_rewards = grant_rewards(state, Some(package), now, &furniture_bundles)?;
-    }
-    if activity_battle.is_some() {
-        crate::medal_progress::settle_dossoles_medals(state, package, now)?;
-    }
+    activity.grant_rewards(state, &mut outcome, &mut rewards, total_won_ap, runs, drop_patterns)?;
     // 「未许之地」起，信赖按净消耗理智发放，不再按通关星级选静态配置。
     // 这里含代理指挥+的实际轮数和剿灭的阶梯退款；全权代理不经过本结算。
     outcome.favor_gain = if settlement_policy.net_ap_favor {
@@ -1704,70 +906,7 @@ fn battle_finish_checked(
             _ => 0,
         }.saturating_mul(runs)
     };
-    let obsidian_favor_bonus: Vec<_> = if let Some(entry) = obsidian_entry.filter(|_| outcome.favor_gain > 0) {
-        squad_inst_ids(&squad)
-            .into_iter()
-            .filter(|inst| {
-                state
-                    .get_str(&["troop", "chars", &inst.to_string(), "charId"])
-                    .is_some_and(|id| obsidian::favor_boost(package, entry.edition, started_at, &id))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let casimir_boost = crate::act13d5::battle_favor(Some(package), started_at, &stage.stage_id);
-    let collection_boost = if !campaign_entry && crate::story_collection::entered(state) {
-        crate::story_collection::battle_favor(Some(package), started_at, &stage.stage_id)
-    } else {
-        Vec::new()
-    };
-    outcome.story_collection |= !collection_boost.is_empty();
-    let year5_favor = if campaign_entry || outcome.campaign {
-        &[][..]
-    } else {
-        year5::favor_bonus(package, &stage.stage_id, started_at)
-    };
-    let boosted_chars = if let Some(id) = act24_id {
-        crate::act24side::favor(id)
-    } else if act27_id.is_some() {
-        volcano::FAVOR.as_slice()
-    } else if activity_battle.is_some() {
-        crate::act12side::FAVOR.as_slice()
-    } else if act13side_victory {
-        crate::act13side::FAVOR_CHARS
-    } else if !year5_favor.is_empty() {
-        year5_favor
-    } else {
-        casimir_boost.as_slice()
-    };
-    let stage_activity_boost = if default_battle {
-        crate::default_activity::battle_favor(package, &stage.stage_id, started_at)
-    } else if act9d0_edition.is_some() {
-        crate::act9d0::battle_favor(package, &stage.stage_id, started_at)
-    } else {
-        Vec::new()
-    };
-    let combined_boost;
-    let boosted_chars = if collection_boost.is_empty() && stage_activity_boost.is_empty() {
-        boosted_chars
-    } else {
-        combined_boost = boosted_chars.iter().copied().chain(collection_boost).chain(stage_activity_boost)
-            .collect::<Vec<_>>();
-        combined_boost.as_slice()
-    };
-    if let Some(deep_sea) = &activities.deep_sea {
-        deep_sea.apply_favor(state, package, &squad, outcome.favor_gain)?;
-    } else {
-        let mainss_favored = crate::mainss::favored(package, &stage, started_at);
-        outcome.mainss |= !mainss_favored.is_empty();
-        apply_battle_favor(
-            state, Some(package), &activities, started_at, &stage.stage_id, &squad, outcome.favor_gain,
-            &obsidian_favor_bonus, boosted_chars, mainline_bp.active.then_some(&mainline_bp),
-            main_buff.as_ref(),
-            mainss_favored,
-        )?;
-    }
+    activity.apply_favor(state, &mut outcome, &rewards)?;
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if let Some((kind, _)) = campaign_gain {
         outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
@@ -1800,17 +939,7 @@ fn battle_finish_checked(
             write_paradox_addon(state, now, &meta, complete_state)?;
         }
     }
-    if outcome.complete_times_delta > 0 && !campaign_entry && !outcome.campaign {
-        let year5_points = year5::record_ap(
-            state,
-            package,
-            started_at,
-            &stage.stage_id,
-            total_won_ap.saturating_sub(outcome.ap_fail_return),
-            pending.get("isRetro").and_then(Value::as_bool) == Some(true),
-        )?;
-        outcome.year5_settled = year5_points || year5_drops.is_some() || !year5_favor.is_empty();
-    }
+    activity.record_ap(state, &mut outcome, total_won_ap)?;
     // 任务进度：关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀事件
     // （语义对齐参考实现 mission/templates/stage.ts 的分支口径）。
     crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, total_won_ap.saturating_sub(outcome.ap_fail_return))?;
@@ -1855,135 +984,8 @@ fn battle_finish_checked(
             enemy_stats,
         )?;
     }
-    // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
-    // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
-    let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
-    if default_battle {
-        crate::mission::record_default_activity_battle(state, package, &mission_ctx)?;
-    }
-    if act9d0_edition.is_some() {
-        crate::mission::record_act9d0_battle(
-            state, package, started_at, &mission_ctx, &extra_info, &enemy_stats,
-        )?;
-    }
-    let granted_battle = activity::GrantedBattle {
-        stage: &stage.stage_id,
-        rank: victory_state,
-        now,
-        squad: &squad,
-        stats: &report["battleData"]["stats"],
-        first_rewards: &outcome.first_rewards,
-        drop_rewards: &outcome.drop_rewards,
-    };
-    if let Some(gunsmith) = &activities.gunsmith {
-        gunsmith.after_grant(state, package, &granted_battle, &mut outcome.activity_push)?;
-    }
-    if crate::act25side::content::stage_belongs(&stage.stage_id) {
-        crate::act25side::settle_battle(
-            state, package, now, &stage.stage_id, complete_state, &report["battleData"]["stats"],
-        )?;
-    }
-    if let Some(id) = act27_id {
-        crate::mission::record_act27side_battle(
-            state, package, id,
-            &crate::mission::Act27sideBattle {
-                stage: &stage.stage_id,
-                rank: victory_state,
-                enemy_stats: &enemy_stats,
-                extra_info: &extra_info,
-            },
-        )?;
-    }
-    if let Some(id) = act24_id {
-        outcome.act24side = crate::act24side::finish_battle(
-            state,
-            package,
-            &crate::act24side::MissionBattle {
-                id,
-                started: started_at,
-                now,
-                stage: &stage.stage_id,
-                battle_id: &battle_id,
-                rank: complete_state,
-                first_clear: outcome.first_clear,
-                enemy_stats: &enemy_stats,
-                extra_info: &extra_info,
-            },
-        )?;
-    }
-    if crate::act21side::stage_belongs(&stage.stage_id) {
-        crate::mission::record_siracusano_battle(
-            state, package, started_at,
-            &crate::mission::SiracusanoBattle {
-                stage: &stage.stage_id,
-                rank: victory_state,
-                enemy_stats: &enemy_stats,
-                extra_info: &extra_info,
-                char_stats: &report["battleData"]["stats"]["charStats"],
-                squad: &squad,
-            },
-        )?;
-        crate::medal_progress::settle_siracusano_medals(state, package, started_at)?;
-    }
-    crate::mission::record_lone_trail_battle(
-        state, package, started_at, &stage.stage_id, victory_state,
-    )?;
-    if crate::act29side::stage_belongs(&stage.stage_id) {
-        crate::mission::record_act29side_battle(
-            state, package, started_at, &stage.stage_id, victory_state, &extra_info,
-        )?;
-    }
-    crate::mission::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state)?;
-    crate::mission::record_firework_battle(state, package, started_at, &stage.stage_id, victory_state)?;
-    if crate::act11d0::stage_belongs(&stage.stage_id) {
-        crate::mission::record_wolumonde_battle(
-            state,
-            package,
-            started_at,
-            &crate::mission::WolumondeBattle {
-                stage: &stage.stage_id,
-                rank: complete_state,
-                kills,
-                squad_size: squad_inst_ids(&squad).len() + usize::from(assist_friend),
-                enemy_stats: &enemy_stats,
-                extra_info: &extra_info,
-            },
-        )?;
-    }
-    if let Some(deep_sea) = &activities.deep_sea {
-        deep_sea.after_grant(
-            state,
-            package,
-            &activity::GrantedBattle { rank: complete_state, ..granted_battle },
-        )?;
-    }
-    let medal_outcome = crate::medal_progress::record_battle_stats(
-        state,
-        package,
-        now,
-        started_at,
-        &crate::medal_progress::BattleMedalStats {
-            stage_id: &stage.stage_id,
-            complete_state,
-            enemy_stats: &enemy_stats,
-            char_stats: &report["battleData"]["stats"]["charStats"],
-            extra_info: &extra_info,
-            total_heal,
-            deepsea_tech: activities.deep_sea.as_ref().and_then(|setup| setup.tech.as_deref()),
-        },
-    )?;
-    outcome.medals = medal_outcome.achieved;
+    activity.after_grant(state, &mut outcome, &mission_ctx)?;
     if complete_state >= 2 {
-        if stage.zone_id == year5::ZONE_ID {
-            outcome.fifth_anniv_settled = crate::fifth_anniv::on_battle_clear(
-                state,
-                package,
-                now,
-                &stage.stage_id,
-                complete_state,
-                &squad,
-            )?;
-        }
         if let Some(stats) = report
             .get("battleData")
             .and_then(|value| value.get("stats"))
@@ -2002,15 +1004,9 @@ fn battle_finish_checked(
             outcome.equip_missions = advances;
         }
     }
-    if let Some(settlement) = &interlock {
-        settlement.on_clear(state, package, now, &pending, &stage_id, &outcome)?;
-    }
+    activity.finish(state, &stage_id, &outcome)?;
     if let Some(count) = multiple {
         outcome.ap_fail_return += (count - runs) * ap_charged;
     }
     Ok(outcome)
-}
-
-fn pending_obsidian(pending: &Value) -> Option<ObsidianBattleEntry> {
-    serde_json::from_value(pending.get("obsidian")?.clone()).ok()
 }

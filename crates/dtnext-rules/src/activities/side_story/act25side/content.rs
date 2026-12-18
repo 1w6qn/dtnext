@@ -6,7 +6,7 @@ use dtnext_state::PlayerState;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
-use crate::battle::StandardBattleStage;
+use dtnext_rules_core::stage::StandardBattleStage;
 
 pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
 

@@ -1,5 +1,6 @@
 //! 规则共用的活动内容、期次与入口查询。
 
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 pub mod window;
@@ -24,4 +25,17 @@ pub fn stage_cleared(state: &mut PlayerState, stage: &str) -> bool {
 
 pub fn halfidle_stage_belongs(stage: &str) -> bool {
     stage.starts_with("act1halfidle_")
+}
+
+pub fn is_boss_rush(package: &Package, id: &str) -> bool {
+    package
+        .record(crate::tables::ACTIVITY_TABLE, crate::tables::ACTIVITY_BASIC_INFO, id)
+        .and_then(|basic| package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?))
+        == Some("BOSS_RUSH")
+}
+
+pub fn boss_rush_stage_belongs(package: &Package, stage: &str) -> bool {
+    stage
+        .split_once('_')
+        .is_some_and(|(id, _)| id.ends_with("bossrush") && is_boss_rush(package, id))
 }

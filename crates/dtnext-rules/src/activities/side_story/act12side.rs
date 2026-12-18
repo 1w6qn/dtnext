@@ -538,13 +538,13 @@ fn unlock_fog(
 ) -> Result<Outcome, RuleError> {
     let (_, row) = battle::fog_config(package, stage_id)
         .ok_or_else(|| RuleError::bad_request("未知的多索雷斯假日隐藏关卡"))?;
-    let stage = crate::battle::resolve_stage(package, stage_id)
+    let stage = dtnext_rules_core::stage::resolve_stage(package, stage_id)
         .filter(|stage| stage_available(state, package, now, stage))
         .ok_or_else(|| RuleError::bad_request("多索雷斯假日隐藏关卡尚未开放"))?;
     if !row
         .str("PreposedStageId")
         .is_some_and(|pre| stage_state(state, pre) >= 2)
-        || !crate::battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
+        || !dtnext_rules_core::stage::stage_conditions_satisfied(state, &stage.unlock_conditions)
     {
         return Err(RuleError::bad_request(
             "多索雷斯假日隐藏关卡的前置条件未达成",

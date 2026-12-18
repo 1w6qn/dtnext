@@ -51,7 +51,7 @@ pub fn on_battle_finish_with_enemy_stats(
 // FBO 省略默认枚举值（主线 StageType 为零），仍按当前内容包解码。
 fn main_boss_kills(pkg: &Package, ctx: &BattleMissionCtx, now: i64, enemies: &Value) -> i64 {
     let Some(rows) = enemies.as_array() else { return 0 };
-    let Some(stage) = crate::battle::stage_record_at(pkg, &ctx.stage_id, now) else { return 0 };
+    let Some(stage) = crate::activities::shared::stages::stage_record_at(pkg, &ctx.stage_id, now) else { return 0 };
     let ty = stage.str("StageType").or_else(|| {
         pkg.enum_name("enum__Torappu_StageType", stage.i64("StageType").unwrap_or_default())
     });
@@ -141,7 +141,7 @@ pub(crate) fn on_collection_battle(
     collection::advance(state, pkg, now, "EnemyKillInAnyStage", battle.kills, |params| {
         params.first().is_some_and(|branch| branch == "0") && battle.rank >= rank_at(params, 2)
     })?;
-    let stage = crate::battle::stage_record_at(pkg, battle.stage_id, battle.started_at);
+    let stage = crate::activities::shared::stages::stage_record_at(pkg, battle.stage_id, battle.started_at);
     let stage_type = stage.as_ref().and_then(|row| {
         row.str("StageType").or_else(|| {
             pkg.enum_name("enum__Torappu_StageType", row.i64("StageType")?)
@@ -159,7 +159,7 @@ pub(crate) fn on_collection_battle(
         })?;
     }
     if matches!(stage_type, Some("MAIN" | "SUB" | "ACTIVITY" | "DAILY")) {
-        let squad_chars = crate::battle::squad_char_stats(state, battle.squad);
+        let squad_chars = dtnext_rules_core::squad::squad_char_stats(state, battle.squad);
         collection::advance(state, pkg, now, "BattleFinishWithChar", 1, |params| {
             params.first().is_some_and(|branch| branch == "0")
                 && params.get(1).is_some_and(|id| squad_chars.iter().any(|(char_id, _, _)| char_id == id))

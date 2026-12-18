@@ -9,8 +9,8 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::activities::shared::sidestory::stage_cleared as passed;
-use crate::battle::activity::GrantedBattle;
-use crate::battle::squad_inst_ids;
+use crate::activities::shared::battle::GrantedBattle;
+use dtnext_rules_core::squad::squad_inst_ids;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
@@ -412,7 +412,7 @@ impl<'a> Battle<'a> {
         if battle.stage == activity.entry && refresh_entry(state, id, &activity, battle.now)? {
             push.push(json!({"path": "act42sideOuterOpen", "payload": {"actId": id}}));
         }
-        if battle.rank != crate::battle::COMPLETE_STATE {
+        if battle.rank != dtnext_rules_core::stage::COMPLETE_STATE {
             return Ok(());
         }
         let Some(tasks) = self.orders

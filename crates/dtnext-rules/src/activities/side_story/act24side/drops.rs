@@ -1,7 +1,7 @@
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::Package;
 
-use crate::battle::seeded_stage_drop;
+use dtnext_rules_core::random::seeded_stage_drop;
 
 use super::content::{Drop, DropKind};
 

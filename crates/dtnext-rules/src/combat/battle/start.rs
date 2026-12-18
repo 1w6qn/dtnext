@@ -1,7 +1,8 @@
-use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use super::*;
+use super::activity::Start as FrozenActivities;
+use super::stage::{owns_paradox_char, power_score_not_enough};
 
-use super::stage::{ap_protect_period, owns_paradox_char, power_score_not_enough};
+mod activity;
 
 fn apply_start(
     state: &mut PlayerState,
@@ -52,13 +53,7 @@ fn apply_start(
             "settled": 0,
         }),
     )?;
-    if let Some(task) = writes.escort_task {
-        ext_set(state, &["battle", PENDING_BATTLE, "escortTask"], json!(task))?;
-    }
-    if let Some(entry) = writes.obsidian_entry {
-        ext_set(state, &["battle", PENDING_BATTLE, "obsidian"], json!(entry))?;
-        obsidian::pay(state, &entry)?;
-    }
+    activity::save_and_pay(state, writes)?;
     if writes.is_practice {
         if writes.practice_cost > 0 {
             dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::PracticeTicket)
@@ -200,11 +195,7 @@ pub(super) fn quest_start(
             if stage.is_campaign() {
                 return Ok(rejected());
             }
-            let record = if options.is_retro && crate::act9d0::uses_shared_stages(package, &stage.stage_id) {
-                package.record(RETRO_TABLE, RETRO_STAGE_LIST, &stage.stage_id)
-            } else {
-                stage_record_at(package, &stage.stage_id, now)
-            };
+            let record = activity::quest_record(package, &stage.stage_id, now, options.is_retro);
             if let Some(record) = record {
                 // 剧情关走独立结算；能否演习/代理由能力字段决定，不能从费用为零推断。
                 if record.bool("IsStoryOnly") == Some(true)
@@ -213,9 +204,7 @@ pub(super) fn quest_start(
                 {
                     return Ok(rejected());
                 }
-                let predefined = record.bool("IsPredefined") == Some(true)
-                    || (!crate::act11d0::stage_belongs(&stage.stage_id)
-                        && record.bool("IsHardPredefined") == Some(true));
+                let predefined = activity::predefined_squad(&stage.stage_id, &record);
                 if !standard_squad_valid(state, squad, predefined) {
                     return Ok(rejected());
                 }
@@ -309,33 +298,24 @@ pub(super) fn battle_fee(
 ) -> BattleFee {
     let entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
     let no_cost = entry.get(DungeonStageField::NoCostCount).unwrap_or(0) == 1;
-    let in_year5_chapter = stage.zone_id == year5::ZONE_ID;
-    // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
-    let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now)
-        && (!in_year5_chapter || entry.get(DungeonStageField::State).unwrap_or(0) < 2);
-    let mainss = crate::mainss::is_stage(package, &stage.stage_id);
-    let full_first_fail_refund = mainss && in_ap_protect_period
-        && entry.get(DungeonStageField::State).unwrap_or(0) < 2;
-    let ap_protected = no_cost
-        || (in_ap_protect_period && !in_year5_chapter && !mainss)
-        || stage.ap_cost == 0
-        || use_practice_ticket;
+    let protection = activity::ap_protection(package, now, stage, &entry);
+    let in_ap_protect_period = protection.in_period;
+    let ap_protected = no_cost || protection.waive_cost || stage.ap_cost == 0 || use_practice_ticket;
     let is_six_star_run = ap_mode == ApMode::SixStar;
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
     let ap_charged = if (ap_protected || is_six_star_run) && !deferred_ap { 0 } else { stage.ap_cost };
     let full_refund = effective_policy.settlement.full_failure_refund && !stage.is_campaign() && !is_interlock;
-    let mut ap_fail_return = stage.ap_fail_return;
-    if full_refund || no_cost || full_first_fail_refund || (in_year5_chapter && in_ap_protect_period) {
-        ap_fail_return = stage.ap_cost;
-    } else if in_year5_chapter {
-        ap_fail_return = ap_fail_return.min(stage.ap_cost.saturating_sub(1));
-    }
+    let mut ap_fail_return = if full_refund || no_cost {
+        stage.ap_cost
+    } else {
+        protection.fail_return
+    };
     if stage.ap_cost == 0 || use_practice_ticket || is_six_star_run {
         ap_fail_return = 0;
     }
     // 参考实现口径：免理智 / 保护期置 1，但 0 理智关与演习不标记保护。
     let is_ap_protect =
-        if (no_cost || (in_ap_protect_period && !mainss) || full_first_fail_refund)
+        if (no_cost || protection.mark_protected)
             && stage.ap_cost > 0 && !use_practice_ticket && !is_six_star_run {
             1
         } else {
@@ -379,58 +359,17 @@ fn battle_start_checked(
         battle_id: String::new(),
         ..Default::default()
     };
-    if requested.is_empty()
-        || (options.is_retro
-            && (act32side::stage_belongs(requested)
-                || SideStory::for_stage(requested).is_some_and(|story| !story.allow_retro)))
-    {
+    if requested.is_empty() || (options.is_retro && !activity::retro_allowed(requested)) {
         return Ok(rejected);
     }
     let Some(package) = package else {
         return Ok(rejected);
     };
-    if options.is_retro && snow_mountain::stage_belongs(requested)
-        && !snow_mountain::retro_stage(package, requested, now)
-    {
-        return Ok(rejected);
-    }
-    let act9d0_retro = crate::act9d0::uses_shared_stages(package, requested)
-        && (options.is_retro || crate::act9d0::retro_stage(package, requested, now));
-    let resolved = if let Some(stage) = interlock_stage {
-        Some((stage, None))
-    } else if act9d0_retro {
-        crate::act9d0::retro_stage(package, requested, now)
-            .then(|| crate::act9d0::retro_id(package, requested, now))
-            .flatten()
-            .filter(|id| crate::retro::flag(state, &["retro", "block", id, "open"]))
-            .and_then(|_| package.record(RETRO_TABLE, RETRO_STAGE_LIST, requested))
-            .map(|row| (stage_from_record(package, requested, &row, Some(now)), None))
-    } else if crate::act17side::is_stage(requested) {
-        resolve_stage(package, requested).map(|stage| (stage, None))
-    } else {
-        resolve_player_stage_at(state, package, requested, now)
-    };
-    let Some((stage, mut obsidian_entry)) = resolved else {
+    let Some((stage, mut entry)) =
+        activity::Entry::resolve(state, package, now, requested, options, interlock_stage)?
+    else {
         return Ok(rejected);
     };
-    if requested.starts_with("act20side_sp") {
-        return Ok(rejected);
-    }
-    let escort_task = if crate::act21side::escort_stage(package, requested) {
-        if use_practice_ticket || options.is_replay {
-            return Ok(rejected);
-        }
-        let Some(task) = crate::act21side::escort_task(state, package, requested, now)? else {
-            return Ok(rejected);
-        };
-        Some(task)
-    } else {
-        None
-    };
-    let fixed_wolumonde_squad = matches!(requested, "act11d0_s01#f#" | "act11d0_s02#f#");
-    if fixed_wolumonde_squad && options.assist_friend.is_some_and(|id| !id.is_empty()) {
-        return Ok(rejected);
-    }
     // 悖论模拟只允许从 /charBuild/addonStage 开战。
     let paradox = paradox_meta(package, &stage.stage_id);
     if addon_stage != paradox.is_some() {
@@ -444,24 +383,15 @@ fn battle_start_checked(
             return Ok(rejected);
         }
     }
-    if crate::act13side::stage_available(state, package, now, &stage.stage_id) == Some(false)
-        || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
-    {
+    if !activity::stage_available(state, package, now, &stage) {
         return Ok(rejected);
     }
     // 解锁条件：StageData.UnlockCondition（如 camp_01 需要 main_01-05 通关、main_0x-01 需要前置关 COMPLETE）。
     if !stage_conditions_satisfied(state, &stage.unlock_conditions) {
         return Ok(rejected);
     }
-    if matches!(requested, "act19side_s01" | "act19side_s02") {
-        let allowed = |char_id: &str| crate::act19side::hidden::operator_allowed(requested, char_id);
-        if options.assist_friend.is_some_and(|id| !allowed(id))
-            || squad_char_stats(state, squad)
-                .iter()
-                .any(|(id, _, _)| !allowed(id))
-        {
-            return Ok(rejected);
-        }
+    if !activity::squad_allowed(state, requested, squad, options.assist_friend) {
+        return Ok(rejected);
     }
     // 开局条件（stageStartConds）：如 8-16 / 14-19 要求编队带「精英二阿米娅」。
     // isNotPass=true 表示只在关卡未通关时校验（见 StageStartCond 注释）。
@@ -493,13 +423,8 @@ fn battle_start_checked(
             return Ok(rejected);
         }
     }
-    if let Some(entry) = &mut obsidian_entry {
-        if use_practice_ticket {
-            entry.ticket_cost = 0;
-            entry.ticket_fail_return = 0;
-        } else if !obsidian::can_pay(state, entry) {
-            return Ok(rejected);
-        }
+    if !entry.prepare_tickets(state, use_practice_ticket) {
+        return Ok(rejected);
     }
     let is_six_star_run = ap_mode == ApMode::SixStar;
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
@@ -511,7 +436,7 @@ fn battle_start_checked(
     let activities = if is_six_star_run {
         None
     } else {
-        let Some(activities) = activity::Start::freeze(state, package, now, &stage.stage_id, options)? else {
+        let Some(activities) = FrozenActivities::freeze(state, package, now, &stage.stage_id, options)? else {
             return Ok(rejected);
         };
         Some(activities)
@@ -531,12 +456,12 @@ fn battle_start_checked(
             ap_fail_return,
             practice_cost,
             login_time,
-            squad: if fixed_wolumonde_squad { &Value::Null } else { squad },
+            squad: entry.pending_squad(squad),
             ts: now,
             assist_friend: options.assist_friend,
             is_replay: options.is_replay,
-            obsidian_entry,
-            escort_task: escort_task.as_deref(),
+            obsidian_entry: entry.obsidian_entry,
+            escort_task: entry.escort_task.as_deref(),
         },
         if deferred_ap { 0 } else { ap_debit },
         Some(effective_policy.settlement),
@@ -549,29 +474,7 @@ fn battle_start_checked(
         state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 0)?;
         ext_set(state, &["battle", PENDING_BATTLE, "continuousApShield"], json!(true))?;
     }
-    if options.is_retro {
-        ext_set(state, &["battle", PENDING_BATTLE, "isRetro"], json!(true))?;
-    }
-    if act9d0_retro {
-        ext_set(state, &["battle", PENDING_BATTLE, "act9d0Retro"], json!(true))?;
-    }
-    if crate::act12side::is_stage(&stage.stage_id) {
-        crate::act12side::on_battle_start(state, package, now, &stage.stage_id, use_practice_ticket)?;
-        let charms = crate::act12side::battle_charms(
-            state, package, now, &stage.stage_id, options.is_replay,
-        );
-        ext_set(state, &["battle", PENDING_BATTLE, "act12Charms"], json!(charms))?;
-    }
-    if let Some(activities) = activities {
-        activities.save(state)?;
-    }
-    if !use_practice_ticket && !is_six_star_run {
-        crate::act25side::prepare_battle(state, package, now, &stage.stage_id)?;
-    }
-    if act20side::stage_belongs(&stage.stage_id) {
-        let parts = cart::configured_parts(state, package, &stage.stage_id, options.is_replay);
-        ext_set(state, &["battle", PENDING_BATTLE, "cartParts"], json!(parts))?;
-    }
+    entry.save_setup(state, package, now, &stage.stage_id, options, activities)?;
     // 剿灭预扣的理智可能全额退还，实际消耗在歼灭数结算时才确定。
     if !stage.is_campaign() {
         crate::mission_progress::on_cost_ap(state, package, ap_debit)?;
@@ -587,7 +490,7 @@ fn battle_start_checked(
         is_ap_protect,
         in_ap_protect_period,
         notify_power_score_not_enough_if_failed: power_score_not_enough(state, &stage, squad),
-        obsidian_entry,
+        obsidian_entry: entry.obsidian_entry,
     })
 }
 

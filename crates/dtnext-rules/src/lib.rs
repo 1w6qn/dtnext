@@ -41,7 +41,7 @@ pub mod system_push;
 mod activities;
 pub use activities::{
     attendance::{activity_checkin, backflow, open_server},
-    events::{act3d0, act5d0, act9d0, act11d0, act12d6, act13d5, act42d0, act_dp},
+    events::{act3d0, act5d0, act9d0, act11d0, act12d6, act13d5, act42d0, act_dp, mainline_clue, mainss},
     shared::template_trap,
     side_story::{
         act12side, act13side, act17side, act19side, act20side, act21side, act24side,
@@ -249,8 +249,7 @@ pub use workshop_synth::{
 
 mod combat;
 pub use combat::{
-    battle, campaign, fifth_anniv, mainline_clue, mainss,
-    quest, six_star,
+    battle, campaign, fifth_anniv, quest, six_star,
 };
 pub use battle::{
     battle_finish_with_stats as standard_battle_finish_with_stats,

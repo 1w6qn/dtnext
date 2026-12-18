@@ -6,7 +6,7 @@ use crate::activities::shared::currency::credit_shop_coin;
 
 use super::{ORIGINAL, RERUN, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::battle::StandardBattleStage;
+use dtnext_rules_core::stage::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
 pub(crate) const ORIGINAL_COIN: &str = "act21side_token_permesso";

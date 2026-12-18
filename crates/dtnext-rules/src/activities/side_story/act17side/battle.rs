@@ -1,8 +1,7 @@
 use super::*;
-use crate::battle::{
-    activity::GrantedBattle, BattleStartOptions, StandardBattleStage, COMPLETE_STATE, LAST_BATTLE,
-    PENDING_BATTLE,
-};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use crate::activities::shared::battle::GrantedBattle;
+use dtnext_rules_core::ext::{LAST_BATTLE, PENDING_BATTLE};
 use crate::ext::{ext_get, EXT};
 
 pub(crate) const PENDING_FIELD: &str = "deepSea";
@@ -12,12 +11,13 @@ pub(crate) fn freeze(
     package: &Package,
     now: i64,
     stage: &str,
-    options: &BattleStartOptions<'_>,
+    is_retro: bool,
+    is_replay: bool,
 ) -> Result<Option<Value>, RuleError> {
-    let Some(group) = battle_group(state, package, now, stage, options.is_retro)? else {
+    let Some(group) = battle_group(state, package, now, stage, is_retro)? else {
         return Ok(None);
     };
-    let tech = if options.is_replay {
+    let tech = if is_replay {
         ext_get(state, &["battle", "deepSeaReplayTech", stage])
     } else {
         Some(json!(equipped(state, package, &group)?))
@@ -87,7 +87,7 @@ impl<'a> Setup<'a> {
             return Ok(());
         }
         let cap = Some(dtnext_rules_core::character::load_max_favor(package));
-        for inst in crate::battle::squad_inst_ids(squad) {
+        for inst in dtnext_rules_core::squad::squad_inst_ids(squad) {
             let inst = inst.to_string();
             let points = battle_favor(state, self.group, &inst, gain);
             crate::progression::favor::add_points(state, Some(package), &inst, points, cap)?;

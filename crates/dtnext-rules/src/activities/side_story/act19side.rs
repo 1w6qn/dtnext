@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::battle::StandardBattleStage;
+use dtnext_rules_core::stage::StandardBattleStage;
 use crate::{retro, RuleError};
 
 pub(crate) const ORIGINAL: &str = "act19side";
@@ -106,7 +106,7 @@ pub(crate) fn seed_stage_entries(
             continue;
         }
         sidestory::seed_resolved_stage(state, id, |state| {
-            crate::battle::resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
+            crate::activities::shared::stages::resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
         })?;
     }
     Ok(())

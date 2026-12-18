@@ -5,7 +5,7 @@ use dtnext_state::PlayerState;
 use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{json, Value};
 
-use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
 use crate::RuleError;
 
 use super::{
@@ -69,8 +69,8 @@ pub(super) fn initialize(state: &mut PlayerState, package: &Package) -> Result<(
         // 客户端用静态开放时间隐藏分期关卡，先补齐已满足条件的入口，跨期开启时无需重打前置。
         let path = ["dungeon", "stages", stage_id.as_str()];
         if !state.contains(&path) {
-            if let Some(stage) = battle::resolve_stage(package, stage_id) {
-                if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
+            if let Some(stage) = resolve_stage(package, stage_id) {
+                if stage_conditions_satisfied(state, &stage.unlock_conditions) {
                     state.seed_dungeon_stage(stage_id)?;
                 }
             }

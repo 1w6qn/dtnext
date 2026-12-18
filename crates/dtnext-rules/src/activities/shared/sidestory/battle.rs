@@ -1,4 +1,5 @@
-use crate::{RewardBundle, battle::COMPLETE_STATE};
+use crate::RewardBundle;
+use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub fn favor_bonus(
     belongs: bool,

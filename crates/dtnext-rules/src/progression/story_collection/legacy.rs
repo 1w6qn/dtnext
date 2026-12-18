@@ -5,7 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::battle::StandardBattleStage;
+use dtnext_rules_core::stage::StandardBattleStage;
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
 const PARTITION: &str = "TYPE_ACT4D0";

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::activity_checkin::require_dyn_act_config;
-use crate::battle::StandardBattleStage;
+use dtnext_rules_core::stage::StandardBattleStage;
 use crate::grant::grant_activity_rewards;
 use crate::mission::{ActivityClaim, MissionOutcome};
 use crate::{GrantedItem, RewardBundle, RuleError};

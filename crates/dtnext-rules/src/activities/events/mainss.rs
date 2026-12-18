@@ -1,13 +1,12 @@
 //! EP15 至 EP17 的限时与常驻关卡共用同一份通关存档。
 
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
+use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE, STAGES_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::tables::RETRO_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::battle::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
 const TYPE: &str = "TYPE_MAINSS";
@@ -245,7 +244,7 @@ fn chapter_stage_open(
         ENTRY
     };
     passed(state, prerequisite)
-        && crate::six_star::has_stage_access(state, package, chapter.simulation_group, stage)
+        && dtnext_rules_core::stage::has_milestone_access(state, package, chapter.simulation_group, stage)
         && (!chapter.special_stories.contains(&stage)
             || special_story_requirements(state, package, stage, now))
 }
@@ -274,7 +273,7 @@ fn special_story_requirements(
     stage: &str,
     now: i64,
 ) -> bool {
-    let Some(row) = crate::battle::stage_record_at(package, stage, now) else {
+    let Some(row) = crate::activities::shared::stages::stage_record_at(package, stage, now) else {
         return false;
     };
     let key = row

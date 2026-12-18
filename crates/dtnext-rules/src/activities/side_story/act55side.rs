@@ -14,7 +14,7 @@ use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, Wallet
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::battle::COMPLETE_STATE;
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::grant::grant_rewards_with_chars;
 
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};

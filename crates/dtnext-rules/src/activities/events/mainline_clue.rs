@@ -12,7 +12,7 @@ use dtnext_rules_core::medal::stat_number;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::battle::{COMPLETE_STATE, FAIL_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};

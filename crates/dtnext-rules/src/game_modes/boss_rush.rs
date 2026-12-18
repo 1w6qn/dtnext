@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use self::content::{rows, season, seasons, strings, wave_rewards, Season};
-use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
+use crate::activities::shared::stages::resolve_stage_at;
+use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{record_battle_stats, BattleMedalStats};
@@ -72,18 +73,10 @@ pub struct Claim {
     pub items: Vec<Value>,
 }
 
-pub fn is_activity(package: &Package, id: &str) -> bool {
-    content::is_activity(package, id)
-}
+pub use dtnext_rules_core::activity::is_boss_rush as is_activity;
 
 pub fn rewarding(package: &Package, id: &str, now: i64) -> bool {
     season(package, id).is_some_and(|season| (season.start..=season.reward_end).contains(&now))
-}
-
-pub(crate) fn stage_belongs(package: &Package, stage: &str) -> bool {
-    stage
-        .split_once('_')
-        .is_some_and(|(id, _)| id.ends_with("bossrush") && is_activity(package, id))
 }
 
 fn entry_open(state: &mut PlayerState) -> bool {
@@ -500,7 +493,7 @@ pub fn finish(
             .map(|(id, _)| Value::String(id.clone()))
             .collect();
         if !enemies.is_empty() {
-            crate::battle::write_dex_enemy(state, &battle.stage, enemies)?;
+            dtnext_rules_core::stage::write_dex_enemy(state, &battle.stage, enemies)?;
         }
     }
     let best = ["activity", TYPE, id, "best", &battle.stage];

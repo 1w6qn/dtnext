@@ -1,5 +1,5 @@
 use super::*;
-use crate::battle::COMPLETE_STATE;
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::multiplay::content::{catalog, BattleCounters, Floor, KillScope, Stage, FAMILY, ID};
 
 enum Objective<'a> {

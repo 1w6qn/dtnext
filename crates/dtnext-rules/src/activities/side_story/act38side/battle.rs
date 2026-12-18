@@ -4,7 +4,7 @@ use dtnext_state::PlayerState;
 use super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked, shop_currency};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
-use crate::battle::StandardBattleStage;
+use dtnext_rules_core::stage::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
 const STAGE_PREFIX: &str = "act38side_";

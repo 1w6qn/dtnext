@@ -10,7 +10,7 @@ use crate::activity_checkin::year5;
 use super::{fifth_anniv_archive, fifth_anniv_explore};
 use crate::{GrantedItem, RuleError};
 
-pub(crate) const EG6: &str = "spst_14-01";
+use year5::EG6;
 const EG6_PATH: &[&str] = &["dungeon", "cowLevel", EG6];
 
 pub enum Command {
@@ -119,15 +119,6 @@ pub(crate) fn on_battle_clear(
         fifth_anniv_archive::refresh(state, package, now)?;
     }
     Ok(state.version() != before)
-}
-
-pub(crate) fn hidden_story_open(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "cowLevel", EG6, "rts"])
-        .is_some_and(|ts| ts > 0)
-        || state
-            .get_i64(&["dungeon", "stages", EG6, "state"])
-            .is_some_and(|rank| rank >= 2)
 }
 
 fn base_char_id(id: &str) -> &str {

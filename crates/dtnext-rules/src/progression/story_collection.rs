@@ -1,14 +1,16 @@
 //! 故事集活动的开放窗口、关卡代币和客户端状态。
 
 use dtnext_data::{List, Package, Record};
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::stage::{
+    resolve_stage, stage_conditions_satisfied, StandardBattleStage, COMPLETE_STATE, STAGE_TABLE,
+    STAGE_VALID_INFO_CONTAINER,
+};
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
 use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
-use crate::battle::{self, StandardBattleStage};
 use crate::RuleError;
 
 pub mod legacy;
@@ -264,8 +266,8 @@ pub(crate) fn seed_stages(
         let path = ["dungeon", "stages", stage_id.as_str()];
         if !state.contains(&path)
             && stage_gate(package, &stage_id, now) == Some(true)
-            && battle::resolve_stage(package, &stage_id).is_some_and(|stage| {
-                battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
+            && resolve_stage(package, &stage_id).is_some_and(|stage| {
+                stage_conditions_satisfied(state, &stage.unlock_conditions)
             })
         {
             state.seed_dungeon_stage(&stage_id)?;
@@ -345,7 +347,7 @@ pub(crate) fn adjust_drops(
                     (0..zones.len()).any(|index| zones.str(index) == Some(stage.zone_id.as_str()))
                 })
         };
-        let count = if rank == battle::COMPLETE_STATE {
+        let count = if rank == COMPLETE_STATE {
             ap_charged
         } else {
             ap_charged / 2

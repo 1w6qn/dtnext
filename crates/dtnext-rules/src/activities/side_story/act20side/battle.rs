@@ -2,7 +2,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::battle::{StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use crate::RewardBundle;
 
 use super::{active_id, coin, content, installed, stage_belongs, ORIGINAL, RERUN};

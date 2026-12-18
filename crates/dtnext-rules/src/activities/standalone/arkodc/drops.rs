@@ -2,7 +2,8 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::Package;
 
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
-use crate::battle::{seeded_stage_drop, COMPLETE_STATE};
+use dtnext_rules_core::stage::COMPLETE_STATE;
+use dtnext_rules_core::random::seeded_stage_drop;
 
 // 企鹅物流国服首开样本。材料为平均件数的万分位，家具为掉落率的万分位。
 const EARLY_ITEMS: [&str; 6] = ["30011", "30021", "30031", "30041", "30051", "30061"];

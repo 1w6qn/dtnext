@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory;
 use crate::RuleError;
-use crate::battle::{self, COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
 
 pub(crate) const ID: &str = "act36side";
@@ -359,7 +360,7 @@ pub(crate) fn adjust_drops(
     for (index, (id, rate)) in rates.iter().enumerate() {
         normal.retain(|reward| reward.id != *id);
         if let Some(entry) = stage.drop_entries.iter().find(|entry| entry.item_id == *id) {
-            let roll = battle::seeded_stage_drop(battle_id, &stage.stage_id, 100 + index) % 10_000;
+            let roll = seeded_stage_drop(battle_id, &stage.stage_id, 100 + index) % 10_000;
             let count = rate / 10_000 + u64::from(roll < rate % 10_000);
             if count > 0 {
                 normal.push(RewardBundle::new(*id, count as i64, &entry.item_type));

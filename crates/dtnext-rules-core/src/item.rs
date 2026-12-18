@@ -235,3 +235,6 @@ pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
     let ty = rec.i64("ItemType").unwrap_or(0);
     pkg.enum_name(ITEM_TYPE_ENUM, ty).map(|s| s.to_string())
 }
+
+pub const GOLD_ID: &str = "4001";
+pub const GOLD_TYPE: &str = "GOLD";

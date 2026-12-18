@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::activities::shared::window::ActivityPeriod;
-use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
 use crate::grant::grant_rewards;
 use crate::{GrantedItem, RewardBundle, RuleError};
 
@@ -93,8 +93,8 @@ fn seedable_stages<'a>(
         .filter(move |id| {
             !state.contains(&["dungeon", "stages", id])
                 && stage_open(package, id, now) == Some(true)
-                && battle::resolve_stage(package, id).is_some_and(|stage| {
-                    battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
+                && resolve_stage(package, id).is_some_and(|stage| {
+                    stage_conditions_satisfied(state, &stage.unlock_conditions)
                 })
         })
 }

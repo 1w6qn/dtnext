@@ -13,7 +13,8 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared};
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::{detail_list, dictionary};
-use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, stage_conditions_satisfied};
+use crate::activities::shared::stages::{common_stage_prerequisites, resolve_player_stage_at, stage_record_at};
 use crate::{RewardBundle, RuleError};
 
 pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, entered, rewarding, token};
@@ -268,7 +269,7 @@ fn linked_edition_open(package: &Package, retro_id: &str, stage: &str, now: i64)
     else {
         return false;
     };
-    let Some((owner, suffix)) = battle::stage_record_at(package, stage, now)
+    let Some((owner, suffix)) = stage_record_at(package, stage, now)
         .and_then(|row| row.str("ZoneId"))
         .and_then(|zone| zone.split_once('_'))
     else {
@@ -591,7 +592,7 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                 native_zone(package, &id).and_then(|(_, _, detail)| token_family(detail))
             {
                 entries.push(StageSeed {
-                    prerequisites: battle::common_stage_prerequisites(package, &id),
+                    prerequisites: common_stage_prerequisites(package, &id),
                     id,
                     family: family.to_owned(),
                 });
@@ -602,7 +603,7 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     for stage in &stages.0 {
         if families.contains(&stage.family.as_str())
             && !state.contains(&["dungeon", "stages", &stage.id])
-            && battle::stage_conditions_satisfied(state, &stage.prerequisites)
+            && stage_conditions_satisfied(state, &stage.prerequisites)
         {
             seed_stage(state, package, &stage.id, now)?;
         }
@@ -617,7 +618,7 @@ fn seed_stage(
     now: i64,
 ) -> Result<(), RuleError> {
     sidestory::seed_resolved_stage(state, id, |state| {
-        battle::resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
+        resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
     })
 }
 

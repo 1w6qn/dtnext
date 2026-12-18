@@ -4,7 +4,7 @@ use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
-use crate::battle::COMPLETE_STATE;
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::{performance_story, story_review, RuleError};
 
 pub(super) fn complete_stages(

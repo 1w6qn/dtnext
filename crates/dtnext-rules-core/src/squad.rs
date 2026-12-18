@@ -1,6 +1,9 @@
 //! 客户端编队槽位的解析和规范化。各玩法自行校验编队资格。
 
+use std::collections::BTreeSet;
+
 use crate::RuleError;
+use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 /// 编队槽位（归一化后写回存档的形状，字段对齐客户端 PlayerSquadItem）。
@@ -126,4 +129,48 @@ pub fn slot_json(slot: &SquadSlot) -> Value {
         map.insert("tmpl".to_string(), tmpl.clone());
     }
     Value::Object(map)
+}
+
+/// 出战编队干员实例 ID（请求格式：`{ slots: [{ charInstId }] }`）。
+/// 有序去重，历史重复槽位也只能累计一次信赖。
+pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
+    let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    slots
+        .iter()
+        .filter_map(|slot| slot.get("charInstId").and_then(Value::as_i64))
+        .filter(|id| *id > 0)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// 编队槽位 → (charId, evolvePhase, level)；槽位为空或 charInstId 不在 troop.chars 时跳过。
+///
+/// 客户端 wire 是 squad: {slots: [{charInstId, ...} | null]}（battleStart 请求体）。
+pub fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
+    let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for slot in slots {
+        let Some(inst) = slot.get("charInstId").and_then(Value::as_i64) else {
+            continue;
+        };
+        let key = inst.to_string();
+        let Some(entry) = state.get(&["troop", "chars", key.as_str()]) else {
+            continue;
+        };
+        let Some(char_id) = entry.get("charId").and_then(Value::as_str) else {
+            continue;
+        };
+        let phase = entry
+            .get("evolvePhase")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let level = entry.get("level").and_then(Value::as_i64).unwrap_or(0);
+        out.push((char_id.to_string(), phase, level));
+    }
+    out
 }

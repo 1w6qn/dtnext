@@ -720,7 +720,7 @@ fn check_recruit_slot_unlock(
             if state
                 .get_i64(&["dungeon", "stages", id, "state"])
                 .unwrap_or(0)
-                <= crate::battle::FAIL_STATE
+                <= dtnext_rules_core::stage::FAIL_STATE
             {
                 let code = package.record(STAGE_TABLE, STAGES_CONTAINER, id)
                     .and_then(|stage| stage.str("Code"))

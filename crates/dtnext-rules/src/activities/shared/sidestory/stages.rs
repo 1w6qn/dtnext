@@ -3,7 +3,9 @@ use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, STAGES_C
 use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
 
-use crate::{RuleError, battle};
+use crate::RuleError;
+use dtnext_rules_core::stage::{StandardBattleStage, resolve_stage, stage_conditions_satisfied};
+use crate::activities::shared::stages::{resolve_player_stage_at, resolve_stage_at};
 
 pub(in crate::activities) enum Archive {
     Activity(&'static str),
@@ -131,7 +133,7 @@ pub(in crate::activities) fn seed_stage_entries<'a>(
     mut can_open: impl FnMut(&mut PlayerState, &str) -> bool,
 ) -> Result<(), RuleError> {
     seed_missing_entries(state, stages, |state, id| {
-        can_open(state, id).then(|| battle::resolve_stage_at(package, id, now)).flatten()
+        can_open(state, id).then(|| resolve_stage_at(package, id, now)).flatten()
     })
 }
 
@@ -142,7 +144,7 @@ pub(in crate::activities) fn seed_player_entries<'a>(
     stages: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), RuleError> {
     seed_missing_entries(state, stages, |state, id| {
-        battle::resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
+        resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
     })
 }
 
@@ -154,14 +156,14 @@ pub(in crate::activities) fn seed_static_entries<'a>(
     open: impl Fn(&Package, &str, i64) -> bool,
 ) -> Result<(), RuleError> {
     seed_missing_entries(state, stages, |_, id| {
-        open(package, id, now).then(|| battle::resolve_stage(package, id)).flatten()
+        open(package, id, now).then(|| resolve_stage(package, id)).flatten()
     })
 }
 
 fn seed_missing_entries<'a>(
     state: &mut PlayerState,
     stages: impl IntoIterator<Item = &'a str>,
-    mut resolve: impl FnMut(&mut PlayerState, &str) -> Option<battle::StandardBattleStage>,
+    mut resolve: impl FnMut(&mut PlayerState, &str) -> Option<StandardBattleStage>,
 ) -> Result<(), RuleError> {
     for id in stages {
         if !state.contains(&["dungeon", "stages", id]) {
@@ -174,10 +176,10 @@ fn seed_missing_entries<'a>(
 pub(in crate::activities) fn seed_resolved_stage(
     state: &mut PlayerState,
     id: &str,
-    resolve: impl FnOnce(&mut PlayerState) -> Option<battle::StandardBattleStage>,
+    resolve: impl FnOnce(&mut PlayerState) -> Option<StandardBattleStage>,
 ) -> Result<(), RuleError> {
     if resolve(state)
-        .is_some_and(|stage| battle::stage_conditions_satisfied(state, &stage.unlock_conditions))
+        .is_some_and(|stage| stage_conditions_satisfied(state, &stage.unlock_conditions))
     {
         state.seed_dungeon_stage(id)?;
     }

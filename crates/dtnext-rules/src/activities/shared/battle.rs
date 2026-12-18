@@ -2,12 +2,24 @@
 
 use super::sidestory::SideStory;
 use dtnext_data::Package;
+use serde_json::Value;
+use dtnext_rules_core::activity::boss_rush_stage_belongs;
 
 use crate::{
     act5d0, act9d0, act12side, act19side, act24side, act25side, act29side, act32side,
     act36side, act38side, act42side, act44side, act46side, act_dp,
-    boss_rush, football, vec_break,
+    football, vec_break, GrantedItem,
 };
+
+pub(crate) struct GrantedBattle<'a> {
+    pub stage: &'a str,
+    pub rank: i64,
+    pub now: i64,
+    pub squad: &'a Value,
+    pub stats: &'a Value,
+    pub first_rewards: &'a [GrantedItem],
+    pub drop_rewards: &'a [GrantedItem],
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BattleStage {
@@ -119,7 +131,7 @@ impl MedalEvent {
                 Act12Side => (now, Some(act12side::active_id(package, now).is_some())),
                 Act36Side => (started_at, None),
                 Act5d0 | Act32Side | Other => {
-                    let mode = vec_break || act_dp || boss_rush::stage_belongs(package, stage)
+                    let mode = vec_break || act_dp || boss_rush_stage_belongs(package, stage)
                         || football::stage_belongs(package, stage);
                     (if mode { started_at } else { now }, None)
                 }

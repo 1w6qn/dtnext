@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
-use crate::battle::{StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use crate::grant::grant_rewards;
 use crate::RuleError;
 

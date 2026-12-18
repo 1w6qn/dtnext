@@ -56,3 +56,15 @@ impl RandomSource for SeededRng {
         next_f64(&mut self.state)
     }
 }
+
+/// 单条掉落的确定性随机值。
+///
+/// 种子 = battleId（每次开战唯一）+ stageId + 条目序号；同一场战斗内可复现，跨战斗随机。
+pub fn seeded_stage_drop(battle_id: &str, stage_id: &str, index: usize) -> u64 {
+    let index_bytes = (index as u64).to_le_bytes();
+    let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+    fnv1a_add(&mut state, battle_id.as_bytes());
+    fnv1a_add(&mut state, stage_id.as_bytes());
+    fnv1a_add(&mut state, &index_bytes);
+    mix64(state)
+}

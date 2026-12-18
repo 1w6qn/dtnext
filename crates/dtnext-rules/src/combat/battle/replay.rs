@@ -1,10 +1,10 @@
 use super::*;
+use crate::act20side;
 
 /// 回放按关卡保存在服务端分区 `dnExt.battle.replays[stageId]`。
 pub const BATTLE_REPLAYS: &str = "replays";
 
-/// 最近一次开战凭证（不随结算删除）：battleId → stageId 的反查来源。
-pub const LAST_BATTLE: &str = "lastBattle";
+pub use dtnext_rules_core::ext::LAST_BATTLE;
 
 /// 用 battleStart 凭证把 battleId 映射回 stageId（优先在途凭证，其次最近一次开战记录）。
 pub fn replay_stage_for_battle(state: &mut PlayerState, battle_id: &str) -> Option<String> {

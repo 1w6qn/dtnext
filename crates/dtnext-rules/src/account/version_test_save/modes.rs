@@ -7,7 +7,8 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
 use crate::training_ground::{TrainingGroundTables, CLEARED_STATE, PARTITION};
-use crate::{autochess, battle, campaign, construction, mainss, six_star, tower, RuleError};
+use crate::activities::shared::stages;
+use crate::{autochess, campaign, construction, mainss, six_star, tower, RuleError};
 
 pub(super) fn complete_modes(
     state: &mut PlayerState,
@@ -145,7 +146,7 @@ fn complete_mainss(state: &mut PlayerState, package: &Package, now: i64) -> Resu
                 .dungeon_stage(stage, DungeonStageField::State)
                 .unwrap_or(0)
                 < 3
-                || battle::stage_not_open_yet(package, stage, now)
+                || stages::stage_not_open_yet(package, stage, now)
             {
                 continue;
             }
@@ -182,7 +183,7 @@ fn complete_mainss(state: &mut PlayerState, package: &Package, now: i64) -> Resu
         if mainss::stage_open(package, &id, now) != Some(true) {
             continue;
         }
-        if let Some(key) = battle::stage_record_at(package, &id, now)
+        if let Some(key) = stages::stage_record_at(package, &id, now)
             .and_then(|row| row.list("S_extraInfo"))
             .and_then(|list| list.table(0))
             .and_then(|info| info.str("KeyItemId"))

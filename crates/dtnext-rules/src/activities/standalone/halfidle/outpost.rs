@@ -15,8 +15,9 @@ use super::{
     credit, entries, item_list, missions, production, roster, rows, strings,
     Content, Progress, Settlement, EXT,
 };
-use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
-use crate::combat::stage_progress::unlock_activity_stages;
+use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE, stage_conditions_satisfied};
+use crate::activities::shared::stages::resolve_stage_at;
+use dtnext_rules_core::stage::unlock_activity_stages;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_reward;
 use crate::RuleError;
@@ -69,8 +70,8 @@ pub(super) fn unlock_stages(
 
 fn stage_open(state: &mut PlayerState, package: &Package, id: &str, now: i64) -> bool {
     crate::activities::shared::sidestory::stage_valid(package, id, now)
-        && battle::resolve_stage_at(package, id, now).is_some_and(|stage| {
-            battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
+        && resolve_stage_at(package, id, now).is_some_and(|stage| {
+            stage_conditions_satisfied(state, &stage.unlock_conditions)
         })
 }
 

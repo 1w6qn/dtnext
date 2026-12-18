@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 
 pub(crate) const ID: &str = "act1mainss";
 pub(crate) const TYPE: &str = "YEAR_5_GENERAL";
+pub(crate) const EG6: &str = "spst_14-01";
 pub(crate) const ZONE_ID: &str = "main_14";
 pub(crate) const COIN_ID: &str = "act1mainss_token_medi";
 pub(crate) const SHOP_ID: &str = "shop_act1mainss";
@@ -285,4 +286,13 @@ pub(super) fn claim(
     };
     write_activity(state, TYPE, id, activity)?;
     Ok(Map::from_iter([("reward".into(), granted_json(&items))]))
+}
+
+pub(crate) fn hidden_story_open(state: &mut PlayerState) -> bool {
+    state
+        .get_i64(&["dungeon", "cowLevel", EG6, "rts"])
+        .is_some_and(|ts| ts > 0)
+        || state
+            .get_i64(&["dungeon", "stages", EG6, "state"])
+            .is_some_and(|rank| rank >= 2)
 }

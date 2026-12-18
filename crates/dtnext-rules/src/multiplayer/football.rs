@@ -15,8 +15,7 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::battle::{COMPLETE_STATE, FAIL_STATE};
-use crate::combat::stage_progress::unlock_activity_stages;
+use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{self, BattleMedalStats};

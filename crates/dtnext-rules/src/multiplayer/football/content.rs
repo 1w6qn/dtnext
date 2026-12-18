@@ -2,7 +2,8 @@ pub(super) use dtnext_data::record::{rows, key_values as entries};
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
+use crate::activities::shared::stages::resolve_stage_at;
+use dtnext_rules_core::stage::stage_conditions_satisfied;
 use dtnext_state::PlayerState;
 
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;

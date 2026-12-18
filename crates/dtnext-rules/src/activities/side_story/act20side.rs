@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
-use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
+use crate::activities::shared::stages::resolve_stage_at;
+use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::mission::{record_act20side, refresh_act20side, Act20sideEvent};
 use crate::{grant_rewards, GrantedItem, RewardBundle, RuleError};

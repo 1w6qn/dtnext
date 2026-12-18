@@ -5,7 +5,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use crate::battle::{StageDropEntry, StandardBattleStage};
+use dtnext_rules_core::stage::{StageDropEntry, StandardBattleStage};
 use crate::{GrantedItem, RuleError};
 
 use super::{ORIGINAL, ORIGINAL_FAVOR, RERUN};

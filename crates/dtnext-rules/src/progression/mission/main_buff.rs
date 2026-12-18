@@ -1,7 +1,7 @@
 //! 国服第十二章预热「战备支援」的任务与信赖加成。
 
 use super::*;
-use crate::battle::StandardBattleStage;
+use dtnext_rules_core::stage::StandardBattleStage;
 
 pub const ID: &str = "act1mainbuff";
 const KIND: &str = "MAIN_BUFF";

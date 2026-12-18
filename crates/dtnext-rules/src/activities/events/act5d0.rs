@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
 use crate::RuleError;
-use crate::battle::{self, COMPLETE_STATE};
+use dtnext_rules_core::stage::COMPLETE_STATE;
+use dtnext_rules_core::item::{GOLD_ID, GOLD_TYPE};
+use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
 
 pub const ORIGINAL: &str = "act5d0";
@@ -180,7 +182,7 @@ pub(crate) fn adjust_drops(
     rank: i64,
     drops: &mut Vec<RewardBundle>,
 ) {
-    let roll = battle::seeded_stage_drop(battle_id, stage_id, 0);
+    let roll = seeded_stage_drop(battle_id, stage_id, 0);
     let (gold, frontline, tactical) =
         match stage_id {
             "act5d0_01" | "act5d0_03" => (1_000, 0, 0),
@@ -200,10 +202,10 @@ pub(crate) fn adjust_drops(
             },
             _ => return,
         };
-    drops.retain(|reward| !matches!(reward.id.as_str(), battle::GOLD_ID | "2002" | "2003"));
+    drops.retain(|reward| !matches!(reward.id.as_str(), GOLD_ID | "2002" | "2003"));
     let divisor = if rank == COMPLETE_STATE { 1 } else { 2 };
     for (id, count, kind) in [
-        (battle::GOLD_ID, gold, battle::GOLD_TYPE),
+        (GOLD_ID, gold, GOLD_TYPE),
         ("2002", frontline, "CARD_EXP"),
         ("2003", tactical, "CARD_EXP"),
     ] {

@@ -1,4 +1,4 @@
-//! 非 Side Story 的编号活动，沿用数据包 ID 与分片活动目录的命名。
+//! 非 Side Story 的编号活动、主题曲纪念活动和周年线索。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -16,6 +16,8 @@ pub mod act12d6;
 pub mod act13d5;
 pub mod act42d0;
 pub mod act_dp;
+pub mod mainline_clue;
+pub mod mainss;
 
 fn matching_report(
     data: &str,

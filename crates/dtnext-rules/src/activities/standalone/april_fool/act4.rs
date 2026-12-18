@@ -183,7 +183,7 @@ fn normal_material(
         .list("EffectInfos")
         .ok_or_else(|| RuleError::internal("普通直播素材缺少属性"))?;
     // 以 Act4funLivePageDlg 的客户端样例近似未知分布，固定用战斗和素材实例编号抽取。
-    let roll = crate::battle::seeded_stage_drop(battle_id, stage_id, inst_id as usize);
+    let roll = dtnext_rules_core::random::seeded_stage_drop(battle_id, stage_id, inst_id as usize);
     let direction = (roll & 1) as i64;
     let magnitude = 10_000 + ((roll >> 1) % 40_001) as i64;
     let addon = if direction == 0 {

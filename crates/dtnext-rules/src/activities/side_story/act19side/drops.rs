@@ -2,7 +2,8 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::Package;
 
 use super::{edition_at, ORIGINAL};
-use crate::battle::{seeded_stage_drop, COMPLETE_STATE};
+use dtnext_rules_core::stage::COMPLETE_STATE;
+use dtnext_rules_core::random::seeded_stage_drop;
 
 const EARLY_MATERIALS: [&str; 6] = ["30011", "30021", "30031", "30041", "30051", "30061"];
 

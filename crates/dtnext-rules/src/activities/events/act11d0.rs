@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
-use crate::battle::{StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use crate::{RewardBundle, RuleError};
 
 pub mod fog;

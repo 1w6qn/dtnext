@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use self::content::{find_season, seasons, Season, StageKind};
-use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
+use crate::activities::shared::stages::resolve_stage_at;
+use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{

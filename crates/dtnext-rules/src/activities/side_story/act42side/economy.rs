@@ -6,7 +6,7 @@ pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
-use crate::battle::StandardBattleStage;
+use dtnext_rules_core::stage::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act42side";

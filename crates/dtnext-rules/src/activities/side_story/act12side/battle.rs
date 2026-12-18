@@ -5,7 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::RuleError;
-use crate::battle::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 
 use super::content::{ORIGINAL, TYPE, charm, constants, random_stage_charms};
 use super::{

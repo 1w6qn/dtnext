@@ -1,5 +1,6 @@
 pub(super) use dtnext_data::record::{rows, strings};
 use dtnext_rules_core::reward::RewardBundle;
+use super::is_activity;
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::ACTIVITY_CLASS as ROOT;
@@ -21,13 +22,6 @@ fn details(package: &Package) -> impl Iterator<Item = Record<'_>> {
             .and_then(|root| root.table("Activity"))
             .and_then(|activity| activity.list("DefaultBossRushData")),
     )
-}
-
-pub(super) fn is_activity(package: &Package, id: &str) -> bool {
-    package
-        .record(TABLE, "BasicInfo", id)
-        .and_then(|basic| package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?))
-        == Some("BOSS_RUSH")
 }
 
 pub(super) fn seasons(package: &Package) -> impl Iterator<Item = Season<'_>> {

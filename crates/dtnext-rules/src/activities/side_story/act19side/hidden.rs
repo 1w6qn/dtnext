@@ -151,7 +151,7 @@ pub(crate) fn record_battle(
         return Ok(());
     }
     refresh(state, package)?;
-    if complete_state != crate::battle::COMPLETE_STATE {
+    if complete_state != dtnext_rules_core::stage::COMPLETE_STATE {
         return Ok(());
     }
     let enemies = &stats["enemyStats"];

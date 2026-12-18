@@ -5,7 +5,8 @@ use dtnext_state::PlayerState;
 
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages, battle as side_battle};
-use crate::battle::{seeded_stage_drop, StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::random::seeded_stage_drop;
 use crate::RuleError;
 
 use super::content::{active_id, FAVOR, ORIGINAL, RERUN, TYPE};

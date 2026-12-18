@@ -9,7 +9,8 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::battle::{StandardBattleStage, resolve_stage_at, stage_conditions_satisfied};
+use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
+use crate::activities::shared::stages::resolve_stage_at;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{BattleMedalStats, record_battle_stats};

@@ -3,7 +3,7 @@ use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
-use crate::battle::{StandardBattleStage, COMPLETE_STATE};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use crate::grant::grant_rewards;
 use crate::RuleError;
 

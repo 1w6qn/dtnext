@@ -3,7 +3,8 @@ use dtnext_data::Package;
 
 use super::{COIN, STAGE_PREFIX, stage_open};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::battle::{COMPLETE_STATE, StandardBattleStage, seeded_stage_drop};
+use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::random::seeded_stage_drop;
 
 pub(crate) fn adjust_drops(
     package: &Package,
