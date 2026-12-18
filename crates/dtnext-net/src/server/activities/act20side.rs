@@ -110,19 +110,11 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
     let excluded = friends.iter().map(|friend| friend.uid.as_str()).chain(std::iter::once(uid));
     for other in select_strangers(&registered, excluded, first, CANDIDATE_PROBES) {
         if let Some(mut candidate) = exhibition_profile(state, other, id, now).await {
-            let (is_friend, can_request) = state.social().read(|social| {
-                let is_friend = social.has_friend(uid, other);
-                let last_request = social.last_request_ts(uid, other);
-                let can_request = !is_friend
-                    && !social.has_request(other, uid)
-                    && (last_request == 0
-                        || now.saturating_sub(last_request)
-                            >= dtnext_rules::social::REQUEST_SAME_FRIEND_CD)
-                    && (last_request >= dtnext_rules::social::daily_start(now)
-                        || social.today_added_uids(uid, now)
-                            < dtnext_rules::social::FRIEND_ADD_UID_LIMIT);
-                (is_friend, can_request)
-            });
+            let social_store = state.social();
+            let (is_friend, can_request) = social_store.read(|social| (
+                social.has_friend(uid, other),
+                social.check_send_request(uid, other, now, social_store.request_limit()).is_ok(),
+            ));
             candidate["businessCard"]["aliasName"] = json!("");
             candidate["businessCard"]["isFriend"] = json!(is_friend);
             candidate["businessCard"]["canRequestFriend"] = json!(can_request);

@@ -1,12 +1,30 @@
 //! dtnext-social 持有跨账号关系，玩家分片维护本账号的提醒。
 
+use dtnext_data::{Kind, Package};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// 星标好友数量上限（官方 gamedata_const.maxStarFriendNum 实测 5）。
 pub const MAX_STAR_FRIENDS: usize = 5;
-/// 每日可添加（发起申请）的不同账号数上限（官方 gamedata_const.friendAddUidLimit 实测 100）。
-pub const FRIEND_ADD_UID_LIMIT: usize = 100;
+/// 旧包没有该字段时，保留既有的每日不同申请对象上限。
+const LEGACY_FRIEND_ADD_UID_LIMIT: usize = 100;
+
+pub fn friend_add_uid_limit(package: Option<&Package>) -> usize {
+    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    const FIELD: &str = "FriendAddUidLimit";
+    let Some(package) = package else { return LEGACY_FRIEND_ADD_UID_LIMIT; };
+    let Some(field) = package.schema.class(GAME_DATA_CLASS).and_then(|class| class.field(FIELD)) else {
+        return LEGACY_FRIEND_ADD_UID_LIMIT;
+    };
+    if !matches!(field.kind, Kind::Int(_)) {
+        return 0;
+    }
+    // 槽位省略与显式 0 都不放行新的申请对象；缺根记录/非法值同样关闭。
+    package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+        .and_then(|record| record.i64(FIELD))
+        .and_then(|value| usize::try_from(value).ok())
+        .unwrap_or(0)
+}
 /// 对同一账号重复申请好友的冷却秒数（官方 gamedata_const.requestSameFriendCd 实测 14400）。
 pub const REQUEST_SAME_FRIEND_CD: i64 = 14_400;
 
@@ -212,8 +230,10 @@ impl SocialState {
             .unwrap_or(0)
     }
 
-    /// 同一目标当天重复申请不重复占用每日额度。
-    pub fn send_request(&mut self, from: &str, to: &str, now: i64) -> Result<(), SocialReject> {
+    /// 展示层和实际申请共用关系检查。同一目标当天重试不重复占用额度。
+    pub fn check_send_request(
+        &self, from: &str, to: &str, now: i64, daily_limit: usize,
+    ) -> Result<(), SocialReject> {
         if from == to {
             return Err(SocialReject::SelfRequest);
         }
@@ -224,14 +244,22 @@ impl SocialState {
             return Err(SocialReject::AlreadyRequested);
         }
         let last = self.last_request_ts(from, to);
-        if REQUEST_SAME_FRIEND_CD > 0 && last > 0 && now - last < REQUEST_SAME_FRIEND_CD {
+        let elapsed = now.saturating_sub(last);
+        if REQUEST_SAME_FRIEND_CD > 0 && last > 0 && elapsed < REQUEST_SAME_FRIEND_CD {
             return Err(SocialReject::Cooldown {
-                left_secs: REQUEST_SAME_FRIEND_CD - (now - last),
+                left_secs: REQUEST_SAME_FRIEND_CD.saturating_sub(elapsed),
             });
         }
-        if self.today_added_uids(from, now) >= FRIEND_ADD_UID_LIMIT && last < daily_start(now) {
+        if self.today_added_uids(from, now) >= daily_limit && last < daily_start(now) {
             return Err(SocialReject::DailyAddLimit);
         }
+        Ok(())
+    }
+
+    pub fn send_request(
+        &mut self, from: &str, to: &str, now: i64, daily_limit: usize,
+    ) -> Result<(), SocialReject> {
+        self.check_send_request(from, to, now, daily_limit)?;
         let player = self.player_mut(to);
         player.requests.push(FriendRequest {
             from: from.to_string(),
@@ -356,4 +384,126 @@ fn add_friend_row(player: &mut PlayerSocial, uid: &str, now: i64) {
         create_ts: now,
         star: false,
     });
+}
+
+#[cfg(test)]
+mod friend_request_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            for file in ["game.fbo", "manifest.json", "schema.json"] {
+                let _ = std::fs::remove_file(self.0.join(file));
+            }
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+
+    fn limit_fixture(kind: Option<&str>, value: Option<i32>, valid_root: bool) -> (Scratch, Package) {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = Scratch(std::env::temp_dir().join(format!(
+            "dtnext-friend-request-limit-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed),
+        )));
+        std::fs::create_dir(&dir.0).unwrap();
+        let schema = kind.map(|ty| serde_json::json!({"name":"FriendAddUidLimit","ty":ty,"slot":4}));
+        let schema = serde_json::json!({
+            "version":1,"classes":{"clz_Torappu_GameDataConsts":schema.into_iter().collect::<Vec<_>>()}
+        });
+        let mut fbo = [0_u8; 20];
+        if valid_root {
+            fbo[0..4].copy_from_slice(&12_u32.to_le_bytes());
+        }
+        fbo[4..10].copy_from_slice(&[6, 0, 8, 0, if value.is_some() { 4 } else { 0 }, 0]);
+        fbo[12..16].copy_from_slice(&8_i32.to_le_bytes());
+        fbo[16..20].copy_from_slice(&value.unwrap_or(0).to_le_bytes());
+        std::fs::write(dir.0.join("game.fbo"), fbo).unwrap();
+        std::fs::write(dir.0.join("manifest.json"), r#"{"tables":[{"name":"gamedata_const","file":"game.fbo"}]}"#).unwrap();
+        std::fs::write(dir.0.join("schema.json"), schema.to_string()).unwrap();
+        let package = Package::open(&dir.0).unwrap();
+        (dir, package)
+    }
+
+    #[test]
+    fn friend_request_limit_uses_content_and_fails_closed_on_invalid_new_field() {
+        assert_eq!(friend_add_uid_limit(None), 100);
+        for (kind, val, valid_root, expected) in [
+            (None, None, true, 100),
+            (Some("int"), Some(2), true, 2),
+            (Some("int"), Some(0), true, 0),
+            (Some("int"), None, true, 0),
+            (Some("int"), Some(-1), true, 0),
+            (Some("bool"), Some(1), true, 0),
+            (Some("int"), Some(2), false, 0),
+        ] {
+            let (_scratch, package) = limit_fixture(kind, val, valid_root);
+            assert_eq!(friend_add_uid_limit(Some(&package)), expected, "{kind:?} {val:?}");
+        }
+    }
+
+    #[test]
+    fn friend_request_checks_quota_cooldown_retries_and_game_day_reset() {
+        let (from, first, second, third) = ("fixture1", "fixture2", "fixture3", "fixture4");
+        let start = daily_start(1_800_000_000);
+        let now = start + 1;
+        let mut state = SocialState::default();
+        let (_scratch, package) = limit_fixture(Some("int"), Some(2), true);
+        let limit = friend_add_uid_limit(Some(&package));
+        assert_eq!(limit, 2);
+        assert_eq!(state.check_send_request(from, first, now, 0), Err(SocialReject::DailyAddLimit));
+        assert!(state.send_request(from, first, now, limit).is_ok());
+        assert!(state.send_request(from, second, now, limit).is_ok());
+        assert_eq!(state.today_added_uids(from, now), 2);
+        let unchanged = state.clone();
+        let predicted = state.check_send_request(from, third, now, limit);
+        assert_eq!(predicted, Err(SocialReject::DailyAddLimit));
+        assert_eq!(state.send_request(from, third, now, limit), predicted);
+        assert_eq!(state, unchanged);
+
+        assert_eq!(state.send_request(from, first, now, limit), Err(SocialReject::AlreadyRequested));
+        assert_eq!(state.process_request(first, from, 0, now, None), Ok(0));
+        assert_eq!(state.check_send_request(from, first, now + REQUEST_SAME_FRIEND_CD - 1, limit),
+            Err(SocialReject::Cooldown { left_secs: 1 }));
+        assert!(state.send_request(from, first, now + REQUEST_SAME_FRIEND_CD, limit).is_ok());
+        assert_eq!(state.today_added_uids(from, now + REQUEST_SAME_FRIEND_CD), 2);
+
+        assert_eq!(state.check_send_request(from, third, start + 86_399, limit),
+            Err(SocialReject::DailyAddLimit));
+        assert_eq!(daily_start(start + 86_400), start + 86_400);
+        assert!(state.send_request(from, third, start + 86_400, limit).is_ok());
+        assert_eq!(state.today_added_uids(from, start + 86_400), 1);
+    }
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE and DTNEXT_REGRESSION_LEGACY_PACKAGE"]
+    fn friend_request_limit_reads_old_and_current_official_packages() {
+        for (env, expected_slot) in [
+            ("DTNEXT_REGRESSION_PACKAGE", 256),
+            ("DTNEXT_REGRESSION_LEGACY_PACKAGE", 254),
+        ] {
+            let path = std::env::var_os(env).unwrap_or_else(|| panic!("set {env} to the required package"));
+            let package = Package::open_tables(path, &["gamedata_const", "building_data"]).unwrap();
+            assert_eq!(friend_add_uid_limit(Some(&package)), 100);
+            let root = package.root_record("gamedata_const", "clz_Torappu_GameDataConsts").unwrap();
+            let class = package.schema.class("clz_Torappu_GameDataConsts").unwrap();
+            assert_eq!(class.field("FriendAddUidLimit").unwrap().slot, expected_slot);
+            assert_eq!(root.i64("BaseMaxFriendNum"), Some(115));
+            assert_eq!(root.i64("MaxSquadAssistDisplayNum"), Some(9));
+            assert_eq!(dtnext_rules_core::character::assist_rarity_limit(Some(&package)), [4, -1, -1]);
+            let mut player = dtnext_state::PlayerState::default_minimal();
+            assert_eq!(crate::meeting_board::friend_limit(Some(&package), &mut player), 115);
+            assert_eq!(crate::meeting_board::unlocked_assist_slots(&mut player), 0);
+            for (level, limit) in [(1, 125), (2, 135), (3, 150)] {
+                let data = serde_json::json!({
+                    "building":{"roomSlots":{"fixture":{"roomId":"MEETING", "level":level}}}
+                });
+                let mut player = dtnext_state::PlayerState::from_save_str(&data.to_string()).unwrap();
+                assert_eq!(crate::meeting_board::friend_limit(Some(&package), &mut player), limit);
+                assert_eq!(crate::meeting_board::unlocked_assist_slots(&mut player), level);
+            }
+        }
+    }
 }

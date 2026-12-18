@@ -671,7 +671,8 @@ async fn run_server() -> anyhow::Result<()> {
         .social_path
         .clone()
         .unwrap_or_else(|| "data/social.redb".to_string());
-    let mut social = dtnext_social::SocialStore::open(&social_path, router.clone())
+    let request_limit = dtnext_rules::social::friend_add_uid_limit(manage_package.as_deref());
+    let mut social = dtnext_social::SocialStore::open(&social_path, router.clone(), request_limit)
         .with_context(|| format!("open social state: {social_path}"))?;
     // 首次导入 social.json 时遇到读取或解析错误须中止启动，避免丢失社交关系。
     let imported = if history.is_none() && test_root.is_none() && frozen.is_none() {

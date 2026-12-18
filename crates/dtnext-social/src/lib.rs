@@ -48,10 +48,11 @@ impl FriendEdit {
         uid: &str,
         now: i64,
         limits: Option<(usize, usize)>,
+        request_limit: usize,
     ) -> Result<EditOutcome, SocialReject> {
         let mut outcome = EditOutcome::default();
         match self {
-            Self::Send(target) => graph.send_request(uid, &target, now)?,
+            Self::Send(target) => graph.send_request(uid, &target, now, request_limit)?,
             Self::Accept(target) => {
                 graph.process_request(uid, &target, 1, now, limits)?;
             }
@@ -95,17 +96,19 @@ struct CommittedEdit {
 pub struct SocialStore {
     relations: Arc<store::Relations>,
     router: Arc<ShardRouter>,
+    request_limit: usize,
     delivery_hash: RandomState,
     delivery_locks: Arc<[Mutex<()>]>,
 }
 
 impl SocialStore {
-    pub fn open(path: impl AsRef<Path>, router: Arc<ShardRouter>) -> io::Result<Self> {
+    pub fn open(path: impl AsRef<Path>, router: Arc<ShardRouter>, request_limit: usize) -> io::Result<Self> {
         // 按接收者分散等待，避免一个慢请求阻塞整个玩家分片的红点投递。
         let delivery_locks = (0..1024).map(|_| Mutex::new(())).collect();
         Ok(Self {
             relations: Arc::new(store::Relations::open(path.as_ref())?),
             router,
+            request_limit,
             delivery_hash: RandomState::new(),
             delivery_locks,
         })
@@ -115,6 +118,10 @@ impl SocialStore {
         Arc::get_mut(&mut self.relations)
             .ok_or_else(|| io::Error::other("social store already shared"))?
             .import_legacy(path.as_ref())
+    }
+
+    pub fn request_limit(&self) -> usize {
+        self.request_limit
     }
 
     pub fn read<R>(&self, f: impl FnOnce(&SocialState) -> R) -> R {
@@ -152,7 +159,7 @@ impl SocialStore {
         };
         let committed = self
             .relations
-            .edit(uid.to_owned(), edit, now, limits)
+            .edit(uid.to_owned(), edit, now, limits, self.request_limit)
             .await
             .map_err(|error| {
                 tracing::error!(uid, %error, "persist friend edit failed");

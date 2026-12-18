@@ -180,6 +180,7 @@ impl Relations {
         edit: FriendEdit,
         now: i64,
         limits: Option<(usize, usize)>,
+        request_limit: usize,
     ) -> io::Result<Result<CommittedEdit, SocialReject>> {
         self.write(move |db| {
             let original = db.read(|graph| {
@@ -196,7 +197,7 @@ impl Relations {
             let mut candidate = SocialState {
                 players: original.clone(),
             };
-            let mut committed = match edit.apply(&mut candidate, &uid, now, limits) {
+            let mut committed = match edit.apply(&mut candidate, &uid, now, limits, request_limit) {
                 Ok(outcome) => CommittedEdit {
                     outcome,
                     recipients: Vec::new(),
