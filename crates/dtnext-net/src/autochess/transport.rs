@@ -334,6 +334,10 @@ async fn connection(
         ticket.update_connections(&mut snapshot);
     }
     ticket.legacy_season = snapshot["legacySeason"] == true;
+    if !ticket.cooperative && !ticket.team && !ticket.legacy_season {
+        tracing::info!(phase = string(&snapshot, "phase"), round = number(&snapshot, "round"),
+            branch = "initial_projection", "Stronghold solo scene entered");
+    }
     ticket.chat_revision = snapshot["revision"].as_u64().unwrap_or_default();
     send(&mut writer, ticket.project(&snapshot, true)?).await?;
     // A fresh/rejoined scene already receives current holdings via the
@@ -524,6 +528,8 @@ async fn connection(
                 args["frameRound"] = snapshot["round"].clone();
             }
             let loading_ready = command == "loadingReady";
+            let trace_solo_resume = !ticket.cooperative && !ticket.team && !ticket.legacy_season
+                && matches!(command, "loadingReady" | "pause" | "resume");
             if loading_ready {
                 tracing::debug!(
                     phase = string(&snapshot, "phase"),
@@ -536,6 +542,21 @@ async fn connection(
             match ticket.command(state, clock, command, args).await {
                 Ok(mut updated) => {
                     ticket.send_pending_chats(&mut writer, &mut updated).await?;
+                    if trace_solo_resume {
+                        let branch = if updated["phaseExpired"] == true {
+                            "phase_expired"
+                        } else if command == "pause" && updated["phase"] == "paused" {
+                            "close_paused_scene"
+                        } else if updated != snapshot {
+                            "phase_projection"
+                        } else {
+                            "unchanged"
+                        };
+                        tracing::info!(action = command, branch,
+                            from_phase = string(&snapshot, "phase"), from_round = number(&snapshot, "round"),
+                            to_phase = string(&updated, "phase"), to_round = number(&updated, "round"),
+                            "Stronghold solo scene transition");
+                    }
                     if let Some((capture, report)) = capture_report {
                         if let Err(error) = capture.record(&snapshot, &updated, &report) {
                             tracing::warn!(%error, "AutoChess local round capture failed");
@@ -692,6 +713,11 @@ async fn connection(
                 Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
                     if loading_ready {
                         tracing::warn!(%error, "AutoChess rejected native loading readiness");
+                    }
+                    if trace_solo_resume {
+                        tracing::info!(action = command, branch = "invalid_input",
+                            phase = string(&snapshot, "phase"), round = number(&snapshot, "round"),
+                            "Stronghold solo scene transition rejected");
                     }
                     if let Reply::Purchase(id) = kind {
                         send(
