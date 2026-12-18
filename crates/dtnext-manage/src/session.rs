@@ -70,11 +70,6 @@ impl Sessions {
     pub fn len(&self) -> usize {
         self.inner.lock().expect("sessions poisoned").len()
     }
-
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
 }
 
 pub fn rand_hex(bytes: usize) -> String {
