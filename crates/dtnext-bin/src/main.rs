@@ -765,6 +765,7 @@ async fn run_server() -> anyhow::Result<()> {
                 }
                 if let Some(package) = manage_package.as_deref() {
                     ctx.catalog = management::catalog::from_package(package);
+                    ctx.runtime_resources = Some(management::catalog::runtime_resources(package));
                 }
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let spawn = std::thread::Builder::new()

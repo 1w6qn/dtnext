@@ -65,6 +65,7 @@ pub(super) enum MedalScope<'a> {
     Rl04Progress,
     Rl02Progress,
     Rl06Ending,
+    Rlv2ActionProgress { theme: &'a str, templates: &'a [&'static str] },
     SandboxV2(&'a str),
 }
 
@@ -125,6 +126,11 @@ impl MedalScope<'_> {
                 matches!(def.template.as_str(), "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade")
                     && def.params.first().is_some_and(|theme| theme == "rogue_6")
             }
+            Self::Rlv2ActionProgress { theme, templates } => {
+                def.counter_key.is_some()
+                    && def.params.first().map(String::as_str) == Some(theme)
+                    && templates.contains(&def.template.as_str())
+            }
             Self::SandboxV2(topic) => def.template.starts_with("Sbv2")
                 && def.params.first().is_some_and(|id| id == topic),
         }
@@ -157,6 +163,43 @@ pub(crate) fn settle_rl04_medals(
         bump_counter(state, &format!("{template}|rogue_4"), delta);
     }
     refresh_medals_inner(state, pkg, now, MedalScope::Rl04Progress)?;
+    Ok(())
+}
+
+/// 当前局完成唯一一次结算时，才把真实事件累积到账号；同步不重复消费局内计数。
+pub(crate) fn settle_rlv2_action_medals(
+    state: &mut PlayerState, pkg: &Package, now: i64, theme: &str, mode: &str, record: &Value,
+) -> Result<(), RuleError> {
+    let normal_or_month_team = matches!(mode, "NORMAL" | "MONTH_TEAM");
+    let count = |state: &mut PlayerState, key: &str| {
+        ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
+    };
+    let counters = match theme {
+        "rogue_5" => [
+            Some(("Rlv2CopperDraw", count(state, "copperDraws"))),
+            normal_or_month_team.then(|| ("Rlv2SpecialZoneEnter", count(state, "skyEntries"))),
+        ],
+        "rogue_6" if normal_or_month_team => [
+            Some(("Rlv2MoveByScrap", count(state, "scrapMoves"))), None,
+        ],
+        "rogue_3" => [Some(("Rlv2TotemResonance", count(state, "totemResonance"))), None],
+        "rogue_1" if normal_or_month_team => [
+            Some(("Rlv2GainCapsule", record["capsuleList"].as_array().map_or(0, |capsules| capsules.len() as i64))),
+            None,
+        ],
+        _ => return Ok(()),
+    };
+    let mut templates = Vec::new();
+    for (template, delta) in counters.into_iter().flatten().filter(|&(_, delta)| delta > 0) {
+        bump_counter(state, &format!("{template}|{theme}"), delta);
+        templates.push(template);
+    }
+    if !templates.is_empty() {
+        refresh_medals_inner(state, pkg, now, MedalScope::Rlv2ActionProgress {
+            theme,
+            templates: &templates,
+        })?;
+    }
     Ok(())
 }
 

@@ -816,6 +816,7 @@ pub(in crate::rlv2) fn enter(
     current["module"]["sky"]["zones"][&key] = sky_zone;
     crate::ext::ext_set(state, ENTRY, return_cursor)?;
     player["cursor"] = json!({"zone":zone_key,"position":{"x":origin / 100,"y":origin % 100}});
+    run_counter_add(state, &["skyEntries"], 1);
     Ok(())
 }
 

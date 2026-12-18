@@ -31,6 +31,17 @@ pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
             let theme = param.first().filter(|id| !id.is_empty())?;
             Some(format!("{template}|{theme}"))
         }
+        "Rlv2CopperDraw" | "Rlv2MoveByScrap" | "Rlv2TotemResonance"
+        | "Rlv2GainCapsule" | "Rlv2SpecialZoneEnter" => {
+            let theme = param.first()?.as_str();
+            match (template, theme) {
+                ("Rlv2CopperDraw" | "Rlv2SpecialZoneEnter", "rogue_5")
+                | ("Rlv2MoveByScrap", "rogue_6")
+                | ("Rlv2TotemResonance", "rogue_3")
+                | ("Rlv2GainCapsule", "rogue_1") => Some(format!("{template}|{theme}")),
+                _ => None,
+            }
+        }
         "BuildingWorkshopSynthesisGroupByID" => {
             // 保留旧存储键供分类/迁移识别；新求值只读已知去重配方集合。
             let group = param.get(1).map(String::as_str).unwrap_or("");

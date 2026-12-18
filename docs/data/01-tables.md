@@ -51,6 +51,27 @@ cargo xtask autochess-schema --reference "<客户端类型声明.cs>"
 - `keys` 的调用方在顺序影响状态或随机结果时显式排序。
 - 游戏数值优先由规则读取内容包；解析层处理格式，规则层处理业务。
 
+## 行为字段账本
+
+以国服 2.8.01 内容快照 [`c9e02612`](https://github.com/Kengxxiao/ArknightsGameData/tree/c9e02612fd2129653135c27b6e4409440caf14cf/zh_CN/gamedata/excel) 为对照，不把公开导出当作当前运行包或官服存档。合入新的消费路径时，同步更新本表的状态和验收条件。用运行包 `schema.json`、实际 `Package` 读取结果和调用端共同证明字段已用到，不能把文本搜索当成完工。
+
+| 领域和字段 | 本版本对照／状态 | 消费、验收与回退 |
+| --- | --- | --- |
+| 新人 `OpenServer.Constant.ResFullOpenUnlockStageId`、`ResFullOpenDuration` | `main_00-10`／14；内容包可读，接入按包缓存的 [资源关规则](../../crates/dtnext-rules/src/activities/attendance/open_server/v3.rs) | 首次真实通关与结算同一候选态开钟；用两个不同门槛或时长的隔离包，查 0-10、1-10、过期、公共全开、重登、无配旧包。没有开始时间的旧导入档不当作刚解锁。 |
+| 初始干员、钱包、公招标签 `InitCharIdList`／`InitPlayerGold`／`InitPlayerDiamondShard`／`InitRecruitTagList` | 有字段、发放时点未确认；四名干员、10000 龙门币、500 合成玉、标签 1–5 | 保留 [首登路径](../../crates/dtnext-rules/src/account/onboarding.rs)；要有登录、两段教学和公招首槽各节点实得变化才修改，不能把客户端常量直接灌入老档或新号。 |
+| 新人礼包签到 `NewbieCheckInPackageList`、新人池 `NewbeeGachaPoolClient` | 分期礼包路径与免费新手签到不同；新人池 380／21 已读，保底节点待证 | 未确认付费订阅入口、权益回执或具体保底序号时不做新发奖或改计数。 |
+| 生日 `LeapBirthdayRewardMonth/Day`、`BirthdaySettingShowStageId` | 2/28、`tr_05`；出生日期已能绑定，尚无生效的同版邮件附件/补发依据 | 不按「Show」字段推断服务端拒绝，也不猜邮件奖励。对照 2/29 本年判定、首登去重与错过补发。 |
+| 信用 `GameDataConsts.CreditLimit` | 300；[只读诊断](../../crates/dtnext-rules/src/economy/credit_shop.rs)读取阈值，不是现行扣减上限 | [跨日商店刷新](../../crates/dtnext-rules/src/economy/credit_shop.rs)仍不改钱包。第一天超额是否原地保留或退还以及通知不能从常量推出；待有 299/300/301、首次跨日、再次跨日和旧档证据再接钱包写入。 |
+| 理智 `PlayerApRegenSpeed` | 6 分钟/点；旧 360 秒等价 | 余额判断与扣除后时钟必须用同一周期；换包不能让旧时刻跨两个周期重算；保留有来源的旧包策略。 |
+| 常规养成 EXP/COST、模组 `IsSpecialEquip` | EXP／养成成本已消费；专属模组的适用规则与基础属性不能混 | 先由 [养成](../../crates/dtnext-rules/src/account/char_growth.rs) 和 [模组](../../crates/dtnext-rules-core/src/equipment.rs) 的现有领域视图核查；规划器仅提示适用模式，不能按一个标记拒绝所有非专属玩法。 |
+| 基建 `ManpowerDisplayFactor` | 360000；现有存档 raw 单位，声明与代码等价 | 不热切存档单位。异构包要显式拒绝或先做双向换算与回退；继续使用服务器/规划器共享规则。 |
+| Mission `TemplateType`、普通 `CountEndTs` | 前者已读，样本与 `Param[0]` 等价；后者无正值，部分活动已消费期限 | 不新增重复条件；活动资格、领奖窗口和实发回执独立，保留一键领奖动态回扫。 |
+| 集成战略勋章 `Template/UnlockParam` | 已导入；六种值原未派发：投钱、负载移动、协语、剧目、特区入场、严格节点（两枚） | 计数必须来自玩法实际成功事件。普通通关次数不能替代严格节点；达到阈值、结算回执、失败重试、区分模式分别核对。 |
+| 连战 `MultipleActionOpen`、`DefaultMin/MaxMultipleBattleTimes` | 当前 true、1/10；Lua 已读，旧 Rust 2..=10 含协议保护 | 区分单战与新建批次，运行时只读生效包，不能改变在途回执。验证关闭新建仍允许单场，限制改变能从管理前置和战斗入口同时看到。 |
+| 剧情、演习、掉落展示及活动期次 | `NeedCommit`、引导增量已读；旧练习券费用按版本规则被覆盖，展示奖励不是实发 | 沿用 [战斗策略](../../crates/dtnext-rules/src/combat/battle/policy.rs)；跨版本结算按原输入，遇到缺失的关键规则拒绝静默推断。 |
+| 卫戍／Multiplay、好友与运营 | 状态机和提交顺序不是内容字段；赛季资料、好友上限等在本领域消费 | 玩法隔离；房间与玩家落盘回执分开，好友关系先落库再通知，已提交回放不重算。 |
+| 桌面、CLI、Lua、AI 与发布信息 | 内容 hash 与资源 release ID 不等同于外挂规则实际生效版本 | 客户端使用管理端提供的实际规则摘要，不用本地资源表推测另一服务实例。信息缺失时显示未知，不伪造版本。 |
+
 ## 自定义内容
 
 可为指定基础包追加一份最大 8 MiB 的 JSON。`base_content_hash` 取自该包的 `manifest.json`。切换基础包时，先按新包的 schema 和枚举核对记录，再更新此值。`records` 中每项指定 `table`、`container`、`id` 和 `fields`。字段名完全沿用 schema 中的拼写，枚举写整数，字典向量写成 `[{"Key": ..., "Value": ...}]`。同一容器中的 ID 必须唯一。省略可选字段可沿用现有规则的缺省值。

@@ -28,6 +28,15 @@ pub const RESET_OFFSET_SECS: i64 = 4 * 3600;
 const DAY_KEY: [&str; 2] = ["shop", "socialDay"];
 const SPENT_KEY: [&str; 2] = ["shop", "socialDayOpeningSpent"];
 
+/// 提供同一内容包声明的结转阈值。尚未确认首次跨日提醒及余额例外，不执行扣减。
+pub fn diagnostic_credit_limit(package: &Package) -> Option<i64> {
+    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+
+    package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+        .i64("CreditLimit")
+        .filter(|limit| *limit > 0)
+}
+
 /// 候选池条目（rows JSON 的单个物资）。
 #[derive(Debug, Clone, Default)]
 pub struct CreditEntry {

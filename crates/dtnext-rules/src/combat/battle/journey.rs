@@ -190,18 +190,28 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
         else if !replay { "没有可读取的代理记录，请手动完成并保存" }
         else { "有代理记录，请核对录像版本和原编队" };
     view["replay"] = json!(single);
-    let multi = if !super::continuous::eligible_stage(package,id,now) {
-        "本关或当前活动期不支持连续代理".to_owned()
-    } else if state.get_i64(&["dungeon","stages","tr_06","state"]).unwrap_or(0) < 2 {
-        "请先完成 TR-6 教学".to_owned()
-    } else if rank != super::COMPLETE_STATE {
-        "需要三星通关".to_owned()
-    } else if !replay || !flag("CanBattleReplay") {
-        single.to_owned()
-    } else {
-        let times = ap.checked_div(stage.ap_cost).unwrap_or(0).min(super::continuous::MAX_ROUNDS);
-        if times < 2 { "理智不够连续两场".to_owned() }
-        else { format!("理智可支撑 {times} 场；不能带助战或使用演习券") }
+    use super::continuous::{batch_policy, BatchPolicy};
+    let policy = batch_policy(package);
+    let multi = match policy.bounds() {
+        None if policy == BatchPolicy::Disabled => "当前内容包未开放连战".to_owned(),
+        None => "当前内容包的连战配置不完整，暂不能连战".to_owned(),
+        Some(_) if !super::continuous::eligible_stage(package, id, now) => {
+            "本关或当前活动期不支持连续代理".to_owned()
+        }
+        Some(_) if state.get_i64(&["dungeon", "stages", "tr_06", "state"]).unwrap_or(0) < 2 => {
+            "请先完成 TR-6 教学".to_owned()
+        }
+        Some(_) if rank != super::COMPLETE_STATE => "需要三星通关".to_owned(),
+        Some(_) if !replay || !flag("CanBattleReplay") => single.to_owned(),
+        Some(bounds) => {
+            let min = *bounds.start();
+            let times = ap.checked_div(stage.ap_cost).unwrap_or(0).min(*bounds.end());
+            if times < min {
+                format!("理智不足以开启最少 {min} 场连战")
+            } else {
+                format!("可连战 {min}～{times} 场；不能带助战或使用演习券")
+            }
+        }
     };
     view["multi"] = json!(multi);
     view

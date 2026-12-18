@@ -481,6 +481,14 @@ impl Desktop {
                     )
                     .when(service.is_some_and(|server| !server.stopping), |row| {
                         row.child(
+                            button("server-effective-resources", "生效资源 ↗", false, true)
+                                .on_click(cx.listener(|ui, _, _, cx| {
+                                    if let Some(server) = ui.service.as_ref().filter(|s| !s.stopping) {
+                                        cx.open_url(&format!("http://127.0.0.1:{}/console#overview", server.manage_port));
+                                    }
+                                })),
+                        )
+                        .child(
                             button("server-mail", "管理邮件 ↗", false, true)
                                 .on_click(cx.listener(|ui, _, _, cx| {
                                     if let Some(server) = ui.service.as_ref().filter(|s| !s.stopping) {

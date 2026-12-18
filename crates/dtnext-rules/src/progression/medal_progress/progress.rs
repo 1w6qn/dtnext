@@ -151,7 +151,8 @@ pub(super) fn evaluate_progress(
                 .and_then(|value| value.as_i64())?;
             Some((point, target))
         }
-        "Rlv2KillWeather" => {
+        "Rlv2KillWeather" | "Rlv2CopperDraw" | "Rlv2MoveByScrap" | "Rlv2TotemResonance"
+        | "Rlv2GainCapsule" | "Rlv2SpecialZoneEnter" => {
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }

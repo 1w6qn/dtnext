@@ -66,7 +66,8 @@ pub(crate) use scope::{
     settle_firework_medals, settle_gunsmith_medals,
     settle_lone_trail_medals,
     settle_recal_rune_stage_medals, settle_rl02_medals, settle_rl04_medals,
-    settle_rl06_ending_medals, settle_sandbox_v2_medals, settle_tuning_medals,
+    settle_rl06_ending_medals, settle_rlv2_action_medals, settle_sandbox_v2_medals,
+    settle_tuning_medals,
     settle_volcano_medals, settle_wolumonde_medals,
 };
 use scope::MedalScope;

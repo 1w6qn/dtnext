@@ -13,7 +13,25 @@ use super::{
 use crate::ext::{ext_get, ext_get_i64, ext_read, ext_remove, ext_set};
 use crate::{GrantedItem, RuleError};
 
+mod limits;
+pub(super) use limits::{batch_policy, BatchPolicy};
+
+/// 管理诊断与战斗入口共享同一份连战区间。
+pub fn batch_policy_diagnostics(package: &Package) -> Value {
+    let policy = batch_policy(package);
+    let source = match policy {
+        BatchPolicy::Configured { .. } | BatchPolicy::Disabled => "content",
+        BatchPolicy::Legacy => "legacyFallback",
+        BatchPolicy::Invalid => "invalid",
+    };
+    let bounds = policy.bounds().map(|range| json!({
+        "min": *range.start(), "max": *range.end(),
+    }));
+    json!({ "source": source, "bounds": bounds })
+}
+
 const RUN_PATH: &[&str] = &["battle", PENDING_BATTLE, "continuous"];
+// 协议与服务器工作量的绝对上限，内容可以收窄，不能放宽。
 pub const MAX_ROUNDS: i64 = 10;
 
 #[derive(Clone, Copy)]
@@ -176,7 +194,7 @@ pub fn start(
     let Some(package) = package else {
         return Ok(rejected());
     };
-    if !(2..=MAX_ROUNDS).contains(&count)
+    if !batch_policy(package).bounds().is_some_and(|range| range.contains(&count))
         || !options.is_replay
         || options.is_retro
         || options.assist_friend.is_some()

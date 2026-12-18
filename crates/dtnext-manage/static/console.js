@@ -193,6 +193,24 @@ function setHealth(text, status = "") {
   $("healthDot").className = "dot " + status;
 }
 
+function renderResources(resources) {
+  setText("resourceContent", resources?.contentHash ?? "未加载");
+  setText("resourceRelease", resources?.packageRelease?.releaseId ?? (resources ? "独立内容包" : "—"));
+  const policy = resources?.ruleData?.battlePolicy;
+  const source = policy?.source === "external" ? "外置" : policy?.source === "builtin" ? "内置" : "未知";
+  setText("resourceBattlePolicy", policy
+    ? source + (policy.valid ? " · " : "（无效） · ") + policy.sha256
+    : "—");
+  const resource = resources?.ruleData?.newcomerResources;
+  setText("resourceNewcomerRules", resource ? resource.unlockStage + " · " + resource.days + " 天" : "未知或未配置");
+  const continuous = resources?.ruleData?.continuousBattle;
+  setText("resourceContinuousRules", continuous?.bounds
+    ? continuous.bounds.min + "～" + continuous.bounds.max + " 场" + (continuous.source === "legacyFallback" ? "（旧版回退）" : "")
+    : continuous?.source === "invalid" ? "配置无效" : continuous ? "关闭" : "—");
+  const credit = resources?.ruleData?.creditCarryover;
+  setText("resourceCreditLimit", credit ? credit.tableLimit + "（表值，未执行扣减）" : "—");
+}
+
 function renderOverview(overview) {
   setText("cardPlayers", numberFormat.format(overview.players));
   setText("cardShards", numberFormat.format(overview.shardCount));
@@ -202,6 +220,7 @@ function renderOverview(overview) {
   $("cardStore").className = overview.storeDegraded ? "warn" : "ok";
   setText("uptime", formatUptime(overview.uptimeSec));
   setText("readonlyText", overview.readonly ? "只读" : "可写");
+  renderResources(overview.resources);
   playerPage.setReadonly(overview.readonly);
   setText("shardCount", "共 " + numberFormat.format(overview.shardCount) + " 个分片");
   setHealth(overview.storeDegraded ? "存储降级" : "存储正常", overview.storeDegraded ? "err" : "ok");

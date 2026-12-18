@@ -44,6 +44,7 @@ pub(crate) mod activity;
 pub mod continuous;
 
 mod policy;
+pub use policy::battle_policy_diagnostics;
 pub mod drop_patterns;
 pub mod archive;
 pub mod journey;
@@ -858,6 +859,7 @@ fn battle_finish_checked(
         && !is_replay;
     if first_pass {
         crate::construction::initialize_first_base(state, package, &stage.stage_id, now)?;
+        crate::open_server::v3::on_resource_stage_clear(state, package, &stage.stage_id, now)?;
     }
     activity.record_progress(state, &mut outcome, state_before)?;
     // 六星关卡推演计分：行动完成时每个词条等级 1 分，重复只补尚未给出的等级；

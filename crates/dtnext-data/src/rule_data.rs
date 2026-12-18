@@ -4,12 +4,29 @@ use std::io::Read;
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
+use sha2::{Digest, Sha256};
 
 // Bound an explicitly configured directory before loading any rule projection.
 const MAX_FILE_BYTES: u64 = 1 << 20;
 const MAX_TOTAL_BYTES: usize = 8 << 20;
 
 pub(super) type RuleData = BTreeMap<String, Vec<u8>>;
+
+pub(super) fn revision(entries: &RuleData) -> Option<(usize, String)> {
+    if entries.is_empty() {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"DTNext loaded rule-data overlay v1\0");
+    // BTreeMap fixes ordering, and length prefixes distinguish the key and value boundaries.
+    for (name, bytes) in entries {
+        hash.update((name.len() as u64).to_be_bytes());
+        hash.update(name.as_bytes());
+        hash.update((bytes.len() as u64).to_be_bytes());
+        hash.update(bytes);
+    }
+    Some((entries.len(), format!("{:x}", hash.finalize())))
+}
 
 pub(super) fn load(dir: &Path) -> Result<RuleData> {
     let mut entries = RuleData::new();

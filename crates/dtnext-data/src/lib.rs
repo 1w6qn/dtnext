@@ -200,6 +200,11 @@ impl Package {
         self.rule_data.get(name).map(Vec::as_slice)
     }
 
+    /// 已加载外置规则文件的数量与字节摘要；不包含内置规则，也不表示每个文件都被消费。
+    pub fn rule_data_overlay_revision(&self) -> Option<(usize, String)> {
+        rule_data::revision(&self.rule_data)
+    }
+
     /// 给当前基础包添加启动时读取的自定义记录。
     pub fn with_custom_content(self, path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();

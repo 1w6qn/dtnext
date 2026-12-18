@@ -723,6 +723,7 @@ async fn overview<B: Backend>(
             "storeDegraded": degraded,
             "readonly": state.ctx.readonly,
             "sessions": state.ctx.sessions.len(),
+            "resources": state.ctx.runtime_resources,
             "shards": stats.iter().map(shard_json).collect::<Vec<_>>(),
         }),
     ))

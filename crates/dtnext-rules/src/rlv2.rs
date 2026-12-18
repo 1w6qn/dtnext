@@ -21,6 +21,7 @@ static SERVICES: Services = Services {
     },
     weather_clear: medal_progress::record_rlv2_weather_clear,
     medals: |state, pkg, now, run| {
+        medal_progress::settle_rlv2_action_medals(state, pkg, now, run.theme, run.mode, run.record)?;
         match run.theme {
             "rogue_2" => medal_progress::settle_rl02_medals(state, pkg, now),
             "rogue_4" if matches!(run.mode, "NORMAL" | "MONTH_TEAM") => {

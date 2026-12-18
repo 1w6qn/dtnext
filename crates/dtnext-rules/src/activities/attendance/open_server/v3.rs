@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use dtnext_data::{Package, Record};
 pub(crate) use dtnext_rules_core::backflow::open_server::lookup;
 use dtnext_rules_core::backflow::open_server::{force_open_at, force_open_periods};
@@ -29,6 +31,53 @@ pub(crate) const POINT_ITEM: &str = "openserver3_point_token";
 const MILESTONE_CLAIMED: &[&str] = &["openServerV3", "mission", "milestone", "got"];
 const FULL_OPEN: &[&str] = &["openServerV3", "fullOpen"];
 const FULL_OPEN_REMAIN: &[&str] = &["openServerV3", "fullOpen", "remain"];
+const WEEKLY_TYPE: &str = "enum__Torappu_WeeklyType";
+
+/// The resource entitlement starts independently of the welcome missions panel.
+struct ResourceRules {
+    unlock_stage: String,
+    duration: i64,
+    force_open: Vec<(i64, i64)>,
+}
+
+impl ResourceRules {
+    fn load(package: &Package) -> Arc<Option<Self>> {
+        package.cached_projection(|| {
+            let table = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?;
+            table.table("OpenServerV3Data")?;
+            let constants = table.table("Constant")?;
+            let unlock_stage = constants.str("ResFullOpenUnlockStageId")?;
+            package.record("stage_table", "Stages", unlock_stage)?;
+            let duration = constants.i64("ResFullOpenDuration").filter(|days| *days > 0)?;
+            Some(Self {
+                unlock_stage: unlock_stage.to_owned(),
+                duration,
+                force_open: force_open_periods(package, None),
+            })
+        })
+    }
+
+    fn eligible(&self, state: &mut PlayerState, now: i64) -> bool {
+        now >= START_TS
+            && passed(state, &self.unlock_stage)
+            && ext_get_i64(state, FULL_OPEN_DAY).is_none_or(|prev| prev <= game_day_key(now))
+    }
+}
+
+/// 已加载包提供的新号资源参数；不表示某个玩家已达开放条件。
+pub fn diagnostic_resource_config(package: &Package) -> Option<(String, i64)> {
+    let rules = ResourceRules::load(package);
+    let rules = rules.as_ref().as_ref()?;
+    Some((rules.unlock_stage.clone(), rules.duration))
+}
+
+fn passed(state: &mut PlayerState, stage_id: &str) -> bool {
+    state.get_i64(&["dungeon", "stages", stage_id, "state"]).unwrap_or(0) >= 2
+}
+
+fn weekly_type<'a>(package: &'a Package, row: Record<'_>) -> Option<&'a str> {
+    package.enum_name(WEEKLY_TYPE, row.i64("Type")?)
+}
 
 fn config(package: &Package) -> Option<Record<'_>> {
     package
@@ -48,10 +97,7 @@ pub(crate) fn available_data<'a>(
     now: i64,
 ) -> Option<Record<'a>> {
     if now < START_TS
-        || state
-            .get_i64(&["dungeon", "stages", UNLOCK_STAGE, "state"])
-            .unwrap_or(0)
-            < 2
+        || !passed(state, UNLOCK_STAGE)
         || ext_get_i64(state, REFRESH_DAY).is_some_and(|previous| previous > game_day_key(now))
     {
         return None;
@@ -147,47 +193,32 @@ fn refresh_milestone(state: &mut PlayerState, data: Record<'_>) -> Result<(), Ru
 
 fn full_open_remaining(
     state: &mut PlayerState,
-    package: &Package,
+    duration: i64,
     day: i64,
     force_open: &[(i64, i64)],
 ) -> Option<i64> {
-    let duration = package
-        .root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
-        .and_then(|table| table.table("Constant"))
-        .and_then(|constant| constant.i64("ResFullOpenDuration"))
-        .filter(|duration| *duration > 0)?;
-    let mut remaining = if let Some(saved) = state.get_i64(FULL_OPEN_REMAIN) {
-        saved.clamp(0, duration)
-    } else if let Some(start) = state
-        .get_i64(&["openServer", "fullOpen", "startTs"])
-        .filter(|ts| *ts > 0)
-    {
-        game_day_key(start)
-            .saturating_add(duration)
-            .saturating_sub(day)
-            .clamp(0, duration)
-    } else if state
-        .get(&["openServer", "checkIn", "history"])
-        .as_ref()
-        .and_then(Value::as_array)
-        .is_some_and(|history| !history.is_empty())
-    {
-        0
-    } else {
-        duration
+    let (remaining, from) = match (state.get_i64(FULL_OPEN_REMAIN), ext_get_i64(state, FULL_OPEN_DAY)) {
+        (Some(saved), from) => (saved.max(0), from.unwrap_or(day)),
+        _ => {
+            // 旧角色有实际开通时间才可迁移，不能把导入的通关状态当作今天首次开通。
+            let start = state.get_i64(&["openServer", "fullOpen", "startTs"]).filter(|ts| *ts > 0)?;
+            (duration, game_day_key(start))
+        }
     };
-    // 内容排期全开时保留新人资源关的当日次数，仍按 04:00 记录游戏日。
-    let previous = ext_get_i64(state, FULL_OPEN_DAY).unwrap_or(day);
-    for elapsed in previous..day {
+    (from <= day).then(|| remaining_days(remaining, from, day, force_open))
+}
+
+fn remaining_days(mut remaining: i64, from: i64, day: i64, force_open: &[(i64, i64)]) -> i64 {
+    // 按 04:00 游戏日结转；常规轮换开放不暂停新人窗口。
+    for elapsed in from..day {
         if remaining == 0 {
             break;
         }
-        let start = game_day_start_from_key(elapsed);
-        if !force_open_at(force_open, start) {
+        if !force_open_at(force_open, game_day_start_from_key(elapsed)) {
             remaining -= 1;
         }
     }
-    Some(remaining)
+    remaining
 }
 
 fn refresh_full_open(
@@ -195,16 +226,48 @@ fn refresh_full_open(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
+    let rules = ResourceRules::load(package);
+    let Some(rules) = rules.as_ref().as_ref().filter(|rules| rules.eligible(state, now)) else {
+        return Ok(());
+    };
     if state.get_i64(FULL_OPEN_REMAIN) == Some(0) && ext_get_i64(state, FULL_OPEN_DAY).is_some() {
         return Ok(());
     }
     let day = game_day_key(now);
-    let periods = force_open_periods(package, None);
-    if let Some(remain) = full_open_remaining(state, package, day, &periods) {
-        let today = remain > 0 && !force_open_at(&periods, now);
+    if let Some(remain) = full_open_remaining(state, rules.duration, day, &rules.force_open) {
+        let today = remain > 0 && !force_open_at(&rules.force_open, now);
         state.set_value(FULL_OPEN, json!({ "today": today, "remain": remain }))?;
         ext_set_i64(state, FULL_OPEN_DAY, day)?;
     }
+    Ok(())
+}
+
+/// The first real completion starts the clock inside the battle's candidate state.
+pub(crate) fn on_resource_stage_clear(
+    state: &mut PlayerState,
+    package: &Package,
+    stage_id: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    let rules = ResourceRules::load(package);
+    let Some(rules) = rules.as_ref().as_ref() else { return Ok(()); };
+    if stage_id != rules.unlock_stage
+        || !rules.eligible(state, now)
+        || state.get_i64(FULL_OPEN_REMAIN).is_some()
+        || ext_get_i64(state, FULL_OPEN_DAY).is_some()
+    {
+        return Ok(());
+    }
+    // Imported legacy entitlements (including those that already expired) are not new claims.
+    if state.get_i64(&["openServer", "fullOpen", "startTs"]).is_some_and(|ts| ts > 0)
+        || state.get(&["openServer", "checkIn", "history"])
+            .as_ref().and_then(Value::as_array).is_some_and(|history| !history.is_empty())
+    {
+        return refresh_full_open(state, package, now);
+    }
+    let today = !force_open_at(&rules.force_open, now);
+    state.set_value(FULL_OPEN, json!({ "today": today, "remain": rules.duration }))?;
+    ext_set_i64(state, FULL_OPEN_DAY, game_day_key(now))?;
     Ok(())
 }
 
@@ -214,10 +277,24 @@ pub(crate) fn resource_zone_available(
     zone: &str,
     now: i64,
 ) -> bool {
-    let Some(config) = package.record("zone_table", "WeeklyAdditionInfo", zone) else {
+    let Some(zone_row) = package.record("zone_table", "WeeklyAdditionInfo", zone) else {
         return true;
     };
-    let Some(days) = config.list("DaysOfWeek") else {
+    let rules = ResourceRules::load(package);
+    let zone_type = weekly_type(package, zone_row);
+    if now >= START_TS && config(package).is_some()
+        && state.get_i64(&["status", "registerTs"]).is_some_and(|ts| ts >= START_TS)
+    {
+        // 常规轮换和公共全开不应跳过新角色本身的开放条件。
+        // 老角色及导入档的普通/回归资格沿用原逻辑。
+        match zone_type {
+            Some("MATERIAL" | "SPECIAL") if !rules.as_ref().as_ref()
+                .is_some_and(|rules| passed(state, &rules.unlock_stage)) => return false,
+            Some("EVOLVE") if !passed(state, UNLOCK_STAGE) => return false,
+            _ => {}
+        }
+    }
+    let Some(days) = zone_row.list("DaysOfWeek") else {
         return true;
     };
     let day = game_day_key(now);
@@ -228,9 +305,16 @@ pub(crate) fn resource_zone_available(
         return true;
     }
     if state.get_i64(FULL_OPEN_REMAIN) != Some(0)
-        && available_data(state, package, now).is_some()
-        && full_open_remaining(state, package, day, &force_open_periods(package, None))
-            .is_some_and(|remain| remain > 0)
+        && rules.as_ref().as_ref().is_some_and(|rules| {
+            rules.eligible(state, now)
+                && (match zone_type {
+                    Some("MATERIAL" | "SPECIAL") => true,
+                    Some("EVOLVE") => passed(state, UNLOCK_STAGE),
+                    _ => false,
+                })
+                && full_open_remaining(state, rules.duration, day, &rules.force_open)
+                    .is_some_and(|remain| remain > 0)
+        })
     {
         return true;
     }
@@ -287,11 +371,19 @@ pub fn refresh_daily(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    let Some(data) = available_data(state, package, now) else {
+    let data = available_data(state, package, now);
+    if data.is_none()
+        && !ResourceRules::load(package)
+            .as_ref().as_ref().is_some_and(|rules| rules.eligible(state, now))
+    {
         return Ok(());
-    };
+    }
     let mut prepared = state.fork();
-    refresh(&mut prepared, package, now, data)?;
+    if let Some(data) = data {
+        refresh(&mut prepared, package, now, data)?;
+    } else {
+        refresh_full_open(&mut prepared, package, now)?;
+    }
     *state = prepared;
     Ok(())
 }
@@ -453,4 +545,29 @@ pub fn milestone_reward(
     prepared.set_value(MILESTONE_CLAIMED, Value::Array(got))?;
     *state = prepared;
     Ok(result)
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    #[test]
+    fn resource_window_starts_full_and_expires_after_fourteen_game_days() {
+        let day = 20_000;
+        assert_eq!(remaining_days(14, day, day, &[]), 14);
+        assert_eq!(remaining_days(14, day, day + 13, &[]), 1);
+        assert_eq!(remaining_days(14, day, day + 14, &[]), 0);
+        assert_eq!(remaining_days(14, day, day + 100, &[]), 0);
+    }
+
+    #[test]
+    fn global_force_open_pauses_only_the_covered_game_day_boundaries() {
+        let day = 20_000;
+        let second_day = game_day_start_from_key(day + 1);
+        let fourth_day = game_day_start_from_key(day + 3);
+        let period = [(second_day, fourth_day - 1)];
+        assert_eq!(remaining_days(14, day, day + 3, &period), 13);
+        assert_eq!(remaining_days(14, day, day + 4, &period), 12);
+        assert_eq!(remaining_days(14, day, day + 16, &period), 0);
+    }
 }

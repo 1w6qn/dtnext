@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::sync::Arc;
 
 use crate::RuleError;
 
@@ -43,10 +44,30 @@ fn decode(bytes: &[u8]) -> Result<Timeline, RuleError> {
     Ok(timeline)
 }
 
-pub(super) fn at_start(package: &Package, timestamp: i64) -> Result<AtStart, RuleError> {
+fn effective_data(package: &Package) -> (&'static str, &[u8]) {
     const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/battle-policy.json");
-    let timeline =
-        package.cached_projection(|| decode(package.rule_data("battle-policy").unwrap_or(AUDITED)));
+    match package.rule_data("battle-policy") {
+        Some(bytes) => ("external", bytes),
+        None => ("builtin", AUDITED),
+    }
+}
+
+fn timeline(package: &Package) -> Arc<Result<Timeline, RuleError>> {
+    package.cached_projection(|| decode(effective_data(package).1))
+}
+
+/// 仅用于管理诊断：规则与开战从同一份已加载字节选择并校验。
+pub fn battle_policy_diagnostics(package: &Package) -> Value {
+    let (source, bytes) = effective_data(package);
+    json!({
+        "source": source,
+        "sha256": dtnext_data::resources::sha256(bytes),
+        "valid": timeline(package).as_ref().is_ok(),
+    })
+}
+
+pub(super) fn at_start(package: &Package, timestamp: i64) -> Result<AtStart, RuleError> {
+    let timeline = timeline(package);
     let timeline = timeline.as_ref().as_ref().map_err(Clone::clone)?;
     Ok(AtStart {
         free_practice: timestamp >= timeline.free_practice_since,

@@ -24,6 +24,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Group {
+    /// Show the running service and resource/rule identities.
+    Overview,
     /// Manage cooperative Stronghold rooms.
     Stronghold {
         #[command(subcommand)]
@@ -124,8 +126,10 @@ impl Stronghold {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let Group::Stronghold { action } = cli.group;
-    let (method, path, body) = action.request()?;
+    let (method, path, body) = match cli.group {
+        Group::Overview => ("GET", "/admin/v1/overview".to_owned(), None),
+        Group::Stronghold { action } => action.request()?,
+    };
     let response =
         dtnext_manage::client::request(cli.addr, &cli.token_file, method, &path, body).await?;
     if cli.compact {
