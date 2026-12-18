@@ -128,6 +128,46 @@ impl TemplateShopTables {
         Self { shops }
     }
 
+    /// Render a known live activity whose catalog has not been installed. This
+    /// response-only view never enters the catalog used by the purchase path.
+    pub fn unavailable_activity_list(
+        &self, package: Option<&Package>, shop_id: &str, now: i64,
+    ) -> Option<GoodListOutcome> {
+        if self.shops.contains_key(shop_id) {
+            return None;
+        }
+        let package = package?;
+        let index = shop_windows(Some(package))?;
+        let mut active = index.windows.get(shop_id)?.iter()
+            .filter(|window| window.start <= now && now <= window.end && window.end > 0);
+        let window = active.next()?;
+        if active.next().is_some() {
+            return None;
+        }
+        let items = package.record_string_list(
+            ACTIVITY_TABLE, "ActivityItems", &window.activity_id,
+        )?;
+        if items.len() != 1 { return None; }
+        let currency = items.str(0)?;
+        if currency.is_empty() {
+            return None;
+        }
+        let group = "dtnext_catalog_unavailable";
+        let notice = "商品目录暂不可用，无法兑换";
+        Some(GoodListOutcome {
+            data: json!({
+                "shopId": shop_id, "shopName": notice, "type": "SHOP_RARITY_GROUP",
+                "price": { "id": currency, "count": 1, "type": "ACTIVITY_ITEM" },
+                "startTime": window.start, "endTime": window.end, "allPriceDict": [],
+                "shopGroup": {
+                    (group): { "shopGroupId": group, "sortId": 1, "startTime": window.start,
+                        "endTime": window.end, "lockDesc": notice, "shopGood": {}, "progressGoods": {} }
+                }
+            }),
+            next_sync_time: NEXT_SYNC_TIME,
+        })
+    }
+
     /// 已加载商店数。
     pub fn shop_count(&self) -> usize {
         self.shops.len()
@@ -1416,4 +1456,34 @@ fn grant_template_rewards(
         }
     }
     Ok(items)
+}
+
+
+#[cfg(test)]
+mod missing_catalog_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the installed 2026-12-16 CN package via DTNEXT_TEST_PACKAGE"]
+    fn active_activity_missing_catalog_is_read_only() {
+        let path = std::env::var_os("DTNEXT_TEST_PACKAGE").expect("DTNEXT_TEST_PACKAGE");
+        let package = Package::open(std::path::Path::new(&path)).expect("open CN resource package");
+        let activity = package.record(ACTIVITY_TABLE, "BasicInfo", "act47sre").unwrap();
+        let shop = activity.str("TemplateShopId").unwrap();
+        let start = activity.i64("StartTime").unwrap();
+        let end = activity.i64("RewardEndTime").unwrap();
+        let tables = TemplateShopTables::default();
+        let outcome = tables.unavailable_activity_list(Some(&package), shop, start).unwrap();
+        assert_eq!(outcome.data["shopId"], shop);
+        assert_eq!(outcome.data["price"]["id"], "act47side_token_bottle_rep_1");
+        let groups = outcome.data["shopGroup"].as_object().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert!(groups.values().all(|g| g["shopGood"].as_object().unwrap().is_empty()
+            && g["progressGoods"].as_object().unwrap().is_empty()));
+        assert!(tables.get_good_list(shop, start).is_err());
+        assert!(tables.unavailable_activity_list(Some(&package), shop, start - 1).is_none());
+        assert!(tables.unavailable_activity_list(Some(&package), shop, end + 1).is_none());
+        assert!(tables.unavailable_activity_list(Some(&package), "unknown-shop", start).is_none());
+        assert!(tables.unavailable_activity_list(None, shop, start).is_none());
+    }
 }

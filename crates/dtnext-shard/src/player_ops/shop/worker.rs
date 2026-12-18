@@ -150,9 +150,12 @@ impl ShardWorker {
             .template_shop
             .as_deref()
             .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
-        let outcome = tables
-            .get_good_list(shop_id, now)
-            .map_err(ShardError::from)?;
+        let outcome = match tables.get_good_list(shop_id, now) {
+            Ok(outcome) => outcome,
+            Err(err) => tables
+                .unavailable_activity_list(self.resources.package.as_deref(), shop_id, now)
+                .ok_or_else(|| ShardError::from(err))?,
+        };
         let data = serde_json::to_vec(&outcome.data)?;
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let part = player.take_delta_part();
