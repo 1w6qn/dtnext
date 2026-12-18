@@ -21,7 +21,7 @@ pub mod mission_only;
 
 pub use definitions::*;
 pub use events::*;
-pub use execution::{tracking, MissionExecutor, MissionTemplate, ProgressUpdate};
+pub use execution::{claim_status, claimable_progress, tracking, ClaimGate, MissionExecutor, MissionStatus, MissionTemplate, ProgressUpdate};
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -386,6 +386,8 @@ pub struct MissionIndex {
     pub definitions: HashMap<String, Arc<MissionDef>>,
     by_template: HashMap<MissionTemplate, Vec<Arc<MissionDef>>>,
     pub weekly: Vec<Arc<MissionDef>>,
+    weekly_by_group: HashMap<String, Vec<Arc<MissionDef>>>,
+    unlockable: HashMap<String, std::collections::BTreeMap<Arc<str>, Arc<MissionDef>>>,
     periodic_limits: HashMap<String, i64>,
     pub groups: std::collections::BTreeMap<String, SubGroup>,
 }
@@ -429,11 +431,22 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
         }
         let mut by_template = HashMap::<MissionTemplate, Vec<Arc<MissionDef>>>::new();
         let mut weekly = Vec::new();
+        let mut weekly_by_group = HashMap::<String, Vec<Arc<MissionDef>>>::new();
+        let mut unlockable = HashMap::<String, std::collections::BTreeMap<Arc<str>, Arc<MissionDef>>>::new();
         let mut ordered: Vec<_> = definitions.values().collect();
         ordered.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         for meta in ordered {
             if meta.ty == WEEKLY_MISSION_TYPE {
                 weekly.push(Arc::clone(meta));
+                weekly_by_group.entry(meta.mission_group.clone()).or_default().push(Arc::clone(meta));
+            }
+            // 任务前置、关卡及组前置在这里选出候选；玩家条件仍在执行时核对。
+            if !meta.pre_mission_ids.is_empty()
+                || !meta.unlock_condition.is_empty()
+                || meta.ty == "SUB"
+                || group_dependency(pkg, &meta.mission_group).is_some()
+            {
+                unlockable.entry(meta.ty.clone()).or_default().insert(Arc::from(meta.id.as_str()), Arc::clone(meta));
             }
             if !uses_independent_counter(meta) {
                 if let Some(template) = MissionTemplate::parse(&meta.template) {
@@ -441,13 +454,60 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
                 }
             }
         }
-        MissionIndex { definitions, groups, by_template, weekly, periodic_limits }
+        MissionIndex { definitions, groups, by_template, weekly, weekly_by_group, unlockable, periodic_limits }
     })
 }
 
 impl MissionIndex {
     pub fn definition(&self, id: &str) -> Option<Arc<MissionDef>> {
         self.definitions.get(id).cloned().or_else(|| act3d0_daily::mission(id).map(Arc::new))
+    }
+
+    pub fn weekly_in_group(&self, group: &str) -> &[Arc<MissionDef>] {
+        self.weekly_by_group.get(group).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// 有门槛的任务预先按存档桶建立索引；历史日常仍按真实存档键解析。
+    pub fn unlock_candidates(
+        &self,
+        state: &mut PlayerState,
+        pkg: &Package,
+        bucket: &str,
+    ) -> Vec<(Arc<str>, Arc<MissionDef>)> {
+        let path = ["mission", "missions", bucket];
+        let indexed = self.unlockable.get(bucket);
+        if bucket != "DAILY" {
+            let Some(indexed) = indexed else { return Vec::new() };
+            if indexed.len() < state.object_len(&path).unwrap_or(0) {
+                return indexed.iter().filter(|(id, _)| {
+                    state.object_row(&state_path(bucket, id))
+                        .and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_LOCKED)
+                }).map(|(id, meta)| (Arc::clone(id), Arc::clone(meta))).collect();
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(rows) = state.object_rows(&path) {
+            for (id, row) in rows {
+                if row.get_i64("state") != Some(MISSION_STATE_LOCKED) {
+                    continue;
+                }
+                let meta = indexed.and_then(|by_id| by_id.get(id)).cloned().or_else(|| {
+                    if bucket != "DAILY" || self.definitions.contains_key(id.as_ref()) {
+                        return None;
+                    }
+                    act3d0_daily::mission(id)
+                        .filter(|meta| !meta.pre_mission_ids.is_empty()
+                            || !meta.unlock_condition.is_empty()
+                            || group_dependency(pkg, &meta.mission_group).is_some())
+                        .map(Arc::new)
+                });
+                if let Some(meta) = meta {
+                    out.push((Arc::clone(id), meta));
+                }
+            }
+        }
+        out.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        out
     }
 
     pub fn candidates(

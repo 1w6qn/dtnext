@@ -50,9 +50,7 @@ pub(super) fn claim(
     {
         return Ok(());
     }
-    if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE
-        || !progress_full(state, meta)
-        || !conditions_met(state, pkg, meta)
+    if !claimable_progress(state, pkg, meta)
     {
         return Ok(());
     }

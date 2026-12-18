@@ -19,9 +19,7 @@ pub(super) fn claim(
         let Some(meta) = missions.iter().find(|mission| mission.id == *id) else {
             continue;
         };
-        if state_of(state, ACTIVITY_MISSION_TYPE, id) != MISSION_STATE_ACTIVE
-            || !progress_full(state, meta)
-            || !conditions_met(state, package, meta)
+        if !claimable_progress(state, package, meta)
         {
             continue;
         }

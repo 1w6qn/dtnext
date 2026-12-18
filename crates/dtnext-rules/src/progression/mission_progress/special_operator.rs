@@ -187,7 +187,7 @@ pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> R
         .map(|id| (id, dtnext_rules_rlv2::rlv2::training_progress(state, id))).collect();
     for meta in &special_operator_missions(pkg).training {
         let Some(total) = totals.get(&meta.mission_group) else { continue };
-        if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE || !conditions_met(state, pkg, meta) {
+        if !tracking(state, pkg, meta) {
             continue;
         }
         let target = target_of(meta);

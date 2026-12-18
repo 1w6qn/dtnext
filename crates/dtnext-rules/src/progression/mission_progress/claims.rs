@@ -2,59 +2,51 @@
 
 use super::*;
 
-/// 只在服务端派生可领取和过期状态，存档仍使用客户端的三个状态值。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum MissionStatus {
-    Locked,
-    InProgress,
-    Claimable,
-    ClaimableSpecial { recipient: String, amount: i64 },
-    Claimed,
-    Expired,
+/// 只在领域层选择发奖方式，不改变公共任务状态或存档。
+pub(crate) enum ClaimReward {
+    Standard,
+    Special { recipient: String, amount: i64 },
 }
 
-pub(crate) fn mission_status(
+pub(crate) fn claim_reward(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     meta: &MissionDef,
-) -> MissionStatus {
-    use MissionStatus::*;
-    if !tracking(state, pkg, meta) {
-        return if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED {
-            Claimed
-        } else {
-            Locked
-        };
+) -> Option<ClaimReward> {
+    use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
+
+    let mut special_recipient = None;
+    let status = claim_status(
+        state, pkg, meta,
+        |state| match meta.ty.as_str() {
+            "DAILY" if meta.mission_group != daily_mission_group(pkg, now) => ClaimGate::Expired,
+            WEEKLY_MISSION_TYPE if !weekly_open(pkg, meta, now) => ClaimGate::Expired,
+            SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE => {
+                if !active_special_operator_weekly_ids(pkg, now).contains(&meta.id) {
+                    return ClaimGate::Expired;
+                }
+                if !special_operator_board_unlocked(state, pkg) {
+                    return ClaimGate::Locked;
+                }
+                special_recipient = crate::special_operator::pinned_recipient(state, pkg);
+                if special_recipient.is_some() { ClaimGate::Open } else { ClaimGate::Locked }
+            }
+            _ => ClaimGate::Open,
+        },
+        |state| progress_full(state, meta),
+    );
+    if status != MissionStatus::Claimable {
+        return None;
     }
-    // 存档可能仍保留上一期的节点。任务组的领取窗口独立于奖励档位。
-    match meta.ty.as_str() {
-        "DAILY" if meta.mission_group != daily_mission_group(pkg, now) => return Expired,
-        WEEKLY_MISSION_TYPE if !weekly_open(pkg, meta, now) => return Expired,
-        SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE => {
-            if !active_special_operator_weekly_ids(pkg, now).contains(&meta.id) {
-                return Expired;
-            }
-            if !special_operator_board_unlocked(state, pkg) {
-                return Locked;
-            }
-            let Some(recipient) = crate::special_operator::pinned_recipient(state, pkg) else {
-                return Locked;
-            };
-            if !progress_full(state, meta) {
-                return InProgress;
-            }
-            let amount = meta.rewards.iter()
-                .filter(|reward| reward.item_type == "SO_CHAR_EXP" && reward.count > 0)
-                .fold(0i64, |sum, reward| sum.saturating_add(reward.count));
-            if amount == 0 || !crate::special_operator::can_gain_exp(state, pkg, &recipient) {
-                return Locked;
-            }
-            return ClaimableSpecial { recipient, amount };
-        }
-        _ => {}
+    let Some(recipient) = special_recipient else { return Some(ClaimReward::Standard); };
+    let amount = meta.rewards.iter()
+        .filter(|reward| reward.item_type == "SO_CHAR_EXP" && reward.count > 0)
+        .fold(0i64, |sum, reward| sum.saturating_add(reward.count));
+    if amount == 0 || !crate::special_operator::can_gain_exp(state, pkg, &recipient) {
+        return None;
     }
-    if progress_full(state, meta) { Claimable } else { InProgress }
+    Some(ClaimReward::Special { recipient, amount })
 }
 
 pub(crate) enum PeriodClaim {

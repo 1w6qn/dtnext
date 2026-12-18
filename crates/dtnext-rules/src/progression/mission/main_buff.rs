@@ -192,9 +192,7 @@ pub(super) fn claim_one(
     let detail = detail_required(package)?;
     sync_entry(state, detail, now)?;
     out.changed |= refresh_mission(state, package, mission)?;
-    if state_of(state, &mission.ty, &mission.id) != MISSION_STATE_ACTIVE
-        || !progress_full(state, mission)
-        || !conditions_met(state, package, mission)
+    if !claimable_progress(state, package, mission)
     {
         return Ok(());
     }

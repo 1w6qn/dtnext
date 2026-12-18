@@ -29,7 +29,7 @@ use dtnext_rules_core::mission::{
     GroupDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED, MissionDef, MissionOutcome,
     PeriodRewardDef, add_progress, add_progress_branch, daily_mission_group, is_unlocked,
     load_group,
-    begin_period_reset, conditions_met, first_progress, group_dependency, group_unlocked, int_or,
+    begin_period_reset, conditions_met, first_progress, group_unlocked, int_or,
     meta_from_record, meta_of, mission_index, param_at,
     period_rewards_for_group, periodic_predecessor, MissionTarget, progress_full,
     saved_value, set_node, state_of, state_path, target_of, write_node,
@@ -39,7 +39,7 @@ use dtnext_rules_core::mission::{
 pub use battle::on_cost_ap;
 use dtnext_rules_core::mission::{BattleMissionCtx, ensure_group_marker};
 pub(crate) use battle::{advance_battle, advance_stage};
-pub(crate) use claims::{confirm_group, confirm_standard, exchange_rewards, mission_status, MissionStatus, PeriodClaim};
+pub(crate) use claims::{claim_reward, confirm_group, confirm_standard, exchange_rewards, ClaimReward, PeriodClaim};
 pub use dtnext_rules_core::mission::on_diy_comfort;
 pub(crate) use evaluation::evaluate_value;
 pub use events::{on_set_assist_char_list, on_char_upgrade, on_evolve_char};
@@ -104,6 +104,7 @@ struct GroupRefreshIndex {
     weekly: std::collections::BTreeMap<String, GroupDef>,
     main_ids: Vec<String>,
     main_roots: Vec<(String, GroupDef)>,
+    guide_following: HashMap<String, Vec<(String, GroupDef)>>,
 }
 
 struct RewardlessGroup {
@@ -125,7 +126,9 @@ fn group_refresh_index(pkg: &Package) -> Arc<GroupRefreshIndex> {
                     index.rewardless.push(RewardlessGroup { id: id.clone(), members });
                 }
             }
-            if group.ty == WEEKLY_MISSION_TYPE {
+            if group.ty == "GUIDE" {
+                index.guide_following.entry(group.pre_mission_group.clone()).or_default().push((id, group));
+            } else if group.ty == WEEKLY_MISSION_TYPE {
                 index.weekly.insert(id, group);
             } else if group.ty == "MAIN" {
                 index.main_ids.push(id.clone());
@@ -234,14 +237,11 @@ fn seed_following_guide_groups(
     completed_group: &str,
 ) -> Result<usize, RuleError> {
     let mut touched = 0;
-    for id in pkg.keys(MISSION_TABLE, "MissionGroups").unwrap_or_default() {
-        let Some(group) = load_group(pkg, &id) else {
-            continue;
-        };
-        if group.ty != "GUIDE"
-            || group.pre_mission_group != completed_group
-            || !group_unlocked(state, &group)
-            || state.get_i64(&["mission", "missionGroups", &id]) == Some(1)
+    let index = group_refresh_index(pkg);
+    let Some(groups) = index.guide_following.get(completed_group) else { return Ok(touched) };
+    for (id, group) in groups {
+        if !group_unlocked(state, group)
+            || state.get_i64(&["mission", "missionGroups", id]) == Some(1)
         {
             continue;
         }
@@ -264,7 +264,7 @@ fn seed_following_guide_groups(
                 refresh_mission(state, pkg, &meta)?;
             }
         }
-        ensure_group_marker(state, &id)?;
+        ensure_group_marker(state, id)?;
     }
     Ok(touched)
 }
@@ -416,15 +416,23 @@ fn weekly_changes(state: &mut PlayerState, pkg: &Package, now: i64) -> Vec<(Stri
         (last < group.start_ts && group.start_ts <= now)
             || (last <= group.end_ts && group.end_ts < now)
     };
-    if !groups.weekly.values().any(crossed) {
+    let mut affected = groups.weekly.iter().filter(|(_, group)| crossed(group)).peekable();
+    if affected.peek().is_none() {
         return Vec::new();
     }
-    mission_index(pkg).weekly.iter().filter_map(|meta| {
-        let group = groups.weekly.get(&meta.mission_group)?;
+    let index = mission_index(pkg);
+    let mut changes = Vec::new();
+    for (group_id, group) in affected {
         let open = group.is_open(now);
-        (crossed(group) && state.contains(&state_path(&meta.ty, &meta.id)) != open)
-            .then(|| (meta.id.clone(), open))
-    }).collect()
+        for meta in index.weekly_in_group(group_id) {
+            if state.contains(&state_path(&meta.ty, &meta.id)) != open {
+                changes.push((meta.id.clone(), open));
+            }
+        }
+    }
+    // 组编号不决定任务的原有处理顺序。
+    changes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    changes
 }
 
 pub fn mission_period_due(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
@@ -709,19 +717,12 @@ fn unlock_ready_missions(
     };
     let index = mission_index(pkg);
     for bucket in buckets {
-        for (id, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_LOCKED)) {
+        for (id, meta) in index.unlock_candidates(state, pkg, &bucket) {
             // 旧日常别名可能已在本轮激活同一规范键。
             if bucket == "DAILY" && state_of(state, &bucket, &id) != MISSION_STATE_LOCKED {
                 continue;
             }
-            if meta.ty != bucket
-                || (rules.external_progress)(pkg, &meta)
-                || (meta.pre_mission_ids.is_empty()
-                    && meta.unlock_condition.is_empty()
-                    && meta.ty != "SUB"
-                    && group_dependency(pkg, &meta.mission_group).is_none())
-                || !conditions_met(state, pkg, &meta)
-            {
+            if (rules.external_progress)(pkg, &meta) || !conditions_met(state, pkg, &meta) {
                 continue;
             }
             let (target, value) = first_progress(state, &meta)

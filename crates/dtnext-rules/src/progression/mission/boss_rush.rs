@@ -411,9 +411,7 @@ pub(super) fn confirm_mission(
         return Ok(());
     }
     out.changed |= update_mission(state, pkg, meta, None, &[], &[])?;
-    if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE
-        || !progress_full(state, meta)
-        || !conditions_met(state, pkg, meta)
+    if !claimable_progress(state, pkg, meta)
     {
         return Ok(());
     }

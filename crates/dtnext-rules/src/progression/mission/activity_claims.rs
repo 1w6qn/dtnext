@@ -1,6 +1,7 @@
 //! 活动任务领取分派与活动专属奖励结算。
 
 use dtnext_rules_core::activity::is_boss_rush;
+use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 
 use super::*;
 use crate::medal_events::MedalEvents;
@@ -194,21 +195,17 @@ pub(super) fn confirm_data_only_mission(
     out: &mut MissionOutcome,
 ) -> Result<(), RuleError> {
     if let Some(meta) = special_operator_mission(pkg, mission_id) {
-        if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
-            || !special_training_completed(state, pkg, &meta.mission_group, mission_id)
-            || !conditions_met(state, pkg, &meta)
-            || !owned_special_operators(state, pkg).contains(&meta.mission_group)
+        if claim_status(
+            state, pkg, &meta, |_| ClaimGate::Open,
+            |state| {
+                special_training_completed(state, pkg, &meta.mission_group, mission_id)
+                    && owned_special_operators(state, pkg).contains(&meta.mission_group)
+            },
+        ) != MissionStatus::Claimable
         {
             return Ok(());
         }
-        let key = [
-            "mission",
-            "missions",
-            SPECIAL_OPERATOR_MISSION_TYPE,
-            mission_id,
-            "state",
-        ];
-        state.set_i64(&key, MISSION_STATE_CLAIMED)?;
+        mark_claimed(state, SPECIAL_OPERATOR_MISSION_TYPE, mission_id)?;
         out.changed = true;
         return Ok(());
     }
@@ -421,9 +418,7 @@ pub(super) fn confirm_loaded_activity_mission(
         }
         out.changed |= act44side::refresh_mission(state, pkg, meta)?;
     }
-    if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
-        || !progress_full(state, meta)
-        || !conditions_met(state, pkg, meta)
+    if !claimable_progress(state, pkg, meta)
         || !activity_reward_window_open(state, pkg, now, meta, group)
         || ((siracusano || is_act29side) && stage_state(state, "main_01-10") < 2)
         || (lone_trail

@@ -157,11 +157,11 @@
 
 回归新闻和卫戍协议常驻商店通过 [ShopPreview](../crates/dtnext-rules/src/shop_goods.rs) 只读查询商品目录。卫戍商店自行处理主题和表情套组，其余商品通过 `ShopRewards` 逐件发放，保留模板商店的专属回执。回归活动通过 `ReturnPity` 重置回归池保底。[回归资格与礼包窗口](../crates/dtnext-rules-core/src/backflow.rs)、[理智与礼包展开](../crates/dtnext-rules-core/src/item.rs)及[消耗品实例](../crates/dtnext-rules-core/src/item/consumable.rs)由公共规则维护。
 
-[任务索引](../crates/dtnext-rules-core/src/mission.rs)随内容包缓存定义、模板、递增目标链和周常成员。业务入口用 [MissionEvent](../crates/dtnext-rules-core/src/mission/execution.rs) 按模板通知，按 ID 顺序从候选玩家读取激活状态与前置条件。事件返回增量、战报累计量、最高值或技能等级，由 `ProgressUpdate` 统一归并，实际写入才计作变更。同步与解锁回算沿用最高值规则。普通累计达标后停计，连续档位保留后继所需的累计量，战报可保留超额值。独立活动计数由所属玩法维护。
+[任务索引](../crates/dtnext-rules-core/src/mission.rs)随内容包缓存定义、类型化模板、递增目标链、按桶分组的解锁候选及各周常任务组成员。业务入口提交编队、理智或招募等事实，公共执行器按模板与任务 ID 顺序从候选玩家读取激活状态和前置条件。活动独有的模板仍由活动解析。事件返回增量、战报累计量、最高值或技能等级，由 `ProgressUpdate` 统一归并，实际写入才计作变更。同步与解锁回算沿用最高值规则。普通累计达标后停计，连续档位保留后继所需的累计量，战报可保留超额值。独立活动计数由所属玩法维护。
 
-[任务生命周期](../crates/dtnext-rules/src/progression/mission_progress.rs)负责周期切换、播种和解锁。普通周常播种和领取核对任务组窗口，兑换另查奖励组窗口。内容包 `bd79885` 的 `weekly_g_7` 有 32 项，与 [PRTS 任务列表 r457423](https://prts.wiki/index.php?title=任务列表&oldid=457423#周常任务)对应。作战 `CostAp` 在[结算](../crates/dtnext-rules/src/combat/battle.rs)时按退款后的净消耗推进，计入结算周期。[PRTS 理智 r410557](https://prts.wiki/w/理智?oldid=410557)未说明跨周任务归属，此处采用本服结算口径。
+[任务生命周期](../crates/dtnext-rules/src/progression/mission_progress.rs)负责周期切换、播种和解锁。周中只处理跨过边界的周常组，保留当周点数、档位和其他组的进度；普通周常播种和领取核对同一任务组窗口，兑换另查奖励组窗口。GUIDE 组领取后按前置组索引播种后继。内容包 `bd79885` 的 `weekly_g_7` 有 32 项，与 [PRTS 任务列表 r457423](https://prts.wiki/index.php?title=任务列表&oldid=457423#周常任务)对应。作战 `CostAp` 在[结算](../crates/dtnext-rules/src/combat/battle.rs)时按退款后的净消耗推进，计入结算周期。[PRTS 理智 r410557](https://prts.wiki/w/理智?oldid=410557)未说明跨周任务归属，此处采用本服结算口径。
 
-[领取判定](../crates/dtnext-rules/src/progression/mission_progress/claims.rs)从存档状态、前置、窗口和真实目标派生 `MissionStatus`，客户端仍使用原有的三种状态。[领奖入口](../crates/dtnext-rules/src/progression/mission/claims.rs)区分周期点数单领与批量兑换。显式列表逐项隔离失败，按类型一键领取在成功后重新检查后继，直到没有新增领取。发奖、里程碑与解锁写入同一候选态，由[分片](../crates/dtnext-shard/src/commit.rs)提交实际变更。
+[公共领取判定](../crates/dtnext-rules-core/src/mission/execution.rs)从存档状态、前置、窗口与目标派生 `MissionStatus`；普通、活动通用和特勤领取共用判定骨架，业务各自决定活动开放、干员归属、实发奖励等规则。客户端仍使用原有的三种状态。[领奖入口](../crates/dtnext-rules/src/progression/mission/claims.rs)区分周期点数单领与批量兑换。显式列表逐项隔离失败，按类型一键领取保留逐桶和字典序，只复用未发生变化的桶键；每轮仍重验资格，直至没有新增领取。不只遍历显式后继，因为发奖和播种也能改变可领取的任务。发奖、里程碑与解锁写入同一候选态，由[分片](../crates/dtnext-shard/src/commit.rs)提交实际变更。
 
 [活动任务](../crates/dtnext-rules/src/activities/missions.rs)按期次计算进度、判定领奖窗口并选择奖励。[活动任务领取](../crates/dtnext-rules/src/progression/mission/activity_claims.rs)按入口处理重复 ID、发奖、联动勋章和生成回执。[活动勋章](../crates/dtnext-rules/src/activities/shared/medals.rs)提供期次、模板条件和战报判定，[勋章进度](../crates/dtnext-rules/src/progression/medal_progress.rs)负责累计、缓存和达成写回。
 

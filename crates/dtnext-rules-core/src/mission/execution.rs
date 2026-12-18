@@ -74,9 +74,57 @@ impl<'a> MissionExecutor<'a> {
 }
 
 pub fn tracking(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
-    state_of(state, &meta.ty, &meta.id) == MISSION_STATE_ACTIVE && conditions_met(state, pkg, meta)
+    tracking_status(state, pkg, meta) == MissionStatus::InProgress
 }
 
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissionStatus {
+    Locked,
+    InProgress,
+    Claimable,
+    Claimed,
+    Expired,
+}
+
+/// 期次、入场和奖励接收者属于玩法，不写回客户端任务状态。
+pub enum ClaimGate {
+    Open,
+    Locked,
+    Expired,
+}
+
+pub fn claim_status(
+    state: &mut PlayerState,
+    pkg: &Package,
+    meta: &MissionDef,
+    gate: impl FnOnce(&mut PlayerState) -> ClaimGate,
+    completed: impl FnOnce(&mut PlayerState) -> bool,
+) -> MissionStatus {
+    let tracked = tracking_status(state, pkg, meta);
+    if tracked != MissionStatus::InProgress {
+        return tracked;
+    }
+    match gate(state) {
+        ClaimGate::Locked => MissionStatus::Locked,
+        ClaimGate::Expired => MissionStatus::Expired,
+        ClaimGate::Open if completed(state) => MissionStatus::Claimable,
+        ClaimGate::Open => MissionStatus::InProgress,
+    }
+}
+
+fn tracking_status(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> MissionStatus {
+    match state_of(state, &meta.ty, &meta.id) {
+        MISSION_STATE_CLAIMED => MissionStatus::Claimed,
+        MISSION_STATE_ACTIVE if conditions_met(state, pkg, meta) => MissionStatus::InProgress,
+        _ => MissionStatus::Locked,
+    }
+}
+
+pub fn claimable_progress(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
+    claim_status(state, pkg, meta, |_| ClaimGate::Open, |state| progress_full(state, meta))
+        == MissionStatus::Claimable
+}
 pub enum ProgressUpdate {
     /// 达标后停计。未领取的周期链头须继续记录后继所需的累计量。
     Increment(i64),

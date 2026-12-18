@@ -57,9 +57,7 @@ fn claim_refreshed(
     group: &GroupDef,
     out: &mut MissionOutcome,
 ) -> Result<bool, RuleError> {
-    if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE
-        || !progress_full(state, meta)
-        || !conditions_met(state, pkg, meta)
+    if !claimable_progress(state, pkg, meta)
         || !activity_reward_window_open(state, pkg, now, meta, group)
     {
         return Ok(false);

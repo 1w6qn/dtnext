@@ -2,6 +2,7 @@
 
 use super::*;
 use common::PeriodClaim;
+use dtnext_state::ObjectStamp;
 
 /// 同一次实际发货同时生成 ItemBundle 汇总与 RewardItemModel 明细。
 /// CHAR 的每次获取有独立 charGet，不先走通用发货再补造结果，也不合并丢掉重复获取明细。
@@ -48,11 +49,11 @@ fn confirm_one(
             return Ok(());
         }
     }
-    match common::mission_status(state, pkg, now, &meta) {
-        common::MissionStatus::Claimable => {
+    match common::claim_reward(state, pkg, now, &meta) {
+        Some(common::ClaimReward::Standard) => {
             common::confirm_standard(state, pkg, now, meta, out, period_claim, &RULES)
         }
-        common::MissionStatus::ClaimableSpecial { recipient, amount } => {
+        Some(common::ClaimReward::Special { recipient, amount }) => {
             let mut remaining = crate::special_operator::gain_exp(state, pkg, now, &recipient, amount)?;
             if remaining <= 0 {
                 return Ok(());
@@ -69,11 +70,11 @@ fn confirm_one(
                     break;
                 }
             }
-            state.set_i64(&["mission", "missions", &meta.ty, &meta.id, "state"], MISSION_STATE_CLAIMED)?;
+            mark_claimed(state, &meta.ty, &meta.id)?;
             out.changed = true;
             Ok(())
         }
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
@@ -145,19 +146,30 @@ pub fn auto_confirm_missions(
     } else {
         std::slice::from_ref(&mission_type)
     };
-    // 存档键按字典序排列，后继可能排在前置之前，或在领奖时才创建。
+    let mut snapshots: Vec<_> = buckets.iter()
+        .map(|&bucket| (bucket, None::<ObjectStamp>, Vec::<Arc<str>>::new()))
+        .collect();
+    // 每轮仍核对存档中的实时资格：发奖、组完成和播种都可能改变图外的任务。
+    // 只缓存未改变任务桶的有序键，不缓存资格，也不把本桶的新条目提前进本轮。
     loop {
         let mut claimed = false;
-        for &bucket in buckets {
-            let ids = state
-                .object_keys(&["mission", "missions", bucket])
-                .unwrap_or_default();
-            for mission_id in ids {
-                if state_of(state, bucket, &mission_id) != MISSION_STATE_ACTIVE {
+        for (bucket, stamp, ids) in &mut snapshots {
+            let path = ["mission", "missions", *bucket];
+            let current = state.object_stamp(&path);
+            if !matches!((&*stamp, &current), (Some(old), Some(new)) if old.matches(new)) {
+                ids.clear();
+                if let Some(rows) = state.object_rows(&path) {
+                    ids.extend(rows.map(|(id, _)| Arc::clone(id)));
+                    ids.sort_unstable();
+                }
+                *stamp = current;
+            }
+            for mission_id in ids.iter() {
+                if state_of(state, bucket, mission_id) != MISSION_STATE_ACTIVE {
                     continue;
                 }
-                confirm_one(state, pkg, now, &mission_id, &mut out, PeriodClaim::ExchangeTiers)?;
-                claimed |= state_of(state, bucket, &mission_id) == MISSION_STATE_CLAIMED;
+                confirm_one(state, pkg, now, mission_id, &mut out, PeriodClaim::ExchangeTiers)?;
+                claimed |= state_of(state, bucket, mission_id) == MISSION_STATE_CLAIMED;
             }
         }
         if !claimed {

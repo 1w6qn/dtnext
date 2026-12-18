@@ -38,9 +38,7 @@ pub(super) fn claim(
         || !accessible(state)
         || !group.mission_ids.contains(&meta.id)
         || !group_unlocked(state, group)
-        || state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE
-        || !progress_full(state, meta)
-        || !conditions_met(state, pkg, meta)
+        || !claimable_progress(state, pkg, meta)
     {
         return Ok(());
     }

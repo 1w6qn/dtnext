@@ -9,8 +9,8 @@ use dtnext_rules_core::character::{
 };
 use dtnext_rules_core::mission::{
     activity_definitions, activity_group, activity_mission, activity_missions, advance_collection_branch,
-    battle_stat_count, binary_progress, complete_rewardless_activity_group, conditions_met, group_unlocked,
-    int_or, mission_node, param_at, progress_full, saved_value, stage_state, state_of, state_path,
+    battle_stat_count, binary_progress, claimable_progress, complete_rewardless_activity_group, conditions_met, group_unlocked,
+    int_or, mission_node, param_at, saved_value, stage_state, state_of, state_path,
     write_mission_node, write_node, ACTIVITY_CLASS, ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE,
     SPECIAL_OPERATOR_MISSION_TYPE,
 };
