@@ -319,6 +319,15 @@ fn summary(save: &Value) -> Value {
     json!({"baseLv": number(&save["base"]["level"]).max(1), "inCurrent": save["current"].is_object()})
 }
 
+#[derive(Debug)]
+pub struct FinishStage(pub &'static str);
+
+impl std::fmt::Display for FinishStage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
 pub fn apply(
     player: &mut PlayerState,
     package: &Package,

@@ -2117,7 +2117,7 @@ macro_rules! define_post_dispatch {
         }
         async fn post_sandbox_v3(action: $crate::handler::SandboxV3, ctx: $ctx<'_>, body: $bytes) -> $reply {
             match action {
-                $crate::handler::SandboxV3::BattleFinish => match $crate::request::SandboxV3BattleFinishRequest::parse(&body) { Ok(req) => $bindings::sandbox_v3::battle_finish(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::SandboxV3::BattleFinish => $bindings::sandbox_v3::battle_finish(ctx, $crate::request::SandboxV3BattleFinishRequest::parse(&body)).await,
                 $crate::handler::SandboxV3::BattleStart => match $crate::request::SandboxV3BattleStartRequest::parse(&body) { Ok(req) => $bindings::sandbox_v3::battle_start(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::SandboxV3::ChangeDefend => match $crate::request::SandboxV3ChangeDefendRequest::parse(&body) { Ok(req) => $bindings::sandbox_v3::change_defend(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::SandboxV3::ChooseBand => match $crate::request::SandboxV3ChooseBandRequest::parse(&body) { Ok(req) => $bindings::sandbox_v3::choose_band(ctx, req).await, Err(_) => $bad() },

@@ -2855,6 +2855,7 @@
       ]
     },
     "handler": "sandbox_v3::battle_finish",
+    "input": "fallible",
     "auth": true,
     "response_layout": {
       "fields": [

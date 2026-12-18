@@ -113,7 +113,14 @@ impl ShardWorker {
                 action,
                 args,
             )
-            .map_err(sandbox_error)?;
+            .map_err(|error| {
+                if matches!(action, sandbox_v3::Action::BattleFinish) {
+                    let stage = error.downcast_ref::<sandbox_v3::FinishStage>()
+                        .map_or("other_rules", |stage| stage.0);
+                    tracing::warn!(route = "/sandboxPerm/sandboxV3/battleFinish", stage, "sandbox finish rejected");
+                }
+                sandbox_error(error)
+            })?;
             sandbox_response(response, player)
         })
     }

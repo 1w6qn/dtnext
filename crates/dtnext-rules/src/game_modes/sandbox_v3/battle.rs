@@ -10,6 +10,10 @@ use super::{
 const CONSTRUCTION_BASE_DESTROYED: i64 = 2;
 const QUIT: i64 = 4;
 
+fn step<T>(result: Result<T>, name: &'static str) -> Result<T> {
+    result.context(super::FinishStage(name))
+}
+
 pub(super) fn start(ctx: &mut Context<'_>) -> Result<Value> {
     let (node, config) = stage(ctx)?;
     let current = &ctx.save["current"];
@@ -99,7 +103,7 @@ pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let login_time = dtnext_rules_core::report::login_time_of(ctx.player);
     let previous = &ctx.private["lastBattle"];
     let pending = &ctx.private["battle"];
-    let battle_id = report_id(encoded, pending, previous, login_time)?;
+    let battle_id = step(report_id(encoded, pending, previous, login_time), "report_id")?;
     if previous["id"] == battle_id {
         return Ok(finish_response());
     }
@@ -110,27 +114,27 @@ pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
             && current["nodeId"] == pending["nodeId"]
             && current["game"]["idx"] == pending["run"]
             && pending["id"] == battle_id,
-        "重启锚点战报不属于待结算的建设日"
+        super::FinishStage("pending_identity")
     );
     ensure!(
         matches!(&request["battleData"]["isCheat"], Value::Null)
             || matches!(request["battleData"]["isCheat"].as_str(), Some("" | "0")),
-        "重启锚点战报校验失败"
+        super::FinishStage("anti_cheat")
     );
 
-    let (_, config) = stage(ctx)?;
+    let (_, config) = step(stage(ctx), "stage")?;
     let output = &request["sandboxV3Data"];
     let snapshot = &output["saveData"];
-    let mut save = project_save(snapshot)?;
+    let mut save = step(project_save(snapshot), "save_data")?;
     let day = int(&save, "day")?;
-    ensure!(current["game"]["day"] == day && day > 0, "建设存档日期不符");
+    ensure!(current["game"]["day"] == day && day > 0, super::FinishStage("save_day"));
     let power = int(&save, "powerValue")?;
     let pros = int(&save, "prosperity")?;
     let aesthetics = int(&save, "aesthetics")?;
-    let give_up = int(output, "giveUp")?;
-    ensure!(give_up <= 1, "放弃建设标记无效");
-    let finish_type = optional_int(&output["statis"], "finishType")?;
-    ensure!((0..=QUIT).contains(&finish_type), "建设结束原因无效");
+    let give_up = step(int(output, "giveUp"), "give_up_field")?;
+    ensure!(give_up <= 1, super::FinishStage("give_up_range"));
+    let finish_type = step(optional_int(&output["statis"], "finishType"), "finish_type_field")?;
+    ensure!((0..=QUIT).contains(&finish_type), super::FinishStage("finish_type_range"));
     let defeated = give_up != 0 || matches!(finish_type, CONSTRUCTION_BASE_DESTROYED | QUIT);
     let success = !defeated && power >= int(config, "targetPowerValue")?;
     let day_target = list(&config["dayTargetValues"])
@@ -139,10 +143,10 @@ pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
         .context("缺少每日建设指标")?;
     let advances = !defeated && !success && day < int(config, "maxDay")? && power >= day_target;
 
-    let mut bag = battle_bag(ctx, snapshot)?;
-    let unlocks = unlock_indices(current, snapshot)?;
-    let tasks_completed = completed_tasks(ctx.data, &current["save"], &mut save)?;
-    let npc = npc_dialogues(ctx, &output["npcOutput"])?;
+    let mut bag = step(battle_bag(ctx, snapshot), "battle_bag")?;
+    let unlocks = step(unlock_indices(current, snapshot), "unlock_indices")?;
+    let tasks_completed = step(completed_tasks(ctx.data, &current["save"], &mut save), "completed_tasks")?;
+    let npc = step(npc_dialogues(ctx, &output["npcOutput"]), "npc_dialogues")?;
     let box_count = optional_int(output, "boxDrop")?;
     let box_max = number(&ctx.data["gameConst"]["luckyRewardMax"]).max(0);
     ensure!(box_count <= box_max, "幸运掉落数量无效");
@@ -195,7 +199,7 @@ pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     current["map"]["unlockIndex"] = json!(unlocks);
     current["bag"] = bag;
     current["dailyReport"] = daily_report;
-    super::world::record_battle_statistics(ctx, &output["statis"])?;
+    step(super::world::record_battle_statistics(ctx, &output["statis"]), "statistics")?;
     Ok(finish_response())
 }
 
