@@ -217,7 +217,7 @@ pub(super) fn medals(
     season: &Season,
     now: i64,
 ) -> Result<Vec<String>, RuleError> {
-    crate::medal_progress::settle_multiplay_v3_medals(
+    super::settle_medals(
         state,
         package,
         now,

@@ -1,13 +1,20 @@
-use super::*;
-use crate::multiplay_verify2::{FAMILY, ID, entered, reward_open, stage_score};
+use dtnext_data::Package;
+use dtnext_rules_core::mission::{
+    activity_missions, conditions_met, group_unlocked, param_at, saved_value, set_node, state_of, MissionDef,
+    MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
+};
+use dtnext_state::PlayerState;
+
+use super::{entered, reward_open, stage_score, FAMILY, ID};
+use crate::RuleError;
 
 const STAGE_SCORE: &str = "ActMultiplayVerify2PassStageWithScore";
 
-pub(super) fn available(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
+pub(crate) fn available(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
     reward_open(pkg, now) && state.contains(&["activity", FAMILY, ID]) && entered(state)
 }
 
-pub(super) fn update_mission(
+pub(crate) fn update_mission(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
@@ -30,11 +37,7 @@ pub(super) fn update_mission(
     set_node(state, meta, MISSION_STATE_ACTIVE, target, value).map(Some)
 }
 
-pub(crate) fn refresh_multiplay_verify2_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
     if !available(state, pkg, now) {
         return Ok(());
     }
@@ -48,19 +51,7 @@ pub(crate) fn refresh_multiplay_verify2_missions(
     Ok(())
 }
 
-pub(super) fn confirm(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
-    if !available(state, pkg, now) {
-        return Ok(MissionOutcome::default());
-    }
-    confirm_activity_group(state, pkg, now, ID, claim)
-}
-
-pub(crate) fn multiplay_verify2_medal_progress(
+pub(crate) fn medal_progress(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,

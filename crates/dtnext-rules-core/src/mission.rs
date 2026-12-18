@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use crate::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
-use crate::reward::{RewardBundle, ITEM_TYPE_ENUM};
+use crate::reward::{GrantedItem, RewardBundle, ITEM_TYPE_ENUM};
 use crate::{str_list, RuleError};
 
 pub mod act3d0_daily;
@@ -20,6 +20,22 @@ pub mod mission_only;
 
 pub use definitions::*;
 pub use events::*;
+
+pub enum ActivityClaim<'a> {
+    Single(&'a str),
+    List(&'a [String]),
+    Group(&'a str),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MissionOutcome {
+    pub items: Vec<GrantedItem>,
+    /// TemplateActivityConfirmMissionResponse.items（RewardItemModel），逐次保留 CHAR 的真实结果。
+    pub reward_items: Vec<Value>,
+    /// ConfirmMissionGroupResponse.items（MissionGroupRewards），保留实际干员获取结果。
+    pub group_rewards: Vec<Value>,
+    pub changed: bool,
+}
 
 pub const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
 pub const MISSION_TABLE: &str = "mission_table";

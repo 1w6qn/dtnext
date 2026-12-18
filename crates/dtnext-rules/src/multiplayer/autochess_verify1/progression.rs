@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_data::Package;
 use dtnext_rules_core::reward::{merge_items, RewardBundle};
 use dtnext_rules_core::mission::{
+    ActivityClaim, MissionOutcome,
     write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use dtnext_state::PlayerState;
@@ -10,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Catalog, EXT, ID, PATH, TRAINING};
 use crate::grant::grant_rewards_with_chars;
-use crate::mission::{ActivityClaim, MissionOutcome};
+use crate::medal_events::MedalEvents;
 use crate::{GrantedItem, RuleError};
 
 const FUNNY: &str = "mode_funny";
@@ -216,7 +217,7 @@ pub(crate) fn settle(
         let total = progress.damage_bonus + progress.defeated_bonus + progress.daily_bonus;
         progress.points = add_points(state, catalog, total)?;
     }
-    progress.medals = crate::medal_progress::record_autochess_verify1_medals(
+    progress.medals = super::medals::record(
         state,
         package,
         now,
@@ -517,7 +518,7 @@ pub fn claim_milestones(
     let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     got.extend(claimed.iter().map(|id| json!(id)));
     state.set_value(&MILESTONE_GOT, Value::Array(got))?;
-    let medals = crate::medal_progress::settle_ungrouped_activity_medals(state, package, now, ID)?;
+    let medals = state.settle_ungrouped_medals(package, now, ID)?;
     Ok(MilestoneClaim {
         milestones: claimed,
         items,

@@ -1,15 +1,16 @@
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::{merge_items, RewardBundle};
-use dtnext_rules_core::mission::{activity_missions, MISSION_STATE_CLAIMED};
+use dtnext_rules_core::mission::{
+    activity_missions, complete_rewardless_activity_group, ActivityClaim, MissionOutcome,
+    MISSION_STATE_CLAIMED,
+};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use super::data::{ACTIVITY_ID, is_regulation_version};
 use super::legacy::{MissionFacts, claimable_node, mission_path, update_missions};
 use super::season::state_path;
-use dtnext_rules_core::mission::complete_rewardless_activity_group;
-use crate::mission::{ActivityClaim, MissionOutcome};
 use crate::{GrantedItem, RuleError};
 
 pub(super) fn refresh(
@@ -134,12 +135,7 @@ pub(crate) fn confirm(
         grant_tiers(&mut next, package, season, &mut points, &mut out)?;
         next.set_value(&path, points)?;
         complete_rewardless_activity_group(&mut next, ACTIVITY_ID, &group)?;
-        crate::medal_progress::record_autochess_perm_objectives(
-            &mut next,
-            package,
-            now,
-            ACTIVITY_ID,
-        )?;
+        super::medals::record_perm_objectives(&mut next, package, now, ACTIVITY_ID)?;
         *state = next;
     }
     Ok(out)

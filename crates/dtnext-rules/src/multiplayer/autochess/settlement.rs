@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    super::{data::is_regulation_version, legacy::{self, LegacyOutcome}, AutoChessData},
+    super::{data::is_regulation_version, legacy::{self, LegacyOutcome}, medals, AutoChessData},
     enum_is, int, text, Phase, Run,
 };
 use crate::RuleError;
@@ -397,9 +397,9 @@ fn settle_with(
         super::super::regulation_missions::settle(
             &mut next, package, run.end_ts, &run.mode_id, run.pass_round, cleared, &active_bonds,
         )?;
-        crate::medal_progress::record_autochess_perm_medals(
+        medals::record_perm(
             &mut next, package, run.end_ts, &run.activity_id, season,
-            crate::medal_progress::AutoChessPermMedals {
+            medals::PermFacts {
                 cleared_mode: if cleared { &run.mode_id } else { "" },
                 upgrades: run.economy.title_counters().map_or(0, |c| c.character_promotions as i64),
                 active_bonds: &active_bonds,

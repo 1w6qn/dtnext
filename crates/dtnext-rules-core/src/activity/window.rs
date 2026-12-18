@@ -113,3 +113,22 @@ pub fn latest_edition_at<'a>(
         .max()
         .map(|(_, id)| id)
 }
+
+/// 当前时刻是否在活动窗口内（0/缺失表示该侧不限）。
+pub fn in_activity_window(record: Record<'_>, now: i64) -> bool {
+    let start = record.i64("StartTime").unwrap_or(0);
+    let end = record.i64("EndTime").unwrap_or(0);
+    (start <= 0 || now >= start) && (end <= 0 || now <= end)
+}
+
+pub fn event_open(pkg: &Package, activity: &str, now: i64) -> bool {
+    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
+        .is_some_and(|record| in_activity_window(record, now))
+}
+
+/// 任务组 ID 精确匹配活动。玩法结束后仍可能领奖，缺少奖励截止时间时保持关闭。
+pub fn mission_reward_open(package: &Package, id: &str, now: i64) -> bool {
+    package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+        .and_then(|row| ActivityPeriod::Claim.range(row))
+        .is_some_and(|range| *range.start() >= 0 && range.contains(&now))
+}

@@ -294,7 +294,7 @@ pub(super) fn finish_multi<'a>(
         None
     };
     if difficulty != "TRAINING" && !early_quit {
-        crate::mission::record_multiplay_v3_battle(
+        super::missions::record_battle(
             state,
             package,
             now,

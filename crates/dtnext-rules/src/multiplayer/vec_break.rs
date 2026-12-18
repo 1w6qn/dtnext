@@ -15,10 +15,7 @@ use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
-use crate::medal_progress::{
-    record_battle_stats, settle_activity_medal_group, settle_ungrouped_activity_medals,
-    BattleMedalStats,
-};
+use crate::medal_events::{BattleMedalStats, MedalEvents};
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
@@ -788,8 +785,7 @@ pub fn finish_battle(
         write_season(state, &season, node)?;
         merge_activity_battle_stats(&mut report, Some(battle_data));
         let stats = &report["battleData"]["stats"];
-        outcome.medals = record_battle_stats(
-            state,
+        outcome.medals = state.record_activity_battle_medals(
             package,
             now,
             battle.started_at,
@@ -802,8 +798,7 @@ pub fn finish_battle(
                 total_heal: stat_number(stats.get("totalHeal")).max(0),
                 deepsea_tech: None,
             },
-        )?
-        .achieved;
+        )?;
         outcome
             .medals
             .extend(settle_medals(state, package, now, &season)?);
@@ -818,8 +813,8 @@ fn settle_medals(
     season: &Season<'_>,
 ) -> Result<Vec<String>, RuleError> {
     match season.version() {
-        Version::Original => settle_ungrouped_activity_medals(state, package, now, season.id),
-        Version::V2 => settle_activity_medal_group(state, package, now, season.medal_group),
+        Version::Original => state.settle_ungrouped_medals(package, now, season.id),
+        Version::V2 => state.settle_medal_group(package, now, season.medal_group),
     }
 }
 

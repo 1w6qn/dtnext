@@ -119,16 +119,5 @@ pub(crate) fn activity_reward_window_open(
         return crate::act9d0::rewarding(pkg, &meta.mission_group, now)
             && crate::act9d0::entered(state, pkg, &meta.mission_group);
     }
-    // 参考实现 activityId 精确匹配 MissionGroup.Id；不按 id 前缀猜测活动归属。
-    let Some(activity) = pkg.record(ACTIVITY_TABLE, "BasicInfo", &meta.mission_group) else {
-        return false;
-    };
-    let Some(start) = activity.i64("StartTime") else {
-        return false;
-    };
-    let Some(reward_end) = activity.i64("RewardEndTime") else {
-        return false;
-    };
-    // 活动玩法 EndTime 之后仍可能领奖；只以官方奖励截止时间裁决。
-    start >= 0 && reward_end >= start && now >= start && now <= reward_end
+    dtnext_rules_core::activity::window::mission_reward_open(pkg, &meta.mission_group, now)
 }

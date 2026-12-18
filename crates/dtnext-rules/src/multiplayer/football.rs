@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::grant_rewards_with_chars;
-use crate::medal_progress::{self, BattleMedalStats};
+use crate::medal_events::{BattleMedalStats, MedalEvents};
 use crate::RuleError;
 
 use content::{cups, rows, stage_open, Cup, TYPE};
@@ -317,8 +317,7 @@ pub fn finish(
     state.put_dungeon_stage_entry(entry)?;
     let unlock_stages = unlock_stages(state, package, &cup, now)?;
     let trap_unlocks = training::refresh(state, package, &cup)?;
-    let mut medals = medal_progress::record_battle_stats(
-        state,
+    let mut medals = state.record_activity_battle_medals(
         package,
         now,
         battle.started_at,
@@ -331,15 +330,9 @@ pub fn finish(
             total_heal: integer(&stats["totalHeal"]).unwrap_or(0),
             deepsea_tech: None,
         },
-    )?
-    .achieved;
+    )?;
     if new_record {
-        medals.extend(medal_progress::settle_ungrouped_activity_medals(
-            state,
-            package,
-            now,
-            activity_id,
-        )?);
+        medals.extend(state.settle_ungrouped_medals(package, now, activity_id)?);
     }
     let receipt = Receipt {
         battle,
@@ -483,7 +476,7 @@ pub fn claim(
     } else {
         initialize(state, &cup)?;
         state.set_value(&got_path, json!(got))?;
-        medal_progress::settle_ungrouped_activity_medals(state, package, now, activity_id)?
+        state.settle_ungrouped_medals(package, now, activity_id)?
     };
     Ok(Claim {
         milestones,

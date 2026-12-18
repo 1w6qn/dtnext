@@ -7,7 +7,6 @@ use dtnext_rules_core::activity;
 use dtnext_rules_core::medal::{
     activity_consumption, counter_progress, counter_value, param_num, Derived, MedalActivity, MedalDef,
 };
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -54,18 +53,6 @@ fn split_stat_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// 当前时刻是否在活动窗口内（0/缺失表示该侧不限）。
-fn in_activity_window(record: dtnext_data::Record<'_>, now: i64) -> bool {
-    let start = record.i64("StartTime").unwrap_or(0);
-    let end = record.i64("EndTime").unwrap_or(0);
-    (start <= 0 || now >= start) && (end <= 0 || now <= end)
-}
-
-pub(crate) fn event_open(pkg: &Package, activity: &str, now: i64) -> bool {
-    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
-        .is_some_and(|record| in_activity_window(record, now))
-}
-
 pub(crate) use crate::act20side::reward_id as car_accessory_edition;
 
 pub(crate) fn car_accessory_target(def: &MedalDef, accessory: &str) -> Option<i64> {
@@ -91,23 +78,10 @@ pub(crate) trait ActivityMedals {
         accessory: &str,
     ) -> Result<(), crate::RuleError>;
     fn record_rebuild_clear(&mut self, pkg: &Package, now: i64, id: &str) -> Result<(), crate::RuleError>;
-    fn settle_ungrouped_medals(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        id: &str,
-    ) -> Result<Vec<String>, crate::RuleError>;
     fn settle_challenge_medals(
         &mut self,
         pkg: &Package,
         now: i64,
         battle: Act42D0Battle<'_>,
-    ) -> Result<Vec<String>, crate::RuleError>;
-    fn record_activity_battle_medals(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        started_at: i64,
-        stats: &battle::BattleMedalStats<'_>,
     ) -> Result<Vec<String>, crate::RuleError>;
 }

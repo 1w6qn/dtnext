@@ -1,6 +1,7 @@
 //! 活动任务领取分派与活动专属奖励结算。
 
 use super::*;
+use crate::medal_events::MedalEvents;
 
 mod act11d0_claims;
 mod act21side_claims;
@@ -9,12 +10,6 @@ mod act55side_claims;
 mod act5d0_claims;
 mod default_activity_claims;
 mod halfidle_claims;
-
-pub enum ActivityClaim<'a> {
-    Single(&'a str),
-    List(&'a [String]),
-    Group(&'a str),
-}
 
 fn uses_racing_activity_group(pkg: &Package, activity_id: &str) -> bool {
     pkg.record(ACTIVITY_TABLE, "BasicInfo", activity_id)
@@ -33,7 +28,7 @@ pub fn confirm_activity_missions(
         if activity.open_edition(state, pkg, now, true) != Some(activity_id) {
             return Ok(MissionOutcome::default());
         }
-        return confirm_activity_group(state, pkg, now, activity_id, claim);
+        return confirm_activity_ids(state, pkg, now, activity_id, claim, DuplicateIds::Skip);
     }
     let (open, duplicates) = match activity_id {
         crate::default_activity::ID => return default_activity_claims::confirm(state, pkg, now, claim),
@@ -92,23 +87,16 @@ pub fn confirm_activity_missions(
         id if crate::multiplay_v3::is_activity(pkg, id) => {
             return multiplay_v3::confirm(state, pkg, now, id, claim)
         }
-        crate::multiplay_verify2::ID => return multiplay_verify2::confirm(state, pkg, now, claim),
+        crate::multiplay_verify2::ID => (
+            crate::multiplay_verify2::missions::available(state, pkg, now),
+            DuplicateIds::Skip,
+        ),
         _ => return Ok(MissionOutcome::default()),
     };
     if !open {
         return Ok(MissionOutcome::default());
     }
     confirm_activity_ids(state, pkg, now, activity_id, claim, duplicates)
-}
-
-pub(super) fn confirm_activity_group(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    activity_id: &str,
-    claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
-    confirm_activity_ids(state, pkg, now, activity_id, claim, DuplicateIds::Skip)
 }
 
 pub(super) enum DuplicateIds {
@@ -294,12 +282,12 @@ pub(super) fn confirm_loaded_activity_mission(
     }
     let is_multiplay_verify2 = meta.mission_group == crate::multiplay_verify2::ID;
     if is_multiplay_verify2 {
-        if !multiplay_verify2::available(state, pkg, now)
+        if !crate::multiplay_verify2::missions::available(state, pkg, now)
             || !activity_reward_window_open(state, pkg, now, meta, group)
         {
             return Ok(());
         }
-        let Some(changed) = multiplay_verify2::update_mission(state, pkg, meta)? else {
+        let Some(changed) = crate::multiplay_verify2::missions::update_mission(state, pkg, meta)? else {
             return Ok(());
         };
         out.changed |= changed;
@@ -534,7 +522,7 @@ pub(super) fn confirm_loaded_activity_mission(
         let medal_group = pkg
             .record(ACTIVITY_TABLE, "BasicInfo", &meta.mission_group)
             .and_then(|activity| activity.str("MedalGroupId"));
-        let medals = crate::medal_progress::settle_activity_medal_group(state, pkg, now, medal_group)?;
+        let medals = state.settle_medal_group(pkg, now, medal_group)?;
         crate::system_push::enqueue_medals(state, medals)?;
     }
     if siracusano {

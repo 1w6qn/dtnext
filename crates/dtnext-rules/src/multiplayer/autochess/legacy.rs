@@ -4,6 +4,7 @@ use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::{merge_items, RewardBundle};
 use dtnext_rules_core::mission::{
+    ActivityClaim, MissionOutcome, complete_rewardless_activity_group,
     activity_missions, write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MissionDef,
 };
 use dtnext_state::PlayerState;
@@ -11,8 +12,7 @@ use serde_json::{Value, json};
 
 use super::{AutoChessData, season::state_path};
 use crate::grant::grant_rewards_with_chars;
-use dtnext_rules_core::mission::complete_rewardless_activity_group;
-use crate::mission::{ActivityClaim, MissionOutcome};
+use crate::medal_events::MedalEvents;
 use crate::{GrantedItem, RuleError};
 
 const SHARED: &str = "autochessSeason";
@@ -558,9 +558,7 @@ pub fn claim_milestones(
         let mut next = state.fork();
         outcome.items = grant_rewards_with_chars(&mut next, package, now, &rewards)?.reward_items;
         next.set_value(&got_path, Value::Array(got))?;
-        outcome.medals = crate::medal_progress::settle_ungrouped_activity_medals(
-            &mut next, package, now, activity,
-        )?;
+        outcome.medals = next.settle_ungrouped_medals(package, now, activity)?;
         *state = next;
     }
     Ok(outcome)
@@ -818,7 +816,7 @@ fn record_medal_facts(
             )
         })
         .unwrap_or(0);
-    crate::medal_progress::record_autochess_season_medals(
+    super::medals::record_season(
         state,
         package,
         now,

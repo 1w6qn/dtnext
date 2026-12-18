@@ -159,6 +159,10 @@
 
 活动域定义 `BattleMissions` 和 `ActivityMedals` 接口，进度域为候选玩家 `PlayerState` 实现这两个接口。专属战斗推进通用任务、首次获得配件计数和活动领奖结算均在原调用点同步完成，需要推送的勋章随当次回执返回。跨域共用的回溯、故事集关卡和活动窗口查询放在[公共活动规则](../crates/dtnext-rules-core/src/activity.rs)。
 
+联锁竞赛和协作模式在各自的 `missions.rs` 中处理任务刷新、战报累计与领取条件。[任务入口](../crates/dtnext-rules/src/progression/mission/activity_claims.rs)按玩法分派领取请求，和多人玩法共用[领取范围与回执类型](../crates/dtnext-rules-core/src/mission.rs)。卫戍协议各期独立判定模板和目标值，共用[勋章写入与集齐处理](../crates/dtnext-rules/src/multiplayer/autochess/medals.rs)。
+
+活动与多人玩法通过 [MedalEvents](../crates/dtnext-rules/src/medal_events.rs) 同步结算战报、未分组勋章和勋章组。[进度域](../crates/dtnext-rules/src/progression/medal_progress/scope.rs)在同一候选态上返回本次达成的勋章 ID，调用方按原协议写入回执或加入推送队列。
+
 静态配置由分片从配置库装入 `ConfigBlobs`，规则借用内存字节解析。规则层不做 IO、不直接读取系统时钟，影响结果的遍历保持确定顺序。新增写操作经分片的候选态提交；业务标识仅供诊断，恢复不根据标识重新执行规则。
 
 [公共关卡规则](../crates/dtnext-rules-core/src/stage.rs)解析关卡配置、掉落条目和前置条件，按内容包保存[解锁索引](../crates/dtnext-rules-core/src/stage/unlock.rs)。[活动关卡](../crates/dtnext-rules/src/activities/shared/stages.rs)按业务时间选取限时或常驻记录，应用期次覆盖并判断玩家准入。活动刷新直接使用这些规则。普通战斗与剧情通关共用[关卡进度](../crates/dtnext-rules/src/combat/stage_progress.rs)，先推进主线推荐，再按[活动解锁条件](../crates/dtnext-rules/src/activities/shared/stages/unlock.rs)补建本关的直接后继。

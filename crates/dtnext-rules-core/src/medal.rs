@@ -183,6 +183,20 @@ pub enum Derived {
     Flag(bool),
 }
 
+fn saved_value(state: &mut PlayerState, medal_id: &str, index: usize) -> Option<i64> {
+    let entry = state.get(&["medal", "medals", medal_id])?;
+    entry.get("val")?.get(0)?.get(index)?.as_i64()
+}
+
+/// 目标沿用存档冻结值，缺失或非正数时由调用方根据模板推导。
+pub fn saved_target(state: &mut PlayerState, medal_id: &str) -> Option<i64> {
+    saved_value(state, medal_id, 1).filter(|value| *value > 0)
+}
+
+pub fn saved_progress(state: &mut PlayerState, medal_id: &str) -> i64 {
+    saved_value(state, medal_id, 0).unwrap_or(0).max(0)
+}
+
 pub fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
     let Some(Value::Object(entry)) = state.get(&["medal", "medals", medal_id]) else {
         return false;

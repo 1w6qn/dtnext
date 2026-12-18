@@ -1,4 +1,5 @@
-pub(crate) mod content;
+mod content;
+mod missions;
 mod squad;
 
 use dtnext_data::Package;
@@ -6,10 +7,11 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
-use crate::{mission, RuleError};
+use crate::RuleError;
 use content::{catalog, Stage, FAMILY};
 
 pub use content::{BattleCounters, Floor, ID};
+pub(crate) use missions::{claim_progress, mission_reward_activity};
 pub use squad::{Squad, SquadItem};
 
 const UNLOCKED: i64 = 0;
@@ -243,7 +245,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         state.set_value(&troop, json!({}))?;
     }
     refresh_stages(state)?;
-    mission::multiplay::refresh(state, package, now)
+    missions::refresh(state, package, now)
 }
 
 fn stage_unlocked(state: &mut PlayerState, stage: &Stage) -> bool {
@@ -302,7 +304,7 @@ fn record_battle(
         state.set_i64(&progress("completeTimes"), 0)?;
     }
     refresh_stages(state)?;
-    mission::multiplay::record_battle(
+    missions::record_battle(
         state,
         package,
         started_at,

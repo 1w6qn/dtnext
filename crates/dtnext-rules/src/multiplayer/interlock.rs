@@ -1,4 +1,5 @@
 mod content;
+mod missions;
 
 use std::collections::BTreeSet;
 
@@ -20,6 +21,7 @@ use dtnext_rules_core::squad;
 pub const ID: &str = "act1lock";
 pub use content::MAIN_ENTRY;
 pub(crate) use content::POINT;
+pub(crate) use missions::refresh_mission_nodes;
 
 const SAVE: &[&str] = &["activity", "INTERLOCK", ID];
 const POINTS: &[&str] = &["activity", "INTERLOCK", ID, "milestoneCoin"];
@@ -115,7 +117,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         if activity.playing(now) {
             crate::activities::shared::stages::scan_unlock_chain(state, package, MAIN_ENTRY, 2, now)?;
         }
-        crate::mission::interlock::refresh(state, package, now)?;
+        missions::refresh(state, package, now)?;
     } else if activity.ended(now) {
         if let Some(save) = state.get(SAVE) {
             if ext_get(state, ARCHIVE).is_none() {
@@ -736,7 +738,7 @@ impl<'a> Settlement<'a> {
                     }),
                 )?;
             } else {
-                crate::mission::interlock::record_trial(
+                missions::record_trial(
                     state,
                     package,
                     stage_id,
@@ -756,7 +758,7 @@ impl<'a> Settlement<'a> {
                 }
             }
         }
-        crate::mission::interlock::refresh(state, package, now)?;
+        missions::refresh(state, package, now)?;
         Ok(())
     }
 }

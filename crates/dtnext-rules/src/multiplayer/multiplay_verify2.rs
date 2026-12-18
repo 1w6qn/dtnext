@@ -1,13 +1,15 @@
 mod battle;
 mod content;
 mod lobby;
+pub(crate) mod missions;
 mod progression;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{RuleError, medal_progress::settle_ungrouped_activity_medals};
+use crate::RuleError;
+use crate::medal_events::MedalEvents;
 
 pub const ID: &str = "act2vmulti";
 pub const FAMILY: &str = "MULTIPLAY_VERIFY2";
@@ -144,7 +146,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             state.set_i64(&[path[0], path[1], path[2], path[3], path[4], "state"], 1)?;
         }
     }
-    crate::mission::refresh_multiplay_verify2_missions(state, package, now)?;
+    missions::refresh(state, package, now)?;
     Ok(())
 }
 
@@ -165,7 +167,7 @@ fn claim_milestones(
     milestone_id: Option<&str>,
 ) -> Result<Value, RuleError> {
     let result = progression::claim(state, package, data, now, milestone_id)?;
-    let medals = settle_ungrouped_activity_medals(state, package, now, ID)?;
+    let medals = state.settle_ungrouped_medals(package, now, ID)?;
     let mut response = json!({"items": result.items});
     if milestone_id.is_none() {
         response["milestoneList"] = json!(result.milestones);

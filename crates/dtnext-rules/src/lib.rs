@@ -89,6 +89,7 @@ pub use training_ground::{
     PENDING_BATTLE as TRAINING_GROUND_PENDING_BATTLE,
 };
 
+mod medal_events;
 mod multiplayer;
 pub use multiplayer::{
     arkhub, autochess, autochess_verify1, enemy_duel, football,

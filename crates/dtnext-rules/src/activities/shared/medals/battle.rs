@@ -9,7 +9,9 @@ use dtnext_rules_core::medal::{
 use serde_json::Value;
 
 use crate::activities::shared::battle::MedalEvent;
-use super::{in_activity_window, split_stat_list};
+use crate::medal_events::BattleMedalStats;
+use dtnext_rules_core::activity::window::in_activity_window;
+use super::split_stat_list;
 
 mod cumulative;
 mod single;
@@ -17,35 +19,25 @@ mod single;
 pub(crate) use cumulative::{CUMULATIVE_BATTLE_TEMPLATES, cumulative_battle_delta};
 pub(crate) use single::{BATTLE_MEDAL_TEMPLATES, SingleAward};
 
-/// 一场战斗的统计载荷（解密战报 battleData.stats 的两路计数）。
-pub struct BattleMedalStats<'a> {
-    /// 本场关卡 id（战报结算的关卡）。
-    pub stage_id: &'a str,
-    /// 战报 completeState（3 = 三星通关）。
-    pub complete_state: i64,
-    /// stats.enemyStats：行形如 {"Key":{"enemyId":..,"counterType":..},"Value":N}。
-    pub enemy_stats: &'a Value,
-    /// stats.charStats：尚未激活的动力装甲由单位死亡计数记录。
-    pub char_stats: &'a Value,
-    /// stats.extraBattleInfo：统计名到计数的对象 map。
-    pub extra_info: &'a Value,
-    /// stats.totalHeal：本场总治疗量（ActivityBattleHeal 累计用）。
-    pub total_heal: i64,
-    pub deepsea_tech: Option<&'a [String]>,
-}
-
-impl BattleMedalStats<'_> {
-    pub(crate) fn event(&self, pkg: &Package, started_at: i64, now: i64) -> Option<MedalEvent> {
-        let mut event = MedalEvent::resolve(
-            pkg, self.stage_id, stage_activity_id(self.stage_id), self.complete_state, started_at, now,
-        )?;
-        // 没有归属的关卡仍能满足通用单场条件，活动关卡进度则须有明确的开放窗口。
-        event.open = event.open.or_else(|| {
-            stage_activity(pkg, self.stage_id)
-                .map(|activity| medal_activity_open(pkg, activity, event.time))
-        });
-        (event.open != Some(false)).then_some(event)
-    }
+pub(crate) fn battle_event(
+    stats: &BattleMedalStats<'_>,
+    pkg: &Package,
+    started_at: i64,
+    now: i64,
+) -> Option<MedalEvent> {
+    let mut event = MedalEvent::resolve(
+        pkg,
+        stats.stage_id,
+        stage_activity_id(stats.stage_id),
+        stats.complete_state,
+        started_at,
+        now,
+    )?;
+    // 没有归属的关卡仍能满足通用单场条件，活动关卡进度则须有明确的开放窗口。
+    event.open = event.open.or_else(|| {
+        stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, event.time))
+    });
+    (event.open != Some(false)).then_some(event)
 }
 
 pub(crate) struct StageRule {

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64}, grant::grant_reward,
-    medal_progress::settle_ungrouped_activity_medals, RuleError,
+    medal_events::MedalEvents, RuleError,
 };
 
 use super::super::multiplay_training as training;
@@ -214,7 +214,7 @@ pub(super) fn finish_multi(
         }
     }
     refresh(state, package, now)?;
-    let medals = settle_ungrouped_activity_medals(state, package, now, ID)?;
+    let medals = state.settle_ungrouped_medals(package, now, ID)?;
     let reward = stage_reward(data, stage, result.score);
     let settlement = result.response(
         previous,

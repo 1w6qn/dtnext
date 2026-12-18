@@ -2,6 +2,7 @@ mod battle;
 pub(crate) mod collection;
 mod content;
 mod invitation;
+pub(crate) mod missions;
 mod progression;
 mod season;
 
@@ -14,10 +15,11 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use self::content::ACTIVITY_TYPE as FAMILY;
 use self::content::Season;
+use crate::medal_events::MedalEvents;
 use crate::{GrantedItem, RuleError};
 
+pub(crate) const FAMILY: &str = content::ACTIVITY_TYPE;
 const EXT: &str = "multiplayV3";
 pub const LIKE_EVENT: &str = "multiplayV3Like";
 
@@ -51,7 +53,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     season::refresh(state, package, now)?;
     if season::check_entry(state).is_ok() {
         for id in content::rewarding_seasons(package, now) {
-            crate::mission::refresh_multiplay_v3_missions(state, package, now, id)?;
+            missions::refresh(state, package, now, id)?;
         }
     }
     Ok(())
@@ -72,10 +74,18 @@ pub fn activity_ids(package: &Package) -> Vec<String> {
     ids
 }
 
-pub(crate) fn mission_title(package: &Package, id: &str, mission_id: &str) -> Option<String> {
-    content::load(package, id).ok()?.data["MissionTitleDict"][mission_id]
-        .as_str()
-        .map(str::to_owned)
+pub(crate) fn settle_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+    group: Option<&str>,
+) -> Result<Vec<String>, RuleError> {
+    let group = group.or_else(|| {
+        pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?
+            .str("MedalGroupId")
+    });
+    state.settle_medal_group(pkg, now, group)
 }
 
 pub(crate) fn grant_points(
@@ -141,7 +151,7 @@ pub fn execute(
     let notices = crate::system_push::RequestNotices::capture(state);
     let mut result = match action {
         Action::GetInfo => {
-            crate::mission::refresh_multiplay_v3_missions(state, package, now, activity_id)?;
+            missions::refresh(state, package, now, activity_id)?;
             Ok(json!({}))
         }
         Action::QueryMatch => Ok(json!({})),
@@ -205,7 +215,7 @@ pub(crate) fn deliver_like(
     let before = unlock_status(state, &season, now);
     let coin = buff_coin(state, &season);
     collection::receive_like(state, &season, like)?;
-    crate::mission::refresh_multiplay_v3_missions(state, package, now, id)?;
+    missions::refresh(state, package, now, id)?;
     notify_unlocks(state, &season, now, Some(before), coin)
 }
 

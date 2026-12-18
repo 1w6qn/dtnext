@@ -8,9 +8,9 @@ use serde_json::json;
 
 use crate::RuleError;
 
-pub use super::activity_medals::battle::BattleMedalStats;
+use crate::medal_events::BattleMedalStats;
 use super::activity_medals::battle::{
-    BATTLE_MEDAL_TEMPLATES, CUMULATIVE_BATTLE_TEMPLATES, SingleAward, cumulative_battle_delta,
+    BATTLE_MEDAL_TEMPLATES, CUMULATIVE_BATTLE_TEMPLATES, SingleAward, battle_event, cumulative_battle_delta,
 };
 use super::{
     MedalDef, bump_counter, counter_key, counter_value, ensure_medal_entry, entry_done,
@@ -42,7 +42,7 @@ pub fn record_battle_stats(
     stats: &BattleMedalStats<'_>,
 ) -> Result<BattleMedalOutcome, RuleError> {
     let mut out = BattleMedalOutcome::default();
-    let Some(event) = stats.event(pkg, started_at, now) else {
+    let Some(event) = battle_event(stats, pkg, started_at, now) else {
         return Ok(out);
     };
     let defs = medal_defs(pkg, event.time);

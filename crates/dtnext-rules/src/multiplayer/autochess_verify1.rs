@@ -1,3 +1,4 @@
+mod medals;
 mod pool;
 pub(crate) mod progression;
 mod run;

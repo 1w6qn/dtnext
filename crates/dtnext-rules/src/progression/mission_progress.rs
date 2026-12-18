@@ -26,7 +26,7 @@ mod faction;
 mod special_operator;
 
 use dtnext_rules_core::mission::{
-    GroupDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED, MissionDef,
+    GroupDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED, MissionDef, MissionOutcome,
     PeriodRewardDef, add_progress, add_progress_branch, daily_mission_group, is_unlocked,
     load_group,
     begin_period_reset, conditions_met, first_progress, group_dependency, group_unlocked, int_or,
@@ -74,16 +74,6 @@ const LAST_ONLINE_PATH: [&str; 2] = ["status", "lastOnlineTs"];
 const PUSH_FLAGS_STATUS_PATH: [&str; 2] = ["pushFlags", "status"];
 /// 官服每隔 10 秒连续同步 36 次未变，隔夜重登后更新。60 秒取自参考实现的刷新节流，实际阈值未知。
 const SESSION_GAP_SECONDS: i64 = 60;
-
-#[derive(Debug, Clone, Default)]
-pub struct MissionOutcome {
-    pub items: Vec<GrantedItem>,
-    /// TemplateActivityConfirmMissionResponse.items（RewardItemModel），逐次保留 CHAR 的真实结果。
-    pub reward_items: Vec<Value>,
-    /// ConfirmMissionGroupResponse.items（MissionGroupRewards），保留实际干员获取结果。
-    pub group_rewards: Vec<Value>,
-    pub changed: bool,
-}
 
 fn group_tasks_claimed(state: &mut PlayerState, pkg: &Package, group: &GroupDef) -> bool {
     !group.mission_ids.is_empty()

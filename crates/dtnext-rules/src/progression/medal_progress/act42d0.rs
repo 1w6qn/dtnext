@@ -15,7 +15,7 @@ pub(crate) fn settle_act42d0_medals(
     now: i64,
     battle: activity_medals::Act42D0Battle<'_>,
 ) -> Result<Vec<String>, RuleError> {
-    if !activity_medals::event_open(package, battle.activity_id, now) {
+    if !dtnext_rules_core::activity::window::event_open(package, battle.activity_id, now) {
         return Ok(Vec::new());
     }
 

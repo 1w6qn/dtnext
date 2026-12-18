@@ -9,6 +9,7 @@ mod equipment_stock;
 pub mod hidden_boss;
 pub mod invitation;
 mod legacy;
+pub(super) mod medals;
 pub(crate) mod regulation_missions;
 mod special_preparation;
 pub mod simulation;

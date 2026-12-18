@@ -26,12 +26,10 @@ use dtnext_rules_core::medal::{
     activity_consumption,
     apply_derived, bump_counter, counter_key, counter_progress, counter_value, entry_done,
     ensure_medal_entry, finish_refresh, freeze_baselines, medal_defs, param_num,
-    pending_finished, settle_collection_defs, story_ids,
+    pending_finished, saved_progress, saved_target, settle_collection_defs, story_ids,
 };
 
 mod act42d0;
-mod autochess_season;
-mod autochess_verify1;
 mod battle;
 mod conditions;
 mod counters;
@@ -64,26 +62,18 @@ pub(crate) use scope::{
     settle_act19side_medals, settle_act32side_recruitment_medal,
     settle_act44side_mission_medals, settle_act45side_character_medal,
     settle_act46side_mission_medals, settle_act55side_mission_medals,
-    settle_activity_medal_group,
     settle_casimir_progress_medals, settle_dossoles_medals,
     settle_firework_medals, settle_gunsmith_medals,
-    settle_lone_trail_medals, settle_multiplay_v3_medals,
+    settle_lone_trail_medals,
     settle_recal_rune_stage_medals, settle_rl02_medals, settle_rl04_medals,
     settle_rl06_ending_medals, settle_sandbox_v2_medals, settle_tuning_medals,
-    settle_ungrouped_activity_medals, settle_volcano_medals, settle_wolumonde_medals,
+    settle_volcano_medals, settle_wolumonde_medals,
 };
 use scope::MedalScope;
 use crate::activities::shared::medals::{self as activity_medals, Editions, Selection};
 
-pub use battle::{
-    record_battle_stats, BattleMedalOutcome, BattleMedalStats,
-};
-
-pub(crate) use autochess_season::{
-    record_autochess_perm_medals, record_autochess_perm_objectives, record_autochess_perm_spend,
-    record_autochess_season_medals, AutoChessPermMedals,
-};
-pub(crate) use autochess_verify1::record_autochess_verify1_medals;
+pub use crate::medal_events::BattleMedalStats;
+pub use battle::{record_battle_stats, BattleMedalOutcome};
 
 /// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
 const CAMPAIGN_FULL_KILLS: i64 = 400;
@@ -228,29 +218,6 @@ fn progress_pair(derived: Derived) -> Option<(i64, i64)> {
         Derived::Progress { progress, target } => Some((progress, target)),
         Derived::Flag(_) => None,
     }
-}
-
-/// 存档条目里官方冻结的目标位（`val[0][1]`）；缺省/非法时返回 None。
-fn saved_target(state: &mut PlayerState, medal_id: &str) -> Option<i64> {
-    state
-        .get(&["medal", "medals", medal_id])
-        .and_then(|value| value.get("val").cloned())
-        .and_then(|val| val.as_array().and_then(|items| items.first().cloned()))
-        .and_then(|first| first.as_array().and_then(|pair| pair.get(1).cloned()))
-        .and_then(|value| value.as_i64())
-        .filter(|value| *value > 0)
-}
-
-/// 存档条目里的当前进度（`val[0][0]`）。
-fn saved_progress(state: &mut PlayerState, medal_id: &str) -> i64 {
-    state
-        .get(&["medal", "medals", medal_id])
-        .and_then(|value| value.get("val").cloned())
-        .and_then(|val| val.as_array().and_then(|items| items.first().cloned()))
-        .and_then(|first| first.as_array().and_then(|pair| pair.first().cloned()))
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0)
-        .max(0)
 }
 
 pub fn refresh_medals(
@@ -441,15 +408,6 @@ impl activity_medals::ActivityMedals for PlayerState {
         counters::record_rebuild_clear(self, pkg, now, id)
     }
 
-    fn settle_ungrouped_medals(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        id: &str,
-    ) -> Result<Vec<String>, RuleError> {
-        settle_ungrouped_activity_medals(self, pkg, now, id)
-    }
-
     fn settle_challenge_medals(
         &mut self,
         pkg: &Package,
@@ -457,16 +415,6 @@ impl activity_medals::ActivityMedals for PlayerState {
         battle: activity_medals::Act42D0Battle<'_>,
     ) -> Result<Vec<String>, RuleError> {
         act42d0::settle_act42d0_medals(self, pkg, now, battle)
-    }
-
-    fn record_activity_battle_medals(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        started_at: i64,
-        stats: &BattleMedalStats<'_>,
-    ) -> Result<Vec<String>, RuleError> {
-        Ok(record_battle_stats(self, pkg, now, started_at, stats)?.achieved)
     }
 
     fn record_car_accessory(

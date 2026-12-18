@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::activities::shared::rewards::ActivityRewards;
 use crate::activities::shared::medals::{Act42D0Battle, ActivityMedals};
+use crate::medal_events::MedalEvents;
 use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;

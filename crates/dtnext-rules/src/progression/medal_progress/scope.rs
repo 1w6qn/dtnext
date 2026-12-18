@@ -174,64 +174,66 @@ pub(crate) fn settle_rl06_ending_medals(
     Ok(())
 }
 
-pub(crate) fn settle_ungrouped_activity_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    activity_id: &str,
-) -> Result<Vec<String>, RuleError> {
-    if let Some(ids) = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)
-        .and_then(|record| record.list("UngroupedMedalIds"))
-    {
-        let mut ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();
-        let variants: Vec<_> = ids.iter()
+impl crate::medal_events::MedalEvents for PlayerState {
+    fn record_activity_battle_medals(
+        &mut self,
+        pkg: &Package,
+        now: i64,
+        started_at: i64,
+        stats: &BattleMedalStats<'_>,
+    ) -> Result<Vec<String>, RuleError> {
+        Ok(record_battle_stats(self, pkg, now, started_at, stats)?.achieved)
+    }
+
+    fn settle_ungrouped_medals(
+        &mut self,
+        pkg: &Package,
+        now: i64,
+        activity_id: &str,
+    ) -> Result<Vec<String>, RuleError> {
+        if let Some(ids) = pkg
+            .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)
+            .and_then(|record| record.list("UngroupedMedalIds"))
+        {
+            let mut ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();
+            let variants: Vec<_> = ids
+                .iter()
+                .filter_map(|id| pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?.str("AdvancedMedal"))
+                .filter(|id| !id.is_empty())
+                .collect();
+            ids.extend(variants);
+            if !ids.is_empty() {
+                let unfinished: Vec<_> = ids.iter().copied().filter(|id| !entry_done(self, id)).collect();
+                refresh_medals_inner(self, pkg, now, MedalScope::Ids(&ids))?;
+                return Ok(unfinished
+                    .into_iter()
+                    .filter(|id| entry_done(self, id))
+                    .map(str::to_owned)
+                    .collect());
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn settle_medal_group(
+        &mut self,
+        pkg: &Package,
+        now: i64,
+        group: Option<&str>,
+    ) -> Result<Vec<String>, RuleError> {
+        let Some(mut ids) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id, false)) else {
+            return Ok(Vec::new());
+        };
+        let variants: Vec<_> = ids
+            .iter()
             .filter_map(|id| pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?.str("AdvancedMedal"))
             .filter(|id| !id.is_empty())
+            .map(str::to_owned)
             .collect();
         ids.extend(variants);
-        if !ids.is_empty() {
-            let unfinished: Vec<_> = ids.iter().copied().filter(|id| !entry_done(state, id)).collect();
-            refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?;
-            return Ok(unfinished.into_iter()
-                .filter(|id| entry_done(state, id))
-                .map(str::to_owned)
-                .collect());
-        }
+        let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+        Ok(refresh_medals_inner(self, pkg, now, MedalScope::Ids(&ids))?.finished_ids)
     }
-    Ok(Vec::new())
-}
-
-pub(crate) fn settle_activity_medal_group(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    group: Option<&str>,
-) -> Result<Vec<String>, RuleError> {
-    let Some(mut ids) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id, false)) else {
-        return Ok(Vec::new());
-    };
-    let variants: Vec<_> = ids.iter()
-        .filter_map(|id| pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?.str("AdvancedMedal"))
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .collect();
-    ids.extend(variants);
-    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
-    Ok(refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?.finished_ids)
-}
-
-pub(crate) fn settle_multiplay_v3_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    activity_id: &str,
-    group: Option<&str>,
-) -> Result<Vec<String>, RuleError> {
-    let group = group.or_else(|| {
-        pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?
-            .str("MedalGroupId")
-    });
-    settle_activity_medal_group(state, pkg, now, group)
 }
 
 pub(crate) fn settle_recal_rune_stage_medals(

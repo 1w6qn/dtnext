@@ -5,6 +5,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use crate::medal_events::MedalEvents;
 use crate::{RuleError, crisis::CrisisTables, ext, shop::ShopTables};
 
 const SEEN: &[&str] = &["systemPush", "seen"];
@@ -54,9 +55,7 @@ pub(crate) fn settle_activity_medals(
     now: i64,
     activity_id: &str,
 ) -> Result<(), RuleError> {
-    let medals = crate::medal_progress::settle_ungrouped_activity_medals(
-        state, package, now, activity_id,
-    )?;
+    let medals = state.settle_ungrouped_medals(package, now, activity_id)?;
     enqueue_medals(state, medals)
 }
 

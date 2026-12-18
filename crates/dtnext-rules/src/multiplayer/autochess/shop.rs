@@ -170,7 +170,7 @@ pub fn execute(
             if price > 0 && data.regulation_open(package, now)
                 && (permanent || wallet.is_some_and(|path| path[3] == shop_id))
             {
-                crate::medal_progress::record_autochess_perm_spend(
+                super::medals::record_perm_spend(
                     &mut next, package, now, super::data::ACTIVITY_ID, price,
                 )?;
             }
