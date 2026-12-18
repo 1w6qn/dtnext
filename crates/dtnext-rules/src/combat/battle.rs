@@ -495,7 +495,9 @@ pub fn battle_finish(
     now: i64,
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
-    battle_finish_checked(state, package, now, data, false, None, None)
+    battle_finish_checked(state, package, now, false, None, None, &|login_time| {
+        decode_finish_report(data, login_time)
+    })
 }
 
 pub fn battle_finish_with_stats(
@@ -516,7 +518,9 @@ pub fn battle_finish_with_patterns(
     battle_data: Option<&Value>,
     drop_patterns: Option<&drop_patterns::DropPatterns>,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
-    battle_finish_checked(state, package, now, data, false, battle_data, drop_patterns)
+    battle_finish_checked(state, package, now, false, battle_data, drop_patterns, &|login_time| {
+        decode_finish_report(data, login_time)
+    })
 }
 
 /// 只允许剿灭凭证从剿灭结算，拒绝请求在副本中验证，不消费凭证或留下部分变更。
@@ -526,8 +530,24 @@ pub fn campaign_battle_finish(
     now: i64,
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
+    campaign_finish_with_decoder(state, package, now, &|login_time| {
+        decode_finish_report(data, login_time)
+    })
+}
+
+fn decode_finish_report(data: &str, login_time: i64) -> Result<Value, RuleError> {
+    dtnext_rules_core::report::decrypt_battle_data(data, login_time)
+        .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))
+}
+
+fn campaign_finish_with_decoder(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    decode: &dyn Fn(i64) -> Result<Value, RuleError>,
+) -> Result<StandardBattleFinishOutcome, RuleError> {
     let mut draft = state.fork();
-    let outcome = battle_finish_checked(&mut draft, package, now, data, true, None, None)?;
+    let outcome = battle_finish_checked(&mut draft, package, now, true, None, None, decode)?;
     if outcome.applied { *state = draft; }
     Ok(outcome)
 }
@@ -536,10 +556,10 @@ fn battle_finish_checked(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-    data: &str,
     campaign_entry: bool,
     battle_data: Option<&Value>,
     drop_patterns: Option<&drop_patterns::DropPatterns>,
+    decode: &dyn Fn(i64) -> Result<Value, RuleError>,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     let empty = StandardBattleFinishOutcome { result: 1, ..Default::default() };
     let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE]) else {
@@ -559,8 +579,7 @@ fn battle_finish_checked(
         .get("loginTime")
         .and_then(Value::as_i64)
         .unwrap_or_else(|| dtnext_rules_core::report::login_time_of(state));
-    let mut report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
-        .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
+    let mut report = decode(login_time)?;
     let (battle_id, mut complete_state, kills) = report_fields(&report);
     if battle_id.is_empty() || battle_id != pending_battle {
         return Ok(empty);
@@ -574,10 +593,15 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
-    if !campaign_entry
-        && matches!(pending["entry"].as_str(), Some("quest" | "standard"))
-        && archive::origin_matches(&pending["replayOrigin"], package) == Some(false)
-    {
+    let campaign_kind = pending["campaignKind"].as_i64()
+        .and_then(crate::campaign::CampaignStageKind::from_i64);
+    let checks_origin = if campaign_entry {
+        // 新剿灭凭证来自标准开战并有冻结的剿灭类别；老凭证保留原兼容路径。
+        pending["entry"].as_str() == Some("standard") && campaign_kind.is_some()
+    } else {
+        matches!(pending["entry"].as_str(), Some("quest" | "standard"))
+    };
+    if checks_origin && archive::origin_matches(&pending["replayOrigin"], package) == Some(false) {
         return Err(RuleError::bad_request(
             "当前内容与开战版本不同，未结算或发奖。请恢复开战时的资源和自定义内容，再提交本场。",
         ));
@@ -626,10 +650,8 @@ fn battle_finish_checked(
     if let Some(outcome) = activities.finish_escort(state, &stage_id, complete_state, &report)? {
         return Ok(outcome);
     }
-    let campaign_kind = pending.get("campaignKind").and_then(Value::as_i64);
     let campaign_gain = if campaign_entry {
         let kind = campaign_kind
-            .and_then(crate::campaign::CampaignStageKind::from_i64)
             .or_else(|| crate::campaign::validate_campaign_stage(state, package, now, &stage_id).ok());
         let Some(kind) = kind else { return Ok(empty); };
         let gain = crate::campaign::campaign_gain(package, &stage_id, kind, kills)?;
@@ -1007,4 +1029,69 @@ fn battle_finish_checked(
         outcome.ap_fail_return += (count - runs) * ap_charged;
     }
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod campaign_origin_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE from the CN 2.8.01 release"]
+    fn campaign_settlement_preserves_pending_on_version_conflict() {
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("set DTNEXT_REGRESSION_PACKAGE");
+        let package = Package::open(&path).expect("open read-only resource tables");
+        let mut other = Package::open(&path).expect("open same tables with a synthetic conflicting identity");
+        other.content_hash = "f".repeat(64);
+        assert_ne!(package.content_hash, other.content_hash);
+
+        const STAGE: &str = "camp_01";
+        const BATTLE: &str = "campaign-origin-regression";
+        const NOW: i64 = 1_796_400_000;
+        let seed = json!({
+            "status":{"ap":135,"maxAp":135,"lastApAddTime":NOW,"level":1,"exp":0,"gold":0,
+                "diamondShard":0,"registerTs":NOW-86_400},
+            "dungeon":{"stages":{"main_01-05":{"state":3}}},
+            "troop":{"chars":{"1":{"charId":"char_002_amiya","level":1,"evolvePhase":0,"favorPoint":0}}}
+        });
+        let mut state = PlayerState::from_save_str(&seed.to_string()).unwrap();
+        let squad = json!({"slots":[{"charInstId":1,"skillIndex":0}]});
+        let start = campaign_battle_start(
+            &mut state, Some(&package), NOW, STAGE, &BattleStartOptions::default(), &squad, BATTLE,
+        ).unwrap();
+        assert_eq!(start.result, 0, "{start:?}");
+
+        let path = &["battle", PENDING_BATTLE];
+        let pending = ext_get(&mut state, path).expect("campaign start wrote pending");
+        assert_eq!(pending["entry"], "standard");
+        assert_eq!(pending["campaignKind"], 1);
+        assert_eq!(archive::origin_matches(&pending["replayOrigin"], &package), Some(true));
+        assert_eq!(archive::origin_matches(&pending["replayOrigin"], &other), Some(false));
+
+        // Reopen the synthetic in-memory snapshot and exercise the internal decoded-report path.
+        let parts = state.snapshot_partitions(true);
+        let mut reopened = PlayerState::from_parts(parts.clone()).unwrap();
+        let baseline = reopened.snapshot_partitions(true);
+        let finish = |state: &mut PlayerState, package: &Package| {
+            campaign_finish_with_decoder(state, Some(package), NOW + 60, &|_| {
+                Ok(json!({"battleId":BATTLE,"completeState":2,"killCnt":100}))
+            })
+        };
+        let error = finish(&mut reopened, &other).expect_err("known conflicting version must fail");
+        assert_eq!(error.status(), 400);
+        assert!(error.message().contains("开战版本不同"));
+        assert_eq!(reopened.snapshot_partitions(true), baseline, "no balance or progress writes");
+        assert_eq!(ext_get(&mut reopened, path), Some(pending.clone()));
+
+        let settled = finish(&mut reopened, &package).expect("restore the original package to settle");
+        assert!(settled.applied && settled.campaign && settled.result == 0, "{settled:?}");
+        assert!(settled.campaign_gained > 0, "{settled:?}");
+        let after = reopened.snapshot_partitions(true);
+        let duplicate = finish(&mut reopened, &package).unwrap();
+        assert!(!duplicate.applied, "{duplicate:?}");
+        assert_eq!(reopened.snapshot_partitions(true), after, "no duplicate rewards");
+
+        let mut legacy = PlayerState::from_parts(parts).unwrap();
+        crate::ext::ext_remove(&mut legacy, &["battle", PENDING_BATTLE, "replayOrigin"]).unwrap();
+        assert!(finish(&mut legacy, &other).unwrap().applied, "unknown old origin stays compatible");
+    }
 }
