@@ -104,7 +104,10 @@ fn profile(
         } else {
             1
         };
+        // The shared test roster is mode-neutral. Keep special modules unlocked in
+        // its catalogue, but let the mode choose whether to use them.
         if unlocked
+            && row.bool("IsSpecialEquip") != Some(true)
             && (current_equip.is_none()
                 || level > 1
                     && equip
@@ -390,4 +393,54 @@ pub fn complete_version_test_save(
     collections::complete_collections(state, package, now)?;
     progress::complete_stories(state, package, now)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod ordinary_default_equip_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real CN 2.7.91 or 2.8.01 data"]
+    fn maxed_test_roster_keeps_special_records_without_equipping_them() -> Result<(), RuleError> {
+        use dtnext_rules_core::character::SKIN_TABLE;
+
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE")
+            .expect("set DTNEXT_REGRESSION_PACKAGE to the known official resource package");
+        let package = Package::open_tables(
+            path,
+            &[CHARACTER_TABLE, CHAR_PATCH_TABLE, UNIEQUIP_TABLE, SKIN_TABLE, "favor_table"],
+        )?;
+        let roster = maxed_roster(&package, 0)?;
+        let operator = |id: &str| &roster.iter().find(|(key, _)| key == id)
+            .expect("fixture must contain the operator").1;
+        for (id, special) in [
+            ("char_4195_radian", "uniequip_002_radian"),
+            ("char_4230_mcnist", "uniequip_002_mcnist"),
+        ] {
+            let profile = operator(id);
+            let row = package.record(UNIEQUIP_TABLE, "EquipDict", special).unwrap();
+            assert_eq!(row.bool("IsSpecialEquip"), Some(true));
+            assert_eq!(profile["equip"][special]["locked"], 0);
+            assert_ne!(profile["currentEquip"].as_str(), Some(special));
+        }
+        let normal = operator("char_010_chen")["currentEquip"].as_str().expect("ordinary default");
+        let row = package.record(UNIEQUIP_TABLE, "EquipDict", normal).unwrap();
+        assert_eq!(package.enum_name("enum__Torappu_UniEquipType", row.i64("Type").unwrap()), Some("ADVANCED"));
+        assert_ne!(row.bool("IsSpecialEquip"), Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn version_update_retains_equipped_module_of_an_existing_test_operator() -> Result<(), RuleError> {
+        let id = "synthetic_base";
+        let mut existing = json!({"currentEquip":"previous",
+            "equip":{"previous":{"locked":0,"level":3}}});
+        let full = json!({"currentEquip":null,"equip":{"new_special":{"locked":0,"level":3}},
+            "tmpl":{"synthetic_base":{"currentEquip":null},"synthetic_next":{"currentEquip":null}}});
+        add_profiles(&mut existing, id, &full)?;
+        assert_eq!(existing["currentEquip"], "previous");
+        assert_eq!(existing["tmpl"][id]["currentEquip"], "previous");
+        assert_eq!(existing["equip"]["new_special"]["locked"], 0);
+        Ok(())
+    }
 }
