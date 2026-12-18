@@ -68,10 +68,8 @@ pub(crate) use battle::{on_act3d0_battle, on_act3d0_enemy_kills, on_collection_b
 pub use battle::{on_battle_finish, on_battle_finish_with_enemy_stats, on_stage_cleared};
 use claims::grant_mission_rewards;
 pub use claims::{
-    auto_confirm_missions, auto_confirm_missions_v2, confirm_mission, confirm_mission_group,
-    confirm_mission_group_v2, confirm_mission_list, confirm_mission_list_atomic,
-    confirm_multi_group_missions, confirm_multi_group_missions_atomic, confirm_single_mission,
-    exchange_mission_rewards, exchange_mission_rewards_v2,
+    auto_confirm_missions, confirm_mission, confirm_mission_group, confirm_mission_list,
+    confirm_multi_group_missions, exchange_mission_rewards,
 };
 
 mod boss_rush;
@@ -80,10 +78,9 @@ mod guide_v3;
 mod interlock;
 pub mod main_buff;
 pub mod mission_only;
-#[path = "mission_rewards_v2.rs"]
-mod mission_rewards_v2;
 mod multiplay;
 mod multiplay_v3;
+mod rewards;
 
 pub(crate) use boss_rush::{record_boss_rush_battle, refresh_boss_rush_missions, BossRushBattleMissionCtx};
 

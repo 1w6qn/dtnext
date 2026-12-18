@@ -125,7 +125,7 @@ pub(super) fn confirm_activity_ids(
             continue;
         }
         if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
+            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?;
         }
     }
     Ok(out)
@@ -192,7 +192,6 @@ pub(super) fn confirm_data_only_mission(
     now: i64,
     mission_id: &str,
     out: &mut MissionOutcome,
-    v2: bool,
 ) -> Result<(), RuleError> {
     if let Some(meta) = special_operator_mission(pkg, mission_id) {
         if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
@@ -225,7 +224,7 @@ pub(super) fn confirm_data_only_mission(
     let Some(group) = activity_group(pkg, &meta.mission_group) else {
         return Ok(());
     };
-    confirm_loaded_activity_mission(state, pkg, now, &meta, &group, out, v2)
+    confirm_loaded_activity_mission(state, pkg, now, &meta, &group, out)
 }
 
 pub(super) fn confirm_loaded_activity_mission(
@@ -235,7 +234,6 @@ pub(super) fn confirm_loaded_activity_mission(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-    v2: bool,
 ) -> Result<(), RuleError> {
     if meta.mission_group == crate::autochess::data::ACTIVITY_ID
         || crate::autochess::data::is_legacy_activity(&meta.mission_group)
@@ -277,10 +275,10 @@ pub(super) fn confirm_loaded_activity_mission(
         out.changed |= act9d0::update_mission(state, pkg, meta, playing, None)?;
     }
     if crate::multiplay_v3::is_activity(pkg, &meta.mission_group) {
-        return multiplay_v3::confirm_mission(state, pkg, now, meta, group, out, v2);
+        return multiplay_v3::confirm_mission(state, pkg, now, meta, group, out);
     }
     if meta.mission_group == crate::multiplay::ID {
-        return multiplay::claim_one(state, pkg, now, meta, group, out, v2);
+        return multiplay::claim_one(state, pkg, now, meta, group, out);
     }
     let is_multiplay_verify2 = meta.mission_group == crate::multiplay_verify2::ID;
     if is_multiplay_verify2 {
@@ -383,12 +381,10 @@ pub(super) fn confirm_loaded_activity_mission(
     if is_act29side {
         out.changed |= act29side::refresh_claim(state, pkg, now, meta, group)?;
     }
-    if v2
-        && matches!(
-            meta.mission_group.as_str(),
-            crate::act11d0::ORIGINAL | crate::act11d0::RERUN
-        )
-    {
+    if matches!(
+        meta.mission_group.as_str(),
+        crate::act11d0::ORIGINAL | crate::act11d0::RERUN
+    ) {
         return act11d0_claims::claim(state, pkg, now, meta, group, out);
     }
     if act20side::is_edition(&meta.mission_group) {
@@ -484,7 +480,7 @@ pub(super) fn confirm_loaded_activity_mission(
     };
     mark_claimed(state, ACTIVITY_MISSION_TYPE, mission_id)?;
     out.changed = true;
-    grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2 || is_act53side)?;
+    grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty)?;
     if meta.mission_group == crate::act45side::ID && rewards.iter().any(|reward| reward.item_type == "CHAR") {
         crate::medal_progress::settle_act45side_character_medal(state, pkg, now)?;
     }

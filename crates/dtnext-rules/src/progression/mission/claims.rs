@@ -1,6 +1,7 @@
 //! 在统一的单领和批领入口分派任务，保留各接口的回滚和回执语义。
 
 use super::*;
+use common::PeriodClaim;
 
 /// 同一次实际发货同时生成 ItemBundle 汇总与 RewardItemModel 明细。
 /// CHAR 的每次获取有独立 charGet，不先走通用发货再补造结果，也不合并丢掉重复获取明细。
@@ -11,16 +12,9 @@ pub(super) fn grant_mission_rewards(
     rewards: &[RewardBundle],
     out: &mut MissionOutcome,
     source_type: &str,
-    v2: bool,
 ) -> Result<(), RuleError> {
-    let granted = if v2 {
-        mission_rewards_v2::grant_rewards(state, pkg, now, rewards, source_type)?
-    } else {
-        crate::grant::grant_rewards_with_chars(state, pkg, now, rewards)?
-    };
-    if v2 {
-        collection::claim_automatic_milestones(state, pkg, now, &granted.items, out)?;
-    }
+    let granted = rewards::grant_rewards(state, pkg, now, rewards, source_type)?;
+    collection::claim_automatic_milestones(state, pkg, now, &granted.items, out)?;
     merge_items(&mut out.items, granted.items);
     out.reward_items.extend(granted.reward_items);
     Ok(())
@@ -32,18 +26,7 @@ fn confirm_one(
     now: i64,
     mission_id: &str,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
-    confirm_one_version(state, pkg, now, mission_id, out, false, true)
-}
-
-fn confirm_one_version(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    mission_id: &str,
-    out: &mut MissionOutcome,
-    v2: bool,
-    exchange_period_rewards: bool,
+    period_claim: PeriodClaim,
 ) -> Result<(), RuleError> {
     if mission_id.starts_with("newguide_") {
         return guide_v3::confirm(state, pkg, now, mission_id, out);
@@ -58,14 +41,14 @@ fn confirm_one_version(
         return Ok(());
     }
     let Some(meta) = load_mission(pkg, mission_id) else {
-        return confirm_data_only_mission(state, pkg, now, mission_id, out, v2);
+        return confirm_data_only_mission(state, pkg, now, mission_id, out);
     };
     if let Some(activity_id) = mainss::permanent_activity(pkg, &meta) {
         if !mainss::prepare_permanent_claim(state, pkg, &meta, activity_id, now, &mut out.changed)? {
             return Ok(());
         }
     }
-    if !common::can_confirm(state, pkg, now, mission_id, &meta) {
+    if common::mission_status(state, pkg, now, &meta) != common::MissionStatus::Claimable {
         return Ok(());
     }
     if meta.ty == common::SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE {
@@ -88,10 +71,10 @@ fn confirm_one_version(
         out.changed = true;
         return Ok(());
     }
-    common::confirm_standard(state, pkg, now, mission_id, meta, out, v2, exchange_period_rewards, &RULES)
+    common::confirm_standard(state, pkg, now, meta, out, period_claim, &RULES)
 }
 
-/// /mission/confirmMission。
+/// 单领周期任务只增加点数；实际档位奖励由 exchangeMissionRewards 兑换。
 pub fn confirm_mission(
     state: &mut PlayerState,
     pkg: &Package,
@@ -99,27 +82,27 @@ pub fn confirm_mission(
     mission_id: &str,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
-    confirm_one(state, pkg, now, mission_id, &mut out)?;
+    confirm_one(state, pkg, now, mission_id, &mut out, PeriodClaim::PointsOnly)?;
     Ok(out)
 }
 
-/// 单领周期任务只增加点数；实际档位奖励由 exchangeMissionRewards 兑换。
-pub fn confirm_single_mission(
+/// 任务和任务组逐项提交，失败时同时丢弃该项的状态和发奖回执。
+fn claim_batch_item(
     state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    mission_id: &str,
-) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
-    confirm_one_version(state, pkg, now, mission_id, &mut out, true, false)?;
-    Ok(out)
+    out: &mut MissionOutcome,
+    claim: impl FnOnce(&mut PlayerState) -> Result<MissionOutcome, RuleError>,
+) -> Result<(), RuleError> {
+    let mut prepared = state.fork();
+    let item = claim(&mut prepared)?;
+    if item.changed {
+        *state = prepared;
+        out.changed = true;
+    }
+    merge_items(&mut out.items, item.items);
+    out.reward_items.extend(item.reward_items);
+    Ok(())
 }
 
-/// /mission/confirmMissionList（逐条领取并聚合奖励）。
-///
-/// 单条失败不中断整批：参考实现 `collectConfirmedMissionItems` 对每条 try/catch
-/// （未达成/已领取都静默跳过），批量端点的语义是「能领多少领多少」，
-/// 不能因为某一条触发规则错误就整批失败、让其余已完成任务领不到奖励。
 pub fn confirm_mission_list(
     state: &mut PlayerState,
     pkg: &Package,
@@ -128,36 +111,13 @@ pub fn confirm_mission_list(
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     for mission_id in mission_ids {
-        if let Err(err) = confirm_one(state, pkg, now, mission_id, &mut out) {
-            tracing::warn!(mission = %mission_id, error = %err, "confirmMissionList: skip failed mission");
-        }
-    }
-    Ok(out)
-}
-
-/// 批量领取时按单条回滚状态和奖励，其余任务仍可领取。
-pub fn confirm_mission_list_atomic(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    mission_ids: &[String],
-) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
-    for mission_id in mission_ids {
-        let mut prepared = state.fork();
-        let mut item_out = MissionOutcome::default();
-        match confirm_one_version(&mut prepared, pkg, now, mission_id, &mut item_out, true, true) {
-            Ok(()) => {
-                if item_out.changed {
-                    *state = prepared;
-                }
-                out.changed |= item_out.changed;
-                merge_items(&mut out.items, item_out.items);
-                out.reward_items.extend(item_out.reward_items);
-            }
-            Err(err) => {
-                tracing::warn!(mission = %mission_id, error = %err, "confirmMissionList: discard failed mission");
-            }
+        let result = claim_batch_item(state, &mut out, |prepared| {
+            let mut item = MissionOutcome::default();
+            confirm_one(prepared, pkg, now, mission_id, &mut item, PeriodClaim::ExchangeTiers)?;
+            Ok(item)
+        });
+        if let Err(err) = result {
+            tracing::warn!(mission = %mission_id, error = %err, "confirmMissionList: discard failed mission");
         }
     }
     Ok(out)
@@ -169,25 +129,6 @@ pub fn auto_confirm_missions(
     pkg: &Package,
     now: i64,
     mission_type: &str,
-) -> Result<MissionOutcome, RuleError> {
-    auto_confirm_missions_version(state, pkg, now, mission_type, false)
-}
-
-pub fn auto_confirm_missions_v2(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    mission_type: &str,
-) -> Result<MissionOutcome, RuleError> {
-    auto_confirm_missions_version(state, pkg, now, mission_type, true)
-}
-
-fn auto_confirm_missions_version(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    mission_type: &str,
-    v2: bool,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     if mission_type.is_empty() {
@@ -212,7 +153,7 @@ fn auto_confirm_missions_version(
                 if state_of(state, bucket, &mission_id) != MISSION_STATE_ACTIVE {
                     continue;
                 }
-                confirm_one_version(state, pkg, now, &mission_id, &mut out, v2, true)?;
+                confirm_one(state, pkg, now, &mission_id, &mut out, PeriodClaim::ExchangeTiers)?;
                 claimed |= state_of(state, bucket, &mission_id) == MISSION_STATE_CLAIMED;
             }
         }
@@ -229,33 +170,14 @@ pub fn confirm_mission_group(
     now: i64,
     group_id: &str,
 ) -> Result<MissionOutcome, RuleError> {
-    confirm_mission_group_version(state, pkg, now, group_id, false)
-}
-
-pub fn confirm_mission_group_v2(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    group_id: &str,
-) -> Result<MissionOutcome, RuleError> {
-    confirm_mission_group_version(state, pkg, now, group_id, true)
-}
-
-fn confirm_mission_group_version(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    group_id: &str,
-    v2: bool,
-) -> Result<MissionOutcome, RuleError> {
     if group_id == mission_only::ID {
-        return mission_only::confirm_group(state, pkg, now, v2);
+        return mission_only::confirm_group(state, pkg, now);
     }
-    common::confirm_group(state, pkg, now, group_id, v2, &RULES)
+    common::confirm_group(state, pkg, now, group_id, &RULES)
 }
 
 /// 官服抓包 R-1786877191677-0085 中，`confirmMultiGroupMissionList` 传入 `missionIds`。
-/// 兼容输入 `group_ids` 的奖励入账，但响应 `items` 只含任务奖励。
+/// 兼容组奖励复用实际发货生成的 RewardItemModel，不重复发放或重建 charGet。
 pub fn confirm_multi_group_missions(
     state: &mut PlayerState,
     pkg: &Package,
@@ -263,47 +185,13 @@ pub fn confirm_multi_group_missions(
     mission_ids: &[String],
     group_ids: &[String],
 ) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
-    for mission_id in mission_ids {
-        if let Err(err) = confirm_one(state, pkg, now, mission_id, &mut out) {
-            tracing::warn!(mission = %mission_id, error = %err, "confirmMultiGroupMissionList: skip failed mission");
-        }
-    }
+    let mut out = confirm_mission_list(state, pkg, now, mission_ids)?;
     for group_id in group_ids {
-        match confirm_mission_group(state, pkg, now, group_id) {
-            Ok(group_outcome) => out.changed |= group_outcome.changed,
-            Err(err) => {
-                tracing::warn!(group = %group_id, error = %err, "confirmMultiGroupMissionList: skip failed group");
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// 当前多组批量领取：任务及兼容组输入都按单项准备，成功后才发布状态。
-/// 兼容组奖励复用实际发货生成的 RewardItemModel，不重复发放或重建 charGet。
-pub fn confirm_multi_group_missions_atomic(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    mission_ids: &[String],
-    group_ids: &[String],
-) -> Result<MissionOutcome, RuleError> {
-    let mut out = confirm_mission_list_atomic(state, pkg, now, mission_ids)?;
-    for group_id in group_ids {
-        let mut prepared = state.fork();
-        match confirm_mission_group_v2(&mut prepared, pkg, now, group_id) {
-            Ok(group_outcome) => {
-                if group_outcome.changed {
-                    *state = prepared;
-                }
-                out.changed |= group_outcome.changed;
-                merge_items(&mut out.items, group_outcome.items);
-                out.reward_items.extend(group_outcome.reward_items);
-            }
-            Err(err) => {
-                tracing::warn!(group = %group_id, error = %err, "confirmMultiGroupMissionList: discard failed group");
-            }
+        let result = claim_batch_item(state, &mut out, |prepared| {
+            confirm_mission_group(prepared, pkg, now, group_id)
+        });
+        if let Err(err) = result {
+            tracing::warn!(group = %group_id, error = %err, "confirmMultiGroupMissionList: discard failed group");
         }
     }
     Ok(out)
@@ -316,14 +204,5 @@ pub fn exchange_mission_rewards(
     now: i64,
     reward_id: &str,
 ) -> Result<MissionOutcome, RuleError> {
-    common::exchange_rewards(state, pkg, now, reward_id, false, &RULES)
-}
-
-pub fn exchange_mission_rewards_v2(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    reward_id: &str,
-) -> Result<MissionOutcome, RuleError> {
-    common::exchange_rewards(state, pkg, now, reward_id, true, &RULES)
+    common::exchange_rewards(state, pkg, now, reward_id, &RULES)
 }

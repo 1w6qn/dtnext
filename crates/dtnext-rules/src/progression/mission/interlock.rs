@@ -25,15 +25,7 @@ pub(super) fn claim(
         {
             continue;
         }
-        grant_mission_rewards(
-            state,
-            package,
-            now,
-            &meta.rewards,
-            &mut out,
-            ACTIVITY_MISSION_TYPE,
-            true,
-        )?;
+        grant_mission_rewards(state, package, now, &meta.rewards, &mut out, ACTIVITY_MISSION_TYPE)?;
         write_node(state, meta, MISSION_STATE_CLAIMED, 1, 1)?;
         out.changed = true;
     }

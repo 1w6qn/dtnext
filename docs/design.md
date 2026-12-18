@@ -157,11 +157,15 @@
 
 回归新闻和卫戍协议常驻商店通过 [ShopPreview](../crates/dtnext-rules/src/shop_goods.rs) 只读查询商品目录。卫戍商店自行处理主题和表情套组，其余商品通过 `ShopRewards` 逐件发放，保留模板商店的专属回执。回归活动通过 `ReturnPity` 重置回归池保底。[回归资格与礼包窗口](../crates/dtnext-rules-core/src/backflow.rs)、[理智与礼包展开](../crates/dtnext-rules-core/src/item.rs)及[消耗品实例](../crates/dtnext-rules-core/src/item/consumable.rs)由公共规则维护。
 
-[通用任务进度](../crates/dtnext-rules/src/progression/mission_progress.rs)负责事件累计、状态回算、周期刷新、领取资格和后继解锁。[任务入口](../crates/dtnext-rules/src/progression/mission.rs)负责玩法特例，通过 `MissionRules` 指定哪些任务独立维护进度，以及如何发奖和生成回执。发奖、里程碑联动与后继解锁同步使用同一候选态，保留各领取入口的结算顺序。
+[任务索引](../crates/dtnext-rules-core/src/mission.rs)随内容包缓存定义、模板、递增目标链和周常成员。业务入口用 [MissionEvent](../crates/dtnext-rules-core/src/mission/execution.rs) 按模板通知，按 ID 顺序从候选玩家读取激活状态与前置条件。事件返回增量、战报累计量、最高值或技能等级，由 `ProgressUpdate` 统一归并，实际写入才计作变更。同步与解锁回算沿用最高值规则。普通累计达标后停计，连续档位保留后继所需的累计量，战报可保留超额值。独立活动计数由所属玩法维护。
+
+[任务生命周期](../crates/dtnext-rules/src/progression/mission_progress.rs)负责周期切换、播种和解锁。普通周常播种和领取核对任务组窗口，兑换另查奖励组窗口。内容包 `bd79885` 的 `weekly_g_7` 有 32 项，与 [PRTS 任务列表 r457423](https://prts.wiki/index.php?title=任务列表&oldid=457423#周常任务)对应。作战 `CostAp` 在[结算](../crates/dtnext-rules/src/combat/battle.rs)时按退款后的净消耗推进，计入结算周期。[PRTS 理智 r410557](https://prts.wiki/w/理智?oldid=410557)未说明跨周任务归属，此处采用本服结算口径。
+
+[领取判定](../crates/dtnext-rules/src/progression/mission_progress/claims.rs)从存档状态、前置、窗口和真实目标派生 `MissionStatus`，客户端仍使用原有的三种状态。[领奖入口](../crates/dtnext-rules/src/progression/mission/claims.rs)区分周期点数单领与批量兑换。显式列表逐项隔离失败，按类型一键领取在成功后重新检查后继，直到没有新增领取。发奖、里程碑与解锁写入同一候选态，由[分片](../crates/dtnext-shard/src/commit.rs)提交实际变更。
 
 [活动任务](../crates/dtnext-rules/src/activities/missions.rs)按期次计算进度、判定领奖窗口并选择奖励。[活动任务领取](../crates/dtnext-rules/src/progression/mission/activity_claims.rs)按入口处理重复 ID、发奖、联动勋章和生成回执。[活动勋章](../crates/dtnext-rules/src/activities/shared/medals.rs)提供期次、模板条件和战报判定，[勋章进度](../crates/dtnext-rules/src/progression/medal_progress.rs)负责累计、缓存和达成写回。
 
-账号通过 [AccountProgress](../crates/dtnext-rules/src/account_events.rs) 通知干员获取、养成、助战编队和签到变更。[进度域](../crates/dtnext-rules/src/progression/account.rs)区分普通养成和直升券，按事件依次推进任务与收集记录。基建分享和访客收件归入[账号社交](../crates/dtnext-rules/src/account/building_events.rs)，宿舍舒适度通过[公共任务事件](../crates/dtnext-rules-core/src/mission/events.rs)累计。
+账号通过 [AccountProgress](../crates/dtnext-rules/src/account_events.rs) 通知干员获取、养成、助战编队和签到变更。[进度域](../crates/dtnext-rules/src/progression/account.rs)区分普通养成和直升券，按事件依次推进任务与收集记录。基建分享和访客收件归入[账号社交](../crates/dtnext-rules/src/account/building_events.rs)，宿舍舒适度通过[公共任务事件](../crates/dtnext-rules-core/src/mission/events.rs)回算。
 
 活动域定义 `BattleMissions` 和 `ActivityMedals` 接口，进度域为候选玩家 `PlayerState` 实现这两个接口。专属战斗推进通用任务、首次获得配件计数和活动领奖结算均在原调用点同步完成，需要推送的勋章随当次回执返回。跨域共用的回溯、故事集关卡和活动窗口查询放在[公共活动规则](../crates/dtnext-rules-core/src/activity.rs)。引航者试炼与任务领取共用[赛季数据、试炼经验和遏制单元解锁规则](../crates/dtnext-rules-core/src/activity/boss_rush.rs)。
 

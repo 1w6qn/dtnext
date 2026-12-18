@@ -42,15 +42,7 @@ pub(super) fn confirm_mission(
     if value < target {
         return Ok(());
     }
-    grant_mission_rewards(
-        state,
-        pkg,
-        now,
-        &meta.rewards,
-        out,
-        ACTIVITY_MISSION_TYPE,
-        true,
-    )?;
+    grant_mission_rewards(state, pkg, now, &meta.rewards, out, ACTIVITY_MISSION_TYPE)?;
     write_node(state, meta, MISSION_STATE_CLAIMED, target, value)?;
     complete_rewardless_activity_group(state, &edition.id, &edition.group)?;
     out.changed = true;

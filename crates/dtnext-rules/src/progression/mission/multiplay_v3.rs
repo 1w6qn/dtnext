@@ -19,7 +19,7 @@ pub(super) fn confirm(
     for id in activity_claim_ids(activity_id, claim, &group, &mut one) {
         if seen.insert(id) {
             if let Some(meta) = missions.iter().find(|meta| &meta.id == id) {
-                confirm_mission(state, pkg, now, meta, &group, &mut out, true)?;
+                confirm_mission(state, pkg, now, meta, &group, &mut out)?;
             }
         }
     }
@@ -33,7 +33,6 @@ pub(super) fn confirm_mission(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-    v2: bool,
 ) -> Result<(), RuleError> {
     let id = meta.mission_group.as_str();
     let Some(changed) = missions::prepare_claim(state, pkg, now, meta, group)? else {
@@ -46,15 +45,7 @@ pub(super) fn confirm_mission(
     {
         return Ok(());
     }
-    grant_mission_rewards(
-        state,
-        pkg,
-        now,
-        &meta.rewards,
-        out,
-        ACTIVITY_MISSION_TYPE,
-        v2,
-    )?;
+    grant_mission_rewards(state, pkg, now, &meta.rewards, out, ACTIVITY_MISSION_TYPE)?;
     missions::unlock_title(state, pkg, id, &meta.id)?;
     mark_claimed(state, &meta.ty, &meta.id)?;
     complete_rewardless_activity_group(state, id, group)?;

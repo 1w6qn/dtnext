@@ -30,7 +30,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package =
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome = dtnext_rules::mission::confirm_single_mission(
+        let outcome = dtnext_rules::mission::confirm_mission(
             &mut self.player, package, now, mission_id,
         ).map_err(ShardError::from)?;
         tracing::info!(
@@ -51,7 +51,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package =
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome = dtnext_rules::mission::confirm_mission_list_atomic(
+        let outcome = dtnext_rules::mission::confirm_mission_list(
             &mut self.player,
             package,
             now,
@@ -78,7 +78,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package =
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome = dtnext_rules::mission::auto_confirm_missions_v2(
+        let outcome = dtnext_rules::mission::auto_confirm_missions(
             &mut self.player,
             package,
             now,
@@ -108,7 +108,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package =
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
-        let outcome = dtnext_rules::mission::confirm_mission_group_v2(
+        let outcome = dtnext_rules::mission::confirm_mission_group(
             &mut self.player,
             package,
             now,
@@ -140,7 +140,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package =
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
-        let outcome = dtnext_rules::mission::confirm_multi_group_missions_atomic(
+        let outcome = dtnext_rules::mission::confirm_multi_group_missions(
             &mut self.player,
             package,
             now,
@@ -173,7 +173,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package =
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法兑换任务奖励"))?;
-        let outcome = dtnext_rules::mission::exchange_mission_rewards_v2(
+        let outcome = dtnext_rules::mission::exchange_mission_rewards(
             &mut self.player,
             package,
             now,

@@ -10,7 +10,7 @@
 4. 新版勋章领奖将当前真实奖励 `voucher_recruitR5_pick2` 发到数字实例。优先复用既有永久实例，否则分配新实例；永久期限 `ts=-1`。`rts/reward` 与发券一起提交，重复领奖不重复发券或推送。游标在隐藏 `dnExt.medal.consumableCursorV2`。
 5. 新版布局要求两个 Int32 坐标、同 id 唯一、最多 40 枚，修复空坐标可写入而原生加载直接索引坐标的问题。非法形状沿用归一为空布局的既有行为；非法 index 明确拒绝。二次 JSON 字符串兼容保留，同布局重复保存返回空 delta。
 
-规则位于 `mission.rs`、新增 `mission_rewards_v2.rs` 与 `medal.rs`；分片提交和版本恢复位于 `dtnext-shard/src/lib.rs`。`medal_progress.rs` 只校正推送证据表述，没有扩展推送时机。共用原生观察器增加带命名空间的响应类解析，以读取真实 `Torappu.UI.TemplateMission.TemplateActivityConfirmMissionResponse`。
+以上 WAL 版本描述仅适用于本次审计时的实现。现行[领奖规则](../../crates/dtnext-rules/src/progression/mission/claims.rs)与[奖励发放](../../crates/dtnext-rules/src/progression/mission/rewards.rs)由分片按 [DTL3 设计](../design.md)提交。`medal_progress.rs` 只校正推送证据表述，没有扩展推送时机。共用原生观察器增加带命名空间的响应类解析，以读取真实 `Torappu.UI.TemplateMission.TemplateActivityConfirmMissionResponse`。
 
 ## 依据与期限边界
 

@@ -26,7 +26,7 @@ pub(super) fn confirm_siracusano_missions(
         .filter(|id| group.mission_ids.contains(id) && seen.insert(*id))
     {
         if let Some(meta) = definitions.get(id) {
-            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
+            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?;
         }
     }
     Ok(out)

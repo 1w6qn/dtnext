@@ -184,38 +184,9 @@ pub fn on_diy_comfort(
     pkg: &Package,
     _comfort: i64,
 ) -> Result<usize, RuleError> {
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Ok(0);
-    };
-    let mut touched = 0;
-    for mission_id in keys {
-        let Some(meta) = meta_of(pkg, &mission_id) else {
-            continue;
-        };
-        if meta.template != "DiyComfort" {
-            continue;
-        }
-        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
-            continue;
-        }
-        if !is_unlocked(state, pkg, &mission_id) {
-            continue;
-        }
-        let Some((_, value)) = first_progress(state, &meta) else {
-            continue;
-        };
-        let current = diy_comfort_value(state, &meta);
-        if current < 0 {
-            continue;
-        }
-        // 与其它状态回算保持一致：保留历史最高值及超过目标的真实总氛围值。
-        let target = target_of(&meta);
-        let next = value.max(current);
-        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
-            touched += 1;
-        }
-    }
-    Ok(touched)
+    MissionEvent::new(state, pkg).apply("DiyComfort", |state, meta| {
+        Some(ProgressUpdate::Maximum(diy_comfort_value(state, meta)))
+    })
 }
 
 /// 事件：制造站结算收集产物。
@@ -301,27 +272,9 @@ pub fn on_upgrade_skill(
     if target_level <= 0 {
         return Ok(touched);
     }
-    for id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
-        let Some(meta) = meta_of(pkg, &id) else {
-            continue;
-        };
-        if meta.template != "UpgradeSkill"
-            || param_at(&meta, 0) != "1"
-            || state_of(state, &meta.ty, &id) != MISSION_STATE_ACTIVE
-            || !is_unlocked(state, pkg, &id)
-        {
-            continue;
-        }
-        let Some((target, value)) = first_progress(state, &meta) else {
-            continue;
-        };
-        if value < target
-            && target_level > value
-            && write_node(state, &meta, MISSION_STATE_ACTIVE, target, target_level)?
-        {
-            touched += 1;
-        }
-    }
+    touched += MissionEvent::new(state, pkg).apply("UpgradeSkill", |_, meta| {
+        (param_at(meta, 0) == "1").then_some(ProgressUpdate::Level(target_level))
+    })?;
     Ok(touched)
 }
 

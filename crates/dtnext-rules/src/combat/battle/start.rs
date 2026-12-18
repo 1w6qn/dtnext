@@ -6,10 +6,10 @@ mod activity;
 
 fn apply_start(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     writes: &StartWrites<'_>,
     ap_debit: i64,
-    settlement_policy: Option<policy::Settlement>,
+    settlement_policy: policy::Settlement,
     six_star_run: bool,
 ) -> Result<(), RuleError> {
     if writes.escort_task.is_none() && !six_star_run {
@@ -29,7 +29,7 @@ fn apply_start(
                 "stageId": writes.stage_id,
                 "battleId": writes.battle_id,
                 "ts": writes.ts,
-                "replayOrigin": archive::origin(package),
+                "replayOrigin": archive::origin(Some(package)),
             }),
         )?;
     }
@@ -49,7 +49,7 @@ fn apply_start(
             "isReplay": if writes.is_replay { 1 } else { 0 },
             "ts": writes.ts,
             "historicalRules": settlement_policy,
-            "replayOrigin": archive::origin(package),
+            "replayOrigin": archive::origin(Some(package)),
             "settled": 0,
         }),
     )?;
@@ -447,7 +447,7 @@ fn battle_start_checked(
     let login_time = dtnext_rules_core::report::login_time_of(state);
     apply_start(
         state,
-        Some(package),
+        package,
         &StartWrites {
             stage_id: &stage.stage_id,
             battle_id,
@@ -464,7 +464,7 @@ fn battle_start_checked(
             escort_task: entry.escort_task.as_deref(),
         },
         if deferred_ap { 0 } else { ap_debit },
-        Some(effective_policy.settlement),
+        effective_policy.settlement,
         is_six_star_run,
     )?;
     if is_six_star_run {
@@ -488,44 +488,4 @@ fn battle_start_checked(
         notify_power_score_not_enough_if_failed: power_score_not_enough(state, &stage, squad),
         obsidian_entry: entry.obsidian_entry,
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn battle_start_replay(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    stage_id: &str,
-    battle_id: &str,
-    is_practice: bool,
-    ap_charged: i64,
-    ap_fail_return: i64,
-    practice_cost: i64,
-    login_time: i64,
-    squad: &Value,
-    assist_friend: Option<&str>,
-    is_replay: bool,
-) -> Result<(), RuleError> {
-    apply_start(
-        state,
-        package,
-        &StartWrites {
-            stage_id,
-            battle_id,
-            is_practice,
-            ap_charged,
-            ap_fail_return,
-            practice_cost,
-            login_time,
-            squad,
-            ts: now,
-            assist_friend,
-            is_replay,
-            obsidian_entry: None,
-            escort_task: None,
-        },
-        ap_charged,
-        None,
-        false,
-    )
 }

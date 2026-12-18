@@ -30,16 +30,16 @@ use dtnext_rules_core::mission::{
     PeriodRewardDef, add_progress, add_progress_branch, daily_mission_group, is_unlocked,
     load_group,
     begin_period_reset, conditions_met, first_progress, group_dependency, group_unlocked, int_or,
-    meta_from_record, meta_of, mission_refresh_index, param_at,
+    meta_from_record, meta_of, mission_index, param_at,
     period_rewards_for_group, periodic_predecessor, progress_entries, progress_full,
     saved_value, set_node, state_of, state_path, target_of, write_node,
-    MissionRefreshIndex, RewardPeriod, SubGroup,
+    MissionEvent, MissionIndex, ProgressUpdate, RewardPeriod, SubGroup, counter_or_stage_progress, tracking,
     LAST_REFRESH_PATH, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE, WEEKLY_MISSION_TYPE,
 };
 pub use battle::on_cost_ap;
 use dtnext_rules_core::mission::{BattleMissionCtx, ensure_group_marker};
 pub(crate) use battle::{advance_battle, advance_stage};
-pub(crate) use claims::{can_confirm, confirm_group, confirm_standard, exchange_rewards};
+pub(crate) use claims::{confirm_group, confirm_standard, exchange_rewards, mission_status, MissionStatus, PeriodClaim};
 pub use dtnext_rules_core::mission::on_diy_comfort;
 pub(crate) use evaluation::evaluate_value;
 pub use events::{on_set_assist_char_list, on_char_upgrade, on_evolve_char};
@@ -60,7 +60,7 @@ pub(crate) use special_operator::{
 pub(crate) struct MissionRules {
     pub external_progress: fn(&Package, &MissionDef) -> bool,
     pub grant: fn(
-        &mut PlayerState, &Package, i64, &[RewardBundle], &mut MissionOutcome, &str, bool,
+        &mut PlayerState, &Package, i64, &[RewardBundle], &mut MissionOutcome, &str,
     ) -> Result<(), RuleError>,
 }
 
@@ -101,6 +101,7 @@ fn complete_rewardless_group(
 #[derive(Default)]
 struct GroupRefreshIndex {
     rewardless: Vec<RewardlessGroup>,
+    weekly: HashMap<String, GroupDef>,
     main_ids: Vec<String>,
     main_roots: Vec<(String, GroupDef)>,
 }
@@ -124,7 +125,9 @@ fn group_refresh_index(pkg: &Package) -> Arc<GroupRefreshIndex> {
                     index.rewardless.push(RewardlessGroup { id: id.clone(), members });
                 }
             }
-            if group.ty == "MAIN" {
+            if group.ty == WEEKLY_MISSION_TYPE {
+                index.weekly.insert(id, group);
+            } else if group.ty == "MAIN" {
                 index.main_ids.push(id.clone());
                 if group.pre_mission_group.is_empty() {
                     index.main_roots.push((id, group));
@@ -165,21 +168,7 @@ fn refresh_mission(
     pkg: &Package,
     meta: &MissionDef,
 ) -> Result<bool, RuleError> {
-    if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE {
-        return Ok(false);
-    }
-    let value = evaluate_value(state, pkg, meta);
-    if value < 0 {
-        return Ok(false);
-    }
-    let Some((_, stored_value)) = first_progress(state, meta) else {
-        return Ok(false);
-    };
-    // 官方进度只增不减：真实档存在 value > target 的超额样本（guide_34 = 12/1、
-    // guide_66 = 22795/500、sub_15 = 3/1），回算不得把已存档的大值写小。
-    let value = value.max(stored_value).max(0);
-    let target = target_of(meta);
-    write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+    ProgressUpdate::reconcile(state, pkg, meta, evaluate_value)
 }
 
 // —— 任务组（SUB 新手任务链）——
@@ -195,7 +184,7 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
     if !group_unlocked(state, &def) {
         return Ok(0);
     }
-    let index = mission_refresh_index(pkg);
+    let index = mission_index(pkg);
     let Some(SubGroup { ids, .. }) = index.groups.get(group) else {
         return Ok(0);
     };
@@ -291,7 +280,7 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
     if existing.is_empty() {
         touched += ensure_group(state, pkg, NEWBIE_SUB_GROUP)?;
     }
-    let index = mission_refresh_index(pkg);
+    let index = mission_index(pkg);
     for (group, SubGroup { ids, gated_head }) in &index.groups {
         if existing.is_empty() && group == NEWBIE_SUB_GROUP {
             continue;
@@ -366,10 +355,11 @@ fn reseed_group_bucket(
     bucket: &str,
     mission_ids: &[String],
 ) -> Result<usize, RuleError> {
+    let index = mission_index(pkg);
     let mut rebuilt = Map::new();
     let mut groups = std::collections::BTreeSet::new();
     for id in mission_ids {
-        let Some(meta) = meta_of(pkg, id) else {
+        let Some(meta) = index.definition(id) else {
             continue;
         };
         if !meta.mission_group.is_empty() {
@@ -378,13 +368,10 @@ fn reseed_group_bucket(
         rebuilt.insert(id.clone(), seed_node(&meta));
     }
     let rebuilt = Value::Object(rebuilt);
-    let changed = state.get(&["mission", "missions", bucket]).as_ref() != Some(&rebuilt);
-    state.set_value(&["mission", "missions", bucket], rebuilt)?;
+    let mut changed = state.set_value(&["mission", "missions", bucket], rebuilt)?;
     // 周期任务组可以再次完成，不能保留上个周期的组完成标记。
     for group in groups {
-        if state.get_i64(&["mission", "missionGroups", &group]) != Some(0) {
-            state.set_i64(&["mission", "missionGroups", &group], 0)?;
-        }
+        changed |= state.set_i64(&["mission", "missionGroups", &group], 0)?;
     }
     Ok(usize::from(changed))
 }
@@ -403,22 +390,18 @@ fn reseed_daily(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usiz
 // 普通周任务组与周奖励档位使用各自的时间窗，不能从奖励组编号推算任务组。
 fn weekly_open(pkg: &Package, meta: &MissionDef, now: i64) -> bool {
     meta.mission_group.is_empty()
-        || load_group(pkg, &meta.mission_group).is_some_and(|group| group.is_open(now))
+        || group_refresh_index(pkg).weekly.get(&meta.mission_group).is_some_and(|group| group.is_open(now))
 }
 
 fn reseed_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
+    let index = mission_index(pkg);
+    if index.weekly.is_empty() {
         return Ok(0);
-    };
-    let mut ids = Vec::new();
-    for id in keys {
-        let Some(meta) = meta_of(pkg, &id) else {
-            continue;
-        };
-        if meta.ty == WEEKLY_MISSION_TYPE && weekly_open(pkg, &meta, now) {
-            ids.push(id);
-        }
     }
+    let ids: Vec<_> = index.weekly.iter()
+        .filter(|meta| weekly_open(pkg, meta, now))
+        .map(|meta| meta.id.clone())
+        .collect();
     reseed_group_bucket(state, pkg, WEEKLY_MISSION_TYPE, &ids)
 }
 
@@ -476,7 +459,7 @@ fn repair_progress(state: &mut PlayerState, pkg: &Package) -> Result<usize, Rule
         return Ok(0);
     };
     let mut touched = 0;
-    let index = mission_refresh_index(pkg);
+    let index = mission_index(pkg);
     for bucket in buckets {
         for (mission_id, meta) in index.candidates(state, &bucket, None) {
             let path = ["mission", "missions", &meta.ty, &meta.id, "progress"];
@@ -504,7 +487,7 @@ fn repair_progress(state: &mut PlayerState, pkg: &Package) -> Result<usize, Rule
 }
 
 pub(crate) struct CheckedMissions {
-    index: Weak<MissionRefreshIndex>,
+    index: Weak<MissionIndex>,
     missions: ObjectStamp,
     groups: ObjectStamp,
     stages: ObjectStamp,
@@ -512,7 +495,7 @@ pub(crate) struct CheckedMissions {
 }
 
 impl CheckedMissions {
-    fn capture(state: &mut PlayerState, index: &Arc<MissionRefreshIndex>) -> Option<Self> {
+    fn capture(state: &mut PlayerState, index: &Arc<MissionIndex>) -> Option<Self> {
         // MAIN 为空时，根组是否播种还取决于本次业务时间。
         if state.object_len(&["mission", "missions", "MAIN"])? == 0 {
             return None;
@@ -526,7 +509,7 @@ impl CheckedMissions {
         })
     }
 
-    fn matches(&self, state: &mut PlayerState, index: &Arc<MissionRefreshIndex>) -> bool {
+    fn matches(&self, state: &mut PlayerState, index: &Arc<MissionIndex>) -> bool {
         self.index.as_ptr() == Arc::as_ptr(index)
             && state.object_stamp(&["mission", "missions"]).is_some_and(|s| self.missions.matches(&s))
             && state.object_stamp(&["mission", "missionGroups"]).is_some_and(|s| self.groups.matches(&s))
@@ -537,7 +520,7 @@ impl CheckedMissions {
 fn refresh_active(
     state: &mut PlayerState,
     pkg: &Package,
-    index: &MissionRefreshIndex,
+    index: &MissionIndex,
     mut checked: Option<&mut CheckedMissions>,
     rules: &MissionRules,
 ) -> Result<usize, RuleError> {
@@ -613,7 +596,7 @@ pub(crate) fn refresh_progress(
     rules: &MissionRules,
 ) -> Result<usize, RuleError> {
     let mut touched = reset_periodic(state, pkg, now, owned)?;
-    let index = mission_refresh_index(pkg);
+    let index = mission_index(pkg);
     if let Some(last) = checked.as_ref().filter(|last| last.matches(state, &index)) {
         // 仅复用任务选择和顺序。进度还会读取干员、基建、等级等实时状态。
         for meta in &last.active {
@@ -673,7 +656,7 @@ fn unlock_ready_missions(
     let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
         return Ok(0);
     };
-    let index = mission_refresh_index(pkg);
+    let index = mission_index(pkg);
     for bucket in buckets {
         for (id, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_LOCKED)) {
             // 旧日常别名可能已在本轮激活同一规范键。
@@ -703,9 +686,4 @@ fn unlock_ready_missions(
         }
     }
     Ok(touched)
-}
-
-/// 进度按「单场最大值」而不是累加的模板。
-fn max_only_template(template: &str) -> bool {
-    matches!(template, "StageWithEnemyKill" | "BattleWithEnemyKill")
 }

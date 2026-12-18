@@ -33,7 +33,7 @@ pub(crate) use crate::activities::shared::stages::{
 };
 use stage::stage_start_cond;
 pub use start::{
-    BattleStartOptions, MiniBattleStart, battle_start, battle_start_replay, campaign_battle_start,
+    BattleStartOptions, MiniBattleStart, battle_start, campaign_battle_start,
     paradox_battle_start, six_star_battle_start,
 };
 pub(crate) use start::start_interlock;

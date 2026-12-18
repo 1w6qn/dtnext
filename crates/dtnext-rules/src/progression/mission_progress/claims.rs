@@ -2,46 +2,59 @@
 
 use super::*;
 
-pub(crate) fn can_confirm(
+/// 只在服务端派生可领取和过期状态，存档仍使用客户端的三个状态值。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MissionStatus {
+    Locked,
+    InProgress,
+    Claimable,
+    Claimed,
+    Expired,
+}
+
+pub(crate) fn mission_status(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    mission_id: &str,
     meta: &MissionDef,
-) -> bool {
-    if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
-        || !is_unlocked(state, pkg, mission_id)
-    {
-        return false;
+) -> MissionStatus {
+    use MissionStatus::*;
+    if !tracking(state, pkg, meta) {
+        return if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED {
+            Claimed
+        } else {
+            Locked
+        };
     }
-    // 周期切换后，旧组残留节点不能再给当前周期兑换点数或经验。
-    if meta.ty == "DAILY" && meta.mission_group != daily_mission_group(pkg, now) {
-        return false;
+    // 存档可能仍保留上一期的节点。任务组的领取窗口独立于奖励档位。
+    match meta.ty.as_str() {
+        "DAILY" if meta.mission_group != daily_mission_group(pkg, now) => return Expired,
+        WEEKLY_MISSION_TYPE if !weekly_open(pkg, meta, now) => return Expired,
+        SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE => {
+            if !active_special_operator_weekly_ids(pkg, now).contains(&meta.id) {
+                return Expired;
+            }
+            if !special_operator_board_unlocked(state, pkg) || owned_special_operators(state, pkg).is_empty() {
+                return Locked;
+            }
+        }
+        _ => {}
     }
-    if meta.ty == WEEKLY_MISSION_TYPE && !weekly_open(pkg, meta, now) {
-        return false;
-    }
-    if meta.ty == SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE
-        && (!active_special_operator_weekly_ids(pkg, now)
-            .iter()
-            .any(|id| id == mission_id)
-            || !special_operator_board_unlocked(state, pkg)
-            || owned_special_operators(state, pkg).is_empty())
-    {
-        return false;
-    }
-    progress_full(state, meta)
+    if progress_full(state, meta) { Claimable } else { InProgress }
+}
+
+pub(crate) enum PeriodClaim {
+    PointsOnly,
+    ExchangeTiers,
 }
 
 pub(crate) fn confirm_standard(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    mission_id: &str,
     meta: MissionDef,
     out: &mut MissionOutcome,
-    v2: bool,
-    exchange_period_rewards: bool,
+    period_claim: PeriodClaim,
     rules: &MissionRules,
 ) -> Result<(), RuleError> {
     let (target, value) = first_progress(state, &meta).unwrap_or((1, 1));
@@ -68,7 +81,7 @@ pub(crate) fn confirm_standard(
             state.set_i64(&period.balance(), points)?;
             // 原生单领响应不携带物品；保留档位供其独立的兑换入口展示。
             // 批量确认有 items 回执，可在同一次事务中兑换。
-            let tiers = if exchange_period_rewards && !period.group.is_empty() {
+            let tiers = if matches!(period_claim, PeriodClaim::ExchangeTiers) && !period.group.is_empty() {
                 period_rewards_for_group(pkg, is_weekly, &period.group, now)
             } else {
                 Vec::new()
@@ -86,10 +99,10 @@ pub(crate) fn confirm_standard(
         }
         _ => rewards.extend(meta.rewards),
     }
-    (rules.grant)(state, pkg, now, &rewards, out, &meta.ty, v2)?;
+    (rules.grant)(state, pkg, now, &rewards, out, &meta.ty)?;
     complete_rewardless_group(state, pkg, &meta.mission_group)?;
     // 同链下一个任务置为进行中并立即回算一次（目标位按内容包口径；保留存档里已有的目标值）。
-    if let Some(next) = next_mission_id(state, pkg, mission_id) {
+    if let Some(next) = next_mission_id(state, pkg, &meta.id) {
         if let Some(next_meta) = meta_of(pkg, &next) {
             let (target, value) = first_progress(state, &next_meta)
                 .unwrap_or_else(|| (target_of(&next_meta), 0));
@@ -113,7 +126,6 @@ pub(crate) fn confirm_group(
     pkg: &Package,
     now: i64,
     group_id: &str,
-    v2: bool,
     rules: &MissionRules,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
@@ -141,7 +153,7 @@ pub(crate) fn confirm_group(
             return Ok(out);
         }
     }
-    (rules.grant)(state, pkg, now, &group.rewards, &mut out, &group.ty, v2)?;
+    (rules.grant)(state, pkg, now, &group.rewards, &mut out, &group.ty)?;
     out.group_rewards = out.reward_items.clone();
     state.set_i64(&["mission", "missionGroups", group_id], 1)?;
     seed_following_guide_groups(state, pkg, group_id)?;
@@ -183,7 +195,6 @@ pub(crate) fn exchange_rewards(
     pkg: &Package,
     now: i64,
     reward_id: &str,
-    v2: bool,
     rules: &MissionRules,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
@@ -208,7 +219,7 @@ pub(crate) fn exchange_rewards(
         TierClaim::Insufficient => return Ok(out),
         TierClaim::Claimed(_) => {}
     }
-    (rules.grant)(state, pkg, now, &reward_def.rewards, &mut out, period.bucket, v2)?;
+    (rules.grant)(state, pkg, now, &reward_def.rewards, &mut out, period.bucket)?;
     out.changed = true;
     Ok(out)
 }

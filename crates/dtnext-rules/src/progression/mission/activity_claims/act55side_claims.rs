@@ -26,7 +26,7 @@ pub(super) fn confirm(
     {
         if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
             out.changed |= refresh_mission(state, pkg, meta)?;
-            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
+            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?;
         }
     }
     if !out.reward_items.is_empty() {

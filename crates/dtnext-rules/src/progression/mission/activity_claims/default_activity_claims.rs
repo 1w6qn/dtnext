@@ -25,7 +25,7 @@ pub(super) fn confirm(
         if let Some(meta) = missions.iter().find(|meta| &meta.id == id) {
             out.changed |=
                 act9d0::update_mission(&mut next, package, meta, event::playing(package, now), None)?;
-            confirm_loaded_activity_mission(&mut next, package, now, meta, &group, &mut out, true)?;
+            confirm_loaded_activity_mission(&mut next, package, now, meta, &group, &mut out)?;
         }
     }
     *state = next;

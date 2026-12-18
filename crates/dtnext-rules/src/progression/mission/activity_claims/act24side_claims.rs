@@ -18,7 +18,7 @@ pub(super) fn confirm_act24side_missions(
     let ids = match claim {
         ActivityClaim::Single(id) => {
             if group.mission_ids.iter().any(|member| member == id) {
-                confirm_data_only_mission(state, pkg, now, id, &mut out, true)?;
+                confirm_data_only_mission(state, pkg, now, id, &mut out)?;
             }
             return Ok(out);
         }
@@ -31,7 +31,7 @@ pub(super) fn confirm_act24side_missions(
         .iter()
         .filter(|id| group.mission_ids.contains(id) && seen.insert(*id))
     {
-        confirm_data_only_mission(state, pkg, now, id, &mut out, true)?;
+        confirm_data_only_mission(state, pkg, now, id, &mut out)?;
     }
     Ok(out)
 }

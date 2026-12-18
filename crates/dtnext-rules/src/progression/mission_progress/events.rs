@@ -4,36 +4,22 @@ use super::*;
 
 /// 分支 1 要求同时设置 Param[1] 名助战，按已达到的栏位数回算，不累计提交次数。
 pub fn on_set_assist_char_list(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
-    let index = mission_refresh_index(pkg);
-    let mut touched = 0;
-    for bucket in state.object_keys(&["mission", "missions"]).unwrap_or_default() {
-        for (_, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_ACTIVE)) {
-            if meta.template != "SetAssistCharList" || meta.ty != bucket
-                || !conditions_met(state, pkg, &meta)
-            {
-                continue;
-            }
-            touched += usize::from(refresh_mission(state, pkg, &meta)?);
-        }
-    }
-    Ok(touched)
+    MissionEvent::new(state, pkg).apply("SetAssistCharList", |state, meta| {
+        Some(ProgressUpdate::Maximum(evaluate_value(state, pkg, meta)))
+    })
 }
 
 pub(crate) fn refresh_growth_counts(
     state: &mut PlayerState,
     pkg: &Package,
 ) -> Result<usize, RuleError> {
-    let index = mission_refresh_index(pkg);
+    let mut event = MissionEvent::new(state, pkg);
     let mut touched = 0;
-    for bucket in state.object_keys(&["mission", "missions"]).unwrap_or_default() {
-        for (_, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_ACTIVE)) {
-            if !matches!(meta.template.as_str(), "EvolveChar" | "UpgradeChar")
-                || param_at(&meta, 0) != "1" || meta.ty != bucket || !conditions_met(state, pkg, &meta)
-            {
-                continue;
-            }
-            touched += usize::from(refresh_mission(state, pkg, &meta)?);
-        }
+    for template in ["EvolveChar", "UpgradeChar"] {
+        touched += event.apply(template, |state, meta| {
+            (param_at(meta, 0) == "1")
+                .then(|| ProgressUpdate::Maximum(evaluate_value(state, pkg, meta)))
+        })?;
     }
     Ok(touched)
 }

@@ -37,7 +37,7 @@ pub(super) fn confirm(
 ) -> Result<MissionOutcome, RuleError> {
     if let ActivityClaim::Group(group_id) = claim {
         return if group_id == ID {
-            confirm_group(state, pkg, now, true)
+            confirm_group(state, pkg, now)
         } else {
             Ok(MissionOutcome::default())
         };
@@ -52,7 +52,6 @@ pub(super) fn confirm_group(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    v2: bool,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     if !reward_open(pkg, now) || state.get_i64(GROUP_PATH).unwrap_or(0) != 0 {
@@ -70,7 +69,7 @@ pub(super) fn confirm_group(
     {
         return Ok(out);
     }
-    grant_mission_rewards(state, pkg, now, &group.rewards, &mut out, &group.ty, v2)?;
+    grant_mission_rewards(state, pkg, now, &group.rewards, &mut out, &group.ty)?;
     out.group_rewards = out.reward_items.clone();
     state.set_i64(GROUP_PATH, 1)?;
     out.changed = true;

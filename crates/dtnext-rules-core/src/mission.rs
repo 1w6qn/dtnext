@@ -16,10 +16,12 @@ pub mod act3d0_daily;
 pub mod collection;
 mod definitions;
 mod events;
+mod execution;
 pub mod mission_only;
 
 pub use definitions::*;
 pub use events::*;
+pub use execution::{MissionEvent, ProgressUpdate, tracking};
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -301,7 +303,6 @@ pub fn write_mission_node(
     Ok(true)
 }
 
-/// 事件推进：把同模板的所有进行中任务 +delta（参考实现 addProgress）。
 pub fn add_progress(
     state: &mut PlayerState,
     pkg: &Package,
@@ -311,41 +312,9 @@ pub fn add_progress(
     if delta <= 0 {
         return Ok(0);
     }
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Ok(0);
-    };
-    let mut touched = 0;
-    for mission_id in keys {
-        let Some(meta) = meta_of(pkg, &mission_id) else {
-            continue;
-        };
-        if meta.template != template {
-            continue;
-        }
-        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
-            continue;
-        }
-        if !is_unlocked(state, pkg, &mission_id) {
-            continue;
-        }
-        let Some((target, value)) = first_progress(state, &meta) else {
-            continue;
-        };
-        let required = MissionTarget::new(&meta, target).required();
-        if required <= 0 || (value >= required && !periodic_counter_pending(pkg, &meta, value)) {
-            continue;
-        }
-        // 官方事件累加不夹到 target：真实档在 value > target 的样本（guide_66 = 22795/500），
-        // 一次事件可能带来超过目标的增量（逐干员/整批结算），夹取会导致存档形状与官服不一致。
-        let next = value.saturating_add(delta);
-        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
-            touched += 1;
-        }
-    }
-    Ok(touched)
+    MissionEvent::new(state, pkg).apply(template, |_, _| Some(ProgressUpdate::Increment(delta)))
 }
 
-/// 通用推进：按模板过滤，其它条件与 `add_progress` 一致（只推进进行中、已解锁、未满的任务）。
 fn add_progress_where(
     state: &mut PlayerState,
     pkg: &Package,
@@ -356,40 +325,15 @@ fn add_progress_where(
     if delta <= 0 {
         return Ok(0);
     }
+    // 旧日常共享独立计数；招募需要区分开始与完成，由完成事件单独通知。
     let mut touched = 0;
     if template != "NormalGacha" {
         let now = last_refresh_ts(state);
         touched += act3d0_daily::advance(state, pkg, now, template, delta, accept)?;
     }
-    for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
-        let Some(meta) = meta_of(pkg, &mission_id) else {
-            continue;
-        };
-        if meta.template != template || uses_independent_counter(&meta) {
-            continue;
-        }
-        if !accept(&meta) {
-            continue;
-        }
-        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
-            continue;
-        }
-        if !is_unlocked(state, pkg, &mission_id) {
-            continue;
-        }
-        let Some((target, value)) = first_progress(state, &meta) else {
-            continue;
-        };
-        let required = MissionTarget::new(&meta, target).required();
-        if required <= 0 || (value >= required && !periodic_counter_pending(pkg, &meta, value)) {
-            continue;
-        }
-        // 同 add_progress：官方事件累加不夹到 target（真实档存在超额样本）。
-        let next = value.saturating_add(delta);
-        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
-            touched += 1;
-        }
-    }
+    touched += MissionEvent::new(state, pkg).apply(template, |_, meta| {
+        accept(meta).then_some(ProgressUpdate::Increment(delta))
+    })?;
     Ok(touched)
 }
 
@@ -437,15 +381,11 @@ pub fn periodic_predecessor<'a>(
         .then_some(prior)
 }
 
-fn periodic_counter_pending(pkg: &Package, meta: &MissionDef, value: i64) -> bool {
-    periodic_counter_slot(meta).is_some()
-        && mission_refresh_index(pkg).periodic_limits.get(&meta.id).is_some_and(|limit| value < *limit)
-}
-
-/// 建立支线组时已经读取全部任务，保留定义供登录刷新复用。
-/// 成员按数字后缀排序，首项为组头。
-pub struct MissionRefreshIndex {
+/// 只缓存内容定义。事件按模板定位，登录按玩家存档选取，周期刷新按组重建。
+pub struct MissionIndex {
     pub definitions: HashMap<String, Arc<MissionDef>>,
+    by_template: HashMap<String, Vec<Arc<MissionDef>>>,
+    pub weekly: Vec<Arc<MissionDef>>,
     periodic_limits: HashMap<String, i64>,
     pub groups: std::collections::BTreeMap<String, SubGroup>,
 }
@@ -456,7 +396,7 @@ pub struct SubGroup {
     pub gated_head: Option<Arc<MissionDef>>,
 }
 
-pub fn mission_refresh_index(pkg: &Package) -> Arc<MissionRefreshIndex> {
+pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
     pkg.cached_projection(|| {
         let mut definitions = HashMap::new();
         let mut groups = std::collections::BTreeMap::<String, SubGroup>::new();
@@ -487,11 +427,27 @@ pub fn mission_refresh_index(pkg: &Package) -> Arc<MissionRefreshIndex> {
             let limit = periodic_limits.get(&meta.id).copied().unwrap_or_else(|| target_of(meta));
             periodic_limits.entry(prior.id.clone()).and_modify(|v| *v = (*v).max(limit)).or_insert(limit);
         }
-        MissionRefreshIndex { definitions, groups, periodic_limits }
+        let mut by_template = HashMap::<String, Vec<Arc<MissionDef>>>::new();
+        let mut weekly = Vec::new();
+        let mut ordered: Vec<_> = definitions.values().collect();
+        ordered.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        for meta in ordered {
+            if meta.ty == WEEKLY_MISSION_TYPE {
+                weekly.push(Arc::clone(meta));
+            }
+            if !uses_independent_counter(meta) {
+                by_template.entry(meta.template.clone()).or_default().push(Arc::clone(meta));
+            }
+        }
+        MissionIndex { definitions, groups, by_template, weekly, periodic_limits }
     })
 }
 
-impl MissionRefreshIndex {
+impl MissionIndex {
+    pub fn definition(&self, id: &str) -> Option<Arc<MissionDef>> {
+        self.definitions.get(id).cloned().or_else(|| act3d0_daily::mission(id).map(Arc::new))
+    }
+
     pub fn candidates(
         &self,
         state: &mut PlayerState,
@@ -505,9 +461,7 @@ impl MissionRefreshIndex {
                     continue;
                 }
                 // 特勤训练等独立任务表不参与通用回算。旧日常别名仍按存档键排序和读状态。
-                let meta = self.definitions.get(id.as_ref()).cloned()
-                    .or_else(|| act3d0_daily::mission(id).map(Arc::new));
-                if let Some(meta) = meta {
+                if let Some(meta) = self.definition(id) {
                     tasks.push((Arc::clone(id), meta));
                 }
             }

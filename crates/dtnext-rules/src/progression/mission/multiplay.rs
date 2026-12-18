@@ -16,7 +16,7 @@ pub(super) fn claim(
     let mut one = [String::new()];
     for id in activity_claim_ids(ID, request, &group, &mut one) {
         if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-            claim_one(state, pkg, now, meta, &group, &mut out, true)?;
+            claim_one(state, pkg, now, meta, &group, &mut out)?;
         }
     }
     Ok(out)
@@ -29,7 +29,6 @@ pub(super) fn claim_one(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-    v2: bool,
 ) -> Result<(), RuleError> {
     if meta.mission_group != ID {
         return Ok(());
@@ -64,7 +63,7 @@ pub(super) fn claim_one(
             "罗德岛防御协议缺少关联活动商店代币配置",
         ));
     }
-    grant_mission_rewards(state, pkg, now, &meta.rewards, out, &meta.ty, v2)?;
+    grant_mission_rewards(state, pkg, now, &meta.rewards, out, &meta.ty)?;
     write_node(state, meta, MISSION_STATE_CLAIMED, target, value)?;
     out.changed = true;
     complete_rewardless_activity_group(state, ID, group)

@@ -1,0 +1,104 @@
+//! 表内任务的事件分派与进度归并。事件只描述本次观测，写回统一保留历史最高值。
+
+use super::*;
+
+/// 一次业务事件可通知多个模板。索引只持有内容定义，每次通知都读取候选态。
+pub struct MissionEvent<'a> {
+    state: &'a mut PlayerState,
+    package: &'a Package,
+    index: Arc<MissionIndex>,
+    external: fn(&Package, &MissionDef) -> bool,
+}
+
+impl<'a> MissionEvent<'a> {
+    pub fn new(state: &'a mut PlayerState, package: &'a Package) -> Self {
+        Self { state, package, index: mission_index(package), external: |_, _| false }
+    }
+
+    pub fn excluding(mut self, external: fn(&Package, &MissionDef) -> bool) -> Self {
+        self.external = external;
+        self
+    }
+
+    pub fn apply(
+        &mut self,
+        template: &str,
+        mut evaluate: impl FnMut(&mut PlayerState, &MissionDef) -> Option<ProgressUpdate>,
+    ) -> Result<usize, RuleError> {
+        let Some(tasks) = self.index.by_template.get(template) else {
+            return Ok(0);
+        };
+        let mut touched = 0;
+        for meta in tasks {
+            if !tracking(self.state, self.package, meta) || (self.external)(self.package, meta) {
+                continue;
+            }
+            let Some(update) = evaluate(self.state, meta) else { continue };
+            touched += usize::from(update.apply(self.state, &self.index, meta)?);
+        }
+        Ok(touched)
+    }
+}
+
+pub fn tracking(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
+    state_of(state, &meta.ty, &meta.id) == MISSION_STATE_ACTIVE && conditions_met(state, pkg, meta)
+}
+
+pub enum ProgressUpdate {
+    /// 达标后停计。未领取的周期链头须继续记录后继所需的累计量。
+    Increment(i64),
+    /// 战报累计允许在已达标后继续增加。
+    Accumulate(i64),
+    /// 按内容定义回算目标，保留存档中的超额进度。
+    Maximum(i64),
+    /// 技能等级只在未达标时更新，沿用存档目标。
+    Level(i64),
+}
+
+impl ProgressUpdate {
+    /// 同步和解锁已经选出了具体节点，沿用与事件通知相同的进度合并规则。
+    pub fn reconcile(
+        state: &mut PlayerState,
+        pkg: &Package,
+        meta: &MissionDef,
+        evaluate: impl FnOnce(&mut PlayerState, &Package, &MissionDef) -> i64,
+    ) -> Result<bool, RuleError> {
+        if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE {
+            return Ok(false);
+        }
+        let observed = evaluate(state, pkg, meta);
+        if observed < 0 {
+            return Ok(false);
+        }
+        Self::Maximum(observed).apply(state, &mission_index(pkg), meta)
+    }
+
+    fn apply(
+        self,
+        state: &mut PlayerState,
+        index: &MissionIndex,
+        meta: &MissionDef,
+    ) -> Result<bool, RuleError> {
+        let Some((target, value)) = first_progress(state, meta) else { return Ok(false) };
+        let (next_target, next) = match self {
+            Self::Increment(delta) if delta > 0 => {
+                let required = MissionTarget::new(meta, target).required();
+                let limit = index.periodic_limits.get(&meta.id).copied().unwrap_or(0);
+                if required <= 0 || value >= required.max(limit) {
+                    return Ok(false);
+                }
+                (target, value.saturating_add(delta))
+            }
+            Self::Accumulate(delta) if delta > 0 => {
+                (target_of(meta).max(1), value.saturating_add(delta).max(0))
+            }
+            Self::Maximum(observed) if observed >= 0 => (target_of(meta), value.max(observed)),
+            Self::Level(level) if value < target && level > value => (target, level),
+            _ => return Ok(false),
+        };
+        if next == value && next_target == target {
+            return Ok(false);
+        }
+        write_node(state, meta, MISSION_STATE_ACTIVE, next_target, next)
+    }
+}
