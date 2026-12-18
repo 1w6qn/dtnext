@@ -72,6 +72,13 @@ cargo xtask autochess-schema --reference "<客户端类型声明.cs>"
 | 卫戍／Multiplay、好友与运营 | 状态机和提交顺序不是内容字段；赛季资料、好友上限等在本领域消费 | 玩法隔离；房间与玩家落盘回执分开，好友关系先落库再通知，已提交回放不重算。 |
 | 桌面、CLI、Lua、AI 与发布信息 | 内容 hash 与资源 release ID 不等同于外挂规则实际生效版本 | 客户端使用管理端提供的实际规则摘要，不用本地资源表推测另一服务实例。信息缺失时显示未知，不伪造版本。 |
 
+### 信用结转的证据闸门
+
+- **表与行为分开验证。** 在持有真实 CN 2.8.01 内容包时，把 `DTNEXT_REGRESSION_PACKAGE` 指向同一个只读 `pkg/<contentHash>` 目录，运行 `cargo test --locked --offline -p dtnext-rules --lib credit_limit_loads_official_resource_package -- --ignored`。测试直接使用管理端调用的 accessor；它只验证 `CreditLimit=300`，不证明扣减或通知。已用同一实现读过两个本地真实 FBO：CN 2.8.01（资源 `26-12-04-09-50-50-85827892`）和 2.7.91（`26-11-13-06-34-18-84612175`），都是 300。
+- **首超额的公开记载不一致。** [PRTS 采购中心](https://prts.wiki/w/采购中心#信用交易所) 区分国服首次保留、后续 04:00 清除；[PRTS 新人入门](https://prts.wiki/w/新人入门) 说首次返还，未明确是否是邮件附件；[Terra Wiki](https://arknights.wiki.gg/wiki/Credit) 的英文资料描述每日清除、第一次发提醒。因此这些二手记载不能确定同版本国服首次的余额落点、邮件类型或切日事务顺序。
+- **商店进度、昨日可领信用和钱包是三件事。** `credit_shop::refresh_daily` 维护日期及累计消费基线，`social_credit::refresh_daily` 维护昨日可领奖励，消费和发放实际写 `status.socialPoint`。任何自动扣减都不能挂在展示过滤上，也不能将这些已有日期当作旧导入钱包的结转证明。
+- **最小对照验收（待有获准的同区同版测试账户与脱敏采样）。** 留 299、300、301 点，分别记录 04:00 前以及之后第一次同步的 `status.socialPoint`、昨日可领值、是否有信件及其附件类型和数量；先查余额再领取；复测同日重登、不在线跨两日、第二次超额。记录区服、客户端版本、资源版本与时间，剔除账号标识与凭据。若证据支持写入，只在候选事务中同时推进钱包、结转日与提醒幂等键；没有可靠切日标记的旧导入不追扣。
+
 ## 自定义内容
 
 可为指定基础包追加一份最大 8 MiB 的 JSON。`base_content_hash` 取自该包的 `manifest.json`。切换基础包时，先按新包的 schema 和枚举核对记录，再更新此值。`records` 中每项指定 `table`、`container`、`id` 和 `fields`。字段名完全沿用 schema 中的拼写，枚举写整数，字典向量写成 `[{"Key": ..., "Value": ...}]`。同一容器中的 ID 必须唯一。省略可选字段可沿用现有规则的缺省值。
