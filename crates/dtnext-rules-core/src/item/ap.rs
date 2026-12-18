@@ -29,6 +29,24 @@ fn configured_period(package: &Package) -> Option<i64> {
     )).0
 }
 
+/// Default for an account without a recorded clock period. Existing accounts
+/// can carry their own period across missing content, so do not infer a player rate here.
+pub fn ap_regeneration_summary(package: Option<&Package>) -> serde_json::Value {
+    let (source, seconds) = match package {
+        Some(package) => match configured_period(package) {
+            Some(seconds) => ("content", Some(seconds)),
+            None => ("legacyFallback", Some(LEGACY_SECONDS)),
+        },
+        None => ("missing", None),
+    };
+    serde_json::json!({
+        "source": source,
+        "secondsPerPoint": seconds,
+        "scope": "unrecordedPlayerDefault",
+        "playerSecondsPerPoint": null,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Clock {
     balance: i64,
@@ -309,11 +327,32 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_rate_distinguishes_content_legacy_and_no_package() {
+        let (_valid, fast) = PackageFixture::new(2);
+        let (_unavailable, unavailable) = PackageFixture::new(0);
+        let rules = [
+            (Some(&fast), "content", Some(120)),
+            (Some(&unavailable), "legacyFallback", Some(360)),
+            (None, "missing", None),
+        ];
+        for (package, source, seconds) in rules {
+            let summary = ap_regeneration_summary(package);
+            assert_eq!(summary["secondsPerPoint"].as_i64(), seconds);
+            assert_eq!(summary["source"], source);
+            assert_eq!(summary["scope"], "unrecordedPlayerDefault");
+            assert!(summary["playerSecondsPerPoint"].is_null());
+        }
+    }
+
+    #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE from the CN 2.8.01 release"]
     fn official_resource_rate_reads_as_six_minutes() {
         let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE")
             .expect("set DTNEXT_REGRESSION_PACKAGE to the CN 2.8.01 resource package");
         let package = Package::open_tables(path, &[GAME_DATA_TABLE]).expect("open gamedata_const FBO");
         assert_eq!(configured_period(&package), Some(360));
+        let summary = ap_regeneration_summary(Some(&package));
+        assert_eq!(summary["source"], "content");
+        assert_eq!(summary["secondsPerPoint"], 360);
     }
 }

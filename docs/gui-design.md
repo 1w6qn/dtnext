@@ -8,6 +8,7 @@
 - 提供健康、概览、分片、玩家与分区读取、指标、配置，以及抓包环的查询、导出与清空。抓包列表返回摘要，详情按请求序号 `seq` 读取正文。增量查询的 `since` 使用入环游标，每页传回的 `nextCursor` 可用于续读。
 - 在玩家面板提供[官服存档导入](data/02-player-state.md#官服存档导入)。由目标分片执行，确认前预览账号和覆盖范围。
 - 登录支持 Bearer 和会话 Cookie；会话、Origin、CSRF 与请求体上限由管理面处理。
+- 已鉴权的 `GET /admin/v1/overview`、管理页和 `dtnext-admin --compact overview` 共用 `data.apRegeneration`。`secondsPerPoint` 只代表未记录周期时的服务器默认，来源为 `content`、`legacyFallback` 或 `missing`；未加载资源包时秒数未知，`data.resources` 仍为 `null`。概览不查角色，`playerSecondsPerPoint` 不冒用历史周期。
 - `/console` 使用内置 HTML 与原生 JS/CSS，不引入 Node 构建链或 CDN。按运行概览、玩家管理、游戏内容、服务诊断、请求抓包划分入口。桌面和平板使用侧栏，手机使用底部导航。抓包页打开时自动轮询，也可暂停或手动刷新。
 - 玩家页按当前 UID 和请求代次接收详情、邮件预览和备份结果。切换玩家或离开页面后，迟到的结果不能更新当前表单。见[玩家页](../crates/dtnext-manage/static/players.js)。
 - 管理面通过有界分片控制通道读取现有玩家；不会为未知 UID 创建账号。读取已存在的玩家仍可能触发物化、LRU 更新或迁移。

@@ -36,6 +36,8 @@ pub struct ManageContext<B: Backend> {
     pub catalog: Catalog,
     /// 摘要由服务启动时装配，仅在已鉴权的概览返回。
     pub runtime_resources: Option<serde_json::Value>,
+    /// Process default projected by the same rules as AP settlement, never a player lookup.
+    pub runtime_ap_regeneration: serde_json::Value,
     pub lua_console_game_port: Option<u16>,
     pub clock: dtnext_config::clock::Clock,
 }
@@ -60,6 +62,7 @@ impl<B: Backend> ManageContext<B> {
             console,
             catalog: Catalog::default(),
             runtime_resources: None,
+            runtime_ap_regeneration: serde_json::Value::Null,
             lua_console_game_port: None,
             clock: dtnext_config::clock::Clock::new(None),
         }

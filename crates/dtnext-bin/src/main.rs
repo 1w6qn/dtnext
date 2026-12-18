@@ -763,6 +763,7 @@ async fn run_server() -> anyhow::Result<()> {
                 {
                     ctx.lua_console_game_port = Some(game_address.port());
                 }
+                ctx.runtime_ap_regeneration = dtnext_rules::ap_regeneration_summary(manage_package.as_deref());
                 if let Some(package) = manage_package.as_deref() {
                     ctx.catalog = management::catalog::from_package(package);
                     ctx.runtime_resources = Some(management::catalog::runtime_resources(package));

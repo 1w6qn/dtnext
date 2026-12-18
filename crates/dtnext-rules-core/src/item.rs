@@ -9,7 +9,7 @@ pub use crate::reward::ITEM_TYPE_ENUM;
 
 mod ap;
 pub mod consumable;
-pub use ap::{current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap};
+pub use ap::{ap_regeneration_summary, current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap};
 
 /// 每日购买理智次数（仅在旧版内容包 BuyApTimeNoLimitFlag=false 时生效；参考实现 dailyRefresh 常量）。
 pub fn buy_ap_daily_limit(package: &Package) -> Option<i64> {

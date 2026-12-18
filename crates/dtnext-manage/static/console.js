@@ -211,6 +211,16 @@ function renderResources(resources) {
   setText("resourceCreditLimit", credit ? credit.tableLimit + "（表值，未执行扣减）" : "—");
 }
 
+function renderApRegeneration(rule) {
+  const seconds = rule?.secondsPerPoint;
+  const source = rule?.source === "content" ? "生效内容包"
+    : rule?.source === "legacyFallback" ? "旧版兼容默认" : null;
+  const defaultRate = source && Number.isSafeInteger(seconds) && seconds > 0
+    ? seconds + " 秒/点（" + source + "）"
+    : rule?.source === "missing" ? "未知（未加载内容包）" : "未知";
+  setText("resourceApRegeneration", defaultRate);
+}
+
 function renderOverview(overview) {
   setText("cardPlayers", numberFormat.format(overview.players));
   setText("cardShards", numberFormat.format(overview.shardCount));
@@ -221,6 +231,7 @@ function renderOverview(overview) {
   setText("uptime", formatUptime(overview.uptimeSec));
   setText("readonlyText", overview.readonly ? "只读" : "可写");
   renderResources(overview.resources);
+  renderApRegeneration(overview.apRegeneration);
   playerPage.setReadonly(overview.readonly);
   setText("shardCount", "共 " + numberFormat.format(overview.shardCount) + " 个分片");
   setHealth(overview.storeDegraded ? "存储降级" : "存储正常", overview.storeDegraded ? "err" : "ok");
