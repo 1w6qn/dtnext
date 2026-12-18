@@ -150,6 +150,92 @@ fn parse_tagged_values(description: &str, marker: &str) -> Vec<f64> {
 /// 心情点数 → raw AP（1 点 = 360000 AP，上限 24 点）。
 pub const MOOD_AP_PER_POINT: i64 = 360_000;
 
+const MANPOWER_DISPLAY_FACTOR: &str = "ManpowerDisplayFactor";
+
+/// Planning uses the persisted raw-AP unit for points, rates and thresholds.
+/// A legacy schema without this field keeps the historical unit. A declared
+/// value must agree; no save conversion has taken place.
+pub fn validate_raw_mood_scale(package: &Package) -> Result<(), RuleError> {
+    use dtnext_data::Kind;
+    use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
+
+    let Some(field) = package.class(BUILDING_ROOT_CLASS)
+        .and_then(|class| class.field(MANPOWER_DISPLAY_FACTOR))
+    else {
+        return Ok(());
+    };
+    if !matches!(field.kind, Kind::Int(_)) {
+        return Err(RuleError::internal(format!(
+            "基建内容包 {MANPOWER_DISPLAY_FACTOR} 的类型 {} 不是整数", field.ty,
+        )));
+    }
+    let actual = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
+        .and_then(|root| root.i64(MANPOWER_DISPLAY_FACTOR))
+        .ok_or_else(|| RuleError::internal(format!(
+            "基建内容包声明了 {MANPOWER_DISPLAY_FACTOR}，但未能读取其值",
+        )))?;
+    if actual != MOOD_AP_PER_POINT {
+        return Err(RuleError::internal(format!(
+            "基建内容包 {MANPOWER_DISPLAY_FACTOR}={actual}，排班快照使用每点 {MOOD_AP_PER_POINT} raw AP；未转换快照，停止排班",
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod raw_mood_scale_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn distinguishes_legacy_valid_mismatched_and_unreadable_building_packages() -> anyhow::Result<()> {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+        let dir = std::env::temp_dir().join(format!("dtnext-unit-{}-{unique}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let manifest = dir.join("manifest.json");
+        let schema = dir.join("schema.json");
+        let data = dir.join("building.fbo");
+        let result = (|| -> anyhow::Result<()> {
+            fs::write(&manifest, br#"{"tables":[{"name":"building_data","file":"building.fbo"}]}"#)?;
+            for (ty, value, expected) in [
+                (None, Some(42_i32), None),
+                (Some("enum"), Some(360_000), None),
+                (Some("enum"), Some(240_000), Some("=240000")),
+                (Some("enum"), Some(0), Some("=0")),
+                (Some("enum"), None, Some("未能读取")),
+                (Some("bool"), Some(1), Some("不是整数")),
+            ] {
+                let fields = ty.map_or_else(Vec::new, |ty| vec![
+                    serde_json::json!({"name":MANPOWER_DISPLAY_FACTOR,"ty":ty,"slot":4}),
+                ]);
+                fs::write(&schema, serde_json::to_vec(&serde_json::json!({
+                    "version":1,"classes":{"clz_Torappu_BuildingData":fields}
+                }))?)?;
+                // Root at 12, vtable at 4, optional i32 at object offset 4.
+                let mut fbo = [12,0,0,0,6,0,8,0,0,0,0,0,8,0,0,0,0,0,0,0];
+                if let Some(value) = value {
+                    fbo[8] = 4;
+                    fbo[16..].copy_from_slice(&value.to_le_bytes());
+                }
+                fs::write(&data, fbo)?;
+                let package = Package::open_tables(&dir, &[BUILDING_TABLE])?;
+                let checked = validate_raw_mood_scale(&package);
+                match expected {
+                    Some(fragment) => assert!(checked.expect_err("expected diagnostic").message().contains(fragment)),
+                    None => checked?,
+                }
+            }
+            Ok(())
+        })();
+        for path in [manifest, schema, data] {
+            if path.is_file() { fs::remove_file(path)?; }
+        }
+        fs::remove_dir(dir)?;
+        result
+    }
+}
+
+
 /// 每小时消耗修正与档位反号，例如 +0.25 点/时对应 -25。
 pub fn parse_mood_cost_points(description: &str) -> Option<f64> {
     let anchor = description.find("心情每小时消耗")?;

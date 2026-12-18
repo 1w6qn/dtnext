@@ -295,6 +295,7 @@ fn main_inner() -> Result<()> {
     if args.sample_all_operators {
         let dir = args.package.as_deref().context("sample requires --package")?;
         let package = Package::open(dir)?;
+        dtnext_rules_base::mood::validate_raw_mood_scale(&package)?;
         serde_json::to_writer(std::io::stdout().lock(), &roster_sample::fixture(&package, args.sample_phase_cap.map(usize::from))?)?;
         println!();
         return Ok(());
@@ -370,6 +371,7 @@ fn main_inner() -> Result<()> {
         .as_deref()
         .context("planning requires --package")?;
     let package = Package::open(dir).with_context(|| format!("open {}", dir.display()))?;
+    dtnext_rules_base::mood::validate_raw_mood_scale(&package)?;
     if let Some((hash, _)) = &source {
         ensure!(hash.as_str() == Some(package.content_hash.as_str()), "本机服务与所选资源版本不一致，请切换到正在使用的资源");
     }
