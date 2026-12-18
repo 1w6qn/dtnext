@@ -3,6 +3,9 @@
 //! 记录偏移 = FBO 内「值表/记录表」的绝对字节位置，运行期可直接 flatbuffers::Table::new。
 
 use dtnext_data::fbo::{field_pos, read_int, read_table, read_vec, root_table, string_bytes};
+use dtnext_data::schema::{
+    game_data_consts_slot_shift, is_inline_damage_type_dictionary, GAME_DATA_CONSTS_CLASS,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -21,6 +24,23 @@ pub struct Schema {
     pub tables: HashMap<String, Vec<Field>>,
     /// 枚举：名字 → (枚举值 → 名字)。构建期落盘，运行期按整数查名字。
     pub enums: HashMap<String, BTreeMap<String, i64>>,
+}
+
+impl Schema {
+    pub(super) fn resolve_game_data_consts_layout(&mut self, fbo: &[u8]) {
+        if self.root != GAME_DATA_CONSTS_CLASS {
+            return;
+        }
+        let Some(fields) = self.tables.get_mut(GAME_DATA_CONSTS_CLASS) else { return; };
+        let Some(tail) = game_data_consts_slot_shift(fbo,
+            fields.iter().map(|field| (field.name.as_str(), field.ty.as_str(), field.slot)),
+        ) else { return; };
+        for field in fields {
+            if tail.contains(&field.slot) {
+                field.slot += 2;
+            }
+        }
+    }
 }
 
 pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
@@ -180,6 +200,9 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
             continue;
         };
         // 只处理 dict 容器（string/int/enum 键）与 vec:clz_ 记录容器。
+        if schema.root == GAME_DATA_CONSTS_CLASS && is_inline_damage_type_dictionary(&field.name, ty) {
+            continue;
+        }
         let is_dict = ty.starts_with("dict__") || ty.starts_with("kvp__");
         let is_record_vec = ty.starts_with("clz_");
         if !is_dict && !is_record_vec {

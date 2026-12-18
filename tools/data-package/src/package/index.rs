@@ -39,13 +39,13 @@ impl IndexReport {
 
 pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexReport> {
     let mut manifest = PackageManifest::load(package)?;
-    let schemas = containers::load_schemas(schemas_dir)?;
+    let mut schemas = containers::load_schemas(schemas_dir)?;
     fs::create_dir_all(package.join("index"))?;
 
     let mut report = IndexReport { tables: Vec::new() };
     for table in manifest.tables.iter_mut().filter(|t| t.encoding() == "fbo") {
         let name = &table.name;
-        let schema = match schemas.get(name) {
+        let schema = match schemas.get_mut(name) {
             Some(s) => s,
             None => {
                 dtnext_log::diagnostic!("{name}: no schema, skipped");
@@ -54,6 +54,9 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
             }
         };
         let fbo = fs::read(package.join(&table.file)).with_context(|| format!("read {name} fbo"))?;
+        if name == "gamedata_const" {
+            schema.resolve_game_data_consts_layout(&fbo);
+        }
         let containers = match containers::build_containers(&fbo, schema) {
             Ok(c) => c,
             Err(err) => {

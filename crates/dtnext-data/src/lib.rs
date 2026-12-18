@@ -136,6 +136,12 @@ impl Package {
                 if idx.field.is_empty() || idx.file.is_empty() {
                     continue;
                 }
+                // 旧发行的生成器可能把此内联枚举误当成记录偏移；只读原 FBO 向量。
+                if table.name == "gamedata_const"
+                    && schema::is_inline_damage_type_dictionary(&idx.field, &idx.value_type)
+                {
+                    continue;
+                }
                 let value_type = idx.value_type;
                 let class = value_type.find("clz_").map(|i| value_type[i..].to_string());
                 let fpath = root.join(idx.file);
@@ -172,6 +178,9 @@ impl Package {
             Schema::default()
         };
 
+        if let Some(fbo) = tables.get("gamedata_const").and_then(|table| table.fbo.as_deref()) {
+            schema.resolve_game_data_consts_layout(fbo);
+        }
         if let Some(fbo) = tables.get("medal_table").and_then(|table| table.fbo.as_deref()) {
             schema.resolve_medal_layout(fbo);
         }

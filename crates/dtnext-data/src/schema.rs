@@ -8,6 +8,8 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
+use crate::fbo;
+
 /// 字段的读取形态（决定读几个字节 / 怎么跳）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -165,7 +167,98 @@ const MEDAL_LAYOUT_OVERLAY: &[(&str, &[(&str, &str, usize)])] = &[
     ]),
 ];
 
+pub const GAME_DATA_CONSTS_CLASS: &str = "clz_Torappu_GameDataConsts";
+
+/// 该字典的 Value 是内联枚举，不是 DPI1 记录偏移索引支持的子表。
+pub fn is_inline_damage_type_dictionary(field: &str, value_type: &str) -> bool {
+    field == "SubProfessionDamageTypePairs" && value_type == "dict__string__enum"
+}
+
+const GAME_DATA_CONSTS_OLD_TAIL: &[(&str, &str)] = &[
+    ("DefaultMinMultipleBattleTimes", "enum"),
+    ("DefaultMaxMultipleBattleTimes", "enum"),
+    ("MultipleActionOpen", "bool"),
+    ("SubProfessionDamageTypePairs", "vec:dict__string__enum"),
+    ("ClassicProtectChar", "vec:string"),
+    ("FeverGameData", "clz_Torappu_GameDataConsts_FeverGameData"),
+    ("BirthdaySettingDesc", "string"),
+    ("BirthdaySettingConfirmDesc", "string"),
+    ("BirthdaySettingLeapConfirmDesc", "string"),
+    ("LeapBirthdayRewardMonth", "enum"),
+    ("LeapBirthdayRewardDay", "enum"),
+    ("BirthdaySettingShowStageId", "string"),
+    ("IsBirthdayFuncEnabled", "bool"),
+    ("IsSoCharEnabled", "bool"),
+    ("AvgReaderModeDefaultSetting", "clz_Torappu_GameDataConsts_AVGReaderModeDefaultSetting"),
+    ("FriendAddUidLimit", "int"),
+    ("FriendUrlFormat", "string"),
+];
+
+/// 已发行的国服 2.8.01 表在抽卡日志通道和连战字段之间插入一个字符串，
+/// 但旧版内容包的 schema 可能未更新。运行期读取和生成索引必须用同一布局判定。
+pub fn game_data_consts_slot_shift<'a>(
+    bytes: &[u8],
+    fields: impl Iterator<Item = (&'a str, &'a str, usize)> + Clone,
+) -> Option<std::ops::RangeInclusive<usize>> {
+    let insertion = 224;
+    let tail = insertion..=insertion + (GAME_DATA_CONSTS_OLD_TAIL.len() - 1) * 2;
+    // 既不二次移动新版 schema，也不覆盖有自己的变体或超出校验边界的字段。
+    if !fields.clone().any(|field| field == ("GachaLogBusType", "string", insertion - 2))
+        || fields.clone().filter(|field| (insertion..=*tail.end() + 2).contains(&field.2)).count()
+            != GAME_DATA_CONSTS_OLD_TAIL.len()
+        || !GAME_DATA_CONSTS_OLD_TAIL.iter().enumerate().all(|(i, &(name, ty))| {
+            fields.clone().any(|field| field == (name, ty, insertion + 2 * i))
+        })
+    {
+        return None;
+    }
+
+    let root = fbo::root_table(bytes)?;
+    if fbo::vtable(bytes, root)?.len() != 264 {
+        return None;
+    }
+    let string = |slot| fbo::string_bytes(bytes, fbo::field_pos(bytes, root, slot)?);
+    if string(insertion - 2)? != b"ak_gacha_log" || string(insertion)? != b"communication_channel" {
+        return None;
+    }
+
+    // 逐字段检查已核对尾段的编码。bool 的零值可按 FlatBuffers 规则省略；
+    // 不通过则保留原布局/失败关闭，而非猜测一个可用的连战区间。
+    for (i, &(_, ty)) in GAME_DATA_CONSTS_OLD_TAIL.iter().enumerate() {
+        let pos = fbo::field_pos(bytes, root, insertion + 2 * (i + 1));
+        if ty == "bool" {
+            if pos.is_some_and(|pos| !matches!(bytes.get(pos), Some(0 | 1))) {
+                return None;
+            }
+            continue;
+        }
+        let pos = pos?;
+        match ty {
+            "enum" | "int" => { fbo::read_int(bytes, pos, 4)?; }
+            "string" => { std::str::from_utf8(fbo::string_bytes(bytes, pos)?).ok()?; }
+            ty if ty.starts_with("vec:") => {
+                let (count, start) = fbo::read_vec(bytes, pos)?;
+                bytes.get(start..start.checked_add(count.checked_mul(4)?)?)?;
+            }
+            _ => { fbo::vtable(bytes, fbo::read_table(bytes, pos)?)?; }
+        }
+    }
+    Some(tail)
+}
+
 impl Schema {
+    pub(crate) fn resolve_game_data_consts_layout(&mut self, fbo: &[u8]) {
+        let Some(class) = self.classes.get_mut(GAME_DATA_CONSTS_CLASS) else { return; };
+        let Some(tail) = game_data_consts_slot_shift(fbo,
+            class.fields.iter().map(|field| (field.name.as_str(), field.ty.as_str(), field.slot)),
+        ) else { return; };
+        for field in &mut class.fields {
+            if tail.contains(&field.slot) {
+                field.slot += 2;
+            }
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let bytes =
             std::fs::read(path).with_context(|| format!("read schema {}", path.display()))?;

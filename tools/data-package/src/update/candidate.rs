@@ -44,6 +44,7 @@ fn excel_inputs(
     hash_missing_files(schemas, schemas, &mut hashes)?;
     let mut inputs = serde_json::json!({
         "hot_update_sha256": hot_hash, "schemas": hashes,
+        "schema_resolution": "gamedata_const_layout_v1",
     });
     // 旧版安装目录构建可能误选残留热包；同一清单在出厂和热更模式下也不能互用。
     if let Some(game) = installed {
