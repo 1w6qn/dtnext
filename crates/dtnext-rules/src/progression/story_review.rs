@@ -29,7 +29,8 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::tables::HANDBOOK_TABLE;
+use dtnext_rules_core::activity::{april_fool, window::ActivityPeriod};
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE, HANDBOOK_TABLE};
 use dtnext_rules_core::reward::{merge_items, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -634,13 +635,14 @@ pub fn read_story(
     now: i64,
     story_id: &str,
 ) -> Result<Option<i64>, RuleError> {
-    if story_id.starts_with("act45side_")
-        && package
-            .and_then(|pkg| pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, crate::act45side::ID))
+    if let Some((id @ "act45side", _)) = story_id.split_once('_') {
+        if package
+            .and_then(|pkg| pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, id))
             .and_then(|row| row.i64("StartShowTime"))
             .is_none()
-    {
-        return Ok(None);
+        {
+            return Ok(None);
+        }
     }
     let mut review = review_value(state);
     let mut new_rc = None;
@@ -1041,6 +1043,37 @@ fn story_condition_met(
     true
 }
 
+fn announcement_open(package: &Package, story: Record<'_>, now: i64) -> bool {
+    let Some(trigger) = story.table("Trigger") else {
+        return true;
+    };
+    let trigger_type = trigger
+        .i64("Type")
+        .and_then(|value| package.enum_name("enum__Torappu_StoryData_Trigger_TriggerType", value));
+    if trigger_type != Some("ACTIVITY_ANNOUNCE") {
+        return true;
+    }
+    let Some(id) = trigger.str("Key") else {
+        return true;
+    };
+    let Some(row) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id) else {
+        return true;
+    };
+    match row.i64("Type").and_then(|ty| package.enum_name(ACTIVITY_ENUM, ty)) {
+        Some("AVG_ONLY") => {
+            ActivityPeriod::Play.contains_with_positive_start(row, now)
+                || (id == "act8d2" && april_fool::archive_open_since_2021(package, now))
+        }
+        Some("TYPE_ACT17D7") if id == april_fool::RAP_ACTIVITY => {
+            april_fool::archive_open_since_2021(package, now)
+        }
+        Some("APRIL_FOOL") if april_fool::FAMILIES.contains(&id) => {
+            april_fool::family_open(package, id, now, ActivityPeriod::Play)
+        }
+        _ => true,
+    }
+}
+
 /// /story/finishStory：完成需提交的剧情，首读应用表中 flags、引导进度与奖励。
 /// `Repeatable` 允许客户端重复触发播放，不意味着重复发放 CompletedRewards。
 pub fn finish_story(
@@ -1064,7 +1097,7 @@ pub fn finish_story(
     if map.get(story_id).and_then(Value::as_i64).unwrap_or(0) > 0
         || story.bool("Disabled").unwrap_or(false)
         || !story.bool("NeedCommit").unwrap_or(false)
-        || !crate::activity_checkin::avg_only::can_finish_story(package, story, now)
+        || !announcement_open(package, story, now)
     {
         return Ok(Vec::new());
     }

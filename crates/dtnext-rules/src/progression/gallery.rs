@@ -6,71 +6,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dtnext_data::{List, Package, Record};
-use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle, RewardDecodeError};
-use dtnext_rules_core::tables::{
-    DISPLAY_META_TABLE as TABLE, DISPLAY_META_CLASS as CLASS, ITEM_TABLE,
-};
+use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::SKIN_TABLE;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+pub use dtnext_rules_core::gallery::initialize;
+use dtnext_rules_core::gallery::{flag, item_definition, leaf_definition, magazine_data, meta};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::grant_reward;
+use crate::grant::gallery::{grant_bundles, rewards_from_list};
 use crate::{GrantedItem, RuleError};
 
-const MAX_PACK_DEPTH: usize = 8;
 // 官方模板中的 f32 缩放包含 1.000008 等量化误差，不能按精确十进制边界拒绝。
 const SCALE_EPSILON: f64 = 0.0001;
 
-fn meta(package: &Package) -> Result<Record<'_>, RuleError> {
-    package
-        .root_record(TABLE, CLASS)
-        .ok_or_else(|| RuleError::internal("内容包缺少形艺特辑展示配置"))
-}
-
-fn magazine_data(package: &Package) -> Result<Record<'_>, RuleError> {
-    meta(package)?
-        .table("MagazineLeafData")
-        .ok_or_else(|| RuleError::internal("内容包缺少特辑封面配置"))
-}
-
 fn dict_entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
     record.list(field)?.find_by_str("Key", key)
-}
-
-fn flag(value: &Value) -> Option<bool> {
-    value.as_bool().or_else(|| match value.as_i64() {
-        Some(0) => Some(false),
-        Some(1) => Some(true),
-        _ => None,
-    })
-}
-
-pub fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
-    let defaults = json!({
-        "firstRewards": false, "leafMap": {}, "magazineSquad": [],
-        "collectionRewards": {}, "stickerMap": {}, "offlineList": {},
-    });
-    let Some(mut gallery) = state.get(&["gallery"]) else {
-        state.set_value(&["gallery"], defaults)?;
-        return Ok(());
-    };
-    let object = gallery
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("gallery 存档必须是对象"))?;
-    for (name, value) in defaults.as_object().expect("literal object") {
-        object.entry(name.clone()).or_insert_with(|| value.clone());
-    }
-    if object.get("firstRewards").and_then(flag).is_none()
-        || !object.get("magazineSquad").is_some_and(Value::is_array)
-        || ["leafMap", "collectionRewards", "stickerMap", "offlineList"]
-            .iter()
-            .any(|name| !object.get(*name).is_some_and(Value::is_object))
-    {
-        return Err(RuleError::internal("gallery 存档字段形状无效"));
-    }
-    state.set_value(&["gallery"], gallery)?;
-    Ok(())
 }
 
 fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str, RuleError> {
@@ -80,15 +31,6 @@ fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str, RuleError> {
 fn nonempty<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, RuleError> {
     value.filter(|id| !id.is_empty())
         .ok_or_else(|| RuleError::bad_request(format!("{field} 必须是非空字符串")))
-}
-
-fn leaf_definition<'a>(package: &'a Package, id: &str, now: i64) -> Result<Record<'a>, RuleError> {
-    let leaf = magazine_data(package)?.dict_record("LeafMap", id)
-        .ok_or_else(|| RuleError::bad_request(format!("未知特辑封面：{id}")))?;
-    if leaf.i64("StartTime").unwrap_or(0) > now {
-        return Err(RuleError::bad_request("特辑封面尚未开放"));
-    }
-    Ok(leaf)
 }
 
 fn owned_leaf(
@@ -128,25 +70,6 @@ fn type_name(package: &Package, value: &Value) -> Result<String, RuleError> {
 }
 
 /// 仅枚举官方支持的形艺素材；拥有记录本身不能把未知 id 变成合法素材。
-fn item_definition<'a>(package: &'a Package, ty: &str, id: &str) -> Option<Record<'a>> {
-    let root = meta(package).ok()?;
-    match ty {
-        "HOME_THEME" => root.table("HomeBackgroundData")?
-            .list("ThemeList")?
-            .find_by_str("Id", id),
-        "HOME_BACKGROUND" => root.table("HomeBackgroundData")?
-            .list("HomeBgDataList")?
-            .find_by_str("BgId", id),
-        "NAME_CARD_SKIN" => root.table("NameCardV2Data")?.dict_record("SkinData", id),
-        "PLAYER_AVATAR" => root.table("PlayerAvatarData")?
-            .list("AvatarList")?
-            .find_by_str("AvatarId", id),
-        "STICKER" => root.table("StickerData")?.dict_record("StickerMap", id),
-        "CHAR_SKIN" => package.record(SKIN_TABLE, SKINS_CONTAINER, id),
-        _ => None,
-    }
-}
-
 fn released(record: Record<'_>, ty: &str, now: i64) -> bool {
     let field = match ty {
         "HOME_THEME" => "StartTime",
@@ -346,126 +269,6 @@ fn validate_element(
         json!({"id": id, "type": element["type"], "sub": sub, "pos": pos, "scale": scale}),
         ty,
     ))
-}
-
-fn rewards_from_list(package: &Package, list: List<'_>) -> Result<Vec<RewardBundle>, RuleError> {
-    let out = RewardBundle::try_from_list(package, list).map_err(|error| {
-        RuleError::internal(match error {
-            RewardDecodeError::InvalidRecord => "形艺奖励记录损坏",
-            RewardDecodeError::MissingId => "形艺奖励 id 缺失",
-            RewardDecodeError::InvalidCount => "形艺奖励数量无效",
-            RewardDecodeError::InvalidType => "形艺奖励类型无效",
-        })
-    })?;
-    if out.is_empty() {
-        return Err(RuleError::internal("形艺奖励配置为空"));
-    }
-    Ok(out)
-}
-
-fn expand_reward(
-    package: &Package,
-    reward: &RewardBundle,
-    depth: usize,
-    out: &mut Vec<RewardBundle>,
-) -> Result<(), RuleError> {
-    if depth > MAX_PACK_DEPTH
-        || reward.count <= 0
-        || reward.count > i32::MAX as i64
-        || reward.id.is_empty()
-    {
-        return Err(RuleError::internal("形艺奖励数量或礼包嵌套无效"));
-    }
-    if reward.item_type != "ITEM_PACK" {
-        out.push(reward.clone());
-        return Ok(());
-    }
-    let contents = package
-        .record(ITEM_TABLE, "ItemPackInfos", &reward.id)
-        .and_then(|record| record.list("Content"))
-        .ok_or_else(|| RuleError::internal(format!("缺少形艺礼包内容：{}", reward.id)))?;
-    for mut nested in rewards_from_list(package, contents)? {
-        nested.count = nested
-            .count
-            .checked_mul(reward.count)
-            .ok_or_else(|| RuleError::internal("形艺礼包内容数量溢出"))?;
-        expand_reward(package, &nested, depth + 1, out)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn grant_bundles(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    rewards: &[RewardBundle],
-) -> Result<Vec<GrantedItem>, RuleError> {
-    let mut expanded = Vec::new();
-    for reward in rewards {
-        expand_reward(package, reward, 0, &mut expanded)?;
-    }
-    let mut granted = Vec::new();
-    for reward in expanded {
-        match reward.item_type.as_str() {
-            "MAGAZINE_LEAF" | "STICKER" => {
-                grant_gallery_item(state, Some(package), now, &reward)?;
-            }
-            _ => {
-                if !grant_reward(state, Some(package), now, &reward)? {
-                    return Err(RuleError::internal("形艺奖励未实际发放"));
-                }
-            }
-        }
-        dtnext_rules_core::reward::merge_item(
-            &mut granted,
-            GrantedItem {
-                id: reward.id,
-                count: reward.count,
-                ty: reward.item_type,
-            },
-        );
-    }
-    Ok(granted)
-}
-
-/// 发放本域奖励中的特辑封面与收藏贴；不支持的类型返回 false。
-/// 重复唯一物品不重置 getTs/version 或收藏贴获得时间。
-fn grant_gallery_item(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    reward: &crate::RewardBundle,
-) -> Result<bool, RuleError> {
-    if !matches!(reward.item_type.as_str(), "MAGAZINE_LEAF" | "STICKER") {
-        return Ok(false);
-    }
-    if reward.count != 1 {
-        return Err(RuleError::internal("特辑封面和收藏贴是唯一物品"));
-    }
-    let package = package.ok_or_else(|| RuleError::internal("形艺唯一物品发放缺少内容包"))?;
-    let mut draft = state.fork();
-    initialize(&mut draft)?;
-    match reward.item_type.as_str() {
-        "MAGAZINE_LEAF" => {
-            leaf_definition(package, &reward.id, now)?;
-            if draft.get(&["gallery", "leafMap", &reward.id]).is_none() {
-                draft.set_value(&["gallery", "leafMap", &reward.id], json!({
-                    "leafId": reward.id, "decorList": [], "charSkin": null, "getTs": now, "version": 0,
-                }))?;
-            }
-        }
-        "STICKER" => {
-            if item_definition(package, "STICKER", &reward.id).is_none() {
-                return Err(RuleError::internal("形艺收藏贴配置无效"));
-            }
-            if draft.get(&["gallery", "stickerMap", &reward.id]).is_none() {
-                draft.set_i64(&["gallery", "stickerMap", &reward.id], now)?;
-            }
-        }
-        _ => unreachable!(),
-    }
-    *state = draft;
-    Ok(true)
 }
 
 fn reward_response(rewards: Vec<GrantedItem>) -> Value {

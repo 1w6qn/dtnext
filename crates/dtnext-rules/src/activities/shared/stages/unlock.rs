@@ -91,8 +91,8 @@ fn can_unlock(
     if crate::interlock::stage_belongs(stage_id) && stage_not_open_yet(package, stage_id, now) {
         return false;
     }
-    if let Some(open) = crate::story_collection::stage_gate(package, stage_id, now) {
-        if !open || !crate::story_collection::entered(state) {
+    if let Some(open) = story_collection::stage_gate(package, stage_id, now) {
+        if !open || !story_collection::entered(state) {
             return false;
         }
     }

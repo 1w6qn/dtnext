@@ -417,7 +417,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     for chapter in &CHAPTERS {
         if unlocked && rewarding(package, chapter.id, now) {
             refresh_activity(state, package, chapter, now)?;
-            crate::mission::refresh_mainss_missions(state, package, chapter.id, now)?;
+            crate::activities::missions::refresh_mainss_missions(state, package, chapter.id, now)?;
         } else if basic(package, chapter.id)
             .and_then(|row| row.i64("RewardEndTime"))
             .is_some_and(|end| now > end)
@@ -461,7 +461,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                 state.set_value(&path, json!({"id": special, "fts": -1, "rts": -1}))?;
             }
         }
-        crate::mission::refresh_mainss_permanent_missions(state, package, chapter.id, now)?;
+        crate::activities::missions::refresh_mainss_permanent_missions(state, package, chapter.id, now)?;
     }
     crate::mainline_clue::refresh(state, package)
 }
@@ -475,8 +475,8 @@ pub(crate) fn on_clear(
 ) -> Result<bool, RuleError> {
     let before = state.version();
     if let Some(id) = activity_for_stage(package, stage) {
-        crate::mission::advance_mainss_missions(state, package, id, stage, started_at)?;
-        crate::mission::refresh_mainss_permanent_missions(state, package, id, started_at)?;
+        crate::activities::missions::advance_mainss_missions(state, package, id, stage, started_at)?;
+        crate::activities::missions::refresh_mainss_permanent_missions(state, package, id, started_at)?;
     }
     if stage == ENTRY
         || CHAPTERS

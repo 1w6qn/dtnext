@@ -3,6 +3,7 @@
 mod content;
 mod drops;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
@@ -10,7 +11,7 @@ use std::collections::BTreeSet;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
-use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
+use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{Value, json};
 
 use crate::RuleError;
@@ -313,7 +314,7 @@ pub fn settle(
     } else if next_state != prev_state {
         state.set_i64(&state_path, next_state)?;
     }
-    crate::medal_progress::settle_newspaper_medals(state, package, now, activity_id)?;
+    state.settle_activity_medals(package, now, ActivityScope::Newspaper(activity_id))?;
     Ok(Settlement {
         rewards,
         score,

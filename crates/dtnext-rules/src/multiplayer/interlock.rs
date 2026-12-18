@@ -638,7 +638,7 @@ impl<'a> Settlement<'a> {
         for key in &setup.lock_keys {
             if let Some(enemy) = self.activity.enemy(key) {
                 unassigned.entry(enemy).or_insert_with(|| {
-                    crate::mission::activity_battle_event_count(
+                    crate::activities::missions::activity_battle_event_count(
                         &stats["extraBattleInfo"],
                         &stats["enemyStats"],
                         enemy,

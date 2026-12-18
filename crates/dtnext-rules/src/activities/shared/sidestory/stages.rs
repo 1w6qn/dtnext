@@ -1,6 +1,6 @@
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, STAGES_CONTAINER};
-use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE};
+use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
 
 use crate::RuleError;
@@ -116,13 +116,7 @@ pub(in crate::activities) fn edition_zone_open(
         .is_some_and(|zone| valid_at(zone, now))
 }
 
-pub(in crate::activities) fn archive_open(package: &Package, retro: &str, now: i64) -> bool {
-    package
-        .record(RETRO_TABLE, RETRO_ACT_LIST, retro)
-        .and_then(|row| row.i64("StartTime"))
-        .is_some_and(|start| start > 0 && now >= start)
-}
-
+pub(in crate::activities) use dtnext_rules_core::activity::retro::archive_open;
 pub(in crate::activities) use dtnext_rules_core::activity::{stage_cleared, stage_state};
 
 pub(in crate::activities) fn seed_stage_entries<'a>(

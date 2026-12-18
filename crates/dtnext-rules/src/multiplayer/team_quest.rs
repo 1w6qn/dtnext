@@ -6,13 +6,13 @@ pub mod teams;
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::activity_checkin::require_dyn_act_config;
 use crate::ext::{ext_get, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::{GrantedItem, RuleError};

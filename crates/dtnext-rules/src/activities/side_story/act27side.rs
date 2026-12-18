@@ -4,6 +4,7 @@ mod content;
 pub(crate) mod event;
 mod market;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -69,7 +70,7 @@ pub fn refresh(
     if !passed(state, MAIN_ENTRY) {
         return Ok(Vec::new());
     }
-    crate::mission::refresh_act27side_missions(state, package, id, now)?;
+    crate::activities::missions::refresh_act27side_missions(state, package, id, now)?;
     let data = MarketData::load(package, id)?;
     initialize(state, id, &data, now)?;
     let mut messages = Vec::new();
@@ -362,7 +363,7 @@ pub fn apply(
             state.set_i64(&settled, day)?;
             state.set_i64(&point_prev, previous)?;
             state.set_i64(&sign_in, calendar)?;
-            crate::medal_progress::settle_volcano_medals(state, package, now)?;
+            state.settle_activity_medals(package, now, ActivityScope::Volcano)?;
             Some(Settlement {
                 point_prev: previous,
                 rewards,

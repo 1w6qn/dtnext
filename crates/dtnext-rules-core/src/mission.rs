@@ -611,3 +611,77 @@ pub fn activity_missions(
         .collect();
     Some((group, missions))
 }
+
+/// 战斗任务结算所需的 battleStart 凭证与战报数据。
+#[derive(Debug, Clone, Default)]
+pub struct BattleMissionCtx {
+    pub stage_id: String,
+    pub complete_state: i64,
+    pub kills: i64,
+    pub is_practice: bool,
+    pub is_replay: bool,
+    pub assist_friend: bool,
+    pub auto_replay_cancelled: bool,
+    pub campaign: bool,
+    pub complete_times: i64,
+}
+
+pub fn battle_stat_count(value: &Value) -> i64 {
+    value
+        .as_i64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .unwrap_or(0)
+        .max(0)
+}
+
+pub fn ensure_group_marker(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+    let path = ["mission", "missionGroups", id];
+    if !state.contains(&path) {
+        state.set_i64(&path, 0)?;
+    }
+    Ok(())
+}
+
+/// 更新自动领奖任务，返回本次是否首次达到领奖条件。
+pub fn advance_auto_activity_mission(
+    state: &mut PlayerState,
+    pkg: &Package,
+    group: &GroupDef,
+    meta: &MissionDef,
+    target: i64,
+    delta: i64,
+) -> Result<bool, RuleError> {
+    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
+        || !group_unlocked(state, group)
+        || !conditions_met(state, pkg, meta)
+    {
+        return Ok(false);
+    }
+    let saved = saved_value(state, meta);
+    let value = saved.max(0).saturating_add(delta);
+    let complete = delta > 0 && value >= target;
+    let node_state = if complete {
+        MISSION_STATE_CLAIMED
+    } else {
+        MISSION_STATE_ACTIVE
+    };
+    write_node(state, meta, node_state, target, value)?;
+    Ok(complete)
+}
+
+pub fn complete_rewardless_activity_group(
+    state: &mut PlayerState,
+    group_id: &str,
+    group: &GroupDef,
+) -> Result<(), RuleError> {
+    if group.rewards.is_empty()
+        && !group.mission_ids.is_empty()
+        && group
+            .mission_ids
+            .iter()
+            .all(|id| state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED)
+    {
+        state.set_i64(&["mission", "missionGroups", group_id], 1)?;
+    }
+    Ok(())
+}

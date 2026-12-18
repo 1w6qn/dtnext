@@ -135,6 +135,6 @@ pub(crate) fn record_clear(
     if !stage_open(package, stage, started_at) {
         return Ok(Vec::new());
     }
-    crate::mission::record_act32side_battle(state, package, started_at, stage, rank)?;
+    crate::activities::missions::record_act32side_battle(state, package, started_at, stage, rank)?;
     super::refresh_traps(state, package, started_at)
 }

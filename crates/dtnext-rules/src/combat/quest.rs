@@ -409,7 +409,7 @@ pub fn finish_story_stage(
     let firework_unlocks = crate::act38side::refresh(&mut draft, package, now, Some(stage_id))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
     let newspaper_unlocks = crate::act55side::refresh(&mut draft, package, now, Some(stage_id))?;
-    crate::mission::advance_act55side_missions(&mut draft, package, now, stage_id)?;
+    crate::activities::missions::advance_act55side_missions(&mut draft, package, now, stage_id)?;
     activity_push.extend(crate::act54side::refresh(&mut draft, package, now, Some(stage_id))?.push);
     *state = draft;
     Ok(FinishStoryOutcome {
@@ -516,7 +516,7 @@ pub(crate) fn record_zone_mission(
 ) -> Result<(), RuleError> {
     let Some(expected) = zone_mission_id(stage_id) else { return Ok(()) };
     if rank != crate::battle::COMPLETE_STATE
-        || crate::mission::activity_battle_event_count(&stats["extraBattleInfo"], &Value::Null,
+        || crate::activities::missions::activity_battle_event_count(&stats["extraBattleInfo"], &Value::Null,
             "enemy_1313_wdfmr_2", "reachExit") < 1
         || !package.root_record(ZONE_TABLE, ZONE_ROOT_CLASS)
             .and_then(|root| root.table("ZoneMetaData"))

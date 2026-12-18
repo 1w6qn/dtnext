@@ -4,6 +4,7 @@ mod battle;
 mod content;
 mod game;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -72,7 +73,7 @@ pub fn refresh(
     if !passed(state, MAIN_ENTRY) {
         return Ok(None);
     }
-    crate::mission::refresh_informant(state, package, now)?;
+    crate::activities::missions::refresh_informant(state, package, now)?;
     let activity = content::load(package, id)?;
     let opened = initialize(state, id, &activity, cleared_stage.is_none())?;
     Ok(opened.then(|| id.to_owned()))
@@ -207,7 +208,7 @@ pub fn apply(
                         let path = ["activity", TYPE, activity_id, "milestone", "point"];
                         let points = state.get_i64(&path).unwrap_or(0);
                         state.set_i64(&path, points.saturating_add(game.income()))?;
-                        crate::medal_progress::settle_informant_medals(state, package, now)?;
+                        state.settle_activity_medals(package, now, ActivityScope::Informant)?;
                     }
                 }
                 Action::Select(index) => game.select(&activity, index, training, &mut rng)?,

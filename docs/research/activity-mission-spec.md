@@ -257,7 +257,7 @@ fn seed_activity_missions(state, pkg, act_id, now) -> usize {
   `ArkhubCreatureCollection/Captured/Exchange/PassDexBattle/PublishPixelArt/CollectPixelArt` → param[2]
   （与 `unlockActivity.ts:159-177` 的 `arkhubMissionTarget` 对齐，字段语义需按 param 实测）。
 - `ArkodcRewardGroupAtLeast` → param[3]。
-- 理想城专属任务由[圆形广场规则](../../crates/dtnext-rules/src/progression/mission/act20side.rs)处理，完成记录按期保存，领取沿用活动任务接口。其他未接入的活动模板返回 None。
+- 理想城专属任务由[圆形广场规则](../../crates/dtnext-rules/src/activities/missions/act20side.rs)处理，完成记录按期保存，领取沿用活动任务接口。其他未接入的活动模板返回 None。
 
 > 当前 `activity_table` 的 `MissionGroup.Rewards` 在样本（act1arkhub/act53side/act55side）里均为
 > 空数组；组奖励若出现，走 `/activity/confirmActivityMissionGroup`（§5.5），别写进 mission.missionGroups。

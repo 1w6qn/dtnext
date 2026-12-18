@@ -13,7 +13,7 @@ use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::resolve_stage_at;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
-use crate::medal_progress::{BattleMedalStats, record_battle_stats};
+use crate::activities::shared::medals::{ActivityMedals, battle::BattleMedalStats};
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
@@ -511,8 +511,7 @@ pub fn finish(
         )?;
     }
     if rank >= 2 || has_cloud_count {
-        outcome.medals = record_battle_stats(
-            state,
+        outcome.medals = state.record_activity_battle_medals(
             package,
             now,
             battle.started_at,
@@ -525,8 +524,7 @@ pub fn finish(
                 total_heal: dtnext_rules_core::medal::stat_number(stats.get("totalHeal")).max(0),
                 deepsea_tech: None,
             },
-        )?
-        .achieved;
+        )?;
     }
     let receipt = Receipt {
         battle,

@@ -3,9 +3,11 @@
 pub(crate) mod drops;
 pub(crate) mod hidden;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::Package;
+use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::json;
@@ -14,7 +16,7 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::{retro, RuleError};
+use crate::RuleError;
 
 pub(crate) const ORIGINAL: &str = "act19side";
 pub(crate) const RERUN: &str = "act19sre";
@@ -80,7 +82,7 @@ pub(crate) fn player_stage_open(
     !stage_belongs(stage)
         || (entered(state)
             && (!retro_stage(package, stage, now)
-                || retro::flag(state, &["retro", "block", RETRO, "open"]))
+                || retro::block_open(state, RETRO))
             && hidden::unlocked(state, stage))
 }
 
@@ -138,8 +140,8 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         let path = ["activity", TYPE, id, key];
         state.set_if_missing(&path, || default)?;
     }
-    crate::mission::refresh_act19side_missions(state, package, now)?;
-    crate::medal_progress::settle_act19side_medals(state, package, now)?;
+    crate::activities::missions::refresh_act19side_missions(state, package, now)?;
+    state.settle_activity_medals(package, now, ActivityScope::Act19Side)?;
     Ok(())
 }
 

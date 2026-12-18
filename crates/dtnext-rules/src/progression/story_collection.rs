@@ -1,111 +1,56 @@
 //! 故事集活动的开放窗口、关卡代币和客户端状态。
 
 use dtnext_data::{List, Package, Record};
+pub(crate) use dtnext_rules_core::activity::story_collection::entered;
+pub use dtnext_rules_core::activity::story_collection::{stage_belongs, MAIN_ENTRY};
+use dtnext_rules_core::activity::story_collection::{
+    modern_basic, stage_activity, stage_gate, LEGACY_IDS, TYPE,
+};
+use dtnext_rules_core::activity::tables::{detail_list, first_detail};
+use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::stage::{
     resolve_stage, stage_conditions_satisfied, StandardBattleStage, COMPLETE_STATE, STAGE_TABLE,
-    STAGE_VALID_INFO_CONTAINER,
 };
-use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT};
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
+use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use crate::RuleError;
 
 pub mod legacy;
 
-const TYPE: &str = "MINISTORY";
 const DISPLAY_TYPE: &str = "enum__Torappu_ActivityDisplayType";
-pub const MAIN_ENTRY: &str = "main_01-10";
-
-fn details(package: &Package) -> Option<List<'_>> {
-    package
-        .root_record(TABLE, ROOT)?
-        .table("Activity")?
-        .list("DefaultMiniStoryData")
-}
+const DETAILS: &str = "DefaultMiniStoryData";
 
 fn detail_rows(package: &Package) -> impl Iterator<Item = Record<'_>> {
-    details(package).into_iter().flat_map(List::records)
+    detail_list(package, DETAILS).into_iter().flat_map(List::records)
 }
 
 fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    details(package)?.find_by_str("Key", id)?.table("Value")
-}
-
-fn activity_type<'a>(package: &'a Package, basic: &Record<'_>) -> Option<&'a str> {
-    package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)
-}
-
-fn in_window(basic: &Record<'_>, end_key: &str, now: i64) -> bool {
-    matches!((basic.i64("StartTime"), basic.i64(end_key)),
-        (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
+    first_detail(package, DETAILS, id)
 }
 
 fn reward_window(package: &Package, id: &str) -> Option<std::ops::RangeInclusive<i64>> {
-    let basic = package.record(TABLE, "BasicInfo", id)?;
-    let start = basic.i64("StartTime")?;
-    if start <= 0 || package.enum_name(DISPLAY_TYPE, basic.i64("DisplayType")?) != Some(TYPE) {
+    let basic = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
+    if package.enum_name(DISPLAY_TYPE, basic.i64("DisplayType")?) != Some(TYPE) {
         return None;
     }
-    Some(start..=basic.i64("RewardEndTime")?)
+    ActivityPeriod::Claim.positive_range(basic)
 }
 
 pub(crate) fn reward_open(package: &Package, id: &str, now: i64) -> bool {
     reward_window(package, id).is_some_and(|window| window.contains(&now))
 }
 
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or(0)
-        >= 2
-}
-
 pub fn has_open_rewards(package: &Package, now: i64) -> bool {
     struct RewardWindows(Vec<std::ops::RangeInclusive<i64>>);
     let windows = package.cached_projection(|| {
-        let ids = legacy::ACTIVITY_IDS.into_iter().chain(detail_rows(package).filter_map(|row| row.str("Key")));
+        let ids = LEGACY_IDS.into_iter().chain(detail_rows(package).filter_map(|row| row.str("Key")));
         RewardWindows(ids.filter_map(|id| reward_window(package, id)).collect())
     });
     windows.0.iter().any(|window| window.contains(&now))
-}
-
-fn modern_basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let basic = package.record(TABLE, "BasicInfo", id)?;
-    (activity_type(package, &basic) == Some(TYPE)).then_some(basic)
-}
-
-fn stage_activity(stage: &str) -> Option<&str> {
-    let (id, _) = stage.split_once('_')?;
-    id.starts_with("act").then_some(id)
-}
-
-pub fn stage_belongs(package: &Package, stage: &str) -> bool {
-    stage_activity(stage).is_some_and(|id| modern_basic(package, id).is_some())
-        || legacy::stage_gate(package, stage, 0).is_some()
-}
-
-pub(crate) fn stage_gate(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if let Some(open) = legacy::stage_gate(package, stage, now) {
-        return Some(open);
-    }
-    let basic = modern_basic(package, stage_activity(stage)?)?;
-    Some(in_window(&basic, "EndTime", now) && stage_in_window(package, stage, now))
-}
-
-fn stage_in_window(package: &Package, stage: &str, now: i64) -> bool {
-    package
-        .record(
-            STAGE_TABLE,
-            STAGE_VALID_INFO_CONTAINER,
-            stage,
-        )
-        .is_none_or(|window| {
-            window.i64("StartTs").is_none_or(|start| now >= start)
-                && window.i64("EndTs").is_none_or(|end| end <= 0 || now <= end)
-        })
 }
 
 fn favor_fallback(id: &str) -> &'static [&'static str] {
@@ -186,7 +131,7 @@ pub(crate) fn prepare_shop(
     if basic.str("TemplateShopId") != Some(shop) {
         return Ok(None);
     }
-    if !entered(state) || !in_window(&basic, "RewardEndTime", now) {
+    if !entered(state) || !ActivityPeriod::Claim.contains_with_positive_start(basic, now) {
         return Ok(Some(false));
     }
     let token = detail(package, id)
@@ -230,7 +175,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         let Some(basic) = modern_basic(package, id) else {
             continue;
         };
-        if !in_window(&basic, "RewardEndTime", now) {
+        if !ActivityPeriod::Claim.contains_with_positive_start(basic, now) {
             continue;
         }
         if let (Some(shop), Some(data)) = (basic.str("TemplateShopId"), row.table("Value")) {
@@ -243,7 +188,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                 }
             }
         }
-        if in_window(&basic, "EndTime", now) {
+        if ActivityPeriod::Play.contains_with_positive_start(basic, now) {
             seed_stages(state, package, id, now)?;
         }
     }
@@ -325,7 +270,7 @@ pub(crate) fn adjust_drops(
         let Some(basic) = modern_basic(package, id) else {
             continue;
         };
-        if !in_window(&basic, "EndTime", started_at) {
+        if !ActivityPeriod::Play.contains_with_positive_start(basic, started_at) {
             continue;
         }
         let Some(data) = row.table("Value") else {
@@ -386,7 +331,7 @@ pub(crate) fn battle_favor<'a>(
         let Some(data) = row.table("Value") else {
             continue;
         };
-        if in_window(&basic, "EndTime", now)
+        if ActivityPeriod::Play.contains_with_positive_start(basic, now)
             && (stage_activity(stage) == Some(id)
                 || (!stage.starts_with("hard_")
                     && data.list("ExtraDropZoneList").is_some_and(|zones| {

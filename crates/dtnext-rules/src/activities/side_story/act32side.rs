@@ -108,7 +108,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     if rewarding(package, now) && unlocked(state) {
         sync_currency(state, package, now)?;
         battle::seed_stage_entries(state, package, now)?;
-        crate::mission::refresh_act32side_missions(state, package, now)?;
+        crate::activities::missions::refresh_act32side_missions(state, package, now)?;
         refresh_traps(state, package, now)?;
     }
     Ok(())

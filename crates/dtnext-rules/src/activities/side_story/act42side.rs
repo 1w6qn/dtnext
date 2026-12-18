@@ -4,6 +4,7 @@ pub(crate) mod content;
 pub(crate) mod economy;
 mod objectives;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
@@ -226,7 +227,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     if let Some(id) = content::edition_at(package, now, true) {
         let activity = content::load(package, id)?;
         refresh_entry(state, id, &activity, now)?;
-        crate::mission::refresh_gunsmith_missions(state, package, now)?;
+        crate::activities::missions::refresh_gunsmith_missions(state, package, now)?;
     }
     Ok(())
 }
@@ -318,7 +319,7 @@ pub fn apply(
                     if !unlocked.is_empty() {
                         outcome.push.push(json!({"path": "act42sideUnlock", "payload": {"actId": id, "unlockList": unlocked}}));
                     }
-                    crate::medal_progress::settle_gunsmith_medals(state, package, now)?;
+                    state.settle_activity_medals(package, now, ActivityScope::Gunsmith)?;
                 }
                 _ => return Err(RuleError::bad_request("工坊订单目标尚未完成")),
             }
@@ -392,7 +393,7 @@ impl<'a> Battle<'a> {
             }
         }
         if let Some(id) = self.edition {
-            crate::mission::record_gunsmith_battle(state, package, id, battle.stage, battle.rank)?;
+            crate::activities::missions::record_gunsmith_battle(state, package, id, battle.stage, battle.rank)?;
         }
         Ok(())
     }

@@ -33,11 +33,12 @@ use dtnext_rules_core::mission::{
     meta_from_record, meta_of, mission_refresh_index, param_at,
     period_rewards_for_group, periodic_predecessor, progress_entries, progress_full,
     saved_value, set_node, state_of, state_path, target_of, write_node,
-    MissionRefreshIndex, MissionTarget, RewardPeriod, SubGroup, ACTIVITY_MISSION_TYPE,
+    MissionRefreshIndex, MissionTarget, RewardPeriod, SubGroup,
     LAST_REFRESH_PATH, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE, WEEKLY_MISSION_TYPE,
 };
-pub use battle::{BattleMissionCtx, on_cost_ap};
-pub(crate) use battle::{advance_battle, advance_stage, battle_stat_count};
+pub use battle::on_cost_ap;
+use dtnext_rules_core::mission::{BattleMissionCtx, ensure_group_marker};
+pub(crate) use battle::{advance_battle, advance_stage};
 pub(crate) use claims::{can_confirm, confirm_group, confirm_standard, exchange_rewards};
 use evaluation::diy_comfort_value;
 pub(crate) use evaluation::evaluate_value;
@@ -82,14 +83,6 @@ pub struct MissionOutcome {
     /// ConfirmMissionGroupResponse.items（MissionGroupRewards），保留实际干员获取结果。
     pub group_rewards: Vec<Value>,
     pub changed: bool,
-}
-
-pub(crate) fn ensure_group_marker(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
-    let path = ["mission", "missionGroups", id];
-    if !state.contains(&path) {
-        state.set_i64(&path, 0)?;
-    }
-    Ok(())
 }
 
 fn group_tasks_claimed(state: &mut PlayerState, pkg: &Package, group: &GroupDef) -> bool {
@@ -724,48 +717,4 @@ fn unlock_ready_missions(
 /// 进度按「单场最大值」而不是累加的模板。
 fn max_only_template(template: &str) -> bool {
     matches!(template, "StageWithEnemyKill" | "BattleWithEnemyKill")
-}
-
-/// 更新自动领奖任务，返回本次是否首次达到领奖条件。
-pub(crate) fn advance_auto_activity_mission(
-    state: &mut PlayerState,
-    pkg: &Package,
-    group: &GroupDef,
-    meta: &MissionDef,
-    target: i64,
-    delta: i64,
-) -> Result<bool, RuleError> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !group_unlocked(state, group)
-        || !conditions_met(state, pkg, meta)
-    {
-        return Ok(false);
-    }
-    let saved = saved_value(state, meta);
-    let value = saved.max(0).saturating_add(delta);
-    let complete = delta > 0 && value >= target;
-    let node_state = if complete {
-        MISSION_STATE_CLAIMED
-    } else {
-        MISSION_STATE_ACTIVE
-    };
-    write_node(state, meta, node_state, target, value)?;
-    Ok(complete)
-}
-
-pub(crate) fn complete_rewardless_activity_group(
-    state: &mut PlayerState,
-    group_id: &str,
-    group: &GroupDef,
-) -> Result<(), RuleError> {
-    if group.rewards.is_empty()
-        && !group.mission_ids.is_empty()
-        && group
-            .mission_ids
-            .iter()
-            .all(|id| state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED)
-    {
-        state.set_i64(&["mission", "missionGroups", group_id], 1)?;
-    }
-    Ok(())
 }

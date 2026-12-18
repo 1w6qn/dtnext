@@ -1,6 +1,7 @@
 //! 普通开战的活动资格、费用和凭证。各阶段由开战入口穿插在通用校验与扣费之间。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Value};
@@ -75,7 +76,7 @@ impl Entry {
             crate::act9d0::retro_stage(package, requested, now)
                 .then(|| crate::act9d0::retro_id(package, requested, now))
                 .flatten()
-                .filter(|id| crate::retro::flag(state, &["retro", "block", id, "open"]))
+                .filter(|id| retro::block_open(state, id))
                 .and_then(|_| package.record(RETRO_TABLE, RETRO_STAGE_LIST, requested))
                 .map(|row| (stage_from_record(package, requested, &row, now), None))
         } else if crate::act17side::is_stage(requested) {

@@ -7,8 +7,9 @@
 //!   已领（兼容数字与布尔标记）幂等；
 //! - getRetroPassReward：按原生待领权限、关联复刻与活动时间校验；缺失权威奖励内容时保留权限。
 use dtnext_data::Package;
+use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
-use dtnext_rules_core::tables::{ITEM_CLASS, ITEM_TABLE};
+use dtnext_rules_core::tables::{ITEM_CLASS, ITEM_TABLE, RETRO_ACT_LIST};
 use dtnext_rules_core::item::item_type_name;
 use dtnext_state::PlayerState;
 
@@ -20,8 +21,6 @@ pub use dtnext_rules_core::tables::RETRO_TABLE;
 pub use dtnext_rules_core::tables::RETRO_ROOT_CLASS;
 /// 轨迹奖励容器字段。
 pub const RETRO_TRAIL_LIST: &str = "RetroTrailList";
-/// 官方回溯块容器。
-const RETRO_ACT_LIST: &str = "RetroActList";
 
 const DEFAULT_UNLOCK_COST: i64 = 1;
 
@@ -48,11 +47,7 @@ pub fn unlock_retro_block(
     now: i64,
     retro_id: &str,
 ) -> Result<RetroUnlockOutcome, RuleError> {
-    let available = package
-        .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
-        .and_then(|record| record.i64("StartTime"))
-        .is_some_and(|start| start > 0 && now >= start);
-    if !available
+    if !archive_open(package, retro_id, now)
         || crate::mainss::is_permanent_block(package, retro_id)
         || !state.contains(&["retro", "block", retro_id])
         || (retro_id == crate::act25side::content::RETRO
@@ -76,7 +71,7 @@ pub fn unlock_retro_block(
     if retro_id == crate::act46side::battle::RETRO {
         crate::act46side::refresh(state, package, now, None)?;
     }
-    let open = flag(state, &["retro", "block", retro_id, "open"]);
+    let open = block_open(state, retro_id);
     let coin = state.get_i64(&["retro", "coin"]).unwrap_or(0);
     if open {
         return Ok(RetroUnlockOutcome {
@@ -128,15 +123,6 @@ pub fn unlock_retro_block(
         unlocked: true,
         coin: left,
     })
-}
-
-/// 官方 DTO 的 bool 在旧档中也可能以 0/1 保存；读取两种形态以免重复扣费或发奖。
-pub(crate) fn flag(state: &mut PlayerState, path: &[&str]) -> bool {
-    match state.get(path) {
-        Some(serde_json::Value::Bool(value)) => value,
-        Some(serde_json::Value::Number(value)) => value.as_i64().is_some_and(|value| value != 0),
-        _ => false,
-    }
 }
 
 /// 官方 StageList 中 NORMAL 最高 3 星、FOUR_STAR 最高 1 星；失败过的 PLAYED=1 不计星。
@@ -380,7 +366,7 @@ pub fn retro_trail_reward(
         ]
         .iter()
         .any(|start| !start.is_some_and(|start| start > 0 && now >= start))
-        || !flag(state, &["retro", "block", retro_id, "open"])
+        || !block_open(state, retro_id)
     {
         return Ok(RetroTrailRewardOutcome::default());
     }
@@ -421,13 +407,5 @@ pub fn retro_trail_reward(
     Ok(outcome)
 }
 
-/// 历史复刻通关奖励补领；不是 battle pass，rewardPerm 也不是已领奖记录。
-pub fn retro_pass_reward(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    retro_id: &str,
-    activity_id: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
-    crate::retro_pass::retro_pass_reward(state, package, now, retro_id, activity_id)
-}
+/// 历史复刻通关奖励补领，rewardPerm 记录尚未消费的领取权限。
+pub use super::retro_pass::retro_pass_reward;

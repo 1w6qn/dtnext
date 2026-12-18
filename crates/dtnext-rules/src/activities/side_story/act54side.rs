@@ -9,7 +9,7 @@ use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
-use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
+use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -362,7 +362,7 @@ pub fn refresh_compiled(
     }
     let mut update = save(state, previous, progress, events)?;
     WALLET.credit(state, 0)?;
-    crate::mission::refresh_act54side_missions(state, package, now)?;
+    crate::activities::missions::refresh_act54side_missions(state, package, now)?;
     update.changed = before != state.version();
     Ok(update)
 }

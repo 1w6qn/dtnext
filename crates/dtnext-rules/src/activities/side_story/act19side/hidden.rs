@@ -5,7 +5,7 @@ use dtnext_rules_core::medal::stat_number;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::mission::activity_battle_event_count;
+use crate::activities::missions::activity_battle_event_count;
 use crate::RuleError;
 
 const DV_S1: &str = "act19side_s01";

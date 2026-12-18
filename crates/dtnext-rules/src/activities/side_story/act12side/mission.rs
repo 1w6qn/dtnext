@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::content;
 use crate::RuleError;
-use crate::mission::{advance_auto_activity_mission, complete_rewardless_activity_group};
+use dtnext_rules_core::mission::{advance_auto_activity_mission, complete_rewardless_activity_group};
 
 const ORIGINAL_POINTS: &str = "act12side_point_cmemomedal";
 const RERUN_POINTS: &str = "act12side_point_cmemomedal_rep_1";

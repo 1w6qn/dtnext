@@ -1,6 +1,7 @@
 //! 玛莉娅·临光的两期活动，共用关卡进度，各自保存新闻与证券。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
@@ -96,7 +97,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     }
     if let Some(detail) = detail(package, id) {
         refresh_state(state, package, now, id, detail)?;
-        crate::mission::refresh_act13d5_missions(state, package, now)?;
+        crate::activities::missions::refresh_act13d5_missions(state, package, now)?;
     }
     Ok(())
 }
@@ -149,7 +150,7 @@ pub(crate) fn player_stage_open(
     !stage.starts_with("act13d5_")
         || (unlocked(state)
             && (!retro_stage(package, stage, now)
-                || crate::retro::flag(state, &["retro", "block", RETRO, "open"])))
+                || retro::block_open(state, RETRO)))
 }
 
 fn is_securities(id: &str) -> bool {

@@ -40,13 +40,7 @@ pub(super) fn evaluate(
                 return None;
             }
             if list.halfidle {
-                if !crate::halfidle::missions::active(state, pkg, now) {
-                    return None;
-                }
-                let target = param_num(param, 2, wanted.len() as i64);
-                let saved = crate::halfidle::missions::Progress::read(state);
-                let progress = wanted.iter().filter(|id| saved.killed_boss(id)).count() as i64;
-                return Some(Derived::Progress { progress, target });
+                return ctx.editions.halfidle_stages(state, wanted, param);
             }
             // 活动关卡章：官服只在活动期间按「通关事件」累加（活动结束后复刻/重打不再推进），
             // 存档里 `dungeon.stages` 是历史累计状态，回算会把活动结束后的通关也补上
@@ -68,17 +62,6 @@ pub(super) fn evaluate(
                 .iter()
                 .filter(|id| stages.get(id.as_str()).copied().unwrap_or(0) >= need)
                 .count() as i64;
-            Some(Derived::Progress { progress, target })
-        }
-        "Act1HalfidleUpgradeChar" => {
-            if param.first().map(String::as_str) != Some(crate::halfidle::ID)
-                || !crate::halfidle::missions::active(state, pkg, now)
-            {
-                return None;
-            }
-            let target = param.get(1)?.parse::<i64>().ok()?;
-            let phase = param.get(3)?.parse::<i64>().ok()?;
-            let progress = crate::halfidle::missions::Progress::read(state).elite_count(phase);
             Some(Derived::Progress { progress, target })
         }
         "PassStoryStageSome" => {
@@ -232,101 +215,6 @@ pub(super) fn evaluate(
                 .count() as i64;
             Some(Derived::Progress { progress, target: ids.len() as i64 })
         }
-        crate::act35side::MEDAL_TEMPLATE => Some(Derived::Progress {
-            progress: crate::act35side::cleared_courses(state, pkg, param.first()?)?,
-            target: param_num(param, 1, 0),
-        }),
-        activity::act44side::MEDAL_TEMPLATE => {
-            let target = param_num(param, 1, 0);
-            let id = param.first()?;
-            let (progress, target) = if id == crate::multiplay_verify2::ID {
-                crate::mission::multiplay_verify2_medal_progress(state, pkg, now, template, param)?
-            } else if crate::act27side::is_activity(id) {
-                crate::act27side::medal_progress(state, pkg, now, target)?
-            } else {
-                crate::act44side::medal_progress(state, pkg, now, id, target)?
-            };
-            (target > 0).then_some(Derived::Progress { progress, target })
-        }
-        activity::act42side::MEDAL_TEMPLATE => Some(Derived::Progress {
-            progress: crate::act42side::medal_progress(state, pkg, now)?,
-            target: param_num(param, 1, 0),
-        }),
-        crate::act13d5::MEDAL_TEMPLATE => Some(Derived::Progress {
-            progress: crate::act9d0::read_count(state, pkg, param.first()?)?,
-            target: param_num(param, 1, 0),
-        }),
-        ARKODC_VAR_MEDAL => {
-            let topic = param.first().filter(|topic| !topic.is_empty())?;
-            let variable = param.get(1).filter(|variable| !variable.is_empty())?;
-            let target = param_num(param, 2, 0);
-            let progress = state.get_i64(&["arkodc", "topics", topic, "varSeqs", variable])?;
-            (target > 0).then_some(Derived::Progress { progress, target })
-        }
-        "Act1ArcadeCollectAllBadge" => {
-            crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
-        }
-        dtnext_rules_core::medal::FOOTBALL_TEMPLATE => {
-            let activity = param.first()?;
-            let target = param.get(1)?.parse::<i64>().ok()?;
-            let net = param.get(2)?.parse::<i64>().ok()?;
-            if target <= 0 || net <= 0 {
-                return None;
-            }
-            let progress = crate::football::medal_progress(state, pkg, activity, net, param.get(3)?)?;
-            Some(Derived::Progress { progress, target })
-        }
-        "ActivityEnemyDuelRank" => {
-            let activity = param.first()?;
-            let limit = param.get(1)?.parse::<i64>().ok()?;
-            let target = param.get(2)?.parse::<i64>().ok()?;
-            let progress = crate::enemy_duel::rank_progress(state, activity, limit)?;
-            (target > 0).then_some(Derived::Progress { progress, target })
-        }
-        crate::act55side::MEDAL_ALL => {
-            crate::act55side::completed_all(state, pkg, param.first()?).map(Derived::Flag)
-        }
-        crate::act55side::MEDAL_SCORE => {
-            let score = crate::act55side::high_score(state, param.first()?, param.get(1)?)?;
-            let target = param.get(2)?.parse::<i64>().ok()?;
-            Some(Derived::Flag(score >= target))
-        }
-        crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY => {
-            let id = param.first()?.as_str();
-            let target = param.get(1)?.parse::<i64>().ok()?;
-            let progress = if template == crate::act29side::MEDAL_FORMS {
-                crate::act29side::discovered_forms(state, pkg, id)?
-            } else {
-                crate::act29side::daily_completed(state, id)
-                    .max(crate::mission::saved_tuning_completions(state, pkg, id))
-            };
-            (target > 0).then_some(Derived::Progress { progress, target })
-        }
-        "ActivityCostAgenda" => {
-            let configured = param.first()?.as_str();
-            let id = crate::act13side::reward_period_id(pkg, now)?;
-            if !matches!(configured, crate::act13side::ORIGINAL | crate::act13side::RERUN) {
-                return None;
-            }
-            let target = if id == crate::act13side::ORIGINAL {
-                50
-            } else {
-                param.get(1)?.parse::<i64>().ok()?
-            };
-            let progress = crate::act13side::agenda_spent(state, id)
-                .max(crate::act13side::agenda_spent(state, crate::act13side::ORIGINAL));
-            Some(Derived::Progress { progress, target })
-        }
-        "ActivityReachPrestigeLevel" => {
-            let configured = param.first()?.as_str();
-            let id = crate::act13side::reward_period_id(pkg, now)?;
-            if !matches!(configured, crate::act13side::ORIGINAL | crate::act13side::RERUN) {
-                return None;
-            }
-            let target = param.get(1)?.parse::<i64>().ok()?;
-            let progress = crate::act13side::prestige_count(state, pkg, id, param.get(2)?)?;
-            Some(Derived::Progress { progress, target })
-        }
         "GotItemBeforeTime" => {
             // param = [数量, 物品 id, 截止时间戳]：在截止时间之前获得该物品。
             // 数量目前恒为 1（活动赠品/时装/家具/头像），>1 的语义无法还原，交给存档原值。
@@ -426,8 +314,6 @@ pub(super) fn evaluate(
             // param = [不同配方种数目标, 配方族]；旧次数 counter 不能当作去重配方数。
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 0, 0))
         }
-        "ActivityCoinCost" => consumption::evaluate(pkg, ctx, state, param, now),
-        _ => evaluate_progress(pkg, ctx, state, template, param, now)
-            .map(|(progress, target)| Derived::Progress { progress, target }),
+        _ => evaluate_progress(pkg, ctx, state, template, param, now),
     }
 }

@@ -237,6 +237,6 @@ pub(crate) fn finish_battle(
     rewards.regular = grant_rewards(state, Some(package), battle.now, &regular)?;
     rewards.first = grant_rewards(state, Some(package), battle.now, &first)?;
     rewards.meal = grant_rewards(state, Some(package), battle.now, &meal)?;
-    crate::mission::record_act24side_battle(state, package, battle)?;
+    crate::activities::missions::record_act24side_battle(state, package, battle)?;
     Ok(rewards)
 }

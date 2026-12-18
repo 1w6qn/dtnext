@@ -1,4 +1,5 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::reward::{replicate_furniture, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
@@ -55,7 +56,7 @@ pub(crate) fn player_stage_open(
 }
 
 pub fn retro_open(state: &mut PlayerState) -> bool {
-    crate::retro::flag(state, &["retro", "block", RETRO, "open"])
+    retro::block_open(state, RETRO)
 }
 
 pub(crate) fn seed_stage_entries(
@@ -106,7 +107,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         if let Some(token) = detail(package, id).and_then(|row| row.str("MileStoneTokenId")) {
             init_points(state, id, token)?;
         }
-        crate::mission::refresh_act5d0(state, package, now)?;
+        crate::activities::missions::refresh_act5d0(state, package, now)?;
     }
     Ok(())
 }

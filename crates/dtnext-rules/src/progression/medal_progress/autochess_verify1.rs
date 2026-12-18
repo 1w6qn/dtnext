@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::RuleError;
 
 use super::{
-    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, ensure_medal_entry, entry_done, in_activity_window,
+    ensure_medal_entry, entry_done, activity_medals,
     mark_pending_finished, medal_defs, param_num, saved_progress, saved_target,
     settle_collection_defs,
 };
@@ -22,14 +22,7 @@ pub(crate) fn record_autochess_verify1_medals(
     if promotions <= 0 && cleared_mode.is_none() {
         return Ok(Vec::new());
     }
-    let Some(activity) = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ACTIVITY) else {
-        return Ok(Vec::new());
-    };
-    let window = (
-        activity.i64("StartTime").unwrap_or(0),
-        activity.i64("EndTime").unwrap_or(0),
-    );
-    if !in_activity_window(window, now) {
+    if !activity_medals::event_open(pkg, ACTIVITY, now) {
         return Ok(Vec::new());
     }
 

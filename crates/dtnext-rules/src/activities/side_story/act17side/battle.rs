@@ -90,7 +90,7 @@ impl<'a> Setup<'a> {
         for inst in dtnext_rules_core::squad::squad_inst_ids(squad) {
             let inst = inst.to_string();
             let points = battle_favor(state, self.group, &inst, gain);
-            crate::progression::favor::add_points(state, Some(package), &inst, points, cap)?;
+            dtnext_rules_core::favor::add_points(state, Some(package), &inst, points, cap)?;
         }
         Ok(())
     }
@@ -120,11 +120,11 @@ impl<'a> Setup<'a> {
             .filter(|item| compass_group(&item.id) == Some(self.group))
             .map(|item| item.count)
             .sum();
-        crate::mission::on_deepsea_battle_finish(
+        crate::activities::missions::on_deepsea_battle_finish(
             state,
             package,
             battle.now,
-            &crate::mission::DeepSeaBattleMissionCtx {
+            &crate::activities::missions::DeepSeaBattleMissionCtx {
                 activity_id: group.id,
                 stage_id: battle.stage,
                 complete_state: battle.rank,

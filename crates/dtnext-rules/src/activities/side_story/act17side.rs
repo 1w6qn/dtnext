@@ -3,6 +3,7 @@
 pub(crate) mod battle;
 mod content;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -446,7 +447,7 @@ pub(crate) fn medal_treasure_count(
 
 fn mission_ready(state: &mut PlayerState, package: &Package, group: &Group<'_>, id: &str) -> bool {
     group.mission(id).is_some()
-        && crate::mission::deepsea_mission_ready(state, package, group.id, id)
+        && crate::activities::missions::deepsea_mission_ready(state, package, group.id, id)
 }
 
 fn missions_ready(
@@ -605,7 +606,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     let Some(group) = current_group(state, package, now)? else {
         return Ok(());
     };
-    crate::mission::refresh_deepsea_missions(state, package, now, group.id)?;
+    crate::activities::missions::refresh_deepsea_missions(state, package, now, group.id)?;
     refresh_group(state, package, &group, now)
 }
 
@@ -829,7 +830,7 @@ fn open_treasure(
     }
     let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
     for item in &granted.items {
-        crate::mission::on_deepsea_coin_gain(state, package, now, group.id, &item.id, item.count)?;
+        crate::activities::missions::on_deepsea_coin_gain(state, package, now, group.id, &item.id, item.count)?;
     }
     advance(state, "treasures", treasure.id, READ)?;
     complete_node(state, node)?;
@@ -992,7 +993,7 @@ pub fn apply(
     }
     refresh_group(state, package, &group, now)?;
     if advances_medals && available(state, &group, now, false) && group.id != RETRO {
-        crate::medal_progress::settle_deepsea_medals(state, package, now)?;
+        state.settle_activity_medals(package, now, ActivityScope::DeepSea)?;
     }
     Ok(outcome)
 }

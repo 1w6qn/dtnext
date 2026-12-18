@@ -2,7 +2,7 @@ use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
-use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
+use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{json, Value};
 
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};

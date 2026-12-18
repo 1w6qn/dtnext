@@ -61,31 +61,9 @@ pub(crate) fn advance_stage(
     Ok(touched)
 }
 
-/// 战斗任务结算所需的 battleStart 凭证与战报数据。
-#[derive(Debug, Clone, Default)]
-pub struct BattleMissionCtx {
-    pub stage_id: String,
-    pub complete_state: i64,
-    pub kills: i64,
-    pub is_practice: bool,
-    pub is_replay: bool,
-    pub assist_friend: bool,
-    pub auto_replay_cancelled: bool,
-    pub campaign: bool,
-    pub complete_times: i64,
-}
-
 /// 战斗开战事件：消耗理智类任务（CostAp 分支 0，按实际扣除理智累加）。
 pub fn on_cost_ap(state: &mut PlayerState, pkg: &Package, ap: i64) -> Result<usize, RuleError> {
     add_progress(state, pkg, "CostAp", ap)
-}
-
-pub(crate) fn battle_stat_count(value: &Value) -> i64 {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .unwrap_or(0)
-        .max(0)
 }
 
 pub(crate) fn advance_battle(

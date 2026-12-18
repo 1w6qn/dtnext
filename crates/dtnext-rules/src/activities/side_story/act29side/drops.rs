@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -72,7 +73,7 @@ pub(crate) fn player_stage_open(
     !stage_belongs(stage)
         || (crate::activities::shared::sidestory::stage_cleared(state, ENTRY_STAGE)
             && (!retro_stage(package, stage, now)
-                || crate::retro::flag(state, &["retro", "block", RETRO, "open"])))
+                || retro::block_open(state, RETRO)))
 }
 
 pub(crate) fn seed_stage_entries(

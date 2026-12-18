@@ -8,6 +8,7 @@ mod rewards;
 
 pub use battle::{stage_belongs, TRAP_DOMAIN};
 
+use crate::activities::shared::medals::ActivityMedals;
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
@@ -90,7 +91,7 @@ pub fn refresh(
     }
     let opened = refresh_activity(state, &activity, now, cleared_stage.is_none())?;
     currency::sync(state, id)?;
-    crate::mission::refresh_act46side_missions(state, package, now)?;
+    crate::activities::missions::refresh_act46side_missions(state, package, now)?;
     Ok(opened.then_some(activity.id))
 }
 
@@ -283,7 +284,7 @@ fn settle(
     };
     state.set_value(&path, json!({"state": if passed { PASSED } else { old_status }, "highScore": old_high.max(score)}))?;
     if passed {
-        crate::medal_progress::record_rebuild_clear(state, package, now, &activity.id)?;
+        state.record_rebuild_clear(package, now, &activity.id)?;
     }
     let resources = run
         .map(|run| run.resources)

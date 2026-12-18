@@ -9,7 +9,8 @@ use super::{
     response_field, write_activity,
 };
 use crate::grant::grant_rewards_with_chars;
-use crate::{RuleError, gallery, random};
+use crate::{RuleError, random};
+use crate::grant::gallery;
 
 const PRAY: &str = "PRAY_ONLY";
 const UNIQUE: &str = "UNIQUE_ONLY";
@@ -203,7 +204,7 @@ fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
         return state.get_i64(&["status", field]).unwrap_or(0) > 0;
     }
     match item_type {
-        "CHAR" => crate::special_operator::owned_instance(state, id).is_some(),
+        "CHAR" => dtnext_rules_core::special_operator::owned_instance(state, id).is_some(),
         "FURN" => {
             state
                 .get_i64(&["building", "furniture", id, "count"])

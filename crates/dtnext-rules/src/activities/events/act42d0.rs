@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::activities::shared::medals::{Act42D0Battle, ActivityMedals};
 use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -334,13 +335,14 @@ pub fn finish(
         )?;
     }
     let completed = challenge::completed_stages(state, activity);
-    let medals = crate::medal_progress::settle_act42d0_medals(
-        state,
+    let medals = state.settle_challenge_medals(
         package,
         now,
-        activity.id,
-        completed,
-        passed && battle.has_assist,
+        Act42D0Battle {
+            activity_id: activity.id,
+            completed_challenges: completed,
+            assist_pass: passed && battle.has_assist,
+        },
     )?;
     if !medals.is_empty() {
         outcome
@@ -410,6 +412,6 @@ pub fn claim(
     let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
     state.set_value(&got_path, Value::Array(got))?;
     let medals =
-        crate::medal_progress::settle_act42d0_claim_medals(state, package, now, activity_id)?;
+        state.settle_ungrouped_medals(package, now, activity_id)?;
     Ok(Claim { items, medals })
 }

@@ -137,7 +137,7 @@ impl<'a> Battle<'a> {
             drops.furniture.extend(rolled.furniture);
         }
         if outcome.first_clear && activities.shared == SharedStage::Retro {
-            crate::retro_pass::record_clear(state, package, &stage.stage_id, started_at)?;
+            crate::act9d0::retro_pass::record_clear(state, package, &stage.stage_id, started_at)?;
         }
         if let Some(settlement) = &activities.interlock {
             settlement.rewards(victory_state, &mut drops.first, &mut drops.unusual);

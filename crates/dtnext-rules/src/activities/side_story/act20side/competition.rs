@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::mission::{record_act20side, Act20sideEvent};
+use crate::activities::missions::{record_act20side, Act20sideEvent};
 use crate::RuleError;
 
 use super::{

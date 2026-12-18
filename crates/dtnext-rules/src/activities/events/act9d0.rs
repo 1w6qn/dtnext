@@ -1,9 +1,11 @@
 //! 别传共用活动外壳。关卡进度跨期继承，活动任务、钱包和活动进度按期保存。
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
@@ -19,6 +21,8 @@ use crate::{RewardBundle, RuleError};
 
 pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, entered, rewarding, token};
 use dtnext_rules_core::activity::act9d0::{DETAILS, MAIN_ENTRY, basic};
+
+pub(crate) mod retro_pass;
 
 const FIRST_CLEAR: &str = include_str!("../../../../../data/act9d0/first-clear.json");
 const NORMAL_COIN: &str = include_str!("../../../../../data/act9d0/normal-coin.json");
@@ -118,7 +122,7 @@ pub fn read_news(
     }
     state.set_value(&path, Value::Object(saved))?;
     if crate::act13d5::is_edition(id) {
-        crate::medal_progress::settle_casimir_progress_medals(state, package, now)?;
+        state.settle_activity_medals(package, now, ActivityScope::CasimirProgress)?;
     }
     Ok(())
 }
@@ -253,11 +257,7 @@ pub(crate) fn retro_id<'a>(package: &'a Package, stage: &str, now: i64) -> Optio
         return None;
     }
     let id = linked_retro(package, stage)?;
-    let retro = package.record(RETRO_TABLE, RETRO_ACT_LIST, id)?;
-    retro
-        .i64("StartTime")
-        .filter(|&start| start > 0 && now >= start)?;
-    Some(id)
+    retro::archive_open(package, id, now).then_some(id)
 }
 
 // 专属玩法也会沿用首开的关卡 ID。只认常驻表关联的活动，并按当前期次校验
@@ -393,7 +393,7 @@ pub(crate) fn player_stage_open(
     }
     retro_stage(package, stage, now)
         && retro_id(package, stage, now)
-            .is_some_and(|id| crate::retro::flag(state, &["retro", "block", id, "open"]))
+            .is_some_and(|id| retro::block_open(state, id))
 }
 
 fn favor_chars<'a>(id: &str, detail: Record<'a>, now: i64) -> Vec<&'a str> {
@@ -562,8 +562,8 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     }
     if opened {
         seed_stages(state, package, now)?;
-        crate::mission::refresh_act9d0_missions(state, package, now)?;
-        crate::retro_pass::refresh_permissions(state, package, now)?;
+        crate::activities::missions::refresh_act9d0_missions(state, package, now)?;
+        retro_pass::refresh_permissions(state, package, now)?;
     }
     Ok(())
 }

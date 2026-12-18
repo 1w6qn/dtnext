@@ -1,6 +1,7 @@
 //! 发奖入口。单项发放返回是否入账，批量发放还需按活动和收藏包规则生成响应明细。
 
 mod activity;
+pub(crate) mod gallery;
 mod standard;
 
 use dtnext_data::Package;

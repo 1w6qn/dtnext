@@ -1,5 +1,6 @@
 //! 「孤星」专项调查、技术转化与客户端活动状态。
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -254,7 +255,7 @@ fn save(
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     content::seed_stage_entries(state, package, now)?;
-    crate::mission::refresh_lone_trail(state, package, now)?;
+    crate::activities::missions::refresh_lone_trail(state, package, now)?;
     let Some(edition) = content::edition_at(package, now, true) else {
         return Ok(());
     };
@@ -380,7 +381,7 @@ pub fn execute(
     }
     save(state, edition, data, progress, private)?;
     if claimed {
-        crate::medal_progress::settle_lone_trail_medals(state, package, now)?;
+        state.settle_activity_medals(package, now, ActivityScope::LoneTrail)?;
     }
     Ok(response)
 }

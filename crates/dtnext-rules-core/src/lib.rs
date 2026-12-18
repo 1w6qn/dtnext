@@ -1,6 +1,7 @@
 //! 跨玩法共用的规则类型、内容查询、资源操作与玩家进度结算。
 
 pub mod activity;
+pub mod gallery;
 pub mod backflow;
 pub mod calendar;
 pub mod character;

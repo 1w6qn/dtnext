@@ -3,6 +3,11 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+pub mod april_fool;
+pub mod dyn_act;
+pub mod retro;
+pub mod story_collection;
+pub mod wallet;
 pub mod window;
 pub mod tables;
 pub mod act9d0;

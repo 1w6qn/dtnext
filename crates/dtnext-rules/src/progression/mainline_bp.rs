@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
-use dtnext_rules_core::stage::STAGE_TABLE;
+use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
+use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::mission::{
     activity_missions_for_group, write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
@@ -13,8 +14,6 @@ use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::activity_checkin::require_dyn_act_config;
-use dtnext_rules_core::stage::StandardBattleStage;
 use crate::grant::grant_activity_rewards;
 use crate::mission::{ActivityClaim, MissionOutcome};
 use crate::{GrantedItem, RewardBundle, RuleError};

@@ -6,7 +6,7 @@ use rand::{rngs::StdRng, seq::SliceRandom, Rng};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
-use crate::mission::{record_act20side, Act20sideEvent};
+use crate::activities::missions::{record_act20side, Act20sideEvent};
 use crate::{grant_rewards, RewardBundle, RuleError};
 
 use super::{

@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use super::data::{ACTIVITY_ID, is_regulation_version};
 use super::legacy::{MissionFacts, claimable_node, mission_path, update_missions};
 use super::season::state_path;
-use crate::mission::{complete_rewardless_activity_group, ActivityClaim, MissionOutcome};
+use dtnext_rules_core::mission::complete_rewardless_activity_group;
+use crate::mission::{ActivityClaim, MissionOutcome};
 use crate::{GrantedItem, RuleError};
 
 pub(super) fn refresh(

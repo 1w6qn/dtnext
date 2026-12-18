@@ -3,7 +3,6 @@
 mod action;
 pub mod all_player;
 pub(crate) mod avg_only;
-pub mod dyn_act;
 mod flip_only;
 pub mod float_parade;
 mod grid_gacha;
@@ -18,6 +17,7 @@ pub use action::CheckinAction;
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_ENUM;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT_CLASS, ACTIVITY_ENUM};
 use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
@@ -218,26 +218,6 @@ fn state_object(value: Option<Value>, label: &str) -> Result<Map<String, Value>,
         Some(Value::Object(object)) => Ok(object),
         Some(_) => Err(RuleError::internal(format!("玩家 {label} 存档结构无效"))),
     }
-}
-
-pub(crate) fn require_dyn_act_config(package: &Package, activity_id: &str) -> Result<Value, RuleError> {
-    let root = package
-        .root_record(TABLE, ROOT_CLASS)
-        .ok_or_else(|| RuleError::internal("内容包缺少 ActivityTable"))?;
-    let entry = dict_entry(root, "DynActs", activity_id)
-        .ok_or_else(|| bad_request(format!("活动 {activity_id} 缺少 DynActs 配置")))?;
-    let encoded = entry
-        .table("Value")
-        .and_then(|value| value.str("Base64"))
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 的 DynActs 数据无效")))?;
-    let decoded = dyn_act::decode_dyn_act(encoded);
-    if decoded.as_object().map_or(true, Map::is_empty) {
-        return Err(RuleError::internal(format!(
-            "活动 {activity_id} 的 DynActs 配置无法解析"
-        )));
-    }
-    Ok(decoded)
 }
 
 fn required_field<'a>(value: &'a Value, field: &str) -> Result<&'a Value, RuleError> {

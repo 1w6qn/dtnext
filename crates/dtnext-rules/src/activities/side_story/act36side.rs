@@ -100,7 +100,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             state, package, now, ["act36side_01", "act36side_ex01"], stage_open,
         )?;
     }
-    crate::mission::refresh_act36side_missions(state, package, now)
+    crate::activities::missions::refresh_act36side_missions(state, package, now)
 }
 
 struct Handbook<'a> {

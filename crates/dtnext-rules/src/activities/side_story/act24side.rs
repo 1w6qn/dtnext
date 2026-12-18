@@ -65,7 +65,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                     }
                 }
             }
-            crate::mission::refresh_act24side_missions(state, package, id, now)?;
+            crate::activities::missions::refresh_act24side_missions(state, package, id, now)?;
         }
     }
     Ok(())

@@ -5,6 +5,7 @@ mod content;
 mod progress;
 pub mod workshop;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use crate::activities::shared::sidestory::stage_cleared as passed;
 
 pub use battle::stage_belongs;
@@ -245,7 +246,7 @@ pub fn refresh(
         FireworkProgress::new(state, &activity.id).initialize(&activity.puzzles, now, unlocked)?;
     }
     seed_stage_entries(state, package, now)?;
-    crate::mission::refresh_firework_missions(state, package, now)?;
+    crate::activities::missions::refresh_firework_missions(state, package, now)?;
     if unlocked && workshop::available(state, package, now) {
         if cleared_stage.is_some() {
             return workshop::refresh(state, package);
@@ -383,7 +384,7 @@ pub fn complete_puzzle(
         None,
     )?;
     FireworkProgress::new(state, &activity.id).complete(puzzle)?;
-    crate::medal_progress::settle_firework_medals(state, package, now)?;
+    state.settle_activity_medals(package, now, ActivityScope::Firework)?;
     Ok(granted)
 }
 

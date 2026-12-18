@@ -22,10 +22,10 @@ impl Battle<'_> {
             (outcome.complete_state, outcome.kills, outcome.assist_friend);
         let (enemy_stats, extra_info, total_heal) = battle_stats_payload(report);
         if activities.shared == SharedStage::DefaultActivity {
-            crate::mission::record_default_activity_battle(state, package, mission_ctx)?;
+            crate::activities::missions::record_default_activity_battle(state, package, mission_ctx)?;
         }
         if activities.shared == SharedStage::Act9d0 {
-            crate::mission::record_act9d0_battle(
+            crate::activities::missions::record_act9d0_battle(
                 state,
                 package,
                 started_at,
@@ -57,11 +57,11 @@ impl Battle<'_> {
             )?;
         }
         if let Some(id) = activities.act27_id {
-            crate::mission::record_act27side_battle(
+            crate::activities::missions::record_act27side_battle(
                 state,
                 package,
                 id,
-                &crate::mission::Act27sideBattle {
+                &crate::activities::missions::Act27sideBattle {
                     stage: &stage.stage_id,
                     rank: victory_state,
                     enemy_stats: &enemy_stats,
@@ -87,11 +87,11 @@ impl Battle<'_> {
             )?;
         }
         if crate::act21side::stage_belongs(&stage.stage_id) {
-            crate::mission::record_siracusano_battle(
+            crate::activities::missions::record_siracusano_battle(
                 state,
                 package,
                 started_at,
-                &crate::mission::SiracusanoBattle {
+                &crate::activities::missions::SiracusanoBattle {
                     stage: &stage.stage_id,
                     rank: victory_state,
                     enemy_stats: &enemy_stats,
@@ -102,9 +102,9 @@ impl Battle<'_> {
             )?;
             crate::medal_progress::settle_siracusano_medals(state, package, started_at)?;
         }
-        crate::mission::record_lone_trail_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+        crate::activities::missions::record_lone_trail_battle(state, package, started_at, &stage.stage_id, victory_state)?;
         if crate::act29side::stage_belongs(&stage.stage_id) {
-            crate::mission::record_act29side_battle(
+            crate::activities::missions::record_act29side_battle(
                 state,
                 package,
                 started_at,
@@ -113,14 +113,14 @@ impl Battle<'_> {
                 &extra_info,
             )?;
         }
-        crate::mission::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state)?;
-        crate::mission::record_firework_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+        crate::activities::missions::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+        crate::activities::missions::record_firework_battle(state, package, started_at, &stage.stage_id, victory_state)?;
         if crate::act11d0::stage_belongs(&stage.stage_id) {
-            crate::mission::record_wolumonde_battle(
+            crate::activities::missions::record_wolumonde_battle(
                 state,
                 package,
                 started_at,
-                &crate::mission::WolumondeBattle {
+                &crate::activities::missions::WolumondeBattle {
                     stage: &stage.stage_id,
                     rank: complete_state,
                     kills,

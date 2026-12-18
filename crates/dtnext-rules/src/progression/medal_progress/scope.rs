@@ -1,6 +1,7 @@
 //! 按事件选择本轮参与结算的勋章。
 
 use super::*;
+use activity_medals::ActivityScope;
 
 /// 同一事件内结算指定累计模板及其集齐章，只返回需要推送的勋章 id。
 pub fn settle_event_counter_medals(
@@ -13,16 +14,6 @@ pub fn settle_event_counter_medals(
         return Ok(Vec::new());
     }
     Ok(refresh_medals_inner(state, pkg, now, MedalScope::CounterTemplate(template))?.finished_ids)
-}
-
-/// 铭刻勋章根据已完成的课程集合回算，不属于写累计计数器的事件。
-pub(crate) fn settle_carving_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Carving)?;
-    Ok(())
 }
 
 /// 助战完成事件只结算当前模板与当前赛季，不能顺带回算其它赛季的助战章。
@@ -58,7 +49,7 @@ pub fn settle_activity_coin_medals(
     if shop_id.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(refresh_medals_inner(state, pkg, now, MedalScope::ActivityShop(shop_id))?.finished_ids)
+    Ok(refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Shop(shop_id)))?.finished_ids)
 }
 
 #[derive(Clone, Copy)]
@@ -69,26 +60,8 @@ pub(super) enum MedalScope<'a> {
     CounterTemplate(&'a str),
     CrisisV1(&'a str),
     CrisisV2(&'a str),
-    ActivityShop(&'a str),
+    Activity(ActivityScope<'a>),
     Ids(&'a [&'a str]),
-    ArkOdc(&'a str),
-    Newspaper(&'a str),
-    Firework,
-    Gunsmith,
-    Informant,
-    Act44SideMissions,
-    CasimirProgress,
-    Act13Side,
-    Tuning,
-    Wolumonde,
-    Dossoles,
-    DeepSea,
-    Act19Side,
-    Siracusano,
-    LoneTrail,
-    Carving,
-    Act45SideCharacter,
-    Volcano,
     Rl04Progress,
     Rl02Progress,
     Rl06Ending,
@@ -101,23 +74,14 @@ impl MedalScope<'_> {
     }
 
     pub(super) fn needs_baselines(self) -> bool {
+        if let Self::Activity(scope) = self {
+            return scope.needs_baselines();
+        }
         !matches!(
             self,
             Self::StoryGroup(_)
                 | Self::RecalRuneStage { .. }
                 | Self::Ids(_)
-                | Self::ArkOdc(_)
-                | Self::Newspaper(_)
-                | Self::Firework
-                | Self::Informant
-                | Self::Act44SideMissions
-                | Self::CasimirProgress
-                | Self::Act13Side
-                | Self::Tuning
-                | Self::Dossoles
-                | Self::DeepSea
-                | Self::Volcano
-                | Self::Act45SideCharacter
                 | Self::Rl06Ending
                 | Self::Rl02Progress
         )
@@ -141,41 +105,7 @@ impl MedalScope<'_> {
                     && def.params.get(1).map(String::as_str) == Some(stage)
             }
             Self::Ids(ids) => ids.contains(&def.id.as_str()),
-            Self::ArkOdc(topic) => {
-                def.template == ARKODC_VAR_MEDAL
-                    && def.params.first().is_some_and(|id| id == topic)
-            }
-            Self::Newspaper(activity_id) => {
-                matches!(
-                    def.template.as_str(),
-                    crate::act55side::MEDAL_ALL | crate::act55side::MEDAL_SCORE
-                ) && def.params.first().is_some_and(|id| id == activity_id)
-            }
-            Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE
-                || matches!(def.id.as_str(), "medal_activity_38side_02" | "medal_activity_38side_05"),
-            Self::Informant => def.template == activity::act44side::MEDAL_TEMPLATE
-                && !def.id.starts_with("medal_activity_27side_"),
-            Self::Gunsmith => def.id.starts_with("medal_activity_42side_"),
-            Self::Act44SideMissions => act44side::is_mission_medal(&def.id),
-            Self::CasimirProgress => matches!(
-                def.id.as_str(),
-                "medal_activity_13d5_07" | "medal_activity_13d5_08" | "medal_activity_13d5_09"
-            ),
-            Self::Act13Side => def.id.starts_with("medal_activity_13side_"),
-            Self::Tuning => matches!(
-                def.template.as_str(),
-                crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
-            ) || matches!(def.id.as_str(), "medal_activity_29side_02" | "medal_activity_29side_05"),
-            Self::Wolumonde => def.id.starts_with("medal_activity_11d0_"),
-            Self::Dossoles => def.id.starts_with("medal_activity_12side_") && def.template != "ActivityCoinCost",
-            Self::DeepSea => matches!(def.template.as_str(), "ActivityTechTreeActive" | "ActivityTreasureGain")
-                || def.id == "medal_activity_17side_03",
-            Self::Act19Side => def.id.starts_with("medal_activity_19side_"),
-            Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
-            Self::LoneTrail => def.id.starts_with("medal_activity_25side_"),
-            Self::Carving => def.template == crate::act35side::MEDAL_TEMPLATE,
-            Self::Act45SideCharacter => def.id == "medal_hidden_45side_01",
-            Self::Volcano => def.id.starts_with("medal_activity_27side_"),
+            Self::Activity(scope) => scope.includes(pkg, def, consumption),
             Self::CounterTemplate(template) => {
                 def.template == template && def.counter_key.is_some()
             }
@@ -197,25 +127,6 @@ impl MedalScope<'_> {
             }
             Self::SandboxV2(topic) => def.template.starts_with("Sbv2")
                 && def.params.first().is_some_and(|id| id == topic),
-            Self::ActivityShop(shop) => {
-                def.template == "ActivityCoinCost"
-                    && ((shop == "shop_act11d0" && def.id == "medal_activity_11d0_09")
-                        || (def.id == "medal_activity_12side_05" && crate::act12side::is_shop(shop))
-                        || (shop == "shop_act13side" && def.id == "medal_activity_13side_06")
-                        || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
-                        || (shop == "shop_act19side" && def.id == "medal_activity_19side_04")
-                        || consumption.get(def).is_some_and(|policy| policy.has_original_shop(shop))
-                        || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
-                        || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
-                        || (shop == "shop_act25side" && def.id == "medal_activity_25side_03")
-                        || (shop == "shop_act27side" && def.id == "medal_activity_27side_03")
-                        || (shop == "shop_act29side" && def.id == "medal_activity_29side_03")
-                        || def
-                        .params
-                        .first()
-                        .and_then(|activity| activity_template_shop(pkg, activity))
-                        == Some(shop))
-            }
         }
     }
 }
@@ -334,31 +245,12 @@ pub(crate) fn settle_recal_rune_stage_medals(
     Ok(())
 }
 
-pub(crate) fn settle_arkodc_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    topic_id: &str,
-) -> Result<MedalRefresh, RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::ArkOdc(topic_id))
-}
-
 pub(crate) fn settle_act32side_recruitment_medal(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Ids(&["medal_hidden_32side_01"]))?;
-    Ok(())
-}
-
-pub(crate) fn settle_newspaper_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    activity_id: &str,
-) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Newspaper(activity_id))?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Act32SideRecruitment))?;
     Ok(())
 }
 
@@ -371,7 +263,7 @@ pub(crate) fn settle_act55side_mission_medals(
         state,
         pkg,
         now,
-        MedalScope::Ids(&["medal_activity_55side_02", "medal_activity_55side_05"]),
+        MedalScope::Activity(ActivityScope::Act55SideMissions),
     )?;
     Ok(())
 }
@@ -381,7 +273,7 @@ pub(crate) fn settle_firework_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Firework)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Firework))?;
     Ok(())
 }
 
@@ -390,23 +282,14 @@ pub(crate) fn settle_casimir_progress_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::CasimirProgress)?;
-    Ok(())
-}
-
-pub(crate) fn settle_informant_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Informant)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::CasimirProgress))?;
     Ok(())
 }
 
 pub(crate) fn settle_volcano_medals(
     state: &mut PlayerState, pkg: &Package, now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Volcano)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Volcano))?;
     Ok(())
 }
 
@@ -415,7 +298,7 @@ pub(crate) fn settle_act44side_mission_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Act44SideMissions)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Act44SideMissions))?;
     Ok(())
 }
 
@@ -424,10 +307,7 @@ pub(crate) fn settle_act46side_mission_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Ids(&[
-        "medal_activity_46side_02",
-        "medal_activity_46side_04",
-    ]))?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Act46SideMissions))?;
     Ok(())
 }
 
@@ -436,16 +316,7 @@ pub(crate) fn settle_gunsmith_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Gunsmith)?;
-    Ok(())
-}
-
-pub(crate) fn settle_act13side_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Act13Side)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Gunsmith))?;
     Ok(())
 }
 
@@ -454,9 +325,7 @@ pub(crate) fn settle_act19side_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    if crate::act19side::edition_at(pkg, now, true).is_some() && crate::act19side::entered(state) {
-        refresh_medals_inner(state, pkg, now, MedalScope::Act19Side)?;
-    }
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Act19Side))?;
     Ok(())
 }
 
@@ -465,7 +334,7 @@ pub(crate) fn settle_tuning_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Tuning)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Tuning))?;
     Ok(())
 }
 
@@ -474,7 +343,7 @@ pub(crate) fn settle_wolumonde_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Wolumonde)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Wolumonde))?;
     Ok(())
 }
 
@@ -483,9 +352,7 @@ pub fn settle_siracusano_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    if crate::act21side::edition_at(pkg, now, true).is_some() {
-        refresh_medals_inner(state, pkg, now, MedalScope::Siracusano)?;
-    }
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Siracusano))?;
     Ok(())
 }
 
@@ -494,9 +361,7 @@ pub(crate) fn settle_lone_trail_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    if activity::act25side::edition_at(pkg, now, true).is_some() {
-        refresh_medals_inner(state, pkg, now, MedalScope::LoneTrail)?;
-    }
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::LoneTrail))?;
     Ok(())
 }
 
@@ -505,7 +370,7 @@ pub(crate) fn settle_act45side_character_medal(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Act45SideCharacter)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Act45SideCharacter))?;
     Ok(())
 }
 
@@ -514,14 +379,7 @@ pub(crate) fn settle_dossoles_medals(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::Dossoles)?;
-    Ok(())
-}
-
-pub(crate) fn settle_deepsea_medals(
-    state: &mut PlayerState, pkg: &Package, now: i64,
-) -> Result<(), RuleError> {
-    refresh_medals_inner(state, pkg, now, MedalScope::DeepSea)?;
+    refresh_medals_inner(state, pkg, now, MedalScope::Activity(ActivityScope::Dossoles))?;
     Ok(())
 }
 

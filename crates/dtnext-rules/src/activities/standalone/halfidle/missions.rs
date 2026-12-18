@@ -46,7 +46,7 @@ pub(super) fn sync(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    crate::mission::refresh_halfidle_missions(state, pkg, now)?;
+    crate::activities::missions::refresh_halfidle_missions(state, pkg, now)?;
     crate::system_push::settle_activity_medals(state, pkg, now, ID)
 }
 

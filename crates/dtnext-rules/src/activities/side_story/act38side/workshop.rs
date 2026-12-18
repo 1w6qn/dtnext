@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::activity::retro;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -64,7 +65,7 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> Result<Unlo
     let animals = definitions(config, "AnimalData")?;
     let unlock_path = ["firework", "unlock"];
     let mut unlocks = Unlocks {
-        workshop: !crate::retro::flag(state, &unlock_path),
+        workshop: !retro::flag(state, &unlock_path),
         ..Unlocks::default()
     };
     if state.get(&["firework"]).is_none() {

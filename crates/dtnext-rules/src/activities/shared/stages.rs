@@ -2,6 +2,7 @@
 //! 同一关在活动刷新、剧情和普通战斗中使用相同的期次。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::stage::{
     self, StandardBattleStage, STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
 };
@@ -189,8 +190,8 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act44side::player_stage_open(state, package, &stage.stage_id, now)
         || SideStory::for_stage(&stage.stage_id).is_some_and(|story| !story.can_start(state, &stage.stage_id))
         || !snow_mountain::player_stage_open(state, package, &stage.stage_id, now)
-        || (crate::story_collection::stage_belongs(package, &stage.stage_id)
-            && !crate::story_collection::entered(state))
+        || (story_collection::stage_belongs(package, &stage.stage_id)
+            && !story_collection::entered(state))
     {
         return None;
     }
@@ -214,7 +215,7 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if let Some(story) = SideStory::for_stage(stage_id) {
         return !(story.open)(package, stage_id, now);
     }
-    if let Some(open) = crate::story_collection::stage_gate(package, stage_id, now) {
+    if let Some(open) = story_collection::stage_gate(package, stage_id, now) {
         return !open;
     }
     if act32side::stage_belongs(stage_id) {

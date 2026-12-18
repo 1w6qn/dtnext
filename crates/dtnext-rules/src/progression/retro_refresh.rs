@@ -5,15 +5,14 @@
 //! 主线活动常驻章节由活动规则投影，其余回溯块使用事相结晶解锁。
 
 use dtnext_data::Package;
-use dtnext_rules_core::tables::{RETRO_ROOT_CLASS, RETRO_TABLE};
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_TABLE};
 use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Weak};
 
+use super::retro::RETRO_TRAIL_LIST;
 use crate::RuleError;
 
-const ACT_LIST: &str = "RetroActList";
-const TRAIL_LIST: &str = "RetroTrailList";
 const RETRO_TYPE: &str = "enum__Torappu_RetroType";
 const MAX_COIN: i64 = i32::MAX as i64;
 
@@ -160,7 +159,7 @@ struct RetroActivity {
 impl RetroActivities {
     // 只投影内容包常量。开放时间和未知类型的报错时机仍由本次业务时钟决定。
     fn load(pkg: &Package) -> Result<Self, RuleError> {
-        let mut ids = pkg.keys(RETRO_TABLE, ACT_LIST)
+        let mut ids = pkg.keys(RETRO_TABLE, RETRO_ACT_LIST)
             .ok_or_else(|| RuleError::internal("回溯内容缺少活动清单"))?;
         ids.sort_unstable();
         let mut activities = Vec::with_capacity(ids.len());
@@ -168,7 +167,7 @@ impl RetroActivities {
             if crate::mainss::is_permanent_block(pkg, &id) {
                 continue;
             }
-            let Some(act) = pkg.record(RETRO_TABLE, ACT_LIST, &id) else {
+            let Some(act) = pkg.record(RETRO_TABLE, RETRO_ACT_LIST, &id) else {
                 // 保留清单顺序，前面的活动仍按原顺序先检查存档。
                 activities.push(None);
                 break;
@@ -190,7 +189,7 @@ impl RetroActivities {
     fn trail(pkg: &Package, id: &str, start: i64) -> Option<(i64, Vec<String>)> {
         // 如 2026-10-29 包的“揭幕者们”已预告轨迹，但没有 RetroTrailList 条目。
         // 缺表、空表或不完整的奖励清单均不播种，保留历史进度。
-        let trail = pkg.record(RETRO_TABLE, TRAIL_LIST, id)?;
+        let trail = pkg.record(RETRO_TABLE, RETRO_TRAIL_LIST, id)?;
         let reward_start = trail.i64("TrailStartTime").unwrap_or(start);
         let list = trail.list("TrailRewardList")?;
         if reward_start < 0 || list.is_empty() {

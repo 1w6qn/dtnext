@@ -8,6 +8,7 @@ mod stages;
 
 pub(crate) use stages::{live_zone, player_stage_open, retro_stage, stage_open};
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
@@ -433,7 +434,7 @@ fn settle(
     ext_remove(state, &[EXT, activity_id])?;
     let unlocked = unlock_courses(state, activity, now)?;
     if cleared {
-        crate::medal_progress::settle_carving_medals(state, package, now)?;
+        state.settle_activity_medals(package, now, ActivityScope::Carving)?;
     }
     Ok(Settlement {
         challenge_id: course.id,

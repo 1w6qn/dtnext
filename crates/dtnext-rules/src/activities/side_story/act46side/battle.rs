@@ -1,4 +1,5 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE,
 };
@@ -45,8 +46,7 @@ pub(crate) fn carry_archive_unlock(
     now: i64,
 ) -> Result<(), RuleError> {
     let path = ["retro", "block", RETRO, "open"];
-    if archive(package, now).is_none() || !entry_unlocked(state) || crate::retro::flag(state, &path)
-    {
+    if archive(package, now).is_none() || !entry_unlocked(state) || retro::block_open(state, RETRO) {
         return Ok(());
     }
     let participated = state
@@ -105,7 +105,7 @@ pub(crate) fn player_stage_open(
     !stage_belongs(stage)
         || (entry_unlocked(state)
             && (!retro_stage(package, stage, now)
-                || crate::retro::flag(state, &["retro", "block", RETRO, "open"])))
+                || retro::block_open(state, RETRO)))
 }
 
 pub(crate) fn seed_stage_entries(
@@ -189,7 +189,7 @@ fn trap_config<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> O
             .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, edition)?
             .str("TrapDomainId")?
     } else {
-        if !crate::retro::flag(state, &["retro", "block", RETRO, "open"]) {
+        if !retro::block_open(state, RETRO) {
             return None;
         }
         archive(package, now)?.str("TrapDomainId")?

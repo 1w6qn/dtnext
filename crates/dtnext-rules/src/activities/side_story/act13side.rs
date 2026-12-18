@@ -5,6 +5,7 @@ mod content;
 mod daily;
 mod long_term;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
@@ -192,7 +193,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     let activity = content::load(package, id)?;
     prepare(state, package, &activity, now)?;
     long_term::refresh(state, &activity, now, None)?;
-    crate::medal_progress::settle_act13side_medals(state, package, now)?;
+    state.settle_activity_medals(package, now, ActivityScope::Act13Side)?;
     Ok(())
 }
 
@@ -273,7 +274,7 @@ pub fn apply(
             json!({})
         }
     };
-    crate::medal_progress::settle_act13side_medals(state, package, now)?;
+    state.settle_activity_medals(package, now, ActivityScope::Act13Side)?;
     Ok(result)
 }
 

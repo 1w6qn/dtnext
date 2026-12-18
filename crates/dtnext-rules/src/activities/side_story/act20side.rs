@@ -6,6 +6,7 @@ mod exhibition;
 pub(crate) use exhibition::VOTE_EVENT_KIND;
 pub use exhibition::{exhibition_profile, receive_exhibition_vote};
 
+use crate::activities::shared::medals::ActivityMedals;
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
@@ -18,7 +19,7 @@ use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::mission::{record_act20side, refresh_act20side, Act20sideEvent};
+use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
 use crate::{grant_rewards, GrantedItem, RewardBundle, RuleError};
 
 pub(crate) const ORIGINAL: &str = "act20side";
@@ -458,7 +459,7 @@ pub(crate) fn grant_item(
                 .find(|id| content::edition_open(package, id, now, true))
             {
                 refresh_act20side(state, package, now, activity_id)?;
-                crate::medal_progress::record_car_accessory(state, package, now, &reward.id)?;
+                state.record_car_accessory(package, now, &reward.id)?;
             }
         }
         return Ok(true);

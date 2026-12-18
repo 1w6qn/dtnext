@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 
 use super::{AutoChessData, season::state_path};
 use crate::grant::grant_rewards_with_chars;
-use crate::mission::{complete_rewardless_activity_group, ActivityClaim, MissionOutcome};
+use dtnext_rules_core::mission::complete_rewardless_activity_group;
+use crate::mission::{ActivityClaim, MissionOutcome};
 use crate::{GrantedItem, RuleError};
 
 const SHARED: &str = "autochessSeason";

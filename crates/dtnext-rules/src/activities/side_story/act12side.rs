@@ -4,6 +4,7 @@ mod battle;
 mod content;
 mod mission;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
@@ -367,7 +368,7 @@ fn recycle(
         .map(|(charm, count)| RewardBundle::new(charm, count, "CHARM"))
         .collect();
     let items = grant_rewards(state, Some(package), now, &rewards)?;
-    crate::medal_progress::settle_dossoles_medals(state, package, now)?;
+    state.settle_activity_medals(package, now, ActivityScope::Dossoles)?;
     Ok(Outcome::Recycle {
         settles,
         coin_got,
@@ -488,7 +489,7 @@ fn claim_milestone(
     if !claimed.is_empty() {
         already.extend(claimed.iter().cloned());
         state.set_value(&path, json!(already))?;
-        crate::medal_progress::settle_dossoles_medals(state, package, now)?;
+        state.settle_activity_medals(package, now, ActivityScope::Dossoles)?;
     }
     Ok(Outcome::Milestone { items, claimed })
 }

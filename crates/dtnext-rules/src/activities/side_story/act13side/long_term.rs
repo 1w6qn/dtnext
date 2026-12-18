@@ -7,7 +7,7 @@ use super::{
     content::{Activity, LongMission, LongRequirement},
     give_rewards, EXT, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, RERUN,
 };
-use crate::mission::{act13side_mission_progress, write_act13side_mission};
+use dtnext_rules_core::mission::{ACTIVITY_MISSION_TYPE, state_of, progress_entries, write_mission_node};
 use crate::RuleError;
 
 fn daily_commits(state: &mut PlayerState, activity: &Activity) -> i64 {
@@ -216,4 +216,22 @@ fn after_claim(state: &mut PlayerState, activity: &Activity, now: i64) -> Result
         state.set_i64(&["mission", "missionGroups", &activity.id], 1)?;
     }
     Ok(())
+}
+
+fn act13side_mission_progress(state: &mut PlayerState, id: &str) -> (i64, i64) {
+    let status = state_of(state, ACTIVITY_MISSION_TYPE, id);
+    let value = progress_entries(state, ACTIVITY_MISSION_TYPE, id)
+        .next()
+        .map_or(0, |(_, value)| value);
+    (status, value)
+}
+
+fn write_act13side_mission(
+    state: &mut PlayerState,
+    id: &str,
+    status: i64,
+    target: i64,
+    value: i64,
+) -> Result<bool, RuleError> {
+    write_mission_node(state, ACTIVITY_MISSION_TYPE, id, status, target, value.clamp(0, target))
 }

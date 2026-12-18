@@ -10,7 +10,8 @@ pub(in crate::activities) use stages::{
 };
 
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
-use super::{battle::BattleStage, currency::ActivityWallet};
+use super::battle::BattleStage;
+use dtnext_rules_core::activity::wallet::ActivityWallet;
 use crate::{act54side, act55side, arkodc, RuleError};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;

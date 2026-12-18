@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::activity::retro;
 use dtnext_state::PlayerState;
 
 use super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked, shop_currency};
@@ -46,7 +47,7 @@ pub(crate) fn player_stage_open(
     !stage_belongs(stage)
         || (entry_unlocked(state)
             && (!retro_stage(package, stage, now)
-                || crate::retro::flag(state, &["retro", "block", RETRO, "open"])))
+                || retro::block_open(state, RETRO)))
 }
 
 pub(crate) fn seed_stage_entries(

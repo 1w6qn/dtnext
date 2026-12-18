@@ -1,5 +1,6 @@
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::tables::ACTIVITY_TABLE;
+use dtnext_rules_core::activity::story_collection::{legacy_detail as detail, LEGACY_IDS};
+use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
@@ -9,28 +10,10 @@ use dtnext_rules_core::stage::StandardBattleStage;
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
 const PARTITION: &str = "TYPE_ACT4D0";
-pub(super) const ACTIVITY_IDS: [&str; 3] = ["act4d0", "act6d5", "act7d5"];
 const CLEAR: i64 = 2;
 const COMPLETE: i64 = 3;
 const NEW_STORY: i64 = 1;
 const READ_STORY: i64 = 2;
-
-fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    if !ACTIVITY_IDS.contains(&id) {
-        return None;
-    }
-    let activity = package
-        .root_record(ACTIVITY_TABLE, "clz_Torappu_ActivityTable")?
-        .table("Activity")?;
-    activity.dict_record("TypeAct4d0Data", id)
-}
-
-fn battle_open(package: &Package, id: &str, now: i64) -> bool {
-    package
-        .record(ACTIVITY_TABLE, "BasicInfo", id)
-        .and_then(|row| Some((row.i64("StartTime")?, row.i64("EndTime")?)))
-        .is_some_and(|(start, end)| start > 0 && (start..=end).contains(&now))
-}
 
 fn available<'a>(
     state: &mut PlayerState,
@@ -71,10 +54,10 @@ fn init(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     if super::entered(state) {
-        for id in ACTIVITY_IDS {
+        for id in LEGACY_IDS {
             if super::reward_open(package, id, now) && detail(package, id).is_some() {
                 init(state, id)?;
-                if battle_open(package, id, now) {
+                if ActivityPeriod::Play.is_open_with_positive_start(package, id, now) {
                     super::seed_stages(state, package, id, now)?;
                 }
             }
@@ -222,15 +205,6 @@ pub fn finish_story(
     Ok(())
 }
 
-pub fn stage_gate(package: &Package, stage_id: &str, now: i64) -> Option<bool> {
-    let (id, _) = stage_id.split_once('_')?;
-    let activity = detail(package, id)?;
-    let normal = stage_id.strip_suffix("#f#").unwrap_or(stage_id);
-    activity.records("StageInfo")
-        .any(|stage| stage.str("StageId") == Some(normal))
-        .then(|| battle_open(package, id, now))
-}
-
 fn currency_activity(item_id: &str) -> Option<&'static str> {
     match item_id {
         "act4d0_intelligencepoint" => Some("act4d0"),
@@ -280,8 +254,8 @@ pub(crate) fn adjust_drops(
         .stage_id
         .strip_suffix("#f#")
         .unwrap_or(&stage.stage_id);
-    for id in ACTIVITY_IDS {
-        if !battle_open(package, id, started_at) {
+    for id in LEGACY_IDS {
+        if !ActivityPeriod::Play.is_open_with_positive_start(package, id, started_at) {
             continue;
         }
         let Some(activity) = detail(package, id) else {
@@ -346,7 +320,7 @@ pub(crate) fn battle_favor(
         return Vec::new();
     };
     let mut chars = Vec::new();
-    if battle_open(package, "act4d0", started_at) {
+    if ActivityPeriod::Play.is_open_with_positive_start(package, "act4d0", started_at) {
         chars.extend([
             "char_248_mgllan",
             "char_279_excu",
@@ -354,7 +328,7 @@ pub(crate) fn battle_favor(
             "char_190_clour",
         ]);
     }
-    if battle_open(package, "act7d5", started_at) {
+    if ActivityPeriod::Play.is_open_with_positive_start(package, "act7d5", started_at) {
         chars.extend(["char_2013_cerber", "char_306_leizi"]);
     }
     chars

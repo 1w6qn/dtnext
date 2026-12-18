@@ -22,21 +22,19 @@ pub use dtnext_rules_core::medal::{
     record_workshop_group, settle_collection_medals, workshop_group_progress,
 };
 use dtnext_rules_core::medal::{
-    Derived, MedalActivity, MedalDef, MedalDefs, SavedMedal, StageList,
-    act38side, act44side, act46side, activity_consumption, activity_template_shop,
+    Derived, MedalDef, MedalDefs, SavedMedal, StageList,
+    activity_consumption,
     apply_derived, bump_counter, counter_key, counter_progress, counter_value, entry_done,
     ensure_medal_entry, finish_refresh, freeze_baselines, medal_defs, param_num,
-    pending_finished, settle_collection_defs, stage_activity, stage_activity_id, story_ids,
+    pending_finished, settle_collection_defs, story_ids,
 };
 
 mod act42d0;
 mod autochess_season;
 mod autochess_verify1;
 mod battle;
-mod consumption;
 mod conditions;
 mod counters;
-mod definitions;
 mod progress;
 mod sandbox;
 mod scope;
@@ -49,7 +47,7 @@ use snapshot::{
     load_tower_best, rlv2_bp_level, Rlv2Theme,
 };
 pub(crate) use counters::{
-    record_full_potential_overflow, record_rebuild_clear, record_rlv2_weather_clear,
+    record_full_potential_overflow, record_rlv2_weather_clear,
     record_sandbox_v2, record_sandbox_v2_catch,
 };
 pub use counters::{
@@ -63,26 +61,24 @@ pub use scope::{
     settle_event_counter_medals, settle_siracusano_medals, settle_story_group_medals,
 };
 pub(crate) use scope::{
-    settle_act13side_medals, settle_act19side_medals, settle_act32side_recruitment_medal,
+    settle_act19side_medals, settle_act32side_recruitment_medal,
     settle_act44side_mission_medals, settle_act45side_character_medal,
     settle_act46side_mission_medals, settle_act55side_mission_medals,
-    settle_activity_medal_group, settle_arkodc_medals, settle_carving_medals,
-    settle_casimir_progress_medals, settle_deepsea_medals, settle_dossoles_medals,
-    settle_firework_medals, settle_gunsmith_medals, settle_informant_medals,
-    settle_lone_trail_medals, settle_multiplay_v3_medals, settle_newspaper_medals,
+    settle_activity_medal_group,
+    settle_casimir_progress_medals, settle_dossoles_medals,
+    settle_firework_medals, settle_gunsmith_medals,
+    settle_lone_trail_medals, settle_multiplay_v3_medals,
     settle_recal_rune_stage_medals, settle_rl02_medals, settle_rl04_medals,
     settle_rl06_ending_medals, settle_sandbox_v2_medals, settle_tuning_medals,
     settle_ungrouped_activity_medals, settle_volcano_medals, settle_wolumonde_medals,
 };
 use scope::MedalScope;
-use definitions::Editions;
+use crate::activities::shared::medals::{self as activity_medals, Editions, Selection};
 
 pub use battle::{
     record_battle_stats, BattleMedalOutcome, BattleMedalStats,
 };
-use dtnext_rules_core::medal::stat_number;
 
-pub(crate) use act42d0::{settle_act42d0_claim_medals, settle_act42d0_medals};
 pub(crate) use autochess_season::{
     record_autochess_perm_medals, record_autochess_perm_objectives, record_autochess_perm_spend,
     record_autochess_season_medals, AutoChessPermMedals,
@@ -91,14 +87,6 @@ pub(crate) use autochess_verify1::record_autochess_verify1_medals;
 
 /// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
 const CAMPAIGN_FULL_KILLS: i64 = 400;
-const ARKODC_VAR_MEDAL: &str = "ArkodcVarSeqAtLeast";
-fn split_stat_list(text: &str) -> Vec<String> {
-    text.split(';')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_string)
-        .collect()
-}
 
 /// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
 ///
@@ -148,7 +136,7 @@ fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
 /// 刷新一轮内共享的存档快照，避免每枚勋章都重扫干员列表与任务表。
 struct Ctx<'a> {
     defs: &'a MedalDefs,
-    editions: Editions,
+    editions: Editions<'a>,
     /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
     chars: std::cell::OnceCell<Vec<MedalChar>>,
     first_gain: Option<HashMap<String, i64>>,
@@ -200,12 +188,29 @@ impl Ctx<'_> {
     fn rlv2_theme(&self, state: &mut PlayerState, theme: &str) -> Option<&Rlv2Theme> {
         self.rlv2.get_or_init(|| load_rlv2(state)).get(theme)
     }
-}
 
-/// 当前时刻是否在活动窗口内（0/缺失表示该侧不限）。
-fn in_activity_window(window: (i64, i64), now: i64) -> bool {
-    let (start, end) = window;
-    (start <= 0 || now >= start) && (end <= 0 || now <= end)
+    fn evaluate_definition(
+        &mut self,
+        pkg: &Package,
+        state: &mut PlayerState,
+        def: &MedalDef,
+        now: i64,
+        roster: Option<&RosterMedals>,
+        consumption: &activity_consumption::Targets,
+    ) -> Option<Derived> {
+        match self.editions.select(state, def, &self.claimed, &self.baselines, consumption)? {
+            Selection::Computed(value) => Some(value),
+            Selection::Override(params) => evaluate(pkg, self, state, def, &params, now),
+            Selection::Table => {
+                let mut compute = || evaluate(pkg, self, state, def, &def.params, now);
+                if let (Some(roster), Some(slot)) = (roster, def.roster_slot) {
+                    *roster.values[slot].get_or_init(compute)
+                } else {
+                    compute()
+                }
+            }
+        }
+    }
 }
 
 fn calendar_day(ts: i64) -> i64 {
@@ -338,6 +343,11 @@ fn refresh_medals_inner(
     now: i64,
     scope: MedalScope<'_>,
 ) -> Result<MedalRefresh, RuleError> {
+    if let MedalScope::Activity(activity) = scope {
+        if !activity.active(state, pkg, now) {
+            return Ok(MedalRefresh::default());
+        }
+    }
     refresh_with_defs(state, pkg, now, scope, &medal_defs(pkg, now), None)
 }
 
@@ -417,41 +427,88 @@ fn refresh_with_defs(
     finish_refresh(state, defs, now, newly_finished, scope.is_full(), out)
 }
 
-pub(crate) fn record_car_accessory(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    accessory: &str,
-) -> Result<(), RuleError> {
-    if crate::act20side::reward_id(package, now).is_none() {
-        return Ok(());
+impl activity_medals::ActivityMedals for PlayerState {
+    fn settle_activity_medals(
+        &mut self,
+        pkg: &Package,
+        now: i64,
+        scope: activity_medals::ActivityScope<'_>,
+    ) -> Result<Vec<String>, RuleError> {
+        Ok(refresh_medals_inner(self, pkg, now, MedalScope::Activity(scope))?.finished_ids)
     }
-    let defs = medal_defs(package, now);
-    let mut finished = HashSet::new();
-    for def in defs.iter().filter(|def| def.template == "GainCarAccessories") {
-        if !def.params.first().is_some_and(|ids| ids.split(';').any(|id| id == accessory)) {
-            continue;
-        }
-        let target = param_num(&def.params, 1, 0);
-        let id = &def.id;
-        if target <= 0 || state.get_i64(&["medal", "medals", id, "fts"]).is_some_and(|v| v > 0) {
-            continue;
-        }
-        let before = state.get(&["medal", "medals", id, "val"])
-            .and_then(|value| value[0][0].as_i64())
-            .unwrap_or_default().max(0);
-        let after = before.saturating_add(1);
-        ensure_medal_entry(state, id)?;
-        state.set_value(&["medal", "medals", id, "val"], json!([[after, target]]))?;
-        if after >= target {
-            state.set_i64(&["medal", "medals", id, "fts"], now)?;
-            finished.insert(id.clone());
-        }
+
+    fn record_rebuild_clear(&mut self, pkg: &Package, now: i64, id: &str) -> Result<(), RuleError> {
+        counters::record_rebuild_clear(self, pkg, now, id)
     }
-    let mut events: Vec<_> = finished.iter().cloned().collect();
-    events.extend(settle_collection_defs(state, &defs, now, finished)?);
-    if !events.is_empty() {
-        mark_pending_finished(state, &events);
+
+    fn settle_ungrouped_medals(
+        &mut self,
+        pkg: &Package,
+        now: i64,
+        id: &str,
+    ) -> Result<Vec<String>, RuleError> {
+        settle_ungrouped_activity_medals(self, pkg, now, id)
     }
-    Ok(())
+
+    fn settle_challenge_medals(
+        &mut self,
+        pkg: &Package,
+        now: i64,
+        battle: activity_medals::Act42D0Battle<'_>,
+    ) -> Result<Vec<String>, RuleError> {
+        act42d0::settle_act42d0_medals(self, pkg, now, battle)
+    }
+
+    fn record_activity_battle_medals(
+        &mut self,
+        pkg: &Package,
+        now: i64,
+        started_at: i64,
+        stats: &BattleMedalStats<'_>,
+    ) -> Result<Vec<String>, RuleError> {
+        Ok(record_battle_stats(self, pkg, now, started_at, stats)?.achieved)
+    }
+
+    fn record_car_accessory(
+        &mut self,
+        package: &Package,
+        now: i64,
+        accessory: &str,
+    ) -> Result<(), RuleError> {
+        if activity_medals::car_accessory_edition(package, now).is_none() {
+            return Ok(());
+        }
+        let defs = medal_defs(package, now);
+        let mut finished = HashSet::new();
+        for def in defs.iter() {
+            let Some(target) = activity_medals::car_accessory_target(def, accessory) else {
+                continue;
+            };
+            let id = &def.id;
+            if self
+                .get_i64(&["medal", "medals", id, "fts"])
+                .is_some_and(|v| v > 0)
+            {
+                continue;
+            }
+            let before = self
+                .get(&["medal", "medals", id, "val"])
+                .and_then(|value| value[0][0].as_i64())
+                .unwrap_or_default()
+                .max(0);
+            let after = before.saturating_add(1);
+            ensure_medal_entry(self, id)?;
+            self.set_value(&["medal", "medals", id, "val"], json!([[after, target]]))?;
+            if after >= target {
+                self.set_i64(&["medal", "medals", id, "fts"], now)?;
+                finished.insert(id.clone());
+            }
+        }
+        let mut events: Vec<_> = finished.iter().cloned().collect();
+        events.extend(settle_collection_defs(self, &defs, now, finished)?);
+        if !events.is_empty() {
+            mark_pending_finished(self, &events);
+        }
+        Ok(())
+    }
 }

@@ -61,7 +61,7 @@ fn confirm_one_version(
         return confirm_data_only_mission(state, pkg, now, mission_id, out, v2);
     };
     if let Some(activity_id) = mainss::permanent_activity(pkg, &meta) {
-        if !mainss::prepare_permanent_claim(state, pkg, &meta, activity_id, now, out)? {
+        if !mainss::prepare_permanent_claim(state, pkg, &meta, activity_id, now, &mut out.changed)? {
             return Ok(());
         }
     }

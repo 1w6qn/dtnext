@@ -12,6 +12,7 @@ pub(crate) use activity::{
 pub use activity::{rewarding, stage_belongs};
 pub(crate) use drops::roll_drops;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -64,7 +65,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     if cleared(state, &activity.entry_stage_id) {
         initialize_topic(state, &activity)?;
     }
-    crate::mission::refresh_arkodc_missions(state, package, now, &activity.id, &activity.topic_id)?;
+    crate::activities::missions::refresh_arkodc_missions(state, package, now, &activity.id, &activity.topic_id)?;
     Ok(())
 }
 
@@ -265,13 +266,13 @@ pub fn interact(
         (Some(award), Some(rewards)) if !claimed => {
             let items = grant_rewards_with_chars(state, package, now, rewards)?.reward_items;
             state.set_i64(&[ROOT, "topics", topic_id, "rewards", award], 1)?;
-            crate::mission::refresh_arkodc_missions(state, package, now, group_id, topic_id)?;
+            crate::activities::missions::refresh_arkodc_missions(state, package, now, group_id, topic_id)?;
             items
         }
         _ => Vec::new(),
     };
-    let medals = crate::medal_progress::settle_arkodc_medals(state, package, now, topic_id)?;
-    crate::system_push::enqueue_medals(state, medals.finished_ids)?;
+    let medals = state.settle_activity_medals(package, now, ActivityScope::ArkOdc(topic_id))?;
+    crate::system_push::enqueue_medals(state, medals)?;
     Ok(items)
 }
 

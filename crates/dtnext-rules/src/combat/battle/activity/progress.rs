@@ -40,11 +40,11 @@ impl Battle<'_> {
             let (_, extra_info, _) = battle_stats_payload(report);
             let accessories: Vec<String> =
                 serde_json::from_value(pending["cartParts"].clone()).unwrap_or_default();
-            crate::mission::record_act20side_battle(
+            crate::activities::missions::record_act20side_battle(
                 state,
                 package,
                 started_at,
-                &crate::mission::Act20sideBattle {
+                &crate::activities::missions::Act20sideBattle {
                     stage_id: &stage.stage_id,
                     stars: complete_state,
                     kills,
@@ -186,7 +186,7 @@ impl Battle<'_> {
             crate::act13d5::on_stage_clear(state, package, now, &stage.stage_id)?;
             crate::act9d0::on_clear(state, package, now, &stage.stage_id)?;
             if activities.kind == BattleStage::Act5d0 {
-                crate::mission::record_act5d0_battle(
+                crate::activities::missions::record_act5d0_battle(
                     state,
                     package,
                     started_at,
@@ -201,7 +201,7 @@ impl Battle<'_> {
                 crate::act19side::refresh(state, package, now)?;
             }
             if activities.kind == BattleStage::Act19Side {
-                crate::mission::record_act19side_battle(
+                crate::activities::missions::record_act19side_battle(
                     state,
                     package,
                     started_at,
@@ -228,7 +228,7 @@ impl Battle<'_> {
             if snow_mountain::stage_belongs(&stage.stage_id) {
                 outcome.snow_trap_unlocks =
                     snow_mountain::record_trap_clear(state, package, started_at, &stage.stage_id)?;
-                crate::mission::record_act46side_battle(
+                crate::activities::missions::record_act46side_battle(
                     state,
                     package,
                     started_at,
@@ -238,7 +238,7 @@ impl Battle<'_> {
             }
         }
         if activities.kind == BattleStage::Act36Side {
-            crate::mission::record_act36side_clear(
+            crate::activities::missions::record_act36side_clear(
                 state,
                 package,
                 started_at,
@@ -254,7 +254,7 @@ impl Battle<'_> {
             act20side::notify_workshop_unlock(state, package, &stage.stage_id, now)?;
         }
         if outcome.complete_times_delta > 0 && !outcome.campaign {
-            crate::mission::advance_act55side_missions(state, package, started_at, &stage.stage_id)?;
+            crate::activities::missions::advance_act55side_missions(state, package, started_at, &stage.stage_id)?;
             outcome.tarot = crate::act54side::battle_clear(
                 state,
                 package,
@@ -265,7 +265,7 @@ impl Battle<'_> {
                 state_before >= 2,
             )?;
             if crate::act54side::stage_belongs(&stage.stage_id) {
-                crate::mission::refresh_act54side_missions(state, package, started_at)?;
+                crate::activities::missions::refresh_act54side_missions(state, package, started_at)?;
             }
         }
         Ok(())
@@ -303,7 +303,7 @@ impl Battle<'_> {
             && crate::default_activity::rewarding(package, now)
         {
             crate::default_activity::refresh(state, package, now)?;
-            crate::mission::refresh_default_activity_missions(state, package, now)?;
+            crate::activities::missions::refresh_default_activity_missions(state, package, now)?;
         }
         if activities.kind == BattleStage::ArkOdc
             || (stage.stage_id == crate::arkodc::MAIN_STAGE && state_before < 2)
@@ -330,7 +330,7 @@ impl Battle<'_> {
             outcome.act36side_entered = true;
         }
         if crate::act45side::stage_belongs(&stage.stage_id) {
-            crate::mission::record_act45side_battle(
+            crate::activities::missions::record_act45side_battle(
                 state,
                 package,
                 started_at,
@@ -338,7 +338,7 @@ impl Battle<'_> {
                 victory_state,
             )?;
         } else if stage.stage_id == crate::act45side::MAIN_ENTRY {
-            crate::mission::refresh_act45side_missions(state, package, now)?;
+            crate::activities::missions::refresh_act45side_missions(state, package, now)?;
         }
         if crate::act45side::stage_belongs(&stage.stage_id) || stage.stage_id == crate::act45side::MAIN_ENTRY
         {

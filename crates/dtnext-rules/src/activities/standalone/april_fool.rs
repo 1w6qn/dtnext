@@ -5,13 +5,14 @@ mod act4;
 mod act6;
 mod battles;
 
+use dtnext_rules_core::activity::april_fool::{archive_open_since_2021, family_open, featured, FAMILIES};
+use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{
-    ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE, BUILDING_ROOT_CLASS, BUILDING_TABLE,
+    ACTIVITY_CLASS, ACTIVITY_TABLE, BUILDING_ROOT_CLASS, BUILDING_TABLE,
     ITEMS_CONTAINER, ITEM_TABLE,
 };
-use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -19,8 +20,6 @@ use serde_json::{json, Value};
 use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
-const FAMILIES: [&str; 5] = ["act3fun", "act4fun", "act5fun", "act6fun", "act7fun"];
-pub(crate) const RAP_ACTIVITY: &str = "act17d7";
 const RAP_STAGE: &str = "act17d7_01";
 
 pub(crate) fn fun_data(package: &Package) -> Result<Record<'_>, RuleError> {
@@ -51,48 +50,6 @@ pub(crate) fn integer(value: &Value, key: &str) -> Result<i64, RuleError> {
         .get(key)
         .and_then(Value::as_i64)
         .ok_or_else(|| RuleError::bad_request(format!("{key} 必须是整数")))
-}
-
-fn activity_info<'a>(package: &'a Package, family: &str) -> Option<Record<'a>> {
-    let info = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, family)?;
-    (info
-        .i64("Type")
-        .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
-        == Some("APRIL_FOOL"))
-    .then_some(info)
-}
-
-fn in_window(info: Record<'_>, now: i64, reward: bool) -> bool {
-    ActivityPeriod::from_rewards(reward).contains_with_positive_start(info, now)
-}
-
-fn window(package: &Package, family: &str, now: i64, reward: bool) -> bool {
-    let Some(first_start) = activity_info(package, family).and_then(|info| info.i64("StartTime"))
-    else {
-        return false;
-    };
-    first_start > 0 && now >= first_start && archive_open(package, now, reward)
-}
-
-// 《四月辑录》复刻沿用当年活动窗口，旧活动的大厅开关仍各自按首开窗口投影。
-fn archive_open(package: &Package, now: i64, reward: bool) -> bool {
-    FAMILIES
-        .iter()
-        .filter_map(|id| activity_info(package, id))
-        .any(|info| in_window(info, now, reward))
-}
-
-pub(crate) fn archive_open_since_2021(package: &Package, now: i64) -> bool {
-    package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, RAP_ACTIVITY)
-        .is_some_and(|info| in_window(info, now, false))
-        || archive_open(package, now, false)
-}
-
-pub(crate) fn announcement_open(package: &Package, family: &str, now: i64) -> Option<bool> {
-    FAMILIES
-        .contains(&family)
-        .then(|| window(package, family, now, false))
 }
 
 pub(crate) fn rap_stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
@@ -223,10 +180,6 @@ fn act7_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> Result
     Ok(previous.is_some_and(|key| stage_state(state, "act7fun", key) >= 2))
 }
 
-fn featured(package: &Package, family: &str, now: i64) -> bool {
-    activity_info(package, family).is_some_and(|info| in_window(info, now, false))
-}
-
 pub(crate) fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
     FAMILIES.iter().any(|family| {
         if featured(package, family, now) {
@@ -244,7 +197,7 @@ pub(crate) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> R
         } else {
             state.remove_value_with_delta(&["activity", "APRIL_FOOL", family])?;
         }
-        if window(package, family, now, true) {
+        if family_open(package, family, now, ActivityPeriod::Claim) {
             initialize(state, package, family)?;
         }
     }
@@ -266,7 +219,7 @@ pub fn execute(
     }
     let package = package.ok_or_else(|| RuleError::internal("内容包未加载"))?;
     let reward = matches!(action, "recvReward" | "recvMission");
-    if !window(package, family, now, reward) {
+    if !family_open(package, family, now, ActivityPeriod::from_rewards(reward)) {
         return Err(RuleError::bad_request("愚人节活动未开放或已结束"));
     }
     initialize(state, package, family)?;
@@ -481,7 +434,7 @@ pub(crate) fn grant(
                 state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id)
             })
             .ok_or_else(|| RuleError::bad_request("请先取得信赖道具对应的干员，再领取此奖励"))?;
-        crate::progression::favor::add_points(
+        dtnext_rules_core::favor::add_points(
             state, Some(package), &key, add as f64, Some(dtnext_rules_core::character::load_max_favor(package)),
         )?;
         outcome.push(

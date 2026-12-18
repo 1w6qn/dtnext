@@ -4,6 +4,7 @@ mod answers;
 mod content;
 mod drops;
 
+use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
@@ -74,7 +75,7 @@ pub(crate) fn on_battle_clear(
         return Ok(None);
     }
     refresh_board(state, package, &activity, now)?;
-    crate::mission::refresh_tuning_missions(state, package, now, &activity.id)?;
+    crate::activities::missions::refresh_tuning_missions(state, package, now, &activity.id)?;
     Ok(Some(activity.id))
 }
 
@@ -115,7 +116,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             refresh_favor_list(state, &activity.id)?;
         }
     }
-    crate::mission::refresh_act29side_missions(state, package, now)
+    crate::activities::missions::refresh_act29side_missions(state, package, now)
 }
 
 fn ready(
@@ -192,7 +193,7 @@ fn refresh_board(
             .flat_map(|slots| slots.values())
             .filter(|visit| visit["hasRecv"] == true)
             .count() as i64;
-        let saved_count = crate::mission::saved_tuning_completions(state, package, id);
+        let saved_count = crate::activities::missions::saved_tuning_completions(state, package, id);
         let total = saved_count.max(visible_count);
         if total > daily_completed(state, id) {
             ext_set_i64(state, &[EXT, id, "dailyCompleted"], total)?;
@@ -332,7 +333,7 @@ pub fn synthesise(
     if make_rare {
         state.set_value(&rare_path, json!(true))?;
     }
-    crate::medal_progress::settle_tuning_medals(state, package, now)?;
+    state.settle_activity_medals(package, now, ActivityScope::Tuning)?;
     Ok(product.clone())
 }
 
@@ -500,7 +501,7 @@ pub fn commit_melody(
             {
                 add_token(state, act_id, 1)?;
             }
-            crate::mission::refresh_tuning_missions(state, package, now, act_id)?;
+            crate::activities::missions::refresh_tuning_missions(state, package, now, act_id)?;
         }
         InvestigationKind::Major => {
             state.set_i64(&["activity", TYPE, act_id, "majorFinDic", npc_id], 1)?;
@@ -514,7 +515,7 @@ pub fn commit_melody(
         InvestigationKind::Rare => {}
     }
     if investigation.kind != InvestigationKind::Rare {
-        crate::medal_progress::settle_tuning_medals(state, package, now)?;
+        state.settle_activity_medals(package, now, ActivityScope::Tuning)?;
     }
     Ok(out)
 }
