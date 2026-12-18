@@ -287,6 +287,16 @@ impl Desktop {
                 };
                 details = details.child(div().text_sm().child(format!("第 {round} 回合 · {reason}")));
             }
+            if model.persistent && model.room_active == Some(false) && !model.room_unavailable
+                && season.current && run.version == "V3_1_1" && run.version == season.version
+                && run.matching == Some(true) && run.phase == "paused"
+                && run.resume_phase.as_deref() == Some("preparation")
+                && run.checked_round.is_some() && run.checked_round == run.round
+                && run.resume_matched.is_none()
+            {
+                details = details.child(div().text_sm().text_color(p.muted).child(
+                    "本局是主动暂离，原回合休整已保存。回游戏可点「断线重连」。实测此续局路径会显示「出现超时异常，战斗将重新进行」，确认后回到原回合；请核对回合与整备，不要点放弃。此说明不适用于实际断线。"));
+            }
             if let Some(ts) = run.resume_until {
                 details = details.child(div().text_sm().text_color(p.warning)
                     .child(format!("旧赛季限时接回：{} 前（本机时间）", instant(ts))));
