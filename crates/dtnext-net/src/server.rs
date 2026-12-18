@@ -350,6 +350,12 @@ async fn handle_inner(
         draft.set_request_body(&body);
     }
 
+    if path == "/templateShop/buyGood" {
+        if let Err(error) = dtnext_contract::request::TemplateBuyGoodRequest::parse(&body) {
+            // This error contains only a static field/check name, never values or headers.
+            tracing::warn!(reason = %error, "template shop purchase request rejected by contract");
+        }
+    }
     draft.set_uid(&uid);
 
     Ok(handlers::dispatch(post, PostContext {

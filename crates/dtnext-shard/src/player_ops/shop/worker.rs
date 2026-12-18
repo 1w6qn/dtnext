@@ -150,19 +150,29 @@ impl ShardWorker {
             .template_shop
             .as_deref()
             .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
-        let outcome = match tables.get_good_list(shop_id, now) {
+        let mut outcome = match tables.get_good_list(shop_id, now) {
             Ok(outcome) => outcome,
             Err(err) => tables
                 .unavailable_activity_list(self.resources.package.as_deref(), shop_id, now)
                 .ok_or_else(|| ShardError::from(err))?,
         };
+        tables.project_act9d0_shop_window(self.resources.package.as_deref(), shop_id, now, &mut outcome);
         let data = serde_json::to_vec(&outcome.data)?;
+        let edition = tables.local_act9d0_shop(self.resources.package.as_deref(), shop_id, now).map(str::to_owned);
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if let Some(edition) = edition.as_deref() {
+            let shop_coin = player.player.get_i64(&["tshop", shop_id, "coin"]);
+            let activity_coin = player.player.get_i64(&["activity", "TYPE_ACT9D0", edition, "coin"]);
+            tracing::info!(
+                wallet_positive = shop_coin.is_some_and(|coin| coin > 0),
+                activity_positive = activity_coin.is_some_and(|coin| coin > 0),
+                mirrors_agree = shop_coin == activity_coin,
+                "local act9d0 shop preflight"
+            );
+        }
         let part = player.take_delta_part();
         Ok(ShardReply::plain(response::template_shop_get_good_list_body(
-            &data,
-            outcome.next_sync_time,
-            part.as_bytes(),
+            &data, outcome.next_sync_time, part.as_bytes(),
         )))
     }
 }

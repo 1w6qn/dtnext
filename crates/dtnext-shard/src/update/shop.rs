@@ -90,8 +90,12 @@ impl ShardWorker {
         operation: u16,
         project: Project<TemplateShopBuyOutcome>,
     ) -> ShardResult {
-        self.require_purchase_allowed(uid, &command.good_id, false)?;
-        self.require_shop_release()?;
+        self.require_purchase_allowed(uid, &command.good_id, false).inspect_err(|_| {
+            tracing::warn!(phase = "purchase_policy", "template shop purchase rejected");
+        })?;
+        self.require_shop_release().inspect_err(|_| {
+            tracing::warn!(phase = "release_identity", "template shop purchase rejected");
+        })?;
         let tables = self.resources.template_shop.clone()
             .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
         self.commit_update(uid, now, operation, project, |player, package| {

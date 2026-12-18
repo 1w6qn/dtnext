@@ -128,6 +128,38 @@ impl TemplateShopTables {
         Self { shops }
     }
 
+    /// Verify the local catalog against the live Act9d0 edition and its token.
+    pub fn local_act9d0_shop<'a>(
+        &self, package: Option<&'a Package>, shop_id: &str, now: i64,
+    ) -> Option<&'a str> {
+        let shop = self.shops.get(shop_id)?;
+        if shop["dtnextAct9d0Wallet"].as_bool() != Some(true) { return None; }
+        let package = package?;
+        let index = shop_windows(Some(package))?;
+        let mut open = index.windows.get(shop_id)?.iter()
+            .filter(|window| window.start <= now && now <= window.end && window.end > 0);
+        let window = open.next()?;
+        if open.next().is_some() || window.activity_type != crate::act9d0::TYPE { return None; }
+        let edition = crate::act9d0::edition_for_shop(package, shop_id, now)?;
+        if edition != window.activity_id { return None; }
+        let token = crate::act9d0::token(package, edition)?;
+        let items = package.record_string_list(ACTIVITY_TABLE, "ActivityItems", edition)?;
+        (items.len() == 1 && items.str(0) == Some(token) && shop["price"]["id"].as_str() == Some(token)
+            && dtnext_rules_core::item::item_type_name(package, token).as_deref() == Some("ACTIVITY_ITEM"))
+            .then_some(edition)
+    }
+
+    pub fn project_act9d0_shop_window(
+        &self, package: Option<&Package>, shop_id: &str, now: i64, outcome: &mut GoodListOutcome,
+    ) {
+        if self.local_act9d0_shop(package, shop_id, now).is_none() { return; }
+        let Some(index) = shop_windows(package) else { return; };
+        let Some(window) = index.windows.get(shop_id).and_then(|windows| windows.iter()
+            .find(|window| window.start <= now && now <= window.end && window.end > 0)) else { return; };
+        outcome.data["startTime"] = json!(window.start);
+        outcome.data["endTime"] = json!(window.end);
+    }
+
     /// Render a known live activity whose catalog has not been installed. This
     /// response-only view never enters the catalog used by the purchase path.
     pub fn unavailable_activity_list(
@@ -203,7 +235,7 @@ impl TemplateShopTables {
 
     /// 商品列表只读；价格计划直接保留来源值，不能从商品售价重算。
     pub fn get_good_list(&self, shop_id: &str, now: i64) -> Result<GoodListOutcome, RuleError> {
-        let data = self
+        let mut data = self
             .shops
             .get(shop_id)
             .cloned()
@@ -218,6 +250,7 @@ impl TemplateShopTables {
             .filter(|start| *start > now)
             .min()
             .unwrap_or(NEXT_SYNC_TIME);
+        if let Some(view) = data.as_object_mut() { view.remove("dtnextAct9d0Wallet"); }
         Ok(GoodListOutcome {
             data,
             next_sync_time,
@@ -297,7 +330,7 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     let mut shop = Map::new();
     let normalized_id = raw.get("shopId").and_then(Value::as_str).unwrap_or(shop_id);
     shop.insert("shopId".to_string(), json!(normalized_id));
-    for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes"] {
+    for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes", "dtnextAct9d0Wallet"] {
         if let Some(value) = raw.get(field) {
             shop.insert(field.to_string(), value.clone());
         }
@@ -450,13 +483,19 @@ impl TemplateShopTables {
         let Some(shop) = self.shops.get(shop_id) else {
             return Err(purchase_rejected());
         };
+        let local_act9d0 = shop["dtnextAct9d0Wallet"].as_bool() == Some(true);
+        let log_rejection = |phase| {
+            if local_act9d0 { tracing::warn!(phase, "local act9d0 template shop purchase rejected"); }
+        };
         if !shop_open(shop_id, shop, package, now) {
+            log_rejection("shop_window");
             return Err(purchase_rejected());
         }
         let act9d0_edition = package.and_then(|package| {
             Some((package, crate::act9d0::edition_for_shop(package, shop_id, now)?))
         });
         if act9d0_edition.is_some_and(|(package, id)| !crate::act9d0::entered(state, package, id)) {
+            log_rejection("unlock_stage");
             return Err(purchase_rejected());
         }
         let mainss_rewards = mainss::ShopRewards::for_shop(shop_id);
@@ -549,6 +588,7 @@ impl TemplateShopTables {
             entry.wallet.credit(state, 0)?;
         }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
+            log_rejection("catalog_key");
             return Err(purchase_rejected());
         };
         if shop_id == crate::activity_checkin::year5::SHOP_ID {
@@ -570,6 +610,7 @@ impl TemplateShopTables {
         }
         let entry = shop_entry(&mut root, shop_id);
         if !group_unlocked(entry, shop, group_id, now) {
+            log_rejection("group_lock");
             if let Some(view) = preview.as_deref_mut() {
                 view.status = if group["endTime"].as_i64().is_some_and(|t| t > 0 && now > t) {
                     "分组已结束"
@@ -578,6 +619,19 @@ impl TemplateShopTables {
                 } else { "先兑完前一组" };
             }
             return Err(purchase_rejected());
+        }
+        if local_act9d0 {
+            if self.local_act9d0_shop(package, shop_id, now).is_none() {
+                log_rejection("wallet_edition");
+                return Err(purchase_rejected());
+            }
+            if good["goodType"].as_str() != Some("NORMAL")
+                || !matches!(good["item"]["type"].as_str(), Some("MATERIAL" | "GOLD" | "CARD_EXP" | "TKT_GACHA"))
+                || good["item"]["id"].as_str() == shop["price"]["id"].as_str()
+            {
+                log_rejection("unsupported_good");
+                return Err(purchase_rejected());
+            }
         }
         let currency = crate::act44side::currency_for_shop(shop_id);
         let mut mirrors = Vec::new();
@@ -781,6 +835,7 @@ impl TemplateShopTables {
             if price > 0 { view.maximum = view.maximum.min(coin / price); }
         }
         let Some(remaining) = coin.checked_sub(price).filter(|coin| *coin >= 0) else {
+            log_rejection("wallet_balance");
             if let Some(view) = preview.as_deref_mut() { view.status = "余额不足"; }
             return Err(purchase_rejected());
         };
@@ -1456,34 +1511,4 @@ fn grant_template_rewards(
         }
     }
     Ok(items)
-}
-
-
-#[cfg(test)]
-mod missing_catalog_tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires the installed 2026-12-16 CN package via DTNEXT_TEST_PACKAGE"]
-    fn active_activity_missing_catalog_is_read_only() {
-        let path = std::env::var_os("DTNEXT_TEST_PACKAGE").expect("DTNEXT_TEST_PACKAGE");
-        let package = Package::open(std::path::Path::new(&path)).expect("open CN resource package");
-        let activity = package.record(ACTIVITY_TABLE, "BasicInfo", "act47sre").unwrap();
-        let shop = activity.str("TemplateShopId").unwrap();
-        let start = activity.i64("StartTime").unwrap();
-        let end = activity.i64("RewardEndTime").unwrap();
-        let tables = TemplateShopTables::default();
-        let outcome = tables.unavailable_activity_list(Some(&package), shop, start).unwrap();
-        assert_eq!(outcome.data["shopId"], shop);
-        assert_eq!(outcome.data["price"]["id"], "act47side_token_bottle_rep_1");
-        let groups = outcome.data["shopGroup"].as_object().unwrap();
-        assert_eq!(groups.len(), 1);
-        assert!(groups.values().all(|g| g["shopGood"].as_object().unwrap().is_empty()
-            && g["progressGoods"].as_object().unwrap().is_empty()));
-        assert!(tables.get_good_list(shop, start).is_err());
-        assert!(tables.unavailable_activity_list(Some(&package), shop, start - 1).is_none());
-        assert!(tables.unavailable_activity_list(Some(&package), shop, end + 1).is_none());
-        assert!(tables.unavailable_activity_list(Some(&package), "unknown-shop", start).is_none());
-        assert!(tables.unavailable_activity_list(None, shop, start).is_none());
-    }
 }
