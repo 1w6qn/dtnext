@@ -62,7 +62,7 @@ pub fn live(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Val
     let mut out = project(&status, Some(&json!({"stages": dungeon})), None, Some(now));
     out["phase"] = json!(ext_get_i64(state, &["onboarding", "phase"]));
     out["contentHash"] = json!(package.map(|pkg| &pkg.content_hash));
-    out["ap"] = json!(dtnext_rules_core::item::current_ap(state, now));
+    out["ap"] = json!(dtnext_rules_core::item::current_ap(state, package, now));
     out["battle"] = json!(pending.as_ref().and_then(pending_view));
     if let Some(row) = pending.filter(|_| out["battle"].is_object()) {
         let login = dtnext_rules_core::report::login_time_of(state);
@@ -134,7 +134,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     view["rank"] = json!(rank);
     view["requirements"] = json!(super::stage_start_cond(package, id)
         .filter(|cond| !(cond.is_not_pass && rank >= 2)).map(|cond| cond.require_chars));
-    let ap = dtnext_rules_core::item::current_ap(state, now);
+    let ap = dtnext_rules_core::item::current_ap(state, Some(package), now);
     view["ap"] = json!(ap);
     let pending = ext_get(state, &["battle", super::PENDING_BATTLE]);
     let login = dtnext_rules_core::report::login_time_of(state);

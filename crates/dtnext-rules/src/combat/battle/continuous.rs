@@ -209,7 +209,7 @@ pub fn start(
     {
         return Ok(rejected());
     }
-    let balance = dtnext_rules_core::item::current_ap(state, now);
+    let balance = dtnext_rules_core::item::current_ap(state, Some(package), now);
     let mut draft = state.fork();
     let mut outcome = quest_start(
         &mut draft,

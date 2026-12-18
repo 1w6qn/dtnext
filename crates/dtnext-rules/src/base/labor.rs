@@ -182,7 +182,7 @@ fn buy_labor_inner(
     }
     if with_ap {
         let ap_cost = (count - 1) / constants.ratio + 1;
-        if !dtnext_rules_core::item::debit_ap(state, now, ap_cost)? {
+        if !dtnext_rules_core::item::debit_ap(state, package, now, ap_cost)? {
             return Ok(BuyLaborOutcome {
                 reject: Some(BuyLaborReject::NotEnoughResource),
                 labor_value: current,

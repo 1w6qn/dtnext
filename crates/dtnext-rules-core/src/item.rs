@@ -7,67 +7,15 @@ use serde_json::Value;
 use crate::RuleError;
 pub use crate::reward::ITEM_TYPE_ENUM;
 
+mod ap;
 pub mod consumable;
+pub use ap::{current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap};
 
 /// 每日购买理智次数（仅在旧版内容包 BuyApTimeNoLimitFlag=false 时生效；参考实现 dailyRefresh 常量）。
 pub fn buy_ap_daily_limit(package: &Package) -> Option<i64> {
     let unlimited = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
         .bool("BuyApTimeNoLimitFlag")?;
     (!unlimited).then_some(10)
-}
-
-/// 只读计算自然恢复后的理智，购买/补给须按此值做同口径上限校验。
-pub fn current_ap(state: &mut PlayerState, now: i64) -> i64 {
-    let mut cur = state.get_i64(&["status", "ap"]).unwrap_or(0);
-    let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
-    let last = state.get_i64(&["status", "lastApAddTime"]).unwrap_or(now);
-    if max > 0 && cur < max {
-        let natural = now.saturating_sub(last).div_euclid(360).max(0);
-        cur = cur.saturating_add(natural).min(max);
-    }
-    cur
-}
-
-/// 延续自然恢复的余秒，满理智后再消费时从本次消费重新开始计算。
-pub fn debit_ap(state: &mut PlayerState, now: i64, amount: i64) -> Result<bool, RuleError> {
-    let balance = current_ap(state, now);
-    if amount < 0 || balance < amount {
-        return Ok(false);
-    }
-    let previous = state.get_i64(&["status", "ap"]).unwrap_or(0);
-    let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
-    let clock = ["status", "lastApAddTime"];
-    if amount > 0 && max > 0 && balance >= max {
-        state.set_i64(&clock, now)?;
-    } else if balance > previous {
-        let last = state.get_i64(&clock).unwrap_or(now);
-        let recovered = balance.saturating_sub(previous);
-        state.set_i64(&clock, last.saturating_add(recovered.saturating_mul(360)))?;
-    }
-    if amount > 0 || balance != previous {
-        state.wallet_set(WalletCurrency::Ap, balance - amount)?;
-    }
-    Ok(true)
-}
-
-/// 作战返还不重置自然恢复的余秒；借用统一的自然恢复结算后再加回消耗。
-pub fn refund_ap(state: &mut PlayerState, now: i64, amount: i64) -> Result<(), RuleError> {
-    debit_ap(state, now, 0)?;
-    let balance = state.wallet_balance(WalletCurrency::Ap);
-    let next = balance.checked_add(amount)
-        .ok_or_else(|| RuleError::bad_request("理智返还溢出"))?;
-    state.wallet_set(WalletCurrency::Ap, next)?;
-    Ok(())
-}
-
-/// 发放前先结算自然恢复，购买和补给可使理智超过 maxAp。
-pub fn grant_ap(state: &mut PlayerState, now: i64, qty: i64) -> Result<i64, RuleError> {
-    let next = current_ap(state, now)
-        .checked_add(qty)
-        .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
-    state.wallet_set(WalletCurrency::Ap, next)?;
-    state.set_i64(&["status", "lastApAddTime"], now)?;
-    Ok(next)
 }
 
 /// status 分区的余额字段（与旧实现 STATUS_TYPES 逐条对齐）。
@@ -416,6 +364,7 @@ pub fn pack_rewards(pkg: &Package, item_id: &str, uses: i64) -> Vec<GrantedItem>
 /// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
 pub fn grant(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
     item_id: &str,
     item_type: &str,
@@ -423,7 +372,7 @@ pub fn grant(
 ) -> Result<(), RuleError> {
     match item_type {
         "AP_GAMEPLAY" => {
-            grant_ap(state, now, qty)?;
+            grant_ap(state, package, now, qty)?;
             Ok(())
         }
         "PLAYER_AVATAR" => {

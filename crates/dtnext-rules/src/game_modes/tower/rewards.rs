@@ -213,7 +213,7 @@ pub fn settle_game(
         )?;
         if !is_hard {
             outcome.granted = claim_layer_rewards(package, &mut root, &tower, 1..=cleared);
-            grant_rewards(state, now, &outcome.granted)?;
+            grant_rewards(state, package, now, &outcome.granted)?;
         }
         if full_clear {
             root["outer"]["hasTowerPass"] = json!(1);
@@ -364,7 +364,7 @@ pub fn layer_reward(
             refresh_sweep_flags(state, package, &season, &tower, record, now, &detail);
         }
     }
-    grant_rewards(state, now, &granted)?;
+    grant_rewards(state, package, now, &granted)?;
     store_tower(state, root)?;
     Ok(granted)
 }
@@ -431,11 +431,12 @@ fn claim_layer_rewards(
 
 pub(super) fn grant_rewards(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
     items: &[GrantedItem],
 ) -> Result<(), RuleError> {
     for item in items {
-        grant(state, now, &item.id, &item.ty, item.count)?;
+        grant(state, package, now, &item.id, &item.ty, item.count)?;
     }
     Ok(())
 }
@@ -483,11 +484,11 @@ pub fn sweep_game(
                     Resource::of("EXTERMINATION_AGENT", SWEEP_ITEM, Some(&inst.to_string()))
                         .debit(state, package.map(|pkg| (pkg, now)), name, count)?;
                 }
-                grant_rewards(state, now, &payout)?;
+                grant_rewards(state, package, now, &payout)?;
                 if historical && !hard {
                     let cleared = at_i64(&root["outer"]["towers"][&tower], "best");
                     let granted = claim_layer_rewards(package, &mut root, &tower, 1..=cleared);
-                    grant_rewards(state, now, &granted)?;
+                    grant_rewards(state, package, now, &granted)?;
                 }
                 if now >= detail.record_no_reset_start {
                     let full = best == tower_levels(package, &tower, hard).len() as i64;
@@ -581,7 +582,7 @@ pub fn season_mission_award(
             }
         }
     }
-    grant_rewards(state, now, &granted)?;
+    grant_rewards(state, package, now, &granted)?;
     store_tower(state, root)?;
     Ok(granted)
 }

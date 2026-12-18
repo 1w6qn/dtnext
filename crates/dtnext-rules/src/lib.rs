@@ -306,6 +306,7 @@ pub use gacha::{
     choose_pool_up, pool_detail, pool_rule_type, rule_container, GachaTables, PoolInfo, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards};
+pub use dtnext_rules_core::item::refresh_ap_clock;
 pub use item::{check_use_item, grant_ap, use_item, use_items, UseItemOutcome, UseItemRequest};
 pub use pay::{
     confirm_order as pay_confirm_order, create_order as pay_create_order, gen_order_id,

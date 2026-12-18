@@ -66,7 +66,7 @@ impl<'a> Battle<'a> {
             outcome.ap_fail_return = settlement.refund.min(rewards.charged);
             outcome.interlock = settlement.drops.clone();
             if outcome.ap_fail_return > 0 {
-                grant_ap(state, now, outcome.ap_fail_return)?;
+                grant_ap(state, Some(package), now, outcome.ap_fail_return)?;
             }
             let points = settlement.trial_points();
             if points > 0 {

@@ -62,7 +62,7 @@ cargo xtask autochess-schema --reference "<客户端类型声明.cs>"
 | 新人礼包签到 `NewbieCheckInPackageList`、新人池 `NewbeeGachaPoolClient` | 分期礼包路径与免费新手签到不同；新人池 380／21 已读，保底节点待证 | 未确认付费订阅入口、权益回执或具体保底序号时不做新发奖或改计数。 |
 | 生日 `LeapBirthdayRewardMonth/Day`、`BirthdaySettingShowStageId` | 2/28、`tr_05`；出生日期已能绑定，尚无生效的同版邮件附件/补发依据 | 不按「Show」字段推断服务端拒绝，也不猜邮件奖励。对照 2/29 本年判定、首登去重与错过补发。 |
 | 信用 `GameDataConsts.CreditLimit` | 300；[只读诊断](../../crates/dtnext-rules/src/economy/credit_shop.rs)读取阈值，不是现行扣减上限 | [跨日商店刷新](../../crates/dtnext-rules/src/economy/credit_shop.rs)仍不改钱包。第一天超额是否原地保留或退还以及通知不能从常量推出；待有 299/300/301、首次跨日、再次跨日和旧档证据再接钱包写入。 |
-| 理智 `PlayerApRegenSpeed` | 6 分钟/点；旧 360 秒等价 | 余额判断与扣除后时钟必须用同一周期；换包不能让旧时刻跨两个周期重算；保留有来源的旧包策略。 |
+| 理智 `PlayerApRegenSpeed` | 6 分钟/点；[理智时钟](../../crates/dtnext-rules-core/src/item/ap.rs)从生效包按秒读取 | 余额预览、扣除、发放、退款和同步共用周期。换包先用已记账周期或可证实的本地 360 秒旧周期结算，未满一格按比例向下换算；来源不明的旧导入档在切换时不追发。缺包或字段不可用时保留已记账周期，无记录沿用 360 秒兼容行为。 |
 | 常规养成 EXP/COST、模组 `IsSpecialEquip` | EXP／养成成本已消费；专属模组的适用规则与基础属性不能混 | 先由 [养成](../../crates/dtnext-rules/src/account/char_growth.rs) 和 [模组](../../crates/dtnext-rules-core/src/equipment.rs) 的现有领域视图核查；规划器仅提示适用模式，不能按一个标记拒绝所有非专属玩法。 |
 | 基建 `ManpowerDisplayFactor` | 360000；现有存档 raw 单位，声明与代码等价 | 不热切存档单位。异构包要显式拒绝或先做双向换算与回退；继续使用服务器/规划器共享规则。 |
 | Mission `TemplateType`、普通 `CountEndTs` | 前者已读，样本与 `Param[0]` 等价；后者无正值，部分活动已消费期限 | 不新增重复条件；活动资格、领奖窗口和实发回执独立，保留一键领奖动态回扫。 |

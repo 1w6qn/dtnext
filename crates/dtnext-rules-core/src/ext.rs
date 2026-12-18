@@ -81,6 +81,9 @@ pub fn ext_object_keys(state: &mut PlayerState, path: &[&str]) -> Vec<String> {
     }
 }
 
+pub const ONBOARDING_PHASE: &[&str] = &["onboarding", "phase"];
+pub const ONBOARDING_STARTED: i64 = 2;
+
 pub const PENDING_BATTLE: &str = "pendingBattle";
 
 /// 最近一次开战凭证（不随结算删除）：battleId → stageId 的反查来源。

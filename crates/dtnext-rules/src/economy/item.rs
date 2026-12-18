@@ -82,7 +82,7 @@ fn apply_use_item(
             .and_then(|record| record.i64("ApBuyThreshold"))
             .filter(|threshold| *threshold > 0)
             .ok_or_else(|| RuleError::bad_request("该物品无法使用（缺少理智上限配置）"))?;
-        let next = current_ap(state, now)
+        let next = current_ap(state, Some(pkg), now)
             .checked_add(ap_grant)
             .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
         if next > threshold {
@@ -94,12 +94,12 @@ fn apply_use_item(
         .debit(state, Some((pkg, now)), &item_name, req.count)?;
 
     for bundle in pack {
-        grant(state, now, &bundle.id, &bundle.ty, bundle.count)?;
+        grant(state, Some(pkg), now, &bundle.id, &bundle.ty, bundle.count)?;
         outcome.items.push(bundle);
     }
     if ap_grant > 0 {
         // 理智只写 status.ap，避免回执中出现空 ID 的物品。
-        grant(state, now, "", "AP_GAMEPLAY", ap_grant)?;
+        grant(state, Some(pkg), now, "", "AP_GAMEPLAY", ap_grant)?;
     }
     Ok(())
 }
@@ -168,9 +168,9 @@ pub(crate) fn auto_use_expired_ap(state: &mut PlayerState, package: &Package, no
             }
         }
     }
-    let room = limit.saturating_sub(current_ap(state, now)).max(0);
+    let room = limit.saturating_sub(current_ap(state, Some(package), now)).max(0);
     let gain = amount.min(room);
-    if gain > 0 { grant_ap(state, now, gain)?; }
+    if gain > 0 { grant_ap(state, Some(package), now, gain)?; }
     Ok(used)
 }
 

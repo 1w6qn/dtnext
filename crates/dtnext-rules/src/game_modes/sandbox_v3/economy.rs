@@ -332,7 +332,7 @@ fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
     }
     let mut items = Vec::new();
     for (id, ty, count) in grants {
-        dtnext_rules_core::item::grant(ctx.player, ctx.now, id, ty, count)?;
+        dtnext_rules_core::item::grant(ctx.player, Some(ctx.package), ctx.now, id, ty, count)?;
         items.push(json!({"id":id,"type":ty,"count":count}));
     }
     Ok(json!({"items":items}))

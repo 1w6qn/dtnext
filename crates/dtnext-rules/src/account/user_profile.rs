@@ -100,7 +100,7 @@ pub(crate) fn initialize_default_avatars(
     if icons.0.iter().any(|(id, since)| id == default && *since <= now) {
         for (id, since) in &icons.0 {
             if *since <= now && !state.contains(&["avatar", "avatar_icon", id]) {
-                dtnext_rules_core::item::grant(state, now, id, "PLAYER_AVATAR", 1)?;
+                dtnext_rules_core::item::grant(state, Some(package), now, id, "PLAYER_AVATAR", 1)?;
             }
         }
     }
@@ -242,7 +242,7 @@ pub fn buy_ap(
     let threshold = constant(package, "ApBuyThreshold")
         .unwrap_or(DEFAULT_AP_BUY_THRESHOLD)
         .max(1);
-    let current_ap = dtnext_rules_core::item::current_ap(state, now);
+    let current_ap = dtnext_rules_core::item::current_ap(state, package, now);
     if current_ap.saturating_add(one_diamond_ap) > threshold {
         return Ok(BuyApOutcome {
             allowed: false,
@@ -265,7 +265,7 @@ pub fn buy_ap(
             state.set_i64(&["status", "lastRefreshTs"], now)?;
         }
         if remain <= 0 {
-            let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
+            let ap = current_ap;
             return Ok(BuyApOutcome { allowed: false, ap });
         }
     }
@@ -281,7 +281,7 @@ pub fn buy_ap(
     }
     dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
         .debit(state, package.map(|pkg| (pkg, now)), "至纯源石", cost)?;
-    let ap = grant_ap(state, now, one_diamond_ap)?;
+    let ap = grant_ap(state, package, now, one_diamond_ap)?;
     Ok(BuyApOutcome { allowed: true, ap })
 }
 

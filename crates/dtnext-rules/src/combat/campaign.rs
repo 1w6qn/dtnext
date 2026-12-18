@@ -851,18 +851,6 @@ fn agent_instance(
         .find(|inst| valid_agent_instance(state, item_id, inst, now))
 }
 
-/// 读取自然恢复后的理智，不修改存档。
-fn effective_ap(state: &mut PlayerState, now: i64) -> i64 {
-    let mut cur = state.get_i64(&["status", "ap"]).unwrap_or(0);
-    let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
-    let last = state.get_i64(&["status", "lastApAddTime"]).unwrap_or(now);
-    if max > 0 && cur < max {
-        let natural = (now - last).div_euclid(360).max(0);
-        cur = cur.saturating_add(natural).min(max);
-    }
-    cur
-}
-
 struct SweepPlan {
     inst: String,
     ap_cost: i64,
@@ -908,7 +896,7 @@ fn sweep_plan(
         return Ok(Err("内容包缺少此委托"));
     };
     let ap_cost = stage.i64("ApCost").unwrap_or(0).max(0);
-    if effective_ap(state, now) < ap_cost {
+    if dtnext_rules_core::item::current_ap(state, Some(package), now) < ap_cost {
         return Ok(Err("理智不足，需先达到本关开战消耗"));
     }
     let gains = gain_ladders(package, stage_id, kind)?;
@@ -975,7 +963,7 @@ pub fn battle_sweep(
         .unwrap_or(0);
     state.set_i64(&["consumable", item_id, &inst, "count"], owned - 1)?;
     if ap_cost > 0 {
-        dtnext_rules_core::item::grant_ap(state, now, ap_return - ap_cost)?;
+        dtnext_rules_core::item::grant_ap(state, Some(package), now, ap_return - ap_cost)?;
         crate::mission_progress::on_cost_ap(state, package, ap_cost - ap_return)?;
     }
     crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {

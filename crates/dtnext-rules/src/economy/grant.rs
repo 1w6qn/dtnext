@@ -201,7 +201,7 @@ pub fn grant_reward(
         return Ok(true);
     }
     if reward.item_type != "UNI_COLLECTION" {
-        return standard::grant_item(state, now, reward);
+        return standard::grant_item(state, package, now, reward);
     }
 
     let Some(package) = package else {

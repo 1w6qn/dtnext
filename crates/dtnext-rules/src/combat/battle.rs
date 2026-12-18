@@ -661,7 +661,7 @@ fn battle_finish_checked(
     }
     if continuous && complete_state >= 2 {
         let deferred = pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(0);
-        if !continuous::debit_ap(state, now, deferred)? {
+        if !continuous::debit_ap(state, Some(package), now, deferred)? {
             return Err(RuleError::bad_request("剩余理智不足以结算本场连续代理"));
         }
         if pending["continuousApShield"].as_bool() == Some(true) {
@@ -695,7 +695,7 @@ fn battle_finish_checked(
     let total_won_ap = ap_charged
         .checked_mul(runs)
         .ok_or_else(|| RuleError::internal("代理指挥+理智总额溢出"))?;
-    if multiple.is_some() && complete_state >= 2 && !continuous::debit_ap(state, now, total_won_ap)? {
+    if multiple.is_some() && complete_state >= 2 && !continuous::debit_ap(state, Some(package), now, total_won_ap)? {
         return Err(RuleError::bad_request("剩余理智不足以结算代理指挥+"));
     }
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
@@ -793,7 +793,7 @@ fn battle_finish_checked(
         outcome.ap_fail_return = refund + multiple.map_or(0, |count| (count - 1) * ap_charged);
         outcome.changed = true;
         if refund > 0 && !continuous && multiple.is_none() {
-            dtnext_rules_core::item::refund_ap(state, now, refund)?;
+            dtnext_rules_core::item::refund_ap(state, Some(package), now, refund)?;
         }
         // 多倍代理的回包还包含未打场次的费用，只有本场的净消耗可计入任务。
         let ap_spent = ap_charged - refund;
@@ -827,7 +827,7 @@ fn battle_finish_checked(
         outcome.exp_gain = gain.exp_gain;
         outcome.gold_gain = gain.gold_gain;
         outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
-        if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
+        if outcome.ap_fail_return > 0 { grant_ap(state, Some(package), now, outcome.ap_fail_return)?; }
     }
     activity.before_progress(state, &mut outcome, &mut rewards)?;
     let state_before = {
@@ -884,7 +884,7 @@ fn battle_finish_checked(
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
-        dtnext_rules_core::item::grant(state, now, GOLD_ID, GOLD_TYPE, outcome.gold_gain)?;
+        dtnext_rules_core::item::grant(state, Some(package), now, GOLD_ID, GOLD_TYPE, outcome.gold_gain)?;
         outcome.rewards.push(GrantedItem {
             id: GOLD_ID.to_string(),
             count: outcome.gold_gain,

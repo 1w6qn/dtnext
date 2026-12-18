@@ -53,6 +53,7 @@ pub(super) fn uni_collection_contents(
 
 pub(super) fn grant_item(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
 ) -> Result<bool, RuleError> {
@@ -102,7 +103,7 @@ pub(super) fn grant_item(
             Ok(true)
         }
         _ => {
-            dtnext_rules_core::item::grant(state, now, id, ty, reward.count)?;
+            dtnext_rules_core::item::grant(state, package, now, id, ty, reward.count)?;
             Ok(true)
         }
     }

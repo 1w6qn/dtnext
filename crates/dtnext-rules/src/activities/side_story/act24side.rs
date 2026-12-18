@@ -189,11 +189,11 @@ pub fn eat(
     if gold < meal.cost {
         return Ok(1);
     }
-    if current_ap(state, now).saturating_add(meal.ap) > 999 {
+    if current_ap(state, Some(package), now).saturating_add(meal.ap) > 999 {
         return Ok(2);
     }
     dtnext_rules_core::item::debit_gold(state, package, now, meal.cost)?;
-    grant_ap(state, now, meal.ap)?;
+    grant_ap(state, Some(package), now, meal.ap)?;
     state.set_value(
         &["activity", TYPE, id, "meal"],
         json!({
