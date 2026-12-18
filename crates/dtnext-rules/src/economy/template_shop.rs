@@ -32,7 +32,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::activity::act25side as lone_trail;
+use dtnext_rules_core::activity::{act13d5, act25side as lone_trail};
+use dtnext_rules_core::activity::story_collection::{self, ShopAccess};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{
     DISPLAY_META_CLASS, DISPLAY_META_TABLE, ACTIVITY_TABLE, ACTIVITY_CLASS,
@@ -44,11 +45,10 @@ use serde_json::{json, Map, Value};
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
 use crate::activities::shared::sidestory::SideStory;
+use crate::medal_events::MedalEvents;
 use crate::{ConfigBlobs, PlayerEdit, RuleError};
 
 mod casimir;
-
-pub(crate) use casimir::rerun_rewards as casimir_rerun_rewards;
 
 mod deepsea;
 mod volcano;
@@ -95,7 +95,7 @@ impl TemplateShopTables {
                 shops.insert(shop_id.clone(), normalize_shop(shop_id, entry));
             }
         }
-        for shop_id in [casimir::ORIGINAL_SHOP, casimir::RERUN_SHOP] {
+        for shop_id in [act13d5::ORIGINAL_SHOP, act13d5::RERUN_SHOP] {
             shops
                 .entry(shop_id.to_string())
                 .or_insert_with(|| casimir::catalog(shop_id));
@@ -444,10 +444,10 @@ impl TemplateShopTables {
             crate::act46side::currency::sync(state, edition)?;
         }
         let story_shop = match package {
-            Some(package) => match crate::story_collection::prepare_shop(state, package, shop_id, now)? {
-                Some(false) => return Err(purchase_rejected()),
-                Some(true) => shop_id.strip_prefix("shop_"),
-                None => None,
+            Some(package) => match story_collection::prepare_shop(state, package, shop_id, now)? {
+                ShopAccess::Closed => return Err(purchase_rejected()),
+                ShopAccess::Open(id) => Some(id),
+                ShopAccess::Unrelated => None,
             },
             None => None,
         };
@@ -807,11 +807,11 @@ impl TemplateShopTables {
                 };
             }
         }
-        if shop_id == casimir::RERUN_SHOP {
+        if shop_id == act13d5::RERUN_SHOP {
             if let Some(package) = package {
                 rewards = rewards
                     .into_iter()
-                    .flat_map(|reward| casimir_rerun_rewards(package, state, reward))
+                    .flat_map(|reward| crate::act13d5::rerun_rewards(package, state, reward))
                     .collect();
             }
         }
@@ -894,13 +894,8 @@ impl TemplateShopTables {
             let path: Vec<&str> = path.iter().map(String::as_str).collect();
             state.set_i64(&path, remaining)?;
         }
-        crate::medal_progress::record_activity_coin(state, shop_id, price);
-        if price > 0 {
-            if let Some(package) = package {
-                let medals = crate::medal_progress::settle_activity_coin_medals(state, package, now, shop_id)?;
-                crate::system_push::enqueue_medals(state, medals)?;
-            }
-        }
+        let medals = state.record_shop_spend_medals(package, now, shop_id, price)?;
+        crate::system_push::enqueue_medals(state, medals)?;
         if let (Some(package), Some(activity_id)) = (package, story_shop) {
             crate::system_push::settle_activity_medals(state, package, now, activity_id)?;
         }

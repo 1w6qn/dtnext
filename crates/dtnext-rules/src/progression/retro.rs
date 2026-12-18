@@ -10,7 +10,7 @@ use dtnext_data::Package;
 use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{ITEM_CLASS, ITEM_TABLE, RETRO_ACT_LIST};
-use dtnext_rules_core::item::item_type_name;
+use dtnext_rules_core::item::{full_potential_target, item_type_name, FULL_POTENTIAL_TYPE};
 use dtnext_state::PlayerState;
 
 use crate::{GrantedItem, RuleError};
@@ -306,9 +306,8 @@ pub(crate) fn grant_restore_reward(
     now: i64,
     reward: RewardBundle,
 ) -> Result<RestoreRewardOutcome, RuleError> {
-    let ranks = (reward.item_type == crate::char_ops::FULL_POTENTIAL_VOUCHER
-        && reward.count > 0)
-        .then(|| crate::depot::full_potential_target(state, Some(package), &reward.id, None))
+    let ranks = (reward.item_type == FULL_POTENTIAL_TYPE && reward.count > 0)
+        .then(|| full_potential_target(state, Some(package), &reward.id, None))
         .flatten()
         .and_then(|inst| crate::char_ops::potential_ranks(state, package, inst));
     let outcome = if ranks.is_some_and(|(current, maximum)| current >= maximum) {

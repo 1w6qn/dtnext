@@ -8,7 +8,9 @@ use std::sync::LazyLock;
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::reward::{GrantOutcome, GrantedItem, ITEM_TYPE_ENUM, RewardBundle};
-use dtnext_rules_core::item::{is_consumable_type, item_type_name, status_field, Resource};
+use dtnext_rules_core::item::{
+    is_consumable_type, item_type_name, status_field, Resource, ARKODC_SUPPLY_PACK,
+};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -20,14 +22,12 @@ use crate::RuleError;
 mod char_voucher_rules;
 mod material_vouchers;
 
-
 /// 物品表/容器。
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
 /// 满潜能凭证反查表（charId -> ItemId）。
 pub use dtnext_rules_core::tables::FULL_POTENTIAL_CONTAINER;
-/// 满潜能凭证的道具类型名；仍必须按 FullPotentialCharacters 绑定干员。
-pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
-pub(crate) const ARKODC_SUPPLY_PACK: &str = "randomMaterial_act53side";
+pub use dtnext_rules_core::item::{full_potential_target, FULL_POTENTIAL_TYPE};
+
 const FIREARM_WORKSHOP_GIFTBOX: &str = "randomMaterial_act42side";
 const TUNING_SUPPLY_PACK: &str = "randomMaterial_leith2";
 const LONE_TRAIL_SUPPLY_PACK: &str = "randomMaterial_rhine2";
@@ -1187,51 +1187,6 @@ pub fn use_option_voucher(
                 .collect()
         }),
     )
-}
-
-pub fn full_potential_target(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    item_id: &str,
-    char_inst_id: Option<i64>,
-) -> Option<i64> {
-    let package = package?;
-    if item_type_name(package, item_id).as_deref() != Some(FULL_POTENTIAL_TYPE) {
-        return None;
-    }
-    if let Some(inst) = char_inst_id {
-        let key = inst.to_string();
-        let char_id = state
-            .get(&["troop", "chars", &key])?
-            .get("charId")?
-            .as_str()?
-            .to_string();
-        return package
-            .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
-            .is_some_and(|row| row.str("ItemId") == Some(item_id))
-            .then_some(inst);
-    }
-    let mut keys = state.object_keys(&["troop", "chars"])?;
-    keys.sort();
-    for key in keys {
-        let Ok(inst) = key.parse::<i64>() else {
-            continue;
-        };
-        let Some(char_id) = state.get(&["troop", "chars", &key]).and_then(|row| {
-            row.get("charId")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        }) else {
-            continue;
-        };
-        if package
-            .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
-            .is_some_and(|row| row.str("ItemId") == Some(item_id))
-        {
-            return Some(inst);
-        }
-    }
-    None
 }
 
 pub fn use_full_potential(

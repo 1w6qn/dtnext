@@ -456,7 +456,7 @@ pub(super) fn confirm_loaded_activity_mission(
             meta.rewards
                 .iter()
                 .cloned()
-                .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
+                .flat_map(|reward| crate::act13d5::rerun_rewards(pkg, state, reward))
                 .collect(),
         )
     } else if matches!(

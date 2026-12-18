@@ -4,6 +4,9 @@ use super::window;
 pub const ORIGINAL: &str = "act13d5";
 pub const RERUN: &str = "act7sre";
 pub const TOKEN: &str = "act13d5_token_securities";
+pub const RERUN_TOKEN: &str = "act13d5_token_securities_rep_1";
+pub const ORIGINAL_SHOP: &str = "shop_act13d5";
+pub const RERUN_SHOP: &str = "shop_act7sre";
 
 // 1.1.90 的勋章参数后来被复刻内容覆盖，勋章 ID 沿用同一套。
 pub(crate) fn original_medal_params(id: &str, params: &mut [String]) {

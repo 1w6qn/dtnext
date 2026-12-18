@@ -7,6 +7,7 @@ use dtnext_state::PlayerState;
 use serde_json::json;
 
 use dtnext_rules_core::item::consumable::{self, GrantSource};
+use dtnext_rules_core::item::ARKODC_SUPPLY_PACK;
 use crate::{GrantedItem, RuleError};
 
 /// 按实际来源确定有效期，不能把活动赠送的同名理智药也套成周常期限。
@@ -67,7 +68,7 @@ pub(super) fn grant_rewards(
         }
         if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             let (expiry, source) = if source_type == super::ACTIVITY_MISSION_TYPE
-                && reward.id == crate::depot::ARKODC_SUPPLY_PACK
+                && reward.id == ARKODC_SUPPLY_PACK
                 && reward.item_type == "VOUCHER_MGACHA"
             {
                 (-1, GrantSource::Activity)

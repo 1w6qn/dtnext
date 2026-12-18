@@ -1,6 +1,7 @@
 //! 活动奖励按既有优先级分发。只有 None 允许继续尝试普通入账。
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::mission::collection;
 use dtnext_rules_core::reward::{GrantOutcome, RewardBundle};
 use dtnext_state::PlayerState;
@@ -83,9 +84,7 @@ pub(super) fn try_grant(
         "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
             if crate::act3d0::grant_activity_item(state, package, now, reward)? => Some(true),
         "ACTIVITY_COIN" | "ACTIVITY_ITEM" if crate::act11d0::grant_currency(state, reward)? => Some(true),
-        "ACTIVITY_ITEM"
-            if crate::story_collection::grant_currency(state, package, reward)?
-                || crate::story_collection::legacy::grant_currency(state, reward)? => Some(true),
+        "ACTIVITY_ITEM" if story_collection::grant_currency(state, package, reward)? => Some(true),
         "CHARM" => Some(crate::act12side::grant_charm(state, package, now, reward)?),
         "ACTIVITY_ITEM" if crate::act12side::grant_activity_item(state, reward)? => Some(true),
         "ACTIVITY_ITEM" if crate::act13d5::grant_securities(state, reward)? => Some(true),

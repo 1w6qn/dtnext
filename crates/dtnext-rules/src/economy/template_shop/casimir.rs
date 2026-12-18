@@ -3,14 +3,8 @@
 //! 商品分组、库存和价格见 PRTS 的「玛莉娅·临光」和「玛莉娅临光2021」。
 //! 商品编号沿用样本存档中的活动前缀和序号，未留下购买记录的编号按商品顺序补齐。
 
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::activity::act13d5::{ORIGINAL, ORIGINAL_SHOP, RERUN, RERUN_TOKEN, TOKEN};
 use serde_json::{json, Map, Value};
-
-
-pub(super) const ORIGINAL_SHOP: &str = "shop_act13d5";
-pub(super) const RERUN_SHOP: &str = "shop_act7sre";
 
 const PROGRESS_ID: &str = "char_sophia_progress";
 const POTENTIAL_ITEM: &str = "p_char_265_sophia";
@@ -90,16 +84,16 @@ const RERUN_GROUPS: [&[Good]; 3] = [
 pub(super) fn catalog(shop_id: &str) -> Value {
     let (activity, token, start, end, groups) = if shop_id == ORIGINAL_SHOP {
         (
-            "act13d5",
-            "act13d5_token_securities",
+            ORIGINAL,
+            TOKEN,
             1_602_748_800_i64,
             1_604_519_999_i64,
             ORIGINAL_GROUPS,
         )
     } else {
         (
-            "act7sre",
-            "act13d5_token_securities_rep_1",
+            RERUN,
+            RERUN_TOKEN,
             1_633_075_200_i64,
             1_634_241_599_i64,
             RERUN_GROUPS,
@@ -162,38 +156,4 @@ pub(super) fn catalog(shop_id: &str) -> Value {
         "startTime": start, "endTime": end,
         "shopGroup": shop_groups, "allPriceDict": [], "accumulativePrizeGoods": {},
     })
-}
-
-/// 复刻的多件限定奖励逐件检查持有上限，超出的数量换成情报凭证。
-pub(crate) fn rerun_rewards(
-    package: &Package,
-    state: &mut PlayerState,
-    mut reward: RewardBundle,
-) -> Vec<RewardBundle> {
-    let owned = match reward.item_type.as_str() {
-        "FURN" => state.get_i64(&["building", "furniture", &reward.id, "count"]),
-        "CHAR_SKIN" => state.get_i64(&["skin", "characterSkins", &reward.id]),
-        _ => return vec![reward],
-    }
-    .unwrap_or_default()
-    .max(0);
-    let Some((limit, unit_value)) =
-        dtnext_rules_core::reward::positive_replication_exchange(package, "act7sre", &reward.id)
-    else {
-        return vec![reward];
-    };
-    let duplicates = dtnext_rules_core::reward::duplicate_count(reward.count, owned, limit);
-    let Some(intel) = duplicates
-        .checked_mul(unit_value)
-        .filter(|value| *value > 0)
-    else {
-        return vec![reward];
-    };
-    let mut rewards = Vec::new();
-    reward.count -= duplicates;
-    if reward.count > 0 {
-        rewards.push(reward);
-    }
-    rewards.push(RewardBundle::new("REP_COIN", intel, "REP_COIN"));
-    rewards
 }

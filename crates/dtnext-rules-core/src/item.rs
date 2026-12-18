@@ -1,8 +1,9 @@
 use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::reward::GrantedItem;
-use crate::tables::{ITEMS_CONTAINER, ITEM_TABLE};
+use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_data::Package;
 use dtnext_state::{PlayerState, WalletCurrency};
+use serde_json::Value;
 use crate::RuleError;
 pub use crate::reward::ITEM_TYPE_ENUM;
 
@@ -286,7 +287,6 @@ pub fn debit_gold(
         .debit(state, Some((package, now)), "龙门币", amount)
 }
 
-/// 内容包 → 物品类型名（诊断/测试用）。
 pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
     let rec = pkg.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
     let ty = rec.i64("ItemType").unwrap_or(0);
@@ -295,6 +295,55 @@ pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
 
 pub const GOLD_ID: &str = "4001";
 pub const GOLD_TYPE: &str = "GOLD";
+
+/// 满潜能凭证的道具类型名；仍必须按 FullPotentialCharacters 绑定干员。
+pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
+pub const ARKODC_SUPPLY_PACK: &str = "randomMaterial_act53side";
+
+pub fn full_potential_target(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    item_id: &str,
+    char_inst_id: Option<i64>,
+) -> Option<i64> {
+    let package = package?;
+    if item_type_name(package, item_id).as_deref() != Some(FULL_POTENTIAL_TYPE) {
+        return None;
+    }
+    if let Some(inst) = char_inst_id {
+        let key = inst.to_string();
+        let char_id = state
+            .get(&["troop", "chars", &key])?
+            .get("charId")?
+            .as_str()?
+            .to_string();
+        return package
+            .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
+            .is_some_and(|row| row.str("ItemId") == Some(item_id))
+            .then_some(inst);
+    }
+    let mut keys = state.object_keys(&["troop", "chars"])?;
+    keys.sort();
+    for key in keys {
+        let Ok(inst) = key.parse::<i64>() else {
+            continue;
+        };
+        let Some(char_id) = state.get(&["troop", "chars", &key]).and_then(|row| {
+            row.get("charId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        }) else {
+            continue;
+        };
+        if package
+            .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
+            .is_some_and(|row| row.str("ItemId") == Some(item_id))
+        {
+            return Some(inst);
+        }
+    }
+    None
+}
 
 fn is_inventory_type(item_type: &str) -> bool {
     matches!(
@@ -307,7 +356,7 @@ fn is_inventory_type(item_type: &str) -> bool {
             | "TKT_GACHA_PRSV"
             | "EPGS_COIN"
             | "REP_COIN"
-            | "VOUCHER_FULL_POTENTIAL"
+            | FULL_POTENTIAL_TYPE
             | "SO_CHAR_EXP"
     )
 }

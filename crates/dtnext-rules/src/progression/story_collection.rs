@@ -1,12 +1,11 @@
 //! 故事集活动的开放窗口、关卡代币和客户端状态。
 
-use dtnext_data::{List, Package, Record};
+use dtnext_data::{Package, Record};
 pub(crate) use dtnext_rules_core::activity::story_collection::entered;
 pub use dtnext_rules_core::activity::story_collection::{stage_belongs, MAIN_ENTRY};
 use dtnext_rules_core::activity::story_collection::{
-    modern_basic, stage_activity, stage_gate, LEGACY_IDS, TYPE,
+    detail_rows, modern_basic, modern_token, stage_activity, stage_gate, wallet, LEGACY_IDS, TYPE,
 };
-use dtnext_rules_core::activity::tables::{detail_list, first_detail};
 use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::stage::{
     resolve_stage, stage_conditions_satisfied, StandardBattleStage, COMPLETE_STATE, STAGE_TABLE,
@@ -16,21 +15,11 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use crate::RuleError;
 
 pub mod legacy;
 
 const DISPLAY_TYPE: &str = "enum__Torappu_ActivityDisplayType";
-const DETAILS: &str = "DefaultMiniStoryData";
-
-fn detail_rows(package: &Package) -> impl Iterator<Item = Record<'_>> {
-    detail_list(package, DETAILS).into_iter().flat_map(List::records)
-}
-
-fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    first_detail(package, DETAILS, id)
-}
 
 fn reward_window(package: &Package, id: &str) -> Option<std::ops::RangeInclusive<i64>> {
     let basic = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
@@ -103,66 +92,6 @@ fn favor_chars<'a>(id: &str, data: &Record<'a>, now: i64) -> Vec<&'a str> {
                 .then(|| value.str("CharId").or_else(|| row.str("Key")))?
         })
         .collect()
-}
-
-fn wallet<'a>(id: &'a str, shop: &'a str, token: &'a str) -> ActivityWallet<'a> {
-    ActivityWallet {
-        shop,
-        token,
-        activity_coin: ["activity", TYPE, id, "coin"],
-        mirror: ActivityMirror::Always,
-        init: WalletInit::FillMissingFields,
-        invalid_balance: "故事集商店余额无效",
-    }
-}
-
-pub(crate) fn prepare_shop(
-    state: &mut PlayerState,
-    package: &Package,
-    shop: &str,
-    now: i64,
-) -> Result<Option<bool>, RuleError> {
-    let Some(id) = shop.strip_prefix("shop_") else {
-        return Ok(None);
-    };
-    let Some(basic) = modern_basic(package, id) else {
-        return Ok(None);
-    };
-    if basic.str("TemplateShopId") != Some(shop) {
-        return Ok(None);
-    }
-    if !entered(state) || !ActivityPeriod::Claim.contains_with_positive_start(basic, now) {
-        return Ok(Some(false));
-    }
-    let token = detail(package, id)
-        .and_then(|data| data.str("TokenItemId"))
-        .ok_or_else(|| RuleError::internal("故事集代币配置缺失"))?;
-    wallet(id, shop, token).credit(state, 0)?;
-    Ok(Some(true))
-}
-
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
-    let Some(package) = package else {
-        return Ok(false);
-    };
-    let Some(id) = stage_activity(&reward.id) else {
-        return Ok(false);
-    };
-    let Some(basic) = modern_basic(package, id) else {
-        return Ok(false);
-    };
-    let Some(shop) = basic.str("TemplateShopId") else {
-        return Ok(false);
-    };
-    if detail(package, id).and_then(|data| data.str("TokenItemId")) != Some(reward.id.as_str()) {
-        return Ok(false);
-    }
-    wallet(id, shop, &reward.id).credit(state, reward.count)?;
-    Ok(true)
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
@@ -242,7 +171,7 @@ pub(crate) fn adjust_first_rewards(package: &Package, stage: &str, rewards: &mut
     let Some(id) = stage_activity(stage).filter(|id| modern_basic(package, id).is_some()) else {
         return;
     };
-    let Some(token) = detail(package, id).and_then(|data| data.str("TokenItemId")) else {
+    let Some(token) = modern_token(package, id) else {
         return;
     };
     if let Some(count) = first_coin(id, stage) {

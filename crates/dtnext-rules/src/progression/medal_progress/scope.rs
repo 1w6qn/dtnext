@@ -175,6 +175,25 @@ pub(crate) fn settle_rl06_ending_medals(
 }
 
 impl crate::medal_events::MedalEvents for PlayerState {
+    fn record_recruit_medals(&mut self, pkg: &Package, now: i64) -> Result<Vec<String>, RuleError> {
+        record_recruit(self);
+        settle_event_counter_medals(self, pkg, now, counters::RECRUIT_COUNT)
+    }
+
+    fn record_shop_spend_medals(
+        &mut self,
+        pkg: Option<&Package>,
+        now: i64,
+        shop_id: &str,
+        cost: i64,
+    ) -> Result<Vec<String>, RuleError> {
+        record_activity_coin(self, shop_id, cost);
+        match pkg {
+            Some(pkg) if cost > 0 => settle_activity_coin_medals(self, pkg, now, shop_id),
+            _ => Ok(Vec::new()),
+        }
+    }
+
     fn record_activity_battle_medals(
         &mut self,
         pkg: &Package,

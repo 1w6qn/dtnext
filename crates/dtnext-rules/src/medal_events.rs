@@ -1,4 +1,4 @@
-//! 战报、活动散章和勋章组共用同步结算接口。玩法在写入当次回执前取得新达成的勋章。
+//! 跨域勋章事件在当前候选态上同步结算。调用方决定将本次达成的勋章写入回执或推送队列。
 
 use dtnext_data::Package;
 use serde_json::Value;
@@ -23,6 +23,17 @@ pub struct BattleMedalStats<'a> {
 }
 
 pub(crate) trait MedalEvents {
+    fn record_recruit_medals(&mut self, pkg: &Package, now: i64) -> Result<Vec<String>, RuleError>;
+
+    /// 没有内容包时仍记入实际消耗，勋章留待后续刷新。
+    fn record_shop_spend_medals(
+        &mut self,
+        pkg: Option<&Package>,
+        now: i64,
+        shop_id: &str,
+        cost: i64,
+    ) -> Result<Vec<String>, RuleError>;
+
     fn record_activity_battle_medals(
         &mut self,
         pkg: &Package,

@@ -17,7 +17,7 @@ use crate::RuleError;
 
 pub use dtnext_rules_core::{character::CharCostItem, reward::ITEM_TYPE_ENUM};
 /// 满潜私人信件的物品类型；具体 ID 通过 FullPotentialCharacters 绑定干员。
-pub const FULL_POTENTIAL_VOUCHER: &str = "VOUCHER_FULL_POTENTIAL";
+pub use dtnext_rules_core::item::FULL_POTENTIAL_TYPE as FULL_POTENTIAL_VOUCHER;
 /// 潜能上限兜底（官方 MaxPotentialLevel 恒为 5）。
 const DEFAULT_MAX_POTENTIAL: i64 = 5;
 

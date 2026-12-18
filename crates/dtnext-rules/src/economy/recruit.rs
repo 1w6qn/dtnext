@@ -13,6 +13,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::medal_events::MedalEvents;
 use crate::char_grant::{grant_public_recruit, CharGetOutcome};
 use crate::RuleError;
 
@@ -965,10 +966,7 @@ pub fn finish_normal_gacha(
     }
     dtnext_rules_core::mission::on_act3d0_recruit_finished(state, package, now)?;
     dtnext_rules_core::mission::on_collection_recruit_finished(state, package, now)?;
-    crate::medal_progress::record_recruit(state);
-    // 本次达标的 RecruitCount 勋章随领取响应推送。
-    let finished_medals =
-        crate::medal_progress::settle_event_counter_medals(state, package, now, "RecruitCount")?;
+    let finished_medals = state.record_recruit_medals(package, now)?;
     Ok(FinishOutcome {
         char_get,
         record,

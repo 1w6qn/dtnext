@@ -31,9 +31,10 @@ pub(crate) fn record_rlv2_weather_clear(
     Ok(())
 }
 
-/// 勋章 RecruitCount：每次公开招募完成 +1（`recruit::finish_normal_gacha` 调用）。
+pub(super) const RECRUIT_COUNT: &str = "RecruitCount";
+
 pub fn record_recruit(state: &mut PlayerState) {
-    bump_counter(state, "RecruitCount", 1);
+    bump_counter(state, RECRUIT_COUNT, 1);
 }
 
 /// 勋章 ActivityCoinCost：活动商店代币消耗累计（按商店 id 记账，刷新时按活动 id 汇总）。

@@ -1,4 +1,7 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::story_collection::legacy::{
+    currency_activity, init, point_total, PARTITION,
+};
 use dtnext_rules_core::activity::story_collection::{legacy_detail as detail, LEGACY_IDS};
 use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::reward::RewardBundle;
@@ -9,7 +12,6 @@ use crate::RuleError;
 use dtnext_rules_core::stage::StandardBattleStage;
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
-const PARTITION: &str = "TYPE_ACT4D0";
 const CLEAR: i64 = 2;
 const COMPLETE: i64 = 3;
 const NEW_STORY: i64 = 1;
@@ -28,30 +30,6 @@ fn available<'a>(
     Ok(detail)
 }
 
-fn init(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
-    let root = ["activity", PARTITION, id];
-    if !state.get(&root).is_some_and(|entry| entry.is_object()) {
-        state.set_value(
-            &root,
-            json!({ "milestone": { "point": 0, "rewards": {} }, "story": {} }),
-        )?;
-        return Ok(());
-    }
-    let point = ["activity", PARTITION, id, "milestone", "point"];
-    if state.get_i64(&point).is_none() {
-        state.set_i64(&point, 0)?;
-    }
-    for path in [
-        &["activity", PARTITION, id, "milestone", "rewards"][..],
-        &["activity", PARTITION, id, "story"][..],
-    ] {
-        if !state.get(path).is_some_and(|entry| entry.is_object()) {
-            state.set_value(path, json!({}))?;
-        }
-    }
-    Ok(())
-}
-
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     if super::entered(state) {
         for id in LEGACY_IDS {
@@ -64,12 +42,6 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         }
     }
     Ok(())
-}
-
-fn point_total(state: &mut PlayerState, id: &str) -> i64 {
-    state
-        .get_i64(&["activity", PARTITION, id, "milestone", "point"])
-        .unwrap_or(0)
 }
 
 fn check_threshold(state: &mut PlayerState, id: &str, row: &Record<'_>) -> Result<(), RuleError> {
@@ -203,30 +175,6 @@ pub fn finish_story(
         state.set_i64(&saved, READ_STORY)?;
     }
     Ok(())
-}
-
-fn currency_activity(item_id: &str) -> Option<&'static str> {
-    match item_id {
-        "act4d0_intelligencepoint" => Some("act4d0"),
-        "act6d5_point_firecracker" => Some("act6d5"),
-        "act7d5_point_coupon" => Some("act7d5"),
-        _ => None,
-    }
-}
-
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
-    let Some(id) = currency_activity(&reward.id) else {
-        return Ok(false);
-    };
-    init(state, id)?;
-    let total = point_total(state, id)
-        .saturating_add(reward.count)
-        .min(i64::from(i32::MAX));
-    state.set_i64(&["activity", PARTITION, id, "milestone", "point"], total)?;
-    Ok(true)
 }
 
 pub(crate) fn adjust_drops(

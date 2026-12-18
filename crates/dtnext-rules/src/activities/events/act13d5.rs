@@ -17,10 +17,9 @@ use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use crate::RuleError;
 
 pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};
-use dtnext_rules_core::activity::act13d5::TOKEN;
+use dtnext_rules_core::activity::act13d5::{ORIGINAL_SHOP, RERUN_SHOP, RERUN_TOKEN, TOKEN};
 
 pub(crate) const MEDAL_TEMPLATE: &str = "ActivityCasimirReadNews";
-const RERUN_TOKEN: &str = "act13d5_token_securities_rep_1";
 const MAIN_ENTRY: &str = "main_01-10";
 const RETRO: &str = "permanent_sidestory_6_Maria_Nearl";
 
@@ -153,6 +152,40 @@ pub(crate) fn player_stage_open(
                 || retro::block_open(state, RETRO)))
 }
 
+/// 复刻的多件限定奖励逐件检查持有上限，超出的数量换成情报凭证。
+pub(crate) fn rerun_rewards(
+    package: &Package,
+    state: &mut PlayerState,
+    mut reward: RewardBundle,
+) -> Vec<RewardBundle> {
+    let owned = match reward.item_type.as_str() {
+        "FURN" => state.get_i64(&["building", "furniture", &reward.id, "count"]),
+        "CHAR_SKIN" => state.get_i64(&["skin", "characterSkins", &reward.id]),
+        _ => return vec![reward],
+    }
+    .unwrap_or_default()
+    .max(0);
+    let Some((limit, unit_value)) =
+        dtnext_rules_core::reward::positive_replication_exchange(package, RERUN, &reward.id)
+    else {
+        return vec![reward];
+    };
+    let duplicates = dtnext_rules_core::reward::duplicate_count(reward.count, owned, limit);
+    let Some(intel) = duplicates
+        .checked_mul(unit_value)
+        .filter(|value| *value > 0)
+    else {
+        return vec![reward];
+    };
+    let mut rewards = Vec::new();
+    reward.count -= duplicates;
+    if reward.count > 0 {
+        rewards.push(reward);
+    }
+    rewards.push(RewardBundle::new("REP_COIN", intel, "REP_COIN"));
+    rewards
+}
+
 fn is_securities(id: &str) -> bool {
     matches!(id, TOKEN | RERUN_TOKEN)
 }
@@ -162,8 +195,8 @@ pub(crate) fn grant_securities(
     reward: &RewardBundle,
 ) -> Result<bool, RuleError> {
     let (id, shop) = match reward.id.as_str() {
-        TOKEN => (ORIGINAL, "shop_act13d5"),
-        RERUN_TOKEN => (RERUN, "shop_act7sre"),
+        TOKEN => (ORIGINAL, ORIGINAL_SHOP),
+        RERUN_TOKEN => (RERUN, RERUN_SHOP),
         _ => return Ok(false),
     };
     ShopCoin::new(shop, ["activity", TYPE, id, "coin"])

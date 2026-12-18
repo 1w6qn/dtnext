@@ -161,7 +161,9 @@
 
 联锁竞赛和协作模式在各自的 `missions.rs` 中处理任务刷新、战报累计与领取条件。[任务入口](../crates/dtnext-rules/src/progression/mission/activity_claims.rs)按玩法分派领取请求，和多人玩法共用[领取范围与回执类型](../crates/dtnext-rules-core/src/mission.rs)。卫戍协议各期独立判定模板和目标值，共用[勋章写入与集齐处理](../crates/dtnext-rules/src/multiplayer/autochess/medals.rs)。
 
-活动与多人玩法通过 [MedalEvents](../crates/dtnext-rules/src/medal_events.rs) 同步结算战报、未分组勋章和勋章组。[进度域](../crates/dtnext-rules/src/progression/medal_progress/scope.rs)在同一候选态上返回本次达成的勋章 ID，调用方按原协议写入回执或加入推送队列。
+活动、多人玩法和经济域通过 [MedalEvents](../crates/dtnext-rules/src/medal_events.rs) 同步结算战报、未分组勋章、勋章组、公开招募和商店消费。[进度域](../crates/dtnext-rules/src/progression/medal_progress/scope.rs)在同一候选态上返回本次达成的勋章 ID，调用方按原协议写入回执或加入推送队列。
+
+公开招募完成后先推进任务，再累计招募次数并返回本次达成的勋章。模板商店在扣款和余额同步后记录实际消费，缺少内容包时保留计数，留待后续刷新。[故事集货币规则](../crates/dtnext-rules-core/src/activity/story_collection.rs)统一识别代币、校验商店开放条件并同步钱包。故事集商店先结算消费勋章，再按通过校验的活动 ID 结算未分组勋章。
 
 静态配置由分片从配置库装入 `ConfigBlobs`，规则借用内存字节解析。规则层不做 IO、不直接读取系统时钟，影响结果的遍历保持确定顺序。新增写操作经分片的候选态提交；业务标识仅供诊断，恢复不根据标识重新执行规则。
 
