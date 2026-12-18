@@ -39,6 +39,34 @@ impl Partition {
         self.write_into(out);
     }
 
+    // Older saves can omit the native PlayerMainlineRecord dictionary.
+    // Project it on full sync without adding any claim markers to the save.
+    fn write_mainline_sync_into(&self, out: &mut Vec<u8>) {
+        let mut view = self.clone();
+        if let Ok(tree) = view.tree_ref() {
+            let needs_record = match tree.get("record") {
+                None => true,
+                Some(crate::slots::Val::Raw(value)) => value.as_ref() == b"null",
+                _ => false,
+            };
+            if needs_record {
+                out.extend_from_slice(br#"{"record":{}"#);
+                for (key, value) in tree.entries() {
+                    if key == "record" {
+                        continue;
+                    }
+                    out.push(b',');
+                    write_key_json(out, key);
+                    out.push(b':');
+                    value.encode(out);
+                }
+                out.push(b'}');
+                return;
+            }
+        }
+        self.write_into(out);
+    }
+
     pub(super) fn client_encoded(&mut self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.size_hint);
         self.write_client_into(&mut out);
@@ -86,6 +114,8 @@ impl PlayerState {
             out.push(b':');
             if client && part.key.name == CHAR_ROTATION {
                 part.write_client_into(out);
+            } else if client && part.key.name == "mainline" {
+                part.write_mainline_sync_into(out);
             } else {
                 part.write_into(out);
             }
