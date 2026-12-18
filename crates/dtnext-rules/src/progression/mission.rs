@@ -12,28 +12,40 @@ use dtnext_data::{Package, Record};
 use dtnext_state::{ObjectStamp, PlayerState};
 use serde_json::{json, Map, Value};
 
-use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
+use crate::reset::{game_day_key, game_week_key};
 use crate::grant::{merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER, PROFESSION_ENUM,
+};
 use super::str_list;
 
 mod activity_claims;
 mod battle;
 mod claims;
 mod deepsea;
-mod definitions;
 mod evaluation;
 mod events;
 mod faction;
 mod special_operator;
 
-pub use definitions::{
+pub use dtnext_rules_core::mission::{
+    add_progress, is_unlocked, MISSION_STATE_LOCKED, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
     daily_mission_group, daily_reward_group, GroupDef, load_group, load_mission,
     load_period_reward, MissionDef, PeriodRewardDef, weekly_reward_group,
 };
-use definitions::{
-    meta_from_record, meta_of, param_at, period_rewards_for_group, RewardPeriod, rewards_of,
-    target_of,
+pub(crate) use dtnext_rules_core::mission::{
+    activity_group, activity_missions, activity_missions_for_group, write_mission_node,
+};
+use dtnext_rules_core::mission::{
+    activity_definitions, activity_mission, advance_collection_branch, binary_progress,
+    conditions_met, first_progress, group_dependency, group_mission_rows, group_unlocked,
+    int_or, last_refresh_ts, meta_from_record, meta_of, mission_node, mission_refresh_index,
+    param_at, period_rewards_for_group, periodic_predecessor, progress_entries, progress_full,
+    saved_value, set_node, stage_state, state_of, state_path, target_of, write_node,
+    MissionRefreshIndex, MissionTarget, RewardPeriod, SubGroup, ACTIVITY_CLASS,
+    ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE, LAST_REFRESH_PATH, MISSION_TABLE,
+    SPECIAL_OPERATOR_MISSION_TYPE, WEEKLY_MISSION_TYPE,
 };
 use claims::grant_mission_rewards;
 pub use claims::{
@@ -48,20 +60,21 @@ use activity_claims::{
     confirm_loaded_activity_mission, DuplicateIds,
 };
 use evaluation::{diy_comfort_value, evaluate_value};
-pub use events::{
+pub use events::{on_set_assist_char_list, on_char_upgrade, on_diy_comfort, on_evolve_char};
+pub use dtnext_rules_core::mission::{
     add_progress_branch, on_accelerate_order, on_boost_potential, on_change_squad_name,
-    on_char_upgrade, on_complete_break_reward, on_delivery_order, on_diy_comfort,
-    on_edit_business_card, on_evolve_char, on_gain_intimacy, on_manufacture_settle,
+    on_complete_break_reward, on_delivery_order,
+    on_edit_business_card, on_gain_intimacy, on_manufacture_settle,
     on_receive_social_point, on_recover_char_base_ap, on_recruit_start, on_send_clue,
-    on_set_assist_char_list, on_set_building_assist, on_shop_purchase, on_squad_formation,
+    on_set_building_assist, on_shop_purchase, on_squad_formation,
     on_start_info_share, on_upgrade_skill, on_upgrade_specialization, on_visit_building,
     on_workshop_ex_bonus, on_workshop_synthesis,
 };
-use events::advance_collection_branch;
-pub(crate) use events::{
+pub(crate) use events::refresh_growth_counts;
+pub(crate) use dtnext_rules_core::mission::{
     on_act3d0_draw, on_act3d0_obsidian_gain, on_act3d0_recruit_finished,
-    on_collection_char_training, on_collection_dorm_entry, on_collection_recruit_finished,
-    on_periodic_recruit_finished, refresh_growth_counts,
+    on_collection_char_training, on_collection_recruit_finished,
+    on_periodic_recruit_finished,
 };
 pub use battle::{
     BattleMissionCtx, on_battle_finish, on_battle_finish_with_enemy_stats, on_cost_ap,
@@ -74,7 +87,7 @@ use faction::{completed_power_count, power_ids_of};
 pub use faction::on_gain_team_char;
 use special_operator::{
     active_special_operator_weekly_ids, seed_special_operator, seed_special_operator_weekly,
-    special_operator_board_unlocked, special_operator_mission, SPECIAL_OPERATOR_MISSION_TYPE,
+    special_operator_board_unlocked, special_operator_mission,
 };
 pub(crate) use special_operator::{
     on_rlv2_settled, owned_special_operators, special_training_completed, sync_special_training,
@@ -170,28 +183,10 @@ pub(crate) use mainss::advance_mainss_missions;
 pub(crate) use mainss::refresh_mainss_permanent_missions;
 pub use mainss::refresh_mainss_missions;
 
-const MISSION_TABLE: &str = "mission_table";
-const ACTIVITY_TABLE: &str = "activity_table";
-const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
-const ACTIVITY_MISSION_FIELD: &str = "MissionData";
-const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
-const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";
-const CHARACTER_TABLE: &str = "character_table";
-const CHARACTER_CONTAINER: &str = "Characters";
-const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
-/// 内容包的 Profession 是整数枚举，如阿米娅的 32 对应 CASTER。
-const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
-
-pub const MISSION_STATE_LOCKED: i64 = 1;
-pub const MISSION_STATE_ACTIVE: i64 = 2;
-pub const MISSION_STATE_CLAIMED: i64 = 3;
-
 /// 新手任务组（SUB 桶为空时初始化）。
 const NEWBIE_SUB_GROUP: &str = "sub_g_1";
-const WEEKLY_MISSION_TYPE: &str = "WEEKLY";
 /// 特勤干员周任务桶名（独立于 MissionGroups 周期组，来自 SoCharMissionGroupInfo）。
 const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_WEEKLY";
-const LAST_REFRESH_PATH: [&str; 2] = ["status", "lastRefreshTs"];
 /// 官服同一会话内连续同步时，名片的最后在线时间保持不变。
 const LAST_ONLINE_PATH: [&str; 2] = ["status", "lastOnlineTs"];
 /// 客户端战斗加密 key 字段：官服存档里恒等于 lastOnlineTs（登录时刻），会话内同步不推进。
@@ -209,92 +204,10 @@ pub struct MissionOutcome {
     pub changed: bool,
 }
 
-fn state_path<'a>(bucket: &'a str, mission_id: &'a str) -> [&'a str; 4] {
-    ["mission", "missions", bucket, mission_id]
-}
-
-fn state_of(state: &mut PlayerState, bucket: &str, mission_id: &str) -> i64 {
-    let path = state_path(bucket, mission_id);
-    state
-        .get_i64(&[path[0], path[1], path[2], path[3], "state"])
-        .unwrap_or(0)
-}
-
-fn stage_state(state: &mut PlayerState, stage_id: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0)
-}
-
 fn stage_complete_times(state: &mut PlayerState, stage_id: &str) -> i64 {
     state
         .get_i64(&["dungeon", "stages", stage_id, "completeTimes"])
         .unwrap_or(0)
-}
-
-fn int_or(text: &str, default: i64) -> i64 {
-    text.parse::<i64>().unwrap_or(default)
-}
-
-pub fn is_unlocked(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> bool {
-    let Some(meta) = meta_of(pkg, mission_id) else {
-        return false;
-    };
-    conditions_met(state, pkg, &meta)
-}
-
-// 旧日常组没有前置。解锁判定不需要展开整组的成员和奖励。
-fn group_dependency<'a>(pkg: &'a Package, group: &str) -> Option<&'a str> {
-    pkg.record(MISSION_TABLE, "MissionGroups", group)?
-        .str("PreMissionGroup")
-        .filter(|id| !id.is_empty())
-}
-
-fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
-    // MAIN 的顺序、SUB 的出现与 GUIDE 的阶段都在组级前置中，不能只检查任务级前置。
-    // ACTIVITY / SPECIAL_OPERATOR 使用各自内容表，不借用 MissionTable 的组命名空间。
-    let independent = matches!(
-        meta.ty.as_str(),
-        ACTIVITY_MISSION_TYPE | SPECIAL_OPERATOR_MISSION_TYPE
-    );
-    if !independent
-        && !meta.mission_group.is_empty()
-        && group_dependency(pkg, &meta.mission_group)
-            .is_some_and(|id| state.get_i64(&["mission", "missionGroups", id]) != Some(1))
-    {
-        return false;
-    }
-    for pre in &meta.pre_mission_ids {
-        let phase = if independent {
-            // 这两张数据表不在 MissionTable 的类型枚举中；前置留在各自的存档桶。
-            state_of(state, &meta.ty, pre)
-        } else if let Some(row) = pkg.record(MISSION_TABLE, "Missions", pre) {
-            let bucket = pkg.enum_name(MISSION_TYPE_ENUM, row.i64("Type").unwrap_or(0)).unwrap_or("NONE");
-            state_of(state, bucket, pre)
-        } else {
-            let Some(pre_meta) = act3d0_daily::mission(pre) else {
-                return false;
-            };
-            state_of(state, &pre_meta.ty, pre)
-        };
-        if phase != MISSION_STATE_CLAIMED {
-            return false;
-        }
-    }
-    if !meta.unlock_condition.is_empty() && meta.unlock_condition != "StageCondition" {
-        return false;
-    }
-    if meta.unlock_condition == "StageCondition" {
-        if meta.unlock_param.len() < 2 {
-            return false;
-        }
-        let min_state = int_or(&meta.unlock_param[0], 1);
-        let stage_id = &meta.unlock_param[1];
-        if stage_state(state, stage_id) < min_state {
-            return false;
-        }
-    }
-    true
 }
 
 fn ensure_group_marker(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
@@ -303,11 +216,6 @@ fn ensure_group_marker(state: &mut PlayerState, id: &str) -> Result<(), RuleErro
         state.set_i64(&path, 0)?;
     }
     Ok(())
-}
-
-fn group_unlocked(state: &mut PlayerState, group: &GroupDef) -> bool {
-    group.pre_mission_group.is_empty()
-        || state.get_i64(&["mission", "missionGroups", &group.pre_mission_group]) == Some(1)
 }
 
 fn group_tasks_claimed(state: &mut PlayerState, pkg: &Package, group: &GroupDef) -> bool {
@@ -394,136 +302,9 @@ fn group_key_of(meta: &MissionDef) -> &str {
     }
 }
 
-fn progress_entries(
-    state: &mut PlayerState,
-    bucket: &str,
-    id: &str,
-) -> impl ExactSizeIterator<Item = (i64, i64)> {
-    let entries = match state.get(&["mission", "missions", bucket, id, "progress"]) {
-        Some(Value::Array(entries)) => entries,
-        _ => Vec::new(),
-    };
-    entries.into_iter().map(|entry| {
-        (
-            entry.get("target").and_then(Value::as_i64).unwrap_or(0),
-            entry.get("value").and_then(Value::as_i64).unwrap_or(0),
-        )
-    })
-}
-
-fn first_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, i64)> {
-    progress_entries(state, &meta.ty, &meta.id).next()
-}
-
-fn saved_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    first_progress(state, meta).map_or(0, |(_, value)| value)
-}
-
-fn progress_full(state: &mut PlayerState, meta: &MissionDef) -> bool {
-    let mut progress = progress_entries(state, &meta.ty, &meta.id);
-    progress.len() > 0
-        && progress.all(|(target, value)| MissionTarget::new(meta, target).reached(value))
-}
-
 fn mark_claimed(state: &mut PlayerState, bucket: &str, id: &str) -> Result<(), RuleError> {
     state.set_i64(&["mission", "missions", bucket, id, "state"], MISSION_STATE_CLAIMED)?;
     Ok(())
-}
-
-struct MissionTarget {
-    display: i64,
-    team_requirement: Option<i64>,
-}
-
-impl MissionTarget {
-    fn new(meta: &MissionDef, display: i64) -> Self {
-        if meta.template == "GainTeamChar" {
-            // 官服 guide_48 完成时 value=3、target=1。势力数按 Param[1] 封顶并判定领奖。
-            Self {
-                display: 1,
-                team_requirement: Some(int_or(param_at(meta, 1), 1).max(1)),
-            }
-        } else {
-            Self {
-                display,
-                team_requirement: None,
-            }
-        }
-    }
-
-    fn required(&self) -> i64 {
-        self.team_requirement.unwrap_or(self.display)
-    }
-
-    fn reached(&self, value: i64) -> bool {
-        let required = self.required();
-        required > 0 && value >= required
-    }
-}
-
-/// 写任务节点：state + 单条 progress（官方结构；历史存档里被复制成 29 条的脏数据也归一）。
-fn set_node(
-    state: &mut PlayerState,
-    meta: &MissionDef,
-    node_state: i64,
-    target: i64,
-    value: i64,
-) -> Result<bool, RuleError> {
-    let target = MissionTarget::new(meta, target.max(1));
-    write_mission_node(
-        state, &meta.ty, &meta.id, node_state, target.display, value.clamp(0, target.required()),
-    )
-}
-
-fn write_node(
-    state: &mut PlayerState,
-    meta: &MissionDef,
-    node_state: i64,
-    target: i64,
-    value: i64,
-) -> Result<bool, RuleError> {
-    let target = MissionTarget::new(meta, target);
-    let value = target.team_requirement.map_or(value, |cap| value.clamp(0, cap));
-    write_mission_node(state, &meta.ty, &meta.id, node_state, target.display, value)
-}
-
-fn mission_node(node_state: i64, target: i64, value: i64) -> Value {
-    json!({
-        "state": node_state,
-        "progress": [{ "target": target, "value": value }],
-    })
-}
-
-/// 只识别完整的单目标 0/1 节点。额外字段和旧格式仍走原值比较与修复。
-fn binary_progress(row: &dtnext_state::ObjectRow<'_>, phase: i64) -> Option<i64> {
-    static PROGRESS: std::sync::OnceLock<[Vec<u8>; 2]> = std::sync::OnceLock::new();
-    if row.field_count() != Some(2) || row.get_i64("state") != Some(phase) {
-        return None;
-    }
-    let raw = row.array_json("progress")?;
-    let values = PROGRESS.get_or_init(|| [0, 1].map(|value| {
-        serde_json::to_vec(&mission_node(MISSION_STATE_ACTIVE, 1, value)["progress"])
-            .expect("numeric mission progress")
-    }));
-    values.iter().position(|progress| progress == raw).map(|value| value as i64)
-}
-
-pub(crate) fn write_mission_node(
-    state: &mut PlayerState,
-    bucket: &str,
-    mission_id: &str,
-    node_state: i64,
-    target: i64,
-    value: i64,
-) -> Result<bool, RuleError> {
-    let node = mission_node(node_state, target, value);
-    let path = state_path(bucket, mission_id);
-    let current = state.get(&path);
-    if current.as_ref() == Some(&node) {
-        return Ok(false);
-    }
-    state.set_value(&path, node)?;
-    Ok(true)
 }
 
 pub(crate) fn act13side_mission_progress(state: &mut PlayerState, id: &str) -> (i64, i64) {
@@ -568,106 +349,7 @@ fn refresh_mission(
     Ok(MissionTarget::new(meta, target).reached(value))
 }
 
-/// 事件推进：把同模板的所有进行中任务 +delta（参考实现 addProgress）。
-pub fn add_progress(
-    state: &mut PlayerState,
-    pkg: &Package,
-    template: &str,
-    delta: i64,
-) -> Result<usize, RuleError> {
-    if delta <= 0 {
-        return Ok(0);
-    }
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Ok(0);
-    };
-    let mut touched = 0;
-    for mission_id in keys {
-        let Some(meta) = meta_of(pkg, &mission_id) else {
-            continue;
-        };
-        if meta.template != template {
-            continue;
-        }
-        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
-            continue;
-        }
-        if !is_unlocked(state, pkg, &mission_id) {
-            continue;
-        }
-        let Some((target, value)) = first_progress(state, &meta) else {
-            continue;
-        };
-        let required = MissionTarget::new(&meta, target).required();
-        if required <= 0 || (value >= required && !periodic_counter_pending(pkg, &meta, value)) {
-            continue;
-        }
-        // 官方事件累加不夹到 target：真实档在 value > target 的样本（guide_66 = 22795/500），
-        // 一次事件可能带来超过目标的增量（逐干员/整批结算），夹取会导致存档形状与官服不一致。
-        let next = value.saturating_add(delta);
-        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
-            touched += 1;
-        }
-    }
-    Ok(touched)
-}
-
-/// 通用推进：按模板过滤，其它条件与 `add_progress` 一致（只推进进行中、已解锁、未满的任务）。
-fn add_progress_where(
-    state: &mut PlayerState,
-    pkg: &Package,
-    template: &str,
-    delta: i64,
-    accept: &dyn Fn(&MissionDef) -> bool,
-) -> Result<usize, RuleError> {
-    if delta <= 0 {
-        return Ok(0);
-    }
-    let mut touched = 0;
-    if template != "NormalGacha" {
-        let now = last_refresh_ts(state);
-        touched += act3d0_daily::advance(state, pkg, now, template, delta, accept)?;
-    }
-    for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
-        let Some(meta) = meta_of(pkg, &mission_id) else {
-            continue;
-        };
-        if meta.template != template || meta.mission_group == act3d0_daily::GROUP {
-            continue;
-        }
-        if !accept(&meta) {
-            continue;
-        }
-        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
-            continue;
-        }
-        if !is_unlocked(state, pkg, &mission_id) {
-            continue;
-        }
-        let Some((target, value)) = first_progress(state, &meta) else {
-            continue;
-        };
-        let required = MissionTarget::new(&meta, target).required();
-        if required <= 0 || (value >= required && !periodic_counter_pending(pkg, &meta, value)) {
-            continue;
-        }
-        // 同 add_progress：官方事件累加不夹到 target（真实档存在超额样本）。
-        let next = value.saturating_add(delta);
-        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
-            touched += 1;
-        }
-    }
-    Ok(touched)
-}
-
 // —— 任务组（SUB 新手任务链）——
-
-fn suffix_of(mission_id: &str) -> i64 {
-    mission_id
-        .rsplit_once('_')
-        .and_then(|(_, tail)| tail.parse::<i64>().ok())
-        .unwrap_or(i64::MAX)
-}
 
 fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<usize, RuleError> {
     // 已完成组的任务可能已在历史清理/导入时移除；完成标记阻止重新生成可领奖节点。
@@ -763,120 +445,6 @@ fn seed_following_guide_groups(
         ensure_group_marker(state, &id)?;
     }
     Ok(touched)
-}
-
-// —— 势力（mainPower）全员收集（模板 GainTeamChar）——
-//
-// 周期任务的前置控制领取顺序，不是下一档的计数起点。只串联同组同条件、
-// 唯一前置且阈值递增的累计任务；独立活动与按场取最大值的模板不参与。
-fn periodic_counter_slot(meta: &MissionDef) -> Option<usize> {
-    if !matches!(meta.ty.as_str(), "DAILY" | WEEKLY_MISSION_TYPE)
-        || meta.mission_group.is_empty()
-        || meta.mission_group == act3d0_daily::GROUP
-    {
-        return None;
-    }
-    match meta.template.as_str() {
-        "NormalGacha" => Some(2),
-        "CompleteStageAnyType" | "EnemyKillInAnyStage" | "BuyShopItem" | "DeliveryOrder"
-        | "GainIntimacy" | "ManufactureItem" | "RecoverCharBaseAp" => Some(1),
-        "StageWithEnemyKill" if meta.param.len() == 2 => Some(1),
-        _ => None,
-    }
-}
-
-fn periodic_predecessor<'a>(
-    meta: &MissionDef,
-    definitions: &'a HashMap<String, Arc<MissionDef>>,
-) -> Option<&'a MissionDef> {
-    let [id] = meta.pre_mission_ids.as_slice() else { return None };
-    let slot = periodic_counter_slot(meta)?;
-    let prior = definitions.get(id)?;
-    (prior.ty == meta.ty && prior.mission_group == meta.mission_group
-        && prior.template == meta.template && prior.param.len() == meta.param.len()
-        && prior.param.iter().zip(&meta.param).enumerate().all(|(i, (a, b))| i == slot || a == b)
-        && target_of(prior) < target_of(meta))
-        .then_some(prior)
-}
-
-fn periodic_counter_pending(pkg: &Package, meta: &MissionDef, value: i64) -> bool {
-    periodic_counter_slot(meta).is_some()
-        && mission_refresh_index(pkg).periodic_limits.get(&meta.id).is_some_and(|limit| value < *limit)
-}
-
-/// 建立支线组时已经读取全部任务，保留定义供登录刷新复用。
-/// 成员按数字后缀排序，首项为组头。
-struct MissionRefreshIndex {
-    definitions: HashMap<String, Arc<MissionDef>>,
-    periodic_limits: HashMap<String, i64>,
-    groups: std::collections::BTreeMap<String, SubGroup>,
-}
-
-#[derive(Default)]
-struct SubGroup {
-    ids: Vec<String>,
-    gated_head: Option<Arc<MissionDef>>,
-}
-
-fn mission_refresh_index(pkg: &Package) -> Arc<MissionRefreshIndex> {
-    pkg.cached_projection(|| {
-        let mut definitions = HashMap::new();
-        let mut groups = std::collections::BTreeMap::<String, SubGroup>::new();
-        for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
-            let Some(meta) = meta_of(pkg, &mission_id) else {
-                continue;
-            };
-            if meta.ty == "SUB" && !meta.mission_group.is_empty() {
-                groups.entry(meta.mission_group.clone()).or_default().ids.push(mission_id.clone());
-            }
-            definitions.insert(mission_id, Arc::new(meta));
-        }
-        for (group, SubGroup { ids, gated_head }) in &mut groups {
-            ids.sort_by(|a, b| suffix_of(a).cmp(&suffix_of(b)).then_with(|| a.cmp(b)));
-            *gated_head = ids.first().and_then(|id| definitions.get(id)).cloned().filter(|head| {
-                !head.unlock_condition.is_empty()
-                    || !head.pre_mission_ids.is_empty()
-                    || group_dependency(pkg, group).is_some()
-            });
-        }
-        // 延后领取时，链头仍需记录后续各档所需的累计量。按目标递减传播，不依赖任务 ID 排序。
-        let mut chain: Vec<_> = definitions.values()
-            .filter_map(|meta| periodic_predecessor(meta, &definitions).map(|prior| (meta, prior)))
-            .collect();
-        chain.sort_by_key(|(meta, _)| std::cmp::Reverse(target_of(meta)));
-        let mut periodic_limits = HashMap::<String, i64>::new();
-        for (meta, prior) in chain {
-            let limit = periodic_limits.get(&meta.id).copied().unwrap_or_else(|| target_of(meta));
-            periodic_limits.entry(prior.id.clone()).and_modify(|v| *v = (*v).max(limit)).or_insert(limit);
-        }
-        MissionRefreshIndex { definitions, groups, periodic_limits }
-    })
-}
-
-impl MissionRefreshIndex {
-    fn candidates(
-        &self,
-        state: &mut PlayerState,
-        bucket: &str,
-        phase: Option<i64>,
-    ) -> Vec<(Arc<str>, Arc<MissionDef>)> {
-        let mut tasks = Vec::new();
-        if let Some(rows) = state.object_rows(&["mission", "missions", bucket]) {
-            for (id, row) in rows {
-                if phase.is_some_and(|expected| row.get_i64("state") != Some(expected)) {
-                    continue;
-                }
-                // 特勤训练等独立任务表不参与通用回算。旧日常别名仍按存档键排序和读状态。
-                let meta = self.definitions.get(id.as_ref()).cloned()
-                    .or_else(|| act3d0_daily::mission(id).map(Arc::new));
-                if let Some(meta) = meta {
-                    tasks.push((Arc::clone(id), meta));
-                }
-            }
-        }
-        tasks.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        tasks
-    }
 }
 
 /// 同步新开的支线组，并补齐已打开但缺失成员的组，不覆盖已有进度。
@@ -1016,11 +584,6 @@ fn reseed_weekly(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleEr
         }
     }
     reseed_group_bucket(state, pkg, WEEKLY_MISSION_TYPE, &ids)
-}
-
-/// 上一次周期刷新时间（官方字段 `status.lastRefreshTs`；0 = 从未刷新）。
-fn last_refresh_ts(state: &mut PlayerState) -> i64 {
-    state.get_i64(&LAST_REFRESH_PATH).unwrap_or(0)
 }
 
 pub fn mission_period_due(state: &mut PlayerState, now: i64) -> bool {
@@ -1334,86 +897,6 @@ fn unlock_ready_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
 /// 进度按「单场最大值」而不是累加的模板。
 fn max_only_template(template: &str) -> bool {
     matches!(template, "StageWithEnemyKill" | "BattleWithEnemyKill")
-}
-
-fn activity_mission_list(pkg: &Package) -> Option<dtnext_data::List<'_>> {
-    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?.list(ACTIVITY_MISSION_FIELD)
-}
-
-fn activity_mission_rows(pkg: &Package) -> impl Iterator<Item = Record<'_>> {
-    activity_mission_list(pkg).into_iter().flat_map(dtnext_data::List::records)
-}
-
-fn group_mission_rows<'a>(
-    pkg: &'a Package,
-    group_id: &'a str,
-) -> impl Iterator<Item = Record<'a>> + 'a {
-    activity_mission_rows(pkg).filter(move |row| row.str("MissionGroup") == Some(group_id))
-}
-
-/// 活动任务桶名使用 ACTIVITY，进度刷新时跳过奖励解析。
-fn activity_definition(pkg: &Package, row: &Record<'_>, with_rewards: bool) -> Option<MissionDef> {
-    let mut meta = meta_from_record(pkg, row.str("Id")?, row, Some(ACTIVITY_MISSION_TYPE));
-    if with_rewards {
-        meta.rewards = rewards_of(pkg, row);
-    }
-    Some(meta)
-}
-
-fn activity_definitions<'a>(
-    pkg: &'a Package,
-    group_id: &'a str,
-    with_rewards: bool,
-) -> impl Iterator<Item = MissionDef> + 'a {
-    group_mission_rows(pkg, group_id)
-        .filter_map(move |row| activity_definition(pkg, &row, with_rewards))
-}
-
-fn activity_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let row = activity_mission_rows(pkg).find(|row| row.str("Id") == Some(mission_id))?;
-    activity_definition(pkg, &row, true)
-}
-
-pub(crate) fn activity_missions_for_group(pkg: &Package, group_id: &str) -> Vec<MissionDef> {
-    activity_definitions(pkg, group_id, true).collect()
-}
-
-pub(crate) fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
-    let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
-    let groups = root.list("MissionGroup")?;
-    for index in 0..groups.len() {
-        let Some(group) = groups.table(index) else {
-            continue;
-        };
-        if group.str("Id") != Some(group_id) {
-            continue;
-        }
-        return Some(GroupDef {
-            ty: ACTIVITY_MISSION_TYPE.to_string(),
-            pre_mission_group: group.str("PreMissionGroup").unwrap_or("").to_string(),
-            mission_ids: str_list(&group, "MissionIds"),
-            rewards: rewards_of(pkg, &group),
-            start_ts: group.i64("StartTs").unwrap_or(-1),
-            end_ts: group.i64("EndTs").unwrap_or(-1),
-        });
-    }
-    None
-}
-
-pub(crate) fn activity_missions(
-    pkg: &Package,
-    group_id: &str,
-) -> Option<(GroupDef, Vec<MissionDef>)> {
-    let group = activity_group(pkg, group_id)?;
-    let missions = activity_mission_list(pkg)?
-        .records()
-        .filter(|row| row.str("MissionGroup") == Some(group_id))
-        .filter(|row| {
-            row.str("Id").is_some_and(|id| group.mission_ids.iter().any(|member| member == id))
-        })
-        .filter_map(|row| activity_definition(pkg, &row, true))
-        .collect();
-    Some((group, missions))
 }
 
 /// 更新自动领奖任务，返回本次是否首次达到领奖条件。

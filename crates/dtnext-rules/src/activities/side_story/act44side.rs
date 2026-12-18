@@ -25,8 +25,8 @@ use game::{Game, RESULT};
 
 const TYPE: &str = "TYPE_ACT44SIDE";
 pub(crate) const MAIN_ENTRY: &str = "main_01-10";
-pub(crate) const ORIGINAL: &str = "act44side";
-pub(crate) const RERUN: &str = "act44sre";
+pub(crate) use dtnext_rules_core::activity::act44side::{MEDAL_TEMPLATE, ORIGINAL, RERUN};
+
 pub(crate) const RETRO: &str = "permanent_sidestory_34_Ato";
 const FAVOR_CHARACTERS: [&str; 4] = [
     "char_1044_hsgma2",
@@ -35,7 +35,6 @@ const FAVOR_CHARACTERS: [&str; 4] = [
     "char_4199_makiri",
 ];
 const ORIGINAL_MEDAL_TARGET: i64 = 175_000;
-pub(crate) const MEDAL_TEMPLATE: &str = "ActivityMilestonePoint";
 
 #[derive(Clone, Copy, Debug)]
 pub enum Action {

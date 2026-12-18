@@ -7,12 +7,12 @@ use std::{
 
 use anyhow::{Result, bail, ensure};
 use dtnext_data::Package;
-use dtnext_rules as rules;
+use dtnext_rules_base as rules;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use dtnext_rules::building_timeline::{self as building, BuildingTickResources, CURRENT_VERSION};
+use dtnext_rules_base::building_timeline::{self as building, BuildingTickResources, CURRENT_VERSION};
 
 mod boost;
 mod candidates;

@@ -14,21 +14,12 @@ use crate::activities::shared::tables::{detail_list, dictionary};
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
 
-pub(crate) const TYPE: &str = "TYPE_ACT9D0";
-const TABLE: &str = "activity_table";
-const DETAILS: &str = "TypeAct9d0Data";
-const MAIN_ENTRY: &str = "main_01-10";
+pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, entered, rewarding, token};
+use dtnext_rules_core::activity::act9d0::{DETAILS, MAIN_ENTRY, basic};
+
 const FIRST_CLEAR: &str = include_str!("../../../../../data/act9d0/first-clear.json");
 const NORMAL_COIN: &str = include_str!("../../../../../data/act9d0/normal-coin.json");
 const FAVORS: &str = include_str!("../../../../../data/act9d0/favor.json");
-
-pub(crate) fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    crate::activities::shared::tables::detail_entries(package, DETAILS)
-}
-
-pub(crate) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    editions(package).find_map(|(key, record)| (key == id).then_some(record))
-}
 
 pub(crate) fn edition_for_shop<'a>(package: &'a Package, shop: &str, now: i64) -> Option<&'a str> {
     active_ids(package, now, true).find(|id| {
@@ -39,15 +30,6 @@ pub(crate) fn edition_for_shop<'a>(package: &'a Package, shop: &str, now: i64) -
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
     basic(package, id).is_some() && detail(package, id).is_some()
-}
-
-fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let basic = package.record(TABLE, "BasicInfo", id)?;
-    (package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)? == TYPE).then_some(basic)
-}
-
-pub(crate) fn token<'a>(package: &'a Package, id: &str) -> Option<&'a str> {
-    detail(package, id)?.str("TokenItemId")
 }
 
 pub(crate) fn custom_edition(id: &str) -> bool {
@@ -154,10 +136,6 @@ pub(crate) fn playing(package: &Package, id: &str, now: i64) -> bool {
     basic(package, id).is_some_and(|row| ActivityPeriod::Play.contains_with_positive_start(row, now))
 }
 
-pub(crate) fn rewarding(package: &Package, id: &str, now: i64) -> bool {
-    basic(package, id).is_some_and(|row| ActivityPeriod::Claim.contains_with_positive_start(row, now))
-}
-
 struct Edition {
     index: usize,
     id: String,
@@ -203,10 +181,6 @@ pub(crate) fn active_ids(
         }
         list?.table(entry.index)?.str("Key")
     })
-}
-
-pub(crate) fn entered(state: &mut PlayerState, _package: &Package, _id: &str) -> bool {
-    stage_cleared(state, MAIN_ENTRY)
 }
 
 fn token_family(record: Record<'_>) -> Option<&str> {

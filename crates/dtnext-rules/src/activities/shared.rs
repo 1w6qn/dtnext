@@ -4,6 +4,6 @@ pub(crate) mod battle;
 pub(crate) mod currency;
 pub(super) mod milestone;
 pub(crate) mod sidestory;
-pub(crate) mod tables;
+pub(crate) use dtnext_rules_core::activity::tables;
 pub mod template_trap;
-pub(super) mod window;
+pub(super) use dtnext_rules_core::activity::window;

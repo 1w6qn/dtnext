@@ -15,7 +15,7 @@ use super::{
     counter_key, counter_value, ensure_medal_entry, entry_done,
     freeze_baselines, in_activity_window, load_stages, mark_pending_finished,
     medal_defs, param_num, saved_progress, saved_target,
-    settle_collection_medals, split_stat_list, stage_activity, stage_activity_id,
+    settle_collection_medals, split_stat_list, stage_activity, stage_activity_id, stat_number,
 };
 
 /// 原活动和复刻共享同一勋章套组，但不能把同名统计的其它活动误当成本活动。
@@ -164,19 +164,6 @@ pub struct BattleMedalStats<'a> {
     /// stats.totalHeal：本场总治疗量（ActivityBattleHeal 累计用）。
     pub total_heal: i64,
     pub deepsea_tech: Option<&'a [String]>,
-}
-
-/// JSON 数值读数（数字/数字字符串；布尔 true 记 1；其它记 0）。
-pub(crate) fn stat_number(value: Option<&Value>) -> i64 {
-    match value {
-        Some(Value::Number(number)) => number
-            .as_i64()
-            .or_else(|| number.as_f64().map(|value| value as i64))
-            .unwrap_or(0),
-        Some(Value::String(text)) => text.trim().parse::<i64>().unwrap_or(0),
-        Some(Value::Bool(true)) => 1,
-        _ => 0,
-    }
 }
 
 fn exact_battle_stat(stats: &Value, event: &str) -> i64 {

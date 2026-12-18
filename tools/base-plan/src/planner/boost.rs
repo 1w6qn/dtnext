@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::Result;
-use dtnext_rules as rules;
+use dtnext_rules_base as rules;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -113,7 +113,7 @@ impl Model<'_> {
             for r in self.rooms.iter().filter(|r| r.kind == "TRADING") {
                 let next = state.get_i64(&["building", "rooms", "TRADING", &r.id, "next", "order"]);
                 if let Some(order) =
-                    rules::ext::ext_get(state, &["building", "pendingTrade", &r.id])
+                    dtnext_rules_core::ext::ext_get(state, &["building", "pendingTrade", &r.id])
                         .and_then(|v| gold_order(&r.id, &v))
                         .filter(|o| Some(o.id) == next)
                 {
@@ -365,7 +365,7 @@ impl Model<'_> {
                     continue;
                 };
                 let locked =
-                    rules::ext::ext_get(&mut tail.state, &["building", "pendingTrade", &room.id])
+                    dtnext_rules_core::ext::ext_get(&mut tail.state, &["building", "pendingTrade", &room.id])
                         .filter(|order| order["instId"].as_i64() == Some(id));
                 if locked
                     .as_ref()

@@ -31,9 +31,8 @@ use crate::{GrantedItem, RuleError};
 
 pub mod v3;
 
-/// open_server_table 根类（FlatBuffers 根记录）。
-pub const OPEN_SERVER_TABLE: &str = "open_server_table";
-pub const OPEN_SERVER_ROOT_CLASS: &str = "clz_Torappu_OpenServerSchedule";
+pub use dtnext_rules_core::backflow::open_server::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
+
 /// 时段表与数据字典字段。
 pub const SCHEDULE_FIELD: &str = "Schedule";
 pub const DATA_MAP_FIELD: &str = "DataMap";

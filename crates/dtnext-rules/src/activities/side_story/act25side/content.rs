@@ -7,8 +7,8 @@ use crate::RuleError;
 use crate::battle::StandardBattleStage;
 use crate::grant::RewardBundle;
 
-pub const ORIGINAL: &str = "act25side";
-pub const RERUN: &str = "act25sre";
+pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
+
 pub const RETRO: &str = "permanent_sub_5_Lone_Trail";
 pub(crate) const ENTRY_STAGE: &str = "main_01-10";
 const STAGE_PREFIX: &str = "act25side_";
@@ -18,10 +18,6 @@ pub(super) const FAVOR_CHARACTERS: [&str; 4] = [
     "char_1031_slent2",
     "char_4006_melnte",
 ];
-
-pub fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    crate::activities::shared::window::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
-}
 
 pub fn stage_belongs(stage: &str) -> bool {
     STAGES.belongs(stage)

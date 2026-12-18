@@ -147,7 +147,7 @@ pub(super) fn evaluate_progress(
             Some((point, target))
         }
         "Rlv2KillWeather" => {
-            counter_progress(ctx, state, template, param, param_num(param, 1, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
         "PermUpgrade" | "UseAlchemy" | "Rlv2Recruit" | "Rlv2PassZone" | "Rlv2FinishBattleWithSpecChar"
@@ -158,7 +158,7 @@ pub(super) fn evaluate_progress(
                 "Rlv2FinishBattleWithSpecChar" => 3,
                 _ => 1,
             };
-            counter_progress(ctx, state, template, param, param_num(param, target_index, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, target_index, 0))
                 .and_then(progress_pair)
         }
         "Rlv2PassNode" => {
@@ -171,7 +171,7 @@ pub(super) fn evaluate_progress(
             }
             let stage_sum = ctx.rlv2_theme(state, theme)?.stage_sum;
             let passed = if theme == "rogue_4" {
-                stage_sum.max(counter_progress(ctx, state, template, param, target)
+                stage_sum.max(counter_progress(&ctx.baselines, state, template, param, target)
                     .and_then(progress_pair).map(|(value, _)| value).unwrap_or(0))
             } else if theme == "rogue_2" {
                 stage_sum.max(crate::rlv2::caerula_progress_value(state, "passedNodes"))
@@ -424,40 +424,40 @@ pub(super) fn evaluate_progress(
         }
         "TotalSimpleTokenCount" => {
             // param = [活动 id, 战斗统计键, 目标计数, (排除关卡清单)]：累计触发次数达目标。
-            counter_progress(ctx, state, template, param, param_num(param, 2, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 2, 0))
                 .and_then(progress_pair)
         }
         "PassStageKilledTotal" => {
             // param = [通关门槛, 关卡清单, 敌人清单, 目标击杀数]：累计击杀清单内敌人达目标。
-            counter_progress(ctx, state, template, param, param_num(param, 3, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 3, 0))
                 .and_then(progress_pair)
         }
         "ActivityKilledTotal" => {
             // param = [活动, 敌人清单(;), 目标击杀数]
-            counter_progress(ctx, state, template, param, param_num(param, 2, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 2, 0))
                 .and_then(progress_pair)
         }
         "ActivityBattleHeal" => {
             // param = [活动, 目标治疗量]
-            counter_progress(ctx, state, template, param, param_num(param, 1, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
         "ActivityHoldTaichi" if crate::act9d0::rewarding(pkg, param.first()?, now) => {
-            counter_progress(ctx, state, template, param, param_num(param, 1, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
         "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
             // param = [活动, 装置/统计键, 目标累计数]
-            counter_progress(ctx, state, template, param, param_num(param, 2, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 2, 0))
                 .and_then(progress_pair)
         }
         "ActVecBreakV2SimpleEventAtLeast" => {
             // param = [活动, 未解析参数位(1/3), 统计键, 目标累计数]
-            counter_progress(ctx, state, template, param, param_num(param, 3, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 3, 0))
                 .and_then(progress_pair)
         }
         "CrisisUseAssist" | "CrisisV2UseAssist" | crate::act46side::MEDAL_TEMPLATE => {
-            counter_progress(ctx, state, template, param, param_num(param, 1, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
         crate::act38side::MEDAL_TEMPLATE => Some((

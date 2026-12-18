@@ -13,7 +13,7 @@
 国服 2.7.91 的客户端类型和调用点用于核对输入、回包和显示。存储、随机权重与事务语义另需证据。
 
 - [限时活动](#限时活动)共用时间窗和关卡查询，各期独立决定解锁、奖励和存档。
-- [基建时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)在换人、变速或停工前结算到变更时刻。客户端按基线显示进度，服务端无需逐秒写盘。
+- [基建时间推进](../crates/dtnext-rules-base/src/accrue/elapsed.rs)在换人、变速或停工前结算到变更时刻。客户端按基线显示进度，服务端无需逐秒写盘。
 - [资源发布](resource-updates.md)区分 `resVersion`、发布 ID 和内容包 hash。跨版本长局须保存足以恢复的输入或已确定的结果，避免用新规则重算旧局。
 
 #### 集成战略的场景与推送
@@ -43,7 +43,7 @@
 
 存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。配置通过[配置库](../crates/dtnext-store/src/config_store.rs)读写，独立的社交、账号和房间库使用[辅助行库](../crates/dtnext-store/src/aux_store.rs)。玩家快照与相关业务行仍由分片在同一数据库事务中写入。分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
 
-离线[基建规划 CLI](../tools/base-plan/usage.md)独立构建，只依赖内容包、玩家内存状态和规则层。实时基建与规划器共用规则层的时间推进。联合排班证明用规则层的仓容和订单上限做分支定界，技能排序只改变试算顺序。只复用同一班次已穷尽或已由上界排除的等价后缀。判断等价时比较含 `dnExt` 在内的全部有序业务值和影响后续约束、排名的累计量，避免客户端投影丢失隐藏时钟。规则不读取版本、投递和持久化标记。
+离线[基建规划 CLI](../tools/base-plan/usage.md)在规则层只依赖 `dtnext-rules-base` 和 `dtnext-rules-core`。规划器在内存中试算，与服务端共用时间推进、换班、收货和无人机加速逻辑，保留这些操作引起的任务、勋章及回流进度变化。联合排班证明用规则层的仓容和订单上限做分支定界，技能排序只改变试算顺序。只复用同一班次已穷尽或已由上界排除的等价后缀。判断等价时比较含 `dnExt` 在内的全部有序业务值和影响后续约束、排名的累计量，避免客户端投影丢失隐藏时钟。规则不读取版本、投递和持久化标记。
 
 领域改动按 HTTP 契约、分片执行和规则分层追踪，例如危机合约从 `server/handlers/crisis.rs` 进入分片 `crisis.rs`，规则仍在 `game_modes/crisis/`。旧版多人模式由 `dtnext-match` 独立持有匹配与房间生命周期，`dtnext-net` 只保留连接、线协议和场景同步适配。场景仍是进程态，已冻结的结算通过待发送队列交给玩家分片，不把房间生命周期写入玩家存档。内容包只提供读取和版本范围内的投影缓存；提货券选项池的类型筛选与排序由经济规则持有。
 
@@ -139,12 +139,12 @@
 
 ## 9. 规则层
 
-分片和工具通过 [dtnext-rules](../crates/dtnext-rules/src/lib.rs) 调用规则。该包负责跨领域结算，以及 `activities`（限时活动）、`multiplayer`（多人玩法）、`game_modes`（独立模式）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）和 `account`（玩家、干员及社交）。
+分片通过 [dtnext-rules](../crates/dtnext-rules/src/lib.rs) 调用规则。该包负责跨领域结算，以及 `activities`（限时活动）、`multiplayer`（多人玩法）、`game_modes`（独立模式）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）和 `account`（玩家、干员及社交）。
 
 | 规则包 | 具体边界 |
 |---|---|
-| [dtnext-rules-core](../crates/dtnext-rules-core/src/lib.rs) | 共享错误和奖励类型、时间边界、确定性随机数、战报解析、干员数据查询及 `dnExt` 访问。奖励的实际发放、业务存档迁移留在上层。 |
-| [dtnext-rules-base](../crates/dtnext-rules-base/src/lib.rs) | 技能、资源点、房间速度、心情和贸易订单计算。上层[设施适配](../crates/dtnext-rules/src/base/mood.rs)提供实时开工状态。[时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)、换班、交付和任务联动仍由服务端和规划器共用。 |
+| [dtnext-rules-core](../crates/dtnext-rules-core/src/lib.rs) | 共享错误和奖励类型、时间边界、确定性随机数、战报解析、干员数据查询及 `dnExt` 访问。共用的状态变更包括物品扣款、干员养成、信赖、任务推进、勋章累计和回流进度。奖励的实际发放、业务存档迁移留在上层。 |
+| [dtnext-rules-base](../crates/dtnext-rules-base/src/lib.rs) | 基建设施、技能、房间速度、心情、[时间推进](../crates/dtnext-rules-base/src/accrue/elapsed.rs)、换班和产出结算。需要跨领域发奖的回收操作由[服务端入口](../crates/dtnext-rules/src/base/recycle.rs)传入发奖逻辑。 |
 | [dtnext-rules-rlv2](../crates/dtnext-rules-rlv2/src/rlv2.rs) | 集成战略各阶段及主题规则。[入口](../crates/dtnext-rules/src/rlv2.rs)将内容包与奖励、收集活动、勋章和任务操作一起传入。跨域操作同步使用当前候选玩家，失败随本次操作丢弃。 |
 
 两个玩法包都依赖公共规则，互不依赖，也不引用上层 `dtnext-rules`。分片仍独占玩家并负责提交。只读进度查询供勋章和存档工具共用，新增主题时由玩法包提供对应查询。
@@ -155,11 +155,11 @@
 
 ### 基建
 
-分片协调业务时间、内容包、WAL 和下次事件时间。实时同步调用 `tick_elapsed`。版本开关由[激活表](../crates/dtnext-rules/src/base/building_timeline/activation.rs)统一声明；先读全部启用条件，再按原顺序在时间推进前后执行，最后按需重算技能投影。规则按业务秒分段，首次接管导入档沿用房间基线，之后先以旧速率结算到变化边界，再重新计算技能。`dnExt.building.elapsedThrough` 防止重复或逆序结算。制造与贸易的 10 条[计时命令](../crates/dtnext-shard/src/building/timed.rs)共用候选态提交。独立基建同步以 `OP_BUILDING_ELAPSED_RECYCLE` 标识本次操作，将实际变更分区追加到 DTL3 后发布。见[共享基建时钟](../crates/dtnext-rules/src/base/building_timeline.rs)、[时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)。旧格式实例的处置见[生产切换说明](operations/production.md#检查与切换)。
+分片协调业务时间、内容包、WAL 和下次事件时间。实时同步调用 `tick_elapsed`。版本开关由[激活表](../crates/dtnext-rules-base/src/building_timeline/activation.rs)统一声明；先读全部启用条件，再按原顺序在时间推进前后执行，最后按需重算技能投影。规则按业务秒分段，首次接管导入档沿用房间基线，之后先以旧速率结算到变化边界，再重新计算技能。`dnExt.building.elapsedThrough` 防止重复或逆序结算。制造与贸易的 10 条[计时命令](../crates/dtnext-shard/src/building/timed.rs)共用候选态提交。独立基建同步以 `OP_BUILDING_ELAPSED_RECYCLE` 标识本次操作，将实际变更分区追加到 DTL3 后发布。见[共享基建时钟](../crates/dtnext-rules-base/src/building_timeline.rs)、[时间推进](../crates/dtnext-rules-base/src/accrue/elapsed.rs)。旧格式实例的处置见[生产切换说明](operations/production.md#检查与切换)。
 
 客户端[响应适配](../crates/dtnext-shard/src/player/building.rs)按制造、贸易、设施、人员、加工、社交和专精划分，共用结算前的时间推进。制造收取、换配方和取消按实际收取的产物更新任务、勋章与工作日志。贸易的三种交付入口共用逐单回执，统计只消费成功交付的订单。
 
-`building_skills.rs` 负责技能解析、档位与作用域，效果在各设施规则中计算。资源点先汇总原始产出，再按无环依赖派生新点数并保留来源。信赖气泡模式启用后，进驻气泡每日 04:00 生成，副手和活动室气泡每日 04:00、16:00 生成。版本差异、字段投影和概率的证据边界见[基建技能审计](audit/building-skills-2026-11-22.md)和[版本定义](../crates/dtnext-rules/src/base/building_timeline/activation.rs)。源码见[技能解析](../crates/dtnext-rules-base/src/building_skills.rs)与[资源点](../crates/dtnext-rules-base/src/resource_points.rs)。
+`building_skills.rs` 负责技能解析、档位与作用域，效果在各设施规则中计算。资源点先汇总原始产出，再按无环依赖派生新点数并保留来源。信赖气泡模式启用后，进驻气泡每日 04:00 生成，副手和活动室气泡每日 04:00、16:00 生成。版本差异、字段投影和概率的证据边界见[基建技能审计](audit/building-skills-2026-11-22.md)和[版本定义](../crates/dtnext-rules-base/src/building_timeline/activation.rs)。源码见[技能解析](../crates/dtnext-rules-base/src/building_skills.rs)与[资源点](../crates/dtnext-rules-base/src/resource_points.rs)。
 
 基建资源点可以从已解析的在岗技能或存档收集，人员分组、原始产出和技能转化共用同一套计算。按 PC 2.7.91 的设施类型，工作成员统计排除宿舍、活动室、走廊和电梯。PRTS 将舱室、走廊及电梯间区分为三种区域，只有舱室可以建造功能设施。[资源点实现](../crates/dtnext-rules-base/src/resource_points.rs) · [PRTS 罗德岛基建 r440697](https://prts.wiki/w/罗德岛基建?oldid=440697)
 
@@ -301,9 +301,9 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 - **战报与勋章。** [关卡归属](../crates/dtnext-rules/src/activities/shared/battle.rs)集中声明普通战报的统计方式、勋章使用的时间和窗口、未达标进度的记录策略。开战凭证留在战斗入口，勋章组和具体模板条件留在勋章模块。
 - **固定商店与关卡。** [Side Story 登记表](../crates/dtnext-rules/src/activities/shared/sidestory.rs)集中维护关卡归属、开放与进入条件、记录修复资格、信赖加成和钱包。代币发放、购买和余额镜像查找共用这份登记。故事集仍按内容包动态构造钱包。
-- **时间窗。** [ActivityPeriod](../crates/dtnext-rules/src/activities/shared/window.rs) 按 `Play` 或 `Claim` 读取秒级闭区间，要求正起点的入口使用 `*_with_positive_start`。`ActivityWindow::from_fields` 只读三个字段，`validated` 另校验 `0 < start <= end <= reward_end`。
+- **时间窗。** [ActivityPeriod](../crates/dtnext-rules-core/src/activity/window.rs) 按 `Play` 或 `Claim` 读取秒级闭区间，要求正起点的入口使用 `*_with_positive_start`。`ActivityWindow::from_fields` 只读三个字段，`validated` 另校验 `0 < start <= end <= reward_end`。
 - **期次。** 显式 ID 须校验类型和资格，首开与复刻分开保存。自动选择时，[act38side](../crates/dtnext-rules/src/activities/side_story/act38side/content.rs) 按首开、复刻顺序取首个匹配，[act44side](../crates/dtnext-rules/src/activities/side_story/act44side/content.rs) 取 `(开放时间, ID)` 最大者。战斗按开战凭证锁定期次，过期结算由各玩法决定。跨期共用的关卡进度不得自动清理。
-- **内容与刷新。** [活动表](../crates/dtnext-rules/src/activities/shared/tables.rs)区分首个键命中与遍历有效行。[分片刷新](../crates/dtnext-shard/src/activities/refresh.rs)缺包或预检无需刷新时跳过。`commit_activity_refresh` 沿用入口的 WAL 操作号，只返回成功或错误。依赖解锁结果生成通知的入口单独处理。登录、同步和战斗各自保留刷新顺序，同一时刻重复刷新不得重复发奖或解锁。
+- **内容与刷新。** [活动表](../crates/dtnext-rules-core/src/activity/tables.rs)区分首个键命中与遍历有效行。[分片刷新](../crates/dtnext-shard/src/activities/refresh.rs)缺包或预检无需刷新时跳过。`commit_activity_refresh` 沿用入口的 WAL 操作号，只返回成功或错误。依赖解锁结果生成通知的入口单独处理。登录、同步和战斗各自保留刷新顺序，同一时刻重复刷新不得重复发奖或解锁。
 - [关卡开放](../crates/dtnext-rules/src/activities/shared/sidestory/stages.rs)先判断所属活动，再按各期策略选取开放分区。没有限时期次时才查常驻资格。`Archive::Activity` 只检查常驻开放时间，`Archive::ListedStage` 还要求关卡出现在常驻名单。阵地足球与次生预案通过[关卡解锁](../crates/dtnext-rules/src/combat/stage_progress.rs)按配置顺序补齐缺失或为空的记录，后续关卡可见本次已解锁的进度。资格、额外有效期和推送仍由活动决定。
 - [战斗掉落](../crates/dtnext-rules/src/activities/shared/sidestory/battle.rs)按开战时间判断信赖加成和代币期次。需要替换展示掉落的活动先清除占位货币，再按本期配置追加首通与普通奖励。特殊关卡、评级条件和附加代币由活动处理。
 - [商店余额](../crates/dtnext-rules/src/activities/shared/currency.rs)按各活动的入账方式维护镜像。`ShopCoin` 优先读商店余额，缺失时读取活动镜像。需要补齐商店购买记录的活动使用 `write`，只同步余额的活动使用 `write_mirrors`。余额上限、溢出处理和库存迁入沿用各活动规则。复刻家具按实际期次查询 [ReplicateList](../crates/dtnext-rules/src/economy/grant.rs)，各商店保留无效条目、兑换上限和凭证校验规则。

@@ -92,9 +92,9 @@
 | `/quest/battleFinish` | [普通成功响应](../crates/dtnext-shard/src/quest_battle/reply.rs)实际包含掉落、首次奖励和解锁列表；`suggestFriend` 恒为 `false`，`alert`、`pryResult` 恒空。无同版本的非空原生样本，先不猜何时发送。 |
 | `/crisisV2/confirmMissions` | [奖励处理](../crates/dtnext-rules/src/game_modes/crisis/v2/rewards.rs)会拒绝 `CHAR`，且只支持有永久期限依据的 `itempack_mod_4` 消耗礼包；仓库现有五季数据均有该礼包，未发现干员任务奖励。这是分支范围限制，不是现有任务无法领奖的证据。 |
 | `/businessCard/getOtherPlayerNameCard` | 已改为按 `troop.chars` 的实际条目数显示干员收藏；稀疏导入存档不再误用下一分配编号；好友名片详情按玩家选中的顺序附带公开特辑，包含合法装饰和干员皮肤。社交列表不附带特辑，存档不改写。 |
-| 控制中枢对生产效率的加成 | [条件匹配](../crates/dtnext-rules/src/base/mood.rs)专用外势／实地二选一已实现；未识别的阈值、指定干员等条件变体可能落入零加成。需要用真实技能配置逐例核实，不把整个技能家族判为失效。 |
+| 控制中枢对生产效率的加成 | [条件匹配](../crates/dtnext-rules-base/src/mood.rs)专用外势／实地二选一已实现；未识别的阈值、指定干员等条件变体可能落入零加成。需要用真实技能配置逐例核实，不把整个技能家族判为失效。 |
 
-排除三个旧误报：[`/building/settleRecycleRoom`](../crates/dtnext-rules/src/base/recycle.rs)有生产结算和回收产出勋章计数；[会客室留言板](../crates/dtnext-rules/src/base/meeting_board/history.rs)从历史读出访客与当天人数；[`/sandboxPerm/sandboxV3/homeEnter`](../crates/dtnext-rules/src/game_modes/sandbox_v3/world/progress.rs)的局部响应虽为空对象，公共后处理会刷新地图、任务、难度和基地。
+排除三个旧误报：[`/building/settleRecycleRoom`](../crates/dtnext-rules/src/base/recycle.rs)有生产结算和回收产出勋章计数；[会客室留言板](../crates/dtnext-rules-base/src/meeting_board/history.rs)从历史读出访客与当天人数；[`/sandboxPerm/sandboxV3/homeEnter`](../crates/dtnext-rules/src/game_modes/sandbox_v3/world/progress.rs)的局部响应虽为空对象，公共后处理会刷新地图、任务、难度和基地。
 
 ## 测试怎样执行
 

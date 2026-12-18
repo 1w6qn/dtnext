@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use crate::{RuleError, crisis::CrisisTables, ext, shop::ShopTables};
 
 const SEEN: &[&str] = &["systemPush", "seen"];
-const PENDING: &[&str] = &["systemPush", "pending"];
+pub(crate) use dtnext_rules_core::medal::push::{enqueue, enqueue_medals, enqueue_messages};
+use dtnext_rules_core::medal::push::{PENDING, message};
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,31 +36,6 @@ impl Marquee {
                     .to_string()
             })
     }
-}
-
-pub(crate) fn enqueue(
-    state: &mut PlayerState,
-    path: &str,
-    payload: Value,
-) -> Result<(), RuleError> {
-    enqueue_messages(state, vec![message(path, payload)])
-}
-
-pub(crate) fn enqueue_messages(state: &mut PlayerState, messages: Vec<Value>) -> Result<(), RuleError> {
-    if messages.is_empty() {
-        return Ok(());
-    }
-    let mut queue = ext::ext_read::<Vec<Value>>(state, PENDING)?.unwrap_or_default();
-    queue.extend(messages);
-    ext::ext_set(state, PENDING, Value::Array(queue))?;
-    Ok(())
-}
-
-pub(crate) fn enqueue_medals(state: &mut PlayerState, medals: Vec<String>) -> Result<(), RuleError> {
-    if medals.is_empty() {
-        return Ok(());
-    }
-    enqueue(state, "medalFinish", json!({"idList":medals}))
 }
 
 pub fn settle_counter_medals(
@@ -173,10 +149,6 @@ pub(crate) fn attach_scene(
         response["pushMessage"] = Value::Array(wire_messages(messages));
     }
     Ok(())
-}
-
-fn message(path: &str, payload: Value) -> Value {
-    json!({"path":path,"payload":payload})
 }
 
 #[derive(Default)]

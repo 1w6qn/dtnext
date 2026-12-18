@@ -515,7 +515,8 @@ dependencies = [
  "dtnext-data",
  "dtnext-json",
  "dtnext-log",
- "dtnext-rules",
+ "dtnext-rules-base",
+ "dtnext-rules-core",
  "dtnext-state",
  "dtnext-store",
  "flate2",
@@ -771,6 +772,7 @@ dependencies = [
 name = "dtnext-rules-base"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "dtnext-data",
  "dtnext-json",
  "dtnext-rules-core",
@@ -794,6 +796,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

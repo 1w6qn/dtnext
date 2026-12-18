@@ -4,11 +4,13 @@ use dtnext_data::{List, Package, Record};
 
 use crate::RuleError;
 use crate::activities::shared::milestone::Milestone;
-use crate::activities::shared::window::{self, ActivityPeriod, ActivityWindow};
+use crate::activities::shared::window::ActivityWindow;
 use crate::grant::RewardBundle;
 use crate::item::ITEM_TYPE_ENUM;
 
-const ACTIVITY_TYPE: &str = "TYPE_ACT44SIDE";
+pub(super) use dtnext_rules_core::activity::act44side::active_id;
+use dtnext_rules_core::activity::act44side::{details, schedule};
+
 const BEGINNER_CUSTOMER: &str = "citizen_beginner";
 
 pub(super) struct Activity {
@@ -44,14 +46,6 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
         .ok_or_else(|| RuleError::bad_request(format!("相谈室·御影活动配置无效：{id}")))
 }
 
-pub(super) fn active_id(package: &Package, now: i64, reward_period: bool) -> Option<&str> {
-    window::latest_edition_at(
-        details(package).filter_map(|(id, _)| Some((id, schedule(package, id)?))),
-        ActivityPeriod::from_rewards(reward_period),
-        now,
-    )
-}
-
 pub(super) fn is_activity(package: &Package, id: &str) -> bool {
     schedule(package, id).is_some() && detail(package, id).is_some()
 }
@@ -60,15 +54,6 @@ pub(super) fn token<'a>(package: &'a Package, id: &str) -> Option<(&'a str, Stri
     let constants = detail(package, id)?.table("ConstData")?;
     let (id, item_type) = token_fields(package, constants)?;
     Some((id, item_type.to_owned()))
-}
-
-fn schedule(package: &Package, id: &str) -> Option<ActivityWindow> {
-    let basic = crate::activities::shared::tables::verified_basic(package, id, ACTIVITY_TYPE)?;
-    ActivityWindow::validated(basic)
-}
-
-fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    crate::activities::shared::tables::detail_entries(package, "TypeAct44SideData")
 }
 
 fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {

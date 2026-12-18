@@ -1,0 +1,8 @@
+use dtnext_data::Package;
+
+pub const ORIGINAL: &str = "act38side";
+pub const RERUN: &str = "act38sre";
+
+pub fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
+    super::window::edition_at(package, now, rewards, [ORIGINAL, RERUN])
+}

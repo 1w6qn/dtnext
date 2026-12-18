@@ -30,8 +30,8 @@ use content::{Activity, Plates};
 use progress::FireworkProgress;
 
 const ACTIVITY_TYPE: &str = "TYPE_ACT38SIDE";
-pub(crate) const ORIGINAL: &str = "act38side";
-pub(crate) const RERUN: &str = "act38sre";
+pub(crate) use dtnext_rules_core::activity::act38side::{ORIGINAL, RERUN};
+
 pub(crate) const RETRO: &str = "permanent_sidestory_28_i_portatori_dei_velluti";
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub const ENTRY_STAGE: &str = "act38side_tr01";

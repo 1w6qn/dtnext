@@ -14,9 +14,7 @@ const TABLE: &str = "activity_table";
 const ORIGINAL_COIN: &str = "act38side_token_ticket";
 const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
 
-pub(crate) fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
-    crate::activities::shared::window::edition_at(package, now, rewards, [ORIGINAL, RERUN])
-}
+pub(crate) use dtnext_rules_core::activity::act38side::edition_at;
 
 pub(crate) fn shop_currency(edition: &str) -> Option<(&'static str, &'static str)> {
     match edition {

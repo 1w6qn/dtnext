@@ -22,7 +22,7 @@ use content::{cups, rows, stage_open, Cup, TYPE};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const TRAP_DOMAIN: &str = "template_trap_1football";
-pub(crate) const MEDAL_TEMPLATE: &str = "Act1FootballScores";
+pub(crate) use dtnext_rules_core::medal::FOOTBALL_TEMPLATE as MEDAL_TEMPLATE;
 const EXT: &str = "football";
 
 #[derive(Serialize, Deserialize)]

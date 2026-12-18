@@ -393,16 +393,9 @@ pub(super) fn evaluate(
                 target: 1,
             })
         }
-        "RecruitCount" | "FullPotentialOverflow" => {
-            counter_progress(ctx, state, template, param, param_num(param, 0, 0))
-        }
-        "BuildingManufactureProductTimes" => {
-            // param = [累计制造产出方案数目标]。
-            counter_progress(ctx, state, template, param, param_num(param, 0, 0))
-        }
-        "BuildingRecycleProductCount" => {
-            // param = [回收站累计产出次数目标]（计数器已就绪，等回收站生产结算接入）。
-            counter_progress(ctx, state, template, param, param_num(param, 0, 0))
+        "RecruitCount" | "FullPotentialOverflow"
+        | "BuildingManufactureProductTimes" | "BuildingRecycleProductCount" => {
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 0, 0))
         }
         "TotalCheckinCount" => {
             // param = [累计签到天数目标]；进度 = max(存档 showCount, 同族基线 + dnExt 计数器)。
@@ -410,7 +403,7 @@ pub(super) fn evaluate(
             // 真实官服档无该字段时只信签到事件计数器，避免多点亮（slice120 裁决 a）。
             let target = param_num(param, 0, 0);
             let Some(Derived::Progress { progress, .. }) =
-                counter_progress(ctx, state, template, param, target)
+                counter_progress(&ctx.baselines, state, template, param, target)
             else {
                 return None;
             };
@@ -439,7 +432,7 @@ pub(super) fn evaluate(
         }
         "BuildingWorkshopSynthesisGroupByID" => {
             // param = [不同配方种数目标, 配方族]；旧次数 counter 不能当作去重配方数。
-            counter_progress(ctx, state, template, param, param_num(param, 0, 0))
+            counter_progress(&ctx.baselines, state, template, param, param_num(param, 0, 0))
         }
         "ActivityCoinCost" => {
             // param = [活动 id, 代币物品 id（可能带 _rep_N 后缀）, 累计消耗目标]。

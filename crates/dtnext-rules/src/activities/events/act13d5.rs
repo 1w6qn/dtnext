@@ -5,7 +5,6 @@ use dtnext_state::PlayerState;
 use serde_json::json;
 
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::window;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
@@ -13,45 +12,17 @@ use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
-pub(crate) const ORIGINAL: &str = "act13d5";
-pub(crate) const RERUN: &str = "act7sre";
+pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};
+use dtnext_rules_core::activity::act13d5::TOKEN;
+
 pub(crate) const MEDAL_TEMPLATE: &str = "ActivityCasimirReadNews";
 const TABLE: &str = "activity_table";
-const TOKEN: &str = "act13d5_token_securities";
 const RERUN_TOKEN: &str = "act13d5_token_securities_rep_1";
 const MAIN_ENTRY: &str = "main_01-10";
 const RETRO: &str = "permanent_sidestory_6_Maria_Nearl";
 
 pub(crate) fn is_edition(id: &str) -> bool {
     matches!(id, ORIGINAL | RERUN)
-}
-
-// 1.1.90 的勋章参数后来被复刻内容覆盖，勋章 ID 沿用同一套。
-pub(crate) fn original_medal_params(id: &str, params: &mut [String]) {
-    match (id, params) {
-        ("medal_activity_13d5_02", [activity, _, target]) => {
-            *activity = ORIGINAL.into();
-            *target = "100".into();
-        }
-        ("medal_activity_13d5_07", [missions, _]) => {
-            *missions = (1..=25)
-                .map(|n| format!("13D5Activity_{n}"))
-                .collect::<Vec<_>>()
-                .join(";");
-        }
-        ("medal_activity_13d5_08", [activity, _]) => *activity = ORIGINAL.into(),
-        ("medal_activity_13d5_09", [_, deadline]) => *deadline = "1604519999".into(),
-        ("medal_activity_13d5_10", [activity, token, target]) => {
-            *activity = ORIGINAL.into();
-            *token = TOKEN.into();
-            *target = "4000".into();
-        }
-        _ => {}
-    }
-}
-
-pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    window::edition_at(package, now, reward_period, [ORIGINAL, RERUN])
 }
 
 pub(crate) fn unlocked(state: &mut PlayerState) -> bool {

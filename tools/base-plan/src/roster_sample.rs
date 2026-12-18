@@ -117,7 +117,7 @@ pub(crate) fn fixture(package: &Package, phase_cap: Option<usize>) -> Result<Val
         let inst = troop.len() + 1;
         let mut has_skill = false;
         for facility in FACILITIES {
-            for buff in dtnext_rules::building_skills::active_buffs(
+            for buff in dtnext_rules_base::building_skills::active_buffs(
                 package,
                 &key,
                 level,
@@ -145,7 +145,7 @@ pub(crate) fn fixture(package: &Package, phase_cap: Option<usize>) -> Result<Val
         "no possessable phased operators in this package"
     );
     let have = troop.len();
-    let formulas = dtnext_rules::manufacture::load_manufact_formulas(package);
+    let formulas = dtnext_rules_base::manufacture::load_manufact_formulas(package);
     let experience_value = |item: &str| {
         package
             .record("item_table", "ExpItems", item)
@@ -177,7 +177,7 @@ pub(crate) fn fixture(package: &Package, phase_cap: Option<usize>) -> Result<Val
         .copied()
         .filter(|f| experience_value(&f.item_id).is_some())
         .max_by(|a, b| {
-            let ratio = |f: &dtnext_rules::ManufactFormula, against: i64| {
+            let ratio = |f: &dtnext_rules_base::ManufactFormula, against: i64| {
                 i128::from(f.count)
                     * i128::from(experience_value(&f.item_id).unwrap_or(0))
                     * i128::from(against)

@@ -4,13 +4,13 @@
 //! 提供理智返还和收益；训练场景不产出合成玉。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::backflow::campaign::{active_period, campaign_root, in_period, CAMPAIGN_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Map, Value};
 
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
-const CAMPAIGN_TABLE: &str = "campaign_table";
 const CAMPAIGNS_CONTAINER: &str = "Campaigns";
 const MISSIONS_CONTAINER: &str = "CampaignMissions";
 const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
@@ -58,10 +58,6 @@ fn campaign<'a>(package: &'a Package, stage_id: &str) -> Result<Record<'a>, Rule
     package
         .record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知剿灭委托：{stage_id}")))
-}
-
-fn campaign_root(package: &Package) -> Option<Record<'_>> {
-    package.root_record(CAMPAIGN_TABLE, "clz_Torappu_CampaignTable")
 }
 
 fn gain_ladders(
@@ -245,21 +241,6 @@ fn add_fee(root: &mut Value, package: &Package, gain: i64) -> i64 {
     gain
 }
 
-fn in_period(entry: Record<'_>, now: i64) -> bool {
-    let start = entry.i64("StartTs").unwrap_or(0);
-    let end = entry.i64("EndTs").unwrap_or(0);
-    start <= now && (end <= 0 || now <= end)
-}
-
-fn active_period<'a>(root: Record<'a>, field: &str, now: i64) -> Option<Record<'a>> {
-    let list = root.list(field)?;
-    (0..list.len())
-        .filter_map(|index| list.table(index))
-        .map(|entry| entry.table("Value").unwrap_or(entry))
-        .filter(|entry| in_period(*entry, now))
-        .max_by_key(|entry| entry.i64("StartTs").unwrap_or(0))
-}
-
 fn string_list(record: Record<'_>, field: &str) -> Vec<String> {
     let Some(list) = record.list(field) else {
         return Vec::new();
@@ -341,10 +322,6 @@ fn refresh_return_training(
 /// 只有存在回流权益的账号才在高频状态同步中检查此窗口；到期那次也要下发关闭。
 pub fn needs_return_training_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
     return_training_window(state, package, now).is_some()
-}
-
-pub(crate) fn training_publicly_open(package: &Package, now: i64) -> bool {
-    campaign_root(package).and_then(|data| active_period(data, "CampaignTrainingAllOpenTimes", now)).is_some()
 }
 
 /// 刷新临时根对象；调用方通过全部校验后再整体提交，拒绝请求不得顺手跨周写档。

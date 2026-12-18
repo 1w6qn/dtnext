@@ -3,7 +3,8 @@ use dtnext_data::{List, Package, Record};
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
-pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT46SIDE";
+pub(super) use dtnext_rules_core::activity::act46side::ACTIVITY_TYPE;
+use dtnext_rules_core::activity::act46side::basic_info;
 
 pub(super) struct Activity {
     pub id: String,
@@ -41,14 +42,6 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let detail = crate::activities::shared::tables::first_detail(package, "TypeAct46SideData", id)
         .ok_or_else(|| invalid_content(id))?;
     read_activity(package, id, basic, detail).ok_or_else(|| invalid_content(id))
-}
-
-pub(super) fn times(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
-    crate::activities::shared::window::validated_times(basic_info(package, id)?)
-}
-
-fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    crate::activities::shared::tables::verified_basic(package, id, ACTIVITY_TYPE)
 }
 
 fn read_activity(

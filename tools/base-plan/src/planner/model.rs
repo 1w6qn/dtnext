@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{ensure, Result};
 use dtnext_data::Package;
-use dtnext_rules::{self as rules, building_timeline::BuildingTickResources};
+use dtnext_rules_base::{self as rules, building_timeline::BuildingTickResources};
 use dtnext_state::PlayerState;
 
 use super::{

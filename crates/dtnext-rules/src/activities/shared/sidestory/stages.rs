@@ -119,15 +119,7 @@ pub(in crate::activities) fn archive_open(package: &Package, retro: &str, now: i
         .is_some_and(|start| start > 0 && now >= start)
 }
 
-pub(in crate::activities) fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or_default()
-}
-
-pub(in crate::activities) fn stage_cleared(state: &mut PlayerState, stage: &str) -> bool {
-    stage_state(state, stage) >= 2
-}
+pub(in crate::activities) use dtnext_rules_core::activity::{stage_cleared, stage_state};
 
 pub(in crate::activities) fn seed_stage_entries<'a>(
     state: &mut PlayerState,

@@ -1,9 +1,15 @@
-//! 不依赖具体玩法的规则类型、数据查询与计算。
+//! 跨玩法共用的规则类型、内容查询、资源操作与玩家进度结算。
 
+pub mod activity;
+pub mod backflow;
 pub mod calendar;
 pub mod character;
 pub mod equipment;
 pub mod ext;
+pub mod favor;
+pub mod item;
+pub mod medal;
+pub mod mission;
 pub mod random;
 pub mod report;
 pub mod reset;
@@ -70,4 +76,15 @@ impl From<serde_json::Error> for RuleError {
     fn from(err: serde_json::Error) -> Self {
         Self::Internal(err.to_string())
     }
+}
+
+/// Read an ordered content string vector; missing fields and non-string entries are skipped.
+pub fn str_list(record: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
+    let Some(list) = record.list(name) else {
+        return Vec::new();
+    };
+    (0..list.len())
+        .filter_map(|i| list.str(i))
+        .map(str::to_string)
+        .collect()
 }

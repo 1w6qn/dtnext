@@ -254,27 +254,18 @@ struct SlotInfo {
     members: Vec<i64>,
 }
 
-/// 设施库存、生产进度与加工站配方由持有对应业务模型的调用方提供。
-pub trait FacilityActivity {
-    fn manufacture_idle(&self, state: &mut PlayerState, slot: &str) -> Result<bool, RuleError>;
-    fn recycling(&self, state: &mut PlayerState, slot: &str) -> bool;
-    fn hire_stock_full(&self, state: &mut PlayerState, slot: &str) -> bool;
-    fn project_workshop(&self, state: &mut PlayerState) -> Result<(), RuleError>;
-}
-
-pub struct MoodProjection {
+struct MoodProjection {
     pub outcome: MoodOutcome,
     pub active: HashMap<i64, Vec<ActiveBuff>>,
     pub room_slots: Vec<(String, String, i64, Vec<i64>)>,
     pub highest_per_slot: bool,
 }
 
-pub fn project_mood(
+fn project_mood(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     project_room_outputs: bool,
-    facilities: &dyn FacilityActivity,
 ) -> Result<Option<MoodProjection>, RuleError> {
     let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
         return Ok(None);
@@ -566,7 +557,7 @@ pub fn project_mood(
     if crate::trading::production_idle_enabled(state) {
         for (index, (slot, info)) in slots.iter().enumerate() {
             production_idle[index] = match info.room_type.as_str() {
-                "MANUFACTURE" => facilities.manufacture_idle(state, slot)?,
+                "MANUFACTURE" => crate::manufacture::idle(state, package, slot, now)?,
                 "TRADING" => crate::trading::idle(state, slot),
                 _ => false,
             };
@@ -743,7 +734,7 @@ pub fn project_mood(
                         -STANDARD_WORK_COST + control_relief + global + personal
                             - control_room_mood_penalty(&control_members, &active, inst)
                     }
-                    "RECYCLE" if facilities.recycling(state, slot_id) => {
+                    "RECYCLE" if crate::recycle::working(state, package, slot_id, now) => {
                         -STANDARD_WORK_COST + control_relief
                             - active
                                 .get(&inst)
@@ -770,7 +761,7 @@ pub fn project_mood(
                     ),
                     "WORKSHOP" if highest_per_slot => 0,
                     "MANUFACTURE" | "TRADING" if production_idle[*index] => 0,
-                    "HIRE" if hire_idle_mood && facilities.hire_stock_full(state, slot_id) => 0,
+                    "HIRE" if hire_idle_mood && crate::accrue::hire_stock_full(state, package, slot_id) => 0,
                     room_type if work_consumes(room_type) => {
                         if room_eliminate[*index] {
                             0
@@ -976,7 +967,7 @@ pub fn project_mood(
     for (slot_id, dorm) in dorm_info.iter() {
         write_dorm_projection(state, slot_id.as_str(), dorm, dorm_control.global)?;
     }
-    facilities.project_workshop(state)?;
+    crate::workshop::apply_workshop_projection(state, package)?;
 
     let recycle_cost_projection = crate::recycle::mood_cost_projection_enabled(state);
     let cost_slots: Vec<(String, String, Vec<i64>)> = slots
@@ -1048,4 +1039,55 @@ fn write_i64_if_changed(
         .set_i64(path, value)
         .map(|_| ())
         .map_err(|err| RuleError::internal(err.to_string()))
+}
+
+/// 工作房档位为基础消耗加人数、房间减免，再扣自身技能消耗。训练室按专精单独结算。
+/// 缺少内容包时跳过，避免用基础值覆盖技能修正。换班时每名在岗干员只解析一次技能。
+pub fn recompute_char_scales_at(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+) -> Result<MoodOutcome, RuleError> {
+    recompute_char_scales_inner(state, package, now, true)
+}
+
+/// 贸易方案手动设置的库存上限不能被自动房间投影覆盖。
+pub fn refresh_trade_solution_mood(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<MoodOutcome, RuleError> {
+    recompute_char_scales_inner(state, Some(package), now, false)
+}
+
+fn recompute_char_scales_inner(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    project_room_outputs: bool,
+) -> Result<MoodOutcome, RuleError> {
+    let Some(package) = package else {
+        return Ok(MoodOutcome::default());
+    };
+    crate::specialization::reconcile_training_staffing(state, package)?;
+    let Some(MoodProjection { outcome, active, room_slots, highest_per_slot }) =
+        project_mood(state, package, now, project_room_outputs)?
+    else {
+        return Ok(MoodOutcome::default());
+    };
+    if highest_per_slot {
+        crate::accrue::project_labor_speed(state)?;
+        if now > 0 {
+            crate::accrue::refresh_hire_timeline(state, package, now)?;
+        }
+    }
+    crate::recycle::project(state, package, now, &active)?;
+    // 训练 speed 是独立叶子，随房间 speed（含中枢训练加成）变化时同步刷新。
+    crate::specialization::refresh_training_speeds(state, now)?;
+
+    // 资源点房间投影（官方线格式把技能产出落在持有者所在房间的 buff.point）。
+    crate::resource_points::write_from_active(state, &room_slots, &active, Some(package))?;
+    crate::clue::tendency::reconcile(state, &room_slots, &active, now)?;
+
+    Ok(outcome)
 }

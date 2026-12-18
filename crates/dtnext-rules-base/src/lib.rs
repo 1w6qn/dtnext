@@ -1,15 +1,23 @@
-//! 基建技能、房间速度、心情与贸易订单计算。
+//! 服务端和离线规划器共用的基建设施、时间推进与生产结算规则。
 
-use dtnext_rules_core::{ext, random, reset::next_daily_boundary, RuleError};
-use room::room_capacity;
+use dtnext_rules_core::{
+    backflow, character, character::CharCostItem, ext, ext::{ext_get, ext_object_keys, ext_remove, ext_set},
+    favor, item, medal, mission, random, reset, reset::next_daily_boundary, special_operator, RuleError,
+};
 
 pub mod accrue;
+pub mod building_report;
 pub mod building_skills;
+pub mod building_timeline;
+pub mod clue;
 pub mod construction;
 pub mod diy;
 pub mod formula;
 pub mod formula_unlock;
 pub mod historical;
+pub mod intimacy;
+pub mod manufacture;
+pub mod meeting_board;
 pub mod mood;
 pub mod recycle;
 pub mod resource_points;
@@ -18,3 +26,23 @@ pub mod room_speed;
 pub mod skill_text;
 pub mod specialization;
 pub mod trading;
+pub mod workshop;
+pub mod workshop_synth;
+
+use accrue::BuildingConstants;
+use clue::ClueConstants;
+use manufacture::accrue_manufacture;
+use trading::accrue_trading_with_package;
+use building_skills::ActiveBuff;
+
+pub use manufacture::{
+    accelerate_solution, change_manufacture_solution, load_manufact_formulas,
+    manufact_input_capacity, manufact_reduce_time_unit, settle_manufacture,
+    AccelerateSolutionOutcome, ManufactFormula,
+};
+pub use mood::{buff_group_key, recompute_char_scales_at};
+pub use room::{assign_char, room_capacity, FULL_AP};
+pub use trading::{
+    accelerate_order, delivery_order, load_trading_constants, refresh_trading_timeline,
+    AccelerateOutcome, TradingConstants,
+};

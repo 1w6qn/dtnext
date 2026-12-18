@@ -6,8 +6,6 @@ const SPECIAL_OPERATOR_TABLE: &str = "special_operator_table";
 const SPECIAL_OPERATOR_CLASS: &str = "clz_Torappu_SpecialOperatorTable";
 const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
 
-pub(super) const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
-
 /// 特勤干员任务板是否已解锁：`SpecialOperatorTable.ConstData.WeeklyTaskBoardUnlock`（实测 main_03-08）。
 pub(super) fn special_operator_board_unlocked(state: &mut PlayerState, pkg: &Package) -> bool {
     let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else {

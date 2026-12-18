@@ -50,7 +50,7 @@ pub(super) fn sandbox_progress(
     match template {
         "Sbv2BattleFinishWithChar" | "Sbv2PassRiftCount" => {
             let index = if template == "Sbv2BattleFinishWithChar" { 2 } else { 1 };
-            progress_pair(counter_progress(ctx, state, template, param, param_num(param, index, 0))?)
+            progress_pair(counter_progress(&ctx.baselines, state, template, param, param_num(param, index, 0))?)
         }
         "Sbv2UpgradeBase" => {
             // param = [主题, 目标等级]；进度 = 驻扎地等级 base.baseLv（客户端 BaseInfo.baseLv）。

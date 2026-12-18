@@ -1,3 +1,12 @@
+/// 房间与解锁条件的所在表（内容包 manifest 的字段名）。
+pub const BUILDING_TABLE: &str = "building_data";
+/// Rooms 容器（按 roomId 取记录）。
+pub const ROOMS_CONTAINER: &str = "Rooms";
+/// RoomUnlockConds 容器（按 condId 取记录）。
+pub const ROOM_UNLOCK_CONDS_CONTAINER: &str = "RoomUnlockConds";
+/// ItemType 枚举里 GOLD 的序号（Torappu.ItemType）。
+pub const ITEM_TYPE_GOLD: i64 = 4;
+
 /// RoomType 位标志：FUNCTIONAL（「功能房间数」条件，不含电梯/走廊）。
 pub const ROOM_TYPE_FUNCTIONAL: i64 = 3710;
 /// 电梯的房间类型名（FUNCTIONAL 条件里排除）。

@@ -6,10 +6,8 @@ use crate::RuleError;
 use crate::grant::RewardBundle;
 use crate::item::ITEM_TYPE_ENUM;
 
-pub const ORIGINAL: &str = "act42side";
-pub const RERUN: &str = "act42sre";
-pub const TYPE: &str = "TYPE_ACT42SIDE";
-const TABLE: &str = "activity_table";
+pub use dtnext_rules_core::activity::act42side::{ORIGINAL, RERUN, TYPE};
+pub(crate) use dtnext_rules_core::activity::act42side::{edition_at, schedule, Schedule};
 
 pub(super) struct Activity {
     pub schedule: Schedule,
@@ -31,37 +29,6 @@ pub(super) struct Task {
     pub previous: Option<String>,
     pub stage: String,
     pub rewards: Vec<RewardBundle>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Schedule {
-    pub start: i64,
-    pub end: i64,
-    pub reward_end: i64,
-}
-
-pub(crate) fn schedule(package: &Package, id: &str) -> Option<Schedule> {
-    let row = package.record(TABLE, "BasicInfo", id)?;
-    let (start, end, reward_end) = crate::activities::shared::window::validated_times(row)?;
-    (package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)? == TYPE)
-        .then_some(Schedule {
-            start,
-            end,
-            reward_end,
-        })
-}
-
-pub(crate) fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
-    [RERUN, ORIGINAL].into_iter().find(|id| {
-        schedule(package, id).is_some_and(|window| {
-            let end = if rewards {
-                window.reward_end
-            } else {
-                window.end
-            };
-            (window.start..=end).contains(&now)
-        })
-    })
 }
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {

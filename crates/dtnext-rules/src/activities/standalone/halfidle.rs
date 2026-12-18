@@ -30,9 +30,7 @@ pub fn is_activity(id: &str) -> bool {
     id == ID
 }
 
-pub(crate) fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with("act1halfidle_")
-}
+pub(crate) use dtnext_rules_core::activity::halfidle_stage_belongs as stage_belongs;
 
 struct Content<'a> {
     detail: Record<'a>,

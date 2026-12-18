@@ -176,7 +176,7 @@ impl Model<'_> {
             .unwrap_or_default()
             .max(0);
         let prepaid = same_paid_recipe
-            && rules::ext::ext_get_i64(
+            && dtnext_rules_core::ext::ext_get_i64(
                 state,
                 &["building", "manufactureReservations", factory, "remaining"],
             ) == Some(remaining);
@@ -325,7 +325,7 @@ impl Model<'_> {
             else {
                 break;
             };
-            let locked = rules::ext::ext_get(state, &["building", "pendingTrade", slot])
+            let locked = dtnext_rules_core::ext::ext_get(state, &["building", "pendingTrade", slot])
                 .filter(|o| o["instId"].as_i64() == Some(id));
             let jade_order = locked.as_ref().map_or_else(
                 || {
@@ -432,7 +432,7 @@ impl Model<'_> {
                 .and_then(|id| self.formulas.get(&id))
                 .is_some_and(|f| f.item_id == SHARD)
             {
-                if let Some(count) = rules::ext::ext_get_i64(
+                if let Some(count) = dtnext_rules_core::ext::ext_get_i64(
                     &mut start,
                     &["building", "manufactureReservations", slot, "remaining"],
                 )

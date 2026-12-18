@@ -81,7 +81,7 @@ impl super::Model<'_> {
                 let id = key.parse::<i64>().ok()?;
                 if id <= 0 || excluded.contains(&id) { return None; }
                 let ch = state.get_str(&["troop", "chars", &key, "charId"])?;
-                let role = dtnext_rules::char_profession(self.package, &ch).unwrap_or_default();
+                let role = dtnext_rules_core::character::char_profession(self.package, &ch).unwrap_or_default();
                 Some((id, role))
             }).collect()
     }

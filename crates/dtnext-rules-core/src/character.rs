@@ -1,6 +1,7 @@
 //! 干员职业、技能、信赖上限与升变形态查询。
 
-use dtnext_data::Package;
+use dtnext_data::{List, Package};
+use crate::{RuleError, reward::ITEM_TYPE_ENUM};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -315,4 +316,79 @@ pub fn template_unlocked(
         }
     }
     true
+}
+
+/// 养成材料（character_table LvlUpCost 的一件，对齐 ItemBundle）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharCostItem {
+    pub id: String,
+    pub ty: String,
+    pub count: i64,
+}
+
+pub fn cost_items<'a>(
+    package: &'a Package,
+    list: List<'a>,
+) -> impl Iterator<Item = CharCostItem> + 'a {
+    (0..list.len()).filter_map(move |index| {
+        let item = list.table(index)?;
+        let count = item.i64("Count").unwrap_or(0);
+        (count > 0).then(|| CharCostItem {
+            id: item.str("Id").unwrap_or_default().to_owned(),
+            ty: package
+                .enum_name(ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0))
+                .unwrap_or("MATERIAL")
+                .to_owned(),
+            count,
+        })
+    })
+}
+
+pub fn set_char_value(
+    state: &mut PlayerState,
+    char_inst_id: i64,
+    name: &str,
+    value: Value,
+) -> Result<bool, RuleError> {
+    let key = char_key(char_inst_id);
+    Ok(state.set_value(&["troop", "chars", key.as_str(), name], value)?)
+}
+
+pub fn set_profile_value(
+    state: &mut PlayerState,
+    char_inst_id: i64,
+    char: &Map<String, Value>,
+    template: Option<&str>,
+    name: &str,
+    value: Value,
+) -> Result<bool, RuleError> {
+    let Some(template) = template else {
+        return set_char_value(state, char_inst_id, name, value);
+    };
+    let Some(mut templates) = char.get("tmpl").and_then(Value::as_object).cloned() else {
+        return Ok(false);
+    };
+    let Some(profile) = templates.get_mut(template).and_then(Value::as_object_mut) else {
+        return Ok(false);
+    };
+    profile.insert(name.to_string(), value);
+    set_char_value(state, char_inst_id, "tmpl", Value::Object(templates))
+}
+
+pub fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) -> bool {
+    crate::item::first_shortage(
+        state, costs.iter().map(|item| (item.id.as_str(), item.ty == "GOLD", item.count)),
+    ).is_none()
+}
+
+pub fn pay_costs(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    costs: &[CharCostItem],
+) -> Result<(), RuleError> {
+    crate::item::pay_materials(
+        state, Some((package, now)),
+        costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),
+    )
 }

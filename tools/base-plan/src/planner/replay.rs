@@ -390,7 +390,7 @@ impl Model<'_> {
             &["status"][..],
             &["building"],
             &["inventory"],
-            &[rules::ext::EXT, "building"],
+            &[dtnext_rules_core::ext::EXT, "building"],
         ] {
             ensure!(
                 state.get(key) == expected.get(key),

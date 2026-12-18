@@ -30,7 +30,7 @@ fn sources(state: &mut PlayerState, start: i64) -> Option<BTreeMap<String, Value
             return None;
         }
         let stock = room["stock"].as_array()?;
-        let pending = rules::ext::ext_get(state, &["building", "pendingTrade", &slot]);
+        let pending = dtnext_rules_core::ext::ext_get(state, &["building", "pendingTrade", &slot]);
         if pending.as_ref().is_some_and(|o| {
             o["instId"].as_i64() != Some(id) || o["type"].as_str() != Some("O_GOLD")
         }) {
@@ -116,7 +116,7 @@ mod tests {
         }}}}"#,
         )
         .unwrap();
-        rules::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 12).unwrap();
+        dtnext_rules_core::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 12).unwrap();
         let before = sources(&mut state, 12).unwrap();
         state
             .set_f64(

@@ -20,15 +20,15 @@ use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
 use game::{Game, RunState};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
-pub(crate) const ORIGINAL: &str = "act46side";
-pub(crate) const RERUN: &str = "act46sre";
+pub use dtnext_rules_core::activity::act46side::edition_at;
+pub(crate) use dtnext_rules_core::activity::act46side::{MEDAL_TEMPLATE, ORIGINAL, RERUN};
+
 pub(crate) const FAVOR_CHARACTERS: [&str; 4] = [
     "char_1045_svash2",
     "char_1046_sbell2",
     "char_1047_halo2",
     "char_4211_snhunt",
 ];
-pub(crate) const MEDAL_TEMPLATE: &str = "Act46sidePassMonopolyStage";
 const LOCKED: i64 = 0;
 const UNLOCKED: i64 = 1;
 const PASSED: i64 = 2;
@@ -62,14 +62,6 @@ pub struct Settlement {
     pub is_high_score: bool,
     pub rewards: Vec<Value>,
     pub newly_unlocked: Option<String>,
-}
-
-pub fn edition_at(package: &Package, now: i64, include_reward: bool) -> Option<&'static str> {
-    [RERUN, ORIGINAL].into_iter().find(|id| {
-        content::times(package, id).is_some_and(|(start, end, reward_end)| {
-            (start..=if include_reward { reward_end } else { end }).contains(&now)
-        })
-    })
 }
 
 pub fn may_refresh(package: &Package, now: i64) -> bool {

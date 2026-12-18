@@ -301,7 +301,7 @@ impl Envelope {
                 return None;
             }
         }
-        let warehouse = rules::ext::ext_get_i64(state, &["building", "manufactureWarehouseAt"])
+        let warehouse = dtnext_rules_core::ext::ext_get_i64(state, &["building", "manufactureWarehouseAt"])
             .is_some_and(|t| t <= start);
         let mut factory = BTreeMap::new();
         let mut trade = BTreeMap::new();
@@ -355,7 +355,7 @@ impl Envelope {
             let id = r.id.as_str();
             match r.kind.as_str() {
                 "MANUFACTURE" => {
-                    if rules::ext::ext_get(state, &["building", "manufactureReservations", id])
+                    if dtnext_rules_core::ext::ext_get(state, &["building", "manufactureReservations", id])
                         .is_some()
                     {
                         return None;
@@ -437,7 +437,7 @@ impl Envelope {
                         .as_ref()?;
                     let room = state.get(&["building", "rooms", "TRADING", id])?;
                     let stock = room["stock"].as_array()?;
-                    let pending = rules::ext::ext_get(state, &["building", "pendingTrade", id]);
+                    let pending = dtnext_rules_core::ext::ext_get(state, &["building", "pendingTrade", id]);
                     let mut imported = 0;
                     for order in stock.iter().chain(pending.iter()) {
                         if let Some(o) = gold_order(id, order) {
@@ -727,7 +727,7 @@ impl Envelope {
                     let Some(parsed) = gold_order(id, order) else { continue; };
                     old.push([parsed.cost, parsed.lmd, 0]);
                 }
-                let pending = rules::ext::ext_get(&mut state, &["building", "pendingTrade", id]);
+                let pending = dtnext_rules_core::ext::ext_get(&mut state, &["building", "pendingTrade", id]);
                 if let Some(order) = pending {
                     let parsed = gold_order(id, &order).ok_or("unsupported-locked-trade")?;
                     if current["next"]["order"].as_i64() != Some(parsed.id) { return Err("unmatched-locked-trade"); }
@@ -1206,7 +1206,7 @@ impl Envelope {
                 anchored = bound.new_in_station(state, &r.id, shifts[0].start, shifts[0].end.checked_sub(shifts[0].start)?)
                     .map(|room_max| best.max(room_max));
             }
-            let pending = rules::ext::ext_get(state, &["building", "pendingTrade", &r.id]);
+            let pending = dtnext_rules_core::ext::ext_get(state, &["building", "pendingTrade", &r.id]);
             for order in room["stock"].as_array()?.iter().chain(pending.iter()) {
                 if let Some(order) = gold_order(&r.id, order) {
                     let excess = i128::from(order.lmd) - i128::from(order.cost) * i128::from(rate);
@@ -1400,7 +1400,7 @@ impl Envelope {
                 let on_time = room.as_ref().and_then(|r| r["lastUpdateTime"].as_i64()).is_some_and(|x| x >= shifts[0].start);
                 let known_strategy = room.as_ref().is_some_and(|r| r["strategy"].as_str() == Some("O_GOLD"));
                 if !on_time || stock.is_none() || !known_strategy { anchored = false; continue; }
-                let pending = rules::ext::ext_get(&mut top.state, &["building", "pendingTrade", id]);
+                let pending = dtnext_rules_core::ext::ext_get(&mut top.state, &["building", "pendingTrade", id]);
                 let valid_pending = pending.as_ref().is_none_or(|order| {
                     room.as_ref().and_then(|r| r["next"]["order"].as_i64()).zip(order["instId"].as_i64())
                         .is_some_and(|(a, b)| a >= 0 && a == b)
