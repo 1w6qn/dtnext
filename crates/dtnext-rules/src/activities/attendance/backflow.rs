@@ -17,6 +17,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
     reset::{game_day_key, latest_game_day_start, next_daily_boundary}, RuleError,
@@ -31,14 +32,9 @@ pub(crate) trait ReturnPity {
     fn reset_return_pity(&mut self, pool_id: &str, now: i64) -> Result<(), RuleError>;
 }
 
-/// 回归新闻只展示商品目录，无需开放商店或读取玩家购买记录。
-pub trait ReturnShopPreview {
-    fn preview_goods(&self, shop_id: &str, now: i64) -> Option<Value>;
-}
-
 pub fn news_shop_preview(
     package: Option<&Package>,
-    shops: Option<&impl ReturnShopPreview>,
+    shops: Option<&impl crate::ShopPreview>,
     now: i64,
     requested: &[String],
 ) -> Value {

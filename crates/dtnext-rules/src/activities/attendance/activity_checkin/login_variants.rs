@@ -9,6 +9,7 @@ use super::{
     response_field, write_activity,
 };
 use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::{RuleError, random};
 
 const PRAY: &str = "PRAY_ONLY";

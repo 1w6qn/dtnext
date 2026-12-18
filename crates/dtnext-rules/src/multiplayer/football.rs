@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_read, ext_remove, ext_write};
-use crate::grant::grant_rewards_with_chars;
+use crate::rewards::RewardGrants;
 use crate::medal_events::{BattleMedalStats, MedalEvents};
 use crate::RuleError;
 
@@ -470,7 +470,7 @@ pub fn claim(
             rewards.push(RewardBundle::from_record(package, reward));
         }
     }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
     let medals = if milestones.is_empty() {
         Vec::new()
     } else {

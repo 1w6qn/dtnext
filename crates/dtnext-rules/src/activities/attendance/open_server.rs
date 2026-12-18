@@ -27,7 +27,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RuleError};
 
 pub mod v3;

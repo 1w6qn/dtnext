@@ -20,7 +20,7 @@ use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RewardBundle, RuleError};
 
 pub(crate) const ORIGINAL: &str = "act20side";

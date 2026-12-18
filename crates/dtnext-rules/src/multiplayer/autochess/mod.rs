@@ -33,7 +33,7 @@ pub fn execute(
     state: &mut PlayerState,
     package: &Package,
     data: &AutoChessData,
-    template_shop: Option<&crate::TemplateShopTables>,
+    template_shop: Option<&impl crate::ShopPreview>,
     now: i64,
     action: &str,
     args: &Value,

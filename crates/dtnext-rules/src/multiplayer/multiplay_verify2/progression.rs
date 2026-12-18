@@ -5,7 +5,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{ext, grant::grant_rewards_with_chars, GrantedItem, RuleError};
+use crate::{ext, rewards::RewardGrants, GrantedItem, RuleError};
 
 use super::{
     EXT, ID, ROOT,
@@ -163,7 +163,7 @@ pub(super) fn claim(
             );
         } else {
             items.extend(
-                grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
+                state.grant_rewards_with_chars(package, now, std::slice::from_ref(reward))?
                     .reward_items,
             );
         }

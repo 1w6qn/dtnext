@@ -5,8 +5,8 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::{
-    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64}, grant::grant_reward,
-    medal_events::MedalEvents, RuleError,
+    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
+    medal_events::MedalEvents, rewards::RewardGrants, RuleError,
 };
 
 use super::super::multiplay_training as training;
@@ -290,7 +290,7 @@ fn first_clear(
         return Ok(None);
     }
     let reward = RewardBundle::new("4002", count, "DIAMOND");
-    if !grant_reward(state, Some(package), now, &reward)? {
+    if !state.grant_reward(package, now, &reward)? {
         return Err(RuleError::internal("无法发放促融共竞首通奖励"));
     }
     ext_set(state, &cleared, json!(true))?;

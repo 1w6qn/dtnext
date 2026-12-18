@@ -14,7 +14,7 @@ use crate::battle::{
     self, BattleStartOptions, StandardBattleFinishOutcome, StandardBattleStartOutcome,
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::grant_rewards_with_chars;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 use dtnext_rules_core::squad;
 
@@ -132,9 +132,8 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                     .saturating_sub(max)
                     .max(0);
                 if excess > 0 {
-                    crate::grant::grant_reward(
-                        state,
-                        Some(package),
+                    state.grant_reward(
+                        package,
                         now,
                         &RewardBundle::new("4001", excess.saturating_mul(100), "GOLD"),
                     )?;
@@ -224,7 +223,7 @@ pub fn claim(
     if rewards.is_empty() {
         return Ok(GrantOutcome::default());
     }
-    let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
+    let granted = state.grant_rewards_with_chars(package, now, &rewards)?;
     if granted.reward_items.len() != rewards.len() {
         return Err(RuleError::bad_request("联锁竞赛里程碑奖励不可用"));
     }

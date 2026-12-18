@@ -17,7 +17,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 use roster::{Recruit, Troop};
 

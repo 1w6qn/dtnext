@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RewardBundle, RuleError};
 
 pub const ID: &str = "1stact";

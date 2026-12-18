@@ -19,7 +19,7 @@ use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE, stage_conditions_sati
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::unlock_activity_stages;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 #[derive(Deserialize, Serialize)]

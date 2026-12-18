@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::activities::shared::sidestory::stage_state;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 
 use content::{CHARM_LIST, CHARMS, IDS, MAIN_ENTRY, ORIGINAL, RERUN, TYPE};
 

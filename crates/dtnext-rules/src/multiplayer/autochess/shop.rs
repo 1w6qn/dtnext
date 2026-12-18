@@ -8,7 +8,9 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use super::data::AutoChessData;
-use crate::{RewardBundle, RuleError, TemplateShopTables};
+use crate::rewards::RewardGrants;
+use crate::shop_goods::ShopRewards;
+use crate::{RewardBundle, RuleError, ShopPreview};
 
 const ROOT: &str = "autochessPerm";
 const MAX_COUNT: i64 = i32::MAX as i64;
@@ -20,7 +22,7 @@ pub fn execute(
     state: &mut PlayerState,
     package: &Package,
     data: &AutoChessData,
-    template_shop: Option<&TemplateShopTables>,
+    template_shop: Option<&impl ShopPreview>,
     now: i64,
     action: &str,
     args: &Value,
@@ -289,14 +291,14 @@ fn owns_cosmetic(state: &mut PlayerState, reward: &RewardBundle) -> bool {
 
 fn resolve_shop(
     data: &AutoChessData,
-    tables: Option<&TemplateShopTables>,
+    tables: Option<&impl ShopPreview>,
     shop_id: &str,
     now: i64,
 ) -> Result<(Value, Vec<String>), RuleError> {
     if data.shared.get("permShopId").and_then(Value::as_str) == Some(shop_id) {
         let shop =
-            if let Some(shop) = tables.and_then(|tables| tables.get_good_list(shop_id, now).ok()) {
-                shop.data
+            if let Some(shop) = tables.and_then(|tables| tables.preview_goods(shop_id, now)) {
+                shop
             } else if shop_id == PERMANENT_ID {
                 // r451499 货单复原。官服分组及商品键待采集，发布目录可覆盖本地目录。
                 static CATALOG: OnceLock<Value> = OnceLock::new();
@@ -576,17 +578,12 @@ fn grant_rewards(
             if reward.count != 1 || configured_type != Some("EMOTICON_SET") {
                 return Err(RuleError::internal("卫戍商店表情套组配置无效"));
             }
-            if !crate::grant::grant_reward(state, Some(package), now, reward)? {
+            if !state.grant_reward(package, now, reward)? {
                 return Err(RuleError::bad_request("已拥有该商品"));
             }
             items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
         } else {
-            items.extend(crate::template_shop::grant_template_rewards(
-                state,
-                Some(package),
-                now,
-                std::slice::from_ref(reward),
-            )?);
+            items.extend(state.grant_template_reward(package, now, reward)?);
         }
     }
     Ok(items)

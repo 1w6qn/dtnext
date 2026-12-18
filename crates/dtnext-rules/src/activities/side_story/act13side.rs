@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
 use crate::reset::game_day_key;
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 use self::content::Activity;

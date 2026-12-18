@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 pub(crate) const ORIGINAL: &str = "act17side";

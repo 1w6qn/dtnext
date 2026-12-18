@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 use content::{Activity, Actor, Content, Operation};

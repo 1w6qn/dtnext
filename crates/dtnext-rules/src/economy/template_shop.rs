@@ -185,7 +185,7 @@ impl TemplateShopTables {
     }
 }
 
-impl crate::backflow::ReturnShopPreview for TemplateShopTables {
+impl crate::ShopPreview for TemplateShopTables {
     fn preview_goods(&self, shop_id: &str, now: i64) -> Option<Value> {
         self.get_good_list(shop_id, now).ok().map(|outcome| outcome.data)
     }
@@ -1319,7 +1319,18 @@ fn item_bundle(item: &Value) -> Result<RewardBundle, RuleError> {
     Ok(RewardBundle::new(id, count, ty))
 }
 
-pub(crate) fn grant_template_rewards(
+impl crate::shop_goods::ShopRewards for PlayerState {
+    fn grant_template_reward(
+        &mut self,
+        package: &Package,
+        now: i64,
+        reward: &RewardBundle,
+    ) -> Result<Vec<Value>, RuleError> {
+        grant_template_rewards(self, Some(package), now, std::slice::from_ref(reward))
+    }
+}
+
+fn grant_template_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,

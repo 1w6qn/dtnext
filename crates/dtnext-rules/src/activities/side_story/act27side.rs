@@ -10,7 +10,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::reset::game_day_key;
 use crate::RuleError;
 use crate::activities::shared::milestone;

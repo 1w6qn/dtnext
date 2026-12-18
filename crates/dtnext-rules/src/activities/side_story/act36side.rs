@@ -15,7 +15,7 @@ use crate::activities::shared::sidestory;
 use crate::RuleError;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use dtnext_rules_core::random::seeded_stage_drop;
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 
 pub(crate) const ID: &str = "act36side";
 pub(crate) const SHOP: &str = "shop_act36side";

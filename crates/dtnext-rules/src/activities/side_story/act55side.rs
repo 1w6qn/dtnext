@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::RuleError;
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
 pub(crate) use drops::adjust_drops;

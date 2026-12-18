@@ -10,7 +10,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use super::{Catalog, EXT, ID, PATH, TRAINING};
-use crate::grant::grant_rewards_with_chars;
+use crate::rewards::RewardGrants;
 use crate::medal_events::MedalEvents;
 use crate::{GrantedItem, RuleError};
 
@@ -436,7 +436,7 @@ pub(crate) fn confirm_missions(
         }
         let rewards = serde_json::from_value::<Vec<RewardBundle>>(row["rewards"].clone())
             .map_err(|err| RuleError::internal(format!("卫戍协议关键目标奖励无效: {err}")))?;
-        let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
+        let granted = state.grant_rewards_with_chars(package, now, &rewards)?;
         node["state"] = json!(MISSION_STATE_CLAIMED);
         state.set_value(&mission_path(id), node)?;
         merge_items(&mut out.items, granted.items);
@@ -515,7 +515,7 @@ pub fn claim_milestones(
     if claimed.is_empty() {
         return Ok(MilestoneClaim::default());
     }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
     got.extend(claimed.iter().map(|id| json!(id)));
     state.set_value(&MILESTONE_GOT, Value::Array(got))?;
     let medals = state.settle_ungrouped_medals(package, now, ID)?;

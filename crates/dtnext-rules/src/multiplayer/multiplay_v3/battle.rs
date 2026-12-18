@@ -4,6 +4,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::{
+    rewards::RewardGrants,
     RuleError,
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
 };
@@ -364,7 +365,7 @@ fn first_clear(
         return Ok(Vec::new());
     }
     let reward = dtnext_rules_core::reward::RewardBundle::new("4002", count, "DIAMOND");
-    crate::grant::grant_reward(state, Some(package), now, &reward)?;
+    state.grant_reward(package, now, &reward)?;
     Ok(vec![
         json!({"id":reward.id,"count":reward.count,"type":reward.item_type}),
     ])

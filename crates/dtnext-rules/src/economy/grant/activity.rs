@@ -3,7 +3,7 @@
 use dtnext_data::Package;
 use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::mission::collection;
-use dtnext_rules_core::reward::{GrantOutcome, RewardBundle};
+use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -132,33 +132,6 @@ pub(super) fn try_grant(
 }
 
 impl ActivityRewards for PlayerState {
-    fn grant_reward(
-        &mut self,
-        package: &Package,
-        now: i64,
-        reward: &RewardBundle,
-    ) -> Result<bool, RuleError> {
-        super::grant_reward(self, Some(package), now, reward)
-    }
-
-    fn grant_rewards(
-        &mut self,
-        package: &Package,
-        now: i64,
-        rewards: &[RewardBundle],
-    ) -> Result<Vec<GrantedItem>, RuleError> {
-        super::grant_rewards(self, Some(package), now, rewards)
-    }
-
-    fn grant_rewards_with_chars(
-        &mut self,
-        package: &Package,
-        now: i64,
-        rewards: &[RewardBundle],
-    ) -> Result<GrantOutcome, RuleError> {
-        super::grant_rewards_with_chars(self, package, now, rewards)
-    }
-
     fn grant_activity_rewards(
         &mut self,
         package: &Package,

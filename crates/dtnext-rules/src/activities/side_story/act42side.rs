@@ -14,7 +14,7 @@ use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::squad::squad_inst_ids;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::reset::game_day_key;
 
 use content::{Activity, TYPE};

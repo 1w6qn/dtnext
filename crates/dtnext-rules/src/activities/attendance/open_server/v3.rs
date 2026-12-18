@@ -12,6 +12,7 @@ use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day}
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 
 // 「时间啊，向前！」版本中的新人欢迎系统于 2026-11-01 12:00（UTC+8）升级。
 const START_TS: i64 = 1_793_505_600;

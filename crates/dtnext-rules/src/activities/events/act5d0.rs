@@ -10,7 +10,7 @@ use crate::RuleError;
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_rules_core::item::{GOLD_ID, GOLD_TYPE};
 use dtnext_rules_core::random::seeded_stage_drop;
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 
 pub const ORIGINAL: &str = "act5d0";
 pub const RERUN: &str = "act14d7";

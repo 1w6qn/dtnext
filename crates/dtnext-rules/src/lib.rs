@@ -90,6 +90,10 @@ pub use training_ground::{
 };
 
 mod medal_events;
+mod rewards;
+mod shop_goods;
+pub use shop_goods::ShopPreview;
+
 mod multiplayer;
 pub use multiplayer::{
     arkhub, autochess, autochess_verify1, enemy_duel, football,

@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use crate::RuleError;
 use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::random::seeded_stage_drop;
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::random::next_u64;
 use crate::reset::latest_game_day_start;
 

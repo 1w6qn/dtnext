@@ -14,7 +14,7 @@ use self::content::{find_season, seasons, Season, StageKind};
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::grant_rewards_with_chars;
+use crate::rewards::RewardGrants;
 use crate::medal_events::{BattleMedalStats, MedalEvents};
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
@@ -856,7 +856,7 @@ pub fn claim(
             rewards.push(row.reward);
         }
     }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
     let medals = if milestones.is_empty() {
         Vec::new()
     } else {

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
-use crate::grant::grant_rewards_with_chars;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 use content::{active_stage, Activity, TYPE};
@@ -492,7 +492,7 @@ fn claim(
         .filter(|row| eligible(row) && id.is_none_or(|id| row.id == id) && !got.contains(&row.id))
         .map(|row| (row.id, row.reward))
         .unzip();
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
     if !ids.is_empty() {
         got.extend(ids.iter().cloned());
         state.set_value(&path, json!(got))?;

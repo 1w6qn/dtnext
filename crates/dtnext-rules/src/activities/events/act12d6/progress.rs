@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{ID, STABLE};
 use crate::RuleError;
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 
 const FAMILY: &str = "ROGUELIKE";
 const ACTIVITY: &[&str] = &["activity", FAMILY, ID];

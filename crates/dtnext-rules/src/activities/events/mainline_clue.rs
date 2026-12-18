@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RuleError};
 
 pub use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS as ACTIVITY_ROOT_CLASS};

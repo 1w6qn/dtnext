@@ -27,6 +27,7 @@ use serde_json::{Map, Value};
 use crate::april_fool;
 use crate::reset::{game_day_key, latest_game_day_start};
 use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RuleError};
 
 const MAX_CHECKIN_INDEX: i64 = 366;

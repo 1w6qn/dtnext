@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::activities::shared::sidestory::stage_cleared as stage_clear;
 use crate::RuleError;
 use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 
 use content::{Content, Gain, Logic, Ring, Task, TaskKind, Unlock};
 

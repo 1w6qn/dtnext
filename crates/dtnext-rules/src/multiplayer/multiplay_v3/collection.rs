@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     RuleError,
     ext::{ext_get, ext_set},
-    grant::grant_rewards_with_chars,
+    rewards::RewardGrants,
 };
 
 use super::{EXT, FAMILY, Season, battle, list, number, progression, string};
@@ -325,7 +325,7 @@ pub(super) fn commit_album(
         }
     }
     let rewards = progression::rewards(&reward["Rewards"])?;
-    grant_rewards_with_chars(state, package, now, &rewards)?;
+    state.grant_rewards_with_chars(package, now, &rewards)?;
     state.set_value(
         &[
             "activity",

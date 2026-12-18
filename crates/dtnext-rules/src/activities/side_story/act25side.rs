@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::reset::latest_game_day_start;
 use crate::RuleError;
 

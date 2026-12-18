@@ -4,7 +4,7 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 use super::content::{self, DropKind, RERUN, TYPE};

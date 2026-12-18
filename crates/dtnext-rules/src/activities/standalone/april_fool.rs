@@ -18,6 +18,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 const RAP_STAGE: &str = "act17d7_01";

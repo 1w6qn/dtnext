@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::rewards::RewardGrants;
 use crate::activities::shared::medals::{Act42D0Battle, ActivityMedals};
 use crate::medal_events::MedalEvents;
 use dtnext_data::record::rows;
