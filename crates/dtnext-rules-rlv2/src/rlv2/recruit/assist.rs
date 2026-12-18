@@ -390,23 +390,8 @@ fn recruit_assist_char_inner(
     result["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
     crate::rlv2::training_effects::project_char(state, &theme, assist_char_id, &mut result);
     project_capped_skills(pkg, &mut result);
-    let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    let cost = result
-        .get("population")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    add_recruit_population(&mut player, cost)?;
-
-    let mut troop = current
-        .get("troop")
-        .cloned()
-        .unwrap_or_else(|| json!({ "chars": {} }));
-    let mut troop_chars = troop
-        .get("chars")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
+        prepare_recruit(&current, &result)?;
     let troop_index = next_troop_inst(state, &troop_chars)?;
     if result["upgradeLimited"] == true {
         let orig = &cached["orig"];

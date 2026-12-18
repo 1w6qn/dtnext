@@ -198,6 +198,25 @@ fn record_recruit(
     Ok(())
 }
 
+struct RecruitEntry {
+    player: Value,
+    cost: i64,
+    troop: Value,
+    troop_chars: Map<String, Value>,
+}
+
+fn prepare_recruit(current: &Value, result: &Value) -> Result<RecruitEntry, RuleError> {
+    let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    let cost = result["population"].as_i64().unwrap_or(0).max(0);
+    add_recruit_population(&mut player, cost)?;
+    let mut troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
+    let troop_chars = match troop.get_mut("chars").map(Value::take) {
+        Some(Value::Object(chars)) => chars,
+        _ => Map::new(),
+    };
+    Ok(RecruitEntry { player, cost, troop, troop_chars })
+}
+
 fn add_recruit_population(player: &mut Value, cost: i64) -> Result<(), RuleError> {
     let hope = player
         .get("property")
@@ -386,22 +405,8 @@ fn recruit_char_inner(
     project_capped_skills(pkg, &mut result);
     // 官方 chars[].instId 就是请求的 optionId（候选序号）；防御性补齐。
     result["instId"] = json!(option_id);
-    let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    let cost = result
-        .get("population")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    add_recruit_population(&mut player, cost)?;
-    let mut troop = current
-        .get("troop")
-        .cloned()
-        .unwrap_or_else(|| json!({ "chars": {} }));
-    let mut troop_chars = troop
-        .get("chars")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
+        prepare_recruit(&current, &result)?;
     let troop_no = match existing {
         Some(inst) => inst,
         None => next_troop_inst(state, &troop_chars)?.to_string(),
