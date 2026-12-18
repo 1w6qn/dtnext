@@ -6,15 +6,14 @@ use super::*;
 const SPECIAL_OPERATOR_CLASS: &str = "clz_Torappu_SpecialOperatorTable";
 const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
 
-/// 特勤干员任务板是否已解锁：`SpecialOperatorTable.ConstData.WeeklyTaskBoardUnlock`（实测 main_03-08）。
+fn weekly_board_stage(pkg: &Package) -> Option<&str> {
+    pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)?
+        .table("ConstData")?
+        .str("WeeklyTaskBoardUnlock")
+}
+
 pub(super) fn special_operator_board_unlocked(state: &mut PlayerState, pkg: &Package) -> bool {
-    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else {
-        return true;
-    };
-    let Some(const_data) = root.table("ConstData") else {
-        return true;
-    };
-    let Some(stage_id) = const_data.str("WeeklyTaskBoardUnlock") else {
+    let Some(stage_id) = weekly_board_stage(pkg) else {
         return true;
     };
     let stage_state = state
@@ -214,6 +213,15 @@ pub(crate) fn special_training_completed(
 pub(crate) fn sync_special_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
     let owned = owned_special_operators(state, pkg);
     seed_special_operator_weekly(state, pkg, now, false, &owned)?;
+    Ok(())
+}
+
+pub(crate) fn on_special_board_stage_clear(
+    state: &mut PlayerState, pkg: &Package, stage_id: &str, now: i64,
+) -> Result<(), RuleError> {
+    if weekly_board_stage(pkg) == Some(stage_id) {
+        sync_special_weekly(state, pkg, now)?;
+    }
     Ok(())
 }
 

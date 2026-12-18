@@ -67,7 +67,7 @@ fn apply_squad_formation(
     let mut draft = state.fork();
     draft.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
     if let Some(package) = package {
-        dtnext_rules_core::mission::on_squad_formation(&mut draft, package)?;
+        dtnext_rules_core::mission::on_squad_formation(&mut draft, package, slots)?;
     }
     *state = draft;
     Ok(true)

@@ -78,7 +78,7 @@ fn load_constants(package: Option<&Package>) -> LaborConstants {
 }
 
 /// 控制中枢当前等级（多个 CONTROL 档位取最高；没有则 0）。
-fn control_level(state: &mut PlayerState, completed_only: bool) -> i64 {
+fn control_level(state: &mut PlayerState) -> i64 {
     let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
         return 0;
     };
@@ -89,13 +89,8 @@ fn control_level(state: &mut PlayerState, completed_only: bool) -> i64 {
             .unwrap_or_default();
         if room == "CONTROL" {
             let target = state.get_i64(&["building", "roomSlots", &slot, "level"]).unwrap_or(0);
-            let current = if completed_only {
-                let status = state.get_i64(&["building", "roomSlots", &slot, "state"]).unwrap_or_default();
-                crate::construction::completed_slot_level(status, target)
-            } else {
-                target
-            };
-            level = level.max(current);
+            let status = state.get_i64(&["building", "roomSlots", &slot, "state"]).unwrap_or_default();
+            level = level.max(crate::construction::completed_slot_level(status, target));
         }
     }
     level
@@ -106,21 +101,12 @@ pub fn assist_unlocked(state: &mut PlayerState, package: Option<&Package>) -> bo
     package
         .and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
         .and_then(|root| root.i64("LaborAssistUnlockLevel"))
-        .is_some_and(|required| required >= 0 && control_level(state, true) >= required)
+        .is_some_and(|required| required >= 0 && control_level(state) >= required)
 }
 
 /// /building/buyLabor：理智（或源石）兑换无人机。
 ///
 /// \`buy_count\` 与 \`cost_ap\` 都是可选的（客户端只发 \`costAp\`）；两者都缺 → 拒绝。
-pub fn buy_labor(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    buy_count: Option<i64>,
-    cost_ap: Option<i64>,
-) -> Result<BuyLaborOutcome, RuleError> {
-    buy_labor_inner(state, package, buy_count, cost_ap, false, None)
-}
-
 pub fn buy_labor_at(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -132,19 +118,7 @@ pub fn buy_labor_at(
         state,
         package,
         now,
-        |candidate| buy_labor_inner(candidate, package, buy_count, cost_ap, true, Some(now)),
-        |outcome| outcome.applied,
-    )
-}
-
-#[doc(hidden)]
-pub fn replay_pre_ap_clock_buy_labor_at(
-    state: &mut PlayerState, package: Option<&Package>, now: i64,
-    buy_count: Option<i64>, cost_ap: Option<i64>,
-) -> Result<BuyLaborOutcome, RuleError> {
-    crate::construction::apply_timed_change(
-        state, package, now,
-        |candidate| buy_labor_inner(candidate, package, buy_count, cost_ap, true, None),
+        |candidate| buy_labor_inner(candidate, package, buy_count, cost_ap, now),
         |outcome| outcome.applied,
     )
 }
@@ -154,8 +128,7 @@ fn buy_labor_inner(
     package: Option<&Package>,
     buy_count: Option<i64>,
     cost_ap: Option<i64>,
-    strict_capacity: bool,
-    ap_clock: Option<i64>,
+    now: i64,
 ) -> Result<BuyLaborOutcome, RuleError> {
     let constants = load_constants(package);
     let Some(value) = state.get(&["building", "status", "labor"]) else {
@@ -187,11 +160,10 @@ fn buy_labor_inner(
         });
     };
 
-    let replay = strict_capacity && ap_clock.is_none();
-    let with_ap = control_level(state, !replay) >= constants.unlock_level && constants.ratio > 0;
+    let with_ap = control_level(state) >= constants.unlock_level && constants.ratio > 0;
     // 原生请求以 costAp 报价，不能在未解锁时把同一请求当成旧版源石购买，
     // 也不能按与报价不符的 buyCount 另扣更多理智。
-    if !replay && cost_ap.is_some_and(|ap| {
+    if cost_ap.is_some_and(|ap| {
         !with_ap || ap <= 0 || ap.checked_mul(constants.ratio) != Some(count)
     }) {
         return Ok(BuyLaborOutcome {
@@ -201,7 +173,7 @@ fn buy_labor_inner(
         });
     }
     let units = if with_ap { count } else { count.saturating_mul(DIAMOND_TO_LABOR) };
-    if strict_capacity && units > max_value.saturating_sub(current) {
+    if units > max_value.saturating_sub(current) {
         return Ok(BuyLaborOutcome {
             reject: Some(BuyLaborReject::Capacity),
             labor_value: current,
@@ -210,18 +182,7 @@ fn buy_labor_inner(
     }
     if with_ap {
         let ap_cost = (count - 1) / constants.ratio + 1;
-        let paid = if let Some(now) = ap_clock {
-            dtnext_rules_core::item::debit_ap(state, now, ap_cost)?
-        } else {
-            let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
-            if ap >= ap_cost {
-                state.wallet_set(dtnext_state::WalletCurrency::Ap, ap - ap_cost)?;
-                true
-            } else {
-                false
-            }
-        };
-        if !paid {
+        if !dtnext_rules_core::item::debit_ap(state, now, ap_cost)? {
             return Ok(BuyLaborOutcome {
                 reject: Some(BuyLaborReject::NotEnoughResource),
                 labor_value: current,
@@ -231,6 +192,9 @@ fn buy_labor_inner(
         let next = current.saturating_add(count).min(max_value);
         if next != current {
             state.set_i64(&["building", "status", "labor", "value"], next)?;
+        }
+        if let Some(pkg) = package {
+            crate::mission_progress::on_cost_ap(state, pkg, ap_cost)?;
         }
         return Ok(BuyLaborOutcome {
             applied: true,

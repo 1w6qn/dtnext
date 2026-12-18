@@ -851,12 +851,12 @@ fn battle_finish_checked(
         state.put_dungeon_stage_entry(entry)?;
         state_before
     };
-    if state_before < 2
+    let first_pass = state_before < 2
         && matches!(complete_state, 2 | COMPLETE_STATE)
         && !campaign_entry
         && !is_practice
-        && !is_replay
-    {
+        && !is_replay;
+    if first_pass {
         crate::construction::initialize_first_base(state, package, &stage.stage_id, now)?;
     }
     activity.record_progress(state, &mut outcome, state_before)?;
@@ -975,6 +975,10 @@ fn battle_finish_checked(
             &mission_ctx,
             enemy_stats,
         )?;
+        // 本场消耗和战报结算后再开放特勤周任务，从下一场开始累计。
+        if first_pass {
+            crate::mission_progress::on_special_board_stage_clear(state, package, &stage.stage_id, now)?;
+        }
     }
     activity.after_grant(state, &mut outcome, &mission_ctx)?;
     if complete_state >= 2 {

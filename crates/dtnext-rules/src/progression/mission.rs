@@ -24,7 +24,7 @@ use super::mission_progress::{
 };
 pub use super::mission_progress::{
     on_char_upgrade, on_cost_ap, on_diy_comfort, on_evolve_char, on_gain_team_char, on_set_assist_char_list,
-    refresh_mission_period, sync_sub_missions,
+    mission_period_due, refresh_mission_period, sync_sub_missions,
 };
 pub(crate) use super::mission_progress::{
     owned_special_operators, special_training_completed, CheckedMissions,
@@ -32,7 +32,7 @@ pub(crate) use super::mission_progress::{
 use crate::{GrantedItem, RuleError};
 pub use dtnext_rules_core::mission::{
     add_progress, daily_mission_group, daily_reward_group, is_unlocked, load_group, load_mission,
-    load_period_reward, mission_period_due, weekly_reward_group, BattleMissionCtx, GroupDef, MissionDef,
+    load_period_reward, weekly_reward_group, BattleMissionCtx, GroupDef, MissionDef,
     ActivityClaim, MissionOutcome, PeriodRewardDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
 };
 pub use dtnext_rules_core::mission::{

@@ -7,11 +7,9 @@ use crate::persist::{
 impl ShardWorker {
     /// 周期重置有独立 WAL，确保跨日后的第一个业务事件写入新桶且恢复顺序一致。
     pub(crate) fn prepare_mission_period(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if self.resources.package.is_none() {
-            return Ok(());
-        }
+        let Some(package) = self.resources.package.clone() else { return Ok(()) };
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if !dtnext_rules::mission::mission_period_due(&mut player.player, now) {
+        if !dtnext_rules::mission::mission_period_due(&mut player.player, &package, now) {
             return Ok(());
         }
         self.commit_user_request_checked(uid, now, persist::OP_MISSION_PERIOD_REFRESH, |player, package| {

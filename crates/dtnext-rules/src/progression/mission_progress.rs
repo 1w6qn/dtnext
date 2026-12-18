@@ -31,7 +31,7 @@ use dtnext_rules_core::mission::{
     load_group,
     begin_period_reset, conditions_met, first_progress, group_dependency, group_unlocked, int_or,
     meta_from_record, meta_of, mission_index, param_at,
-    period_rewards_for_group, periodic_predecessor, progress_entries, progress_full,
+    period_rewards_for_group, periodic_predecessor, MissionTarget, progress_full,
     saved_value, set_node, state_of, state_path, target_of, write_node,
     MissionEvent, MissionIndex, ProgressUpdate, RewardPeriod, SubGroup, counter_or_stage_progress, tracking,
     LAST_REFRESH_PATH, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE, WEEKLY_MISSION_TYPE,
@@ -52,7 +52,7 @@ use special_operator::{
     special_operator_board_unlocked,
 };
 pub(crate) use special_operator::{
-    on_rlv2_settled, owned_special_operators, special_operator_mission, special_training_completed,
+    on_rlv2_settled, on_special_board_stage_clear, owned_special_operators, special_operator_mission, special_training_completed,
     sync_special_training, sync_special_weekly,
 };
 
@@ -101,7 +101,7 @@ fn complete_rewardless_group(
 #[derive(Default)]
 struct GroupRefreshIndex {
     rewardless: Vec<RewardlessGroup>,
-    weekly: HashMap<String, GroupDef>,
+    weekly: std::collections::BTreeMap<String, GroupDef>,
     main_ids: Vec<String>,
     main_roots: Vec<(String, GroupDef)>,
 }
@@ -405,6 +405,48 @@ fn reseed_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usi
     reseed_group_bucket(state, pkg, WEEKLY_MISSION_TYPE, &ids)
 }
 
+// 周中换组不重置同周点数、奖励档位或仍开放的任务，亦不推进共享的换日锚。
+fn weekly_changes(state: &mut PlayerState, pkg: &Package, now: i64) -> Vec<(String, bool)> {
+    let last = dtnext_rules_core::mission::last_refresh_ts(state);
+    if now <= last {
+        return Vec::new();
+    }
+    let groups = group_refresh_index(pkg);
+    let crossed = |group: &GroupDef| {
+        (last < group.start_ts && group.start_ts <= now)
+            || (last <= group.end_ts && group.end_ts < now)
+    };
+    if !groups.weekly.values().any(crossed) {
+        return Vec::new();
+    }
+    mission_index(pkg).weekly.iter().filter_map(|meta| {
+        let group = groups.weekly.get(&meta.mission_group)?;
+        let open = group.is_open(now);
+        (crossed(group) && state.contains(&state_path(&meta.ty, &meta.id)) != open)
+            .then(|| (meta.id.clone(), open))
+    }).collect()
+}
+
+pub fn mission_period_due(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
+    dtnext_rules_core::mission::mission_period_due(state, now)
+        || !weekly_changes(state, pkg, now).is_empty()
+}
+
+fn update_weekly_windows(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+    let mut touched = 0;
+    for (id, open) in weekly_changes(state, pkg, now) {
+        let path = state_path(WEEKLY_MISSION_TYPE, &id);
+        if open {
+            let Some(meta) = mission_index(pkg).definition(&id) else { continue };
+            touched += usize::from(state.set_value(&path, seed_node(&meta))?);
+            state.set_i64(&["mission", "missionGroups", &meta.mission_group], 0)?;
+        } else {
+            touched += usize::from(state.remove_value_with_delta(&path)?);
+        }
+    }
+    Ok(touched)
+}
+
 /// 业务操作前的周期刷新；不更新在线时间或战斗会话密钥。
 /// 与同步入口共用重置逻辑，避免同一任务组跨日时仍能领取旧进度或兑换旧点数。
 pub fn refresh_mission_period(
@@ -413,7 +455,7 @@ pub fn refresh_mission_period(
     now: i64,
 ) -> Result<usize, RuleError> {
     let Some(reset) = begin_period_reset(state, now)? else {
-        return Ok(0);
+        return update_weekly_windows(state, pkg, now);
     };
     let mut touched = reset.changed;
     // 购买理智也使用 lastRefreshTs，推进共享刷新锚前必须先重置旧内容包的额度。
@@ -431,6 +473,8 @@ pub fn refresh_mission_period(
         if reset_rewards_ladder(state, pkg, true, now)? {
             touched += 1;
         }
+    } else {
+        touched += update_weekly_windows(state, pkg, now)?;
     }
     state.set_i64(&LAST_REFRESH_PATH, now)?;
     Ok(touched + 1)
@@ -462,25 +506,32 @@ fn repair_progress(state: &mut PlayerState, pkg: &Package) -> Result<usize, Rule
     let index = mission_index(pkg);
     for bucket in buckets {
         for (mission_id, meta) in index.candidates(state, &bucket, None) {
-            let path = ["mission", "missions", &meta.ty, &meta.id, "progress"];
-            // array_len 也统计对象成员，异常对象仍须走已领取任务的补缺逻辑。
-            if state.array_len(&path) == Some(1) && state.object_len(&path).is_none() {
+            if bucket != meta.ty || mission_id.as_ref() != meta.id {
                 continue;
             }
-            let node_state = state_of(state, &bucket, &mission_id);
-            let mut progress = progress_entries(state, &meta.ty, &meta.id);
-            let Some(first) = progress.next() else {
-                if node_state == MISSION_STATE_CLAIMED {
-                    set_node(state, &meta, MISSION_STATE_CLAIMED, 1, 1)?;
-                    touched += 1;
-                }
+            let phase = state_of(state, &bucket, &mission_id);
+            if !matches!(phase, MISSION_STATE_LOCKED | MISSION_STATE_ACTIVE | MISSION_STATE_CLAIMED) {
                 continue;
+            }
+            let raw = state.get(&["mission", "missions", &bucket, &mission_id, "progress"]);
+            let entries = raw.as_ref().and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+            // 只合并完全相同的重复条目，不把不同子目标压成第一项。
+            if entries.windows(2).any(|pair| pair[0] != pair[1]) {
+                continue;
+            }
+            let first = entries.first();
+            let target = first.and_then(|row| row.get("target")?.as_i64()).filter(|&n| n > 0);
+            let value = first.and_then(|row| row.get("value")?.as_i64()).filter(|&n| n >= 0);
+            if entries.len() == 1 && target.is_some() && value.is_some() {
+                continue;
+            }
+            let target = target.unwrap_or_else(|| target_of(&meta).max(1));
+            let minimum = if phase == MISSION_STATE_CLAIMED {
+                MissionTarget::new(&meta, target).required()
+            } else {
+                0
             };
-            // 历史存档里有的任务把同一条 progress 复制了多份（官方是单条）。
-            if progress.len() > 0 && progress.all(|entry| entry == first) {
-                write_node(state, &meta, node_state.max(1), first.0, first.1)?;
-                touched += 1;
-            }
+            touched += usize::from(write_node(state, &meta, phase, target, value.unwrap_or(0).max(minimum))?);
         }
     }
     Ok(touched)

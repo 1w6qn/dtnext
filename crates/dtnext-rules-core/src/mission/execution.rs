@@ -79,7 +79,10 @@ impl ProgressUpdate {
         index: &MissionIndex,
         meta: &MissionDef,
     ) -> Result<bool, RuleError> {
-        let Some((target, value)) = first_progress(state, meta) else { return Ok(false) };
+        // 导入后可能先收到业务事件，再进行首次同步。缺失进度不能吞掉这次事件。
+        let (target, value) = first_progress(state, meta).unwrap_or_default();
+        let target = if target > 0 { target } else { target_of(meta).max(1) };
+        let value = value.max(0);
         let (next_target, next) = match self {
             Self::Increment(delta) if delta > 0 => {
                 let required = MissionTarget::new(meta, target).required();

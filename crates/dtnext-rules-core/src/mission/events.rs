@@ -1,6 +1,7 @@
 //! 养成、社交、招募与基建事件对任务进度的影响。
 
 use super::*;
+use crate::squad::SquadSlot;
 
 /// 事件：提升干员潜能（`BoostPotential` 分支 1 的门槛使用界面等级，非存档零基索引）。
 pub fn on_boost_potential(
@@ -14,9 +15,50 @@ pub fn on_boost_potential(
     })
 }
 
-/// 事件：保存编队（`SquadFormation` 分支 0，每次 +1）。
-pub fn on_squad_formation(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
-    add_progress_branch(state, pkg, "SquadFormation", "0", 1)
+pub fn on_squad_formation(
+    state: &mut PlayerState,
+    pkg: &Package,
+    slots: &[Option<SquadSlot>],
+) -> Result<usize, RuleError> {
+    MissionEvent::new(state, pkg).apply("SquadFormation", |state, meta| {
+        squad_formation_matches(state, pkg, slots, meta).then_some(ProgressUpdate::Increment(1))
+    })
+}
+
+pub(super) fn squad_formation_matches(
+    state: &mut PlayerState,
+    pkg: &Package,
+    slots: &[Option<SquadSlot>],
+    meta: &MissionDef,
+) -> bool {
+    if param_at(meta, 0) != "0" {
+        return false;
+    }
+    let professions = slots
+        .iter()
+        .flatten()
+        .filter_map(|slot| slot_profession(state, pkg, slot))
+        .collect::<std::collections::BTreeSet<_>>();
+    param_at(meta, 1).split('#').all(|required| professions.contains(required))
+}
+
+fn slot_profession(state: &mut PlayerState, pkg: &Package, slot: &SquadSlot) -> Option<String> {
+    use crate::character::{char_profession, template_unlocked, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER};
+
+    let inst = slot.char_inst_id.to_string();
+    let base = state.get_str(&["troop", "chars", &inst, "charId"])?;
+    // 编队未指定形态时使用基础职业，不跟随干员详情页的 currentTmpl。
+    let selected = slot.current_tmpl.as_deref().filter(|id| !id.is_empty()).unwrap_or(&base);
+    if selected != base {
+        let ids = pkg.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &base)?.list("TmplIds")?;
+        if !(0..ids.len()).any(|i| ids.str(i) == Some(selected))
+            || !state.contains(&["troop", "chars", &inst, "tmpl", selected])
+            || !template_unlocked(state, pkg, selected)
+        {
+            return None;
+        }
+    }
+    char_profession(pkg, selected)
 }
 
 /// 事件：编队改名（`ChangeSquadName` 分支 0，每次 +1）。

@@ -48,30 +48,33 @@ fn confirm_one(
             return Ok(());
         }
     }
-    if common::mission_status(state, pkg, now, &meta) != common::MissionStatus::Claimable {
-        return Ok(());
-    }
-    if meta.ty == common::SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE {
-        let Some(char_id) = crate::special_operator::pinned_recipient(state, pkg) else { return Ok(()) };
-        if !crate::special_operator::can_gain_exp(state, pkg, &char_id) {
-            return Ok(());
+    match common::mission_status(state, pkg, now, &meta) {
+        common::MissionStatus::Claimable => {
+            common::confirm_standard(state, pkg, now, meta, out, period_claim, &RULES)
         }
-        let amount = meta.rewards.iter().filter(|reward| reward.item_type == "SO_CHAR_EXP")
-            .fold(0i64, |sum, reward| sum.saturating_add(reward.count));
-        if amount <= 0 { return Ok(()) }
-        crate::special_operator::gain_exp(state, pkg, now, &char_id, amount)?;
-        for reward in meta.rewards.iter().filter(|reward| reward.item_type == "SO_CHAR_EXP") {
-            merge_items(&mut out.items, vec![GrantedItem {
-                id: reward.id.clone(), count: reward.count, ty: reward.item_type.clone(),
-            }]);
-            out.reward_items.push(json!({"id":reward.id,"count":reward.count,"type":reward.item_type}));
+        common::MissionStatus::ClaimableSpecial { recipient, amount } => {
+            let mut remaining = crate::special_operator::gain_exp(state, pkg, now, &recipient, amount)?;
+            if remaining <= 0 {
+                return Ok(());
+            }
+            // 达到当前精英阶段上限时，按表内顺序分配实际到账的经验。
+            for reward in meta.rewards.iter().filter(|r| r.item_type == "SO_CHAR_EXP" && r.count > 0) {
+                let count = reward.count.min(remaining);
+                merge_items(&mut out.items, vec![GrantedItem {
+                    id: reward.id.clone(), count, ty: reward.item_type.clone(),
+                }]);
+                out.reward_items.push(json!({"id":reward.id,"count":count,"type":reward.item_type}));
+                remaining -= count;
+                if remaining == 0 {
+                    break;
+                }
+            }
+            state.set_i64(&["mission", "missions", &meta.ty, &meta.id, "state"], MISSION_STATE_CLAIMED)?;
+            out.changed = true;
+            Ok(())
         }
-        let target = target_of(&meta);
-        write_node(state, &meta, MISSION_STATE_CLAIMED, target, target)?;
-        out.changed = true;
-        return Ok(());
+        _ => Ok(()),
     }
-    common::confirm_standard(state, pkg, now, meta, out, period_claim, &RULES)
 }
 
 /// 单领周期任务只增加点数；实际档位奖励由 exchangeMissionRewards 兑换。

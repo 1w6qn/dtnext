@@ -3,11 +3,12 @@
 use super::*;
 
 /// 只在服务端派生可领取和过期状态，存档仍使用客户端的三个状态值。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MissionStatus {
     Locked,
     InProgress,
     Claimable,
+    ClaimableSpecial { recipient: String, amount: i64 },
     Claimed,
     Expired,
 }
@@ -34,9 +35,22 @@ pub(crate) fn mission_status(
             if !active_special_operator_weekly_ids(pkg, now).contains(&meta.id) {
                 return Expired;
             }
-            if !special_operator_board_unlocked(state, pkg) || owned_special_operators(state, pkg).is_empty() {
+            if !special_operator_board_unlocked(state, pkg) {
                 return Locked;
             }
+            let Some(recipient) = crate::special_operator::pinned_recipient(state, pkg) else {
+                return Locked;
+            };
+            if !progress_full(state, meta) {
+                return InProgress;
+            }
+            let amount = meta.rewards.iter()
+                .filter(|reward| reward.item_type == "SO_CHAR_EXP" && reward.count > 0)
+                .fold(0i64, |sum, reward| sum.saturating_add(reward.count));
+            if amount == 0 || !crate::special_operator::can_gain_exp(state, pkg, &recipient) {
+                return Locked;
+            }
+            return ClaimableSpecial { recipient, amount };
         }
         _ => {}
     }
