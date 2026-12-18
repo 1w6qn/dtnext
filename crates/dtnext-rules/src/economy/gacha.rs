@@ -678,7 +678,16 @@ impl GachaTables {
                 }
                 let target_name = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &rule.target)?
                     .str("Name")?.to_string();
-                let roster = avail_chars(generated_details.get(&pool_id)?, SIX_STAR);
+                let generated = generated_details.get_mut(&pool_id)?;
+                let roster = avail_chars(generated, SIX_STAR);
+                if let Some(percent) = rule.featured_six_percent {
+                    if !roster.iter().any(|id| id == &rule.target)
+                        || !roster.iter().any(|id| id != &rule.target)
+                        || !generated_detail::add_verified_single_six(generated, &rule.target, percent)
+                    {
+                        return None;
+                    }
+                }
                 (roster.iter().any(|id| id == &rule.target)
                     && roster.iter().any(|id| id != &rule.target))
                     .then_some((pool_id, audit_rules::SingleRule { target: rule.target,
@@ -834,6 +843,33 @@ fn allows_roster_fallback(pool: &PoolInfo, selections: &HashMap<String, Vec<Sele
         && pool.guarantee_target_6_count == 0
         && pool.loop_target_6_count == 0
         && pool.guarantee_target_6_char.is_empty()
+}
+
+#[cfg(test)]
+mod verified_single_package_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires local DTNext release files"]
+    fn audited_single_package_binds_missing_weight_to_current_pool() {
+        let release = std::path::PathBuf::from(std::env::var_os("DTNEXT_TEST_GACHA_RELEASE").unwrap());
+        let package_dir = std::fs::read_dir(release.join("pkg"))
+            .unwrap().next().unwrap().unwrap().path();
+        let package = Package::open(package_dir).unwrap();
+        let raw = std::fs::read(release.join("configs/gacha/gacha_detail_table.json")).unwrap();
+        let capture: Value = dtnext_json::from_slice(&raw).unwrap();
+        let pool_id = "SINGLE_80_0_3";
+        assert!(capture["details"][pool_id].is_null());
+        let tables = GachaTables::load_with_detail(&package, Some(&capture));
+        let rule = &tables.generated_single_rules[pool_id];
+        assert_eq!(rule.target_name, "娜斯提");
+        assert_eq!(rule.threshold, 150);
+        let detail = tables.effective_detail(pool_id).unwrap();
+        let weight = per_char_entry(detail, SIX_STAR).unwrap();
+        assert_eq!(weight["charIdList"], json!([rule.target]));
+        assert_eq!(weight["percent"], 0.5);
+        assert!(per_char_entry(detail, FIVE_STAR).is_none());
+    }
 }
 
 /// 仅补抽取可达的缺失档位，保留原权重和 UP，补入的候选不参与 UP。

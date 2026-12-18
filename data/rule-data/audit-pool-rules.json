@@ -3,6 +3,12 @@
     "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf": {
       "captureDouble": true,
       "single": {
+        "SINGLE_80_0_3": {
+          "target": "char_4212_nasti",
+          "threshold": 150,
+          "featured_six_percent": 0.5,
+          "source": "https://ak.hypergryph.com/news/4912"
+        },
         "SINGLE_80_0_1": {
           "target": "char_4152_morphs",
           "threshold": 150,

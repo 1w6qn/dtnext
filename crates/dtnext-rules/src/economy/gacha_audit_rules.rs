@@ -35,6 +35,8 @@ pub(super) struct PackageRules {
 pub(super) struct SingleInput {
     pub target: String,
     pub threshold: i64,
+    #[serde(default)]
+    pub featured_six_percent: Option<f64>,
     #[serde(default, rename = "source")]
     _source: Option<String>,
 }
