@@ -3,6 +3,7 @@ use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 
+use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
@@ -142,14 +143,6 @@ pub fn unlock_fog(
     Ok(())
 }
 
-pub(crate) fn coin(edition: &str) -> Option<&'static str> {
-    match edition {
-        ORIGINAL => Some("act25side_token_fdrchips"),
-        RERUN => Some("act25side_token_fdrchips_rep_1"),
-        _ => None,
-    }
-}
-
 pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {
     if !stage_belongs(&stage.stage_id) {
         return;
@@ -186,10 +179,12 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
         return;
     };
-    side_battle::clear_currency(first, normal, |item| {
-        [ORIGINAL, RERUN].into_iter().any(|id| coin(id) == Some(item))
-    });
-    let Some(currency) = edition_at(package, started_at, false).and_then(coin) else {
+    let Some(currency) = side_battle::edition_currency(
+        first,
+        normal,
+        [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+        || edition_at(package, started_at, false),
+    ) else {
         return;
     };
     // StageDropInfo 只保留掉落类别，首通数量采用两期相同的关卡报酬。

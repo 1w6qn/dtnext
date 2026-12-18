@@ -191,7 +191,7 @@ pub fn start(
     {
         return Ok(rejected());
     }
-    let balance = crate::item::current_ap(state, now);
+    let balance = dtnext_rules_core::item::current_ap(state, now);
     let mut draft = state.fork();
     let mut outcome = quest_start(
         &mut draft,
@@ -433,4 +433,4 @@ pub fn remember_delta(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub(super) use crate::item::debit_ap;
+pub(super) use dtnext_rules_core::item::debit_ap;

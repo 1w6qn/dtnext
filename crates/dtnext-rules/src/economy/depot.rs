@@ -28,7 +28,6 @@ pub use dtnext_rules_core::tables::FULL_POTENTIAL_CONTAINER;
 /// 满潜能凭证的道具类型名；仍必须按 FullPotentialCharacters 绑定干员。
 pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
 pub(crate) const ARKODC_SUPPLY_PACK: &str = "randomMaterial_act53side";
-pub(crate) const FIREWORK_BUCKET: &str = "randomMaterial_act38side";
 const FIREARM_WORKSHOP_GIFTBOX: &str = "randomMaterial_act42side";
 const TUNING_SUPPLY_PACK: &str = "randomMaterial_leith2";
 const LONE_TRAIL_SUPPLY_PACK: &str = "randomMaterial_rhine2";
@@ -472,7 +471,7 @@ fn random_info(
     }
     let builtin = match (char_pool, id) {
         (false, ARKODC_SUPPLY_PACK) => Some(&*ARKODC_SUPPLY_POOL),
-        (false, FIREWORK_BUCKET) => Some(&*FIREWORK_BUCKET_POOL),
+        (false, dtnext_rules_core::activity::act38side::FIREWORK_BUCKET) => Some(&*FIREWORK_BUCKET_POOL),
         (false, FIREARM_WORKSHOP_GIFTBOX) => Some(&*FIREARM_WORKSHOP_POOL),
         (false, TUNING_SUPPLY_PACK) => Some(&*TUNING_SUPPLY_POOL),
         (false, LONE_TRAIL_SUPPLY_PACK) => Some(&*LONE_TRAIL_SUPPLY_POOL),

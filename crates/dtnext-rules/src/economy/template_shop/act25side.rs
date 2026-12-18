@@ -1,19 +1,11 @@
 //! 2023 年首开与 2024 年复刻的专案联络处。价格和库存取 PRTS 的两期货单，
 //! 商品编号按货单顺序排列，与官服存档的购买记录对齐。
 
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::{RewardBundle, RuleError};
-
-const ACTIVITY_TYPE: &str = "TYPE_ACT25SIDE";
-const ORIGINAL: &str = "act25side";
-const RERUN: &str = "act25sre";
-const ORIGINAL_COIN: &str = "act25side_token_fdrchips";
-const RERUN_COIN: &str = "act25side_token_fdrchips_rep_1";
-pub(super) const ORIGINAL_SHOP: &str = "shop_act25side";
-pub(super) const RERUN_SHOP: &str = "shop_act25sre";
+use dtnext_rules_core::activity::act25side::{
+    ORIGINAL, ORIGINAL_COIN, ORIGINAL_SHOP, RERUN, RERUN_COIN, RERUN_SHOP,
+};
 
 const PROGRESS_ID: &str = "char_slent2_progress";
 const POTENTIAL_ITEM: &str = "p_char_1031_slent2";
@@ -179,63 +171,5 @@ fn catalog(edition: &str, coin: &str, start: i64, end: i64, offers: [&[Offer]; 3
         "startTime": start,
         "endTime": end,
         "shopGroup": groups,
-    })
-}
-
-pub(super) fn coin_mirror(shop: &str) -> Option<[&'static str; 4]> {
-    let edition = match shop {
-        ORIGINAL_SHOP => ORIGINAL,
-        RERUN_SHOP => RERUN,
-        _ => return None,
-    };
-    Some(["activity", ACTIVITY_TYPE, edition, "actCoin"])
-}
-
-pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {
-    match edition {
-        ORIGINAL => credit_currency(state, ORIGINAL_SHOP, 0),
-        RERUN => credit_currency(state, RERUN_SHOP, 0),
-        _ => Ok(()),
-    }
-}
-
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
-    let shop = match reward.id.as_str() {
-        ORIGINAL_COIN => ORIGINAL_SHOP,
-        RERUN_COIN => RERUN_SHOP,
-        _ => return Ok(false),
-    };
-    credit_currency(state, shop, reward.count)?;
-    Ok(true)
-}
-
-fn credit_currency(state: &mut PlayerState, shop: &str, count: i64) -> Result<(), RuleError> {
-    let mirror = coin_mirror(shop).expect("孤星商店活动币路径");
-    let wallet = crate::activities::shared::currency::ShopCoin::new(shop, mirror);
-    let balance = wallet
-        .balance(state)
-        .max(0)
-        .checked_add(count)
-        .ok_or_else(|| RuleError::internal("孤星商店余额溢出"))?;
-    wallet.write(state, balance)
-}
-
-/// 复刻商店与指令目录使用相同的家具持有上限和情报凭证档位。
-pub(crate) fn replicate_furniture(
-    state: &mut PlayerState,
-    package: &Package,
-    reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    let Some((limit, value)) = super::positive_replication_exchange(package, RERUN, &reward.id)
-    else {
-        return Ok(vec![reward.clone()]);
-    };
-    dtnext_rules_core::reward::split_furniture(state, reward, limit, |duplicates| {
-        value
-            .checked_mul(duplicates)
-            .ok_or_else(|| RuleError::internal("孤星复刻家具兑换数量溢出"))
     })
 }

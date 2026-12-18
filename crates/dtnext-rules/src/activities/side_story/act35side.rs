@@ -17,7 +17,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_write};
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 use content::{Activity, Challenge, Milestone, ACTIVITY_TYPE};
@@ -573,7 +573,7 @@ pub fn claim(
         rewards.push(repeat_reward(&row, &original_got).unwrap_or(row.reward));
         milestone_list.push(row.id);
     }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
     if !milestone_list.is_empty() {
         got.extend(milestone_list.iter().cloned());
         state.set_value(&got_path, json!(got))?;

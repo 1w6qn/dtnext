@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{ID, STABLE};
 use crate::RuleError;
-use crate::grant::grant_rewards;
+use crate::activities::shared::rewards::ActivityRewards;
 
 const FAMILY: &str = "ROGUELIKE";
 const ACTIVITY: &[&str] = &["activity", FAMILY, ID];
@@ -233,9 +233,8 @@ pub(super) fn claim(
             continue;
         }
 
-        items.extend(grant_rewards(
-            &mut draft,
-            Some(package),
+        items.extend(draft.grant_rewards(
+            package,
             now,
             std::slice::from_ref(&row.item),
         )?);

@@ -5,6 +5,7 @@ pub mod open_server;
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
+use crate::tables::SHOP_CLIENT_TABLE;
 use serde_json::{Value, json};
 
 use crate::{
@@ -414,4 +415,53 @@ fn open_status(state: &mut PlayerState, pkg: &Package, now: i64, field: &str) ->
     let periods = (field == "fullOpen")
         .then(|| open_server::force_open_periods(pkg, None));
     Some(open_remaining(pkg, now, previous, periods.as_deref(), remaining).1)
+}
+
+pub fn gacha_available(state: &mut PlayerState, pool: &str, now: i64) -> bool {
+    state.get(CURRENT).is_some_and(|cur| {
+        cur["gacha"]["poolId"].as_str() == Some(pool)
+            && now >= value_i64(&cur["start"])
+            && now < value_i64(&cur["gacha"]["endTs"])
+    }) && state.get(OPEN).is_some_and(|open| is_true(&open))
+}
+
+#[derive(Clone, Copy)]
+pub enum PackOffer {
+    Once { end: i64, bought: i64 },
+    Progress { end: i64 },
+}
+
+pub fn pack_offer(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    good_id: &str,
+) -> Option<PackOffer> {
+    let cur = owned_current(state)?;
+    if now < value_i64(&cur["start"]) {
+        return None;
+    }
+    let data = table(pkg)?;
+    let product = pkg.record(SHOP_CLIENT_TABLE, "ShopGPDataDict", good_id)?;
+    match product.i64("CondTrigPackageType")? {
+        1 => {
+            let pack = &cur["cumulativeLoginPack"];
+            let definition = lookup(data, "CheckinGpData", pack["groupId"].as_str()?)?;
+            let end = value_i64(&pack["gpSaleEndAt"]);
+            (definition.str("BindGpgoodId") == Some(good_id)
+                && now < end
+                && now < value_i64(&pack["checkinFinTs"])
+                && !is_true(&pack["hasBought"]))
+            .then_some(PackOffer::Progress { end })
+        }
+        2 => {
+            let pack = cur["backGiftPack"]["packs"].get(good_id)?;
+            let end = pack["saleEndAt"].as_i64()?;
+            (now < end).then_some(PackOffer::Once {
+                end,
+                bought: value_i64(&pack["boughtCount"]),
+            })
+        }
+        _ => None,
+    }
 }

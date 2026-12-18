@@ -1,6 +1,5 @@
 //! 物品、商店、支付、招募与寻访。
 
-pub(crate) mod consumable;
 pub mod credit_shop;
 pub mod depot;
 pub mod gacha;

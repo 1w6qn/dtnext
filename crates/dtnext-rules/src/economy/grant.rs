@@ -4,6 +4,7 @@ mod activity;
 pub(crate) mod gallery;
 mod standard;
 
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{GACHA_TABLE, ITEM_TABLE};
@@ -363,7 +364,7 @@ pub(crate) fn grant_activity_rewards(
         if expiry > 0 && now > expiry {
             return Err(RuleError::bad_request("活动奖励中的限时道具已过期"));
         }
-        super::consumable::grant(state, &reward.id, reward.count, expiry, super::consumable::GrantSource::Activity)?;
+        consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
         merge_item(
             &mut items,
             GrantedItem {

@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 pub(crate) const ORIGINAL: &str = "act17side";
@@ -828,7 +828,7 @@ fn open_treasure(
             .flat_map(|reward| convert_repeat_reward(state, package, group.id, reward))
             .collect();
     }
-    let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
+    let granted = state.grant_rewards_with_chars(package, now, &rewards)?;
     for item in &granted.items {
         crate::activities::missions::on_deepsea_coin_gain(state, package, now, group.id, &item.id, item.count)?;
     }

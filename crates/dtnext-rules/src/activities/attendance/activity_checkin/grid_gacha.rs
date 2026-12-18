@@ -4,8 +4,9 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
+use crate::activities::shared::rewards::ActivityRewards;
 use super::{
-    TABLE, activity_seed, bad_request, game_day_key, grant_activity_rewards, orundum_receipt,
+    TABLE, activity_seed, bad_request, game_day_key, orundum_receipt,
     require_dyn_act_config, require_type, response_field,
 };
 use crate::{random::next_u64, GrantedItem, RuleError};
@@ -345,9 +346,8 @@ pub(super) fn claim(
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, version.state_key())?;
     let day = ActivityDay::read(package, id, now)?;
-    let grant = |state, count| {
-        grant_activity_rewards(
-            state,
+    let grant = |state: &mut PlayerState, count| {
+        state.grant_activity_rewards(
             package,
             now,
             id,

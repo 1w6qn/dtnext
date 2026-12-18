@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
 use crate::reset::game_day_key;
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 use self::content::Activity;
@@ -346,7 +346,7 @@ fn give_rewards(
         );
     }
     Ok((
-        grant_rewards_with_chars(state, package, now, &items)?.reward_items,
+        state.grant_rewards_with_chars(package, now, &items)?.reward_items,
         [before, after],
     ))
 }

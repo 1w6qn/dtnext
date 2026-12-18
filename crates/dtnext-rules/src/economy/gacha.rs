@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use dtnext_data::Package;
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
 use dtnext_rules_core::item::{item_type_name, Resource};
@@ -1374,15 +1375,20 @@ fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> Result<(), R
     Ok(())
 }
 
-pub(crate) fn reset_return_pity(state: &mut PlayerState, pool_id: &str, now: i64) -> Result<(), RuleError> {
-    state.remove_value_with_delta(&["gacha","backflow",pool_id])?;
-    state.remove_value_with_delta(&["gacha","normal",pool_id])?;
-    crate::ext::ext_remove(state, &["gacha","normal",pool_id])?;
-    let fresh_origin = fresh_origin_v3(state)?;
-    store_pity_record(state, &GachaPityRecord {
-        scope: format!("pool:{pool_id}"), non_hit_before: Some(0),
-        source: "wal".into(), source_ts: now, fresh_origin,
-    })
+impl crate::backflow::ReturnPity for PlayerState {
+    fn reset_return_pity(&mut self, pool_id: &str, now: i64) -> Result<(), RuleError> {
+        self.remove_value_with_delta(&["gacha", "backflow", pool_id])?;
+        self.remove_value_with_delta(&["gacha", "normal", pool_id])?;
+        crate::ext::ext_remove(self, &["gacha", "normal", pool_id])?;
+        let fresh_origin = fresh_origin_v3(self)?;
+        store_pity_record(self, &GachaPityRecord {
+            scope: format!("pool:{pool_id}"),
+            non_hit_before: Some(0),
+            source: "wal".into(),
+            source_ts: now,
+            fresh_origin,
+        })
+    }
 }
 
 fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> Result<(), RuleError> {
@@ -2443,7 +2449,7 @@ fn deduct_costs_v3(
 }
 
 fn validate_pool_window(state: &mut PlayerState, pool: &PoolInfo, now: i64) -> Result<(), RuleError> {
-    if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, &pool.pool_id, now) {
+    if pool.rule_type == "BACKFLOW" && !dtnext_rules_core::backflow::gacha_available(state, &pool.pool_id, now) {
         return Err(RuleError::bad_request("回归寻访未开放或已结束"));
     }
     // 内容包的 EndTime 是最后开放的一秒（如 03:59:59），此秒与详情页卡池窗口一致。
@@ -2558,8 +2564,8 @@ fn grant_extra_item_v3(
     pool: &PoolInfo,
 ) -> Result<(), RuleError> {
     let end = limited_coin_expiry_v3(tables, pool)?;
-    super::consumable::grant(
-        state, &pool.lmtgsid, 1, end, super::consumable::GrantSource::LimitedGacha,
+    consumable::grant(
+        state, &pool.lmtgsid, 1, end, GrantSource::LimitedGacha,
     )?;
     dtnext_rules_core::reward::merge_items(
         &mut outcome.items,
@@ -3052,7 +3058,7 @@ pub fn replay_pool_up(
     let Some(pool) = tables.pool(pool_id) else {
         return Ok(false);
     };
-    if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, pool_id, now) {
+    if pool.rule_type == "BACKFLOW" && !dtnext_rules_core::backflow::gacha_available(state, pool_id, now) {
         return Ok(false);
     }
     apply_pool_up(tables, package, state, pool, choose_char)

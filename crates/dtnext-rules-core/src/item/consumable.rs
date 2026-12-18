@@ -6,7 +6,7 @@ use serde_json::json;
 use crate::RuleError;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GrantSource {
+pub enum GrantSource {
     Activity,
     Crisis,
     Mission,
@@ -45,7 +45,7 @@ impl GrantSource {
     }
 }
 
-pub(crate) struct Instance {
+pub struct Instance {
     pub id: i32,
     pub key: String,
     pub ts: i64,
@@ -99,7 +99,7 @@ fn shop_instance_values(
     Ok((count, ts))
 }
 
-pub(crate) fn shop_payment_instances(
+pub fn shop_payment_instances(
     state: &mut PlayerState,
     item: &str,
 ) -> Result<Vec<Instance>, RuleError> {
@@ -126,7 +126,7 @@ fn grant_ids(
     Ok(ids)
 }
 
-pub(crate) fn grant(
+pub fn grant(
     state: &mut PlayerState,
     item: &str,
     amount: i64,

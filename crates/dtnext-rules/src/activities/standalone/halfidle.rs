@@ -17,7 +17,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 use roster::{Recruit, Troop};
 
@@ -531,7 +531,7 @@ pub fn claim(
         return Err(RuleError::bad_request("建设促进计划奖励无法领取"));
     }
     save(state, &progress)?;
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
     missions::sync(state, package, now)?;
     Ok(Claim {
         milestones,

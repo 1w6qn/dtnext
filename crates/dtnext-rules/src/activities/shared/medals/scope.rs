@@ -104,7 +104,7 @@ impl ActivityScope<'_> {
                         || consumption.get(def).is_some_and(|policy| policy.has_original_shop(shop))
                         || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
                         || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
-                        || (shop == "shop_act25side" && def.id == "medal_activity_25side_03")
+                        || (shop == dtnext_rules_core::activity::act25side::ORIGINAL_SHOP && def.id == "medal_activity_25side_03")
                         || (shop == "shop_act27side" && def.id == "medal_activity_27side_03")
                         || (shop == "shop_act29side" && def.id == "medal_activity_29side_03")
                         || def

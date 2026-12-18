@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 use content::{Activity, BadgeGoal, TYPE};
@@ -438,7 +438,7 @@ pub fn claim(
             rewards.push(row.reward);
         }
     }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
     if !milestone_list.is_empty() {
         got.extend(milestone_list.iter().cloned());
         state.set_value(&got_path, json!(got))?;

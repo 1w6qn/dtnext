@@ -20,7 +20,8 @@ use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
-use crate::{grant_rewards, GrantedItem, RewardBundle, RuleError};
+use crate::activities::shared::rewards::ActivityRewards;
+use crate::{GrantedItem, RewardBundle, RuleError};
 
 pub(crate) const ORIGINAL: &str = "act20side";
 pub(crate) const RERUN: &str = "act20sre";
@@ -521,7 +522,7 @@ fn claim_packs(
     let rewards: Vec<_> = (0..count)
         .map(|_| RewardBundle::new(pool[rng.gen_range(0..pool.len())], 1, PART))
         .collect();
-    let items = grant_rewards(state, Some(package), now, &rewards)?;
+    let items = state.grant_rewards(package, now, &rewards)?;
     state.set_i64(&claimed_path, claimed + count)?;
     record_act20side(
         state,
@@ -553,9 +554,8 @@ fn recycle(
             set_owned(state, id, keep)?;
         }
     }
-    let items = grant_rewards(
-        state,
-        Some(package),
+    let items = state.grant_rewards(
+        package,
         now,
         &[RewardBundle::new("4001", gold, "GOLD")],
     )?;

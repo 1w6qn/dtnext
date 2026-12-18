@@ -25,6 +25,25 @@ pub fn matching_replication_items<'a: 'id, 'id>(
     })
 }
 
+/// 孤星和玛莉娅·临光只校验凭证 ID 和数量，跳过不完整的行。
+pub fn positive_replication_exchange(
+    package: &Package,
+    edition: &str,
+    item_id: &str,
+) -> Option<(i64, i64)> {
+    matching_replication_items(replication_entries(package, edition)?, item_id).find_map(
+        |(row, item)| {
+            let currency = row.table("ReplicateTokenItem")?;
+            if currency.str("Id") != Some("REP_COIN") {
+                return None;
+            }
+            let limit = item.i64("Count").filter(|count| *count > 0)?;
+            let value = currency.i64("Count").filter(|count| *count > 0)?;
+            Some((limit, value))
+        },
+    )
+}
+
 fn furniture_conversion<'a>(
     package: &'a Package,
     activity_id: &str,

@@ -10,7 +10,7 @@ use super::{
     CRISIS_V2_STATE_CLAIMED, CRISIS_V2_STATE_READY, CrisisEmptyOutcome, CrisisTables, child,
     json_str, map_stage_type, read_crisis_v2, store_crisis_v2, v2_check_entry,
 };
-use crate::economy::consumable::{self, GrantSource};
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 

@@ -2,6 +2,7 @@
 
 pub(crate) mod battle;
 pub(crate) mod medals;
+pub(crate) mod rewards;
 pub(crate) mod stages;
 pub(crate) mod currency;
 pub(super) mod milestone;

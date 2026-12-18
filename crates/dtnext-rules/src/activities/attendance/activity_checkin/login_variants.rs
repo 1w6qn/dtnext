@@ -4,13 +4,12 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use super::{
-    active_end, activity_state, activity_window, bad_request, game_day_key, grant_activity_rewards,
+    active_end, activity_state, activity_window, bad_request, game_day_key,
     json_rewards, orundum_receipt, require_dyn_act_config, require_type,
     response_field, write_activity,
 };
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::{RuleError, random};
-use crate::grant::gallery;
 
 const PRAY: &str = "PRAY_ONLY";
 const UNIQUE: &str = "UNIQUE_ONLY";
@@ -155,8 +154,7 @@ pub(super) fn pray_claim(
     let (best_amount, best_index) = best;
     let extra = i64::from(best_amount < PRAY_BONUS_THRESHOLD);
 
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         activity_id,
@@ -270,15 +268,15 @@ pub(super) fn unique_claim(
         let batch = std::slice::from_ref(reward);
         match reward.item_type.as_str() {
             "CHAR" => {
-                items.extend(grant_rewards_with_chars(state, package, now, batch)?.reward_items)
+                items.extend(state.grant_rewards_with_chars(package, now, batch)?.reward_items)
             }
             "ITEM_PACK" | "MAGAZINE_LEAF" | "STICKER" => {
-                let granted = gallery::grant_bundles(state, package, now, batch)?;
+                let granted = state.grant_gallery_bundles(package, now, batch)?;
                 items.extend(granted.iter().map(|item| item.to_json()));
             }
             _ => {
                 let granted =
-                    grant_activity_rewards(state, package, now, activity_id, batch, None)?;
+                    state.grant_activity_rewards(package, now, activity_id, batch, None)?;
                 items.extend(granted.iter().map(|item| item.to_json()));
             }
         }

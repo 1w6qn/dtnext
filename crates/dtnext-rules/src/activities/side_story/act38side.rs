@@ -24,14 +24,14 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use crate::depot::FIREWORK_BUCKET;
-use crate::grant::grant_activity_rewards;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::{GrantedItem, PlayerEdit, RuleError};
 
 use content::{Activity, Plates};
 use progress::FireworkProgress;
 
 const ACTIVITY_TYPE: &str = "TYPE_ACT38SIDE";
+use dtnext_rules_core::activity::act38side::FIREWORK_BUCKET;
 pub(crate) use dtnext_rules_core::activity::act38side::{ORIGINAL, RERUN};
 
 pub(crate) const RETRO: &str = "permanent_sidestory_28_i_portatori_dei_velluti";
@@ -375,8 +375,7 @@ pub fn complete_puzzle(
     if FireworkProgress::new(state, &activity.id).is_complete(puzzle) {
         return Ok(Vec::new());
     }
-    let granted = grant_activity_rewards(
-        state,
+    let granted = state.grant_activity_rewards(
         package,
         now,
         &activity.id,

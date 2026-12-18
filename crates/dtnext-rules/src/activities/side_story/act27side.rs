@@ -10,7 +10,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::reset::game_day_key;
 use crate::RuleError;
 use crate::activities::shared::milestone;
@@ -353,8 +353,7 @@ pub fn apply(
                     .saturating_add(profit)
                     .clamp(0, i64::from(i32::MAX)),
             )?;
-            let rewards = grant_rewards_with_chars(
-                state,
+            let rewards = state.grant_rewards_with_chars(
                 package,
                 now,
                 &[RewardBundle::new(SUPPLY, 2, "VOUCHER_MGACHA")],

@@ -19,7 +19,7 @@ use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE, stage_conditions_sati
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::unlock_activity_stages;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::grant_reward;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 #[derive(Deserialize, Serialize)]
@@ -300,9 +300,8 @@ pub(super) fn finish(
                 .and_then(|stage| stage.i64("DiamondOnceDrop"))
                 .unwrap_or(0);
             if diamond > 0
-                && grant_reward(
-                    state,
-                    Some(package),
+                && state.grant_reward(
+                    package,
                     now,
                     &RewardBundle::new("4002", diamond, "DIAMOND"),
                 )?

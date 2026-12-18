@@ -2,9 +2,11 @@
 
 use dtnext_data::Package;
 use dtnext_rules_core::mission::collection;
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::reward::{GrantOutcome, RewardBundle};
 use dtnext_state::PlayerState;
+use serde_json::Value;
 
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::activities::shared::sidestory::SideStory;
 use crate::{GrantedItem, RuleError};
 
@@ -97,7 +99,7 @@ pub(super) fn try_grant(
         "ACTIVITY_COIN" | "ACTIVITY_ITEM" | "ACT_CART_COMPONENT"
             if crate::act20side::grant_item(state, package, now, reward)? => Some(true),
         "ACTIVITY_ITEM" if crate::act21side::economy::grant_currency(state, reward)? => Some(true),
-        "ACTIVITY_ITEM" if crate::template_shop::act25side::grant_currency(state, reward)? => {
+        "ACTIVITY_ITEM" if crate::act25side::grant_currency(state, reward)? => {
             Some(true)
         }
         "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Some(true),
@@ -128,4 +130,62 @@ pub(super) fn try_grant(
         }
         _ => None,
     })
+}
+
+impl ActivityRewards for PlayerState {
+    fn grant_reward(
+        &mut self,
+        package: &Package,
+        now: i64,
+        reward: &RewardBundle,
+    ) -> Result<bool, RuleError> {
+        super::grant_reward(self, Some(package), now, reward)
+    }
+
+    fn grant_rewards(
+        &mut self,
+        package: &Package,
+        now: i64,
+        rewards: &[RewardBundle],
+    ) -> Result<Vec<GrantedItem>, RuleError> {
+        super::grant_rewards(self, Some(package), now, rewards)
+    }
+
+    fn grant_rewards_with_chars(
+        &mut self,
+        package: &Package,
+        now: i64,
+        rewards: &[RewardBundle],
+    ) -> Result<GrantOutcome, RuleError> {
+        super::grant_rewards_with_chars(self, package, now, rewards)
+    }
+
+    fn grant_activity_rewards(
+        &mut self,
+        package: &Package,
+        now: i64,
+        activity_id: &str,
+        rewards: &[RewardBundle],
+        expiries: Option<&Value>,
+    ) -> Result<Vec<GrantedItem>, RuleError> {
+        super::grant_activity_rewards(self, package, now, activity_id, rewards, expiries)
+    }
+
+    fn grant_activity_potential(
+        &mut self,
+        package: &Package,
+        now: i64,
+        reward: &RewardBundle,
+    ) -> Result<Value, RuleError> {
+        super::grant_activity_potential(self, package, now, reward)
+    }
+
+    fn grant_gallery_bundles(
+        &mut self,
+        package: &Package,
+        now: i64,
+        rewards: &[RewardBundle],
+    ) -> Result<Vec<GrantedItem>, RuleError> {
+        super::gallery::grant_bundles(self, package, now, rewards)
+    }
 }

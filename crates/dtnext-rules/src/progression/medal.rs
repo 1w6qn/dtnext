@@ -15,6 +15,7 @@
 use std::collections::HashSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -207,8 +208,8 @@ fn grant_permanent_voucher_v2(
     {
         return Err(RuleError::internal("勋章选择券缺少已核验的永久期限定义"));
     }
-    crate::economy::consumable::grant(
-        state, item, reward.count, -1, crate::economy::consumable::GrantSource::Medal,
+    consumable::grant(
+        state, item, reward.count, -1, GrantSource::Medal,
     )
 }
 

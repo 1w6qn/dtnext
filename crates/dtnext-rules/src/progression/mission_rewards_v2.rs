@@ -6,7 +6,7 @@ use dtnext_rules_core::reward::{merge_items, GrantOutcome, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use crate::economy::consumable::{self, GrantSource};
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 use crate::{GrantedItem, RuleError};
 
 /// 按实际来源确定有效期，不能把活动赠送的同名理智药也套成周常期限。

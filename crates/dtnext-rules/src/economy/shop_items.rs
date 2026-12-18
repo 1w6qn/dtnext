@@ -8,7 +8,7 @@ use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM, RewardB
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
 
-use super::consumable::{self, GrantSource};
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 use crate::{GrantedItem, RuleError};
 
 const MAX_COUNT: i64 = i32::MAX as i64;

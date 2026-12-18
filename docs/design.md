@@ -149,7 +149,9 @@
 
 两个玩法包都依赖公共规则，互不依赖，也不引用上层 `dtnext-rules`。分片仍独占玩家并负责提交。只读进度查询供勋章和存档工具共用，新增主题时由玩法包提供对应查询。
 
-读取奖励、合并回执和计算复刻补偿直接使用[公共奖励规则](../crates/dtnext-rules-core/src/reward.rs)。[发奖入口](../crates/dtnext-rules/src/economy/grant.rs)按顺序处理[活动专属奖励](../crates/dtnext-rules/src/economy/grant/activity.rs)、干员、收藏包和[普通物品](../crates/dtnext-rules/src/economy/grant/standard.rs)。只有活动未接管时才继续分发，活动拒绝或返回空明细均视为已处理。干员入职产生的信物和凭证直接记入背包或钱包。
+读取奖励、合并回执和计算复刻补偿直接使用[公共奖励规则](../crates/dtnext-rules-core/src/reward.rs)。[发奖入口](../crates/dtnext-rules/src/economy/grant.rs)按顺序处理活动专属奖励、干员、收藏包和[普通物品](../crates/dtnext-rules/src/economy/grant/standard.rs)。只有活动未接管时才继续分发，活动拒绝或返回空明细均视为已处理。干员入职产生的信物和凭证直接记入背包或钱包。
+
+活动域通过 [ActivityRewards](../crates/dtnext-rules/src/activities/shared/rewards.rs) 在当前候选态上同步发奖，按需取得单件入账结果、合并明细或干员获取回执。经济域实现接口，在[分发活动物品](../crates/dtnext-rules/src/economy/grant/activity.rs)和模板商店结算时调用各活动的货币、兑换与补偿规则。回归活动通过 `ReturnShopPreview` 读取商品目录，通过 `ReturnPity` 重置回归池保底。[回归资格与礼包窗口](../crates/dtnext-rules-core/src/backflow.rs)、[理智与礼包展开](../crates/dtnext-rules-core/src/item.rs)及[消耗品实例](../crates/dtnext-rules-core/src/item/consumable.rs)由公共规则维护。
 
 [通用任务进度](../crates/dtnext-rules/src/progression/mission_progress.rs)负责事件累计、状态回算、周期刷新、领取资格和后继解锁。[任务入口](../crates/dtnext-rules/src/progression/mission.rs)负责玩法特例，通过 `MissionRules` 指定哪些任务独立维护进度，以及如何发奖和生成回执。发奖、里程碑联动与后继解锁同步使用同一候选态，保留各领取入口的结算顺序。
 

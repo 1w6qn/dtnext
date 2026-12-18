@@ -975,7 +975,7 @@ pub fn battle_sweep(
         .unwrap_or(0);
     state.set_i64(&["consumable", item_id, &inst, "count"], owned - 1)?;
     if ap_cost > 0 {
-        crate::item::grant_ap(state, now, ap_return - ap_cost)?;
+        dtnext_rules_core::item::grant_ap(state, now, ap_return - ap_cost)?;
         crate::mission_progress::on_cost_ap(state, package, ap_cost - ap_return)?;
     }
     crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {

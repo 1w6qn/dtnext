@@ -2,6 +2,7 @@
 //! 列表和购买共用商品目录与限定池货单。分片负责付款、收据和候选态提交。
 //! GP 直接领取仅限明确零价且有限购的礼包，月卡只通过已付款订单发货。
 
+use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE as CHAR_TABLE, CHARS_CONTAINER as CHAR_CONTAINER};
 use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM, RewardBundle};
@@ -1388,12 +1389,12 @@ pub(super) fn buy_gp_good(
     }
     if sub == "backflow" {
         let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
-        let Some(offer) = crate::backflow::pack_offer(state, package, now, good_id) else {
+        let Some(offer) = pack_offer(state, package, now, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
         let mut items = match offer {
-            crate::backflow::PackOffer::Progress { .. } => Vec::new(),
-            crate::backflow::PackOffer::Once { .. } => {
+            PackOffer::Progress { .. } => Vec::new(),
+            PackOffer::Once { .. } => {
                 let rewards = gp_pack_rewards(Some(package), &pack);
                 if rewards.is_empty() { return Ok(BuyOutcome::rejected()); }
                 crate::grant::grant_activity_rewards(state, package, now, "backflow", &rewards, None)?

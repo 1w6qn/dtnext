@@ -6,7 +6,7 @@ use super::{
     activity_row_type, activity_state, activity_window, bad_request, detail, granted_json,
     require_type, write_activity, ITEM_ENUM, TABLE,
 };
-use crate::grant::grant_activity_rewards;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
@@ -276,7 +276,7 @@ pub(super) fn claim(
         }
         // 2024 国服活动文案 ConstData.RewApDesc 记载 05-27 03:59，表内没有独立的到期字段。
         let expiries = json!({"ap_supply_lt_010": 1716753599_i64});
-        let items = grant_activity_rewards(state, package, now, id, &rewards, Some(&expiries))?;
+        let items = state.grant_activity_rewards(package, now, id, &rewards, Some(&expiries))?;
         activity.insert("unconfirmedPoints".into(), json!(points - count * step));
         activity.insert(
             "nextRewardIndex".into(),

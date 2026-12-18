@@ -1,7 +1,7 @@
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
-use crate::economy::consumable::{self, GrantSource};
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 
 const BOUNTY: (&str, &str) = ("CRISIS_SHOP_COIN", "CRS_SHOP_COIN");
 const PROTOCOL: (&str, &str) = ("CRISIS_RUNE_COIN", "CRS_RUNE_COIN");

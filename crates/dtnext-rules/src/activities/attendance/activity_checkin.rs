@@ -26,7 +26,7 @@ use serde_json::{Map, Value};
 
 use crate::april_fool;
 use crate::reset::{game_day_key, latest_game_day_start};
-use crate::grant::grant_activity_rewards;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::{GrantedItem, RuleError};
 
 const MAX_CHECKIN_INDEX: i64 = 366;
@@ -454,10 +454,10 @@ fn checkin_claim(
         let batch = std::slice::from_ref(reward);
         if reward.item_type == "CHAR" {
             items.extend(
-                crate::grant::grant_rewards_with_chars(state, package, now, batch)?.reward_items,
+                state.grant_rewards_with_chars(package, now, batch)?.reward_items,
             );
         } else {
-            let granted = grant_activity_rewards(state, package, now, id, batch, Some(&expiries))?;
+            let granted = state.grant_activity_rewards(package, now, id, batch, Some(&expiries))?;
             items.extend(granted.iter().map(GrantedItem::to_json));
         }
     }
@@ -486,8 +486,7 @@ fn login_claim(
     let config = detail(package, "DefaultLoginData", id)
         .ok_or_else(|| bad_request(format!("活动 {id} 没有登录奖励配置")))?;
     let rewards = rewards_from_record(package, config, "ItemList")?;
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         id,
@@ -561,8 +560,7 @@ fn switch_claim(
         _ => return Err(bad_request("开关签到奖励尚未开放")),
     }
     let rewards = reward_list(package, list, false)?;
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         id,
@@ -615,8 +613,7 @@ fn checkin_access_claim(
         return Ok(response_field("items", &[]));
     }
     let rewards = json_rewards(package, required_field(&config, "rewardItemPerDay")?)?;
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         id,

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::reset::game_day_key;
 
 use answers::Answer;
@@ -476,9 +476,9 @@ pub fn commit_melody(
 
     if let Some(reward) = &investigation.reward {
         out.items = if reward.item_type == "ACTIVITY_POTENTIAL" {
-            vec![grant_activity_potential(state, package, now, reward)?]
+            vec![state.grant_activity_potential(package, now, reward)?]
         } else {
-            grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
+            state.grant_rewards_with_chars(package, now, std::slice::from_ref(reward))?
                 .reward_items
         };
     }

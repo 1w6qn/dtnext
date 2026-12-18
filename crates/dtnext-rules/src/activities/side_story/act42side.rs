@@ -14,7 +14,7 @@ use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::squad::squad_inst_ids;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::reset::game_day_key;
 
 use content::{Activity, TYPE};
@@ -273,7 +273,7 @@ pub fn apply(
                     .and_then(|i| activity.daily_rewards.get(i))
                     .ok_or_else(|| RuleError::internal("工坊赠品档位无效"))?;
                 outcome.rewards =
-                    grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
+                    state.grant_rewards_with_chars(package, now, std::slice::from_ref(reward))?
                         .reward_items;
                 state.set_i64(&path, 0)?;
             }
@@ -312,7 +312,7 @@ pub fn apply(
                 COMPLETE => {}
                 CAN_SUBMIT => {
                     outcome.rewards =
-                        grant_rewards_with_chars(state, package, now, &definition.rewards)?
+                        state.grant_rewards_with_chars(package, now, &definition.rewards)?
                             .reward_items;
                     set_task(state, id, task, COMPLETE)?;
                     let unlocked = update_unlocks(state, id, &activity)?;

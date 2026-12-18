@@ -1,5 +1,7 @@
 use super::*;
 use crate::act25side::content::{self, ENTRY_STAGE, ORIGINAL, RERUN};
+use crate::act25side::replicate_furniture;
+use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 
 pub fn refresh_lone_trail(
     state: &mut PlayerState,
@@ -78,7 +80,7 @@ pub(crate) fn claim_rewards(
     for reward in &meta.rewards {
         // 活动任务沿用历史类型编号，依据两个发行版本的同项奖励还原实际类型。
         let item_type = match reward.id.as_str() {
-            "act25side_token_fdrchips" | "act25side_token_fdrchips_rep_1" => "ACTIVITY_ITEM",
+            ORIGINAL_COIN | RERUN_COIN => "ACTIVITY_ITEM",
             "char_1031_slent2" => "CHAR",
             "mod_unlock_token" => "MATERIAL",
             id if id.starts_with("furni_") => "FURN",
@@ -86,9 +88,7 @@ pub(crate) fn claim_rewards(
         };
         let reward = RewardBundle::new(&reward.id, reward.count, item_type);
         if meta.mission_group == RERUN && item_type == "FURN" {
-            result.extend(crate::template_shop::act25side::replicate_furniture(
-                state, pkg, &reward,
-            )?);
+            result.extend(replicate_furniture(state, pkg, &reward)?);
         } else {
             result.push(reward);
         }

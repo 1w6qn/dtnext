@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::resolve_stage_at;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::activities::shared::medals::{ActivityMedals, battle::BattleMedalStats};
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
@@ -586,7 +586,7 @@ pub fn claim(
         got.push(json!(key));
         milestones.push(key.to_owned());
     }
-    let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &bundles)?.reward_items;
     if !milestones.is_empty() {
         state.set_value(&path, Value::Array(got))?;
         crate::system_push::settle_activity_medals(state, package, now, id)?;

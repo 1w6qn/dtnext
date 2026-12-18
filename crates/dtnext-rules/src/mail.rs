@@ -459,7 +459,7 @@ pub fn grant_claim_rewards(
     now: i64,
     rewards: &[dtnext_rules_core::reward::RewardBundle],
 ) -> Result<dtnext_rules_core::reward::GrantOutcome, crate::RuleError> {
-    use crate::economy::consumable::{self, GrantSource};
+    use dtnext_rules_core::item::consumable::{self, GrantSource};
     use crate::grant::{grant_rewards_with_chars, merge_item, merge_items, GrantOutcome};
     use crate::{GrantedItem, RuleError};
 

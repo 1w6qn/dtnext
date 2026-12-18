@@ -6,9 +6,10 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::activities::shared::rewards::ActivityRewards;
 use super::{
     activity_row_type, activity_state, bad_request, detail, dict_entry, dict_value, game_day_key,
-    grant_activity_rewards, granted_json, reward_from_record, write_activity, ROOT_CLASS, TABLE,
+    granted_json, reward_from_record, write_activity, ROOT_CLASS, TABLE,
 };
 use crate::{random::next_f64, RewardBundle, RuleError};
 
@@ -216,8 +217,8 @@ pub(super) fn raffle(
         .ok_or_else(|| RuleError::internal("洽谈会当日日程缺少行业"))?;
     let (event_id, reward) = draw_reward(package, content, group, tactic, seed)?;
     let extra = sponsorship(state, package, id, day, content, daily, group)?;
-    let awards = grant_activity_rewards(state, package, now, id, &[reward], None)?;
-    let zone_awards = grant_activity_rewards(state, package, now, id, &extra, None)?;
+    let awards = state.grant_activity_rewards(package, now, id, &[reward], None)?;
+    let zone_awards = state.grant_activity_rewards(package, now, id, &extra, None)?;
     let receipt = Map::from_iter([
         ("awards".into(), granted_json(&awards)),
         ("zoneAwards".into(), granted_json(&zone_awards)),

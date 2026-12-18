@@ -1,17 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::item::{item_type_name, pack_rewards};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::activities::shared::rewards::ActivityRewards;
 use super::{
-    active_end, activity_window, bad_request, game_day_key, grant_activity_rewards, json_reward,
+    active_end, activity_window, bad_request, game_day_key, json_reward,
     require_dyn_act_config, require_type, response_field,
 };
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{item, random::next_u64, RuleError};
+use crate::{random::next_u64, RuleError};
 
 const FAMILY: &str = "FLIP_ONLY";
 const GRILL: &str = "furni_act36d0_grill_01";
@@ -216,13 +218,12 @@ pub(super) fn raffle(
     let item_type = if matches!(item_id, STORAGE_BOX | GRILL) {
         "FURN".to_owned()
     } else {
-        dtnext_rules_core::item::item_type_name(package, item_id)
+        item_type_name(package, item_id)
             .filter(|item_type| item_type != "NONE")
             .ok_or_else(|| RuleError::internal(format!("翻牌奖励物品无效：{item_id}")))?
     };
     let reward = RewardBundle::new(item_id, count, &item_type);
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         id,
@@ -285,7 +286,7 @@ pub(super) fn grand(
     }
     let reward = json_reward(package, &config["grandRewards"])?;
     let rewards = if reward.item_type == "ITEM_PACK" {
-        let contents = item::pack_rewards(package, &reward.id, reward.count);
+        let contents = pack_rewards(package, &reward.id, reward.count);
         if contents.is_empty() {
             return Err(RuleError::internal("翻牌大奖礼包配置无效"));
         }
@@ -296,8 +297,7 @@ pub(super) fn grand(
     } else {
         vec![reward]
     };
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         id,

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::activities::shared::sidestory::stage_cleared as stage_clear;
 use crate::RuleError;
-use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
+use crate::activities::shared::rewards::ActivityRewards;
 
 use content::{Content, Gain, Logic, Ring, Task, TaskKind, Unlock};
 
@@ -500,10 +500,9 @@ pub fn execute(
             }
             if mode != RETRO {
                 items = if ring.reward.item_type == "ACTIVITY_POTENTIAL" {
-                    vec![grant_activity_potential(state, package, now, &ring.reward)?]
+                    vec![state.grant_activity_potential(package, now, &ring.reward)?]
                 } else {
-                    grant_rewards_with_chars(
-                        state,
+                    state.grant_rewards_with_chars(
                         package,
                         now,
                         std::slice::from_ref(&ring.reward),

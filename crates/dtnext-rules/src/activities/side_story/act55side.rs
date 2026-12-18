@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::RuleError;
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
 pub(crate) use drops::adjust_drops;
@@ -300,7 +300,7 @@ pub fn settle(
     if prev_state < ADVANCED_FINISHED && next_state == ADVANCED_FINISHED {
         bundles.extend_from_slice(&paper.advanced_rewards);
     }
-    let rewards = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
+    let rewards = state.grant_rewards_with_chars(package, now, &bundles)?.reward_items;
     if prev_state < BASE_FINISHED || score > prev_score {
         state.set_value(
             &path,

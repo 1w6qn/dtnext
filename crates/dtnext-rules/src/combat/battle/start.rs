@@ -59,7 +59,7 @@ fn apply_start(
             dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::PracticeTicket)
                 .debit(state, None, "演习券", writes.practice_cost)?;
         }
-    } else if ap_debit > 0 && !crate::item::debit_ap(state, writes.ts, ap_debit)? {
+    } else if ap_debit > 0 && !dtnext_rules_core::item::debit_ap(state, writes.ts, ap_debit)? {
         return Err(RuleError::bad_request("理智不足，无法开始作战"));
     }
     Ok(())
@@ -430,7 +430,7 @@ fn battle_start_checked(
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
     let BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit } =
         battle_fee(state, package, now, &stage, &effective_policy, use_practice_ticket, is_interlock, ap_mode);
-    if ap_charged > 0 && crate::item::current_ap(state, now) < stage.ap_cost {
+    if ap_charged > 0 && dtnext_rules_core::item::current_ap(state, now) < stage.ap_cost {
         return Ok(rejected);
     }
     let activities = if is_six_star_run {

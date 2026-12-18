@@ -3,6 +3,7 @@
 use std::collections::{hash_map::Entry, HashMap};
 
 use dtnext_data::Package;
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::PlayerState;
@@ -10,8 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::content::{Stage, ACTIVITY_TYPE};
-use crate::economy::consumable::{self, GrantSource};
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 const RULES_FILE: &str = "activity-consumable-expiries";
@@ -153,7 +153,7 @@ pub(super) fn grant(
             }));
         } else {
             let granted =
-                grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
+                state.grant_rewards_with_chars(package, now, std::slice::from_ref(reward))?;
             items.extend(granted.reward_items);
         }
     }

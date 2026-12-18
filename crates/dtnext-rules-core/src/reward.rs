@@ -4,8 +4,8 @@ use dtnext_data::{List, Package, Record};
 
 mod replication;
 pub use replication::{
-    duplicate_count, has_furniture_conversion, matching_replication_items, replicate_furniture,
-    replication_entries, split_furniture,
+    duplicate_count, has_furniture_conversion, matching_replication_items,
+    positive_replication_exchange, replicate_furniture, replication_entries, split_furniture,
 };
 
 /// 物品类型枚举名（item_table 里 ItemType 字段引用它）。

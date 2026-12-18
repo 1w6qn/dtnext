@@ -12,13 +12,16 @@ use serde_json::{json, Map, Value};
 
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
-use crate::grant::grant_rewards;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::reset::latest_game_day_start;
-use crate::{template_shop, RuleError};
+use crate::RuleError;
 
 pub mod content;
+mod economy;
 mod harvest;
 mod objectives;
+
+pub(crate) use economy::{coin_mirror, grant_currency, replicate_furniture};
 
 pub(crate) const KIND: &str = "TYPE_ACT25SIDE";
 const ENTRY: &str = "act25side_tr01";
@@ -249,8 +252,7 @@ fn save(
     if ext_get(state, &path).as_ref() != Some(&internal) {
         ext_set(state, &path, internal)?;
     }
-    template_shop::act25side::sync_currency(state, edition)?;
-    Ok(())
+    economy::sync_currency(state, edition)
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
@@ -297,10 +299,9 @@ pub fn execute(
         Command::Harvest => {
             let (count, additional) = harvest::collect(&mut progress.incremenal_game, now);
             response.items =
-                grant_rewards(state, Some(package), now, &[data.harvest.bundle(count)])?;
-            response.additional_items = grant_rewards(
-                state,
-                Some(package),
+                state.grant_rewards(package, now, &[data.harvest.bundle(count)])?;
+            response.additional_items = state.grant_rewards(
+                package,
                 now,
                 &[data.harvest.bundle(additional)],
             )?;
@@ -366,7 +367,7 @@ pub fn execute(
                 .iter()
                 .map(|reward| reward.bundle(1))
                 .collect();
-            response.items = grant_rewards(state, Some(package), now, &rewards)?;
+            response.items = state.grant_rewards(package, now, &rewards)?;
             area.missions
                 .get_mut(&mission.id)
                 .expect("finished mission")

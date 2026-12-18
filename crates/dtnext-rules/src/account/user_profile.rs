@@ -6,7 +6,8 @@ use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::item::{grant_ap, UseItemRequest};
+use dtnext_rules_core::item::grant_ap;
+use crate::item::UseItemRequest;
 use crate::RuleError;
 
 
@@ -247,7 +248,7 @@ pub fn buy_ap(
     let threshold = constant(package, "ApBuyThreshold")
         .unwrap_or(DEFAULT_AP_BUY_THRESHOLD)
         .max(1);
-    let current_ap = crate::item::current_ap(state, now);
+    let current_ap = dtnext_rules_core::item::current_ap(state, now);
     if current_ap.saturating_add(one_diamond_ap) > threshold {
         return Ok(BuyApOutcome {
             allowed: false,

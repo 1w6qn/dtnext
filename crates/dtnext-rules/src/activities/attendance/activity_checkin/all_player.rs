@@ -4,9 +4,10 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
+use crate::activities::shared::rewards::ActivityRewards;
 use super::{
     TABLE, activity_state, activity_window, bad_request, detail, flat_expiries,
-    grant_activity_rewards, require_type, response_checkin, rewards_from_record, state_object,
+    require_type, response_checkin, rewards_from_record, state_object,
     write_activity,
 };
 use crate::RuleError;
@@ -131,8 +132,7 @@ pub(super) fn claim(
     }
 
     let rewards = rewards_from_record(package, row, "Rewards")?;
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         activity_id,

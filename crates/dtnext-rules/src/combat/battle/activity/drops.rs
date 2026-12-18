@@ -9,7 +9,7 @@ use crate::act20side::battle as cart;
 use crate::act46side::battle as snow_mountain;
 use crate::activity_checkin::year5;
 use crate::grant::grant_rewards;
-use crate::item::grant_ap;
+use dtnext_rules_core::item::grant_ap;
 use dtnext_rules_core::random::seeded_stage_drop;
 use dtnext_rules_core::stage::COMPLETE_STATE;
 

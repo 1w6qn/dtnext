@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::activities::shared::medals::{Act42D0Battle, ActivityMedals};
 use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
@@ -11,7 +12,6 @@ use serde_json::{Value, json};
 
 use crate::RuleError;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::grant_rewards_with_chars;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
@@ -409,7 +409,7 @@ pub fn claim(
             medals: Vec::new(),
         });
     }
-    let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
+    let items = state.grant_rewards_with_chars(package, now, &bundles)?.reward_items;
     state.set_value(&got_path, Value::Array(got))?;
     let medals =
         state.settle_ungrouped_medals(package, now, activity_id)?;

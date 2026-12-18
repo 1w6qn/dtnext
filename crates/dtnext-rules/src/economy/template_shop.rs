@@ -16,7 +16,7 @@
 
 mod act13side;
 mod act19side;
-pub(crate) mod act25side;
+mod act25side;
 mod act29side;
 pub(crate) mod act38side;
 mod act55side;
@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::act25side as lone_trail;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{
     DISPLAY_META_CLASS, DISPLAY_META_TABLE, ACTIVITY_TABLE, ACTIVITY_CLASS,
@@ -181,6 +182,12 @@ impl TemplateShopTables {
             data,
             next_sync_time,
         })
+    }
+}
+
+impl crate::backflow::ReturnShopPreview for TemplateShopTables {
+    fn preview_goods(&self, shop_id: &str, now: i64) -> Option<Value> {
+        self.get_good_list(shop_id, now).ok().map(|outcome| outcome.data)
     }
 }
 
@@ -470,8 +477,8 @@ impl TemplateShopTables {
                 | ACT5SRE_SHOP_ID
                 | ORIGINAL_SHOP
                 | RERUN_SHOP
-                | act25side::ORIGINAL_SHOP
-                | act25side::RERUN_SHOP
+                | lone_trail::ORIGINAL_SHOP
+                | lone_trail::RERUN_SHOP
                 | act29side::ORIGINAL_SHOP
                 | act29side::RERUN_SHOP
                 | act42side_economy::ORIGINAL_SHOP
@@ -746,7 +753,7 @@ impl TemplateShopTables {
                         | "shop_act20sre"
                         | RERUN_SHOP
                         | act19side::RERUN_SHOP
-                        | act25side::RERUN_SHOP
+                        | lone_trail::RERUN_SHOP
                         | act42side_economy::RERUN_SHOP
                         | volcano_event::RERUN_SHOP
                         | act29side::RERUN_SHOP
@@ -775,8 +782,8 @@ impl TemplateShopTables {
                         crate::act19side::RERUN,
                         reward,
                     )?,
-                    act25side::RERUN_SHOP => {
-                        act25side::replicate_furniture(state, package, reward)?
+                    lone_trail::RERUN_SHOP => {
+                        crate::act25side::replicate_furniture(state, package, reward)?
                     }
                     volcano_event::RERUN_SHOP => {
                         volcano_event::convert_furniture(state, package, reward)?
@@ -985,25 +992,6 @@ fn replication_voucher(package: &Package, token: Record<'_>) -> Option<RewardBun
         .then_some(reward)
 }
 
-// 这两家商店只校验凭证 ID 和数量，跳过不完整的行。
-fn positive_replication_exchange(
-    package: &Package,
-    edition: &str,
-    item_id: &str,
-) -> Option<(i64, i64)> {
-    matching_replication_items(replication_entries(package, edition)?, item_id).find_map(
-        |(row, item)| {
-            let currency = row.table("ReplicateTokenItem")?;
-            if currency.str("Id") != Some("REP_COIN") {
-                return None;
-            }
-            let limit = item.i64("Count").filter(|count| *count > 0)?;
-            let value = currency.i64("Count").filter(|count| *count > 0)?;
-            Some((limit, value))
-        },
-    )
-}
-
 /// 在全部 shopGroup 中定位商品与其所在分组（返回 分组 id、分组、商品）。
 fn find_good<'a>(shop: &'a Value, good_id: &str) -> Option<(&'a str, &'a Value, &'a Value)> {
     let groups = shop.get("shopGroup")?.as_object()?;
@@ -1123,7 +1111,7 @@ fn coin_mirrors(
     now: i64,
 ) -> Vec<Vec<String>> {
     let mut paths = Vec::new();
-    if let Some(path) = act25side::coin_mirror(shop_id).filter(|path| state.contains(path)) {
+    if let Some(path) = crate::act25side::coin_mirror(shop_id).filter(|path| state.contains(path)) {
         paths.push(path.map(str::to_owned).to_vec());
     }
     if let Some(path) = SideStory::for_shop(shop_id)

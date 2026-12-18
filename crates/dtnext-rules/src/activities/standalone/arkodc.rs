@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 use content::{Activity, Actor, Content, Operation};
@@ -264,7 +264,7 @@ pub fn interact(
     set_variables(state, topic_id, &content, effects)?;
     let items = match (award_id, rewards) {
         (Some(award), Some(rewards)) if !claimed => {
-            let items = grant_rewards_with_chars(state, package, now, rewards)?.reward_items;
+            let items = state.grant_rewards_with_chars(package, now, rewards)?.reward_items;
             state.set_i64(&[ROOT, "topics", topic_id, "rewards", award], 1)?;
             crate::activities::missions::refresh_arkodc_missions(state, package, now, group_id, topic_id)?;
             items

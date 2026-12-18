@@ -211,7 +211,7 @@ fn buy_labor_inner(
     if with_ap {
         let ap_cost = (count - 1) / constants.ratio + 1;
         let paid = if let Some(now) = ap_clock {
-            crate::item::debit_ap(state, now, ap_cost)?
+            dtnext_rules_core::item::debit_ap(state, now, ap_cost)?
         } else {
             let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
             if ap >= ap_cost {

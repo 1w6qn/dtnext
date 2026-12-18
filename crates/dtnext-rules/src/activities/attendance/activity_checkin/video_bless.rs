@@ -43,8 +43,7 @@ pub(super) fn video_claim(
         let config = require_dyn_act_config(package, id)?;
         let row = required_field(required_field(&config, "checkInList")?, &index.to_string())?;
         let rewards = json_rewards(package, required_field(row, "itemList")?)?;
-        items = grant_activity_rewards(
-            state,
+        items = state.grant_activity_rewards(
             package,
             now,
             id,
@@ -162,8 +161,7 @@ pub(super) fn bless_claim(
         row
     };
     let rewards = json_rewards(package, required_field(reward_row, "itemList")?)?;
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         id,

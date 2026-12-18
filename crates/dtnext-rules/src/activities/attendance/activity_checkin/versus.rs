@@ -133,8 +133,7 @@ pub(super) fn sign(
         rewards.push(RewardBundle::from_record(package, reward));
         activity.insert("voteRewardState".into(), Value::from(2));
     }
-    let items = grant_activity_rewards(
-        state,
+    let items = state.grant_activity_rewards(
         package,
         now,
         id,

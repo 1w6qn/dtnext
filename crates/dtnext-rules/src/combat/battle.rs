@@ -21,7 +21,7 @@ use crate::act32side;
 use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::grant_rewards;
-use crate::item::grant_ap;
+use dtnext_rules_core::item::grant_ap;
 use crate::{GrantedItem, RuleError};
 
 mod stage;
@@ -796,7 +796,7 @@ fn battle_finish_checked(
         outcome.ap_fail_return = refund + multiple.map_or(0, |count| (count - 1) * ap_charged);
         outcome.changed = true;
         if refund > 0 && !continuous && multiple.is_none() {
-            crate::item::refund_ap(state, now, refund)?;
+            dtnext_rules_core::item::refund_ap(state, now, refund)?;
         }
         crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_charged.saturating_sub(refund))?;
         crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {

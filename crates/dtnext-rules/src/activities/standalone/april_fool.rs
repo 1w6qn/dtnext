@@ -17,7 +17,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 const RAP_STAGE: &str = "act17d7_01";
@@ -402,7 +402,7 @@ pub(crate) fn grant(
         })
         .cloned()
         .collect();
-    let mut outcome = grant_rewards_with_chars(state, package, now, &normal)?.reward_items;
+    let mut outcome = state.grant_rewards_with_chars(package, now, &normal)?.reward_items;
     // 官方 ItemTable.Items[voucher_ulika].Usage：“首次获得道具时获得干员”；
     // 后续文件夹留在原生 consumable，由 charBuild/boostPotential 消耗。
     // 先处理首次获得，再发同批 FAVOR_ADD_ITEM，避免批量领奖互相阻塞。
@@ -410,8 +410,7 @@ pub(crate) fn grant(
         .iter()
         .filter(|r| r.item_type == "ACTIVITY_POTENTIAL")
     {
-        outcome.push(crate::grant::grant_activity_potential(
-            state, package, now, reward,
+        outcome.push(state.grant_activity_potential(package, now, reward,
         )?);
     }
     for reward in rewards.iter().filter(|r| r.item_type == "FAVOR_ADD_ITEM") {

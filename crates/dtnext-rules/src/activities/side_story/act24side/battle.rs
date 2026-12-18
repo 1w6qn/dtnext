@@ -4,7 +4,7 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::grant::grant_rewards;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::RuleError;
 
 use super::content::{self, DropKind, RERUN, TYPE};
@@ -234,9 +234,9 @@ pub(crate) fn finish_battle(
             )?;
         }
     }
-    rewards.regular = grant_rewards(state, Some(package), battle.now, &regular)?;
-    rewards.first = grant_rewards(state, Some(package), battle.now, &first)?;
-    rewards.meal = grant_rewards(state, Some(package), battle.now, &meal)?;
+    rewards.regular = state.grant_rewards(package, battle.now, &regular)?;
+    rewards.first = state.grant_rewards(package, battle.now, &first)?;
+    rewards.meal = state.grant_rewards(package, battle.now, &meal)?;
     crate::activities::missions::record_act24side_battle(state, package, battle)?;
     Ok(rewards)
 }

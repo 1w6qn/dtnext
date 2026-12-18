@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 pub use dtnext_data::shop_schedule::ShopListKind;
+use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_data::shop_schedule::{ListWindowPolicy, ShopGenerator, ShopSchedule};
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE as SHOP_TABLE};
@@ -434,10 +435,10 @@ impl ShopTables {
             .filter_map(|row| {
                 let id = row["goodId"].as_str()?;
                 if !self.gp_pack_sellable(package,state,now,id,row,"backflow") { return None; }
-                let offer = crate::backflow::pack_offer(state,package?,now,id)?;
+                let offer = pack_offer(state,package?,now,id)?;
                 let mut row = row.clone();
                 row["endDateTime"] = json!(match offer {
-                    crate::backflow::PackOffer::Once { end, .. } | crate::backflow::PackOffer::Progress { end } => end,
+                    PackOffer::Once { end, .. } | PackOffer::Progress { end } => end,
                 });
                 Some(row)
             }).collect::<Vec<_>>();
@@ -481,11 +482,11 @@ impl ShopTables {
         match sub {
             // 月卡按内容包商品 ID 展示；已付款订单才可从支付确认入口发货。
             "monthlySub" => monthly_sub_good_id(package).is_some_and(|known| known == good_id),
-            "backflow" => package.and_then(|pkg| crate::backflow::pack_offer(state,pkg,now,good_id))
+            "backflow" => package.and_then(|pkg| pack_offer(state,pkg,now,good_id))
                 .is_some_and(|offer| match offer {
-                    crate::backflow::PackOffer::Once { bought, .. } =>
+                    PackOffer::Once { bought, .. } =>
                         value_i64(&pack["availCount"]).is_some_and(|max| max > bought),
-                    crate::backflow::PackOffer::Progress { .. } => true,
+                    PackOffer::Progress { .. } => true,
                 }),
             "level" => {
                 let player_level = state.get_i64(&["status", "level"]).unwrap_or(0);

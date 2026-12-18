@@ -8,12 +8,12 @@ mod hunt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::item::{current_ap, grant_ap};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::grant_rewards_with_chars;
-use crate::item::{current_ap, grant_ap};
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::reset::game_day_key;
 use crate::RuleError;
 
@@ -350,7 +350,7 @@ pub fn alchemy(
             count,
         )?;
     }
-    Ok(grant_rewards_with_chars(state, package, now, &rewards)?.reward_items)
+    Ok(state.grant_rewards_with_chars(package, now, &rewards)?.reward_items)
 }
 
 pub fn collect_hunt_rewards(
@@ -372,7 +372,7 @@ pub fn collect_hunt_rewards(
     }) {
         return Err(RuleError::bad_request("狩猎图鉴尚未收集完成"));
     }
-    let rewards = grant_rewards_with_chars(state, package, now, &[reward])?.reward_items;
+    let rewards = state.grant_rewards_with_chars(package, now, &[reward])?.reward_items;
     state.set_i64(&claimed, 1)?;
     Ok(rewards)
 }

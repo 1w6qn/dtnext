@@ -173,7 +173,7 @@ impl ShopRewards {
             ("AP_SUPPLY", AP_SAMPLE) => vec![reward.clone()],
             ("ITEM_PACK", id) if id == self.pack => {
                 // 这三种礼包在内容包中没有仓库分类。兑换时按配置展开到可用的物品实例。
-                let items = crate::item::pack_rewards(package, id, reward.count);
+                let items = dtnext_rules_core::item::pack_rewards(package, id, reward.count);
                 if items.len() != 2
                     || !items
                         .iter()

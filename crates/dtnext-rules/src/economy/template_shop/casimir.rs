@@ -178,7 +178,7 @@ pub(crate) fn rerun_rewards(
     .unwrap_or_default()
     .max(0);
     let Some((limit, unit_value)) =
-        super::positive_replication_exchange(package, "act7sre", &reward.id)
+        dtnext_rules_core::reward::positive_replication_exchange(package, "act7sre", &reward.id)
     else {
         return vec![reward];
     };

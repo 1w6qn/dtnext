@@ -255,7 +255,7 @@ pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
 }
 
 fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>) {
-    use crate::activity::act25side::ORIGINAL;
+    use crate::activity::act25side::{ORIGINAL, ORIGINAL_COIN};
 
     match id {
         "medal_activity_25side_02" => {
@@ -266,7 +266,7 @@ fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>)
             }
         }
         "medal_activity_25side_03" => {
-            *params = edition_params::coin_cost(ORIGINAL, "act25side_token_fdrchips", 4_000).into();
+            *params = edition_params::coin_cost(ORIGINAL, ORIGINAL_COIN, 4_000).into();
         }
         "medal_activity_25side_05" => {
             if let Some(ids) = params.first_mut() {

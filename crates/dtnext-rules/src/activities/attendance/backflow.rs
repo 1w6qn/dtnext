@@ -1,6 +1,6 @@
 //! 常驻回归：资格、游戏日、任务、权益和领取均由服务端状态决定。
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
+use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_rules_core::backflow::{
     build_missions, finish, group, is_true, open_server::{lookup, OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE},
     owned_current, refresh,
@@ -16,8 +16,9 @@ pub use dtnext_rules_core::reward::GrantOutcome;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::{
-    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64}, grant::grant_rewards_with_chars,
+    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
     reset::{game_day_key, latest_game_day_start, next_daily_boundary}, RuleError,
 };
 
@@ -26,12 +27,18 @@ const UPGRADE: i64 = 1_773_115_200; // 2026-03-10 12:00 CST
 
 const SESSION_RETURN: &[&str] = &["backflow", "sessionReturn"];
 
-/// Only the reward catalogues linked by Sandbox return news may appear here.
-/// This is a catalogue projection; it never opens a shop, reads purchase
-/// state, or consumes any player delta.
+pub(crate) trait ReturnPity {
+    fn reset_return_pity(&mut self, pool_id: &str, now: i64) -> Result<(), RuleError>;
+}
+
+/// 回归新闻只展示商品目录，无需开放商店或读取玩家购买记录。
+pub trait ReturnShopPreview {
+    fn preview_goods(&self, shop_id: &str, now: i64) -> Option<Value>;
+}
+
 pub fn news_shop_preview(
     package: Option<&Package>,
-    shops: Option<&crate::TemplateShopTables>,
+    shops: Option<&impl ReturnShopPreview>,
     now: i64,
     requested: &[String],
 ) -> Value {
@@ -56,8 +63,8 @@ pub fn news_shop_preview(
         if preview.contains_key(id) || !requested.iter().any(|requested| requested == id) {
             continue;
         }
-        if let Ok(outcome) = shops.get_good_list(id, now) {
-            preview.insert(id.to_owned(), outcome.data);
+        if let Some(goods) = shops.preview_goods(id, now) {
+            preview.insert(id.to_owned(), goods);
         }
     }
     Value::Object(preview)
@@ -179,7 +186,7 @@ fn initialize(
         }),
     )?;
     if !pool.is_empty() {
-        crate::gacha::reset_return_pity(state, pool, now)?;
+        state.reset_return_pity(pool, now)?;
     }
     start_period(state, pkg, now, start)
 }
@@ -248,14 +255,6 @@ pub fn refresh_online(
         ext_set_i64(state, SEEN, now)?;
     }
     Ok(())
-}
-
-pub(crate) fn gacha_available(state: &mut PlayerState, pool: &str, now: i64) -> bool {
-    state.get(CURRENT).is_some_and(|cur| {
-        cur["gacha"]["poolId"].as_str() == Some(pool)
-            && now >= value_i64(&cur["start"])
-            && now < value_i64(&cur["gacha"]["endTs"])
-    }) && state.get(OPEN).is_some_and(|open| is_true(&open))
 }
 
 pub fn claim(
@@ -469,8 +468,7 @@ fn claim_inner(
                     (&item.id): value_i64(&cur["finishTs"]).max(next_daily_boundary(now))
                 })
             });
-            let items = crate::grant::grant_activity_rewards(
-                &mut draft,
+            let items = draft.grant_activity_rewards(
                 pkg,
                 now,
                 "backflow",
@@ -483,7 +481,7 @@ fn claim_inner(
             merge_items(&mut outcome.items, items);
             continue;
         }
-        let result = grant_rewards_with_chars(&mut draft, pkg, now, &[item])?;
+        let result = draft.grant_rewards_with_chars(pkg, now, &[item])?;
         if result.reward_items.is_empty() {
             return Err(RuleError::internal("回归奖励无法入账"));
         }
@@ -493,47 +491,6 @@ fn claim_inner(
     draft.set_value(CURRENT, cur)?;
     *state = draft;
     Ok(outcome)
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum PackOffer {
-    Once { end: i64, bought: i64 },
-    Progress { end: i64 },
-}
-
-pub(crate) fn pack_offer(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    good_id: &str,
-) -> Option<PackOffer> {
-    let cur = owned_current(state)?;
-    if now < value_i64(&cur["start"]) {
-        return None;
-    }
-    let data = table(pkg)?;
-    let product = pkg.record(SHOP_CLIENT_TABLE, "ShopGPDataDict", good_id)?;
-    match product.i64("CondTrigPackageType")? {
-        1 => {
-            let pack = &cur["cumulativeLoginPack"];
-            let definition = lookup(data, "CheckinGpData", pack["groupId"].as_str()?)?;
-            let end = value_i64(&pack["gpSaleEndAt"]);
-            (definition.str("BindGpgoodId") == Some(good_id)
-                && now < end
-                && now < value_i64(&pack["checkinFinTs"])
-                && !is_true(&pack["hasBought"]))
-            .then_some(PackOffer::Progress { end })
-        }
-        2 => {
-            let pack = cur["backGiftPack"]["packs"].get(good_id)?;
-            let end = pack["saleEndAt"].as_i64()?;
-            (now < end).then_some(PackOffer::Once {
-                end,
-                bought: value_i64(&pack["boughtCount"]),
-            })
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn mark_pack_purchased(

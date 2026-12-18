@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::grant_rewards;
+use crate::activities::shared::rewards::ActivityRewards;
 use crate::{GrantedItem, RuleError};
 
 pub use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS as ACTIVITY_ROOT_CLASS};
@@ -323,7 +323,7 @@ pub fn claim_mainline_clue_rewards(
         if let Some(rewards) = config.list("Rewards") {
             let bundles = RewardBundle::from_list(package, rewards);
             if !bundles.is_empty() {
-                items.extend(grant_rewards(&mut prepared, Some(package), now, &bundles)?);
+                items.extend(prepared.grant_rewards(package, now, &bundles)?);
             }
         }
     }

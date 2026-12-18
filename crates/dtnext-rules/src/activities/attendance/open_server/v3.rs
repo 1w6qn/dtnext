@@ -1,6 +1,7 @@
 use dtnext_data::{Package, Record};
 pub(crate) use dtnext_rules_core::backflow::open_server::lookup;
 use dtnext_rules_core::backflow::open_server::{force_open_at, force_open_periods};
+use dtnext_rules_core::item::pack_rewards;
 use dtnext_rules_core::reward::{GrantOutcome, RewardBundle};
 use dtnext_rules_core::mission::MISSION_STATE_CLAIMED;
 use dtnext_state::PlayerState;
@@ -10,7 +11,7 @@ use super::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
 use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::rewards::ActivityRewards;
 
 // 「时间啊，向前！」版本中的新人欢迎系统于 2026-11-01 12:00（UTC+8）升级。
 const START_TS: i64 = 1_793_505_600;
@@ -306,7 +307,7 @@ pub(crate) fn grant(
             return Err(RuleError::internal("新人欢迎奖励配置无效"));
         }
         if reward.item_type == "ITEM_PACK" {
-            let packs = crate::item::pack_rewards(package, &reward.id, reward.count);
+            let packs = pack_rewards(package, &reward.id, reward.count);
             if packs.is_empty() {
                 return Err(RuleError::internal("新人欢迎奖励礼包配置无效"));
             }
@@ -323,8 +324,7 @@ pub(crate) fn grant(
     for reward in &contents {
         let batch = std::slice::from_ref(reward);
         if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
-            let items = crate::grant::grant_activity_rewards(
-                state,
+            let items = state.grant_activity_rewards(
                 package,
                 now,
                 "openServerV3",
@@ -336,7 +336,7 @@ pub(crate) fn grant(
             }));
             dtnext_rules_core::reward::merge_items(&mut result.items, items);
         } else {
-            let outcome = grant_rewards_with_chars(state, package, now, batch)?;
+            let outcome = state.grant_rewards_with_chars(package, now, batch)?;
             result.reward_items.extend(outcome.reward_items);
             dtnext_rules_core::reward::merge_items(&mut result.items, outcome.items);
         }
