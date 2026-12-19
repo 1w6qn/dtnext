@@ -79,9 +79,20 @@ impl ShopTables {
         let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
         let schedule = load_schedule(src)?;
+        let low = load_source(src, FILE_LOW)?;
+        let low_local = if src.contains_key(low_local::FILE) {
+            load_source(src, low_local::FILE)?
+        } else if low["shopEndTime"].as_i64().is_some_and(|end| end > 0)
+            && low["groups"].as_array().is_some_and(|groups| !groups.is_empty())
+            && low["goodList"].as_array().is_some_and(|goods| !goods.is_empty())
+        {
+            low_local::bundled()?
+        } else {
+            Value::Null
+        };
         Ok(Self {
-            low: load_source(src, FILE_LOW)?,
-            low_local: load_source(src, low_local::FILE)?,
+            low,
+            low_local,
             high: load_source(src, FILE_HIGH)?,
             classic: load_source(src, FILE_CLASSIC)?,
             extra: load_source(src, FILE_EXTRA)?,
