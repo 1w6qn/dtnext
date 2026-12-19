@@ -360,6 +360,20 @@ impl Run {
             .filter(|row| !row.boss_id.is_empty())
             .nth(1)
             .map_or("", |row| row.boss_id.as_str());
+        let promotion_progress = season.filter(|_| !data.is_legacy()).and_then(|season| {
+            let skill_id = self.effects.directive_id(season, &self.band_id, self.round, &self.economy);
+            let info = season["effectInfoDataDict"].get(skill_id)?;
+            let tag = info["showTag"].as_str()?;
+            // PC value/target passive counters are separate from active directive
+            // uses. Only project the promotion mechanic we can derive from play.
+            if tag != "value_target" {
+                return None;
+            }
+            let band = self.effects.directive_band(season, &self.band_id);
+            let (limit, _) = super::effects::round_promotion_bonus(season, band).ok()??;
+            let [used, limit] = self.economy.promotion_progress(limit)?;
+            Some(json!({"tag":tag, "used":used, "limit":limit}))
+        });
         let mut view = json!({
             "phase": self.phase, "uid": self.uid, "profile": self.profile,
             "bannedBonds": season.and_then(|season| season["modeDataDict"][&self.mode_id].get("inactiveBondIdList")),
@@ -379,6 +393,7 @@ impl Run {
                 "count":row.effect.count,"coin":row.effect.coin,"fixedPosition":row.fixed_position.unwrap_or(-1)
             })).collect::<Vec<_>>(),
             "playerSkill": season.map(|season| self.effects.skill_status(season, &self.band_id, &self.mode_id, self.round, &self.economy)),
+            "effectProgress": promotion_progress,
             "skillBondMaxAdd": self.effects.skill_bond_max_add(),
             "battleSpecialEffects": self.effects.battle_skill_effects(),
             "roundCoinCost": self.effects.round_coin_cost(),

@@ -584,7 +584,7 @@ pub struct EffectProgress<'a> {
     pub instance_id: i32,
     pub instance_type: u8,
     pub tag: &'a str,
-    pub values: &'a [i32],
+    pub values: Vec<i32>,
 }
 
 impl EffectProgress<'_> {
@@ -593,7 +593,7 @@ impl EffectProgress<'_> {
             .write_i32(self.instance_id)
             .write_u8(self.instance_type);
         writer.write_string2(self.tag)?;
-        write_ints(writer, self.values)
+        write_ints(writer, &self.values)
     }
 }
 

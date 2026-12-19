@@ -247,6 +247,7 @@ struct SeatBoard<'a> {
     bonds: Vec<ChessBond>,
     effect_enemies: Vec<EffectEnemy<'a>>,
     directive_slots: Vec<PreparationSlot<'a>>,
+    effect_progress: Option<EffectProgress<'a>>,
     battle_effects: Vec<SpecialEffect<'a>>,
 }
 
@@ -308,6 +309,23 @@ impl<'a> SeatBoard<'a> {
                 coin: number(bounty, "coin") as u8,
             })
             .collect();
+        let effect_progress = (|| {
+            let current = view.get("effectProgress")?;
+            let tag = current["tag"].as_str().filter(|tag| *tag == "value_target")?;
+            let used = i32::try_from(current["used"].as_i64()?).ok()?;
+            let limit = i32::try_from(current["limit"].as_i64()?).ok()?;
+            if limit <= 0 || !(0..=limit).contains(&used) {
+                return None;
+            }
+            // Native passive directive HUD queries BOND_SKILL (0), with no
+            // target instance. Type BAND (1) is not read by this control.
+            Some(EffectProgress {
+                instance_id: -1,
+                instance_type: 0,
+                tag,
+                values: vec![used, limit],
+            })
+        })();
         let battle_effects = list(&view["battleSpecialEffects"])
             .map(|value| SpecialEffect {
                 id: string(value, "effectId"),
@@ -325,6 +343,7 @@ impl<'a> SeatBoard<'a> {
             bonds,
             effect_enemies,
             directive_slots: preparation_slots(&view["selfChoice"]),
+            effect_progress,
             battle_effects,
         }
     }
@@ -416,6 +435,7 @@ impl<'a> SeatBoard<'a> {
                 options: &self.directive_slots,
                 id: string(&self.view["selfChoice"], "id"),
             }),
+            effect_progress: self.effect_progress.as_slice(),
             effects: &self.battle_effects,
             coin_cost: number(self.view, "roundCoinCost").clamp(0, i64::from(u8::MAX)) as u8,
             player_skill: PlayerSkill {

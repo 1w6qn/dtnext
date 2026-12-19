@@ -475,6 +475,12 @@ impl Economy {
         Ok(())
     }
 
+    pub(super) fn promotion_progress(&self, limit: u8) -> Option<[i32; 2]> {
+        let remaining = self.promotion_bonus.as_ref()?.before_award;
+        let used = limit.checked_sub(remaining)?;
+        Some([i32::from(used), i32::from(limit)])
+    }
+
     pub fn begin_round(
         &mut self,
         data: &AutoChessData,
