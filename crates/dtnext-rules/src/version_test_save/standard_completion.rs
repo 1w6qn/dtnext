@@ -94,19 +94,29 @@ fn settle_welcome_check_in(
             "Welcome template schedule exceeds the replay bound",
         ));
     }
-    // This function runs once on the newly built seed, never on an existing save.
+    // The generator has already chosen the registration date and cohort.
+    // Prior days are sign-in opportunities, never registration rewrites.
+    let Some(registered) = state
+        .get_i64(&["status", "registerTs"])
+        .filter(|&time| time > 0 && time <= now)
+    else {
+        return Ok(());
+    };
     let day = game_day_key(now);
-    let first = day.saturating_sub(size as i64 - 1);
+    let first = day
+        .saturating_sub(size as i64 - 1)
+        .max(game_day_key(registered));
     let unlock_start = package
         .record("stage_table", "StageValidInfo", v3::UNLOCK_STAGE)
         .and_then(|row| row.i64("StartTs"))
         .unwrap_or(0);
-    let mut adopted_registration = false;
     for key in first..=day {
         let time = if key == day {
             now
         } else {
-            game_day_start_from_key(key).max(unlock_start)
+            game_day_start_from_key(key)
+                .max(unlock_start)
+                .max(registered)
         };
         // If a required stage only opens in a later day, skip that whole day.
         if time > now
@@ -114,10 +124,6 @@ fn settle_welcome_check_in(
             || v3::available_data(state, package, time).is_none()
         {
             continue;
-        }
-        if !adopted_registration {
-            state.set_i64(&["status", "registerTs"], time)?;
-            adopted_registration = true;
         }
         v3::refresh_daily(state, package, time)?;
         let Some(history) = state.get(&["openServerV3", "checkIn", "history"]) else {
@@ -650,8 +656,7 @@ fn settle_ordinary_check_in(
     now: i64,
 ) -> Result<(), RuleError> {
     use crate::checkin::{
-        CHECKIN_GROUPS, CHECKIN_TABLE, OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, check_in,
-        long_term_check_in_reward,
+        OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, check_in, long_term_check_in_reward,
     };
 
     let Some(registered) = state
@@ -672,17 +677,7 @@ fn settle_ordinary_check_in(
     {
         return Ok(());
     }
-    // Select the same currently open group as the ordinary check-in rule.
-    let active = package
-        .keys(CHECKIN_TABLE, CHECKIN_GROUPS)
-        .into_iter()
-        .flatten()
-        .find_map(|id| {
-            let row = package.record(CHECKIN_TABLE, CHECKIN_GROUPS, &id)?;
-            let start = row.i64("SignStartTime")?;
-            let end = row.i64("SignEndTime")?;
-            (start > 0 && start <= now && now <= end).then_some((start, row))
-        });
+    let active = current_calendar_month(package, now);
     if let Some((month_start, row)) = active {
         if let Some(items) = row.list("Items") {
             let start = registered.max(month_start);
@@ -716,4 +711,27 @@ fn settle_ordinary_check_in(
         }
     }
     Ok(())
+}
+
+/// Choose the authored template opening once, within the normal monthly
+/// calendar and V3 new-registration cohort. Never move the base scenario.
+pub(super) fn registration_start(package: &Package, now: i64, base_ready_at: i64) -> i64 {
+    current_calendar_month(package, now)
+        .map(|(month_start, _)| month_start.max(v3::START_TS))
+        .filter(|&start| start <= base_ready_at && start <= now)
+        .unwrap_or(base_ready_at)
+}
+
+fn current_calendar_month(package: &Package, now: i64) -> Option<(i64, dtnext_data::Record<'_>)> {
+    use crate::checkin::{CHECKIN_GROUPS, CHECKIN_TABLE};
+
+    package
+        .keys(CHECKIN_TABLE, CHECKIN_GROUPS)?
+        .into_iter()
+        .find_map(|id| {
+            let row = package.record(CHECKIN_TABLE, CHECKIN_GROUPS, &id)?;
+            let start = row.i64("SignStartTime")?;
+            let end = row.i64("SignEndTime")?;
+            (start > 0 && start <= now && now <= end).then_some((start, row))
+        })
 }

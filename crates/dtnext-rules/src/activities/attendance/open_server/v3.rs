@@ -17,7 +17,7 @@ use crate::activities::shared::rewards::ActivityRewards;
 use crate::rewards::RewardGrants;
 
 // 「时间啊，向前！」版本中的新人欢迎系统于 2026-11-01 12:00（UTC+8）升级。
-const START_TS: i64 = 1_793_505_600;
+pub(crate) const START_TS: i64 = 1_793_505_600;
 pub(crate) const UNLOCK_STAGE: &str = "main_01-10";
 const REFRESH_DAY: &[&str] = &["openServerV3", "refreshDay"];
 const FULL_OPEN_DAY: &[&str] = &["openServerV3", "fullOpenDay"];
