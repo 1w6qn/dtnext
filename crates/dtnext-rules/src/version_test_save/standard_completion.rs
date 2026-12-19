@@ -46,6 +46,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     missions::refresh_act46side_missions(&mut draft, package, now)?;
 
     settle_standard_missions(&mut draft, package, now)?;
+    run_needed_public_recruitments(&mut draft, package, now)?;
     settle_welcome_milestones(&mut draft, package, now)?;
     settle_open_activity_missions(&mut draft, package, now)?;
 
@@ -276,6 +277,116 @@ fn settle_open_activity_missions(
                 break;
             }
         }
+    }
+    Ok(())
+}
+
+fn run_needed_public_recruitments(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    use dtnext_rules_core::{
+        mission::{MissionTarget, conditions_met, first_progress, target_of},
+        tables::{GACHA_CLASS, GACHA_TABLE},
+    };
+
+    fn remaining(state: &mut PlayerState, package: &Package, now: i64) -> i64 {
+        let index = mission_index(package);
+        ["GUIDE", "MAIN", "SUB", "DAILY", "WEEKLY"]
+            .into_iter()
+            .flat_map(|bucket| {
+                state
+                    .object_keys(&["mission", "missions", bucket])
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .iter()
+            .filter_map(|id| index.definition(id))
+            .filter(|meta| {
+                matches!(meta.template.as_str(), "NormalGacha" | "BoostNormalGacha")
+                    && meta.param.first().is_some_and(|kind| kind == "0")
+            })
+            .filter_map(|meta| {
+                (state.get_i64(&["mission", "missions", &meta.ty, &meta.id, "state"])
+                    == Some(MISSION_STATE_ACTIVE))
+                .then(|| {
+                    let (target, value) =
+                        first_progress(state, &meta).unwrap_or((target_of(&meta), 0));
+                    MissionTarget::new(&meta, target)
+                        .required()
+                        .saturating_sub(value.max(0))
+                })
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    const MAX_REQUESTS: i64 = 64;
+    const TEMPLATE_SEED: u64 = 0x4454_4E45_5854_0001;
+    crate::sync_normal_gacha(state, Some(package), now, TEMPLATE_SEED)?;
+    if remaining(state, package, now) <= 0 {
+        return Ok(());
+    }
+    let Some(pool) = package
+        .root_record(GACHA_TABLE, GACHA_CLASS)
+        .and_then(|root| root.table("RecruitPool"))
+    else {
+        return Ok(());
+    };
+    let max_minutes = pool
+        .table("RecruitConstants")
+        .and_then(|constants| constants.i64("MaxRecruitTime"))
+        .unwrap_or(0);
+    let Some(duration) = pool.list("RecruitTimeTable").and_then(|times| {
+        times
+            .records()
+            .filter_map(|row| row.i64("TimeLength"))
+            .filter(|&minutes| (60..=max_minutes).contains(&minutes))
+            .min()
+            .and_then(|minutes| minutes.checked_mul(60))
+    }) else {
+        return Ok(());
+    };
+
+    let mut count = 0_i64;
+
+    let Some(slot) = state
+        .object_keys(&["recruit", "normal", "slots"])
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| id.parse::<i64>().ok())
+        .filter(|id| {
+            state.get_i64(&["recruit", "normal", "slots", &id.to_string(), "state"]) == Some(1)
+        })
+        .min()
+    else {
+        return Ok(());
+    };
+
+    while count < MAX_REQUESTS {
+        let deficit = remaining(state, package, now);
+        if deficit <= 0 {
+            break;
+        }
+        let batch = deficit.min(MAX_REQUESTS - count);
+        for _ in 0..batch {
+            let mut recruit = state.fork();
+            let nonce = TEMPLATE_SEED.wrapping_add((count as u64 + 1) << 1);
+            crate::normal_gacha(&mut recruit, package, now, slot, &[], duration, nonce, None)?;
+            crate::boost_normal_gacha(&mut recruit, Some(package), now, slot)?;
+            crate::finish_normal_gacha(
+                &mut recruit,
+                package,
+                now,
+                slot,
+                nonce.rotate_left(11),
+                None,
+            )?;
+            *state = recruit;
+            count += 1;
+        }
+        settle_standard_missions(state, package, now)?;
     }
     Ok(())
 }
