@@ -102,6 +102,15 @@ impl ShardWorker {
                     let _ = reply.send(self.control_import_save(&uid, &body, mode));
                 }
             }
+            ControlRequest::PrepareManagedBaseOfficeMeeting {
+                uid, now, expected_storage_sha256, expected_content_hash, office_slot, reply,
+            } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_prepare_managed_base(
+                        &uid, now, expected_storage_sha256, &expected_content_hash, office_slot.as_deref(),
+                    ));
+                }
+            }
             ControlRequest::PrepareVersionTestSave { uid, now, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.control_prepare_version_test_save(&uid, now));

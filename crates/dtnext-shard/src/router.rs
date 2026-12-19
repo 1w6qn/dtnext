@@ -177,6 +177,15 @@ pub enum ControlRequest {
         mode: SaveImportMode,
         reply: oneshot::Sender<std::result::Result<SaveImport, SaveImportError>>,
     },
+    // Startup opt-in only: no HTTP or operator request maps to this command.
+    PrepareManagedBaseOfficeMeeting {
+        uid: String,
+        now: i64,
+        expected_storage_sha256: [u8; 32],
+        expected_content_hash: String,
+        office_slot: Option<String>,
+        reply: oneshot::Sender<anyhow::Result<bool>>,
+    },
     PrepareVersionTestSave {
         uid: String,
         now: i64,
