@@ -323,7 +323,7 @@ pub(crate) fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<Re
 }
 
 /// 组合包票券（GIFTPACKAGE_TKT）可兑价格档：取 `Usage` 文案里 `￥` 之后的数字。
-fn gp_ticket_price(package: &Package, ticket_id: &str) -> Option<i64> {
+pub(super) fn gp_ticket_price(package: &Package, ticket_id: &str) -> Option<i64> {
     let record = package.record(ITEM_TABLE, ITEM_CONTAINER, ticket_id)?;
     let ty = record.i64(ITEM_TYPE_FIELD).unwrap_or(-1);
     if package.enum_name(ITEM_TYPE_ENUM, ty) != Some(GP_TICKET_TYPE) {
@@ -1363,7 +1363,7 @@ pub fn gp_good_is_free(tables: &ShopTables, good_id: &str) -> bool {
         .is_some_and(|(pack, sub)| sub != "monthlySub" && is_free_gp(&pack))
 }
 
-fn is_free_gp(pack: &Value) -> bool {
+pub(super) fn is_free_gp(pack: &Value) -> bool {
     pack.get("price").and_then(Value::as_i64) == Some(0)
         && field_i64(pack, "availCount").is_some_and(|count| count > 0)
 }

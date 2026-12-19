@@ -980,3 +980,72 @@ pub(crate) fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) 
     }
     best
 }
+
+/// The local service cannot create external payment orders. Keep the native list
+/// shape, but omit cash-only offers; free and owned-ticket GP stay visible.
+pub fn project_shop_without_payment(
+    kind: ShopListKind,
+    body: &mut Value,
+    package: Option<&Package>,
+    state: &mut PlayerState,
+) {
+    match kind {
+        ShopListKind::Cash => set_field(body, "goodList", json!([])),
+        ShopListKind::Gp => {
+            let prices = package.map(|package| {
+                state.object_rows(&["inventory"]).into_iter().flatten()
+                    .filter(|(_, row)| row.as_i64().is_some_and(|count| count > 0))
+                    .filter_map(|(id, _)| crate::shop_buy::gp_ticket_price(package, &id))
+                    .collect::<std::collections::BTreeSet<_>>()
+            }).unwrap_or_default();
+            retain_local_gp(body, &prices);
+        }
+        _ => {}
+    }
+}
+
+fn retain_local_gp(body: &mut Value, prices: &std::collections::BTreeSet<i64>) {
+    let allowed = |pack: &Value, tickets: bool| {
+        crate::shop_buy::is_free_gp(pack)
+            || (tickets && pack["price"].as_i64().is_some_and(|p| prices.contains(&p)))
+    };
+    for key in ["weeklyGroup", "monthlyGroup"] {
+        if let Some(packs) = body.get_mut(key).and_then(|g| g.get_mut("packages"))
+            .and_then(Value::as_object_mut)
+        {
+            packs.retain(|_, pack| allowed(pack, true));
+        }
+    }
+    for (key, tickets) in [("levelGP", true), ("oneTimeGP", true), ("chooseGroup", true), ("condtionTriggerGroup", false)] {
+        if let Some(packs) = body.get_mut(key).and_then(Value::as_array_mut) {
+            packs.retain(|pack| allowed(pack, tickets));
+        }
+    }
+    set_field(body, "conditionChooseGroup", json!([]));
+    set_field(body, "monthlySub", json!([]));
+}
+
+#[cfg(test)]
+#[test]
+fn local_gp_visibility_keeps_free_and_ticket_only() {
+    let mut state = PlayerState::default_minimal();
+    let original = json!({"goodList":[{"price":12}],"newFlag":[]});
+    let mut cash = original.clone();
+    project_shop_without_payment(ShopListKind::Cash, &mut cash, None, &mut state);
+    assert_eq!(cash, json!({"goodList":[],"newFlag":[]}));
+    let mut normal = original.clone();
+    project_shop_without_payment(ShopListKind::Social, &mut normal, None, &mut state);
+    assert_eq!(normal, original);
+    let mut body = json!({
+        "weeklyGroup":{"groupId":"x","packages":{"paid":{"price":99},"free":{"price":0,"availCount":1}}},
+        "oneTimeGP":[{"price":6},{"price":12},{"price":0,"availCount":0}],
+        "monthlySub":[{"price":6}],
+        "condtionTriggerGroup":[{"price":6},{"price":0,"availCount":1}],
+    });
+    retain_local_gp(&mut body, &[6].into_iter().collect());
+    assert_eq!(body["weeklyGroup"]["groupId"], "x");
+    assert_eq!(body["weeklyGroup"]["packages"], json!({"free":{"price":0,"availCount":1}}));
+    assert_eq!(body["oneTimeGP"], json!([{"price":6}]));
+    assert_eq!(body["monthlySub"], json!([]));
+    assert_eq!(body["condtionTriggerGroup"], json!([{"price":0,"availCount":1}]));
+}

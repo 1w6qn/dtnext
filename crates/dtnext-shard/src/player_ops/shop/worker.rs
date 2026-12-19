@@ -21,8 +21,12 @@ impl ShardWorker {
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let gacha = self.resources.gacha.clone();
+        let payment_unavailable = !self.shop_free_cash;
         let render = |player: &mut PlayerWorker| {
-            let body = tables.list_body(kind, package.as_deref(), &mut player.player, now, gacha.as_deref());
+            let mut body = tables.list_body(kind, package.as_deref(), &mut player.player, now, gacha.as_deref());
+            if payment_unavailable {
+                dtnext_rules::shop::project_shop_without_payment(kind, &mut body, package.as_deref(), &mut player.player);
+            }
             let bytes = Self::depot_merged_body(body, &player.take_delta_part())?;
             Ok(ShardReply::plain(bytes))
         };
