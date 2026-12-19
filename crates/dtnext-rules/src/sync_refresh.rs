@@ -141,6 +141,7 @@ pub fn refresh_sync(
     cache: &mut SyncCache,
 ) -> Result<SyncRefresh, RuleError> {
     crate::progression::favor::reconcile_import(state, pkg)?;
+    fill_managed_default_squad_names(state)?;
     crate::char_rotation::initialize_preset(state, pkg)?;
     crate::checkin::refresh_daily(state, pkg, now)?;
     crate::open_server::refresh_daily(state, pkg, now)?;
@@ -169,6 +170,28 @@ pub fn refresh_sync(
         medals,
         skipped: false,
     })
+}
+
+/// Fill display defaults without treating them as player rename events.
+fn fill_managed_default_squad_names(state: &mut PlayerState) -> Result<(), RuleError> {
+    if !crate::is_managed_maxed_sandbox(state) {
+        return Ok(());
+    }
+    for (id, name) in [("0", "编队 1"), ("1", "编队 2"), ("2", "编队 3"), ("3", "编队 4")] {
+        if state.get_str(&["troop", "squads", id, "squadId"]).as_deref() != Some(id) {
+            continue;
+        }
+        let path = ["troop", "squads", id, "name"];
+        let blank = match state.get(&path) {
+            None => true,
+            Some(serde_json::Value::String(existing)) => existing.trim().is_empty(),
+            _ => false,
+        };
+        if blank {
+            state.set_value(&path, serde_json::Value::from(name))?;
+        }
+    }
+    Ok(())
 }
 
 fn gate_allows_skip(state: &mut PlayerState, now: i64) -> bool {
