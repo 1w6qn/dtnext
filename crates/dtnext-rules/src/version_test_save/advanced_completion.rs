@@ -6,7 +6,11 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{RuleError, autochess, campaign, recal_rune::RecalRuneTables, tower};
+use crate::{
+    RuleError, autochess, campaign,
+    recal_rune::{self, RecalRuneTables},
+    tower,
+};
 
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut draft = state.fork();
@@ -39,9 +43,15 @@ fn seed_hologram(state: &mut PlayerState, package: &Package, now: i64) -> Result
     }
     tables.sync_progress(state, now)?;
     for (season, stage, score) in scores {
-        let entry = ["recalRune", "seasons", season, "stage", stage];
-        let record = [entry.as_slice(), &["record"]].concat();
-        let status = [entry.as_slice(), &["state"]].concat();
+        let record = [
+            recal_rune::ROOT,
+            "seasons",
+            season,
+            "stage",
+            stage,
+            "record",
+        ];
+        let status = [recal_rune::ROOT, "seasons", season, "stage", stage, "state"];
         if state.get_i64(&record).unwrap_or(0) < score {
             state.set_i64(&record, score)?;
         }
@@ -49,7 +59,49 @@ fn seed_hologram(state: &mut PlayerState, package: &Package, now: i64) -> Result
             state.set_i64(&status, 1)?;
         }
     }
-    // 'runes' tracks runes actually cleared. No settlement or reward is issued.
+    // 'runes' tracks runes actually cleared; only the native claim is run.
+    for season in tables.playable_seasons(state, now) {
+        for (kind, senior, required) in [
+            (0, false, tables.junior_reward_medals()),
+            (1, true, tables.senior_reward_medals()),
+        ] {
+            if required <= 0 || season.reward(senior).is_none() {
+                continue;
+            }
+            let earned = season
+                .stages()
+                .filter(|(id, stage)| {
+                    let threshold = if senior {
+                        stage.senior_medal_score
+                    } else {
+                        stage.junior_medal_score
+                    };
+                    threshold > 0
+                        && state
+                            .get_i64(&[
+                                recal_rune::ROOT,
+                                "seasons",
+                                &season.season_id,
+                                "stage",
+                                id,
+                                "record",
+                            ])
+                            .unwrap_or(0)
+                            >= threshold
+                })
+                .count();
+            if i64::try_from(earned).is_ok_and(|earned| earned >= required) {
+                recal_rune::gain_season_reward(
+                    state,
+                    &tables,
+                    Some(package),
+                    now,
+                    &season.season_id,
+                    kind,
+                )?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -73,14 +125,13 @@ fn seed_campaign(state: &mut PlayerState, package: &Package, now: i64) -> Result
         if state.get_i64(&path).unwrap_or(0) < kills {
             state.set_i64(&path, kills)?;
         }
-        let reward_path = ["campaignsV2", "instances", &stage, "rewardStatus"];
-        if !state.contains(&reward_path) {
-            state.set_value(&reward_path, Value::Array(Vec::new()))?;
-        }
         let sweep_path = ["campaignsV2", "sweepMaxKills", &stage];
         if kind != Training && state.get_i64(&sweep_path).unwrap_or(0) < kills {
             state.set_i64(&sweep_path, kills)?;
         }
+        // Break rewards only apply the one-time ladder and its weekly cap
+        // increase. They never add this week's earned Orundum or use a card.
+        campaign::break_reward(state, package, now, &stage, &[])?;
     }
     // Ordinary refresh computes availability; no weekly contribution is minted.
     campaign::refresh(state, package, now)?;
