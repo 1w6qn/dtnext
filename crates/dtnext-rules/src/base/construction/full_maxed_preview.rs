@@ -192,3 +192,210 @@ pub fn preview_managed_full_base(
         "unmatchedClearedSlots":unmatched,"unclearedSlots":uncleared,
         "roomTypeShortfall":quota,"canonicalConflicts":conflicts,"unknownOrConflictingSlots":unknown}))
 }
+
+
+/// Prepare only immediately safe phases of the same layout diff. The caller owns
+/// authorization, stopped-snapshot verification and durable publication.
+pub fn prepare_managed_full_base(
+    source: &PlayerState,
+    package: &Package,
+    eligibility: ManagedBasePreviewSource<'_>,
+    now: i64,
+) -> Result<(Value, Option<PlayerState>), RuleError> {
+    let mut report = preview_managed_full_base(source, package, eligibility, now)?;
+    report["candidateStatus"] = json!("blocked");
+    report["validatedPhaseSteps"] = json!(0);
+    report["appliedRoomLevels"] = json!([]);
+    report["deferredRoomPhases"] = json!([]);
+    report["freePowerAtCandidate"] = report["freePowerNowConservative"].clone();
+    if report["blocker"].is_string() {
+        return Ok((report, None));
+    }
+    let Some(mut free) = report["freePowerNowConservative"].as_i64() else {
+        report["blocker"] = json!("cannot_verify_existing_power");
+        return Ok((report, None));
+    };
+    if report["unknownOrConflictingSlots"].as_array().is_none_or(|rows| !rows.is_empty()) {
+        report["blocker"] = json!("cannot_verify_existing_layout");
+        return Ok((report, None));
+    }
+    let mut staged = source.fork();
+    let occupied = slots(&mut staged);
+    let Some(labor) = super::maxed_preview::managed_layout_labor_capacity(&mut staged, package, &occupied) else {
+        report["blocker"] = json!("cannot_verify_drone_capacity");
+        return Ok((report, None));
+    };
+    // (slot, room, original level, target, highest accepted phase, last deferral)
+    let mut todo: Vec<(String, String, i64, i64, i64, Option<String>)> = Vec::new();
+    let mut deferred = Vec::new();
+    for row in report["frozen"].as_array().into_iter().flatten() {
+        let (Some(slot), Some(room), Some(level), Some(target)) = (
+            row["slot"].as_str(), row["roomId"].as_str(),
+            row["level"].as_i64(), row["suggestedLevel"].as_i64(),
+        ) else { continue };
+        let natural = row["awaitNaturalCompletion"] == true;
+        let busy = row["requiresProductionCoordination"] == true;
+        if natural || busy {
+            deferred.push(json!({"slot":slot,"roomId":room,"currentLevel":level,
+                "targetLevel":if natural { room_max_level(package, room).max(level) } else { target },
+                "reason":if natural { "await_natural_completion" } else { "preserve_running_production_or_trade" }}));
+        } else if target > level {
+            todo.push((slot.to_owned(), room.to_owned(), level, target, level, None));
+        }
+    }
+    for row in report["additions"].as_array().into_iter().flatten() {
+        let (Some(slot), Some(room), Some(level)) = (
+            row["slot"].as_str(), row["roomId"].as_str(), row["targetLevel"].as_i64(),
+        ) else {
+            return Err(RuleError::internal("Malformed managed room plan"));
+        };
+        todo.push((slot.to_owned(), room.to_owned(), 0, level, 0, None));
+    }
+    // Fund power first, then take one phase per pass across ordinary rooms.
+    // Revisit a rejected prerequisite only after at least one real improvement.
+    todo.sort_by_key(|(slot, room, ..)| (room != "POWER", slot.clone()));
+    let mut count = 0;
+    loop {
+        let mut progressed = false;
+        for (slot, room, _, target, level, blocked) in &mut todo {
+            if *level >= *target { continue; }
+            let next = *level + 1;
+            let phase = room_phase(package, room, next)
+                .ok_or_else(|| RuleError::internal("Missing planned construction phase"))?;
+            let previous = room_phase(package, room, *level).map_or(0, |p| p.electricity);
+            let power_after = free.checked_sub(previous).and_then(|p|p.checked_add(phase.electricity))
+                .ok_or_else(|| RuleError::internal("Managed construction power overflow"))?;
+            if power_after < 0 {
+                *blocked = Some("insufficient_conservative_power".into());
+                continue;
+            }
+            let mut scratch = staged.fork();
+            if let Some(reason) = super::maxed_preview::supply_managed_quote(
+                &mut scratch, package, &phase.build_cost, labor,
+            )? {
+                *blocked = Some(reason.into());
+                continue;
+            }
+            let start = now.saturating_sub(phase.build_cost.time.max(1));
+            let reject = if *level == 0 {
+                let result = build_room(&mut scratch, Some(package), slot, room, start)?;
+                (!result.built).then(|| format!("{:?}", result.reject))
+            } else {
+                let result = upgrade_room(&mut scratch, Some(package), start, slot, next)?;
+                (!result.upgraded).then(|| format!("{:?}", result.reject))
+            };
+            if let Some(reason) = reject {
+                *blocked = Some(reason);
+                continue;
+            }
+            if complete_upgrade_room_targeted(&mut scratch, Some(package), slot, next, now)?
+                .completed.as_slice() != [slot.as_str()]
+            {
+                return Err(RuleError::internal("Managed construction failed to finish its validated phase"));
+            }
+            let mut proposed = staged.fork();
+            if !project_prepared_room(&mut proposed, &mut scratch, package, slot, room, *level, next)? {
+                *blocked = Some("incompatible_or_busy_room_runtime".into());
+                continue;
+            }
+            staged = proposed;
+            free = power_after;
+            *level = next;
+            *blocked = None;
+            count += 1;
+            progressed = true;
+        }
+        if !progressed { break; }
+    }
+    let mut changed = Vec::new();
+    for (slot, room, previous, target, level, reason) in todo {
+        if level > previous {
+            changed.push(json!({"slot":slot,"roomId":room,"fromLevel":previous,"targetLevel":level}));
+        }
+        if level < target {
+            deferred.push(json!({"slot":slot,"roomId":room,"currentLevel":level,
+                "targetLevel":target,"reason":reason.unwrap_or_else(||"phase_not_validated".into())}));
+        }
+    }
+    report["scope"] = json!("offline_managed_base_structure");
+    report["validatedPhaseSteps"] = json!(count);
+    report["appliedRoomLevels"] = json!(changed);
+    report["deferredRoomPhases"] = json!(deferred);
+    report["freePowerAtCandidate"] = json!(free);
+    report["constructionOrderValidated"] = json!(count > 0);
+    let incomplete = !deferred.is_empty()
+        || report["roomTypeShortfall"].as_object().is_some_and(|rows| !rows.is_empty());
+    report["candidateStatus"] = json!(match (count > 0, incomplete) {
+        (true, true) => "partial",
+        (true, false) => "ready",
+        (false, true) => "blocked",
+        (false, false) => "already_ready",
+    });
+    if count == 0 && incomplete {
+        report["blocker"] = json!("no_safe_base_changes_now");
+    }
+    Ok((report, (count > 0).then_some(staged)))
+}
+
+fn project_prepared_room(
+    candidate: &mut PlayerState,
+    scratch: &mut PlayerState,
+    package: &Package,
+    slot: &str,
+    room: &str,
+    previous: i64,
+    level: i64,
+) -> Result<bool, RuleError> {
+    let anchor = ["building", "roomSlots", slot];
+    let props = ["building", "rooms", room, slot];
+    let Some(before) = candidate.get(&anchor) else { return Ok(false) };
+    let Some(after) = scratch.get(&anchor) else { return Ok(false) };
+    if after["state"] != 2 || after["roomId"] != room || after["level"] != level
+        || !before["charInstIds"].is_array() || before["charInstIds"] != after["charInstIds"]
+    {
+        return Ok(false);
+    }
+    let Some(rooms) = candidate.get(&["building", "rooms"]) else {
+        return Ok(false);
+    };
+    if !rooms.as_object().is_some_and(|types| types.iter().all(|(kind, rows)| {
+        rows.as_object().is_some_and(|existing| kind == room || !existing.contains_key(slot))
+    })) {
+        return Ok(false);
+    }
+    let old = candidate.get(&props);
+    let mut expected = if previous == 0 {
+        if before["state"] != 0 || before["level"] != 0 || before["roomId"] != "NONE"
+            || !before["charInstIds"].as_array().is_some_and(Vec::is_empty)
+            || !before["completeConstructTime"].as_i64().is_some_and(|ts|ts <= 0)
+            || old.is_some()
+        {
+            return Ok(false);
+        }
+        json!({"state":1})
+    } else {
+        let Some(old) = old.filter(Value::is_object) else { return Ok(false) };
+        if before["state"] != 2 || before["level"] != previous || before["roomId"] != room {
+            return Ok(false);
+        }
+        old
+    };
+    if room == "MANUFACTURE" {
+        let Some(capacity) = crate::manufacture::manufact_capacity(package, level) else { return Ok(false) };
+        // Never touch a queue or its counters; the only derived room field is
+        // the native output capacity for the new, rule-validated level.
+        expected["capacity"] = json!(capacity);
+    }
+    if scratch.get(&props).as_ref() != Some(&expected) {
+        return Ok(false);
+    }
+    if previous == 0 {
+        candidate.set_value(&props, expected)?;
+        candidate.set_value(&["building","roomSlots",slot,"roomId"],json!(room))?;
+        candidate.set_i64(&["building","roomSlots",slot,"state"],2)?;
+    } else if room == "MANUFACTURE" {
+        candidate.set_value(&["building","rooms",room,slot,"capacity"], expected["capacity"].clone())?;
+    }
+    candidate.set_i64(&["building","roomSlots",slot,"level"],level)?;
+    Ok(true)
+}

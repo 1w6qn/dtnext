@@ -339,7 +339,7 @@ fn simulate_managed_base(
     Ok(report)
 }
 
-fn managed_layout_labor_capacity(
+pub(super) fn managed_layout_labor_capacity(
     draft: &mut PlayerState,
     package: &Package,
     occupied: &serde_json::Map<String, Value>,
@@ -368,7 +368,7 @@ fn managed_layout_labor_capacity(
     Some(capacity)
 }
 
-fn supply_managed_quote(
+pub(super) fn supply_managed_quote(
     draft: &mut PlayerState,
     package: &Package,
     cost: &BuildCost,

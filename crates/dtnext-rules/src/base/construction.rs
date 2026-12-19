@@ -867,7 +867,7 @@ fn plan_maxed_base_layout(
 }
 
 mod full_maxed_preview;
-pub use full_maxed_preview::preview_managed_full_base;
+pub use full_maxed_preview::{prepare_managed_full_base, preview_managed_full_base};
 
 mod maxed_preview;
 pub use maxed_preview::{ManagedBasePreview, ManagedBasePreviewSource, ManagedBaseSlotStep, prepare_managed_base_office_and_meeting, preview_managed_base_office_and_meeting};
