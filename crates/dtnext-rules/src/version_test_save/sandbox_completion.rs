@@ -188,7 +188,7 @@ fn seed_v3_base(
         }
         if let Some(rewards) = row.list("Rewards") {
             let rewards = RewardBundle::try_from_list(package, rewards).map_err(|err| {
-                RuleError::internal(format!("Invalid SandBox base reward: {err}"))
+                RuleError::internal(format!("Invalid SandBox base reward: {err:?}"))
             })?;
             for reward in rewards {
                 dtnext_rules_core::item::grant(
