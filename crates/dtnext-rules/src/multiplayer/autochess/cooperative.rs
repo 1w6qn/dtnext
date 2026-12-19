@@ -3059,3 +3059,88 @@ fn match_time(data: &AutoChessData) -> i64 {
         .map_or(120, |seconds| seconds as i64)
         .max(1)
 }
+
+// A sealed NPC evaluator must produce the same ordinals the native result uses.
+// These reports are fixtures for the settlement seam, not an NPC simulation.
+#[cfg(test)]
+#[test]
+#[ignore = "requires the installed regulation package"]
+fn help_wave_preserves_leak_ordinal_for_each_seat_role() {
+    let package = Package::open(std::env::var_os("DTNEXT_ASSIST_TEST_PACKAGE").unwrap()).unwrap();
+    let data = AutoChessData::load(&package).unwrap();
+    let now = 1_797_616_273;
+    let (activity, version) = data.active_version(now).unwrap();
+    let season = data.season(activity, version).unwrap();
+    let mode_id = "mode_multi_normal";
+    let make_seat = |uid: &str| {
+        let mut state = PlayerState::default_minimal();
+        state.set_value(&season::state_path(activity, &["chessSquad"]), json!({})).unwrap();
+        let mut run = compose_run(
+            &mut state, &package, &data, uid, now, activity, version, season,
+            &season["modeDataDict"][mode_id],
+            &json!({"modeId": mode_id, "serverAddress": "127.0.0.1:1"}),
+            RunIdentity {
+                seed: 13,
+                team_id: "test-team".into(),
+                team_token: "test-team-unused".into(),
+                scene_id: format!("test-scene-{uid}"),
+                scene_token: "test-scene-unused".into(),
+                battle_id: format!("test-battle-{uid}"),
+            },
+            true,
+        ).unwrap();
+        run.phase = Phase::Battle;
+        load_enemies(&mut run, &json!({"roundEnemies": [
+            {"round": 2, "enemyType": 0, "enemyKey": "excluded", "actionIndex": 0, "count": 1},
+            {"round": 1, "enemyType": 0, "enemyKey": "repeated", "actionIndex": 0, "count": 2},
+            {"round": 1, "enemyType": 0, "enemyKey": "next", "actionIndex": 1, "count": 1}
+        ]})).unwrap();
+        Seat::new(run, false, 0)
+    };
+
+    // Exercise both directions: the second seat may supply the leak OR defend.
+    for (leaker, defender, room_instance) in [(1, 0, 2050), (0, 1, 2)] {
+        let mut room = Room {
+            seed: 13,
+            owner_uid: "fixture-human".into(),
+            phase: RoomPhase::Battle,
+            deadline: now + 45,
+            auto_match: false,
+            match_range: 0,
+            match_open: false,
+            revision: 0,
+            strategy_cursor: 0,
+            seats: vec![make_seat("fixture-human"), make_seat("fixture-npc")],
+            boss: None,
+            help: None,
+            pending_protection: BTreeMap::new(),
+            pending_beacon_gifts: Vec::new(),
+            delivered_beacon_gifts: Vec::new(),
+            special_queue: None,
+            disbanded: false,
+            chats: VecDeque::new(),
+            first_leave: None,
+            matched: false,
+            combat_limits: BTreeMap::from([(1, 45)]),
+            boss_started_at: 0,
+        };
+        room.seats[leaker].report = Some(RoundReport {
+            escaped: vec![2],
+            ..RoundReport::default()
+        });
+        room.advance_if_reported(&data, RunTime::socket(&Value::Null, now)).unwrap();
+        assert!(room.help.is_none(), "must wait for both seats");
+        room.seats[defender].report = Some(RoundReport::default());
+        room.advance_if_reported(&data, RunTime::socket(&Value::Null, now)).unwrap();
+
+        assert!(matches!(room.phase, RoomPhase::HelpBattle));
+        let help = room.help.unwrap();
+        assert_eq!(help.defenders, vec![defender]);
+        assert_eq!(help.enemies.len(), 1);
+        let enemy = &help.enemies[0];
+        assert_eq!(enemy.enemy_id, "repeated");
+        assert_eq!(enemy.owner_index, leaker);
+        assert_eq!(enemy.instance_id, room_instance);
+        assert!(!enemy.token);
+    }
+}
