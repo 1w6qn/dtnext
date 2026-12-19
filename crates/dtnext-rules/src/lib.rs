@@ -37,7 +37,7 @@ pub mod social;
 pub mod social_events;
 mod version_test_save;
 pub mod sync_refresh;
-pub use sync_refresh::{refresh_sync, SyncRefresh};
+pub use sync_refresh::{fill_managed_default_squad_names, refresh_sync, SyncRefresh};
 pub mod system_push;
 pub mod push_refresh;
 
@@ -118,7 +118,10 @@ pub use account::{
 };
 pub use business_card::{edit_name_card, NameCardKind};
 pub use char_grant::{grant_char, seed_history_roster, CharGetOutcome, CharPotent};
-pub use version_test_save::{complete_version_test_save, version_test_save};
+pub use version_test_save::{
+    complete_version_test_save, is_managed_maxed_sandbox, mark_verified_local_sandbox,
+    version_test_save,
+};
 pub use char_growth::{
     evolve_char, evolve_char_use_item, upgrade_char, upgrade_char_level_max_use_item,
     upgrade_specialized_skill_use_item, GrowthOutcome,

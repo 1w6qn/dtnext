@@ -283,6 +283,37 @@ fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
     rows.into_iter().map(|(_, _, tier)| tier).collect()
 }
 
+/// Real purchases and their derived spend are never affected by this view.
+/// Fail closed if a matching, fully provided instance cannot be proven.
+fn supplied_contracts<'a>(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    tiers: &'a [ContractTier],
+) -> std::collections::BTreeSet<&'a str> {
+    let Some(package) = package.filter(|_| crate::is_managed_maxed_sandbox(state)) else {
+        return Default::default();
+    };
+    tiers.iter().map(|tier| tier.char_id.as_str())
+        .collect::<std::collections::BTreeSet<_>>().into_iter().filter(|id| {
+            let Some(row) = package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, id) else {
+                return false;
+            };
+            if row.bool("IsNotObtainable") == Some(true) {
+                return false;
+            }
+            let limit = row.i64("MaxPotentialLevel").unwrap_or(5);
+            if !(1..=5).contains(&limit) {
+                return false;
+            }
+            let Some(inst) = state.find_map_str_field(&["troop", "chars"], "charId", |key, char_id| {
+                (char_id == *id).then(|| key.to_owned())
+            }) else {
+                return false;
+            };
+            state.get_i64(&["troop", "chars", &inst, "potentialRank"]) == Some(limit)
+        }).collect()
+}
+
 fn char_purchase(state: &mut PlayerState) -> Map<String, Value> {
     state
         .get(&["shop", "SOCIAL", "charPurchase"])
@@ -312,7 +343,11 @@ fn opening_purchases(state: &mut PlayerState, prefix: &str, purchases: &Map<Stri
     counts
 }
 
-fn contract_progress<'a>(tiers: &'a [ContractTier], purchased: &Map<String, Value>) -> (i64, Option<&'a ContractTier>, &'a str) {
+fn contract_progress<'a>(
+    tiers: &'a [ContractTier],
+    purchased: &Map<String, Value>,
+    provided: &std::collections::BTreeSet<&str>,
+) -> (i64, Option<&'a ContractTier>, &'a str) {
     use std::collections::BTreeMap;
 
     let mut owned_by_char: BTreeMap<&str, i64> = BTreeMap::new();
@@ -324,7 +359,7 @@ fn contract_progress<'a>(tiers: &'a [ContractTier], purchased: &Map<String, Valu
         if *remaining > 0 {
             *remaining -= 1;
             achieved = achieved.max(tier.unlock);
-        } else {
+        } else if !provided.contains(tier.char_id.as_str()) {
             next = next.or(Some(tier));
         }
     }
@@ -433,22 +468,33 @@ pub fn social_good_list(
     let prefix = social_prefix(now);
     let purchases = char_purchase(state);
     let tiers = contract_tiers(package, now);
-    let (derived_cost, _, _) = contract_progress(&tiers, &purchases);
+    let ordinary = Default::default();
+    let (derived_cost, _, _) = contract_progress(&tiers, &purchases, &ordinary);
     let spent = state
         .get_i64(&["shop", "SOCIAL", "costSocialPoint"])
         .unwrap_or(derived_cost)
         .max(0);
     let opening = opening_purchases(state, &prefix, &purchases);
-    let (derived_opening, next, group) = contract_progress(&tiers, &opening);
+    let (derived_opening, ordinary_next, ordinary_group) = contract_progress(&tiers, &opening, &ordinary);
+    let provided = supplied_contracts(state, package, &tiers);
+    let next = if provided.is_empty() {
+        ordinary_next
+    } else {
+        contract_progress(&tiers, &opening, &provided).1
+    };
+    let group = next.map_or(ordinary_group, |tier| tier.group.as_str());
     let opening_spent = match crate::ext::ext_get(state, &SPENT_KEY) {
         Some(Value::Number(n)) => n.as_i64().unwrap_or(0).max(0),
         Some(_) => derived_opening,
         None => spent,
     };
     let rules = credit_rules(package);
-    let contract = next.filter(|tier| tier.unlock <= opening_spent)
-        .and_then(|tier| rules.by_unlock_spend.get(&tier.unlock.to_string()).copied().map(|price| (tier, price)));
+    let price = |tier: &ContractTier| {
+        (tier.unlock <= opening_spent).then(|| rules.by_unlock_spend.get(&tier.unlock.to_string()).copied()).flatten()
+    };
+    let contract = next.and_then(|tier| price(tier).map(|price| (tier, price)));
     let normal_count = rules.shelf_slots.saturating_sub(usize::from(contract.is_some()));
+    let old_count = rules.shelf_slots.saturating_sub(usize::from(ordinary_next.and_then(price).is_some()));
     let mut good_list = Vec::new();
     if let Some((tier, price)) = contract {
         let name = char_name(package, &tier.char_id);
@@ -470,10 +516,15 @@ pub fn social_good_list(
         }));
     }
     let offset = good_list.len();
-    for (index, mut good) in normal_goods(rows, package, &prefix, normal_count)
-        .into_iter()
-        .enumerate()
-    {
+    let mut normal = normal_goods(rows, package, &prefix, old_count);
+    if old_count < normal_count {
+        // Preserve existing T2 ids and prices on the day the optional T1 slot
+        // disappears. Fill only its freed space with the next deterministic row.
+        normal.extend(normal_goods(rows, package, &prefix, normal_count).into_iter().filter(|row| {
+            row["slotId"].as_u64().is_some_and(|slot| slot > old_count as u64)
+        }));
+    }
+    for (index, mut good) in normal.into_iter().take(normal_count).enumerate() {
         if let Some(map) = good.as_object_mut() {
             map.insert("slotId".to_string(), json!(offset + index + 1));
         }

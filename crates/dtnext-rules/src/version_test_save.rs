@@ -127,6 +127,23 @@ fn profile(
 }
 
 pub(crate) const MANAGED_ROSTER: &[&str] = &["dnExt", "versionTest", "rosterPackage"];
+const LOCAL_SANDBOX: &[&str] = &["dnExt", "versionTest", "localSandbox"];
+
+/// Only a generated roster or an explicit desktop maintenance enrollment
+/// qualifies; character level, nickname and the UI catalog alone do not.
+pub fn is_managed_maxed_sandbox(state: &mut PlayerState) -> bool {
+    state.get(LOCAL_SANDBOX) == Some(json!(true))
+        || state.get_str(MANAGED_ROSTER).is_some_and(|hash| {
+            hash.len() == 64
+                && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+}
+
+/// For an already verified, user-authorized local desktop snapshot only. Do
+/// not add a roster-upgrade marker to a pre-marker legacy save.
+pub fn mark_verified_local_sandbox(state: &mut PlayerState) -> Result<bool, RuleError> {
+    Ok(state.set_value(LOCAL_SANDBOX, json!(true))?)
+}
 
 fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, RuleError> {
     let mut keys = package
