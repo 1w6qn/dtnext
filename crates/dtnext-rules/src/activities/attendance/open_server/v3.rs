@@ -96,10 +96,7 @@ pub(crate) fn available_data<'a>(
     package: &'a Package,
     now: i64,
 ) -> Option<Record<'a>> {
-    // Managed sandbox profiles do not participate in the welcome program.
-    // ResourceRules is checked independently; existing welcome history stays intact.
-    if crate::is_managed_maxed_sandbox(state)
-        || now < START_TS
+    if now < START_TS
         || !passed(state, UNLOCK_STAGE)
         || ext_get_i64(state, REFRESH_DAY).is_some_and(|previous| previous > game_day_key(now))
     {
@@ -374,7 +371,13 @@ pub fn refresh_daily(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    let data = available_data(state, package, now);
+    // Sandbox synchronization does not start/extend the welcome checklist.
+    // Existing earned claims use the unchanged season rules separately.
+    let data = if crate::is_managed_maxed_sandbox(state) {
+        None
+    } else {
+        available_data(state, package, now)
+    };
     if data.is_none()
         && !ResourceRules::load(package)
             .as_ref().as_ref().is_some_and(|rules| rules.eligible(state, now))
@@ -456,7 +459,9 @@ pub fn check_in_reward(
         return Ok(GrantOutcome::default());
     };
     let mut prepared = state.fork();
-    refresh(&mut prepared, package, now, data)?;
+    if !crate::is_managed_maxed_sandbox(&mut prepared) {
+        refresh(&mut prepared, package, now, data)?;
+    }
     let Some(Value::Object(check_in)) = prepared.get(CHECK_IN) else {
         return Ok(GrantOutcome::default());
     };
@@ -501,7 +506,9 @@ pub fn milestone_reward(
         return Ok(GrantOutcome::default());
     };
     let mut prepared = state.fork();
-    refresh(&mut prepared, package, now, data)?;
+    if !crate::is_managed_maxed_sandbox(&mut prepared) {
+        refresh(&mut prepared, package, now, data)?;
+    }
     let Some(Value::Object(milestone)) = prepared.get(MILESTONE) else {
         return Ok(GrantOutcome::default());
     };
