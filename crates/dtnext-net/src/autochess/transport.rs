@@ -676,9 +676,9 @@ async fn connection(
                         Reply::Position(reserve_tokens) => {
                             let before = &old["economy"];
                             let after = &snapshot["economy"];
-                            if before["characters"] != after["characters"]
-                                || before["equipment"] != after["equipment"]
-                            {
+                            if position_adds_full_preparation(
+                                before, after, ticket.legacy_season, ticket.cooperative,
+                            ) {
                                 // Deploying a reserve piece can release a queued reward.
                                 // The position reply alone does not describe newly granted pieces.
                                 send(
@@ -1063,6 +1063,29 @@ enum Reply {
     Position(Vec<ChessPosition>),
     Purchase(i32),
     Frozen(bool),
+}
+
+// PreparationStatus establishes the full roster and bond list. The 2.8.01
+// Regulation client's BoardStatus refresh (RVA 0xBEF750) only updates bond IDs
+// already in its list. Use the existing full update when a solo move creates
+// or removes a bond row; edits to an existing row still use the position delta.
+fn position_adds_full_preparation(
+    before: &Value,
+    after: &Value,
+    legacy_season: bool,
+    cooperative: bool,
+) -> bool {
+    if before["characters"] != after["characters"] || before["equipment"] != after["equipment"] {
+        return true;
+    }
+    if legacy_season || cooperative {
+        return false;
+    }
+    let old = before["bonds"].as_object();
+    let new = after["bonds"].as_object();
+    old.map_or(0, |rows| rows.len()) != new.map_or(0, |rows| rows.len())
+        || old.into_iter().flat_map(|rows| rows.keys())
+            .any(|id| !new.is_some_and(|rows| rows.contains_key(id)))
 }
 
 fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static str, Value, Reply) {
