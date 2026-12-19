@@ -598,10 +598,6 @@ impl Economy {
         changed
     }
 
-    pub(super) fn field_tokens(&self) -> &[Position] {
-        &self.token_positions
-    }
-
     pub fn deployment_count(&self) -> usize {
         self.deployed_character_count() + self.token_positions.len()
     }

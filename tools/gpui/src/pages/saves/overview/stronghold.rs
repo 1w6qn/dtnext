@@ -12,7 +12,6 @@ pub(super) struct StrongholdView {
     notice: Option<(bool, String)>,
     leave: Option<LeaveIntent>,
     lineup_pick: Option<(String, i64)>,
-    ai_preview_revision: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -48,50 +47,6 @@ struct RoundEditor {
     max_hp: i64,
     #[serde(default)]
     lineup: Vec<RoundUnit>,
-    ai_plan: Option<AiPlan>,
-    companion: Option<CoBoard>,
-    #[serde(default)]
-    companion_available: bool,
-}
-
-#[derive(Deserialize)]
-struct CoBoard {
-    budget: i32,
-    cells: Vec<i32>,
-    assigned: Vec<i32>,
-    spent: i32,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AiPlan {
-    reserve: i32,
-    after_visible_actions_coin: i32,
-    actions: Vec<AiMove>,
-    ready_recommended: bool,
-}
-
-#[derive(Deserialize)]
-struct AiMove {
-    action: String,
-    args: serde_json::Value,
-}
-
-impl AiMove {
-    fn label(&self) -> String {
-        match self.action.as_str() {
-            "shopBuy" => format!("招募商店第 {} 格", self.args["slotId"].as_i64().unwrap_or_default() + 1),
-            "changePosition" => self.args["positions"].as_array().and_then(|positions| positions.last())
-                .map(|unit| format!("部署棋子 #{} 到第 {} 行第 {} 列",
-                    unit["instId"].as_i64().unwrap_or_default(),
-                    unit["position"].as_i64().unwrap_or_default() >> 16,
-                    unit["position"].as_i64().unwrap_or_default() & 0xffff
-                )).unwrap_or_else(|| "调整站位".into()),
-            "shopUpgrade" => "有余钱，提升商店等级".into(),
-            "shopRefresh" => "刷新一次，再按新商店重算".into(),
-            _ => "保留现状".into(),
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -568,76 +523,6 @@ impl Desktop {
                     .child(div().text_sm().text_color(p.muted).child("只编辑当前暂离记录；断线重连后从游戏查看变更。不会推进回合或添加干员。"))
                     .child(div().flex().gap_2().children(buttons)),
             );
-            if edit.companion_available || edit.companion.is_some() {
-                let on = edit.companion.is_some();
-                let draft = Draft {
-                    activity: edit.activity.clone(), version: edit.version.clone(),
-                    field: "roundCompanion".into(),
-                    name: if on { "关闭本局规则队友，保留所有棋子".into() } else {
-                        "开启本局规则队友：每轮最多用2金币，只在自己的两个后排格放棋。不替你准备或提交战报。".into()
-                    },
-                    old: i64::from(on), value: Some(i64::from(!on)),
-                    round_revision: Some(edit.revision.clone()), bounds: (0, 1),
-                };
-                let mut panel = div().flex().flex_col().gap_2().p_2()
-                    .child(button("stronghold-companion",
-                        if on { "关闭本局规则队友" } else { "开启本局规则队友（本机单人共板）" },
-                        false, self.service.as_ref().is_some_and(|svc| svc.writable) && !self.tasks.busy())
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            ui.saves.library.stronghold.draft = Some(draft.clone());
-                            cx.notify();
-                        })));
-                if let Some(agent) = &edit.companion {
-                    let cells = agent.cells.iter().map(|p| format!("({},{})", p >> 16, p & 0xffff))
-                        .collect::<Vec<_>>().join("、");
-                    panel = panel.child(format!("后排 {cells}：队友棋子 {}；本轮花费 {}/{} 金币",
-                        agent.assigned.len(), agent.spent, agent.budget));
-                }
-                output = output.child(panel);
-            }
-            if let Some(plan) = &edit.ai_plan {
-                let revision = edit.revision.clone();
-                let visible = view.ai_preview_revision.as_deref() == Some(revision.as_str());
-                let preview = button("stronghold-ai-preview",
-                    if visible { "收起规则 AI 建议" } else { "预览规则 AI 建议" }, false, true)
-                    .on_click(cx.listener(move |ui, _, _, cx| {
-                        let rendered = &mut ui.saves.library.stronghold.ai_preview_revision;
-                        *rendered = if rendered.as_deref() == Some(revision.as_str()) {
-                            None
-                        } else { Some(revision.clone()) };
-                        cx.notify();
-                    }));
-                let mut panel = div().flex().flex_col().gap_2().p_2().child(preview);
-                if visible {
-                    panel = panel.child(div().text_sm().text_color(p.muted)
-                        .child("预览不会写档。执行只使用本局资金和编队，不替你准备就绪或打仗。"))
-                        .child(format!("留存下限 {}／执行建议后余 {}",
-                            plan.reserve, plan.after_visible_actions_coin));
-                    for (idx, step) in plan.actions.iter().enumerate() {
-                        panel = panel.child(format!("{}. {}", idx + 1, step.label()));
-                    }
-                    if !plan.actions.is_empty() {
-                        let draft = Draft {
-                            activity: edit.activity.clone(), version: edit.version.clone(),
-                            field: "roundAiPrepare".into(),
-                            name: format!("执行 {} 项准备动作，资金 {} → {}",
-                                plan.actions.len(), edit.coin, plan.after_visible_actions_coin),
-                            old: edit.coin, value: Some(i64::from(plan.after_visible_actions_coin)),
-                            round_revision: Some(edit.revision.clone()), bounds: (0, 0),
-                        };
-                        panel = panel.child(button("stronghold-ai-apply", "确认这些准备动作", true,
-                            self.service.as_ref().is_some_and(|svc| svc.writable) && !self.tasks.busy())
-                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                ui.saves.library.stronghold.draft = Some(draft.clone());
-                                cx.notify();
-                            })));
-                    }
-                    panel = panel.child(if plan.ready_recommended {
-                        "已有可上阵单位，可考虑准备就绪"
-                    } else { "继续补阵或刷新后重算" });
-                }
-                output = output.child(panel);
-            }
             let selected = view.lineup_pick.as_ref().and_then(|(revision, id)| {
                 if *revision != edit.revision { return None; }
                 edit.lineup.iter().find(|row| row.deployed && row.id == *id)
@@ -876,7 +761,7 @@ impl Desktop {
             .filter(|n| (draft.bounds.0..=draft.bounds.1).contains(n));
         let preview = if draft.field.starts_with("strategy:") {
             format!("解锁「{}」？不会补发奖励或增加通关次数。", draft.name)
-        } else if matches!(draft.field.as_str(), "roundSwap" | "roundAiPrepare" | "roundCompanion") {
+        } else if draft.field == "roundSwap" {
             draft.name.clone()
         } else if let Some(next) = draft.value {
             format!("{}：{} → {}", draft.name, draft.old, next)

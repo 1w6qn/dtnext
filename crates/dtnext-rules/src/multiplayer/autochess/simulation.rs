@@ -31,12 +31,6 @@ pub mod cooperative;
 #[path = "solo_coin_preview.rs"]
 pub mod solo_coin_preview;
 
-#[path = "ai_teammate.rs"]
-mod ai_teammate;
-
-#[path = "local_companion.rs"]
-mod local_companion;
-
 const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];
 const ECONOMY_ACTIONS: &[&str] = &[
     "shopRefresh",
@@ -132,8 +126,6 @@ struct Run {
     boss_record: Vec<Value>,
     settlement: settlement::Terms,
     purchases: BTreeMap<i32, Purchase>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    local_companion: Option<local_companion::Companion>,
     #[serde(default)]
     specialist_acquisitions: i64,
     enemy_plan: Vec<EnemyPlan>,
@@ -200,7 +192,7 @@ impl EnemyPlan {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Purchase {
     slot_id: u8,
     is_special: bool,
@@ -843,7 +835,6 @@ fn compose_run(
         finished_log: false,
         boss_record: Vec::new(),
         purchases: BTreeMap::new(),
-        local_companion: None,
         specialist_acquisitions: 0,
         settlement: settlement::Terms::from_content(data, season, config)?,
         enemy_plan: Vec::new(),
@@ -1766,8 +1757,6 @@ pub fn socket_command(
         return Err(RuleError::bad_request("卫戍协议场景尚未开启"));
     }
     let season = run.season(data)?;
-    let before_phase = run.phase;
-    let before_round = run.round;
     // Also projects older eligible solo snapshots without rewriting their schema.
     run.refresh_solo_diy_bonds(package, data, season);
     let corrected_boss_board = !data.is_legacy()
@@ -1986,17 +1975,11 @@ pub fn socket_command(
         }
         (false, "bossAdvance", _) => false,
         (false, action, Phase::Preparation) if ECONOMY_ACTIONS.contains(&action) => {
-            let before = local_companion::player_positions(&run);
             merge = operate_economy(&mut run, package, data, season, action, args)?;
-            local_companion::release_player_moves(&mut run, before);
             true
         }
         _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
     };
-    let companion_changed = !team && args["nativeLocalCompanion"] == true
-        && run.phase == Phase::Preparation
-        && (before_round != run.round || before_phase != run.phase || matches!(action, "connect" | "tick"))
-        && local_companion::prepare(&mut run, package, data, season);
     if changed && !team && action == "pause" && run.phase == Phase::Paused {
         run.resume_check = Some(ResumeCheck {
             round: run.round, fingerprint: run.resume_fingerprint()?, unchanged: None,
@@ -2008,7 +1991,7 @@ pub fn socket_command(
             receipt.unchanged = Some(receipt.round == run.round && receipt.fingerprint == check);
         }
     }
-    if changed || corrected_boss_board || companion_changed {
+    if changed || corrected_boss_board {
         run.save(state)?;
     }
     let mut view = solo_view(&run, team, package, data, season);
