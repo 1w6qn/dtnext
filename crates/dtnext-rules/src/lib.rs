@@ -278,7 +278,7 @@ pub use battle::{
     StartWrites as StandardBattleStartWrites,
 };
 pub use campaign::{
-    battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome,
+    battle_sweep, break_reward, ex_mission_reward, settle_earned_ex_missions, BreakRewardOutcome, SweepOutcome,
 };
 pub use mainline_clue::{
     claim_mainline_clue_rewards, mark_mainline_clue_read, unlocked_clue_count,

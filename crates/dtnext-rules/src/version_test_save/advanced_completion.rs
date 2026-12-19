@@ -134,6 +134,8 @@ fn seed_campaign(state: &mut PlayerState, package: &Package, now: i64) -> Result
         // increase. They never add this week's earned Orundum or use a card.
         campaign::break_reward(state, package, now, &stage, &[])?;
     }
+    // The separate rotation milestones award only the permanent cap increase.
+    campaign::settle_earned_ex_missions(state, package, now)?;
     // Ordinary refresh computes availability; no weekly contribution is minted.
     campaign::refresh(state, package, now)?;
     Ok(())

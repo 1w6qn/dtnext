@@ -793,6 +793,40 @@ pub fn ex_mission_reward(
     Ok(fee_add)
 }
 
+/// Settle only configured, earned rotation milestones. Preview on a fork so a
+/// no-op cannot change weekly timestamps, unlocks or unrelated player state.
+pub fn settle_earned_ex_missions(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<usize, RuleError> {
+    let mut ids = package.keys(CAMPAIGN_TABLE, MISSIONS_CONTAINER).unwrap_or_default();
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    ids.sort_unstable();
+    let mut draft = state.fork();
+    let mut preview = root_value(&mut draft);
+    refresh_root(&mut preview, package, now, return_training_window(&mut draft, package, now))?;
+    refresh_missions(&mut preview, package, now);
+    let mut claimed = 0;
+    for id in ids {
+        if mission_cfg(package, &id, false).is_none()
+            || preview["missions"][&id].as_i64() != Some(1)
+        {
+            continue;
+        }
+        ex_mission_reward(&mut draft, package, now, &id)?;
+        if draft.get_i64(&["campaignsV2", "missions", &id]) == Some(2) {
+            claimed += 1;
+        }
+    }
+    if claimed > 0 {
+        *state = draft;
+    }
+    Ok(claimed)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SweepOutcome {
     pub result: i64,
