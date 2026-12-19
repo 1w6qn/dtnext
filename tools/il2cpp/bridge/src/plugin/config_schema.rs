@@ -132,7 +132,7 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
         "enemy-hp",
         &[
             b!("enabled", true),
-            i!("fontSize", 16, 12, 28, 2),
+            i!("fontSize", 10, 8, 16, 1),
             i!("scanIntervalMs", 2000, 500, 10000, 500),
         ],
     ),
