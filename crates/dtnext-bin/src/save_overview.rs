@@ -364,6 +364,21 @@ fn template_progress(seed: &Value) -> Value {
         }
     }
     let welcome = seed.pointer("/openServerV3/checkIn/history").and_then(Value::as_array);
+    let collection_size = |value: &Value| value.as_array().map(Vec::len)
+        .or_else(|| value.as_object().map(|rows| rows.len()));
+    let mut sandbox = BTreeMap::new();
+    if let Some(kinds) = seed.pointer("/sandboxPerm/template").and_then(Value::as_object) {
+        for (kind, topics) in kinds {
+            for (topic, data) in topics.as_object().into_iter().flatten() {
+                sandbox.insert(format!("{kind}/{topic}"), json!({
+                    "baseLevel": data["base"]["level"].as_i64(),
+                    "techPoints": data["tech"]["token"].as_i64(),
+                    "knownTech": collection_size(&data["tech"]["unlock"]),
+                    "cookbooks": collection_size(&data["inventory"]["cookbook"]),
+                }));
+            }
+        }
+    }
     let medals = seed.pointer("/medal/medals").and_then(Value::as_object);
     let positive_times = |key: &str| medals.map(|rows| rows.values()
         .filter(|row| row[key].as_i64().is_some_and(|ts| ts > 0)).count());
@@ -390,6 +405,7 @@ fn template_progress(seed: &Value) -> Value {
         "welcomeSignInSettled": welcome.map(|days| days.iter().filter(|status| status.as_i64() == Some(0)).count()),
         "campaignRecordedStages": object_size("/campaignsV2/instances"),
         "holographPositiveRecords": holograph,
+        "sandboxProgress": sandbox,
     })
 }
 

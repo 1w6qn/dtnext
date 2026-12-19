@@ -18,6 +18,7 @@ mod collections;
 mod medal_seed;
 mod modes;
 mod progress;
+mod sandbox_completion;
 mod standard_completion;
 mod story_completion;
 
@@ -327,6 +328,7 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
     base::seed(&mut state, package, base_ready_at)?;
     modes::seed_standard_access(&mut state, package, now)?;
     advanced_completion::seed(&mut state, package, now)?;
+    sandbox_completion::seed(&mut state, package, now)?;
     collections::seed_standard_entitlements(&mut state, package, now)?;
     story_completion::seed(&mut state, package, now)?;
     standard_completion::seed(&mut state, package, now)?;
