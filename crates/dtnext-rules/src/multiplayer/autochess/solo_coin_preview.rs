@@ -223,6 +223,7 @@ pub struct PausedRoundValues {
     pub hp: i64,
     pub max_hp: i64,
     pub lineup: Vec<Value>,
+    pub ai_plan: Option<Value>,
 }
 
 fn editable_round(
@@ -263,16 +264,32 @@ fn editable_round(
     let values = PausedRoundValues {
         round: run.round, revision: digest(&raw)?, coin, hp: run.hp,
         max_hp: base_hp.max(run.hp),
-        lineup: run.economy.local_lineup(season, package),
+        lineup: run.economy.local_lineup(season, package), ai_plan: None,
     };
     Ok((run, values))
+}
+
+fn ai_used_this_round(state: &mut PlayerState, run: &Run) -> bool {
+    let receipt = state.get(&["dnExt", "autochess", "lastLocalRoundAiApply"]);
+    receipt.is_some_and(|row| {
+        row["teamId"].as_str() == Some(run.team_id.as_str())
+            && row["activity"].as_str() == Some(run.activity_id.as_str())
+            && row["round"].as_u64() == Some(u64::from(run.round))
+    })
 }
 
 pub fn paused_round_values(
     state: &mut PlayerState, package: &Package, data: &AutoChessData,
     uid: &str, activity: &str, now: i64,
 ) -> Result<PausedRoundValues, CoinEditError> {
-    editable_round(state, package, data, uid, activity, now).map(|(_, values)| values)
+    let (mut run, mut values) = editable_round(state, package, data, uid, activity, now)?;
+    if ai_used_this_round(state, &run) { return Ok(values); }
+    let season = data.season(activity, &run.version_id).ok_or(CoinEditError::WrongContent)?;
+    run.refresh_solo_diy_bonds(package, data, season);
+    values.ai_plan = serde_json::to_value(super::ai_teammate::prepare_plan(
+        &run, package, data, season, &BTreeSet::new(), &BTreeSet::new(),
+    )).ok();
+    Ok(values)
 }
 
 pub fn edit_paused_round(
@@ -281,8 +298,36 @@ pub fn edit_paused_round(
     field: &str, expected: i64, value: i64, now: i64,
 ) -> Result<(), CoinEditError> {
     let (mut run, current) = editable_round(state, package, data, uid, activity, now)?;
-    if run.version_id != version || current.revision != revision || value == expected {
+    if run.version_id != version || current.revision != revision
+        || (field != "roundAiPrepare" && value == expected) {
         return Err(CoinEditError::Stale);
+    }
+    if field == "roundAiPrepare" {
+        if current.coin != expected || ai_used_this_round(state, &run) {
+            return Err(CoinEditError::Stale);
+        }
+        let season = data.season(activity, version).ok_or(CoinEditError::WrongContent)?;
+        run.refresh_solo_diy_bonds(package, data, season);
+        let plan = super::ai_teammate::prepare_plan(
+            &run, package, data, season, &BTreeSet::new(), &BTreeSet::new(),
+        );
+        if i64::from(plan.after_visible_actions_coin) != value {
+            return Err(CoinEditError::Stale);
+        }
+        let count = plan.apply_economy(&mut run, package, data, season)
+            .map_err(|_| CoinEditError::Stale)?;
+        if count == 0 { return Err(CoinEditError::InvalidCoin); }
+        let mut staged = state.fork();
+        run.save(&mut staged).map_err(|_| CoinEditError::Missing)?;
+        staged.set_value(&["dnExt","autochess","lastLocalRoundAiApply"], json!({
+            "teamId": run.team_id, "activity":activity, "round":run.round,
+        })).map_err(|_| CoinEditError::Missing)?;
+        staged.set_value(&["dnExt","autochess","lastLocalRoundEdit"], json!({
+            "activity":activity, "version":version, "round":run.round, "at":now,
+            "field":field, "before":expected, "after":value, "actions":count,
+        })).map_err(|_| CoinEditError::Missing)?;
+        *state = staged;
+        return Ok(());
     }
     if field == "roundSwap" {
         let deployed = i32::try_from(expected).map_err(|_| CoinEditError::InvalidCoin)?;
@@ -535,6 +580,47 @@ fn local_round_editor_updates_only_paused_owned_round() {
     let original = state.get(&Run::path(activity)).unwrap();
     let guard = paused_round_values(&mut state, &package, &data, "1", activity, now).unwrap();
     assert_eq!((guard.round, guard.coin, guard.hp, guard.max_hp), (11, 10, hp - 2, hp));
+    let plan = guard.ai_plan.as_ref().unwrap();
+    assert_eq!(plan["policy"], "coverage-v1");
+    assert!(plan["afterVisibleActionsCoin"].as_i64().unwrap() >= plan["reserve"].as_i64().unwrap());
+    let actions = plan["actions"].as_array().unwrap();
+    assert!(actions.iter().any(|a| a["action"] == "changePosition"));
+    assert!(actions.iter().all(|a|
+        matches!(a["action"].as_str(), Some("shopBuy" | "shopUpgrade" | "shopRefresh" | "changePosition"))));
+    let repeat = paused_round_values(&mut state, &package, &data, "1", activity, now).unwrap();
+    assert_eq!(repeat.ai_plan, guard.ai_plan);
+    let mut test_apply = state.fork();
+    let after = plan["afterVisibleActionsCoin"].as_i64().unwrap();
+    assert_eq!(edit_paused_round(&mut test_apply, &package, &data, "other", activity, version,
+        &guard.revision, "roundAiPrepare", guard.coin, after, now), Err(CoinEditError::Unauthorized));
+    assert_eq!(edit_paused_round(&mut test_apply, &package, &data, "1", activity, version,
+        &guard.revision, "roundAiPrepare", guard.coin, after + 1, now), Err(CoinEditError::Stale));
+    assert_eq!(test_apply.get(&Run::path(activity)).unwrap(), original);
+    edit_paused_round(&mut test_apply, &package, &data, "1", activity, version,
+        &guard.revision, "roundAiPrepare", guard.coin, after, now).unwrap();
+    let prepared = test_apply.get(&Run::path(activity)).unwrap();
+    assert_eq!(prepared["economy"]["coin"], after);
+    assert_eq!(prepared["phase"], "paused");
+    assert_eq!(prepared["bossRecord"], original["bossRecord"]);
+    assert_ne!(prepared["economy"]["positions"], original["economy"]["positions"]);
+    let new_guard = paused_round_values(&mut test_apply, &package, &data, "1", activity, now).unwrap();
+    assert!(new_guard.ai_plan.is_none());
+    assert_eq!(edit_paused_round(&mut test_apply, &package, &data, "1", activity, version,
+        &new_guard.revision, "roundAiPrepare", new_guard.coin, new_guard.coin, now), Err(CoinEditError::Stale));
+    let args = json!({"serverId":"test-s", "serverToken":"test-token-2"});
+    let resumed = socket_command(&mut test_apply, &package, &data, now, "resume", &args).unwrap();
+    assert_eq!(resumed["phase"], "preparation");
+    assert_eq!(resumed["economy"]["coin"], after);
+    assert_eq!(state.get(&Run::path(activity)).unwrap(), original);
+    let picked = actions.iter().find(|a| a["action"] == "changePosition").unwrap()
+        ["args"]["positions"].as_array().unwrap().last().unwrap()["position"].as_i64().unwrap() as i32;
+    let ally_cells = BTreeSet::from([picked]);
+    let ally_probe = serde_json::to_value(super::ai_teammate::prepare_plan(
+        &run, &package, &data, season, &ally_cells, &BTreeSet::new(),
+    )).unwrap();
+    assert!(ally_probe["actions"].as_array().unwrap().iter().filter(|a| a["action"] == "changePosition")
+        .all(|action| !action["args"]["positions"].as_array().unwrap().iter()
+            .any(|p| p["position"].as_i64() == Some(i64::from(picked)))));
     assert_eq!(edit_paused_round(&mut state, &package, &data, "other", activity, version,
         &guard.revision, "roundCoin", 10, 12, now), Err(CoinEditError::Unauthorized));
     assert_eq!(edit_paused_round(&mut state, &package, &data, "1", activity, version,

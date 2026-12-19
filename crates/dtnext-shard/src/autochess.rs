@@ -87,6 +87,7 @@ impl ShardWorker {
                                 "activity": activity, "version": version, "round": values.round,
                                 "revision": values.revision, "coin": values.coin, "hp": values.hp,
                                 "maxHp": values.max_hp, "lineup": values.lineup,
+                                "aiPlan": values.ai_plan,
                             });
                         }
                     }

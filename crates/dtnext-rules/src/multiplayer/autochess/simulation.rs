@@ -31,6 +31,9 @@ pub mod cooperative;
 #[path = "solo_coin_preview.rs"]
 pub mod solo_coin_preview;
 
+#[path = "ai_teammate.rs"]
+mod ai_teammate;
+
 const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];
 const ECONOMY_ACTIONS: &[&str] = &[
     "shopRefresh",
