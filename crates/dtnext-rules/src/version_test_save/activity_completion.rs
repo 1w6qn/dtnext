@@ -97,11 +97,11 @@ fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> Resu
         set_node(state, &meta, MISSION_STATE_ACTIVE, target, target)?;
         ids.push(meta.id);
     }
-    if ids.is_empty() {
-        return Ok(());
+    if !ids.is_empty() {
+        autochess::regulation_missions::seed_template_base_points(state, package, now, native_points)?;
+        mission::confirm_activity_missions(state, package, now, activity, ActivityClaim::List(&ids))?;
     }
-    autochess::regulation_missions::seed_template_base_points(state, package, now, native_points)?;
-    mission::confirm_activity_missions(state, package, now, activity, ActivityClaim::List(&ids))?;
+    autochess::shop::settle_authored_terminal_themes(state, package, &data, now)?;
     Ok(())
 }
 

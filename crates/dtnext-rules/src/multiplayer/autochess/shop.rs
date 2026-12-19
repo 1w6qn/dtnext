@@ -253,6 +253,104 @@ pub fn sync_permanent_balance(
     Ok(())
 }
 
+
+/// An authored full template may settle the active terminal's ordinary
+/// cosmetic milestones by real purchases from the current season. The only
+/// authored starting asset is any shortfall after its normal mission merits;
+/// it is not a retroactive battle payout and touches no weekly earnings.
+/// Publish nothing if finite ordinary offers cannot reach the milestone.
+pub(crate) fn settle_authored_terminal_themes(
+    state: &mut PlayerState, package: &Package, data: &AutoChessData, now: i64,
+) -> Result<usize, RuleError> {
+    let Some(active) = active_season_shop(data, now) else { return Ok(0); };
+    let id = required_string(active, "shopId")?;
+    let (shop, owned_path) = resolve_shop(data, None::<&crate::TemplateShopTables>, id, now)?;
+    let path: Vec<&str> = owned_path.iter().map(String::as_str).collect();
+    if &shop != active || check_window(&shop, now).is_err() { return Ok(0); }
+    let start = shop_entry(state.get(&path))?;
+    let starting_spend = start["coinUsed"].as_i64().expect("checked shop record");
+    let coin = start["coin"].as_i64().expect("checked shop record");
+    let mut targets = Vec::new();
+    let Some(prizes) = shop["accumulativePrizeGoods"].as_object() else { return Ok(0); };
+    for prize in prizes.values() {
+        if !matches!(enum_name(package, prize.get("itemType"), ITEM_TYPE_ENUM), Ok("AUTOCHESS_SKIN"))
+            || prize["count"] != 1
+        {
+            continue;
+        }
+        let skin = required_string(prize, "itemId")?;
+        if !data.shared["skinDataDict"].get(skin).is_some_and(Value::is_object)
+            || state.contains(&[ROOT, "skins", skin])
+        {
+            continue;
+        }
+        let threshold = nonnegative_integer(prize, "costTotal")?;
+        targets.push((skin.to_owned(), threshold));
+    }
+    let Some(target) = targets.iter().map(|(_, threshold)| *threshold).max() else { return Ok(0); };
+    let groups = shop["shopGroup"].as_object()
+        .ok_or_else(|| RuleError::internal("卫戍商店分组目录缺失"))?;
+    let mut offers = Vec::new();
+    for (group_id, group) in groups {
+        for (good_id, good) in group["shopGood"].as_object().into_iter().flatten() {
+            if !matches!(enum_name(package, good.get("goodType"), GOOD_TYPE), Ok("NORMAL"))
+                || !matches!(enum_name(package, good["item"].get("type"), ITEM_TYPE_ENUM),
+                    Ok("MATERIAL" | "CARD_EXP" | "GOLD"))
+            {
+                continue;
+            }
+            let Some(limit) = good["availCount"].as_i64().filter(|&limit| limit > 0) else { continue; };
+            let price = configured_price(good)?;
+            if price > 0 { offers.push((group_id, good_id, price, limit)); }
+        }
+    }
+    let mut draft = state.fork();
+    let authored_merit = target.saturating_sub(starting_spend).saturating_sub(coin).max(0);
+    if authored_merit > 0 {
+        let funded = coin.checked_add(authored_merit).filter(|balance| *balance <= MAX_COUNT)
+            .ok_or_else(|| RuleError::internal("满配卫戍主题初始预算超限"))?;
+        draft.set_i64(&season_balance_path(id), funded)?;
+        sync_permanent_balance(&mut draft, data, now)?;
+    }
+    let notices = crate::system_push::RequestNotices::capture(&mut draft);
+    for _ in 0..=offers.len().saturating_mul(2) {
+        let entry = shop_entry(draft.get(&path))?;
+        let gap = target.saturating_sub(entry["coinUsed"].as_i64().expect("checked shop record"));
+        if gap <= 0 {
+            execute(&mut draft, package, data, None::<&crate::TemplateShopTables>, now,
+                "recvAccumulativePrize", &json!({"shopId":id}))?;
+            let unlocked = targets.iter().filter(|(skin, _)| {
+                draft.get_i64(&[ROOT, "skins", skin, "unlockTs"]).is_some_and(|time| time <= now)
+            }).count();
+            if unlocked > 0 {
+                // A synthesized starting collection does not generate a new
+                // notification for the player who will receive this template.
+                notices.take(&mut draft)?;
+                *state = draft;
+            }
+            return Ok(unlocked);
+        }
+        let wallet = entry["coin"].as_i64().expect("checked shop record");
+        let mut choices = Vec::new();
+        for &(group, good, price, limit) in &offers {
+            let remaining = limit.saturating_sub(bought_count(&entry, good));
+            if remaining <= 0 || price > wallet { continue; }
+            match check_group(package, &entry, &shop, group, now) {
+                Ok(()) => choices.push((good, price, remaining)),
+                Err(RuleError::BadRequest(_)) => {},
+                Err(error) => return Err(error),
+            }
+        }
+        let Some((good, price, remaining)) = choices.into_iter().min_by_key(|&(id, price, _)| {
+            (price > gap, if price > gap {price} else {-price}, id)
+        }) else { return Ok(0); };
+        let count = (gap / price).max(1).min(remaining).min(wallet / price);
+        execute(&mut draft, package, data, None::<&crate::TemplateShopTables>, now, "buyGood",
+            &json!({"shopId":id,"goodId":good,"count":count}))?;
+    }
+    Ok(0)
+}
+
 fn active_season_shop(data: &AutoChessData, now: i64) -> Option<&Value> {
     let (activity_id, version_id) = data.active_version(now)?;
     data.season(activity_id, version_id)?.get("seasonShop")
@@ -671,4 +769,85 @@ fn checked_product(value: i64, multiplier: i64) -> Result<i64, RuleError> {
         .checked_mul(multiplier)
         .filter(|value| (0..=MAX_COUNT).contains(value))
         .ok_or_else(|| RuleError::bad_request("卫戍商店数量或总价溢出"))
+}
+
+
+#[cfg(test)]
+mod authored_terminal_theme_tests {
+    use super::*;
+
+
+    #[test]
+    #[ignore = "requires the real CN 2.8.01 e79 package"]
+    fn e79_authored_five_hundred_shortfall_is_not_a_recorded_battle_reward() {
+        let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").unwrap()).unwrap();
+        let now = 1_797_664_200;
+        let data = AutoChessData::load(&package).unwrap();
+        let mut seed = PlayerState::default_minimal();
+        let mut normal_grant = 0;
+        let (activity, version) = data.active_version(now).unwrap();
+        let season = data.season(activity, version).unwrap();
+        for row in season["periodicalRewards"].as_object().unwrap().values() {
+            normal_grant += row["rewards"][0]["count"].as_i64().unwrap();
+        }
+        assert_eq!(normal_grant, 2500);
+        let id = required_string(&season["seasonShop"], "shopId").unwrap();
+        seed.set_i64(&season_balance_path(id), normal_grant).unwrap();
+        assert_eq!(settle_authored_terminal_themes(&mut seed, &package, &data, now).unwrap(), 1);
+        let shop = seed.get(&[ROOT, "shop", "seasonShop", id]).unwrap();
+        assert_eq!(shop["coin"], 0);
+        assert_eq!(shop["coinUsed"], 3000);
+        let spend: i64 = shop["info"].as_array().unwrap().iter().map(|row| {
+            let (_, _, good) = find_good(&season["seasonShop"], row["id"].as_str().unwrap()).unwrap();
+            configured_price(good).unwrap() * row["count"].as_i64().unwrap()
+        }).sum();
+        assert_eq!(spend - normal_grant, 500);
+        assert!(shop["mainRewardRecv"].as_array().unwrap().iter().any(|v| v=="act3autochess_prize_1"));
+        assert!(!seed.contains(&[ROOT, "seasons", activity, "battle"]));
+        assert!(!seed.contains(&[ROOT, "skins", "ac_s_closur"]));
+        let original = seed.storage_bytes();
+        assert_eq!(settle_authored_terminal_themes(&mut seed, &package, &data, now).unwrap(), 0);
+        assert_eq!(seed.storage_bytes(), original);
+        eprintln!("2500 native initial merits + 500 authored starting merits; 3000 spent in recorded ordinary purchases; one theme claimed");
+    }
+
+    #[test]
+    #[ignore = "requires the real CN 2.8.01 e79 package"]
+    fn e79_full_template_earns_the_regular_terminal_theme_once() {
+        let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").unwrap()).unwrap();
+        let now = 1_797_664_200;
+        let data = AutoChessData::load(&package).unwrap();
+        let (activity, version) = data.active_version(now).unwrap();
+        let season = data.season(activity, version).unwrap();
+        let active = &season["seasonShop"];
+        assert_eq!(active["shopId"], "shop_act3autochess");
+        let mut full = crate::save_template(crate::SaveTemplate::Maxed, Some(&package), now).unwrap();
+        let shop_state = full.get(&[ROOT,"shop","seasonShop","shop_act3autochess"]).unwrap();
+        let price_sum: i64 = shop_state["info"].as_array().unwrap().iter().map(|row| {
+            let (_, _, good) = find_good(active, row["id"].as_str().unwrap()).unwrap();
+            configured_price(good).unwrap() * row["count"].as_i64().unwrap()
+        }).sum();
+        assert_eq!(price_sum, 3000);
+        assert_eq!(shop_state["coinUsed"].as_i64(), Some(price_sum));
+        assert_eq!(shop_state["coin"], 0);
+        assert_eq!(shop_state["mainRewardRecv"].as_array().unwrap().iter()
+            .filter(|item| *item == "act3autochess_prize_1").count(), 1);
+        assert!(!full.contains(&[ROOT,"skins","ac_s_closur"]));
+        assert!(full.contains(&[ROOT,"skins","ac_n_initial"]));
+        assert_eq!(full.get_i64(&[ROOT,"skins","ac_n_iron","unlockTs"]), Some(now));
+        assert_eq!(full.get_str(&[ROOT,"skinSelect"]).as_deref(), Some("ac_n_initial"));
+        let bands = full.get(&[ROOT, "band"]).unwrap();
+        let configured = season["bandDataListDict"].as_object().unwrap();
+        assert_eq!(configured.len(), 61);
+        assert!(configured.keys().all(|id| bands[id] == 1));
+        let before = full.storage_bytes();
+        assert_eq!(settle_authored_terminal_themes(&mut full,&package,&data,now).unwrap(), 0);
+        assert_eq!(full.storage_bytes(), before);
+        super::super::appearance::execute(&mut full,&package,&data,now, "chooseSkin",
+            &json!({"skinId":"ac_n_iron"})).unwrap();
+        assert_eq!(full.get_str(&[ROOT,"skinSelect"]).as_deref(), Some("ac_n_iron"));
+        let mut beginner = crate::save_template(crate::SaveTemplate::NewPlayer, Some(&package), now).unwrap();
+        assert!(!beginner.contains(&[ROOT,"skins","ac_n_iron"]));
+        eprintln!("native spend {price_sum}; regular theme received once; paid theme absent; all 61 strategies individually present");
+    }
 }
