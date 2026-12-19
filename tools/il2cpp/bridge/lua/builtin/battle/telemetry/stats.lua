@@ -59,7 +59,7 @@ function M:finish(reason)
   for _,row in pairs(s.rows) do freezeMeter(row.damage);freezeMeter(row.heal) end
   for _,row in ipairs(s.skillRows) do freezeMeter(row.damage);freezeMeter(row.heal) end
   s.controllerId=controllerId(s.controller)
-  s.controller,s.skillKilled,s.finishSeen=nil,nil,nil
+  s.controller,s.skillKilled,s.finishSeen,s.headMeters=nil,nil,nil,nil
   s.done,s.reason=true,reason
 end
 function M:begin(c,partial,at)
@@ -76,7 +76,7 @@ function M:begin(c,partial,at)
   self:finish('next_battle')
   local now=clock(at) or clock(B.time(c)) or 0
   self.battle={controller=c,stageId=get(c,'levelId'),start=partial and now or (clock(at) or 0),time=now,
-    rows={},count=0,damage=0,heal=0,partial=partial==true,startDrops=drops(),startLost=self.lost,
+    headMeters={},headCount=0,rows={},count=0,damage=0,heal=0,partial=partial==true,startDrops=drops(),startLost=self.lost,
     missingTiming=0,omitted=0,activeSkills={},skillRows={},skillKilled={},skillKills=0,skillMissing=0,skillOmitted=0}
 end
 local function actor(source)
@@ -97,6 +97,43 @@ local MAX_CASTS,MAX_KILLS=512,4096
 local function uid(actor)
   local id=number(get(actor,'instanceUid'))
   return finite(id) and id>0 and id or nil
+end
+-- A native controller and owner must be positively identified; this never
+-- participates in the battle rules or uses aggregate career totals.
+function M:headScope(c)
+  local context=DTNEXT_CONTEXT
+  if not c or not context or not context.localSession or not context.localSession()
+    or get(c,'isPlaying')~=true or get(c,'isFinished')~=false
+    or get(c,'isOnline')~=false or get(c,'isMultiActivePlayers')~=false
+    or get(c,'isAutoReplayOn')~=false then return false end
+  if get(c,'isAutoChessMode')==true then
+    local source=DTNEXT_STRONGHOLD_SOURCE
+    local ok,current=pcall(function() return source and source.context() end)
+    if not ok or not current or current.controller~=c then return false end
+    local center=current.center
+    local own=number(get(center,'selfPlayerIndex'))
+    return own~=nil and own==number(get(center,'playerViewIndex'))
+      and get(center,'inObMode')==false and get(center,'isMultiPlayerHelp')==false
+      and get(current.phase,'inSelfBattleState')==true
+  end
+  return get(c,'isAutoChessMode')==false
+end
+function M:headDps(c,unit,now)
+  local s=self.battle
+  local id=uid(unit)
+  local row=s and s.headMeters and s.headMeters[id]
+  local at=clock(now)
+  if not self.enabled or not s or s.controller~=c or not row or row.unit~=unit
+    or not at or not row.rate.last or at<row.rate.last
+    or (s.callbackDrops or 0)>0 or (s.decodeErrors or 0)>0 then return end
+  local rate=row.rate
+  if row.incomplete or at-rate.last>=1 then return end
+  local n=0
+  for i=0,rate.size-1 do
+    local sample=rate.queue[(rate.head+i-1)%MAX_WINDOW+1]
+    if sample and sample.at>at-1 and sample.at<=at then n=n+sample.amount end
+  end
+  return n>0 and n or nil
 end
 closeCast=function(s,key,at,reason)
   local row=s.activeSkills[key]
@@ -126,6 +163,10 @@ function M:skillBoundary(kind,source,at)
   if not unitId or not at then s.skillMissing=s.skillMissing+1;return end
   s.time=math.max(s.time,at)
   if kind=='end' or kind=='withdraw' then
+    local head=s.headMeters and s.headMeters[unitId]
+    if kind=='withdraw' and head and head.unit==source then
+      s.headMeters[unitId]=nil;s.headCount=s.headCount-1
+    end
     closeCast(s,unitId,at,kind)
     return
   end
@@ -242,6 +283,18 @@ function M:modifier(logger,m,at)
   if at then s.time=math.max(s.time,at) end
   local n=math.abs(delta)
   local field=heal and 'heal' or 'damage'
+  if not heal and token==false and self.headEnabled==true and self:headScope(c) then
+    local id=uid(source)
+    local localSide=B.enum(get(c,'playerSide'))
+    if id and localSide~=nil and localSide==player then
+      local row=s.headMeters[id]
+      if row and row.unit~=source then s.headMeters[id]=nil; s.headCount=s.headCount-1; row=nil end
+      if not row and s.headCount<MAX_ROWS then
+        row={unit=source,rate=meter()};s.headMeters[id]=row;s.headCount=s.headCount+1
+      end
+      if row and not record(row.rate,n,at) then row.incomplete=true end
+    end
+  end
   self:skillModifier(s,source,field,n,at)
   local row=s.rows[key]
   if not row then
@@ -291,7 +344,14 @@ function M:update()
   self:refreshQuality(s)
   if c==s.controller then
     local now=clock(B.time(c))
-    if now then s.time=math.max(s.time,now) end
+    if now then
+      s.time=math.max(s.time,now)
+      for id,row in pairs(s.headMeters) do
+        if get(row.unit,'isAlive')~=true or not row.rate.last or now-row.rate.last>=1 then
+          s.headMeters[id]=nil;s.headCount=s.headCount-1
+        end
+      end
+    end
     if get(c,'isFinished')==true then
       s.finishSeen=s.finishSeen or B.clock()
     else s.finishSeen=nil end

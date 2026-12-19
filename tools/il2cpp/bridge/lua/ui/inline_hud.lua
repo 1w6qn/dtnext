@@ -317,6 +317,7 @@ function H:quietOpenServer(home)
 end
 function H:changeScope(ctx)
   self:restoreQuietOpenServer()
+  self.headDpsSliders=nil;self.headDpsScene=nil;self.nextHeadDpsScan=nil
   self.layout:destroy()
   self.lastRound=nil;self.scope=ctx and ctx.id
   self.kind=ctx and ctx.kind
@@ -398,6 +399,48 @@ function H:clock(ctx,bar)
     self:dock(ctx,'clock',bar,{DTNEXT_BATTLE_UI.clock(t)},nil,{w=78,where={'right','left','below'}})
   end
 end
+function H:operatorDps(ctx,meter)
+  if not get(meter,'headEnabled') or not method(meter,'headScope',ctx.c) then return end
+  local at=B.time(ctx.c)
+  if type(at)~='number' then return end
+  local now=B.clock()
+  if self.headDpsScene~=ctx.id or now>=(self.nextHeadDpsScan or 0) then
+    self.headDpsScene=ctx.id;self.nextHeadDpsScan=now+.5;self.headDpsSliders={}
+    local ok,bars=pcall(function()
+      local kind=CS.Torappu.Battle.UI.UIHudCharHpSlider
+      B.privateAccess(kind)
+      local all=CS.UnityEngine.Object.FindObjectsOfType(typeof(kind))
+      if all.Length>512 then return {} end
+      local rows={}
+      for i=0,all.Length-1 do rows[#rows+1]=all[i] end
+      return rows
+    end)
+    if ok then self.headDpsSliders=bars end
+  end
+  local seen,duplicates={},{}
+  for _,slider in ipairs(self.headDpsSliders or {}) do
+    if stateLive(slider) and get(slider,'needToShow')==true then
+      local unit=get(slider,'m_char')
+      local id=B.number(get(unit,'instanceUid'))
+      if id and id>0 and get(unit,'isAlive')==true then
+        if seen[id] then duplicates[id]=true else seen[id]={slider=slider,unit=unit} end
+      end
+    end
+  end
+  local ids={}
+  for id in pairs(seen) do if not duplicates[id] then ids[#ids+1]=id end end
+  table.sort(ids)
+  local shown=0
+  for _,id in ipairs(ids) do
+    local row=seen[id]
+    local dps=method(meter,'headDps',ctx.c,row.unit,at)
+    if dps and self:dock(ctx,'operator-dps-'..id,row.slider,{'DPS '..metric(dps)},nil,
+      {w=92,where={'above'},state='live',density='compact',fontSize=12}) then
+      shown=shown+1
+      if shown>=12 then break end
+    end
+  end
+end
 function H:stats(ctx,bar)
   local meter=plugin('battle-stats')
   local wanted=self.wanted.quickStats
@@ -455,6 +498,15 @@ function H:stats(ctx,bar)
     if wanted and not get(meter,'enabled') and meter then
       actions[1]={'启用',function() self:enableChild('statsEnabled') end}
     end
+  end
+  if wanted and same and method(meter,'headScope',ctx.c) then
+    actions[#actions+1]={meter.headEnabled and '关闭头顶DPS' or '开启头顶DPS',function()
+      meter.headEnabled=not meter.headEnabled
+      if not meter.headEnabled then
+        s.headMeters={};s.headCount=0
+      end
+      self.nextHeadDpsScan=0;self.next=0
+    end}
   end
   if wanted or self.M.touchEnabled then
     actions[#actions+1]={wanted and '收起' or '统计',function() self:toggle('quickStats') end}
@@ -683,6 +735,7 @@ end
 function H:battle(ctx)
   local bar,speed,pause=battleAnchors(self,ctx)
   self:inspect(ctx,bar);self:clock(ctx,bar)
+  self:operatorDps(ctx,plugin('battle-stats'))
   self:timeline(ctx,pause or speed);self:controls(ctx,speed,pause);self:video(ctx,speed or pause)
   local camera=plugin('battle-camera')
   if get(camera,'enabled') and camera.showStatus and get(camera.session,'controller')==ctx.c then
