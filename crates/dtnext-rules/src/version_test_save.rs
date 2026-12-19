@@ -15,6 +15,7 @@ mod base;
 mod collections;
 mod modes;
 mod progress;
+mod standard_completion;
 mod rogue;
 
 const MATERIAL_STOCK: i64 = 9_999;
@@ -341,6 +342,7 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
     base::seed(&mut state, package, now)?;
     modes::seed_standard_access(&mut state, package, now)?;
     collections::seed_standard_entitlements(&mut state, package, now)?;
+    standard_completion::seed(&mut state, package, now)?;
     Ok(state)
 }
 
