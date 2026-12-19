@@ -3,7 +3,7 @@ use dtnext_config::{Config, ShardDatabase};
 use dtnext_data::{Package, resources::OpenedRelease};
 use dtnext_rules::construction::{
     ManagedBasePreview, ManagedBasePreviewSource, prepare_managed_base_office_and_meeting,
-    preview_managed_base_office_and_meeting,
+    preview_managed_base_office_and_meeting, preview_managed_full_base,
 };
 use dtnext_shard::{ControlRequest, PlayerSeed, ShardOptions, ShardRouter};
 use std::sync::Arc;
@@ -157,7 +157,11 @@ fn office_request(args: &Value) -> Result<Option<&str>> {
     }
 }
 
-pub(super) fn preview(work: &Path, slot: &str, args: &Value) -> Result<Value> {
+fn with_committed_preview(
+    work: &Path,
+    slot: &str,
+    plan: impl FnOnce(CommittedBase, i64) -> Result<Value>,
+) -> Result<Value> {
     let (native, repo) = desktop_roots(work, slot)?;
     {
         let _catalog = lease(native, "save-library.lock")?;
@@ -169,13 +173,36 @@ pub(super) fn preview(work: &Path, slot: &str, args: &Value) -> Result<Value> {
     check_catalog(native, slot)?;
     let base = CommittedBase::load(work, repo)?;
     drop(catalog);
-    let checked_at = checked_time()?;
-    let office = office_request(args)?;
-    let mut output = projection(&base, checked_at, &base.report(office, checked_at)?);
-    if office.is_some() {
-        output["applyToken"] = Value::Null;
-    }
-    Ok(output)
+    plan(base, checked_time()?)
+}
+
+pub(super) fn preview(work: &Path, slot: &str, args: &Value) -> Result<Value> {
+    with_committed_preview(work, slot, |base, checked_at| {
+        let office = office_request(args)?;
+        let mut output = projection(&base, checked_at, &base.report(office, checked_at)?);
+        if office.is_some() {
+            output["applyToken"] = Value::Null;
+        }
+        Ok(output)
+    })
+}
+
+pub(super) fn preview_full(work: &Path, slot: &str) -> Result<Value> {
+    with_committed_preview(work, slot, |base, checked_at| {
+        let report = preview_managed_full_base(
+            &base.state,
+            &base.package,
+            ManagedBasePreviewSource::VerifiedLauncherSelection {
+                package_hash: &base.package.content_hash,
+            },
+            checked_at,
+        )?;
+        Ok(
+            json!({"snapshotSequence":base.sequence,"release":base.release,
+            "package":base.package.content_hash,"previewAt":checked_at,
+            "readOnly":true,"fullLayout":report}),
+        )
+    })
 }
 
 /// Use only the actual selected launcher slot and its normal shared single-player

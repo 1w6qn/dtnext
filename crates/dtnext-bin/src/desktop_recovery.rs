@@ -299,6 +299,11 @@ pub(super) fn run(request: &str) -> Result<()> {
         println!("{}", json!({"schema":1,"slot":slot,"action":"preview-maxed-base","managedBase":preview}));
         return Ok(());
     }
+    if args["action"] == "preview-maxed-layout" {
+        let layout = maxed_base::preview_full(&work, slot)?;
+        println!("{}", json!({"schema":1,"slot":slot,"action":"preview-maxed-layout","managedBase":layout}));
+        return Ok(());
+    }
     let _window = lease(&work, "launcher.lock")?;
     let _host = lease(&work, "host.lock")?;
     let db = work.join(if args["maxed"] == true { MAXED_DB } else { DB });
