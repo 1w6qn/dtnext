@@ -143,7 +143,14 @@ fn settle_standard_missions(
         "GUIDE", "GUIDE_V3", "MAIN", "SUB", "DAILY", "WEEKLY", "RETRO",
     ];
     let index = mission_index(package);
-    for _ in 0..64 {
+    // An ordinary chained MAIN group may reveal only one more row per
+    // pass. e79 already has 94 such rows, so derive a convergence bound
+    // from the complete mission catalogue, with allowance for V3 rows.
+    let passes = package
+        .keys(dtnext_rules_core::mission::MISSION_TABLE, "Missions")
+        .map_or(64, |keys| keys.len().saturating_add(64))
+        .min(4096);
+    for _ in 0..passes {
         let mut changed = false;
         let mut groups = std::collections::BTreeSet::new();
         for &bucket in BUCKETS {
@@ -449,17 +456,20 @@ fn seed_private_counter(
     let branch = meta.param.first().map(String::as_str).unwrap_or("");
     let periodic = matches!(meta.ty.as_str(), "DAILY" | "WEEKLY");
     let local_counter = match (meta.template.as_str(), branch) {
-        // The seeded save already has canonical main stage ranks. This
-        // proves a one-clear task, but not a repeat-play count.
-        ("CompleteMainStage", _) if meta.ty == "MAIN" && target_of(meta) == 1 => {
-            meta.param.get(1).is_some_and(|id| {
-                use dtnext_rules_core::stage::{COMPLETE_STATE, STAGE_TABLE, STAGES_CONTAINER};
-                id.starts_with("main_")
-                    && package.record(STAGE_TABLE, STAGES_CONTAINER, id).is_some()
-                    && state
-                        .get_i64(&["dungeon", "stages", id, "state"])
-                        .unwrap_or(0)
-                        >= COMPLETE_STATE
+        // Native CompleteMainStage accepts an exact ordinary stage ID,
+        // including tutorials; CompleteStage branch 0 accepts a listed ID.
+        // A canonical passing rank proves one clear, not replay, practice
+        // participation, or repeated completions.
+        ("CompleteMainStage", "1") if meta.ty == "MAIN" && target_of(meta) == 1 => meta
+            .param
+            .get(1)
+            .is_some_and(|id| template_has_stage_pass(state, package, id)),
+        ("CompleteStage", "0")
+            if matches!(meta.ty.as_str(), "GUIDE" | "MAIN" | "SUB") && target_of(meta) == 1 =>
+        {
+            meta.param.get(1).is_some_and(|ids| {
+                ids.split('^')
+                    .any(|id| template_has_stage_pass(state, package, id))
             })
         }
         // Their native periodic claim consults the ordinary mission vector,
@@ -620,4 +630,15 @@ fn settle_welcome_voucher_exchange(
         }
     }
     Ok(())
+}
+
+fn template_has_stage_pass(state: &mut PlayerState, package: &Package, id: &str) -> bool {
+    use dtnext_rules_core::stage::{FAIL_STATE, STAGE_TABLE, STAGES_CONTAINER};
+    package
+        .record(STAGE_TABLE, STAGES_CONTAINER, id)
+        .is_some_and(|stage| stage.str("StageId") == Some(id))
+        && state
+            .get_i64(&["dungeon", "stages", id, "state"])
+            .unwrap_or(0)
+            > FAIL_STATE
 }
