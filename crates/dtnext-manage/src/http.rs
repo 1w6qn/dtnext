@@ -827,9 +827,6 @@ async fn partition<B: Backend>(
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     let caller = require_read(state, headers)?;
-    if key == "managedMaxedDisplay" && (!state.local_listener || !caller.bearer || uid != "1") {
-        return Err(ApiError::not_found("Partition not found"));
-    }
     let trace = (state.local_listener && caller.bearer).then(|| save_trace_id(headers, key)).flatten();
     let call = backend_call(state.ctx.backend.read_partition(
         uid, key, state.ctx.clock.server_time_seconds(), trace,

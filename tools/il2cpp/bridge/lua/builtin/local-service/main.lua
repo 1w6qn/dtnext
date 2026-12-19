@@ -207,11 +207,7 @@ function M:enable()
     end)
     self:installHook('_SyncDataServiceSuccess',true,function(self,_,response)
       if self.loginStarted then
-        if B.number(B.get(response,'result'))==0 then
-          self.phase='synced'; self.synced=true
-          if DTNEXT_CONTEXT and DTNEXT_CONTEXT.observeManagedMaxedSync then
-            DTNEXT_CONTEXT.observeManagedMaxedSync()
-          end
+        if B.number(B.get(response,'result'))==0 then self.phase='synced'; self.synced=true
         else self.error='本地存档同步失败'; self.phase='error' end
       end
     end)

@@ -165,16 +165,11 @@ impl Desktop {
                     &r.client,
                     "-ResourceVersion",
                     &r.assets,
-                    "-ManagePort",
-                    &s.manage_port.to_string(),
                     "-ServiceWork",
                 ])
                 .arg(path_text(&s.work))
                 .arg("-ServiceLog")
                 .arg(path_text(&s.log));
-                if r.id == s.release_id {
-                    cmd.arg("-ManagedDisplayRelease").arg(&s.release_id);
-                }
                 if !self.launch.resource_pinned {
                     cmd.arg("-RequireInstalledResourceMatch");
                 }

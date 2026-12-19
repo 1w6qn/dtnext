@@ -88,11 +88,6 @@ impl Slot {
         self.official_origins.get(uid).map(String::as_str)
     }
 
-    pub(crate) fn local_maxed_display_source(&self) -> bool {
-        self.template.maxed() && !self.removed && self.trial.is_none()
-            && self.official_origins.is_empty() && self.imported.is_empty()
-    }
-
     pub(crate) fn legacy(&self) -> bool {
         matches!(self.id.as_str(), "normal" | "maxed")
     }

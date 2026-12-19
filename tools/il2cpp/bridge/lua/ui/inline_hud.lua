@@ -252,161 +252,7 @@ function H:open(key)
   self:toggle(key)
   return true
 end
--- Visually mute just the two native OpenServer badge graphics. Keeping their
--- active state untouched lets the native binding continue to track eligibility.
-local function isDescendant(child,parent)
-  if not child or not parent then return false end
-  local t=get(child,'parent')
-  for _=1,16 do
-    if not t then return false end
-    if t==parent then return true end
-    t=get(t,'parent')
-  end
-  return false
-end
-function H:restoreQuietOpenServer()
-  for _,group in pairs(self._quietOpenServerGroups or {}) do
-    if B.alive(group) then
-      pcall(function() group.alpha=1; CS.UnityEngine.Object.Destroy(group) end)
-    end
-  end
-  self._quietOpenServerGroups=nil
-end
-function H:quietOpenServer(home)
-  if not B.alive(home) or not Context.managedMaxedDisplay or Context.managedMaxedDisplay()~=true then
-    self:restoreQuietOpenServer()
-    return
-  end
-  local normal=get(get(home,'_openServerEntry'),'transform')
-  local compact=get(get(home,'_openServerEntryLittle'),'transform')
-  if not normal or not compact then self:restoreQuietOpenServer(); return end
-  if not self.quietOpenServerAccess then
-    local ok=pcall(function() B.privateAccess(CS.Torappu.UI.UIHomeThemeTrackPoint) end)
-    if not ok then self:restoreQuietOpenServer(); return end
-    self.quietOpenServerAccess=true
-  end
-  self._quietOpenServerGroups=self._quietOpenServerGroups or {}
-  local seen={}
-  for _,key in ipairs({'_OpenServerTrackPoint','_openServerLittleTrackPoint'}) do
-    local badge=get(home,key)
-    local injected=get(badge,'m_useInjectTrackPoint')
-    local go=get(badge,injected==true and 'm_injectTrackPoint' or 'm_trackPoint')
-    local t=get(go,'transform')
-    local container=get(badge,'_pointContainer')
-    if B.alive(go) and t~=normal and t~=compact and isDescendant(t,container)
-      and not isDescendant(normal,t) and not isDescendant(compact,t) then
-      seen[go]=true
-      if not B.alive(self._quietOpenServerGroups[go]) then
-        local ok,group=pcall(function()
-          local kind=typeof(CS.UnityEngine.CanvasGroup)
-          if B.alive(go:GetComponent(kind)) then return end
-          local visual=go:AddComponent(kind)
-          visual.alpha=0
-          return visual
-        end)
-        if ok and B.alive(group) then self._quietOpenServerGroups[go]=group end
-      end
-    end
-  end
-  for go,group in pairs(self._quietOpenServerGroups) do
-    if not seen[go] then
-      if B.alive(group) then pcall(function() group.alpha=1; CS.UnityEngine.Object.Destroy(group) end) end
-      self._quietOpenServerGroups[go]=nil
-    end
-  end
-end
-local function restoreMissionGroup(group)
-  if B.alive(group) then
-    pcall(function()
-      group.alpha=1;group.interactable=true;group.blocksRaycasts=true
-      CS.UnityEngine.Object.Destroy(group)
-    end)
-  end
-end
-function H:restoreMissionView()
-  for _,group in pairs(self.quietMissionGroups or {}) do restoreMissionGroup(group) end
-  self.quietMissionGroups=nil
-end
-local function nativeList(list)
-  local count=B.number(get(list,'Count'))
-  if not count or count<0 or count>16 then return {} end
-  local out={}
-  for i=0,count-1 do out[#out+1]=list[i] end
-  return out
-end
-function H:quietMissionView(state)
-  local function valid()
-    return stateLive(state,true) and not self.M.visible and not B.context()
-      and get(get(CS.Torappu.UI,'UIPageController'),'isTransiting')~=true
-      and Context.managedMaxedDisplay and Context.managedMaxedDisplay()==true
-  end
-  if not valid() then self:restoreMissionView(); return end
-  local ok,bookSettings=pcall(function()
-    local types=CS.Torappu.UI.Mission
-    if not self.quietMissionAccess then
-      B.privateAccess(types.MissionBookSimpleView);B.privateAccess(types.MissionBookTagTab)
-      B.privateAccess(types.MainMissionSimpleView);B.privateAccess(types.MissionSinglePage)
-      self.quietMissionAccess=true
-    end
-    local book=get(state,'_bookView')
-    if not stateLive(book) or book:GetType()~=typeof(types.MissionBookSimpleView) then return end
-    local targets={}
-    local enums=CS.Torappu.Mission.MissionPageType
-    local daily,weekly=B.enum(get(enums,'DAILYMISSION')),B.enum(get(enums,'WEEKLYMISSION'))
-    for _,tab in ipairs(nativeList(get(book,'m_tagList'))) do
-      local kind=B.enum(get(tab,'pageType'))
-      if kind~=nil and (kind==daily or kind==weekly) then
-        local badge,hotspot=get(tab,'_trackPoint'),get(tab,'_hotspot')
-        local t=get(badge,'transform')
-        if B.alive(badge) and hotspot and t~=hotspot and not isDescendant(hotspot,t)
-          and isDescendant(t,get(tab,'transform')) then targets[badge]=false end
-      end
-    end
-    local subPanel
-    for _,page in ipairs(nativeList(get(book,'m_pageList'))) do
-      if stateLive(page) and get(page,'isDisplay')==true and page:GetType()==typeof(types.MainMissionSimpleView) then
-        if subPanel then return end
-        local right=get(page,'_rightPanel')
-        local rightGo=get(right,'gameObject')
-        local left=get(get(page,'_mainMissionTask'),'transform')
-        if B.alive(rightGo) and left and left~=right and not isDescendant(left,right)
-          and isDescendant(right,get(page,'transform')) then subPanel=rightGo end
-      end
-    end
-    if subPanel then targets[subPanel]=true end
-    return {targets=targets,anchor=get(book,'_tagContainer'),sub=subPanel~=nil}
-  end)
-  if not ok or not bookSettings or not next(bookSettings.targets) then self:restoreMissionView(); return end
-  local label=self.showFullMission and '恢复清爽任务' or (bookSettings.sub and '显示完整支线' or '恢复日周提醒')
-  local mounted=self:dock({id=state},'quiet-mission',bookSettings.anchor,{},{{label,function()
-    if not valid() then self:restoreMissionView(); return end
-    self.showFullMission=not self.showFullMission
-    self:restoreMissionView()
-  end}},{w=174,where={'below','above','right','left'},valid=valid})
-  if not mounted or self.showFullMission then self:restoreMissionView(); return end
-  self.quietMissionGroups=self.quietMissionGroups or {}
-  for go,group in pairs(self.quietMissionGroups) do
-    if bookSettings.targets[go]==nil or not B.alive(group) then
-      restoreMissionGroup(group);self.quietMissionGroups[go]=nil
-    end
-  end
-  for go,blockUI in pairs(bookSettings.targets) do
-    if not B.alive(self.quietMissionGroups[go]) then
-      local attached,group=pcall(function()
-        local kind=typeof(CS.UnityEngine.CanvasGroup)
-        if B.alive(go:GetComponent(kind)) then return end
-        local visual=go:AddComponent(kind)
-        visual.alpha=0
-        if blockUI then visual.interactable=false;visual.blocksRaycasts=false end
-        return visual
-      end)
-      if attached and B.alive(group) then self.quietMissionGroups[go]=group end
-    end
-  end
-end
 function H:changeScope(ctx)
-  self:restoreQuietOpenServer()
-  self:restoreMissionView()
   self.headDpsSliders=nil;self.headDpsScene=nil;self.nextHeadDpsScan=nil
   self.layout:destroy()
   self.lastRound=nil;self.scope=ctx and ctx.id
@@ -1211,26 +1057,16 @@ function H:settings()
   return true
 end
 function H:update(stamp)
-  if not B.alive(self.M.font) then self:restoreQuietOpenServer(); self:restoreMissionView(); return end
-  if stamp<self.next then return end
+  if stamp<self.next or not B.alive(self.M.font) then return end
   self.next=stamp+.18;self.error=nil
   self.layout:begin();self.view={};self.avoid={}
   if self:settings() then
-    self:restoreQuietOpenServer()
-    self:restoreMissionView()
     self.kind='settings';self.scope=nil
     if self.M.visible then self.view[self.M.selected]=true end
   else
     local ctx=self:selectContext()
     if self.scope~=(ctx and ctx.id) or self.kind~=(ctx and ctx.kind) then self:changeScope(ctx) end
-    local valid=ctx and self:valid(ctx)
-    self:quietOpenServer(valid and ctx.kind=='home' and ctx.home or nil)
-    local taskState
-    if not ctx and not self.M.visible and Context.managedMaxedDisplay and Context.managedMaxedDisplay()==true then
-      taskState=self:find('UI.Mission.MissionState',true)
-    end
-    self:quietMissionView(taskState)
-    if valid and (self.enabled or ctx.kind=='home' and self.M.touchEnabled) then
+    if ctx and self:valid(ctx) and (self.enabled or ctx.kind=='home' and self.M.touchEnabled) then
       self[ctx.kind](self,ctx)
     end
   end

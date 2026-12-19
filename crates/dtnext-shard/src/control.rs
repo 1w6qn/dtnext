@@ -214,17 +214,6 @@ impl ShardWorker {
         let player = self
             .player_mut_timed(uid, database)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
-        if key == "managedMaxedDisplay" {
-            // This is only a derived eligibility bit. Never return the private
-            // roster marker, extension partition or any player preferences.
-            let mut stored = player.player.fork();
-            let bytes = if dtnext_rules::is_managed_maxed_sandbox(&mut stored) {
-                b"true".to_vec()
-            } else {
-                b"false".to_vec()
-            };
-            return Ok(ControlReply::Partition(Some(bytes)));
-        }
         // Expose just the stored draw history, not the rest of the private extension partition.
         if key == "gachaHistory" {
             let bytes = serde_json::to_vec(&advanced_gacha::read_history(&mut player.player))
