@@ -425,6 +425,8 @@ impl ShopTables {
                 packages.retain(|pack| {
                     let id = pack.get("goodId").and_then(Value::as_str).unwrap_or_default();
                     self.gp_pack_sellable(package, state, now, id, pack, sub)
+                        && !(sub == "level" && crate::shop_buy::is_free_gp(pack)
+                            && crate::shop_buy::gp_purchase_limit_reached(state, sub, id, pack))
                 });
             } else {
                 set_field(&mut out, key, Value::Array(Vec::new()));

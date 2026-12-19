@@ -238,6 +238,13 @@ fn gp_purchase_count(state: &mut PlayerState, sub: &str, good_id: &str) -> i64 {
     best
 }
 
+pub(super) fn gp_purchase_limit_reached(
+    state: &mut PlayerState, sub: &str, good_id: &str, pack: &Value,
+) -> bool {
+    field_i64(pack, "availCount").is_some_and(|limit| limit > 0
+        && gp_purchase_count(state, sub, good_id) >= limit)
+}
+
 /// 写 GP 分档购买记录 `shop.GP[sub].info`。
 fn record_gp_purchase(state: &mut PlayerState, sub: &str, good_id: &str) -> Result<(), RuleError> {
     let mut node = state.get(&["shop", "GP", sub]).unwrap_or_else(|| json!({}));
@@ -1455,7 +1462,7 @@ pub(super) fn buy_gp_good(
         return Ok(BuyOutcome::accepted(items));
     }
     let avail = field_i64(&pack, "availCount").unwrap_or(0);
-    if avail > 0 && gp_purchase_count(state, &sub, good_id) + 1 > avail {
+    if gp_purchase_limit_reached(state, &sub, good_id, &pack) {
         return Ok(BuyOutcome::rejected());
     }
     let rewards = gp_pack_rewards(package, &pack);
@@ -1510,7 +1517,7 @@ fn buy_gp_good_with_ticket(
         return Ok(BuyOutcome::rejected());
     }
     let avail = field_i64(&pack, "availCount").unwrap_or(0);
-    if avail > 0 && gp_purchase_count(state, &sub, good_id) + 1 > avail {
+    if gp_purchase_limit_reached(state, &sub, good_id, &pack) {
         return Ok(BuyOutcome::rejected());
     }
     let rewards = gp_pack_rewards(Some(package), &pack);
