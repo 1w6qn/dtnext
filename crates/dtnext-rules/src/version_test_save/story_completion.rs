@@ -12,6 +12,7 @@ pub(super) fn seed(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<(), RuleError> {
     seed_home_tutorial(state, package, now)?;
+    super::feature_guides::seed(state, package, now)?;
     let mut groups = package.keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER).unwrap_or_default();
     groups.sort_unstable();
     let mut pending = Vec::new();

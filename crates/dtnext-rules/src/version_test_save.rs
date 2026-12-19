@@ -17,6 +17,7 @@ mod base;
 mod base_comfort_completion;
 mod base_entitlements;
 mod collections;
+mod feature_guides;
 mod medal_seed;
 mod modes;
 mod progress;
