@@ -516,7 +516,7 @@ fn buy_store_good(
     };
     if kind == ShopListKind::Low {
         // 期次截止后不再售卖（官方 getLowGoodList 的 shopEndTime）。
-        if tables.low_shop_ended(now) {
+        if tables.low_shop_closed_for_player(state, now) {
             return Ok(BuyOutcome::rejected());
         }
     }
