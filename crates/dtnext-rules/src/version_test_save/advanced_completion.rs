@@ -185,7 +185,6 @@ fn seed_stronghold_access(
         }
     }
     autochess::season::refresh_version(state, package, &data, activity, version, now)?;
-    autochess::regulation_missions::seed_template_points(state, package, now)?;
     Ok(())
 }
 
