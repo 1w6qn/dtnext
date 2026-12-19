@@ -260,8 +260,7 @@ impl std::fmt::Display for LoggedFailure {
         f.write_str("server runtime failed (recorded in diagnostic log)")
     }
 }
-#[tokio::main]
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
 enum LauncherTemplate { NewPlayer, Maxed }
 
 impl From<LauncherTemplate> for dtnext_rules::SaveTemplate {
@@ -273,6 +272,7 @@ impl From<LauncherTemplate> for dtnext_rules::SaveTemplate {
     }
 }
 
+#[tokio::main]
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
     if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
