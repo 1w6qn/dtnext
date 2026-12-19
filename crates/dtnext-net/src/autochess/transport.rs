@@ -56,9 +56,10 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 let state = state.clone();
                 let subscriptions = subscriptions.clone();
                 let capture = if peer.ip().is_loopback() { capture.clone() } else { None };
+                let loopback = address.ip().is_loopback() && peer.ip().is_loopback();
                 connections.spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = connection(stream, clock, &state, capture.as_ref(), &subscriptions).await {
+                    if let Err(error) = connection(stream, clock, &state, capture.as_ref(), &subscriptions, loopback).await {
                         tracing::debug!(%peer, %error, "AutoChess connection closed");
                     }
                 });
@@ -84,6 +85,7 @@ struct Ticket<'a> {
     join: JoinRequest<'a>,
     team: bool,
     cooperative: bool,
+    loopback: bool,
     legacy_season: bool,
     chat_revision: u64,
     subscriptions: &'a Subscriptions,
@@ -157,6 +159,9 @@ impl Ticket<'_> {
         args["serverId"] = json!(self.join.server_id);
         args["serverToken"] = json!(self.join.server_token);
         args["command"] = json!(command);
+        if command == "changePosition" {
+            args["nativeLocalLayout"] = json!(self.loopback && !self.cooperative);
+        }
         if command == "connect" && self.team {
             args["releaseHint"] = json!(state.observed_build(self.join.uid));
         }
@@ -261,7 +266,7 @@ async fn read_join(
 
 async fn connection(
     stream: TcpStream, clock: Clock, state: &ServerState, capture: Option<&Arc<Capture>>,
-    subscriptions: &Subscriptions,
+    subscriptions: &Subscriptions, loopback: bool,
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
     let (mut reader, mut writer) = stream.into_split();
@@ -289,6 +294,7 @@ async fn connection(
         join,
         team,
         cooperative: room_code || room_scene,
+        loopback,
         legacy_season: false,
         chat_revision: 0,
         subscriptions,

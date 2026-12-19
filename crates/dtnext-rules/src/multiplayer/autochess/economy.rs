@@ -645,6 +645,11 @@ impl Economy {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let mut next = self.clone();
         let mut merge = None;
+        // Only the native transport can attach this server-observed connection flag.
+        let native_local_layout = action == "changePosition"
+            && !data.is_legacy()
+            && mode_id.starts_with("mode_single_")
+            && args["nativeLocalLayout"] == true;
         match action {
             "shopRefresh" => {
                 next.check_regular_shop()?;
@@ -694,10 +699,14 @@ impl Economy {
             "destroyChess" => {
                 next.destroy(argument(args, "instId")?, argument(args, "chessType")?)?
             }
-            "changePosition" => next.change_positions(&shop, args)?,
+            "changePosition" => next.change_positions(&shop, args, native_local_layout)?,
             _ => return Err(RuleError::bad_request("卫戍协议经营操作不可用")),
         }
-        next.fill_bench();
+        if action == "changePosition" && !data.is_legacy() {
+            next.fill_missing_bench();
+        } else {
+            next.fill_bench();
+        }
         next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
         Ok(merge)
@@ -1835,6 +1844,10 @@ impl Economy {
             self.positions.get(&token.inst_id)
                 .is_some_and(|host| self.board_cells.battlefield.contains(&host.position))
         });
+        self.fill_missing_bench();
+    }
+
+    fn fill_missing_bench(&mut self) {
         let missing_characters: Vec<_> = self
             .characters
             .keys()
@@ -2014,6 +2027,7 @@ impl Economy {
         &mut self,
         shop: &Shop<'_>,
         args: &Value,
+        native_local_layout: bool,
     ) -> Result<(), RuleError> {
         let mut positions: Vec<Position> = serde_json::from_value(args["positions"].clone())
             .map_err(|_| RuleError::bad_request("无效的卫戍协议棋子站位"))?;
@@ -2030,82 +2044,80 @@ impl Economy {
                 }
             }
         }
-        let (tokens, positions): (Vec<_>, Vec<_>) = positions.into_iter()
-            .partition(|position| !legacy_season && position.chess_type == TOKEN);
-        let season = shop.season;
-        let max_deployed = limit(season, "maxBattleChessCnt")?.max(usize::from(self.deployment_limit));
-        let max_bench = limit(season, "maxDeckChessCnt")?;
-        let max_equipment = if season.get("baseRewardDataList").is_some() {
-            0
+        let protect_shared_cells = !native_local_layout;
+        let legacy_limits = if legacy_season {
+            let season = shop.season;
+            let deployed = limit(season, "maxBattleChessCnt")?.max(usize::from(self.deployment_limit));
+            let bench = limit(season, "maxDeckChessCnt")?;
+            let equipment = if season.get("baseRewardDataList").is_some() {
+                0
+            } else {
+                limit(season, "maxDeckEquipmentChessCnt")?
+            };
+            if positions.len() > deployed + bench + equipment {
+                return Err(RuleError::bad_request("卫戍协议棋子站位个数超限"));
+            }
+            Some((deployed, bench))
         } else {
-            limit(season, "maxDeckEquipmentChessCnt")?
+            None
         };
-        if positions.len() > max_deployed + max_bench + max_equipment {
-            return Err(RuleError::bad_request("卫戍协议棋子站位个数超限"));
-        }
+
         let mut updated = BTreeSet::new();
+        let mut tokens = Vec::new();
         for position in positions {
             let id = position.inst_id;
             let cell = &position.position;
-            let allowed = match position.chess_type {
-                CHAR => {
-                    self.characters.contains_key(&id)
-                        && ((self.board_cells.battlefield.contains(cell) && position.direction < 4)
-                            || self.board_cells.character_bench.contains(cell))
-                }
-                EQUIP => {
-                    self.equipment_on_bench(id) && self.board_cells.equipment_bench.contains(cell)
-                }
+            let owned = match position.chess_type {
+                CHAR | TOKEN => self.characters.contains_key(&id),
+                EQUIP => self.equipment.contains_key(&id),
                 _ => false,
             };
-            if !allowed || !updated.insert(id) {
-                return Err(RuleError::bad_request("卫戍协议棋子或站位不可用"));
+            if !owned {
+                return Err(RuleError::bad_request("卫戍协议站位引用了无效实例"));
             }
-            self.positions.insert(id, position);
-        }
-        let mut cells = BTreeSet::new();
-        if self.reserve_count(season) > max_bench
-            || self
-                .positions
-                .values()
-                .any(|position| !cells.insert((position.chess_type, position.position)))
-        {
-            return Err(RuleError::bad_request("卫戍协议部署数量或站位冲突"));
-        }
-        let mut token_counts = BTreeMap::new();
-        let mut token_positions = Vec::new();
-        let mut token_deployment_volume = 0;
-        for token in tokens {
-            let host = self.characters.get(&token.inst_id)
-                .ok_or_else(|| RuleError::bad_request("卫戍协议召唤物的干员不存在"))?;
-            if self.board_cells.character_bench.contains(&token.position) {
-                // The client regenerates reserve tokens from its deployed hosts.
+            if position.chess_type == TOKEN && !legacy_season && *cell <= 0 {
+                // The client regenerates reserve tokens; they are not placed pieces.
                 continue;
             }
-            let count = token_counts.entry(token.inst_id).or_insert(0);
-            let status = &season["charChessDataDict"][&host.chess_id]["status"];
-            let allowance = shop.squad.get(shop.normal_id(&host.chess_id))
-                .and_then(|slot| shop.data.devices.allowance(slot, status))
-                .ok_or_else(|| RuleError::bad_request("卫戍协议支援装置或站位不可用"))?;
-            if !self.is_deployed(token.inst_id)
-                || *count >= allowance.capacity
-                || !self.board_cells.battlefield.contains(&token.position)
-                || token.direction >= 4
-                || !cells.insert((CHAR, token.position))
-            {
-                return Err(RuleError::bad_request("卫戍协议支援装置或站位不可用"));
+            if protect_shared_cells {
+                let allowed = match position.chess_type {
+                    CHAR => self.board_cells.character_bench.contains(cell)
+                        || (self.board_cells.battlefield.contains(cell)
+                            && (!legacy_season || position.direction < 4)),
+                    TOKEN => !legacy_season && self.board_cells.battlefield.contains(cell),
+                    EQUIP => self.equipment_on_bench(id)
+                        && self.board_cells.equipment_bench.contains(cell),
+                    _ => false,
+                };
+                if !allowed || (position.chess_type != TOKEN && !updated.insert(id)) {
+                    return Err(RuleError::bad_request("卫戍协议棋子或站位不可用"));
+                }
             }
-            *count += 1;
-            token_deployment_volume += allowance.deployment_volume;
-            token_positions.push(token);
+            if position.chess_type == TOKEN {
+                tokens.push(position);
+            } else {
+                self.positions.insert(id, position);
+            }
         }
-        let deployed = self.deployed_character_count() + token_deployment_volume;
-        let reported = argument(args, "deployCount")?;
-        if deployed > max_deployed || i32::try_from(deployed).ok() != Some(reported) {
-            return Err(RuleError::bad_request("卫戍协议部署数量不符或超限"));
+        if protect_shared_cells {
+            let mut cells = BTreeSet::new();
+            if self.positions.values().chain(&tokens).any(|position| {
+                let layer = if position.chess_type == TOKEN { CHAR } else { position.chess_type };
+                !cells.insert((layer, position.position))
+            }) {
+                return Err(RuleError::bad_request("卫戍协议站位冲突"));
+            }
         }
-        token_positions.sort_unstable_by_key(|token| token.position);
-        self.token_positions = token_positions;
+        if let Some((max_deployed, max_bench)) = legacy_limits {
+            let deployed = self.deployed_character_count();
+            if self.reserve_count(shop.season) > max_bench || deployed > max_deployed
+                || i32::try_from(deployed).ok() != Some(argument(args, "deployCount")?)
+            {
+                return Err(RuleError::bad_request("卫戍协议部署数量不符或超限"));
+            }
+        }
+        tokens.sort_unstable_by_key(|token| token.position);
+        self.token_positions = tokens;
         Ok(())
     }
 }

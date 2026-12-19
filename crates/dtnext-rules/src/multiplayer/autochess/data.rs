@@ -28,7 +28,6 @@ pub struct AutoChessData {
     pub versions: Value,
     pub seasons: Value,
     pub hidden_boss_gate: super::hidden_boss::HiddenBossGate,
-    pub(super) devices: super::device::DeviceCatalog,
     legacy_reward_ends: Option<BTreeMap<String, i64>>,
 }
 
@@ -67,14 +66,14 @@ impl AutoChessData {
                 },
             );
         }
-        Self::from_current(package, package.content_hash.clone(), shared, seasons)
+        Self::from_current(package.content_hash.clone(), shared, seasons)
     }
 
-    pub fn load_regulation_json(package: &Package, content_hash: String, bytes: &[u8]) -> Option<Self> {
+    pub fn load_regulation_json(_package: &Package, content_hash: String, bytes: &[u8]) -> Option<Self> {
         let mut table: Value = dtnext_json::from_slice(bytes).ok()?;
         let shared = table.get_mut("autoChessData")?.take();
         let seasons = table.get_mut("activity")?.get_mut("AUTOCHESS")?.take();
-        Self::from_current(package, content_hash, shared, seasons)
+        Self::from_current(content_hash, shared, seasons)
     }
 
     pub fn load_legacy_json(content_hash: String, bytes: &[u8]) -> Option<Self> {
@@ -95,16 +94,14 @@ impl AutoChessData {
         })
     }
 
-    fn from_current(package: &Package, content_hash: String, shared: Value, seasons: Value) -> Option<Self> {
+    fn from_current(content_hash: String, shared: Value, seasons: Value) -> Option<Self> {
         let versions = shared.get("versionInfoDict")?.clone();
-        let devices = super::device::DeviceCatalog::load(package, &shared);
         let data = Self {
             content_hash,
             shared,
             versions,
             seasons,
             hidden_boss_gate: super::hidden_boss::HiddenBossGate::regulation_default(),
-            devices,
             legacy_reward_ends: None,
         };
         for id in [VERSION_ID, REGULATION_EXPANSION_ID] {
@@ -214,7 +211,6 @@ impl AutoChessData {
             versions: Value::Object(versions),
             seasons,
             hidden_boss_gate: super::hidden_boss::HiddenBossGate::default(),
-            devices: Default::default(),
             legacy_reward_ends: Some(reward_ends),
         })
     }
