@@ -135,6 +135,29 @@ impl RecalStage {
         Ok((normalized, score))
     }
 
+    pub(crate) fn maximum_valid_score(&self) -> Result<i64, RuleError> {
+        let mut selected = Vec::new();
+        let mut groups = BTreeMap::<&str, (&str, &RecalRune)>::new();
+        for (id, rune) in &self.runes {
+            if let Some(group) = rune.group.as_deref() {
+                let prefer = groups.get(group).is_none_or(|(_, current)| {
+                    (rune.essential, rune.score) > (current.essential, current.score)
+                });
+                if prefer {
+                    groups.insert(group, (id, rune));
+                }
+            } else if rune.essential || rune.score > 0 {
+                selected.push(id.clone());
+            }
+        }
+        for (id, rune) in groups.into_values() {
+            if rune.essential || rune.score > 0 {
+                selected.push(id.to_owned());
+            }
+        }
+        self.selection(&selected).map(|(_, score)| score)
+    }
+
     /// 该关登记的符文条数（诊断用）。
     pub fn rune_count(&self) -> usize {
         self.runes.len()
@@ -291,6 +314,17 @@ impl RecalRuneTables {
             return Err(RuleError::bad_request("尚未通关全息作战矩阵的解锁关卡"));
         }
         Ok(season)
+    }
+
+    pub(crate) fn playable_seasons(
+        &self,
+        state: &mut PlayerState,
+        now: i64,
+    ) -> Vec<&RecalSeason> {
+        self.seasons
+            .values()
+            .filter(|season| self.playable_season(state, &season.season_id, now).is_ok())
+            .collect()
     }
 
     pub fn junior_reward_medals(&self) -> i64 {
