@@ -105,6 +105,14 @@ pub(crate) fn available_data<'a>(
     config(package)
 }
 
+pub(crate) fn presentation_default_groups(state: &mut PlayerState) -> (&'static str, &'static str) {
+    if registered_before_upgrade(state) {
+        ("new_login_g_1", "new_bp_g_1")
+    } else {
+        ("new_login_g_2", "new_bp_g_2")
+    }
+}
+
 fn initialize(state: &mut PlayerState, data: Record<'_>) -> Result<(), RuleError> {
     let old_player = registered_before_upgrade(state);
     let (check_in_id, milestone_id) = if old_player {
