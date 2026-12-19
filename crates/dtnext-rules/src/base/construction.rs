@@ -857,6 +857,9 @@ pub(crate) fn build_new_maxed_base(
     Ok(())
 }
 
+mod maxed_preview;
+pub use maxed_preview::{ManagedBasePreview, ManagedBasePreviewSource, ManagedBaseSlotStep, preview_managed_base_office_and_meeting};
+
 fn slots(state: &mut PlayerState) -> serde_json::Map<String, Value> {
     state
         .get(&["building", "roomSlots"])

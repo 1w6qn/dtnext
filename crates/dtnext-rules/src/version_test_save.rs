@@ -126,7 +126,7 @@ fn profile(
     json!({"skinId":skin,"defaultSkillIndex":default,"skills":skills,"equip":equip,"currentEquip":current_equip})
 }
 
-const MANAGED_ROSTER: &[&str] = &["dnExt", "versionTest", "rosterPackage"];
+pub(crate) const MANAGED_ROSTER: &[&str] = &["dnExt", "versionTest", "rosterPackage"];
 
 fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, RuleError> {
     let mut keys = package
