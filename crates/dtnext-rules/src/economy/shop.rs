@@ -1238,7 +1238,7 @@ fn voucher_skin_shelves_use_ownership_and_keep_valid_transactions() -> Result<()
         assert!(!shelf(kind, &mut player, owned_sku));
         assert!(shelf(kind, &mut player, other_sku));
         let mut stale_client = player.fork();
-        assert!(!buy(&mut stale_client, kind, owned_sku)?.accepted);
+        assert!(matches!(buy(&mut stale_client, kind, owned_sku), Err(RuleError::BadRequest(_))));
         assert_eq!(stale_client.wallet_balance(WalletCurrency::ClassicShard), 1000);
         assert_eq!(stale_client.wallet_balance(WalletCurrency::HggShard), 1000);
         assert_eq!(bought_count(&mut stale_client, store_key(kind), owned_sku), 0);
