@@ -422,9 +422,36 @@ fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
 }
 
 pub fn print_maxed_template(path: &Path) -> Result<()> {
-    let package = dtnext_data::Package::open(path)?;
+    // Accept a verified release directory to exercise the exact same static
+    // economy tables the desktop host uses. Existing package-only previews
+    // remain usable but cannot settle tasks that need the actual shop tables.
+    let release = if path.join("release.json").is_file() {
+        let root = path.canonicalize()?;
+        let id = root.file_name().and_then(|id| id.to_str())
+            .context("Invalid preview release identity")?.to_owned();
+        Some(dtnext_data::resources::verify_release_dir(root, &id)?)
+    } else {
+        None
+    };
+    let package_path = if let Some(release) = &release {
+        release.package_path().context("Preview release has no matching content package")?
+    } else {
+        path.to_owned()
+    };
+    let package = dtnext_data::Package::open(&package_path)?;
+    let shop = release.as_ref().map(|release| {
+        let mut source = dtnext_rules::ConfigBlobs::new();
+        for (key, bytes) in &release.configs {
+            if let Some(key) = key.strip_prefix("shop/") {
+                source.insert(key.to_owned(), bytes.clone());
+            }
+        }
+        dtnext_rules::ShopTables::from_source(&source)
+    }).transpose()?;
     let now = dtnext_config::clock::Clock::new(None).server_time_seconds();
-    let mut state = dtnext_rules::version_test_save(&package, now)?;
+    let mut state = dtnext_rules::save_template_with_shop(
+        dtnext_rules::SaveTemplate::Maxed, Some(&package), shop.as_ref(), now,
+    )?;
     let seed: Value = dtnext_json::from_slice(&state.to_bytes())?;
     let mut overview = project(
         &seed["status"],
@@ -438,6 +465,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
         &seed["status"], Some(&seed["dungeon"]), Some(&seed["dnExt"]), None,
     );
     overview["templateProgress"] = template_progress(&seed, &package);
+    overview["templateProgress"]["verifiedShopConfig"] = json!(shop.is_some());
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
     overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], Some(&package));

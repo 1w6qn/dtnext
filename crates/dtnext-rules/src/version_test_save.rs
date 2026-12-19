@@ -249,6 +249,14 @@ pub enum SaveTemplate {
 pub fn save_template(
     kind: SaveTemplate, package: Option<&Package>, now: i64,
 ) -> Result<PlayerState, RuleError> {
+    save_template_with_shop(kind, package, None, now)
+}
+
+/// The same template, with the current release's verified ordinary shop data.
+/// It may settle a real local materials exchange, never provider/payment state.
+pub fn save_template_with_shop(
+    kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>, now: i64,
+) -> Result<PlayerState, RuleError> {
     match kind {
         SaveTemplate::NewPlayer => {
             let mut state = PlayerState::default_minimal();
@@ -257,7 +265,7 @@ pub fn save_template(
             Ok(state)
         }
         SaveTemplate::Maxed => maxed_seed(package
-            .ok_or_else(|| RuleError::bad_request("Maxed template requires a content package"))?, now),
+            .ok_or_else(|| RuleError::bad_request("Maxed template requires a content package"))?, shop, now),
     }
 }
 
@@ -265,7 +273,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
     save_template(SaveTemplate::Maxed, Some(package), now)
 }
 
-fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
+fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> Result<PlayerState, RuleError> {
     let base_ready_at = base_entitlements::scenario_start(now);
     let mut chars = Map::new();
     let mut dex = Map::new();
@@ -331,7 +339,7 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
     sandbox_completion::seed(&mut state, package, now)?;
     collections::seed_standard_entitlements(&mut state, package, now)?;
     story_completion::seed(&mut state, package, now)?;
-    standard_completion::seed(&mut state, package, now)?;
+    standard_completion::seed(&mut state, package, shop, now)?;
     medal_seed::seed(&mut state, package, now)?;
     Ok(state)
 }

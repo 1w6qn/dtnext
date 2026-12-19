@@ -57,7 +57,9 @@ impl ShardWorker {
         }
 
         let package = self.resources.package.as_deref();
-        let mut state = dtnext_rules::save_template(template, package, now)?;
+        let shop = self.resources.shop.as_deref()
+            .filter(|_| self.resources.shop_release_match == Some(true));
+        let mut state = dtnext_rules::save_template_with_shop(template, package, shop, now)?;
         let repair = dtnext_rules::save_repair::prepare(&mut state, package, uid)?;
         repair.apply(&mut state)?;
         self.store.as_mut().expect("persistent store")
