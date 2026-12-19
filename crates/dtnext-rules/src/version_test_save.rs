@@ -22,6 +22,7 @@ mod progress;
 mod sandbox_completion;
 mod standard_completion;
 mod story_completion;
+mod special_operator_completion;
 
 const MATERIAL_STOCK: i64 = 9_999;
 
@@ -270,10 +271,6 @@ pub fn save_template_with_shop(
     }
 }
 
-pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
-    save_template(SaveTemplate::Maxed, Some(package), now)
-}
-
 fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> Result<PlayerState, RuleError> {
     let base_ready_at = base_entitlements::scenario_start(now);
     let mut chars = Map::new();
@@ -342,6 +339,7 @@ fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> 
     story_completion::seed(&mut state, package, now)?;
     standard_completion::seed(&mut state, package, shop, now)?;
     activity_completion::seed(&mut state, package, now)?;
+    special_operator_completion::seed(&mut state, package, now)?;
     medal_seed::seed(&mut state, package, now)?;
     Ok(state)
 }

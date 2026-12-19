@@ -404,6 +404,7 @@ fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
     }
     json!({
         "partitions": seed.as_object().map(|root| root.keys().collect::<Vec<_>>()),
+        "tutorialProgress": seed.pointer("/status/progress"),
         "roster": object_size("/troop/chars"),
         "outfits": object_size("/skin/characterSkins"),
         "furniture": object_size("/building/furniture"),
