@@ -110,7 +110,7 @@ impl ServerEvaluator for EmptyBoardCalibration {
 mod tests {
     use super::*;
     use crate::multiplayer::autochess::npc_battle::{
-        run, LevelContent, LocalLevelContent, NativeSpawn, NpcBoard, OwnedUnit, RoundKey,
+        run, LevelContent, LocalLevelContent, NpcBoard, OwnedUnit, RoundKey, WaveFragment,
     };
 
     fn cell(x: u16, y: u16) -> Cell {
@@ -130,22 +130,26 @@ mod tests {
             version: "0".into(),
             content: "cell-center-calibration".into(),
         };
-        let level = LevelContent {
-            release: release.clone(),
-            level: "grid".into(),
-            deadline: 45,
-            deployable: [cell(0, 1)].into_iter().collect(),
-            path_ids: ["path".into()].into_iter().collect(),
-            native_spawns: [(3, "fast", 7), (2, "slow", 1), (1, "fast", 7)]
-                .into_iter()
-                .map(|(local_instance, enemy_key, start_tick)| NativeSpawn {
-                    local_instance,
-                    enemy_key: enemy_key.into(),
-                    start_tick,
-                    path: "path".into(),
-                })
-                .collect(),
-        };
+        let fragments = [
+            WaveFragment { enemy_key: "fast".into(), path: "path".into(), start_ticks: vec![7] },
+            WaveFragment { enemy_key: "slow".into(), path: "path".into(), start_ticks: vec![1] },
+            WaveFragment { enemy_key: "fast".into(), path: "path".into(), start_ticks: vec![7] },
+        ];
+        let load = |fragments: &[WaveFragment]| LevelContent::from_wave_fragments(
+            release.clone(), "grid".into(), 45,
+            [cell(0, 1)].into_iter().collect(), ["path".into()].into_iter().collect(), fragments,
+        );
+        let level = load(&fragments).unwrap();
+        let mut invalid = fragments[0].clone();
+        invalid.start_ticks.clear();
+        assert_eq!(load(&[invalid.clone()]), Err(Failure::InvalidSpawn));
+        invalid.start_ticks = vec![0; 1025];
+        assert_eq!(load(&[invalid.clone()]), Err(Failure::InvalidSpawn));
+        invalid.start_ticks = vec![45];
+        assert_eq!(load(&[invalid.clone()]), Err(Failure::InvalidSpawn));
+        invalid.start_ticks = vec![0, 1];
+        invalid.path = "missing".into();
+        assert_eq!(load(&[invalid]), Err(Failure::InvalidSpawn));
         let mut board = NpcBoard {
             round: RoundKey {
                 local_room: "offline".into(),
@@ -178,6 +182,12 @@ mod tests {
                 .into_iter()
                 .collect(),
         };
+        let mut wrong_ordinal = level.clone();
+        wrong_ordinal.native_spawns[0].local_instance += 2048;
+        assert_eq!(
+            BattleSpec::seal(&wrong_ordinal, &release, board.clone()),
+            Err(Failure::InvalidSpawn),
+        );
         let spec = BattleSpec::seal(&level, &release, board.clone()).unwrap();
         let rows = cpu.evaluate(&spec).unwrap();
         assert_eq!(

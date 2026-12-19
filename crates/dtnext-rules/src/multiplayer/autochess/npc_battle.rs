@@ -64,6 +64,68 @@ pub struct LevelContent {
     pub native_spawns: Vec<NativeSpawn>,
 }
 
+/// A fragment from a same-release local level extractor, in native expanded
+/// wave order. Ticks are already normalized by the extractor; this does not
+/// decode Unity route, delay or interval fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaveFragment {
+    pub enemy_key: String,
+    pub path: String,
+    pub start_ticks: Vec<u32>,
+}
+
+impl LevelContent {
+    /// Preserve the native fragment order while assigning one-based local
+    /// ordinals. The battle engine can later sort by time without changing
+    /// the identities consumed by cooperative settlement.
+    pub fn from_wave_fragments(
+        release: Release,
+        level: String,
+        deadline: u32,
+        deployable: BTreeSet<Cell>,
+        path_ids: BTreeSet<String>,
+        fragments: &[WaveFragment],
+    ) -> Result<Self, Failure> {
+        let mut native_spawns = Vec::new();
+        for fragment in fragments {
+            if fragment.start_ticks.is_empty()
+                || fragment.start_ticks.len() > MAX_WAVE_INSTANCES - native_spawns.len()
+            {
+                return Err(Failure::InvalidSpawn);
+            }
+            for &start_tick in &fragment.start_ticks {
+                native_spawns.push(NativeSpawn {
+                    local_instance: (native_spawns.len() + 1) as u16,
+                    enemy_key: fragment.enemy_key.clone(),
+                    start_tick,
+                    path: fragment.path.clone(),
+                });
+            }
+        }
+        let content = Self { release, level, deadline, deployable, path_ids, native_spawns };
+        content.validate_spawns()?;
+        Ok(content)
+    }
+
+    fn validate_spawns(&self) -> Result<(), Failure> {
+        if self.deadline == 0 || self.deadline > MAX_TICKS || self.native_spawns.is_empty()
+            || self.native_spawns.len() > MAX_WAVE_INSTANCES
+        {
+            return Err(Failure::InvalidSpawn);
+        }
+        let mut ids = BTreeSet::new();
+        if self.native_spawns.iter().any(|row| {
+            row.local_instance == 0 || usize::from(row.local_instance) > self.native_spawns.len()
+                || row.enemy_key.is_empty() || row.path.is_empty()
+                || !ids.insert(row.local_instance) || row.start_tick >= self.deadline
+                || !self.path_ids.contains(&row.path)
+        }) {
+            return Err(Failure::InvalidSpawn);
+        }
+        Ok(())
+    }
+}
+
 /// An authenticated room is expected to build this from its own owned board
 /// and round clock, not from packet-provided arrays. It includes no user UID,
 /// login token, replay or precomputed result.
@@ -112,19 +174,7 @@ impl BattleSpec {
         if level.release != *expected || level.level != board.level {
             return Err(Failure::WrongContent);
         }
-        if level.deadline == 0 || level.deadline > MAX_TICKS || level.native_spawns.is_empty()
-            || level.native_spawns.len() > MAX_WAVE_INSTANCES
-        {
-            return Err(Failure::InvalidSpawn);
-        }
-        let mut ids = BTreeSet::new();
-        if level.native_spawns.iter().any(|row| {
-            row.local_instance == 0 || row.enemy_key.is_empty() || row.path.is_empty()
-                || !ids.insert(row.local_instance) || row.start_tick >= level.deadline
-                || !level.path_ids.contains(&row.path)
-        }) {
-            return Err(Failure::InvalidSpawn);
-        }
+        level.validate_spawns()?;
         let mut ids = BTreeSet::new();
         let mut cells = BTreeSet::new();
         if board.limit == 0 || board.units.len() > board.limit || board.units.iter().any(|unit| {
