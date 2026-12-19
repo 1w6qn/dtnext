@@ -172,6 +172,7 @@ function DTNEXT_PLUGIN_CATALOG(M,rules)
     combat('refreshMs','敌人信息刷新','enemy-inspector','refreshMs',{unit=' ms'}),
     combat('inspectorPosition','选敌标注优先位置','enemy-inspector','position',{labels={['right-top']='上方／右',['left-top']='上方／左',['right-middle']='右侧',['left-middle']='左侧'}}),
     battleToggle('battle-stats','统计战斗伤害及治疗'),
+    combat('statsHeadDps','干员头顶 DPS（本机单人）','battle-stats','headDps'),
     combat('statsFontSize','统计字号','battle-stats','fontSize',{unit=' px'}),
     combat('statsDensity','统计行距','battle-stats','density',{labels={compact='紧凑',normal='标准',relaxed='宽松'}}),
     combat('statsAlign','统计对齐','battle-stats','align',{labels={left='左对齐',center='居中',right='右对齐'}}),

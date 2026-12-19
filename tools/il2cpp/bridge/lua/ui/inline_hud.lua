@@ -355,7 +355,8 @@ function H:operatorDps(ctx,meter)
   end
   local seen,duplicates={},{}
   for _,slider in ipairs(self.headDpsSliders or {}) do
-    if stateLive(slider) and get(slider,'needToShow')==true then
+    -- The bound native anchor remains usable when a full-health bar is hidden.
+    if stateLive(slider) then
       local unit=get(slider,'m_char')
       local id=B.number(get(unit,'instanceUid'))
       if id and id>0 and get(unit,'isAlive')==true then
@@ -437,10 +438,7 @@ function H:stats(ctx,bar)
   end
   if wanted and same and method(meter,'headScope',ctx.c) then
     actions[#actions+1]={meter.headEnabled and '关闭头顶DPS' or '开启头顶DPS',function()
-      meter.headEnabled=not meter.headEnabled
-      if not meter.headEnabled then
-        s.headMeters={};s.headCount=0
-      end
+      assert(self.C.manager():SetOption('battle','statsHeadDps',not meter.headEnabled))
       self.nextHeadDpsScan=0;self.next=0
     end}
   end

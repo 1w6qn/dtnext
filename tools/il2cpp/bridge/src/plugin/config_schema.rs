@@ -184,6 +184,7 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
         "battle-stats",
         &[
             b!("enabled", false),
+            b!("headDps", true),
             i!("fontSize", 18, 14, 24, 2),
             choices!("density", "normal", "compact", "normal", "relaxed"),
             choices!("align", "left", "left", "center", "right"),

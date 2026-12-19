@@ -1,6 +1,6 @@
 -- Local, read-only combat meter. Attribution is based on native modifier sources.
 local B,F=DTNEXT_BATTLE,DTNEXT_COMBAT_FEED
-local M={name='battle-stats',enabled=false,intervalMs=250,lost=0}
+local M={name='battle-stats',enabled=false,headEnabled=true,intervalMs=250,lost=0}
 local get,number=B.get,B.number
 local MAX_ROWS,MAX_WINDOW=256,1024
 local function finite(v) return type(v)=='number' and v==v and v~=math.huge and v~=-math.huge end
@@ -304,6 +304,13 @@ function M:modifier(logger,m,at)
   end
   s[field]=s[field]+n
   if not record(row[field],n,at) then s.missingTiming=s.missingTiming+1 end
+end
+function M:configure(options)
+  self.headEnabled=not options or options.statsHeadDps~=false
+  local s=self.battle
+  if not self.headEnabled and s and s.headMeters then
+    s.headMeters={};s.headCount=0
+  end
 end
 function M:enable()
   if self.enabled then return end
