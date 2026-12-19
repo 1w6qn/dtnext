@@ -23,6 +23,7 @@ mod modes;
 mod progress;
 mod rlv2_completion;
 mod sandbox_completion;
+mod shop_operator_completion;
 mod standard_completion;
 mod story_completion;
 mod special_operator_completion;
@@ -305,6 +306,10 @@ fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> 
         ) {
             inventory.insert(id, json!(MATERIAL_STOCK));
         }
+    }
+    if let Some(shop) = shop.filter(|_| inventory.contains_key("4006")) {
+        let red_currency = shop_operator_completion::starting_red_currency(shop, now, MATERIAL_STOCK);
+        inventory.insert("4006".to_owned(), json!(red_currency));
     }
     let (doctor_level, max_ap) = package
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)

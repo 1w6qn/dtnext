@@ -332,6 +332,19 @@ fn contract_progress<'a>(tiers: &'a [ContractTier], purchased: &Map<String, Valu
     (achieved, next, group)
 }
 
+/// The generated template qualifies by the same cumulative-spend rule as a live shop.
+pub(crate) fn next_contract_threshold(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> Option<i64> {
+    let tiers = contract_tiers(Some(package), now);
+    let purchases = char_purchase(state);
+    contract_progress(&tiers, &purchases).1.map(|tier| tier.unlock)
+}
+
+pub(crate) fn contract_price(package: Option<&Package>, threshold: i64) -> Option<i64> {
+    credit_rules(package).by_unlock_spend.get(&threshold.to_string()).copied()
+}
+
 /// 单个物资的折扣力度（0.5/0.75 主档，允许特价的物资约 3%/6% 概率 -99%/-95%）。
 fn discount(rng: &mut Rng, entry: &CreditEntry) -> f64 {
     let roll = rng.next();
