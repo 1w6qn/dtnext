@@ -5,9 +5,9 @@ use super::*;
 use crate::autochess::economy::Position;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Role { Front, Ranged, Support, Other }
+pub(super) enum Role { Front, Ranged, Support, Other }
 
-fn traits(package: &Package, season: &Value, squad: &Value, chess: &str) -> (Role, bool, Option<String>) {
+pub(super) fn traits(package: &Package, season: &Value, squad: &Value, chess: &str) -> (Role, bool, Option<String>) {
     let normal = season["chessNormalIdLookupDict"][chess].as_str().unwrap_or(chess);
     let configured = &season["charChessDataDict"][normal];
     let char_id = squad[normal]["charId"].as_str().or_else(|| configured["charId"].as_str());

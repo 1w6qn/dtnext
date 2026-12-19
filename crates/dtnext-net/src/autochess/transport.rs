@@ -159,6 +159,9 @@ impl Ticket<'_> {
         args["serverId"] = json!(self.join.server_id);
         args["serverToken"] = json!(self.join.server_token);
         args["command"] = json!(command);
+        // Observed on the loopback transport, never accepted from a packet.
+        args["nativeLocalCompanion"] =
+            json!(self.loopback && !self.cooperative && self.join.uid == "1");
         if command == "changePosition" {
             args["nativeLocalLayout"] = json!(self.loopback && !self.cooperative);
         }

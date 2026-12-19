@@ -49,6 +49,17 @@ struct RoundEditor {
     #[serde(default)]
     lineup: Vec<RoundUnit>,
     ai_plan: Option<AiPlan>,
+    companion: Option<CoBoard>,
+    #[serde(default)]
+    companion_available: bool,
+}
+
+#[derive(Deserialize)]
+struct CoBoard {
+    budget: i32,
+    cells: Vec<i32>,
+    assigned: Vec<i32>,
+    spent: i32,
 }
 
 #[derive(Deserialize)]
@@ -557,6 +568,33 @@ impl Desktop {
                     .child(div().text_sm().text_color(p.muted).child("只编辑当前暂离记录；断线重连后从游戏查看变更。不会推进回合或添加干员。"))
                     .child(div().flex().gap_2().children(buttons)),
             );
+            if edit.companion_available || edit.companion.is_some() {
+                let on = edit.companion.is_some();
+                let draft = Draft {
+                    activity: edit.activity.clone(), version: edit.version.clone(),
+                    field: "roundCompanion".into(),
+                    name: if on { "关闭本局规则队友，保留所有棋子".into() } else {
+                        "开启本局规则队友：每轮最多用2金币，只在自己的两个后排格放棋。不替你准备或提交战报。".into()
+                    },
+                    old: i64::from(on), value: Some(i64::from(!on)),
+                    round_revision: Some(edit.revision.clone()), bounds: (0, 1),
+                };
+                let mut panel = div().flex().flex_col().gap_2().p_2()
+                    .child(button("stronghold-companion",
+                        if on { "关闭本局规则队友" } else { "开启本局规则队友（本机单人共板）" },
+                        false, self.service.as_ref().is_some_and(|svc| svc.writable) && !self.tasks.busy())
+                        .on_click(cx.listener(move |ui, _, _, cx| {
+                            ui.saves.library.stronghold.draft = Some(draft.clone());
+                            cx.notify();
+                        })));
+                if let Some(agent) = &edit.companion {
+                    let cells = agent.cells.iter().map(|p| format!("({},{})", p >> 16, p & 0xffff))
+                        .collect::<Vec<_>>().join("、");
+                    panel = panel.child(format!("后排 {cells}：队友棋子 {}；本轮花费 {}/{} 金币",
+                        agent.assigned.len(), agent.spent, agent.budget));
+                }
+                output = output.child(panel);
+            }
             if let Some(plan) = &edit.ai_plan {
                 let revision = edit.revision.clone();
                 let visible = view.ai_preview_revision.as_deref() == Some(revision.as_str());
@@ -838,7 +876,7 @@ impl Desktop {
             .filter(|n| (draft.bounds.0..=draft.bounds.1).contains(n));
         let preview = if draft.field.starts_with("strategy:") {
             format!("解锁「{}」？不会补发奖励或增加通关次数。", draft.name)
-        } else if matches!(draft.field.as_str(), "roundSwap" | "roundAiPrepare") {
+        } else if matches!(draft.field.as_str(), "roundSwap" | "roundAiPrepare" | "roundCompanion") {
             draft.name.clone()
         } else if let Some(next) = draft.value {
             format!("{}：{} → {}", draft.name, draft.old, next)

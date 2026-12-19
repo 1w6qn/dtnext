@@ -224,6 +224,8 @@ pub struct PausedRoundValues {
     pub max_hp: i64,
     pub lineup: Vec<Value>,
     pub ai_plan: Option<Value>,
+    pub companion: Option<Value>,
+    pub companion_available: bool,
 }
 
 fn editable_round(
@@ -265,6 +267,9 @@ fn editable_round(
         round: run.round, revision: digest(&raw)?, coin, hp: run.hp,
         max_hp: base_hp.max(run.hp),
         lineup: run.economy.local_lineup(season, package), ai_plan: None,
+        companion: run.local_companion.as_ref().filter(|agent| agent.enabled)
+            .map(local_companion::Companion::view),
+        companion_available: local_companion::Companion::enable(&run, data).is_some(),
     };
     Ok((run, values))
 }
@@ -283,7 +288,7 @@ pub fn paused_round_values(
     uid: &str, activity: &str, now: i64,
 ) -> Result<PausedRoundValues, CoinEditError> {
     let (mut run, mut values) = editable_round(state, package, data, uid, activity, now)?;
-    if ai_used_this_round(state, &run) { return Ok(values); }
+    if values.companion.is_some() || ai_used_this_round(state, &run) { return Ok(values); }
     let season = data.season(activity, &run.version_id).ok_or(CoinEditError::WrongContent)?;
     run.refresh_solo_diy_bonds(package, data, season);
     values.ai_plan = serde_json::to_value(super::ai_teammate::prepare_plan(
@@ -302,8 +307,34 @@ pub fn edit_paused_round(
         || (field != "roundAiPrepare" && value == expected) {
         return Err(CoinEditError::Stale);
     }
+    if field == "roundCompanion" {
+        if value != 0 && value != 1 {
+            return Err(CoinEditError::InvalidCoin);
+        }
+        if i64::from(run.local_companion.as_ref().is_some_and(|agent| agent.enabled)) != expected {
+            return Err(CoinEditError::Stale);
+        }
+        if value == 1 {
+            let new = local_companion::Companion::enable(&run, data).ok_or(CoinEditError::UnsafePhase)?;
+            match &mut run.local_companion {
+                Some(prior) => prior.enabled = true,
+                None => run.local_companion = Some(new),
+            }
+        } else if let Some(prior) = &mut run.local_companion {
+            // Preserve the round receipt across a toggle, not its control of pieces.
+            prior.disable();
+        }
+        let mut staged = state.fork();
+        run.save(&mut staged).map_err(|_| CoinEditError::Missing)?;
+        staged.set_value(&["dnExt","autochess","lastLocalRoundEdit"], json!({
+            "activity":activity, "version":version, "round":run.round, "at":now,
+            "field":field, "before":expected, "after":value,
+        })).map_err(|_| CoinEditError::Missing)?;
+        *state = staged;
+        return Ok(());
+    }
     if field == "roundAiPrepare" {
-        if current.coin != expected || ai_used_this_round(state, &run) {
+        if run.local_companion.as_ref().is_some_and(|agent| agent.enabled) || current.coin != expected || ai_used_this_round(state, &run) {
             return Err(CoinEditError::Stale);
         }
         let season = data.season(activity, version).ok_or(CoinEditError::WrongContent)?;
@@ -611,6 +642,79 @@ fn local_round_editor_updates_only_paused_owned_round() {
     let resumed = socket_command(&mut test_apply, &package, &data, now, "resume", &args).unwrap();
     assert_eq!(resumed["phase"], "preparation");
     assert_eq!(resumed["economy"]["coin"], after);
+
+    let mut shared = state.fork();
+    let mut training = decode(&original).unwrap();
+    training.round = training.rounds.iter().find_map(|(&round, row)| row.boss_id.is_empty().then_some(round))
+        .expect("a normal round exists in the verified package");
+    let family = |chess: &str| season["chessNormalIdLookupDict"][chess].as_str().unwrap_or(chess).to_owned();
+    let player_families: BTreeSet<_> = training.economy.characters.values().map(|unit| family(&unit.chess_id)).collect();
+    let item = season["charChessDataDict"].as_object().unwrap().iter().find(|(id, row)| {
+        family(id) == **id && !player_families.contains(&family(id))
+            && row["identifier"].as_i64().is_some()
+            && season["charShopChessDatas"][id.as_str()]["chessLevel"] == 1
+    }).unwrap();
+    let existing = training.economy.characters.get(&201).unwrap().chess_id.clone();
+    training.economy.goods.insert(0, serde_json::from_value(json!({
+        "slotId":0,"chessId":existing,"chessIdentifier":0,"chessType":0,"price":1,"isFrozen":false,
+    })).unwrap());
+    training.economy.goods.insert(1, serde_json::from_value(json!({
+        "slotId":1,"chessId":item.0,"chessIdentifier":item.1["identifier"],"chessType":0,"price":1,"isFrozen":false,
+    })).unwrap());
+    training.resume_check = Some(ResumeCheck {
+        round: training.round, fingerprint:training.resume_fingerprint().unwrap(), unchanged:None,
+    });
+    training.save(&mut shared).unwrap();
+    let pin = paused_round_values(&mut shared, &package, &data, "1", activity, now).unwrap();
+    assert!(pin.companion.is_none() && pin.companion_available);
+    assert_eq!(edit_paused_round(&mut shared, &package, &data, "else", activity, version,
+        &pin.revision, "roundCompanion", 0, 1, now), Err(CoinEditError::Unauthorized));
+    edit_paused_round(&mut shared, &package, &data, "1", activity, version,
+        &pin.revision, "roundCompanion", 0, 1, now).unwrap();
+    let mut remote = shared.fork();
+    socket_command(&mut remote, &package, &data, now, "resume", &args).unwrap();
+    assert_eq!(remote.get_i64(&[ROOT[0],ROOT[1],ROOT[2],activity,"economy","coin"]), Some(10));
+    let mut local_args = args.clone();
+    local_args["nativeLocalCompanion"] = json!(true);
+    let resumed = socket_command(&mut shared, &package, &data, now, "resume", &local_args).unwrap();
+    assert_eq!(resumed["phase"], "preparation");
+    let coin = resumed["economy"]["coin"].as_i64().unwrap();
+    assert!((8..=9).contains(&coin), "{coin}");
+    let board = shared.get(&Run::path(activity)).unwrap();
+    let spent = board["localCompanion"]["spent"].as_i64().unwrap();
+    assert!((10 - coin..=2).contains(&spent));
+    assert_eq!(board["localCompanion"]["assigned"].as_array().unwrap().len(), 1);
+    assert_eq!(board["economy"]["positions"]["201"]["position"], board_cell);
+    assert_eq!(board["economy"]["positions"]["202"]["position"], bench_cell);
+    assert!(board["economy"]["goods"].get("0").is_some());
+    assert!(board["economy"]["goods"].get("1").is_none());
+    assert_eq!(board["bossRecord"], original["bossRecord"]);
+    socket_command(&mut shared, &package, &data, now, "tick", &local_args).unwrap();
+    assert_eq!(shared.get(&Run::path(activity)).unwrap(), board);
+    let owned = board["localCompanion"]["assigned"].as_array().unwrap()[0].as_i64().unwrap().to_string();
+    let mut rotated = board["economy"]["positions"][&owned].clone();
+    rotated["direction"] = json!(2);
+    let mut move_args = local_args.clone();
+    move_args["positions"] = json!([rotated]);
+    move_args["deployCount"] = json!(2);
+    socket_command(&mut shared, &package, &data, now, "changePosition", &move_args).unwrap();
+    let board = shared.get(&Run::path(activity)).unwrap();
+    assert!(board["localCompanion"]["assigned"].as_array().unwrap().is_empty());
+    assert_eq!(board["economy"]["positions"][&owned]["direction"], 2);
+    socket_command(&mut shared, &package, &data, now, "pause", &local_args).unwrap();
+    let pin = paused_round_values(&mut shared, &package, &data, "1", activity, now).unwrap();
+    assert!(pin.companion.is_some() && pin.ai_plan.is_none());
+    edit_paused_round(&mut shared, &package, &data, "1", activity, version,
+        &pin.revision, "roundCompanion", 1, 0, now).unwrap();
+    let disabled = shared.get(&Run::path(activity)).unwrap();
+    assert_eq!(disabled["localCompanion"]["enabled"], false);
+    assert!(disabled["localCompanion"]["assigned"].as_array().unwrap().is_empty());
+    assert_eq!(disabled["economy"], board["economy"]);
+    let pin = paused_round_values(&mut shared, &package, &data, "1", activity, now).unwrap();
+    edit_paused_round(&mut shared, &package, &data, "1", activity, version,
+        &pin.revision, "roundCompanion", 0, 1, now).unwrap();
+    let resumed = socket_command(&mut shared, &package, &data, now, "resume", &local_args).unwrap();
+    assert_eq!(resumed["economy"]["coin"], coin);
     assert_eq!(state.get(&Run::path(activity)).unwrap(), original);
     let picked = actions.iter().find(|a| a["action"] == "changePosition").unwrap()
         ["args"]["positions"].as_array().unwrap().last().unwrap()["position"].as_i64().unwrap() as i32;
