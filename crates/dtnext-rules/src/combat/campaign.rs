@@ -210,47 +210,6 @@ pub fn campaign_budget(state: &mut PlayerState, package: &Package, now: i64) -> 
     budget(&root_value(state), package, now)
 }
 
-/// Read-only benchmark targets for the opened stage categories. The weekly
-/// ceiling is a target, never a claim or a credit to the ordinary fee ledger.
-pub fn managed_campaign_presets(
-    state: &PlayerState, package: &Package, now: i64,
-) -> Result<Value, RuleError> {
-    let mut view = state.fork();
-    if !crate::is_managed_maxed_sandbox(&mut view) { return Ok(Value::Null); }
-    let mut root = root_value(&mut view);
-    let (earned, ceiling, remaining) = budget(&root, package, now);
-    refresh_root(&mut root, package, now, return_training_window(&mut view, package, now))?;
-    let open = &root["open"];
-    let mut ids = std::collections::BTreeSet::new();
-    for kind in ["permanent", "training"] {
-        for id in open[kind].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            ids.insert(id);
-        }
-    }
-    if let Some(id) = open["rotate"].as_str() { ids.insert(id); }
-    let mut stages = Vec::new();
-    for id in ids {
-        let Ok(kind) = stage_kind(&root, package, now, id) else { continue };
-        if check_campaign_unlock(&mut view, package, kind, id).is_err() { continue; }
-        let display = match kind {
-            CampaignStageKind::Permanent => "permanent",
-            CampaignStageKind::Rotate => "currentRotation",
-            CampaignStageKind::Training => "historicalTraining",
-        };
-        let gains = gain_ladders(package, id, kind)?.into_iter().map(|gain| json!({
-            "kills":gain.kill_cnt, "weeklyOrundumAtThreshold":gain.diamond_shd,
-        })).collect::<Vec<_>>();
-        let breaks = ladders(package, id)?.into_iter().map(|ladder| json!({
-            "kills":ladder.kill_cnt, "weeklyCeilingIncreaseIfClaimed":ladder.fee_add,
-        })).collect::<Vec<_>>();
-        let stage = json!({"stageId":id,"kind":display,"presetKills":campaign_max_kills(package,id)?,
-            "storedBestKills":instance_max_kills(&root,id),"weeklyGains":gains,"oneTimeThresholds":breaks});
-        stages.push(stage);
-    }
-    Ok(json!({"kind":"managed-preset","awardsGranted":false,"earnedThisWeek":earned,
-        "weeklyCeiling":ceiling,"weeklyTarget":ceiling,"remainingToEarn":remaining,"stages":stages}))
-}
-
 fn ensure_week(root: &mut Value, package: &Package, now: i64) {
     let (current, total, _) = budget(root, package, now);
     object_mut(root, "instances");

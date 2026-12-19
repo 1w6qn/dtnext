@@ -19,9 +19,7 @@ impl PlayerWorker {
     ) -> ShardReply {
         // pushFlags.status 仍只由登录/周期规则推进，不在响应缓存路径改写。
         let version = self.player.version();
-        let mut preset = self.managed_progress_wire_view(ts);
-        let has_preset = preset.is_some();
-        if push.is_none() && !has_preset {
+        if push.is_none() {
             if let Some(cache) = self.cache.as_mut().filter(|cache| cache.matches_user(&self.player)) {
                 if cache.ts != ts && accept_gzip {
                     if let Some(slot) = cache.compressed.as_ref()
@@ -42,12 +40,7 @@ impl PlayerWorker {
         let mut body = Vec::with_capacity(self.player.user_size_hint() + 96);
         body.extend_from_slice(sync_prefix(ts).as_bytes());
         let prefix_len = body.len();
-        if let Some(view) = preset.as_mut() {
-            if let Some(medals) = dtnext_rules::social_profile::own_medal_boards_for_wire(&mut self.player) {
-                let _ = view.set_value(&["social", "medalBoardList"], medals);
-            }
-            view.write_client_user_into(&mut body);
-        } else if let Some(mut view) = self.own_medal_boards_wire_view() {
+        if let Some(mut view) = self.own_medal_boards_wire_view() {
             view.write_client_user_into(&mut body);
         } else {
             self.player.write_client_user_into(&mut body);
@@ -59,7 +52,7 @@ impl PlayerWorker {
         body.extend_from_slice(b",\"playerDataDelta\":{\"modified\":{},\"deleted\":{}}}");
         self.player.clear_dirty();
         let reply = ShardReply::plain(body);
-        if push.is_none() && !has_preset {
+        if push.is_none() {
             let entry = self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, prefix_len);
             self.cache_response(entry, false);
         } else {
@@ -125,15 +118,7 @@ impl PlayerWorker {
     }
 
     pub(crate) fn sync_status_reply(&mut self, ts: i64, push: Option<&[u8]>, project_friend_assist: bool) -> ShardReply {
-        let part = if let Some(mut view) = self.managed_progress_wire_view(ts) {
-            let data = if project_friend_assist {
-                view.take_delta_fields(&[&["social", "assistCharList"]])
-            } else {
-                view.take_delta_fields(&[])
-            };
-            self.player.clear_dirty();
-            data
-        } else if project_friend_assist {
+        let part = if project_friend_assist {
             self.take_delta_part_with_forced(&[&["social", "assistCharList"]])
         } else {
             self.take_delta_part()

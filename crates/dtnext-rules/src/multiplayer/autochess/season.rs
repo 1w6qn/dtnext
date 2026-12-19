@@ -379,55 +379,6 @@ fn regulation_band_requirement(id: &str) -> Option<(i64, BandRequirement)> {
     })
 }
 
-/// The same threshold used by normal strategy progress. This does not
-/// write a win, a completed match, a shop balance or a reward receipt.
-pub(crate) fn regulation_band_progress_target(id: &str) -> Option<i64> {
-    regulation_band_requirement(id).map(|(target, _)| target)
-}
-
-/// Produces a native sync-only view. The original keeps the actual
-/// match and reward records, including observed strategy progress.
-pub fn managed_band_progress_wire_view(
-    state: &mut PlayerState, package: &Package, now: i64,
-) -> Option<PlayerState> {
-    if !crate::is_managed_maxed_sandbox(state) {
-        return None;
-    }
-    let source = ["dnExt", "versionTest", "advanced", "stronghold", &package.content_hash];
-    if !state.contains(&source) {
-        return None;
-    }
-    let data = package.cached_projection(|| AutoChessData::load(package));
-    let data = data.as_ref().as_ref().filter(|data| !data.is_legacy())?;
-    let (activity, version) = data.active_version(now)?;
-    if state.contains(&["dnExt", "autochess", "runs", activity])
-        || state.get_str(&["autochessPerm", "seasons", activity, "versionId"]).as_deref() != Some(version)
-    {
-        return None;
-    }
-    let active = data.season(activity, version)?.get("bandDataListDict")?.as_object()?;
-    let preset = state.get(&[source[0], source[1], source[2], source[3], source[4], activity, version])?;
-    let mut result = state.fork();
-    let mut changed = false;
-    for (id, entry) in preset.as_object()? {
-        if !active.contains_key(id) || entry["kind"] != "managedPreviewFloor"
-            || state.get_i64(&["autochessPerm", "band", id]).unwrap_or(0) < 1
-        {
-            continue;
-        }
-        let Some(target) = regulation_band_progress_target(id).filter(|&n|
-            n > 0 && entry["target"].as_i64() == Some(n)) else { continue };
-        let path = ["autochessPerm", "seasons", activity, "band", id, "progress"];
-        let Some(progress) = state.get(&path).filter(Value::is_object) else { continue };
-        if progress["value"].as_i64().is_some_and(|v| v >= 0 && v < target)
-            && progress["target"].as_i64() == Some(target)
-        {
-            changed |= result.set_i64(&[path[0], path[1], path[2], path[3], path[4], path[5], "value"], target).ok()?;
-        }
-    }
-    changed.then_some(result)
-}
-
 fn wins(modes: &Value, condition: BandRequirement) -> i64 {
     let stored = |row: &Value| row["completeCnt"].as_i64().unwrap_or_default().max(0);
     match condition {

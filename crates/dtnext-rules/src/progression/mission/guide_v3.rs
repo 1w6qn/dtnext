@@ -274,9 +274,6 @@ pub(super) fn refresh(
     package: &Package,
     now: i64,
 ) -> Result<usize, RuleError> {
-    if crate::is_managed_maxed_sandbox(state) {
-        return Ok(0);
-    }
     let Some(data) = v3::available_data(state, package, now) else {
         return Ok(0);
     };

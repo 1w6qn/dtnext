@@ -5,7 +5,6 @@ mod building;
 mod operators;
 mod progression;
 mod sync;
-mod wire_preset;
 
 
 
