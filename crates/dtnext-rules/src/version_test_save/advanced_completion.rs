@@ -265,25 +265,18 @@ fn seed_integrated_strategies(
             .records("Difficulties")
             .filter(|row| enrolled(&releases, row.str("EnrollId"), now))
         {
-            let Some(mode @ ("NORMAL" | "EASY" | "MONTH_TEAM" | "CHALLENGE")) = row
+            let Some(mode @ "NORMAL") = row
                 .i64("ModeDifficulty")
                 .and_then(|id| package.enum_name("enum__Torappu_RoguelikeTopicMode", id))
             else {
                 continue;
             };
-            let Some(grade) = row.i64("Grade").filter(|grade| *grade >= 0) else {
+            let grade = row.i64("Grade").unwrap_or_default();
+            if grade < 0 {
                 continue;
-            };
+            }
             seed_open(&mut outer["collect"]["mode"][mode], 1);
-            let unlocked = if matches!(mode, "NORMAL" | "EASY") {
-                2
-            } else {
-                1
-            };
-            seed_open(
-                &mut outer["collect"]["modeGrade"][mode][grade.to_string()],
-                unlocked,
-            );
+            seed_open(&mut outer["collect"]["modeGrade"][mode][grade.to_string()], 2);
         }
         seed_development(
             &mut outer["buff"]["unlocked"],
