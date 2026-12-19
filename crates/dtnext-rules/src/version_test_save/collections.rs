@@ -292,6 +292,24 @@ fn seed_enemy_handbook(state: &mut PlayerState, package: &Package) -> Result<(),
     Ok(())
 }
 
+
+fn settle_team_collection_rewards(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    use crate::account::checkin::{HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER, team_collection_reward};
+
+    let mut ids = package.keys(HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER).unwrap_or_default();
+    ids.sort_unstable();
+    for id in ids {
+        // The ordinary rule counts only actual roster favor and writes an
+        // ordinary claim receipt only after successfully granting the reward.
+        team_collection_reward(state, package, now, &id)?;
+    }
+    Ok(())
+}
+
 pub(super) fn seed_standard_entitlements(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<(), RuleError> {
@@ -302,7 +320,8 @@ pub(super) fn seed_standard_entitlements(
     seed_operator_archives(state, package, now, &owned)?;
     complete_furniture(state, package)?;
     seed_enemy_handbook(state, package)?;
-    complete_display(state, package, now)
+    complete_display(state, package, now)?;
+    settle_team_collection_rewards(state, package, now)
 }
 
 #[cfg(test)]
@@ -311,7 +330,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with the real CN 2.8.01 e79 data"]
-    fn maxed_template_settles_eligible_gallery_rewards_once() {
+    fn maxed_template_settles_eligible_collection_rewards_once() {
         let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("real e79 package");
         let package = Package::open(path).unwrap();
         let now = 1_797_650_000;
@@ -323,9 +342,13 @@ mod tests {
         assert!(!collected.is_empty());
         assert_ne!(beginner.get(&["gallery", "firstRewards"]), Some(json!(true)));
         assert!(beginner.object_keys(&["gallery", "collectionRewards"]).unwrap_or_default().is_empty());
+        let team = full.object_keys(&["collectionReward", "team"]).unwrap();
+        assert!(!team.is_empty());
+        assert!(beginner.object_keys(&["collectionReward", "team"]).unwrap_or_default().is_empty());
         let before = full.storage_bytes();
         settle_gallery_rewards(&mut full, &package, root, now).unwrap();
+        settle_team_collection_rewards(&mut full, &package, now).unwrap();
         assert_eq!(full.storage_bytes(), before);
-        println!("native gallery mission rewards: {}", collected.len());
+        println!("native collection rewards: gallery={} team={}", collected.len(), team.len());
     }
 }
