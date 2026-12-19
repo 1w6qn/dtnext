@@ -153,7 +153,8 @@ pub(super) fn seed(
                 )?;
                 out.credit_contracts += 1;
             }
-            let Some(threshold) = credit_shop::next_contract_threshold(&mut draft, package, time)
+            let Some((threshold, reserve)) =
+                credit_shop::contract_spend_plan(&mut draft, package, time)
             else {
                 // Today's sold-out row remains native until the next daily refresh.
                 credit_shop::refresh_daily(&mut draft, now)?;
@@ -174,7 +175,6 @@ pub(super) fn seed(
                 }
                 let wallet = draft.get_i64(&["status", "socialPoint"]).unwrap_or(0);
                 // Keep enough credit for the actual contract.
-                let reserve = credit_shop::contract_price(Some(package), threshold).unwrap_or(0);
                 let Some((id, _)) = goods
                     .iter()
                     .filter_map(|good| {
@@ -320,13 +320,17 @@ mod tests {
         let credit = state.get(&["shop", "SOCIAL", "charPurchase"]).unwrap();
         eprintln!(
             "contract stock completion: {credit}, next threshold: {:?}, wallet: {:?}",
-            credit_shop::next_contract_threshold(&mut state, &package, now),
+            credit_shop::contract_spend_plan(&mut state, &package, now),
             state.get_i64(&["status", "socialPoint"])
         );
         assert!(
             credit["char_198_blackd"]
                 .as_i64()
                 .is_some_and(|count| count > 0)
+        );
+        assert_eq!(
+            credit_shop::contract_spend_plan(&mut state, &package, now),
+            None
         );
         let snapshot = state.to_bytes();
         assert_eq!(

@@ -332,17 +332,26 @@ fn contract_progress<'a>(tiers: &'a [ContractTier], purchased: &Map<String, Valu
     (achieved, next, group)
 }
 
-/// The generated template qualifies by the same cumulative-spend rule as a live shop.
-pub(crate) fn next_contract_threshold(
+/// Preview only. Shop purchases remain one per day; spend for the two
+/// upcoming gates can be accumulated across earlier ordinary shelves.
+pub(crate) fn contract_spend_plan(
     state: &mut PlayerState, package: &Package, now: i64,
-) -> Option<i64> {
+) -> Option<(i64, i64)> {
     let tiers = contract_tiers(Some(package), now);
-    let purchases = char_purchase(state);
-    contract_progress(&tiers, &purchases).1.map(|tier| tier.unlock)
-}
-
-pub(crate) fn contract_price(package: Option<&Package>, threshold: i64) -> Option<i64> {
-    credit_rules(package).by_unlock_spend.get(&threshold.to_string()).copied()
+    let mut purchases = char_purchase(state);
+    let rules = credit_rules(Some(package));
+    let (_, next, _) = contract_progress(&tiers, &purchases);
+    let next = next?;
+    let first_price = rules.by_unlock_spend.get(&next.unlock.to_string())?;
+    let count = count_owned(&purchases, &next.char_id).saturating_add(1);
+    purchases.insert(next.char_id.clone(), json!(count));
+    let (_, following, _) = contract_progress(&tiers, &purchases);
+    if let Some(following) = following {
+        let reserve = rules.by_unlock_spend.get(&following.unlock.to_string()).copied().unwrap_or(0);
+        Some((next.unlock.max(following.unlock), first_price.saturating_add(reserve)))
+    } else {
+        Some((next.unlock, *first_price))
+    }
 }
 
 /// 单个物资的折扣力度（0.5/0.75 主档，允许特价的物资约 3%/6% 概率 -99%/-95%）。
