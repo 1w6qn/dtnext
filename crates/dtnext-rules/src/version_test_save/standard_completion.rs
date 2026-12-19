@@ -47,6 +47,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
 
     settle_standard_missions(&mut draft, package, now)?;
     settle_welcome_milestones(&mut draft, package, now)?;
+    settle_open_activity_missions(&mut draft, package, now)?;
 
     *state = draft;
     Ok(())
@@ -221,5 +222,60 @@ fn settle_welcome_milestones(
     };
     let levels: Vec<_> = items.records().filter_map(|row| row.i64("Level")).collect();
     v3::milestone_reward(state, package, now, &levels)?;
+    Ok(())
+}
+
+fn settle_open_activity_missions(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    use dtnext_rules_core::mission::{ActivityClaim, activity_definitions};
+
+    let mut editions: std::collections::BTreeSet<&str> =
+        crate::act9d0::active_ids(package, now, true).collect();
+    if let Some(id) = crate::act38side::edition_at(package, now, true) {
+        editions.insert(id);
+    }
+    if let Some(id) = crate::act46side::edition_at(package, now, true) {
+        editions.insert(id);
+    }
+    if crate::default_activity::rewarding(package, now) {
+        editions.insert(crate::default_activity::ID);
+    }
+    if crate::mainline_bp::active(package, now) {
+        editions.insert(crate::mainline_bp::ID);
+    }
+
+    for edition in editions {
+        let definitions: Vec<_> = activity_definitions(package, edition, false).collect();
+        for _ in 0..=definitions.len() {
+            let mut changed = false;
+            for meta in &definitions {
+                if state.get_i64(&["mission", "missions", &meta.ty, &meta.id, "state"])
+                    != Some(MISSION_STATE_ACTIVE)
+                    || !progress_full(state, meta)
+                {
+                    continue;
+                }
+                let mut grant = state.fork();
+                if mission::confirm_activity_missions(
+                    &mut grant,
+                    package,
+                    now,
+                    edition,
+                    ActivityClaim::Single(&meta.id),
+                )?
+                .changed
+                {
+                    *state = grant;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
     Ok(())
 }
