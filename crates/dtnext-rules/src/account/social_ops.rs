@@ -80,8 +80,22 @@ pub fn set_assist_char_list(
             rarity_limit.len()
         )));
     }
-    let known_width = friend_assist_write_width(state, package);
-    let unlocked = known_width.unwrap_or_else(|| crate::meeting_board::unlocked_assist_slots(state));
+    let path = &["social", "assistCharList"];
+    let prior = state.get(path);
+    if state.get(&["social"]).is_some_and(|v| !v.is_object())
+        || prior.as_ref().is_some_and(|v| !v.as_array().is_some_and(|entries| {
+            entries.iter().all(|entry| entry.is_null() || entry.get("charInstId")
+                .and_then(Value::as_i64).is_some_and(|id| id > 0))
+        }))
+    {
+        return Err(RuleError::bad_request("invalid stored friend assist list"));
+    }
+    let Some(unlocked) = friend_assist_write_width(state, package) else {
+        if prior.as_ref().and_then(Value::as_array).is_some_and(|old| old == assist_char_list) {
+            return Ok(AssistOutcome { count: assist_char_list.iter().filter(|v| !v.is_null()).count() });
+        }
+        return Err(RuleError::bad_request("missing friend assist slot resource data"));
+    };
     let mut seen: HashSet<i64> = HashSet::with_capacity(assist_char_list.len());
     for (slot, entry) in assist_char_list.iter().enumerate() {
         // 原生列表按槽位读取；删除助战不能压缩后续槽位、绕过第一槽稀有度限制。
@@ -125,15 +139,6 @@ pub fn set_assist_char_list(
             }
         }
     }
-    let path = &["social", "assistCharList"];
-    if known_width.is_none() {
-        state.set_value(path, Value::Array(assist_char_list.to_vec()))?;
-        if let Some(package) = package {
-            state.assist_list_changed(package)?;
-        }
-        return Ok(AssistOutcome { count: seen.len() });
-    }
-    let prior = state.get(path);
     let old = prior.as_ref().and_then(Value::as_array);
     if old.into_iter().flatten().skip(unlocked).any(|entry| {
         entry.get("charInstId").and_then(Value::as_i64).is_some_and(|id| seen.contains(&id))
@@ -148,9 +153,6 @@ pub fn set_assist_char_list(
             old.and_then(|v| v.get(i)).cloned().unwrap_or(Value::Null)
         }
     }).collect::<Vec<_>>();
-    if prior.as_ref().is_some_and(|v| !v.is_array()) {
-        return Err(RuleError::bad_request("invalid stored friend assist list"));
-    }
     let next = Value::Array(entries);
     if prior.as_ref() == Some(&next) || (prior.is_none() && width == 0) {
         return Ok(AssistOutcome { count: seen.len() });
@@ -674,4 +676,16 @@ fn friend_assist_empty_width_tracks_completed_meeting() {
     assert!(!initialize_friend_assist_slots(&mut old, package).unwrap());
     set_assist_char_list(&mut old, package, &[]).unwrap();
     assert_eq!(old.get(PATH), Some(json!([null,null,existing])));
+    old.take_delta_json();
+    let snapshot = old.snapshot_partitions(true);
+    assert!(set_assist_char_list(&mut old, None, &[Value::Null, Value::Null, existing.clone()]).is_ok());
+    assert!(set_assist_char_list(&mut old, None, &[]).is_err());
+    assert!(set_assist_char_list(&mut old, None, &[existing]).is_err());
+    assert!(old.take_delta_json().is_none());
+    assert_eq!(old.snapshot_partitions(true), snapshot);
+    for malformed in [json!({"assistCharList":[false]}), json!({"assistCharList":null})] {
+        old.set_value(&["social"], malformed.clone()).unwrap();
+        assert!(set_assist_char_list(&mut old, package, &[]).is_err());
+        assert_eq!(old.get(&["social"]), Some(malformed));
+    }
 }
