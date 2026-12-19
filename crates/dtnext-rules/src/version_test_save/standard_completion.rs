@@ -24,7 +24,7 @@ pub(super) fn seed(
     let mut draft = state.fork();
 
     settle_welcome_check_in(&mut draft, package, now)?;
-    super::base_entitlements::seed(&mut draft, package, now)?;
+    let settled_credit = super::base_entitlements::seed(&mut draft, package, now)?;
     // Use the same server day, registration cohort, and availability windows
     // as first login. In particular, daily refresh can open today's check-in,
     // and the monthly path only claims elapsed, registered days.
@@ -52,12 +52,12 @@ pub(super) fn seed(
     missions::refresh_firework_missions(&mut draft, package, now)?;
     missions::refresh_act46side_missions(&mut draft, package, now)?;
 
-    settle_standard_missions(&mut draft, package, now, false)?;
+    settle_standard_missions(&mut draft, package, now, false, 0)?;
     run_needed_public_recruitments(&mut draft, package, now)?;
-    settle_standard_missions(&mut draft, package, now, true)?;
+    settle_standard_missions(&mut draft, package, now, true, settled_credit)?;
     if let Some(shop) = shop {
         settle_welcome_voucher_exchange(&mut draft, package, shop, now)?;
-        settle_standard_missions(&mut draft, package, now, true)?;
+        settle_standard_missions(&mut draft, package, now, true, settled_credit)?;
     }
     settle_welcome_milestones(&mut draft, package, now)?;
     settle_open_activity_missions(&mut draft, package, now)?;
@@ -145,6 +145,7 @@ fn settle_standard_missions(
     package: &Package,
     now: i64,
     initialize_counters: bool,
+    settled_credit: i64,
 ) -> Result<(), RuleError> {
     const BUCKETS: &[&str] = &[
         "GUIDE", "GUIDE_V3", "MAIN", "SUB", "DAILY", "WEEKLY", "RETRO",
@@ -178,7 +179,7 @@ fn settle_standard_missions(
                         .as_ref()
                         .filter(|meta| counter_window_open(package, meta, now))
                     {
-                        seed_private_counter(state, package, meta, now)?;
+                        seed_private_counter(state, package, meta, now, settled_credit)?;
                     }
                 }
                 let ready = state.get_i64(&[scope[0], scope[1], scope[2], scope[3], "state"])
@@ -287,7 +288,7 @@ fn settle_open_activity_missions(
         for _ in 0..=definitions.len() {
             let mut changed = false;
             for meta in &definitions {
-                seed_private_counter(state, package, meta, now)?;
+                seed_private_counter(state, package, meta, now, 0)?;
                 if state.get_i64(&["mission", "missions", &meta.ty, &meta.id, "state"])
                     != Some(MISSION_STATE_ACTIVE)
                     || !progress_full(state, meta)
@@ -423,7 +424,7 @@ fn run_needed_public_recruitments(
             *state = recruit;
             count += 1;
         }
-        settle_standard_missions(state, package, now, false)?;
+        settle_standard_missions(state, package, now, false, 0)?;
     }
     Ok(())
 }
@@ -454,6 +455,7 @@ fn seed_private_counter(
     package: &Package,
     meta: &dtnext_rules_core::mission::MissionDef,
     now: i64,
+    settled_credit: i64,
 ) -> Result<(), RuleError> {
     use dtnext_rules_core::mission::{MissionTarget, conditions_met, set_node, target_of};
 
@@ -495,6 +497,11 @@ fn seed_private_counter(
         ("CompleteStageAnyType" | "EnemyKillInAnyStage" | "StageWithAssistChar", _) => periodic,
         ("StageWithEnemyKill", _) => periodic && meta.param.len() == 2,
         ("BattleWithEnemyKill", "0") => campaign_kills.is_some(),
+        // This permanent task observes actual scenario income, not the
+        // template's starting credit wallet or another cycle's counters.
+        ("ReceiveSocialPoint", "0") if meta.ty == "SUB" => {
+            settled_credit > 0 && settled_credit >= target_of(meta)
+        }
         ("VisitBuilding", "0")
         | ("BuyShopItem", "0" | "1" | "3")
         | ("ReceiveSocialPoint", "0" | "1") => periodic,
