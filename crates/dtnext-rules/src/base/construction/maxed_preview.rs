@@ -139,16 +139,16 @@ pub fn preview_managed_base_office_and_meeting(
                         report.blocker = Some("同版满配布局没有可验证的办公室位置".into());
                         return Ok(report);
                     };
-                    let valid = |id: &str| report.office_slot_choices.iter().any(|v| v == id);
                     let reserved = |id: &str| {
                         standard.iter().any(|(kind, slot)| *kind != "HIRE" && slot == id)
                     };
-                    let selected = if let Some(selected) = office_slot {
-                        (valid(selected) && !reserved(selected)).then_some(selected)
-                    } else if valid(standard_office) {
-                        Some(standard_office)
+                    let mut available = report.office_slot_choices.iter().map(String::as_str)
+                        .filter(|id| !reserved(id));
+                    let selected = if let Some(requested) = office_slot {
+                        available.find(|id| *id == requested)
                     } else {
-                        report.office_slot_choices.iter().map(String::as_str).find(|id| !reserved(id))
+                        available.clone().find(|id| *id == standard_office)
+                            .or_else(|| available.next())
                     };
                     let Some(selected) = selected else {
                         report.blocker = Some("No compatible office slot outside the occupied or otherwise reserved layout".into());
