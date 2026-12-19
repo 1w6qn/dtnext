@@ -112,6 +112,17 @@ impl ShardWorker {
                 dtnext_rules::refresh_ap_clock(state, package, ts)?;
             }
             dtnext_rules::clue::refresh_received_clue_day(state, ts)?;
+            // An already-open client may return home before a full login.
+            // Reconcile the same completed-room slots in its normal status delta.
+            let project_friend_assist = if matches!(kind, AccountSync::Status) {
+                dtnext_rules::initialize_friend_assist_slots(state, package)?;
+                let contract = package
+                    .and_then(|p| p.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
+                    .and_then(|row| row.list("FriendAssistRarityLimit"))
+                    .filter(|list| (0..list.len()).all(|i| list.i64(i).is_some()))
+                    .map_or(0, |list| list.len());
+                should_project_friend_assist(state, contract)
+            } else { false };
             let mut messages = Vec::new();
             if matches!(kind, AccountSync::Data { .. }) {
                 dtnext_rules::settings::initialize_building_assist_slots(state)?;
@@ -160,7 +171,7 @@ impl ShardWorker {
             let push = push.as_deref();
             Ok(match kind {
                 AccountSync::Data { accept_gzip, .. } => player.sync_data_response(ts, accept_gzip, push),
-                AccountSync::Status => player.sync_status_reply(ts, push),
+                AccountSync::Status => player.sync_status_reply(ts, push, project_friend_assist),
                 AccountSync::Push => player.sync_push_message_reply(ts, push),
             })
         })
@@ -184,4 +195,43 @@ fn collect_account_push(
     messages.extend(building);
     messages.extend(tower);
     Ok(())
+}
+
+fn should_project_friend_assist(state: &mut PlayerState, contract: usize) -> bool {
+    let completed = dtnext_rules::meeting_board::completed_friend_assist_slots(state).min(contract);
+    completed > 0 && state.get(&["social", "assistCharList"]).is_some_and(|value| {
+        value.as_array().is_some_and(|entries| {
+            entries.len() == completed && entries.iter().all(|v| {
+                v.is_null() || v.get("charInstId").and_then(Value::as_i64).is_some_and(|id| id > 0)
+            })
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_assist_projection_respects_completed_level_and_preserves_assigned_slots() {
+        let mut player = PlayerState::default_minimal();
+        let roster = json!([{"charInstId": 7, "skillIndex": 1}, null, null]);
+        player.set_value(&["social", "assistCharList"], roster.clone()).unwrap();
+        assert!(!should_project_friend_assist(&mut player, 3));
+        player.set_value(&["building", "roomSlots"], json!({
+            "test": {"roomId":"MEETING", "state":1, "level":3}
+        })).unwrap();
+        assert!(!should_project_friend_assist(&mut player, 3));
+        player.set_value(&["building", "roomSlots"], json!({
+            "test": {"roomId":"MEETING", "state":2, "level":3}
+        })).unwrap();
+        let _ = player.take_delta_fields(&[]);
+        assert!(!should_project_friend_assist(&mut player, 0));
+        assert!(!should_project_friend_assist(&mut player, 2));
+        assert!(should_project_friend_assist(&mut player, 3));
+        let delta = player.take_delta_json_with_forced(&[&["social", "assistCharList"]]).unwrap();
+        let delta: Value = serde_json::from_str(&delta).unwrap();
+        assert_eq!(delta["playerDataDelta"]["modified"]["social"]["assistCharList"], roster);
+        assert_eq!(player.get(&["social", "assistCharList"]), Some(roster));
+    }
 }

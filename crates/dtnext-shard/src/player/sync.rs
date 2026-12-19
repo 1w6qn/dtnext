@@ -117,8 +117,12 @@ impl PlayerWorker {
         }
     }
 
-    pub(crate) fn sync_status_reply(&mut self, ts: i64, push: Option<&[u8]>) -> ShardReply {
-        let part = self.take_delta_part();
+    pub(crate) fn sync_status_reply(&mut self, ts: i64, push: Option<&[u8]>, project_friend_assist: bool) -> ShardReply {
+        let part = if project_friend_assist {
+            self.take_delta_part_with_forced(&[&["social", "assistCharList"]])
+        } else {
+            self.take_delta_part()
+        };
         ShardReply::plain(response::sync_status_body(ts, b"{}", push, part.as_bytes()))
     }
 
