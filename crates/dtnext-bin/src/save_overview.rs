@@ -342,7 +342,7 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
 
 // Report raw standard-partition progress for this in-memory template, without
 // materializing a player database or producing a separate template file.
-fn template_progress(seed: &Value) -> Value {
+fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
     let object_size = |pointer: &str| {
         seed.pointer(pointer).and_then(Value::as_object).map(|rows| rows.len())
     };
@@ -358,9 +358,20 @@ fn template_progress(seed: &Value) -> Value {
         counts
     };
     let mut missions = serde_json::Map::new();
+    let mut pending = BTreeMap::new();
     if let Some(groups) = seed.pointer("/mission/missions").and_then(Value::as_object) {
         for (kind, records) in groups {
             missions.insert(kind.clone(), json!(states(records, "state")));
+            if matches!(kind.as_str(), "GUIDE_V3" | "MAIN" | "SUB" | "DAILY" | "WEEKLY" | "ACTIVITY") {
+                let rows = records.as_object().into_iter().flatten()
+                    .filter(|(_, row)| row["state"].as_i64() == Some(2))
+                    .map(|(id, row)| {
+                        let def = package.record("mission_table", "Missions", id);
+                        let template = def.as_ref().and_then(|def| def.str("Template"));
+                        json!({"id": id, "template": template, "progress": row["progress"]})
+                    }).collect::<Vec<_>>();
+                pending.insert(kind.clone(), rows);
+            }
         }
     }
     let welcome = seed.pointer("/openServerV3/checkIn/history").and_then(Value::as_array);
@@ -401,6 +412,7 @@ fn template_progress(seed: &Value) -> Value {
         "medalsRewardsSettled": positive_times("rts"),
         "stageStates": states(&seed["dungeon"]["stages"], "state"),
         "missionsByKindAndState": missions,
+        "openUnsettledMissions": pending,
         "welcomeSignInDays": welcome.map(|days| days.len()),
         "welcomeSignInSettled": welcome.map(|days| days.iter().filter(|status| status.as_i64() == Some(0)).count()),
         "campaignRecordedStages": object_size("/campaignsV2/instances"),
@@ -425,7 +437,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     overview["journey"] = dtnext_rules::battle::journey::project(
         &seed["status"], Some(&seed["dungeon"]), Some(&seed["dnExt"]), None,
     );
-    overview["templateProgress"] = template_progress(&seed);
+    overview["templateProgress"] = template_progress(&seed, &package);
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
     overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], Some(&package));
