@@ -13,6 +13,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod maxed_base;
+
 const LIMIT: usize = 8 * 1024 * 1024;
 const STAMP: &str = "desktop-commit.json";
 const DB: &str = "state/logs/shard-0/state.redb";
@@ -291,6 +293,11 @@ pub(super) fn run(request: &str) -> Result<()> {
                 .is_some_and(|p| p.ends_with("run/native-gpui/service/shared")),
         "仅允许在当前桌面档位执行"
     );
+    if args["action"] == "preview-maxed-base" {
+        let preview = maxed_base::preview(&work, slot, &args)?;
+        println!("{}", json!({"schema":1,"slot":slot,"action":"preview-maxed-base","managedBase":preview}));
+        return Ok(());
+    }
     let _window = lease(&work, "launcher.lock")?;
     let _host = lease(&work, "host.lock")?;
     let db = work.join(if args["maxed"] == true { MAXED_DB } else { DB });
