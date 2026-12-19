@@ -206,6 +206,39 @@ fn native_zone<'a>(package: &'a Package, stage: &str) -> Option<(&'a str, &'a st
         .then_some((id, suffix, config))
 }
 
+/// Personal managed progress slate for authentic live editions. It deliberately
+/// carries timestamps, existing progress and targets separately, never rewards.
+pub fn managed_activity_presets(state: &PlayerState, package: &Package, now: i64) -> Value {
+    let mut view = state.fork();
+    if !crate::is_managed_maxed_sandbox(&mut view) { return Value::Null; }
+    let mut open = editions(package).filter_map(|(id, _)| {
+        let source = basic(package, id)?;
+        let can_play = playing(package, id, now);
+        let can_claim = rewarding(package, id, now);
+        (!custom_edition(id) && (can_play || can_claim)).then_some((id, source, can_play, can_claim))
+    }).map(|(id, row, can_play, can_claim)| {
+        (id, json!({
+            "activityId":id, "title":row.str("Name"), "playOpen":can_play, "claimOpen":can_claim,
+            "startTs":row.i64("StartTime"), "playEndTs":row.i64("EndTime"), "claimEndTs":row.i64("RewardEndTime"),
+            "playerEntryUnlocked":entered(&mut view,package,id),
+            "earnedTokenBalance":read_count(&mut view,package,id), "stageTargets":[],
+        }))
+    }).collect::<std::collections::BTreeMap<_,_>>();
+    if !open.is_empty() {
+        for id in package.keys(STAGE_TABLE, STAGES_CONTAINER).unwrap_or_default() {
+            let Some(edition) = edition_for_stage(package, &id, now) else { continue };
+            let Some(visible) = open.get_mut(edition) else { continue };
+            if visible["playOpen"] != true { continue; }
+            let achieved = view.get_i64(&["dungeon","stages",&id,"state"]);
+            visible["stageTargets"].as_array_mut().expect("target collection").push(json!({
+                "stageId":id, "target":"clear", "storedStageState":achieved,
+            }));
+        }
+    }
+    json!({"kind":"managed-preset","awardsGranted":false,
+        "activities":open.into_values().collect::<Vec<_>>()})
+}
+
 pub(crate) fn edition_for_stage<'a>(
     package: &'a Package,
     stage: &str,
