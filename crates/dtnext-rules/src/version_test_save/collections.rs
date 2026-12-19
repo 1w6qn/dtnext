@@ -256,6 +256,17 @@ fn complete_medals(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     Ok(())
 }
 
+pub(super) fn seed_standard_entitlements(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> Result<(), RuleError> {
+    let characters = state.get(&["troop", "chars"]).unwrap_or_default();
+    let owned = characters.as_object().into_iter().flat_map(|rows| rows.values())
+        .filter_map(|character| character.get("charId")?.as_str()).collect();
+    complete_costumes(state, package, now, &owned)?;
+    complete_furniture(state, package, now)?;
+    complete_display(state, package, now)
+}
+
 pub(super) fn complete_collections(
     state: &mut PlayerState,
     package: &Package,

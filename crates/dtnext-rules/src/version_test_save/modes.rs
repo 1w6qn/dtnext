@@ -21,7 +21,6 @@ pub(super) fn complete_modes(
     complete_campaigns(state, package, now)?;
     tower::seed_maxed_unlocks(state, package, now)?;
     complete_stronghold(state, package, now)?;
-    seed_managed_stronghold_progress(state, package, now)?;
     seed_owned_base_operators(state, package, now)
 }
 
@@ -157,47 +156,13 @@ fn complete_stronghold(
     Ok(())
 }
 
-/// Stage an independent visible-progress baseline for already unlocked
-/// Regulation strategies. Normal completion / rewards must never consume it.
-pub(super) fn seed_managed_stronghold_progress(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<usize, RuleError> {
-    if !crate::is_managed_maxed_sandbox(state) {
-        return Ok(0);
-    }
-    let Some(data) = autochess::AutoChessData::load(package).filter(|data| !data.is_legacy()) else {
-        return Ok(0);
-    };
-    let Some((activity, version)) = data.active_version(now) else {
-        return Ok(0);
-    };
-    // Do not change any view of a resumable or actively played session.
-    if state.contains(&["dnExt", "autochess", "runs", activity]) {
-        return Ok(0);
-    }
-    let Some(season) = data.season(activity, version) else { return Ok(0) };
-    let mut changed = 0;
-    for id in season["bandDataListDict"].as_object().into_iter().flatten().map(|(id, _)| id) {
-        if state.get_i64(&["autochessPerm", "band", id]).unwrap_or(0) < 1
-            || data.shared["bandDataDict"].get(id).is_none()
-        {
-            continue;
-        }
-        let Some(target) = autochess::season::regulation_band_progress_target(id).filter(|&n| n > 0) else {
-            continue;
-        };
-        let ordinary = ["autochessPerm", "seasons", activity, "band", id, "progress", "value"];
-        if state.get_i64(&ordinary).unwrap_or(0) >= target {
-            continue;
-        }
-        let path = ["dnExt", "versionTest", "advanced", "stronghold", &package.content_hash, activity, version, id];
-        changed += usize::from(state.set_value(&path, json!({
-            "kind":"managedPreviewFloor", "target":target,
-        }))?);
-    }
-    Ok(changed)
+/// Start with ordinary access and personnel definitions only, without any
+/// simulated mode completion, season counters, battle reports or claims.
+pub(super) fn seed_standard_access(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> Result<(), RuleError> {
+    open_retro_blocks(state, package, now)?;
+    seed_owned_base_operators(state, package, now)
 }
 
 fn open_retro_blocks(

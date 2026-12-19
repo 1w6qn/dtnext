@@ -253,7 +253,33 @@ fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, Rul
 }
 
 /// 构造满配档的基础资产，再补齐当前内容包的解锁进度。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveTemplate {
+    NewPlayer,
+    Maxed,
+}
+
+/// Generates a fresh standard player snapshot. This is not an update operation.
+pub fn save_template(
+    kind: SaveTemplate, package: Option<&Package>, now: i64,
+) -> Result<PlayerState, RuleError> {
+    match kind {
+        SaveTemplate::NewPlayer => {
+            let mut state = PlayerState::default_minimal();
+            crate::gacha::initialize_fresh_gacha_pity(&mut state)?;
+            crate::onboarding::mark_new(&mut state)?;
+            Ok(state)
+        }
+        SaveTemplate::Maxed => maxed_seed(package
+            .ok_or_else(|| RuleError::bad_request("Maxed template requires a content package"))?, now),
+    }
+}
+
 pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
+    save_template(SaveTemplate::Maxed, Some(package), now)
+}
+
+fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
     let mut chars = Map::new();
     let mut dex = Map::new();
     for (id, mut operator) in maxed_roster(package, now)? {
@@ -286,7 +312,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
         .and_then(|record| record.list(PLAYER_AP_MAP))
         .and_then(|map| Some((map.len(), map.i64(map.len().checked_sub(1)?)?)))
         .filter(|(_, ap)| *ap > 0)
-        .unwrap_or((120, 135));
+        .ok_or_else(|| RuleError::internal("Content does not define the maximum level and AP"))?;
     let mut seed = PlayerState::default_minimal();
     let mut save: Value = dtnext_json::from_slice(&seed.to_bytes())
         .map_err(|err| RuleError::internal(err.to_string()))?;
@@ -301,14 +327,20 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
     );
     save["troop"]["curCharInstId"] = json!(chars.len() + 1);
     save["troop"]["chars"] = Value::Object(chars);
+    for (id, name) in [("0", "编队 1"), ("1", "编队 2"), ("2", "编队 3"), ("3", "编队 4")] {
+        if let Some(squad) = save["troop"]["squads"].get_mut(id).filter(|row| row.is_object()) {
+            squad["name"] = json!(name);
+        }
+    }
     save["dexNav"]["character"] = Value::Object(dex);
     save["inventory"] = Value::Object(inventory);
     let mut state = PlayerState::from_save_json(
         &serde_json::to_vec(&save).map_err(|err| RuleError::internal(err.to_string()))?,
     )?;
-    complete_version_test_save(&mut state, package, now)?;
+    progress::seed_stage_access(&mut state, package, now)?;
     base::seed(&mut state, package, now)?;
-    state.set_value(MANAGED_ROSTER, json!(package.content_hash))?;
+    modes::seed_standard_access(&mut state, package, now)?;
+    collections::seed_standard_entitlements(&mut state, package, now)?;
     Ok(state)
 }
 

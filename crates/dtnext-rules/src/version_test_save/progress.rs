@@ -12,6 +12,18 @@ pub(super) fn complete_stages(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
+    fill_stage_access(state, package, now, true)
+}
+
+pub(super) fn seed_stage_access(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> Result<(), RuleError> {
+    fill_stage_access(state, package, now, false)
+}
+
+fn fill_stage_access(
+    state: &mut PlayerState, package: &Package, now: i64, with_history: bool,
+) -> Result<(), RuleError> {
     let main_stages = package
         .keys(STAGE_TABLE, STAGES_CONTAINER)
         .ok_or_else(|| RuleError::internal("测试账号缺少关卡表索引"))?;
@@ -58,7 +70,7 @@ pub(super) fn complete_stages(
                 .dungeon_stage_entry(&id)?
                 .unwrap_or_else(|| DungeonStageEntry::new(&id));
             entry.set(DungeonStageField::State, COMPLETE_STATE);
-            if stage.bool("IsStoryOnly") != Some(true) {
+            if with_history && stage.bool("IsStoryOnly") != Some(true) {
                 for field in [
                     DungeonStageField::CompleteTimes,
                     DungeonStageField::StartTimes,
@@ -82,6 +94,10 @@ pub(super) fn complete_stages(
         if current_progress.is_none_or(|current| current < progress) {
             state.set_value(&path, Value::String(id))?;
         }
+    }
+
+    if !with_history {
+        return Ok(());
     }
 
     for id in package
