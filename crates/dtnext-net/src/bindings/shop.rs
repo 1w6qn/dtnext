@@ -18,7 +18,9 @@ fn with_result(
     delta: &[u8],
     body: fn(i64, &[u8], &[u8]) -> Vec<u8>,
 ) -> serde_json::Result<Vec<u8>> {
-    let items = if let Some(got) = outcome.selected_char {
+    let items = if !outcome.reward_items.is_empty() {
+        to_vec(&outcome.reward_items)?
+    } else if let Some(got) = outcome.selected_char {
         to_vec(&[serde_json::json!({
             "id": got.char_id, "count": 1, "type": "CHAR",
             "charGet": {

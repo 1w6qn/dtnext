@@ -462,6 +462,7 @@ impl ShardWorker {
             render(dtnext_rules::BuyOutcome {
                 accepted: true,
                 items: outcome.items,
+                reward_items: Vec::new(),
                 selected_char: None,
                 skin_id: None,
             }, part.as_bytes())

@@ -29,6 +29,7 @@ pub use purchase::{purchase_shop_good, ShopInputs, ShopPurchase};
 pub struct BuyOutcome {
     pub accepted: bool,
     pub items: Vec<GrantedItem>,
+    pub reward_items: Vec<Value>,
     /// 中坚甄选合同对应原生 RewardItemModel.charGet。
     pub selected_char: Option<crate::char_grant::CharGetOutcome>,
     /// `/shop/buyGachaSkinGood` 的皮肤 id（无盲盒数据时为 None）。
@@ -48,6 +49,7 @@ impl BuyOutcome {
         Self {
             accepted: true,
             items,
+            reward_items: Vec::new(),
             selected_char: None,
             skin_id: None,
         }
@@ -663,6 +665,38 @@ fn buy_store_good(
             )));
         }
     };
+    // The native operator acquisition screen reads one actual charGet per grant.
+    // Material rewards continue through the flat shop pipeline unchanged.
+    if kind == ShopListKind::Extra && item_ty == "CHAR" {
+        if exceeds_avail(state, store, good_id, count, avail) {
+            return Ok(BuyOutcome::rejected());
+        }
+        let package = package.ok_or_else(|| RuleError::internal("missing shop character content"))?;
+        let quantity = checked_product(item_count, count)?;
+        if !(1..=8).contains(&quantity)
+            || package.record(dtnext_rules_core::character::CHARACTER_TABLE,
+                dtnext_rules_core::character::CHARS_CONTAINER, &item_id).is_none()
+        {
+            return Err(RuleError::internal("invalid shop character reward"));
+        }
+        let total = checked_product(price, count)?;
+        return atomic_purchase(state, |candidate| {
+            if !charge(candidate, Some(package), now, &currency, total)? {
+                return Ok(BuyOutcome::rejected());
+            }
+            record_purchase(candidate, store, good_id, count)?;
+            let granted = crate::grant::grant_rewards_with_chars(
+                candidate, package, now, &[RewardBundle::new(&item_id, quantity, "CHAR")],
+            )?;
+            if granted.reward_items.len() != quantity as usize {
+                return Err(RuleError::internal("incomplete shop character reward"));
+            }
+            record_voucher_mission(candidate, Some(package), now, store, total)?;
+            let mut outcome = BuyOutcome::accepted(granted.items);
+            outcome.reward_items = granted.reward_items;
+            Ok(outcome)
+        });
+    }
     let Some(items) = settle_flat_good(
         state,
         package,
@@ -1354,7 +1388,7 @@ fn buy_gacha_skin_good(
         return Ok(BuyOutcome::rejected());
     }
     record_purchase(state, "SKIN", good_id, 1)?;
-    Ok(BuyOutcome { accepted: true, items, selected_char: None, skin_id })
+    Ok(BuyOutcome { accepted: true, items, reward_items: Vec::new(), selected_char: None, skin_id })
 }
 
 /// 仅显式零价、有限购的非月卡礼包可免收据领取。
