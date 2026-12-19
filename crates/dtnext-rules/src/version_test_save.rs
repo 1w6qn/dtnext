@@ -262,16 +262,18 @@ pub fn save_template(
 pub fn save_template_with_shop(
     kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>, now: i64,
 ) -> Result<PlayerState, RuleError> {
-    match kind {
+    let mut state = match kind {
         SaveTemplate::NewPlayer => {
             let mut state = PlayerState::default_minimal();
             crate::gacha::initialize_fresh_gacha_pity(&mut state)?;
             crate::onboarding::mark_new(&mut state)?;
-            Ok(state)
+            state
         }
         SaveTemplate::Maxed => maxed_seed(package
-            .ok_or_else(|| RuleError::bad_request("Maxed template requires a content package"))?, shop, now),
-    }
+            .ok_or_else(|| RuleError::bad_request("Maxed template requires a content package"))?, shop, now)?,
+    };
+    crate::story_review::ensure_initialized(&mut state)?;
+    Ok(state)
 }
 
 fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> Result<PlayerState, RuleError> {

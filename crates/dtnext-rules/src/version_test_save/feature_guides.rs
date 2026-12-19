@@ -3,7 +3,6 @@
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
-use serde_json::Value;
 
 use crate::{story_review, RuleError};
 
@@ -144,7 +143,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
 mod tests {
     use super::*;
     use crate::version_test_save::maxed_roster;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real CN 2.8.01 data"]

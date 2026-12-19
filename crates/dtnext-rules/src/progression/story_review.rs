@@ -50,10 +50,38 @@ pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub const STORY_REVIEW_COIN: &str = "STORY_REVIEW_COIN";
 
 /// 读整个 storyreview 分区（缺失时给空对象）。
+fn empty_review() -> Value {
+    json!({"groups":{},"tags":{}})
+}
+
+/// The native archive track point and AVG controller read these dictionaries
+/// even when the player has never unlocked a chapter or seen the fast-play tip.
+pub fn ensure_initialized(state: &mut PlayerState) -> Result<bool, RuleError> {
+    let existing = state.get(&["storyreview"]);
+    let mut review = match existing {
+        None | Some(Value::Null) => return write_review(state, empty_review()),
+        Some(Value::Object(review)) => review,
+        Some(_) => return Err(RuleError::internal("Invalid story review partition")),
+    };
+    let mut changed = false;
+    for key in ["groups", "tags"] {
+        match review.get(key) {
+            None | Some(Value::Null) => {
+                review.insert(key.to_string(), json!({}));
+                changed = true;
+            }
+            Some(Value::Object(_)) => {}
+            Some(_) => return Err(RuleError::internal("Invalid story review dictionary")),
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    write_review(state, Value::Object(review))
+}
+
 fn review_value(state: &mut PlayerState) -> Value {
-    state
-        .get(&["storyreview"])
-        .unwrap_or_else(|| Value::Object(Map::new()))
+    state.get(&["storyreview"]).unwrap_or_else(empty_review)
 }
 
 /// 取回顾组表（缺失或类型不对时补空对象）。
@@ -1146,4 +1174,39 @@ pub fn finish_story(
     }
     state.set_value(&["status", "flags"], flags)?;
     Ok(items)
+}
+
+#[cfg(test)]
+mod initialization_tests {
+    use super::*;
+
+    #[test]
+    fn archive_and_avg_get_empty_dictionaries_on_a_fresh_player() {
+        let mut player = PlayerState::default_minimal();
+        assert!(ensure_initialized(&mut player).unwrap());
+        assert_eq!(player.get(&["storyreview"]), Some(json!({"groups":{},"tags":{}})));
+        let stable = player.storage_bytes();
+        assert!(!ensure_initialized(&mut player).unwrap());
+        assert_eq!(player.storage_bytes(), stable);
+    }
+
+    #[test]
+    fn only_missing_story_review_dictionaries_are_added() {
+        let mut player = PlayerState::from_save_json(br#"{"storyreview":{
+            "groups":{"act5mini":{"rts":123,"stories":[{"id":"episode","uts":99,"rc":1}],"trailRewards":["first"]}}
+        }}"#).unwrap();
+        let previous = player.get(&["storyreview","groups"]);
+        assert!(ensure_initialized(&mut player).unwrap());
+        assert_eq!(player.get(&["storyreview","groups"]), previous);
+        assert_eq!(player.get(&["storyreview","tags"]), Some(json!({})));
+        assert!(!player.contains(&["storyreview","tags","knownStoryAcceleration"]));
+    }
+
+    #[test]
+    fn malformed_review_stays_intact_on_rejection() {
+        let mut player = PlayerState::from_save_json(br#"{"storyreview":{"tags":[1]}}"#).unwrap();
+        let previous = player.storage_bytes();
+        assert!(ensure_initialized(&mut player).is_err());
+        assert_eq!(player.storage_bytes(), previous);
+    }
 }

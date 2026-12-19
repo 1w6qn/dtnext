@@ -129,6 +129,7 @@ impl ShardWorker {
             let mut messages = Vec::new();
             if matches!(kind, AccountSync::Data { .. }) {
                 dtnext_rules::repair_legacy_empty_instances(state, package)?;
+                dtnext_rules::story_review::ensure_initialized(state)?;
                 dtnext_rules::settings::initialize_building_assist_slots(state)?;
                 dtnext_rules::initialize_friend_assist_slots(state, package)?;
                 player.sync_cache.refresh_recal_rune(state, &resources.recal_rune, ts)?;
