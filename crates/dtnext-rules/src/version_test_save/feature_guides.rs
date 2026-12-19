@@ -15,11 +15,15 @@ struct Capabilities {
     credit: bool,
     mainline: bool,
     episode_ten: bool,
+    hologram: bool,
+    stronghold: bool,
+    contingency: bool,
+    annihilation_sweep: bool,
     rooms: std::collections::BTreeMap<String, i64>,
 }
 
 impl Capabilities {
-    fn read(state: &mut PlayerState, package: &Package) -> Self {
+    fn read(state: &mut PlayerState, package: &Package, now: i64) -> Self {
         let mut rooms = std::collections::BTreeMap::<String, i64>::new();
         if let Some(slots) = state.get(&["building", "roomSlots"]) {
             for slot in slots.as_object().into_iter().flat_map(|rows| rows.values()) {
@@ -49,7 +53,30 @@ impl Capabilities {
                 if advanced_module && upgraded_module { break; }
             }
         }
+        let hologram = !crate::recal_rune::RecalRuneTables::load(package)
+            .playable_seasons(state, now).is_empty();
+        let stronghold = crate::autochess::AutoChessData::load(package)
+            .filter(|data| !data.is_legacy())
+            .and_then(|data| {
+                let (activity, version) = data.active_version(now)?;
+                let season = data.season(activity, version)?;
+                let id = season.pointer("/trainingData/trainingConstData/trainingModeId")?.as_str()?;
+                state.get_i64(&["autochessPerm", "trainingModeFin", id])
+            }).is_some_and(|state| state > 0);
+        let contingency = state.get_i64(&["tower", "outer", "hasTowerPass"])
+            .is_some_and(|state| state > 0);
+        let annihilation_sweep = state.get(&["campaignsV2", "sweepMaxKills"])
+            .as_ref().and_then(serde_json::Value::as_object)
+            .is_some_and(|stages| stages.iter().any(|(id, score)| {
+                let earned = score.as_i64().unwrap_or_default();
+                earned > 0 && crate::campaign::campaign_max_kills(package, id)
+                    .is_ok_and(|cap| cap > 0 && earned >= cap)
+            }));
         Self {
+            hologram,
+            stronghold,
+            contingency,
+            annihilation_sweep,
             advanced_module,
             upgraded_module,
             furniture: state.object_keys(&["building", "furniture"]).is_some_and(|keys| !keys.is_empty()),
@@ -115,6 +142,18 @@ impl Capabilities {
                 | ("obt/guide/stage/chapter3in1", "mix_story_intro")
                 | ("obt/guide/stage/stage_mainline_intro", "six_star_stage_intro"));
         }
+        if trigger == "CUSTOM_OPERATION" {
+            match (id, key) {
+                ("obt/guide/recalrune/guide_recal_rune_intro", "recal_rune_intro") => return self.hologram,
+                ("activities/autochess/Guide/guide_auto_chess_single_mode_selection", "auto_chess_single_mode_selection")
+                | ("activities/autochess/Guide/guide_auto_chess_deploy_home", "auto_chess_deploy_home") =>
+                    return self.stronghold,
+                ("Obt/Guide/LEGION/legion_tower_entry", "introduce_legion_first_tower_entry") =>
+                    return self.contingency,
+                ("obt/guide/camp/camp_sweep", "intro_camp_sweep") => return self.annihilation_sweep,
+                _ => {}
+            }
+        }
         self.episode_ten && (id, trigger, key) ==
             ("obt/guide/l10-0/battle_notebook_intro", "CUSTOM_OPERATION", "mainline_ep10")
     }
@@ -131,9 +170,20 @@ fn eligible(row: &Record<'_>, id: &str, package: &Package, capabilities: &Capabi
             condition.list("RequiredStages").is_some_and(|stages| stages.records()
                 .any(|row| row.str("StageId") == Some(stage) && row.i64("MinState").is_some_and(|n| n >= 2)))
         });
+        let excluded = condition.list("ExcludedFlags");
+        let base_alternative = id == "obt/guide/bd/meeting_intro_v2_np";
+        // The no-assist branch sets the shared authored flag, so the
+        // mutually exclusive assisted alternative is never marked as read.
+        let stronghold_default = id == "activities/autochess/Guide/guide_auto_chess_deploy_home"
+            && excluded.as_ref().is_some_and(|flags| {
+                flags.len() == 1 && flags.str(0) == Some("deploy_home_guide_done")
+            })
+            && row.list("SetFlags").is_some_and(|flags| {
+                (0..flags.len()).any(|i| flags.str(i) == Some("deploy_home_guide_done"))
+            });
         !exact_training_dependency || condition.i64("MaxProgress") != Some(-1)
-            || (id != "obt/guide/bd/meeting_intro_v2_np"
-                && condition.list("ExcludedFlags").is_some_and(|flags| !flags.is_empty()))
+            || (!base_alternative && !stronghold_default
+                && excluded.is_some_and(|flags| !flags.is_empty()))
     }) {
         return false;
     }
@@ -152,7 +202,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
 
 /// Complete only permanent introductions whose ordinary prerequisites are met.
 pub(crate) fn settle(state: &mut PlayerState, package: &Package, now: i64) -> Result<usize, RuleError> {
-    let capabilities = Capabilities::read(state, package);
+    let capabilities = Capabilities::read(state, package, now);
     let mut pending = package.keys(story_review::STORY_TABLE, story_review::STORIES_CONTAINER)
         .unwrap_or_default().into_iter().filter(|id| {
             package.record(story_review::STORY_TABLE, story_review::STORIES_CONTAINER, id)
@@ -213,6 +263,20 @@ mod tests {
             PlayerState::from_save_json(&serde_json::to_vec(&data).unwrap()).unwrap()
         };
         let mut state = progress(char);
+        use crate::recal_rune::{CRISIS_V2_CLASS, CRISIS_V2_TABLE};
+        let consts = package.root_record(CRISIS_V2_TABLE, CRISIS_V2_CLASS).unwrap()
+            .table("RecalRuneData").unwrap().table("ConstData").unwrap();
+        let unlock = consts.list("UnlockLevelIds").unwrap().str(0).unwrap();
+        state.set_dungeon_stage(unlock, dtnext_state::DungeonStageField::State, 3).unwrap();
+        let stronghold = crate::autochess::AutoChessData::load(&package).unwrap();
+        let (activity, version) = stronghold.active_version(now).unwrap();
+        let season = stronghold.season(activity, version).unwrap();
+        let training = season.pointer("/trainingData/trainingConstData/trainingModeId")
+            .and_then(Value::as_str).unwrap();
+        state.set_i64(&["autochessPerm", "trainingModeFin", training], 1).unwrap();
+        state.set_i64(&["tower", "outer", "hasTowerPass"], 1).unwrap();
+        let cap = crate::campaign::campaign_max_kills(&package, "camp_01").unwrap();
+        state.set_i64(&["campaignsV2", "sweepMaxKills", "camp_01"], cap).unwrap();
         seed(&mut state, &package, now).unwrap();
         for id in [
             "obt/guide/equip/uniequip_intro", "obt/guide/equip/uniequip_upgrade",
@@ -225,11 +289,17 @@ mod tests {
             "obt/guide/stage/stage_mainline_intro", "obt/guide/l10-0/battle_notebook_intro",
             "obt/guide/train/tr_01", "obt/guide/train/tr_03", "obt/guide/train/tr_04",
             "obt/guide/train/tr_05", "obt/guide/train/tr_06",
+            "obt/guide/recalrune/guide_recal_rune_intro",
+            "activities/autochess/Guide/guide_auto_chess_single_mode_selection",
+            "activities/autochess/Guide/guide_auto_chess_deploy_home",
+            "deploy_home_guide_done", "Obt/Guide/LEGION/legion_tower_entry",
+            "obt/guide/camp/camp_sweep",
         ] {
             assert_eq!(state.get_i64(&["status", "flags", id]), Some(1), "{id}");
         }
         for id in ["Obt/Guide/LEGION/legion_tr03_end", "obt/guide/bd/meeting_intro_v2_op",
-            "obt/guide/bd/private_owner", "obt/guide/stage/chapter3in1_retro"] {
+            "obt/guide/bd/private_owner", "obt/guide/stage/chapter3in1_retro",
+            "activities/autochess/Guide/guide_auto_chess_deploy_home_with_assist"] {
             assert!(!state.contains(&["status","flags", id]), "{id}");
         }
         assert_eq!(state.get_i64(&["status","progress"]), Some(30000));
@@ -245,6 +315,12 @@ mod tests {
         stage.set(dtnext_state::DungeonStageField::State, 1);
         no_module.put_dungeon_stage_entry(stage).unwrap();
         seed(&mut no_module, &package, now).unwrap();
+        for id in ["obt/guide/recalrune/guide_recal_rune_intro",
+            "activities/autochess/Guide/guide_auto_chess_deploy_home",
+            "activities/autochess/Guide/guide_auto_chess_single_mode_selection",
+            "Obt/Guide/LEGION/legion_tower_entry", "obt/guide/camp/camp_sweep"] {
+            assert!(!no_module.contains(&["status","flags", id]), "{id}");
+        }
         assert!(!no_module.contains(&["status","flags","obt/guide/misc/assist_char"]));
         assert!(!no_module.contains(&["status","flags","obt/guide/train/tr_05"]));
         assert!(!no_module.contains(&["status","flags","obt/guide/equip/uniequip_intro"]));
