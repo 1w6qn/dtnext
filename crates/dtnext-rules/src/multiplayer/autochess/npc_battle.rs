@@ -7,6 +7,8 @@
 
 #[cfg(feature = "stronghold-npc-lab")]
 pub mod empty_board;
+#[cfg(feature = "stronghold-npc-lab")]
+pub mod native_geometry;
 
 use std::{collections::{BTreeMap, BTreeSet}, fmt};
 

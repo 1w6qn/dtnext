@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use super::{BattleSpec, Cell, Disposition, EnemyResolution, Failure, Release, ServerEvaluator};
 
 const TICKS_PER_SECOND: u32 = 30;
-const MAX_ROUTE_STEPS: usize = 256;
+pub(super) const MAX_ROUTE_STEPS: usize = 256;
 const CELL_DISTANCE: u64 = 1_000;
 
 #[derive(Debug, Clone, Copy)]
