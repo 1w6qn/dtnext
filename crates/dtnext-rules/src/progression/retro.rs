@@ -294,6 +294,55 @@ fn trail_reward_bundles(
     }
 }
 
+/// A no-op grant is only settled if the entire authoritative reward is
+/// already owned. Missing or malformed contents are not a receipt.
+fn restore_already_owned(state: &mut PlayerState, package: &Package, reward: &RewardBundle) -> bool {
+    match reward.item_type.as_str() {
+        "CHAR" => owns_char(state, &reward.id),
+        "CHAR_SKIN" => flag(state, &["skin", "characterSkins", &reward.id]),
+        "FURN" => unique_item_cap(package, &reward.id).is_some_and(|cap| {
+            cap > 0 && state.get_i64(&["building", "furniture", &reward.id, "count"])
+                .is_some_and(|count| count >= cap)
+        }),
+        "UNI_COLLECTION" => package.record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
+            .and_then(|row| row.list("UniqueItem")).is_some_and(|items| {
+                !items.is_empty() && (0..items.len()).all(|index| {
+                    let Some(item) = items.table(index) else { return false; };
+                    let Some(id) = item.str("Id").filter(|id| !id.is_empty()) else { return false; };
+                    if item.i64("Type").and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty))
+                        != Some("FURN") { return false; }
+                    let Some(count) = item.i64("Count").filter(|count| *count > 0) else {
+                        return false;
+                    };
+                    let target = count.saturating_mul(reward.count).min(9999);
+                    let target = unique_item_cap(package, id).map_or(target, |cap| target.min(cap));
+                    target > 0 && state.get_i64(&["building", "furniture", id, "count"])
+                        .is_some_and(|owned| owned >= target)
+                })
+            }),
+        _ => false,
+    }
+}
+
+/// Settle native record-restoration rows for a full template, using the
+/// normal time, archive-open, star and grant rules for each authored row.
+pub(crate) fn settle_template_retro_trails(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> Result<(), RuleError> {
+    let mut archives = package.keys(RETRO_TABLE, RETRO_TRAIL_LIST).unwrap_or_default();
+    archives.sort_unstable();
+    for archive in archives {
+        if !block_open(state, &archive) { continue; }
+        let Some(rewards) = package.record(RETRO_TABLE, RETRO_TRAIL_LIST, &archive)
+            .and_then(|trail| trail.list("TrailRewardList"))
+        else { continue; };
+        for reward in rewards.records().filter_map(|row| row.str("TrailRewardId")) {
+            retro_trail_reward(state, package, now, &archive, reward)?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct RestoreRewardOutcome {
     pub items: Vec<GrantedItem>,
@@ -386,22 +435,24 @@ pub fn retro_trail_reward(
         return Ok(RetroTrailRewardOutcome::default());
     }
     let reward = RewardBundle::new(item_id, count, ty);
+    let mut draft = state.fork();
     let outcome = if reward.item_type == "ACTIVITY_POTENTIAL" {
         // 活动文件夹领取即入职/升潜；原生 ItemGet 携带 charGet，而不是仓库消耗品。
         RetroTrailRewardOutcome {
-            items: vec![crate::grant::grant_activity_potential(state, package, now, &reward)?],
+            items: vec![crate::grant::grant_activity_potential(&mut draft, package, now, &reward)?],
             push_messages: Vec::new(),
         }
     } else {
         // 家具包按唯一物品缺额展开，响应 items 与实际发放条目保持一致。
-        let restored = grant_restore_reward(state, package, now, reward)?;
+        let restored = grant_restore_reward(&mut draft, package, now, reward.clone())?;
         RetroTrailRewardOutcome {
             items: restored.items.into_iter().map(|item| item.to_json()).collect(),
             push_messages: restored.push_messages,
         }
     };
-    if !outcome.items.is_empty() {
-        state.set_i64(&path, 1)?;
+    if !outcome.items.is_empty() || restore_already_owned(state, package, &reward) {
+        draft.set_i64(&path, 1)?;
+        *state = draft;
     }
     Ok(outcome)
 }
