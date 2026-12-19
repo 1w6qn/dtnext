@@ -27,7 +27,8 @@ pub(super) fn seed(
     super::base_entitlements::seed(&mut draft, package, now)?;
     // Use the same server day, registration cohort, and availability windows
     // as first login. In particular, daily refresh can open today's check-in,
-    // and initializing other sign-in systems never settles them.
+    // and the monthly path only claims elapsed, registered days.
+    settle_ordinary_check_in(&mut draft, package, now)?;
     crate::checkin::refresh_daily(&mut draft, package, now)?;
     crate::open_server::refresh_daily(&mut draft, package, now)?;
     crate::open_server::v3::refresh_daily(&mut draft, package, now)?;
@@ -641,4 +642,78 @@ fn template_has_stage_pass(state: &mut PlayerState, package: &Package, id: &str)
             .get_i64(&["dungeon", "stages", id, "state"])
             .unwrap_or(0)
             > FAIL_STATE
+}
+
+fn settle_ordinary_check_in(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    use crate::checkin::{
+        CHECKIN_GROUPS, CHECKIN_TABLE, OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, check_in,
+        long_term_check_in_reward,
+    };
+
+    let Some(registered) = state
+        .get_i64(&["status", "registerTs"])
+        .filter(|&time| time > 0 && time <= now)
+    else {
+        return Ok(());
+    };
+    // Monthly-card rewards are paid entitlements, outside this template.
+    if state
+        .get_i64(&["status", "monthlySubscriptionStartTime"])
+        .unwrap_or(0)
+        > 0
+        || state
+            .get_i64(&["status", "monthlySubscriptionEndTime"])
+            .unwrap_or(0)
+            > 0
+    {
+        return Ok(());
+    }
+    // Select the same currently open group as the ordinary check-in rule.
+    let active = package
+        .keys(CHECKIN_TABLE, CHECKIN_GROUPS)
+        .into_iter()
+        .flatten()
+        .find_map(|id| {
+            let row = package.record(CHECKIN_TABLE, CHECKIN_GROUPS, &id)?;
+            let start = row.i64("SignStartTime")?;
+            let end = row.i64("SignEndTime")?;
+            (start > 0 && start <= now && now <= end).then_some((start, row))
+        });
+    if let Some((month_start, row)) = active {
+        if let Some(items) = row.list("Items") {
+            let start = registered.max(month_start);
+            let today = game_day_key(now);
+            let first = game_day_key(start);
+            // The ordinary row is one slot per game day. Do not skip forward
+            // just to bypass a malformed or unexpectedly large month catalogue.
+            if today.saturating_sub(first) > 31 || items.len() > 31 {
+                return Err(RuleError::internal(
+                    "Invalid monthly check-in template window",
+                ));
+            }
+            for day in (first..=today).take(items.len()) {
+                let time = if day == today {
+                    now
+                } else {
+                    game_day_start_from_key(day).max(start)
+                };
+                check_in(state, package, time)?;
+            }
+        }
+    }
+
+    let groups = package
+        .root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
+        .and_then(|root| root.table("LongTermCheckInData"))
+        .and_then(|data| data.list("GroupList"));
+    if let Some(groups) = groups {
+        for id in groups.records().filter_map(|row| row.str("GroupId")) {
+            long_term_check_in_reward(state, package, now, id)?;
+        }
+    }
+    Ok(())
 }
