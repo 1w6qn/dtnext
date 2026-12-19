@@ -11,7 +11,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::grant_rewards;
+use crate::grant::grant_confirmed_bundle;
 use crate::RuleError;
 
 /// 重构符文数据所在表（与 crisis V2 共享表同根）。
@@ -686,20 +686,14 @@ pub fn gain_season_reward(
     }
     let mut earned = 0i64;
     for (stage_id, stage) in season.stages() {
-        let record = root
-            .get("seasons")
-            .and_then(|value| value.get(season_id))
-            .and_then(|value| value.get("stage"))
-            .and_then(|value| value.get(stage_id))
-            .and_then(|value| value.get("record"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let entry = &root["seasons"][season_id]["stage"][stage_id];
+        let record = entry.get("record").and_then(Value::as_i64).unwrap_or(0);
         let threshold = if senior {
             stage.senior_medal_score
         } else {
             stage.junior_medal_score
         };
-        if record >= threshold {
+        if threshold > 0 && entry["state"].as_i64() == Some(1) && record >= threshold {
             earned += 1;
         }
     }
@@ -715,11 +709,65 @@ pub fn gain_season_reward(
     let season_value = ensure_obj_child(seasons, season_id);
     let reward_value = ensure_obj_child(season_value, "reward");
     reward_value[key] = json!(1);
-    let changed = store_root(state, &root)?;
-    let items = grant_rewards(state, package, now, &[reward])?;
+    let mut draft = state.fork();
+    let items = grant_confirmed_bundle(&mut draft, package, now, &reward)?
+        .ok_or_else(|| RuleError::internal("全息作战赛季奖励未能入库"))?;
+    let changed = store_root(&mut draft, &root)?;
+    *state = draft;
     Ok(RecalSeasonReward {
         items,
         claimed: true,
         changed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmed_season_reward_is_atomic_and_requires_three_completed_stages_in_e79() {
+        let Some(path) = std::env::var_os("DTNEXT_RECAL_TEST_PACKAGE") else {
+            return;
+        };
+        let package = Package::open(path).unwrap();
+        let now = 1_797_650_000;
+        let mut tables = RecalRuneTables::load(&package);
+        let season_id = tables.seasons.keys().find(|key| key.ends_with("02")).cloned()
+            .unwrap_or_else(|| tables.seasons.keys().last().unwrap().clone());
+        let selected: Vec<_> = tables.seasons[&season_id].stages()
+            .filter(|(_, stage)| stage.senior_medal_score > 0)
+            .take(3)
+            .map(|(id, stage)| (id.to_owned(), stage.senior_medal_score))
+            .collect();
+        assert_eq!(selected.len(), 3);
+        assert_eq!(tables.senior_reward_medals(), 3);
+        let mut state = PlayerState::default_minimal();
+        state.set_dungeon_stage(&tables.unlock_level_ids[0], dtnext_state::DungeonStageField::State, 3).unwrap();
+        tables.sync_progress(&mut state, now).unwrap();
+        for (index, (id, score)) in selected.iter().enumerate() {
+            let mut root = read_root(&mut state);
+            let entry = ensure_stage_entry(&mut root, &season_id, id);
+            entry["state"] = json!(i64::from(index < 2));
+            entry["record"] = json!(score);
+            store_root(&mut state, &root).unwrap();
+        }
+        assert!(gain_season_reward(&mut state, &tables, Some(&package), now, &season_id, 1).is_err());
+        let (third, score) = &selected[2];
+        apply_finish(&mut state, now, &season_id, third, true, *score, &[], 1).unwrap();
+        let reward = tables.seasons.get_mut(&season_id).unwrap().senior_reward
+            .replace(RewardBundle::new("bad", 1, "NONE")).unwrap();
+        let before = state.storage_bytes();
+        assert!(gain_season_reward(&mut state, &tables, Some(&package), now, &season_id, 1).is_err());
+        assert_eq!(state.storage_bytes(), before);
+        tables.seasons.get_mut(&season_id).unwrap().senior_reward = Some(reward);
+        for tier in [0, 1] {
+            let first = gain_season_reward(&mut state, &tables, Some(&package), now, &season_id, tier).unwrap();
+            assert!(first.claimed && first.changed && !first.items.is_empty());
+            let after = state.storage_bytes();
+            let retry = gain_season_reward(&mut state, &tables, Some(&package), now, &season_id, tier).unwrap();
+            assert!(retry.claimed && !retry.changed && retry.items.is_empty());
+            assert_eq!(state.storage_bytes(), after);
+        }
+    }
 }
