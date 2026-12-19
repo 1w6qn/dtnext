@@ -903,7 +903,7 @@ impl EffectState {
             }
             "use_equip_bond_layer" => {
                 economy.grant_bond_layers(
-                    context.season, context.mode_id, target_bonds, effect.number("layer")?,
+                    context.data, context.season, context.mode_id, target_bonds, effect.number("layer")?,
                 )?;
             }
             _ => unreachable!("matched consumable effect"),

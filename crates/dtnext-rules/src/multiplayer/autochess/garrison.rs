@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::Value;
 
-use super::super::economy::{BondStatus, Character, Economy};
+use super::super::{AutoChessData, economy::{BondStatus, Character, Economy}};
 use super::effect_shop::{character_tier, reward_tier};
 use super::{
     add_activated_bond_layer, no_stack, Buff, EffectContext, EffectState, MAX_BOND_LAYERS,
@@ -476,12 +476,13 @@ pub(super) fn on_gain(
     }
     // 同一次获得按触发前的档位执行，每次独立推进成长型特质和奖励抽取。
     for _ in 0..executions {
-        execute_gain(context.season, context.mode_id, unit, economy, effects)?;
+        execute_gain(context.data, context.season, context.mode_id, unit, economy, effects)?;
     }
     Ok(())
 }
 
 fn execute_gain(
+    data: &AutoChessData,
     season: &Value,
     mode_id: &str,
     unit: &Character,
@@ -498,16 +499,16 @@ fn execute_gain(
         };
         match key {
             "SERVER_ADD_BOND" => {
-                grant_named_layers(season, mode_id, economy, &effect, effect.number("count")?)?
+                grant_named_layers(data, season, mode_id, economy, &effect, effect.number("count")?)?
             }
             "SERVER_ADD_BOND_CHESS_ALL" => {
                 // Acquisition stacks the unit's own bonds without activating them.
                 let ids = economy.intrinsic.ids(season, &unit.chess_id);
-                economy.grant_bond_layers(season, mode_id, ids, effect.number("count")?)?;
+                economy.grant_bond_layers(data, season, mode_id, ids, effect.number("count")?)?;
             }
             "SERVER_ADD_BOND_METHOD" if effect.text("add_method")? == "shoplv" => {
                 let layers = economy.shop_level.saturating_mul(effect.number("multi")?);
-                grant_named_layers(season, mode_id, economy, &effect, layers)?;
+                grant_named_layers(data, season, mode_id, economy, &effect, layers)?;
             }
             "SERVER_ADD_BOND_UPGRADE_LAYER" => {
                 let used = trait_progress(effects, id);
@@ -515,6 +516,7 @@ fn execute_gain(
                     .saturating_mul(effect.number("delta_count")?)
                     .min(effect.number("max_count")?);
                 grant_named_layers(
+                    data,
                     season,
                     mode_id,
                     economy,
@@ -540,7 +542,7 @@ fn execute_gain(
             )?,
             "SERVER_GAIN_SPECIAL_REFRESH_BOND_CHAR" => {
                 let bond = effect.text("bond")?;
-                if economy.bond_enabled(&season["modeDataDict"][mode_id], bond) {
+                if economy.recruitment_bond_available(&season["modeDataDict"][mode_id], bond) {
                     economy.grant_bond_refresh(bond, effect.number("count")?)?;
                 }
             }
@@ -594,13 +596,14 @@ fn grant_free_refreshes(economy: &mut Economy, count: i32) -> Result<(), RuleErr
 }
 
 fn grant_named_layers(
+    data: &AutoChessData,
     season: &Value,
     mode_id: &str,
     economy: &mut Economy,
     effect: &Buff<'_>,
     layers: i32,
 ) -> Result<(), RuleError> {
-    economy.grant_bond_layers(season, mode_id, effect.text("bond")?.split(','), layers)
+    economy.grant_bond_layers(data, season, mode_id, effect.text("bond")?.split(','), layers)
 }
 
 pub(super) fn after_refresh(

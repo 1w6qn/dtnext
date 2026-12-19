@@ -1105,7 +1105,7 @@ impl Economy {
 
     pub(super) fn grant_preferential_refresh(&mut self, mode: &Value, bond: &str) -> Result<(), RuleError> {
         self.grant_free_refreshes(1)?;
-        if self.bond_enabled(mode, bond) {
+        if self.recruitment_bond_available(mode, bond) {
             self.preferential_refreshes.push_back(bond.to_owned());
         }
         Ok(())
@@ -1185,14 +1185,42 @@ impl Economy {
         Ok(())
     }
 
-    pub(super) fn bond_enabled(&self, mode: &Value, id: &str) -> bool {
-        !self.opening_bans.contains(id)
-            && !mode["inactiveBondIdList"].as_array()
-                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id)))
+    pub(super) fn recruitment_bond_available(&self, mode: &Value, id: &str) -> bool {
+        !self.opening_bans.contains(id) && Self::mode_effect_available(mode, id)
+    }
+
+    fn mode_effect_available(mode: &Value, id: &str) -> bool {
+        !mode["inactiveBondIdList"].as_array()
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id)))
+    }
+
+    fn opening_bans_only_restrict_pool(data: &AutoChessData, season: &Value) -> bool {
+        // Only the audited Regulation expansion aliases opening restrictions
+        // to its recruiting pool. Older/unknown seasons retain their old rule.
+        data.season(super::data::ACTIVITY_ID, super::data::REGULATION_EXPANSION_ID)
+            .is_some_and(|current| std::ptr::eq(current, season))
+    }
+
+    fn board_bond_available(
+        &self, data: &AutoChessData, season: &Value, mode: &Value, id: &str,
+    ) -> bool {
+        Self::mode_effect_available(mode, id)
+            && (!self.opening_bans.contains(id) || Self::opening_bans_only_restrict_pool(data, season))
+    }
+
+    pub(super) fn layer_grant_bond_available(
+        &self, data: &AutoChessData, season: &Value, mode: &Value, id: &str,
+    ) -> bool {
+        self.board_bond_available(data, season, mode, id)
+            // A pool restriction alone is not a license to manufacture layers
+            // for an absent bond: require a real prior board/deck count.
+            && (!self.opening_bans.contains(id)
+                || self.bonds.get(id).is_some_and(|state| state.char_cnt > 0))
     }
 
     pub(super) fn grant_bond_layers(
         &mut self,
+        data: &AutoChessData,
         season: &Value,
         mode_id: &str,
         ids: impl IntoIterator<Item = impl AsRef<str>>,
@@ -1203,7 +1231,7 @@ impl Economy {
         for id in ids {
             let id = id.as_ref();
             let row = &season["bondInfoDict"][id];
-            if !self.bond_enabled(mode, id) || row["noStack"] == true {
+            if !self.layer_grant_bond_available(data, season, mode, id) || row["noStack"] == true {
                 continue;
             }
             let identifier = number(row, "identifier")?;
@@ -1248,7 +1276,7 @@ impl Economy {
             .collect();
         let mut bonds = BTreeMap::new();
         for (id, record) in catalogue {
-            if !self.bond_enabled(mode, id) {
+            if !self.board_bond_available(data, season, mode, id) {
                 continue;
             }
             let template = record["activeConditionTemplate"].as_str().unwrap_or("");

@@ -145,7 +145,7 @@ impl SpecialPreparation {
                         let tactic = &season["effectBuffInfoDataDict"][*id][0];
                         tactic["key"] != "single_special_choice_gain_bond_chess"
                             || recruit_bond(tactic).is_some_and(|bond| {
-                                player.bond_enabled(mode, bond) && pool.iter().any(|good| {
+                                player.recruitment_bond_available(mode, bond) && pool.iter().any(|good| {
                                     player.intrinsic.has_bond(season, &good.chess_id, bond)
                                 })
                             })
@@ -159,7 +159,7 @@ impl SpecialPreparation {
                     tactic["key"] != "global_special_choice_bond_addlayer"
                         || tactic_bonds(tactic).is_some_and(|mut ids| ids.any(|bond| {
                             let row = &season["bondInfoDict"][bond];
-                            row.is_object() && row["noStack"] != true && economy.bond_enabled(mode, bond)
+                            row.is_object() && row["noStack"] != true && economy.layer_grant_bond_available(context.data, season, mode, bond)
                         }))
                 });
             }
@@ -465,7 +465,7 @@ pub(super) fn apply_tactic(
         Some("global_special_choice_bond_addlayer") => {
             let ids = tactic_bonds(tactic)
                 .ok_or_else(|| RuleError::internal("缺少卫戍协议战术决策盟约"))?;
-            economy.grant_bond_layers(season, mode_id, ids, count)?;
+            economy.grant_bond_layers(context.data, season, mode_id, ids, count)?;
             if let Some(effects) = effects {
                 effects.settle_shop_bonds(context, economy)?;
             }
