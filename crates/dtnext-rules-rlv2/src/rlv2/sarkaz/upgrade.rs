@@ -1,6 +1,8 @@
 use super::super::sarkaz_mechanics::{self, THEME};
 use super::super::*;
 
+const PERMANENT_LEVELS: usize = 5;
+
 const TYPES: [(&str, i64); 3] = [
     ("REST", EV_REST),
     ("BATTLE_SHOP", EV_BATTLE_SHOP),
@@ -11,6 +13,51 @@ fn types(pkg: &Package) -> Option<dtnext_data::List<'_>> {
     pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?
         .table("NodeUpgrade")?
         .list("NodeUpgradeDataMap")
+}
+
+/// Author the full template's durable impression collection. Normal purchases
+/// additionally cost ideas on a reachable live node; a fresh template has no
+/// such run and must not invent one, its resources, or any temporary upgrade.
+pub fn seed_template_sarkaz_node_upgrades(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    const OUTER: &[&str] = &["rlv2", "outer", THEME, "collect"];
+    const UPGRADES: &[&str] = &["rlv2", "outer", THEME, "collect", "nodeUpgrade"];
+    if !common::topic_open(state, pkg, THEME, now)
+        || !state.get(OUTER).is_some_and(|row| row.is_object())
+        || common::current_theme(state).is_some()
+    {
+        return Ok(());
+    }
+    let Some(rows) = types(pkg) else { return Ok(()) };
+    let mut seeded = state.get(UPGRADES).unwrap_or_else(|| json!({}));
+    if !seeded.is_object() {
+        return Err(RuleError::internal("Invalid Sarkaz impression collection"));
+    }
+    for (ty, _) in TYPES {
+        let invalid = || RuleError::internal(format!("Invalid Sarkaz permanent node upgrades: {ty}"));
+        let row = sarkaz_mechanics::dict_entry(rows, ty).ok_or_else(invalid)?;
+        let list = row.list("PermItemList").ok_or_else(invalid)?;
+        let mut by_level = [None; PERMANENT_LEVELS];
+        for item in list.records() {
+            let index = item.i64("NodeLevel").and_then(|level| usize::try_from(level).ok())
+                .and_then(|level| level.checked_sub(1))
+                .filter(|&level| level < PERMANENT_LEVELS).ok_or_else(invalid)?;
+            let id = item.str("UpgradeId").filter(|id| id.starts_with("node_update_"))
+                .ok_or_else(invalid)?;
+            if by_level.contains(&Some(id)) || by_level[index].replace(id).is_some() {
+                return Err(invalid());
+            }
+        }
+        let ids = by_level.into_iter().collect::<Option<Vec<_>>>().ok_or_else(invalid)?;
+        seeded[ty] = json!({"unlockList":ids});
+    }
+    if state.get(UPGRADES) != Some(seeded.clone()) {
+        state.set_value(UPGRADES, seeded)?;
+    }
+    Ok(())
 }
 
 fn permanent(upgrades: &Value, ty: &str) -> Vec<Value> {
@@ -52,7 +99,7 @@ pub(in crate::rlv2) fn initialise(
         };
         let upgrades = permanent(&outer, ty);
         let index = upgrades.len() as i64 - 1;
-        let temp = if upgrades.len() == 5 {
+        let temp = if upgrades.len() == PERMANENT_LEVELS {
             roll_temp(row, now, ty).unwrap_or_default()
         } else {
             ""
@@ -140,7 +187,7 @@ pub fn upgrade_node(
         .as_array()
         .cloned()
         .unwrap_or_else(|| unlocks.clone());
-    let is_permanent = unlocks.len() < 5;
+    let is_permanent = unlocks.len() < PERMANENT_LEVELS;
     let temp = snapshot["tempUpgrade"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -181,7 +228,7 @@ pub fn upgrade_node(
     }
     current["module"]["nodeUpgrade"]["nodeTypeInfoMap"][ty] = json!({
         "upgradeList": active, "currUpgradeIndex": unlocks.len() as i64 - 1,
-        "tempUpgrade": if unlocks.len() == 5 { temp.as_deref().unwrap_or_default() } else { "" },
+        "tempUpgrade": if unlocks.len() == PERMANENT_LEVELS { temp.as_deref().unwrap_or_default() } else { "" },
     });
     if id == "node_update_5" {
         if let Some(zones) = current["map"]["zones"].as_object_mut() {
@@ -310,4 +357,56 @@ pub(in crate::rlv2) fn rest_reward(choice: &str) -> Option<Vec<(String, i64)>> {
             .map(|(id, count)| ((*id).to_owned(), *count))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod template_upgrade_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with CN 2.8.01 e79 resources"]
+    fn permanent_impressions_use_native_outer_and_run_projection() -> Result<(), RuleError> {
+        let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package"))?;
+        let now = 1_797_650_000;
+        let mut ordinary = PlayerState::default_minimal();
+        let before = ordinary.storage_bytes();
+        seed_template_sarkaz_node_upgrades(&mut ordinary, &package, now)?;
+        assert_eq!(ordinary.storage_bytes(), before, "an unopened topic stays untouched");
+
+        let unlock = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+            .and_then(|table| table.table("Constant")?.str("RogueSystemUnlockStage"))
+            .expect("native topic unlock stage");
+        let mut stage = ordinary.dungeon_stage_entry_with_defaults(unlock);
+        stage.set(dtnext_state::DungeonStageField::State, 3);
+        ordinary.put_dungeon_stage_entry(stage)?;
+        let detail = package.record(RLV2_TABLE, RLV2_DETAILS, THEME).expect("Sarkaz detail");
+        sarkaz_progress::initialise_outer(&mut ordinary, &package, &detail, now)?;
+        let mut full = ordinary.fork();
+
+        seed_template_sarkaz_node_upgrades(&mut full, &package, now)?;
+        let seeded = full.storage_bytes();
+        seed_template_sarkaz_node_upgrades(&mut full, &package, now)?;
+        assert_eq!(full.storage_bytes(), seeded);
+        sarkaz_progress::initialise_outer(&mut full, &package, &detail, now)?;
+        let mut full_run = json!({"module":{}});
+        initialise(&mut full, &package, &mut full_run, now)?;
+        let mut ordinary_run = json!({"module":{}});
+        initialise(&mut ordinary, &package, &mut ordinary_run, now)?;
+        for (ty, _) in TYPES {
+            let outer = full.get(&["rlv2", "outer", THEME, "collect", "nodeUpgrade", ty]).unwrap();
+            let rows = types(&package).and_then(|rows| sarkaz_mechanics::dict_entry(rows, ty)).unwrap();
+            let native = info(&full_run, ty);
+            assert_eq!(outer.as_object().unwrap().len(), 1);
+            assert_eq!(outer["unlockList"], native["upgradeList"]);
+            assert_eq!(outer["unlockList"].as_array().unwrap().len(), PERMANENT_LEVELS);
+            assert_eq!(native["currUpgradeIndex"], 4);
+            let temp = native["tempUpgrade"].as_str().expect("native temporary roll");
+            assert!(rows.list("TempItemList").unwrap().records().any(|row| row.str("UpgradeId") == Some(temp)));
+            assert!(!unlocked(&full_run, ty, temp), "a native roll is not a purchased upgrade");
+            assert_eq!(info(&ordinary_run, ty)["upgradeList"], json!([]));
+            assert_eq!(info(&ordinary_run, ty)["tempUpgrade"], "");
+        }
+        assert!(common::current_theme(&mut full).is_none());
+        Ok(())
+    }
 }

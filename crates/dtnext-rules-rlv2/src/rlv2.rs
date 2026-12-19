@@ -220,7 +220,7 @@ pub use run::{
     choose_initial_explore_tool, choose_initial_relic, create_game, give_up_game, set_pinned,
 };
 pub use sarkaz::mechanics::{alchemy, alchemy_reward, lose_fragment, set_troop_carry, use_inspiration};
-pub use sarkaz_upgrade::upgrade_node;
+pub use sarkaz_upgrade::{seed_template_sarkaz_node_upgrades, upgrade_node};
 pub use scrap::{
     scrap_change_vehicle, scrap_discard, scrap_identify, scrap_sacrifice_choice,
     ScrapIdentifyOutcome,
