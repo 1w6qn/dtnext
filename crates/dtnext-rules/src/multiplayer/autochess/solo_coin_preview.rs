@@ -176,6 +176,44 @@ pub fn prepare_solo_coin_edit(
     })
 }
 
+/// Verify a candidate separately from the original pause receipt. This does
+/// not commit it or authorize the caller to resume or write a real save.
+pub fn verify_prepared_coin_candidate(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    authority: &LocalSoloOwner<'_>,
+    prepared: &PreparedCoinEdit,
+    candidate: &Value,
+    now: i64,
+) -> Result<(), CoinEditError> {
+    let (current, original) = inspect(
+        state,
+        package,
+        data,
+        authority,
+        &prepared.before.activity,
+        now,
+    )?;
+    if current != prepared.before {
+        return Err(CoinEditError::Stale);
+    }
+    let value = u8::try_from(prepared.new_coin).map_err(|_| CoinEditError::InvalidCoin)?;
+    if candidate.pointer("/economy/coin").and_then(Value::as_u64) != Some(u64::from(value))
+        || digest(candidate)? != prepared.candidate_run_digest
+    {
+        return Err(CoinEditError::Stale);
+    }
+    let mut reversed = candidate.clone();
+    *reversed
+        .pointer_mut("/economy/coin")
+        .ok_or(CoinEditError::Missing)? = json!(current.coin);
+    if reversed != original {
+        return Err(CoinEditError::UnsafePhase);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 #[ignore = "requires the installed regulation package"]
@@ -236,6 +274,50 @@ fn frozen_solo_coin_intent_preserves_state_and_pause_check() {
         prepare_solo_coin_edit(&mut state, &package, &data, &owner, &pin, 12, now).unwrap();
     assert_ne!(candidate.candidate_run_digest, pin.run_digest);
     assert_eq!(candidate.before, pin);
+    assert_eq!(snapshot, state.snapshot_partitions(true));
+    let original = state.get(&Run::path(activity)).unwrap();
+    let mut edited = original.clone();
+    edited["economy"]["coin"] = json!(12);
+    verify_prepared_coin_candidate(
+        &mut state, &package, &data, &owner, &candidate, &edited, now,
+    )
+    .unwrap();
+    for key in ["hp", "resumeCheck", "round"] {
+        let mut forged = edited.clone();
+        forged[key] = json!(777);
+        let forged_event = PreparedCoinEdit {
+            before: pin.clone(),
+            new_coin: 12,
+            candidate_run_digest: digest(&forged).unwrap(),
+        };
+        assert_eq!(
+            verify_prepared_coin_candidate(
+                &mut state,
+                &package,
+                &data,
+                &owner,
+                &forged_event,
+                &forged,
+                now
+            ),
+            Err(CoinEditError::UnsafePhase),
+        );
+    }
+    let args = json!({"serverId":"test-s", "serverToken":"test-token-2"});
+    for (paused, coin, unchanged) in [(original, 10, true), (edited, 12, false)] {
+        let mut fork = PlayerState::from_parts(snapshot.clone()).unwrap();
+        fork.set_value(&Run::path(activity), paused).unwrap();
+        let view = socket_command(&mut fork, &package, &data, now, "resume", &args).unwrap();
+        assert_eq!(view["phase"], "preparation");
+        assert_eq!(view["economy"]["coin"], coin);
+        let resumed = decode(&fork.get(&Run::path(activity)).unwrap()).unwrap();
+        let receipt = resumed.resume_check.unwrap();
+        assert_eq!(receipt.unchanged, Some(unchanged));
+        assert_eq!(
+            receipt.fingerprint,
+            run.resume_check.as_ref().unwrap().fingerprint
+        );
+    }
     assert_eq!(snapshot, state.snapshot_partitions(true));
     let mut stale = pin.clone();
     stale.round = stale.round.saturating_add(1);

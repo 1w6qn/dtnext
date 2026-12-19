@@ -902,3 +902,28 @@ pub(super) fn battle_status(
         snapshot.encode(legacy_season)?,
     ))
 }
+
+#[cfg(test)]
+#[test]
+fn solo_preparation_resume_projects_authoritative_coin() {
+    let mut projection = serde_json::json!({
+        "phase":"preparation","round":7,"hp":21,"economy":{"coin":10,"shopLevel":2}
+    });
+    let original = battle_status(&projection, BattleProjection::Phase, false).unwrap();
+    let board = SeatBoard::read(&projection, 0);
+    let characters = board.characters();
+    assert_eq!(board.preparation(&characters).store.coin, 10);
+    projection["economy"]["coin"] = serde_json::json!(12);
+    let board = SeatBoard::read(&projection, 0);
+    let characters = board.characters();
+    assert_eq!(board.preparation(&characters).store.coin, 12);
+    let edited = battle_status(&projection, BattleProjection::Phase, false).unwrap();
+    assert_eq!(original.message_id, codec::message_id::BATTLE_CHANGE_STATUS_DN);
+    assert_eq!(edited.message_id, original.message_id);
+    assert_eq!(edited.body.len(), original.body.len());
+    assert_eq!(
+        original.body.iter().copied().zip(edited.body.iter().copied())
+            .filter(|(a,b)| a != b).collect::<Vec<_>>(),
+        [(10,12)],
+    );
+}
