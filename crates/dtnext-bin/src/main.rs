@@ -185,6 +185,12 @@ struct Args {
         "frozen_time", "package",
     ])]
     launcher_slot: Option<String>,
+    /// Explicit one-shot prerequisite repair of a stopped local managed desktop save.
+    #[arg(long, requires_all = ["launcher_slot", "config", "resource_release"], conflicts_with_all = [
+        "history_activity", "history_list", "provision_account", "inspect_save_snapshot",
+        "save_display_catalog", "preview_maxed_save", "asset_conflicts",
+    ])]
+    launcher_apply_maxed_base: Option<String>,
     /// 准备并检查候选资源发布，输出 JSON；不切 current、不启动服务。
     #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
     prepare_resources: bool,
@@ -261,6 +267,14 @@ impl std::fmt::Display for LoggedFailure {
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
     if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
+    if let Some(expected) = args.launcher_apply_maxed_base.as_deref() {
+        return desktop_recovery::apply_maxed_base(
+            args.launcher_slot.as_deref().context("Missing desktop slot")?,
+            std::path::Path::new(args.config.as_deref().context("Missing desktop config")?),
+            args.resource_release.as_deref().context("Missing desktop release")?,
+            expected,
+        ).await;
+    }
     let desktop_host = args.launcher_slot.as_deref().map(|slot| -> anyhow::Result<_> {
         launcher_host::Host::start(slot,
             args.config.as_deref().context("missing desktop config")?.as_ref(),

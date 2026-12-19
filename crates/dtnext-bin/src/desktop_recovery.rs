@@ -14,6 +14,7 @@ use std::{
 };
 
 mod maxed_base;
+pub(super) use maxed_base::apply as apply_maxed_base;
 
 const LIMIT: usize = 8 * 1024 * 1024;
 const STAMP: &str = "desktop-commit.json";
