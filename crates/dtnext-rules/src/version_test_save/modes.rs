@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::training_ground::{TrainingGroundTables, CLEARED_STATE, PARTITION};
 use crate::activities::shared::stages;
-use crate::{autochess, campaign, construction, mainss, six_star, tower, RuleError};
+use crate::{autochess, campaign, mainss, six_star, tower, RuleError};
 
 pub(super) fn complete_modes(
     state: &mut PlayerState,
@@ -21,7 +21,6 @@ pub(super) fn complete_modes(
     complete_campaigns(state, package, now)?;
     tower::seed_maxed_unlocks(state, package, now)?;
     complete_stronghold(state, package, now)?;
-    construction::seed_maxed_slots(state, package, now)?;
     seed_owned_base_operators(state, package, now)
 }
 

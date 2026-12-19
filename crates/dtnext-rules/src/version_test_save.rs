@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
+mod base;
 mod collections;
 mod modes;
 mod progress;
@@ -289,6 +290,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
         &serde_json::to_vec(&save).map_err(|err| RuleError::internal(err.to_string()))?,
     )?;
     complete_version_test_save(&mut state, package, now)?;
+    base::seed(&mut state, package, now)?;
     state.set_value(MANAGED_ROSTER, json!(package.content_hash))?;
     Ok(state)
 }

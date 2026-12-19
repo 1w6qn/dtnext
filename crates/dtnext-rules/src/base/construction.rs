@@ -735,46 +735,125 @@ pub(crate) fn seed_maxed_slots(
     if max_control <= 0 || !rows.clone().any(|slot| slot.str("Id") == Some(control)) {
         return Ok(());
     }
-    let mut added_labor: i64 = 0;
+    if state.object_len(&["building", "roomSlots"]) != Some(0)
+        || state.contains(&["building", "status", "labor"])
+    {
+        return Err(RuleError::internal("满配基建只能用于全新模板"));
+    }
+    state.set_value(&["building", "layout"], Value::String(layout))?;
+    let mut capacity = root.i64("InitMaxLabor").unwrap_or(0).max(0);
     for slot in rows {
         let Some(id) = slot.str("Id").filter(|id| !id.is_empty()) else {
             continue;
         };
-        let path = ["building", "roomSlots", id];
         if id == control {
-            let level = [path[0], path[1], path[2], "level"];
-            if !state.contains(&path) {
-                write_cleared_slot(state, id, Some("CONTROL"), max_control)?;
-            } else if state.get_i64(&[path[0], path[1], path[2], "state"]) == Some(2)
-                && state.get_i64(&level).unwrap_or(0) < max_control
-            {
-                state.set_i64(&level, max_control)?;
-            }
-            if let Some(level) = state.get_i64(&level) {
-                let status = state.get_i64(&[path[0], path[1], path[2], "state"]).unwrap_or(0);
-                touch_max_level(state, "CONTROL", completed_slot_level(status, level))?;
-            }
-        } else if !state.contains(&path) {
+            write_cleared_slot(state, id, Some("CONTROL"), max_control)?;
+            touch_max_level(state, "CONTROL", max_control)?;
+        } else {
             let passage = passage_room(slot.i64("Category"));
             write_cleared_slot(state, id, passage, i64::from(passage.is_some()))?;
-            added_labor = added_labor.saturating_add(slot.i64("ProvideLabor").unwrap_or(0).max(0));
+            capacity = capacity.saturating_add(slot.i64("ProvideLabor").unwrap_or(0).max(0));
         }
     }
-    let labor = ["building", "status", "labor"];
-    let initial = root.i64("InitMaxLabor").unwrap_or(0).max(0);
-    if !state.contains(&labor) {
-        let capacity = initial.saturating_add(added_labor);
-        state.set_value(&labor, serde_json::json!({
-            "value":capacity,"maxValue":capacity,"lastUpdateTime":now,"buffSpeed":0,"processPoint":0.0,
-        }))?;
-    } else if added_labor > 0 {
-        let max = ["building", "status", "labor", "maxValue"];
-        let maximum = state.get_i64(&max).unwrap_or(initial).saturating_add(added_labor);
-        state.set_i64(&max, maximum)?;
-        let current = ["building", "status", "labor", "value"];
-        let value = state.get_f64(&current).unwrap_or(0.0) + added_labor as f64;
-        state.set_value(&current, serde_json::json!(value.min(maximum as f64)))?;
+    state.set_value(&["building", "status", "labor"], serde_json::json!({
+        "value":capacity,"maxValue":capacity,"lastUpdateTime":now,"buffSpeed":0,"processPoint":0.0,
+    }))?;
+    Ok(())
+}
+
+pub(crate) fn build_new_maxed_base(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> Result<(), RuleError> {
+    let Some(root) = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData") else {
+        return Ok(());
+    };
+    let Some(meeting) = root.str("MeetingSlotId") else {
+        return Err(RuleError::internal("满配基建缺少会客室布局锚点"));
+    };
+    let mut empty: Vec<_> = slots(state).into_iter().filter_map(|(id, slot)| {
+        (slot["state"].as_i64() == Some(0) && slot["roomId"].as_str() == Some("NONE"))
+            .then_some(id)
+    }).collect();
+    // Start at the top of the authored map when allocating interchangeable rooms.
+    let layout_id = state.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into());
+    let layout = package.record(BUILDING_TABLE, "Layouts", &layout_id)
+        .and_then(|layout| layout.list("Slots"))
+        .ok_or_else(|| RuleError::internal("满配基建缺少原生房间布局"))?;
+    let order: std::collections::BTreeMap<_, _> = (0..layout.len()).filter_map(|i| {
+        let slot = layout.table(i)?.table("Value")?;
+        let offset = slot.table("Offset")?;
+        Some((slot.str("Id")?.to_owned(), (std::cmp::Reverse(offset.i64("Row")?), offset.i64("Col")?, i)))
+    }).collect();
+    empty.sort_by_key(|id| order.get(id).copied().unwrap_or((std::cmp::Reverse(i64::MIN), i64::MAX, usize::MAX)));
+    let mut take = |state: &mut PlayerState, room: &str, limit: usize| -> Vec<String> {
+        let mut selected = Vec::new();
+        empty.retain(|id| {
+            if selected.len() < limit && (id == meeting) == (room == "MEETING")
+                && blueprint_allows(state, package, id, room)
+            {
+                selected.push(id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        selected
+    };
+    let cap = |room: &str| room_max_count(package, room)
+        .and_then(|count| usize::try_from(count).ok()).unwrap_or(usize::MAX);
+    let mut plan = Vec::<(&str, String)>::new();
+    for id in take(state, "POWER", cap("POWER")) { plan.push(("POWER", id)); }
+    // Production slots are shared. Alternate manufacturing/trading until the layout or
+    // content limits run out, before the functions which depend on those stations.
+    let (mut manufacture, mut trading) = (0, 0);
+    loop {
+        let mut added = false;
+        for (room, count) in [("MANUFACTURE", &mut manufacture), ("TRADING", &mut trading)] {
+            if *count >= cap(room) { continue; }
+            if let Some(id) = take(state, room, 1).pop() {
+                plan.push((room, id));
+                *count += 1;
+                added = true;
+            }
+        }
+        if !added { break; }
     }
+    for room in ["WORKSHOP", "MEETING", "HIRE", "TRAINING", "RECYCLE", "DORMITORY", "PRIVATE"] {
+        let entries = take(state, room, cap(room));
+        if entries.is_empty() && room_max_level(package, room) > 0 {
+            return Err(RuleError::internal(format!("满配基建无可用蓝图：{room}")));
+        }
+        for id in entries { plan.push((room, id)); }
+    }
+
+    // New synthetic template only. Model separate construction days with regenerated drones;
+    // each purchase still deducts its real materials and cannot exceed the authored drone cap.
+    let labor = ["building", "status", "labor", "value"];
+    let max_labor = state.get_i64(&["building", "status", "labor", "maxValue"]).unwrap_or(0);
+    for (room, slot) in plan {
+        for level in 1..=room_max_level(package, room) {
+            let phase = room_phase(package, room, level)
+                .ok_or_else(|| RuleError::internal(format!("满配基建缺少房间阶段：{room} {level}")))?;
+            state.set_i64(&labor, max_labor)?;
+            let started = now.saturating_sub(phase.build_cost.time.max(1));
+            let rejected = if level == 1 {
+                let outcome = build_room(state, Some(package), &slot, room, started)?;
+                if outcome.built { None } else { Some(format!("{:?}", outcome.reject)) }
+            } else {
+                let outcome = upgrade_room(state, Some(package), started, &slot, level)?;
+                if outcome.upgraded { None } else { Some(format!("{:?}", outcome.reject)) }
+            };
+            if let Some(rejected) = rejected {
+                return Err(RuleError::internal(format!(
+                    "满配基建不能建造 {slot}/{room} Lv.{level}：{rejected}"
+                )));
+            }
+            if complete_upgrade_room_targeted(state, Some(package), &slot, level, now)?.completed.len() != 1 {
+                return Err(RuleError::internal(format!("满配基建未完工 {slot}/{room} Lv.{level}")));
+            }
+        }
+    }
+    state.set_i64(&labor, max_labor)?;
     Ok(())
 }
 
