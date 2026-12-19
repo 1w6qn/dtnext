@@ -190,6 +190,107 @@ mod tests {
             state.put_dungeon_stage_entry(entry)?;
             Ok(state)
         };
+        // Previewed stock cannot extend a shop window. Use the same package
+        // for both editions so the control also exercises their shared index.
+        const STARLIGHT_SHOP: &str = "shop_act56side";
+        const STARLIGHT_CLOSE: i64 = 1_797_969_600; // Dec 23, 04:00 UTC+8
+        const RERUN_COMBAT_CLOSE: i64 = 1_798_228_800; // Dec 26, 04:00 UTC+8
+        const RERUN_SHOP_CLOSE: i64 = 1_798_574_400; // Dec 30, 04:00 UTC+8
+        const RERUN_SHOP: &str = "shop_act47sre";
+        let mut cutoff = fixture()?;
+        let token = crate::act9d0::token(&package, "act56side").unwrap();
+        let shop = &tables.shops[STARLIGHT_SHOP];
+        let goods = &shop["shopGroup"]["dtnext_act56side_gold"]["shopGood"];
+        let request = |good_id: &str| TemplateShopPurchase {
+            shop_id: STARLIGHT_SHOP.to_owned(),
+            good_id: good_id.to_owned(),
+            count: 1,
+        };
+        let first = request("dtnext_act56side_furni_mfsRoom_bed_01_1");
+        let stale = request("dtnext_act56side_30044_1");
+        let price = configured_price(&goods[&first.good_id])?;
+        let stale_price = configured_price(&goods[&stale.good_id])?;
+        let pre = STARLIGHT_CLOSE - 1;
+        assert_eq!(
+            tables.local_act9d0_shop(Some(&package), STARLIGHT_SHOP, pre),
+            Some("act56side")
+        );
+        assert!(!crate::act9d0::active_ids(&package, pre, false).any(|id| id == "act56side"));
+        assert!(crate::act9d0::grant_currency(
+            &mut cutoff,
+            &package,
+            pre,
+            &RewardBundle::new(token, price + stale_price, "ACTIVITY_ITEM"),
+        )?);
+        purchase_template_shop_good(
+            PlayerEdit::new(&mut cutoff), Some(&package), &tables, pre, &first,
+        )?;
+        let furniture = ["building", "furniture", "furni_mfsRoom_bed_01", "count"];
+        assert_eq!(cutoff.get_i64(&furniture), Some(1));
+        let retained = cutoff.to_bytes();
+        for at in [STARLIGHT_CLOSE, STARLIGHT_CLOSE + 1] {
+            assert_eq!(tables.local_act9d0_shop(Some(&package), STARLIGHT_SHOP, at), None);
+            assert!(matches!(
+                purchase_template_shop_good(
+                    PlayerEdit::new(&mut cutoff), Some(&package), &tables, at, &stale,
+                ),
+                Err(RuleError::BadRequest(_))
+            ));
+            assert_eq!(cutoff.to_bytes(), retained);
+            assert_eq!(cutoff.get_i64(&furniture), Some(1));
+            assert_eq!(
+                tables.local_act9d0_shop(Some(&package), RERUN_SHOP, at),
+                Some("act47sre")
+            );
+        }
+        for (at, playable, exchange) in [
+            (RERUN_COMBAT_CLOSE - 1, true, true),
+            (RERUN_COMBAT_CLOSE, false, true),
+            (RERUN_SHOP_CLOSE - 1, false, true),
+            (RERUN_SHOP_CLOSE, false, false),
+        ] {
+            assert_eq!(
+                crate::act9d0::active_ids(&package, at, false).any(|id| id == "act47sre"),
+                playable
+            );
+            assert_eq!(
+                tables.local_act9d0_shop(Some(&package), RERUN_SHOP, at).is_some(),
+                exchange
+            );
+        }
+
+        use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_TABLE};
+        // The archived activity is a separate table row, not derived from
+        // its shop. A preload does not supply a missing restoration row.
+        let review = package
+            .record("story_review_table", "StoryReviews", "act56side")
+            .unwrap();
+        assert_eq!(review.i64("StartShowTime"), Some(STARLIGHT_CLOSE));
+        let story = review
+            .list("InfoUnlockDatas")
+            .unwrap()
+            .table(0)
+            .unwrap()
+            .str("StoryId")
+            .unwrap();
+        let group = ["storyreview", "groups", "act56side"];
+        // This record represents progress already earned during the event.
+        cutoff.set_value(&group, json!({"stories": [{"id": story, "rc": 0}]}))?;
+        assert_eq!(crate::story_review::read_story(&mut cutoff, Some(&package), pre, story)?, None);
+        crate::story_review::read_template_archive_once(
+            &mut cutoff, &package, STARLIGHT_CLOSE, "act56side", story,
+        )?;
+        assert_eq!(cutoff.get(&[group[0], group[1], group[2], "stories"]).unwrap()[0]["rc"], 1);
+        let read = cutoff.to_bytes();
+        crate::story_review::read_template_archive_once(
+            &mut cutoff, &package, STARLIGHT_CLOSE + 1, "act56side", story,
+        )?;
+        assert_eq!(cutoff.to_bytes(), read);
+        for id in ["act39side", "act39sre"] {
+            assert!(package.record(RETRO_TABLE, RETRO_ACT_LIST, id).is_none());
+            assert!(package.record(RETRO_TABLE, crate::retro::RETRO_TRAIL_LIST, id).is_none());
+        }
+
         let mut state = fixture()?;
         let earned = 40;
         let shop = "shop_act47sre";
