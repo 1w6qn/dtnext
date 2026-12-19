@@ -1078,7 +1078,7 @@ fn empty_training_runtime() -> Value {
     })
 }
 
-/// Repair only a fully built, unoccupied training room with a known empty shell.
+/// Repair only a fully built, unoccupied training room with a known neutral runtime.
 pub fn repair_empty_training_room(state: &mut PlayerState) -> Result<bool, RuleError> {
     let layout = slots(state);
     let mut matches = layout.iter().filter(|(_, room)| room["roomId"] == "TRAINING");
@@ -1090,10 +1090,34 @@ pub fn repair_empty_training_room(state: &mut PlayerState) -> Result<bool, RuleE
         return Ok(false);
     }
     let path = ["building", "rooms", "TRAINING", slot.as_str()];
-    if state.get(&path) != Some(serde_json::json!({"state": 1})) {
+    let Some(Value::Object(mut runtime)) = state.get(&path) else { return Ok(false) };
+    if runtime.get("state").and_then(Value::as_i64) != Some(1)
+        || runtime.keys().any(|key| !matches!(key.as_str(), "state" | "trainer" | "trainee" | "buff"))
+    {
         return Ok(false);
     }
-    Ok(state.set_value(&path, empty_training_runtime())?)
+    let template = empty_training_runtime();
+    for key in ["trainer", "trainee"] {
+        if runtime.get(key).is_some_and(|present| present != &template[key]) {
+            return Ok(false);
+        }
+    }
+    if let Some(buff) = runtime.get("buff") {
+        let Some(buff) = buff.as_object() else { return Ok(false) };
+        if buff.get("speed").and_then(Value::as_f64) != Some(0.0)
+            || buff.keys().any(|key| !matches!(key.as_str(), "speed" | "reduceTimeBd"))
+            || buff.get("reduceTimeBd").is_some_and(|present| present != &template["buff"]["reduceTimeBd"])
+        {
+            return Ok(false);
+        }
+    }
+    for key in ["trainer", "trainee", "buff"] {
+        runtime.entry(key).or_insert_with(|| template[key].clone());
+    }
+    runtime.get_mut("buff").and_then(Value::as_object_mut)
+        .expect("neutral training buff").entry("reduceTimeBd")
+        .or_insert_with(|| template["buff"]["reduceTimeBd"].clone());
+    Ok(state.set_value(&path, Value::Object(runtime))?)
 }
 
 fn ensure_room_object(
