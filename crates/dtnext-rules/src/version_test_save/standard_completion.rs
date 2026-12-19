@@ -57,6 +57,8 @@ pub(super) fn seed(
     run_needed_public_recruitments(&mut draft, package, now)?;
     settle_standard_missions(&mut draft, package, now, true, settled_credit)?;
     if let Some(shop) = shop {
+        super::shop_operator_completion::seed(&mut draft, package, shop, now)?;
+        settle_level_gifts(&mut draft, package, shop, now)?;
         settle_welcome_voucher_exchange(&mut draft, package, shop, now)?;
         settle_standard_missions(&mut draft, package, now, true, settled_credit)?;
     }
@@ -64,6 +66,38 @@ pub(super) fn seed(
     settle_open_activity_missions(&mut draft, package, now)?;
 
     *state = draft;
+    Ok(())
+}
+
+// Settle existing level-ladder offers through the ordinary local transaction.
+// Keep the normal item grants and limits; no payment-provider receipt exists.
+fn settle_level_gifts(
+    state: &mut PlayerState,
+    package: &Package,
+    shop: &crate::ShopTables,
+    now: i64,
+) -> Result<(), RuleError> {
+    use crate::{PlayerEdit, ShopInputs, ShopListKind, ShopPurchase, purchase_shop_good};
+
+    let bound = shop.table(ShopListKind::Gp)["levelGP"].as_array().map_or(0, Vec::len);
+    for _ in 0..bound {
+        let list = shop.gp_list(Some(package), state, now);
+        let Some(id) = list["levelGP"].as_array().into_iter().flatten()
+            .filter_map(|row| row["goodId"].as_str())
+            .find(|id| crate::shop_buy::gp_good_can_buy_without_payment(shop, id))
+        else {
+            break;
+        };
+        purchase_shop_good(
+            PlayerEdit::new(state),
+            ShopInputs {
+                package: Some(package), shop, gacha: None, voucher: None,
+                free_cash: false, gacha_skin_seed: None,
+            },
+            now,
+            &ShopPurchase::Gp { good_id: id.to_owned() },
+        )?;
+    }
     Ok(())
 }
 

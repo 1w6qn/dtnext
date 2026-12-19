@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM, RewardBundle};
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_CLASS, ITEM_TABLE};
 use dtnext_state::PlayerState;
+use serde::Deserialize;
 
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use crate::{GrantedItem, RuleError};
@@ -112,10 +113,63 @@ pub(crate) fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FreeGiftExpiry {
+    item_id: String,
+    basis: FreeGiftExpiryBasis,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum FreeGiftExpiryBasis {
+    ClaimedAtPlusItemTableDays,
+}
+
+/// Explicit local delivery policy. In the native inventory the result is
+/// still an absolute Unix-second expiry, not a purchase-window end date.
+pub(super) fn free_gift_days(
+    package: &Package,
+    good_id: &str,
+    item_id: &str,
+) -> Result<Option<i64>, RuleError> {
+    const RULES: &[u8] = include_bytes!("../../../../data/rule-data/shop-free-gp-expiry.json");
+    let policies = package.cached_projection(|| {
+        dtnext_json::from_slice::<BTreeMap<String, FreeGiftExpiry>>(
+            package.rule_data("shop-free-gp-expiry").unwrap_or(RULES),
+        ).map_err(|err| RuleError::internal(format!("本机免费礼包有效期配置无效：{err}")))
+    });
+    let values = policies.as_ref().as_ref().map_err(Clone::clone)?;
+    let Some(rule) = values.get(good_id).filter(|rule| rule.item_id == item_id) else {
+        return Ok(None);
+    };
+    match rule.basis {
+        FreeGiftExpiryBasis::ClaimedAtPlusItemTableDays => {
+            let rows = package.root_record(ITEM_TABLE, ITEM_CLASS)
+                .and_then(|table| table.list("ItemTimeLimit"))
+                .ok_or_else(|| RuleError::internal("免费礼包物品期限表未加载"))?;
+            let days = (0..rows.len())
+                .filter_map(|i| rows.table(i))
+                .find(|row| row.str("Key") == Some(item_id))
+                .and_then(|row| row.i64("Value"))
+                .filter(|&days| days > 0)
+                .ok_or_else(|| RuleError::internal("免费礼包缺少可用的物品期限"))?;
+            Ok(Some(days))
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FreeGiftClaim<'a> {
+    good_id: &'a str,
+    now: i64,
+}
+
 fn consumable_expiry(
     package: &Package,
     voucher: Option<&crate::VoucherTable>,
     reward: &RewardBundle,
+    gift: Option<FreeGiftClaim<'_>>,
 ) -> Result<i64, RuleError> {
     let item_type = package
         .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
@@ -133,8 +187,20 @@ fn consumable_expiry(
     if permanent && !timed_items.iter().any(|id| id == &reward.id) {
         return Ok(-1);
     }
-    // AP_SUPPLY.HasTs 只说明限时，不能推出天数；任务周常期限也不能套用到商店来源。
-    // 本入口没有已核验的限时商品发放期限，保守拒绝，禁止写 now 或随意使用商店结束时间。
+    if reward.item_type == "RENAMING_CARD" && reward.count == 1 {
+        if let Some(claim) = gift {
+            if let Some(days) = free_gift_days(package, claim.good_id, &reward.id)? {
+                if let Some(expiry) = days.checked_mul(86_400)
+                    .and_then(|seconds| claim.now.checked_add(seconds))
+                    .filter(|&expiry| claim.now > 0 && expiry > claim.now)
+                {
+                    return Ok(expiry);
+                }
+                return Err(RuleError::internal("免费礼包期限超出范围"));
+            }
+        }
+    }
+    // 不把其它来源的限时商品推断为永久或借用货架的停售时间。
     Err(RuleError::internal(format!(
         "商店消耗品缺少已核验的发放期限：{} ({})",
         reward.id, reward.item_type
@@ -174,6 +240,7 @@ fn plan_reward(
     package: Option<&Package>,
     voucher: Option<&crate::VoucherTable>,
     reward: &RewardBundle,
+    gift: Option<FreeGiftClaim<'_>>,
     depth: usize,
     plan: &mut Vec<PlannedReward>,
 ) -> Result<(), RuleError> {
@@ -212,6 +279,7 @@ fn plan_reward(
                 Some(package),
                 None,
                 &RewardBundle::new(id, count, item_type),
+                None,
                 depth + 1,
                 plan,
             )?;
@@ -222,7 +290,7 @@ fn plan_reward(
         || reward.item_type == "LINKAGE_TKT_GACHA"
     {
         let package = package.ok_or_else(|| RuleError::internal("商店消耗品奖励需要内容包"))?;
-        Some(consumable_expiry(package, voucher, reward)?)
+        Some(consumable_expiry(package, voucher, reward, gift)?)
     } else {
         if !ordinary_reward_supported(&reward.item_type) {
             return Err(RuleError::internal(format!(
@@ -266,9 +334,31 @@ pub(super) fn grant_rewards_with_voucher(
     now: i64,
     rewards: &[RewardBundle],
 ) -> Result<Vec<GrantedItem>, RuleError> {
+    issue_rewards(state, package, voucher, now, rewards, None)
+}
+
+pub(super) fn grant_gp_rewards(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    rewards: &[RewardBundle],
+    free_good: Option<&str>,
+) -> Result<Vec<GrantedItem>, RuleError> {
+    let gift = free_good.map(|good_id| FreeGiftClaim { good_id, now });
+    issue_rewards(state, package, None, now, rewards, gift)
+}
+
+fn issue_rewards(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    voucher: Option<&crate::VoucherTable>,
+    now: i64,
+    rewards: &[RewardBundle],
+    gift: Option<FreeGiftClaim<'_>>,
+) -> Result<Vec<GrantedItem>, RuleError> {
     let mut plan = Vec::new();
     for reward in rewards {
-        plan_reward(package, voucher, reward, 0, &mut plan)?;
+        plan_reward(package, voucher, reward, gift, 0, &mut plan)?;
     }
     let mut totals = BTreeMap::<(&str, &str), i64>::new();
     for planned in &plan {

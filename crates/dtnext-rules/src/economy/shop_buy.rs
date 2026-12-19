@@ -1472,15 +1472,20 @@ pub(super) fn buy_gp_good(
     if rewards.is_empty() {
         return Ok(BuyOutcome::rejected());
     }
+    let mut prepared = state.fork();
     if let Some(price) = diamond_price {
-        if !charge(state, package, now, &Currency::item(DIAMOND, Some("DIAMOND")), price)? {
+        if !charge(&mut prepared, package, now, &Currency::item(DIAMOND, Some("DIAMOND")), price)? {
             return Ok(BuyOutcome::rejected());
         }
     }
     if avail > 0 {
-        record_gp_purchase(state, &sub, good_id)?;
+        record_gp_purchase(&mut prepared, &sub, good_id)?;
     }
-    let items = grant_rewards(state, package, now, &rewards)?;
+    let free_good = (sub == "oneTime" && !paid_or_developer && avail == 1
+        && is_free_gp(&pack) && pack["currencyUnit"] == "DIAMOND")
+        .then_some(good_id);
+    let items = super::shop_items::grant_gp_rewards(&mut prepared, package, now, &rewards, free_good)?;
+    *state = prepared;
     Ok(BuyOutcome::accepted(items))
 }
 

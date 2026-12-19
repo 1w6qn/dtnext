@@ -79,6 +79,8 @@ impl ShopTables {
         let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
         let schedule = load_schedule(src)?;
+        let mut gp = load_source(src, FILE_GP)?;
+        supplement_local_level_gp(src, &mut gp)?;
         let low = load_source(src, FILE_LOW)?;
         let low_local = if src.contains_key(low_local::FILE) {
             load_source(src, low_local::FILE)?
@@ -101,7 +103,7 @@ impl ShopTables {
             rep: load_source(src, FILE_REP)?,
             skin: load_source(src, FILE_SKIN)?,
             cash,
-            gp: load_source(src, FILE_GP)?,
+            gp,
             furni: load_source(src, FILE_FURNI)?,
             social: load_source(src, FILE_SOCIAL)?,
             rows: crate::credit_shop::CreditRows::from_source(src)?,
@@ -448,9 +450,14 @@ impl ShopTables {
                 packages.retain(|pack| {
                     let id = pack.get("goodId").and_then(Value::as_str).unwrap_or_default();
                     self.gp_pack_sellable(package, state, now, id, pack, sub)
-                        && !(sub == "level" && crate::shop_buy::is_free_gp(pack)
-                            && crate::shop_buy::gp_purchase_limit_reached(state, sub, id, pack))
                 });
+                if sub == "oneTime" {
+                    if let Some(package) = package {
+                        for pack in packages.iter_mut() {
+                            describe_local_free_gift_expiry(package, pack);
+                        }
+                    }
+                }
             } else {
                 set_field(&mut out, key, Value::Array(Vec::new()));
             }
@@ -516,7 +523,25 @@ impl ShopTables {
             "level" => {
                 let player_level = state.get_i64(&["status", "level"]).unwrap_or(0);
                 let required = pack.get("playerLevel").and_then(value_i64).unwrap_or(0);
-                required <= player_level
+                if required > player_level {
+                    return false;
+                }
+                let Some(series) = level_gp_series(pack) else {
+                    return true;
+                };
+                if crate::shop_buy::gp_purchase_limit_reached(state, sub, good_id, pack) {
+                    return false;
+                }
+                let mut offers = self.gp["levelGP"].as_array().into_iter().flatten()
+                    .filter(|row| level_gp_series(row) == Some(series) && gp_window_open(row, now))
+                    .filter_map(|row| Some((row["goodId"].as_str()?, value_i64(&row["playerLevel"])?, row)))
+                    .filter(|(id, _, _)| gp_good_known(package, id));
+                // A historically sparse catalog may already have issued a
+                // later stage. Do not make that player return to earlier rows.
+                let last = offers.clone().filter(|(id, _, row)| {
+                    crate::shop_buy::gp_purchase_limit_reached(state, sub, id, row)
+                }).map(|(_, level, _)| level).max().unwrap_or(0);
+                required > last && !offers.any(|(_, level, _)| level > last && level < required)
             }
             _ => true,
         }
@@ -756,6 +781,80 @@ fn gp_window_open(value: &Value, now: i64) -> bool {
         }
     }
     true
+}
+
+fn supplement_local_level_gp(src: &ConfigBlobs, gp: &mut Value) -> Result<(), RuleError> {
+    const FILE: &str = "local-level-gp.json";
+    const BUNDLED: &[u8] = include_bytes!("../../../../data/shop/local-level-gp.json");
+    let Some(offers) = gp.get_mut("levelGP").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let extra: Value = dtnext_json::from_slice(src.get(FILE).map(Vec::as_slice).unwrap_or(BUNDLED))
+        .map_err(|err| RuleError::internal(format!("本机等级礼包配置无效：{err}")))?;
+    let Some(anchor) = extra["anchorGoodId"].as_str() else {
+        return Ok(());
+    };
+    if !offers.iter().any(|row| row["goodId"] == anchor
+        && crate::shop_buy::diamond_level_gp_price(row, "level").is_some())
+    {
+        return Ok(());
+    }
+    for row in extra["levelGP"].as_array().into_iter().flatten() {
+        let Some(id) = row["goodId"].as_str().filter(|id| !id.is_empty()) else {
+            return Err(RuleError::internal("本机等级礼包缺商品 ID"));
+        };
+        if offers.iter().any(|existing| existing["goodId"] == id) {
+            continue;
+        }
+        if crate::shop_buy::diamond_level_gp_price(row, "level").is_none()
+            || row["items"].as_array().is_none_or(Vec::is_empty)
+        {
+            return Err(RuleError::internal("本机等级礼包缺游戏内价格或物品"));
+        }
+        let mut row = row.clone();
+        row["displayName"] = json!(format!("【本机】{}", row["displayName"].as_str().unwrap_or(id)));
+        offers.push(row);
+    }
+    Ok(())
+}
+
+fn describe_local_free_gift_expiry(package: &Package, pack: &mut Value) {
+    if !crate::shop_buy::is_free_gp(pack)
+        || pack["availCount"] != 1
+        || pack["currencyUnit"] != "DIAMOND"
+    {
+        return;
+    }
+    let (Some(good), Some(items)) = (pack["goodId"].as_str(), pack["items"].as_array()) else {
+        return;
+    };
+    let updates: Vec<_> = items.iter()
+        .filter(|row| row["type"] == "RENAMING_CARD" && row["count"] == 1)
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            let days = super::shop_items::free_gift_days(package, good, id).ok()??;
+            Some((id.to_owned(), days))
+        }).collect();
+    for (id, days) in updates {
+        if let Some(info) = pack["specialItemInfos"][id].as_object_mut() {
+            let desc = info.get("specialDesc").and_then(Value::as_str).unwrap_or_default();
+            info.insert("specialDesc".to_owned(), json!(format!(
+                "{desc}本机服：领取后 {days} 天到期。"
+            )));
+        }
+    }
+}
+
+/// The two native level ladders are independent. Other payment shapes are
+/// not interpreted as a level progression.
+fn level_gp_series(pack: &Value) -> Option<bool> {
+    if crate::shop_buy::is_free_gp(pack) {
+        Some(true)
+    } else if crate::shop_buy::diamond_level_gp_price(pack, "level").is_some() {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// GP 目录校验：goodId 必须在内容包 `ShopGPDataDict`；月卡 goodId 由根字段单独指定。

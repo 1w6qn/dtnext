@@ -1,0 +1,223 @@
+{
+  "anchorGoodId": "GP_L_50",
+  "source": "DTNext 本机目录补充，公开组合包目录与 e79 原生商品和物品索引交叉核对",
+  "references": [
+    "https://prts.wiki/w/采购中心/组合包",
+    "https://wiki.biligame.com/arknights/采购中心"
+  ],
+  "levelGP": [
+    {
+      "goodId": "GP_L_60",
+      "giftPackageId": "L_60",
+      "playerLevel": 60,
+      "displayName": "Lv60专业强化包",
+      "priority": 21,
+      "currencyUnit": "DIAMOND",
+      "currencyAvailableList": [
+        "DIAMOND"
+      ],
+      "price": 38,
+      "originPrice": 38,
+      "availCount": 1,
+      "discount": 0,
+      "items": [
+        {
+          "id": "4003",
+          "count": 6840,
+          "type": "DIAMOND_SHD"
+        },
+        {
+          "id": "4001",
+          "count": 100000,
+          "type": "GOLD"
+        },
+        {
+          "id": "2004",
+          "count": 20,
+          "type": "CARD_EXP"
+        },
+        {
+          "id": "3401",
+          "count": 500,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30135",
+          "count": 1,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30125",
+          "count": 1,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30115",
+          "count": 1,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "3303",
+          "count": 10,
+          "type": "MATERIAL"
+        }
+      ],
+      "specialItemInfos": {},
+      "tab": [
+        "Tab_permPackage_24"
+      ]
+    },
+    {
+      "goodId": "GP_L_65",
+      "giftPackageId": "L_65",
+      "playerLevel": 65,
+      "displayName": "Lv65专业强化包",
+      "priority": 21,
+      "currencyUnit": "DIAMOND",
+      "currencyAvailableList": [
+        "DIAMOND"
+      ],
+      "price": 38,
+      "originPrice": 38,
+      "availCount": 1,
+      "discount": 0,
+      "items": [
+        {
+          "id": "4003",
+          "count": 6840,
+          "type": "DIAMOND_SHD"
+        },
+        {
+          "id": "4001",
+          "count": 120000,
+          "type": "GOLD"
+        },
+        {
+          "id": "2004",
+          "count": 25,
+          "type": "CARD_EXP"
+        },
+        {
+          "id": "3303",
+          "count": 10,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "32001",
+          "count": 2,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30073",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30083",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30103",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30013",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30043",
+          "count": 3,
+          "type": "MATERIAL"
+        }
+      ],
+      "specialItemInfos": {},
+      "tab": [
+        "Tab_permPackage_24"
+      ]
+    },
+    {
+      "goodId": "GP_L_70",
+      "giftPackageId": "L_70",
+      "playerLevel": 70,
+      "displayName": "Lv70专业强化包",
+      "priority": 21,
+      "currencyUnit": "DIAMOND",
+      "currencyAvailableList": [
+        "DIAMOND"
+      ],
+      "price": 38,
+      "originPrice": 38,
+      "availCount": 1,
+      "discount": 0,
+      "items": [
+        {
+          "id": "4003",
+          "count": 6840,
+          "type": "DIAMOND_SHD"
+        },
+        {
+          "id": "4001",
+          "count": 120000,
+          "type": "GOLD"
+        },
+        {
+          "id": "2004",
+          "count": 25,
+          "type": "CARD_EXP"
+        },
+        {
+          "id": "30093",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30063",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30033",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30023",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "30053",
+          "count": 3,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "3212",
+          "count": 2,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "3232",
+          "count": 2,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "3252",
+          "count": 2,
+          "type": "MATERIAL"
+        },
+        {
+          "id": "3282",
+          "count": 2,
+          "type": "MATERIAL"
+        }
+      ],
+      "specialItemInfos": {},
+      "tab": [
+        "Tab_permPackage_24"
+      ]
+    }
+  ]
+}
