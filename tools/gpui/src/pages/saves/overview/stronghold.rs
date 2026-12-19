@@ -30,6 +30,20 @@ struct Draft {
     name: String,
     old: i64,
     value: Option<i64>,
+    round_revision: Option<String>,
+    bounds: (i64, i64),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoundEditor {
+    activity: String,
+    version: String,
+    round: u8,
+    revision: String,
+    coin: i64,
+    hp: i64,
+    max_hp: i64,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +55,8 @@ struct Model {
     #[serde(default)]
     persistent: bool,
     room: Option<Room>,
+    #[serde(rename = "roundEditor")]
+    round_editor: Option<RoundEditor>,
     #[serde(default, rename = "roomUnavailable")]
     room_unavailable: bool,
 }
@@ -412,6 +428,10 @@ impl Desktop {
             None
         };
         let can_edit = reason.is_none() && !self.tasks.busy();
+        let round_editor = model.round_editor.as_ref().filter(|edit| {
+            season.id == edit.activity && season.version == edit.version
+                && self.live_write_guard().is_ok()
+        });
         let mut output = card(cx, "卫戍协议", format!("{} · {}", season.version, source));
         if model.seasons.len() > 1 {
             output = output.child(div().flex().flex_wrap().gap_2().children(
@@ -444,7 +464,9 @@ impl Desktop {
             output = output.child(div().text_sm().text_color(p.muted).child("离线快照不含联合房间状态。"));
         }
         if let Some(reason) = reason {
-            output = output.child(div().text_sm().text_color(p.muted).child(reason));
+            if round_editor.is_none() {
+                output = output.child(div().text_sm().text_color(p.muted).child(reason));
+            }
         }
         if let Some((ok, notice)) = view.notice.as_ref() {
             output = output.child(
@@ -457,9 +479,39 @@ impl Desktop {
         if let Some(draft) = view.draft.as_ref() {
             return output.child(self.render_stronghold_draft(
                 draft,
-                can_edit && draft.activity == season.id && draft.version == season.version,
+                if let Some(revision) = &draft.round_revision {
+                    !self.tasks.busy() && round_editor.is_some_and(|edit| &edit.revision == revision)
+                } else {
+                    can_edit && draft.activity == season.id && draft.version == season.version
+                },
                 cx,
             ));
+        }
+        if let Some(edit) = round_editor {
+            let buttons = [
+                ("stronghold-round-coin", "修改局内资金", "局内资金", "roundCoin", edit.coin, (0, 255)),
+                ("stronghold-round-hp", "修改局内生命", "局内生命", "roundHp", edit.hp, (1, edit.max_hp)),
+            ].into_iter().map(|(id, label, name, field, old, bounds)| {
+                let draft = Draft {
+                    activity: edit.activity.clone(), version: edit.version.clone(),
+                    field: field.into(), name: name.into(), old, value: None,
+                    round_revision: Some(edit.revision.clone()), bounds,
+                };
+                button(id, label, false, !self.tasks.busy()).on_click(cx.listener(move |ui, _, window, cx| {
+                    ui.saves.library.stronghold_value.update(cx, |entry, cx| {
+                        entry.set_value(draft.old.to_string(), window, cx);
+                    });
+                    ui.saves.library.stronghold.draft = Some(draft.clone());
+                    ui.saves.library.stronghold.notice = None;
+                    cx.notify();
+                }))
+            });
+            output = output.child(
+                div().flex().flex_col().gap_2().p_2()
+                    .child(format!("本机单人休整编辑 · 第 {} 回合", edit.round))
+                    .child(div().text_sm().text_color(p.muted).child("只编辑当前暂离记录；断线重连后从游戏查看新值。不会推进回合或修改阵容。"))
+                    .child(div().flex().gap_2().children(buttons)),
+            );
         }
         output = output.child(
             div().flex().flex_wrap().gap_2().children(
@@ -517,6 +569,8 @@ impl Desktop {
                         name: name.into(),
                         old,
                         value: None,
+                        round_revision: None,
+                        bounds: (0, i32::MAX.into()),
                     };
                     metric = metric.child(
                         Button::new(("stronghold-metric", i))
@@ -582,6 +636,8 @@ impl Desktop {
                         name: strategy.name.clone(),
                         old: 0,
                         value: Some(1),
+                        round_revision: None,
+                        bounds: (0, 1),
                     };
                     row = row.child(
                         Button::new(("stronghold-unlock", i))
@@ -645,10 +701,9 @@ impl Desktop {
             .read(cx)
             .value()
             .trim()
-            .parse::<i32>()
+            .parse::<i64>()
             .ok()
-            .filter(|n| *n >= 0)
-            .map(i64::from);
+            .filter(|n| (draft.bounds.0..=draft.bounds.1).contains(n));
         let preview = if draft.field.starts_with("strategy:") {
             format!("解锁「{}」？不会补发奖励或增加通关次数。", draft.name)
         } else if let Some(next) = draft.value {
@@ -664,7 +719,7 @@ impl Desktop {
                         .w(px(230.))
                         .child(Input::new(&self.saves.library.stronghold_value)),
                 )
-                .child(div().text_sm().child("输入 0 至 2,147,483,647 的整数。"));
+                .child(div().text_sm().child(format!("请输入 {} 到 {} 的整数。", draft.bounds.0, draft.bounds.1)));
         }
         panel.child(
             div()
@@ -718,6 +773,13 @@ impl Desktop {
                 .as_ref()
                 .filter(|s| s.writable && !s.stopping)
                 .ok_or_else(|| anyhow::anyhow!("当前没有可写的本机服务"))?;
+            let mut request = json!({
+                "activity": draft.activity, "version": draft.version,
+                "field": draft.field, "expected": draft.old, "value": value,
+            });
+            if let Some(revision) = &draft.round_revision {
+                request["roundRevision"] = json!(revision);
+            }
             let mut cmd = backend::desktop_job(&self.repo, "save-stronghold")?;
             cmd.arg("-ServiceId")
                 .arg(service.id().to_string())
@@ -726,12 +788,7 @@ impl Desktop {
                 .arg("-ServiceWork")
                 .arg(path_text(&service.work))
                 .arg("-PackageHash").arg(package)
-                .arg("-RequestJson")
-                .arg(
-                    json!({"activity": draft.activity, "version": draft.version,
-                    "field": draft.field, "expected": draft.old, "value": value})
-                    .to_string(),
-                );
+                .arg("-RequestJson").arg(request.to_string());
             Ok(TaskCommand::mutation(cmd, backend::report_dir(&self.repo, "save-stronghold")?)
                 .with_report(Report::OnSuccess(Self::receive_stronghold)))
         })();

@@ -214,6 +214,101 @@ pub fn verify_prepared_coin_candidate(
     Ok(())
 }
 
+// The trusted desktop management route accepts only a paused round; the
+// original resume receipt remains untouched and a deliberate edit is auditable.
+pub struct PausedRoundValues {
+    pub round: u8,
+    pub revision: String,
+    pub coin: i64,
+    pub hp: i64,
+    pub max_hp: i64,
+}
+
+fn editable_round(
+    state: &mut PlayerState, package: &Package, data: &AutoChessData,
+    uid: &str, activity: &str, now: i64,
+) -> Result<(Run, PausedRoundValues), CoinEditError> {
+    let raw = state.get(&Run::path(activity)).ok_or(CoinEditError::Missing)?;
+    let run = decode(&raw)?;
+    if uid.is_empty() || run.uid != uid {
+        return Err(CoinEditError::Unauthorized);
+    }
+    if run.activity_id != activity || run.content_hash != data.content_hash
+        || data.content_hash != package.content_hash || data.is_legacy()
+        || !super::super::data::is_regulation_version(&run.version_id)
+        || data.active_version(now) != Some((activity, run.version_id.as_str()))
+    {
+        return Err(CoinEditError::WrongContent);
+    }
+    let season = data.season(activity, &run.version_id).ok_or(CoinEditError::WrongContent)?;
+    if season::regulation_solo_level(package, &run.mode_id, &season["modeDataDict"][&run.mode_id]).is_none() {
+        return Err(CoinEditError::WrongContent);
+    }
+    if run.phase != Phase::Paused || run.deadline != 0 || run.pause_remaining == 0
+        || run.pause_remaining < -1 || run.hp <= 0 || run.round == 0
+        || run.paused_preparation_phase.is_some() || run.special_preparation.is_some()
+        || run.solo_battle_start.is_some() || run.boss.is_some() || run.finished_log
+        || run.terminal_self_report.is_some() || run.legacy_reconnect_until.is_some()
+        || !run.resume_check.as_ref().is_some_and(|check| check.round == run.round && check.unchanged.is_none())
+    {
+        return Err(CoinEditError::UnsafePhase);
+    }
+    let base_hp = season["bandDataListDict"][&run.band_id]["totalHp"].as_i64()
+        .filter(|&hp| (1..=i64::from(i16::MAX)).contains(&hp)).ok_or(CoinEditError::WrongContent)?;
+    let coin = i64::from(run.economy.coin);
+    if !(0..=i64::from(u8::MAX)).contains(&coin) || run.hp > i64::from(i16::MAX) {
+        return Err(CoinEditError::InvalidCoin);
+    }
+    let values = PausedRoundValues {
+        round: run.round, revision: digest(&raw)?, coin, hp: run.hp,
+        max_hp: base_hp.max(run.hp),
+    };
+    Ok((run, values))
+}
+
+pub fn paused_round_values(
+    state: &mut PlayerState, package: &Package, data: &AutoChessData,
+    uid: &str, activity: &str, now: i64,
+) -> Result<PausedRoundValues, CoinEditError> {
+    editable_round(state, package, data, uid, activity, now).map(|(_, values)| values)
+}
+
+pub fn edit_paused_round(
+    state: &mut PlayerState, package: &Package, data: &AutoChessData,
+    uid: &str, activity: &str, version: &str, revision: &str,
+    field: &str, expected: i64, value: i64, now: i64,
+) -> Result<(), CoinEditError> {
+    let (run, current) = editable_round(state, package, data, uid, activity, now)?;
+    if run.version_id != version || current.revision != revision || value == expected {
+        return Err(CoinEditError::Stale);
+    }
+    let (before, bounds) = match field {
+        "roundCoin" => (current.coin, 0..=i64::from(u8::MAX)),
+        "roundHp" => (current.hp, 1..=current.max_hp),
+        _ => return Err(CoinEditError::InvalidCoin),
+    };
+    if before != expected {
+        return Err(CoinEditError::Stale);
+    }
+    if !bounds.contains(&value) {
+        return Err(CoinEditError::InvalidCoin);
+    }
+    let mut staged = state.fork();
+    let [a,b,c,d] = Run::path(activity);
+    if field == "roundCoin" {
+        staged.set_i64(&[a,b,c,d,"economy","coin"], value).map_err(|_| CoinEditError::Missing)?;
+    } else {
+        staged.set_i64(&[a,b,c,d,"hp"], value).map_err(|_| CoinEditError::Missing)?;
+    }
+    // Journal only the last explicit action; never claim an untouched resume.
+    staged.set_value(&["dnExt","autochess","lastLocalRoundEdit"], json!({
+        "activity": activity, "version": version, "round": current.round, "at": now,
+        "field": field, "before": before, "after": value,
+    })).map_err(|_| CoinEditError::Missing)?;
+    *state = staged;
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 #[ignore = "requires the installed regulation package"]
@@ -361,4 +456,66 @@ fn frozen_solo_coin_intent_preserves_state_and_pause_check() {
     run.economy.coin += 1;
     assert_eq!(check_rest_phase(&run, now), Err(CoinEditError::UnsafePhase));
     assert_eq!(snapshot, state.snapshot_partitions(true));
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the installed regulation package"]
+fn local_round_editor_updates_only_paused_owned_round() {
+    let package = Package::open(std::env::var_os("DTNEXT_ASSIST_TEST_PACKAGE").unwrap()).unwrap();
+    let data = AutoChessData::load(&package).unwrap();
+    let now = 1_797_616_273;
+    let (activity, version) = data.active_version(now).unwrap();
+    let season = data.season(activity, version).unwrap();
+    let mut state = PlayerState::default_minimal();
+    let _ = state.set_value(&season::state_path(activity, &["chessSquad"]), json!({}));
+    let mut run = compose_run(
+        &mut state, &package, &data, "1", now, activity, version, season,
+        &season["modeDataDict"]["mode_single_20"], &json!({"modeId":"mode_single_20"}),
+        RunIdentity {
+            seed: 13, team_id: "test-t".into(), team_token: "test-token".into(),
+            scene_id: "test-s".into(), scene_token: "test-token-2".into(), battle_id: "test-b".into(),
+        }, false,
+    ).unwrap();
+    let (band, hp) = season["bandDataListDict"].as_object().unwrap().iter()
+        .find_map(|(id, row)| row["totalHp"].as_i64().filter(|&hp| hp > 3).map(|hp| (id, hp)))
+        .unwrap();
+    run.band_id.clone_from(band);
+    run.round = 11;
+    run.phase = Phase::Paused;
+    run.deadline = 0;
+    run.pause_remaining = -1;
+    run.hp = hp - 2;
+    run.economy.coin = 10;
+    run.resume_check = Some(ResumeCheck {
+        round: run.round, fingerprint: run.resume_fingerprint().unwrap(), unchanged: None,
+    });
+    run.save(&mut state).unwrap();
+    let original = state.get(&Run::path(activity)).unwrap();
+    let guard = paused_round_values(&mut state, &package, &data, "1", activity, now).unwrap();
+    assert_eq!((guard.round, guard.coin, guard.hp, guard.max_hp), (11, 10, hp - 2, hp));
+    assert_eq!(edit_paused_round(&mut state, &package, &data, "other", activity, version,
+        &guard.revision, "roundCoin", 10, 12, now), Err(CoinEditError::Unauthorized));
+    assert_eq!(edit_paused_round(&mut state, &package, &data, "1", activity, version,
+        &guard.revision, "roundHp", hp - 2, hp + 1, now), Err(CoinEditError::InvalidCoin));
+    assert_eq!(state.get(&Run::path(activity)).unwrap(), original);
+    edit_paused_round(&mut state, &package, &data, "1", activity, version,
+        &guard.revision, "roundCoin", 10, 12, now).unwrap();
+    assert_eq!(edit_paused_round(&mut state, &package, &data, "1", activity, version,
+        &guard.revision, "roundHp", hp - 2, hp, now), Err(CoinEditError::Stale));
+    let updated = paused_round_values(&mut state, &package, &data, "1", activity, now).unwrap();
+    edit_paused_round(&mut state, &package, &data, "1", activity, version,
+        &updated.revision, "roundHp", hp - 2, hp, now).unwrap();
+    let saved = state.get(&Run::path(activity)).unwrap();
+    let mut expected = original.clone();
+    expected["hp"] = json!(hp);
+    expected["economy"]["coin"] = json!(12);
+    assert_eq!(saved, expected);
+    let resumed = socket_command(&mut state, &package, &data, now, "resume",
+        &json!({"serverId":"test-s","serverToken":"test-token-2"})).unwrap();
+    assert_eq!((resumed["phase"].as_str(), resumed["round"].as_u64(),
+        resumed["economy"]["coin"].as_i64(), resumed["hp"].as_i64()),
+        (Some("preparation"), Some(11), Some(12), Some(hp)));
+    assert!(matches!(paused_round_values(&mut state, &package, &data, "1", activity, now),
+        Err(CoinEditError::UnsafePhase)));
 }

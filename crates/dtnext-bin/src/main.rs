@@ -731,7 +731,11 @@ async fn run_server() -> anyhow::Result<()> {
         cfg.capture.capacity,
         cfg.capture.max_body_bytes,
     );
-    let backend = management::backend::RouterBackend::new(&router, capture.clone(), social.clone());
+    let local_round_editor = desktop_host.is_some() && game_address.ip().is_loopback()
+        && auth_mode == dtnext_net::AuthMode::Single && cfg.server_uid == "1";
+    let backend = management::backend::RouterBackend::new(
+        &router, capture.clone(), social.clone(), local_round_editor,
+    );
     let listeners = listeners::GameListeners::bind(game_address.ip(), &cfg).await?;
     let state = dtnext_net::ServerState::new(
         cfg.server_uid.clone(),

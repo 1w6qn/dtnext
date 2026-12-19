@@ -63,6 +63,14 @@ pub struct SaveEdit {
     pub field: String,
     pub expected: i64,
     pub value: i64,
+    #[serde(default)]
+    pub round_revision: Option<String>,
+}
+
+impl SaveEdit {
+    pub fn edits_round(&self) -> bool {
+        matches!(self.field.as_str(), "roundCoin" | "roundHp")
+    }
 }
 
 #[derive(Debug)]

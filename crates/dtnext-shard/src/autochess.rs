@@ -8,6 +8,8 @@ use dtnext_rules::autochess::{self, data::is_legacy_activity};
 #[path = "autochess/rooms.rs"]
 pub(super) mod rooms;
 
+#[path = "autochess/round_editor.rs"]
+mod round_editor;
 
 impl ShardWorker {
     pub(super) fn control_stronghold_save(
@@ -26,7 +28,14 @@ impl ShardWorker {
         if edit.is_some() && self.resources.autochess_rooms_unavailable {
             return Err(SaveError::Unavailable);
         }
+        if let Some(edit) = edit.as_ref().filter(|edit| edit.edits_round()) {
+            self.edit_paused_stronghold_round(uid, now, phase_now, edit, request_id)?;
+            let mut view = self.control_stronghold_save(uid, now, phase_now, None, request_id)?;
+            view["saved"] = json!(true);
+            return Ok(view);
+        }
         let data = self.resources.autochess.clone();
+        let package = self.resources.package.clone();
         let co_op = self.resources.autochess_rooms.as_ref()
             .map(|rooms| if rooms.has_pending_commit(uid) { Ok(true) } else { rooms.has_active_member(uid, phase_now) }).transpose()
             .map_err(|_| SaveError::Unavailable)?.unwrap_or(false);
@@ -68,6 +77,21 @@ impl ShardWorker {
             }
             view["persistent"] = json!(persistent);
             view["uid"] = json!(uid);
+            if uid == "1" && persistent && !co_op && !room_unavailable {
+                if let (Some(data), Some(package)) = (data.as_deref(), package.as_deref()) {
+                    if let Some((activity, version)) = data.active_version(now) {
+                        if let Ok(values) = autochess::simulation::solo_coin_preview::paused_round_values(
+                            player, package, data, uid, activity, now,
+                        ) {
+                            view["roundEditor"] = json!({
+                                "activity": activity, "version": version, "round": values.round,
+                                "revision": values.revision, "coin": values.coin, "hp": values.hp,
+                                "maxHp": values.max_hp,
+                            });
+                        }
+                    }
+                }
+            }
             return Ok(view);
         };
         if !persistent {
@@ -75,6 +99,7 @@ impl ShardWorker {
         }
         let Some(data) = data else { return Err(SaveError::Unavailable); };
         if !valid_key(&edit.activity) || !valid_key(&edit.version)
+            || edit.round_revision.is_some()
             || !(matches!(edit.field.as_str(), "balance" | "trophies")
                 || edit.field.strip_prefix("strategy:").is_some_and(valid_key))
             || !(0..=save_inspection::MAX_VALUE).contains(&edit.value)

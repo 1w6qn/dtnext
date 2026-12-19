@@ -339,6 +339,19 @@ impl RoomJournal {
         Ok(Some(report))
     }
 
+    pub(super) fn while_solo_editor_idle<T>(
+        &self, uid: &str, now: i64, run: impl FnOnce() -> Result<T, dtnext_ops::stronghold::SaveError>,
+    ) -> Result<T, dtnext_ops::stronghold::SaveError> {
+        use dtnext_ops::stronghold::SaveError;
+        let _guard = self.lock().map_err(|_| SaveError::Unavailable)?;
+        if self.has_pending_commit(uid) || self.member_room(uid).map_err(|_| SaveError::Unavailable)?
+            .is_some_and(|room| !room.is_expired(now) && !room.is_disbanded())
+        {
+            return Err(SaveError::Busy);
+        }
+        run()
+    }
+
     pub(super) fn has_active_member(&self, uid: &str, now: i64) -> Result<bool, ShardError> {
         let _lock = self.lock()?;
         Ok(self.member_room(uid)?.is_some_and(|room| !room.is_expired(now) && !room.is_disbanded()))

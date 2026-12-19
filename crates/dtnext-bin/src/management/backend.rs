@@ -29,14 +29,18 @@ pub struct RouterBackend {
     /// 服务端抓包环（与 dtnext-net reactor 共享同一个 Arc）。
     capture: Arc<Capture>,
     social: SocialStore,
+    local_round_editor: bool,
 }
 
 impl RouterBackend {
-    pub fn new(router: &ShardRouter, capture: Arc<Capture>, social: SocialStore) -> Self {
+    pub fn new(
+        router: &ShardRouter, capture: Arc<Capture>, social: SocialStore, local_round_editor: bool,
+    ) -> Self {
         Self {
             controls: router.control_router(),
             capture,
             social,
+            local_round_editor,
         }
     }
 }
@@ -255,9 +259,17 @@ impl Backend for RouterBackend {
         request_id: &str,
     ) -> dtnext_ops::stronghold::SaveResult {
         use dtnext_ops::stronghold::SaveError;
-        control(self.controls.handle_for(uid), |reply| ControlRequest::StrongholdSave {
+        let can_edit_round = self.local_round_editor && uid == "1";
+        if !can_edit_round && edit.as_ref().is_some_and(|edit| edit.edits_round()) {
+            return Err(SaveError::Unavailable);
+        }
+        let mut view = control(self.controls.handle_for(uid), |reply| ControlRequest::StrongholdSave {
             uid: uid.to_owned(), now, phase_now, edit, request_id: request_id.to_owned(), reply,
-        }).await.map_err(|_| SaveError::Unavailable)?
+        }).await.map_err(|_| SaveError::Unavailable)??;
+        if !can_edit_round {
+            view.as_object_mut().map(|view| view.remove("roundEditor"));
+        }
+        Ok(view)
     }
 
     async fn edit_building_room(
