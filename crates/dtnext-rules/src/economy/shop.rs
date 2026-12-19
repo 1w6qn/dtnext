@@ -253,7 +253,11 @@ impl ShopTables {
             ShopListKind::High | ShopListKind::Classic => {
                 // Keep upcoming goods, but don't clone expired rows simply to discard them.
                 let mut out = copy_good_list(self.table(kind), |rows| {
-                    rows.iter().filter(|row| !good_window_ended(row, now)).cloned().collect()
+                    rows.iter()
+                        .filter(|row| !good_window_ended(row, now))
+                        .filter(|row| voucher_skin_offer_visible(row, package, state))
+                        .cloned()
+                        .collect()
                 });
                 ensure_array(&mut out, "goodList");
                 if !out
@@ -998,7 +1002,7 @@ fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str
 }
 
 /// 直接从只读目录构造可见行；其他字段和未知形状保持原样。
-fn copy_good_list(table: &Value, project: impl Fn(&[Value]) -> Vec<Value>) -> Value {
+fn copy_good_list(table: &Value, mut project: impl FnMut(&[Value]) -> Vec<Value>) -> Value {
     let Some(fields) = table.as_object() else { return table.clone() };
     Value::Object(fields.iter().map(|(key, value)| {
         let out = match (key.as_str(), value) {
@@ -1024,6 +1028,20 @@ fn skin_goods(rows: &[Value], package: Option<&Package>, voucher_only: bool) -> 
             good
         })
         .collect()
+}
+
+// QCObject has no owned marker. Avoid showing a direct purchase the
+// native transaction would refuse; wallet, stock, and wardrobe stay untouched.
+fn voucher_skin_offer_visible(good: &Value, package: Option<&Package>, state: &mut PlayerState) -> bool {
+    let item = &good["item"];
+    item["type"] != "CHAR_SKIN"
+        || item["id"].as_str().is_some_and(|id| voucher_skin_can_acquire(package, state, id))
+}
+
+pub(crate) fn voucher_skin_can_acquire(
+    package: Option<&Package>, state: &mut PlayerState, id: &str,
+) -> bool {
+    !id.is_empty() && skin_exists(package, id) && !crate::shop_buy::owns_skin(state, id)
 }
 
 pub(crate) fn skin_exists(package: Option<&Package>, skin_id: &str) -> bool {
@@ -1176,4 +1194,70 @@ fn local_gp_visibility_keeps_free_and_ticket_only() {
     assert_eq!(body["oneTimeGP"], json!([{"price":6}]));
     assert_eq!(body["monthlySub"], json!([]));
     assert_eq!(body["condtionTriggerGroup"], json!([{"price":0,"availCount":1}]));
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the installed e79 release"]
+fn voucher_skin_shelves_use_ownership_and_keep_valid_transactions() -> Result<(), RuleError> {
+    use crate::{PlayerEdit, ShopInputs, ShopPurchase, purchase_shop_good};
+    use dtnext_state::WalletCurrency;
+
+    let release = std::path::PathBuf::from(std::env::var_os("DTNEXT_REGRESSION_RELEASE").unwrap());
+    let package = Package::open(std::fs::read_dir(release.join("pkg")).unwrap()
+        .next().unwrap().unwrap().path())?;
+    let mut source = ConfigBlobs::new();
+    for file in [FILE_HIGH, FILE_CLASSIC] {
+        source.insert(file.to_owned(), std::fs::read(release.join("configs/shop").join(file)).unwrap());
+    }
+    let tables = ShopTables::from_source(&source)?;
+    let now = 1_797_664_200;
+    let mut player = PlayerState::default_minimal();
+    player.wallet_set(WalletCurrency::HggShard, 1000)?;
+    player.wallet_set(WalletCurrency::ClassicShard, 1000)?;
+    let owned = "char_120_hibisc@nian#1";
+    let offered = "char_002_amiya@winter#1";
+    let shelf = |kind, player: &mut PlayerState, id| {
+        tables.list_body(kind, Some(&package), player, now, None)["goodList"]
+            .as_array().unwrap().iter().any(|good| good["goodId"] == id)
+    };
+    let buy = |player: &mut PlayerState, kind, id: &str| {
+        purchase_shop_good(PlayerEdit::new(player), ShopInputs {
+            package: Some(&package), shop: &tables, gacha: None, voucher: None,
+            free_cash: false, gacha_skin_seed: None,
+        }, now, &ShopPurchase::Store { kind, good_id: id.to_owned(), count: 1 })
+    };
+
+    crate::grant_reward(&mut player, Some(&package), now,
+        &crate::RewardBundle::new(owned, 1, "CHAR_SKIN"))?;
+    let prior = player.to_bytes();
+    for (kind, owned_sku, other_sku) in [
+        (ShopListKind::High, "HS_31001", "HS_31002"),
+        (ShopListKind::Classic, "KS_6001", "KS_6002"),
+    ] {
+        assert!(!shelf(kind, &mut player, owned_sku));
+        assert!(shelf(kind, &mut player, other_sku));
+        let mut stale_client = player.fork();
+        assert!(!buy(&mut stale_client, kind, owned_sku)?.accepted);
+        assert_eq!(stale_client.wallet_balance(WalletCurrency::ClassicShard), 1000);
+        assert_eq!(stale_client.wallet_balance(WalletCurrency::HggShard), 1000);
+        assert_eq!(bought_count(&mut stale_client, store_key(kind), owned_sku), 0);
+    }
+    assert_eq!(player.to_bytes(), prior);
+    assert_eq!(player.get_i64(&["skin", "characterSkins", owned]), Some(1));
+    assert_eq!(tables.purchase_state(&mut player, Some(&json!({
+        "HS":["HS_31001", "HS_31002"], "CLASSIC":["KS_6001", "KS_6002"]
+    })))["result"], json!({"HS_31001":-1,"HS_31002":1,"KS_6001":-1,"KS_6002":1}));
+
+    let outcome = buy(&mut player, ShopListKind::Classic, "KS_6002")?.require_accepted()?;
+    assert!(outcome.items.iter().any(|item| item.id == offered && item.ty == "CHAR_SKIN"));
+    assert_eq!(player.wallet_balance(WalletCurrency::ClassicShard), 600);
+    assert_eq!(player.wallet_balance(WalletCurrency::HggShard), 1000);
+    assert_eq!(player.get_i64(&["skin", "characterSkins", offered]), Some(1));
+    assert_eq!(bought_count(&mut player, "CLASSIC", "KS_6002"), 1);
+    assert_eq!(bought_count(&mut player, "HS", "HS_31002"), 0);
+    let mut reload = PlayerState::from_save_json(&player.to_bytes())?;
+    assert!(!shelf(ShopListKind::Classic, &mut reload, "KS_6002"));
+    assert!(!shelf(ShopListKind::High, &mut reload, "HS_31002"));
+    Ok(())
 }

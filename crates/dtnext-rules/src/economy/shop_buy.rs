@@ -548,7 +548,7 @@ fn buy_store_good(
         let Some((item_id, item_ty, item_count)) = good_item(&good) else {
             return Ok(BuyOutcome::rejected());
         };
-        if item_ty == "CHAR_SKIN" && owns_skin(state, &item_id) {
+        if item_ty == "CHAR_SKIN" && !crate::shop::voucher_skin_can_acquire(package, state, &item_id) {
             return Ok(BuyOutcome::rejected());
         }
         let price =
