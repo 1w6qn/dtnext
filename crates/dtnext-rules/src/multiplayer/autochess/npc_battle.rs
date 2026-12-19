@@ -5,6 +5,9 @@
 //! complete native-engine parity and a private opt-in room before using it.
 //! The ordinary Unity seat's client wave list is not an authoritative source.
 
+#[cfg(feature = "stronghold-npc-lab")]
+pub mod empty_board;
+
 use std::{collections::{BTreeMap, BTreeSet}, fmt};
 
 const MAX_NATIVE_SEATS: u8 = 4;
