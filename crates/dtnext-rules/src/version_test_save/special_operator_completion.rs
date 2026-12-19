@@ -19,16 +19,40 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     mission_progress::sync_special_training(&mut draft, package)?;
     mission_progress::sync_special_weekly(&mut draft, package, now)?;
 
-    for id in draft.object_keys(&["mission", "missions", TRAINING]).unwrap_or_default() {
-        let id = id.as_ref();
-        let Some(meta) = mission_progress::special_operator_mission(package, id) else { continue };
-        if draft.get_i64(&["mission", "missions", TRAINING, id, "state"]) != Some(MISSION_STATE_ACTIVE)
-            || !mission_progress::special_training_completed(&mut draft, package, &meta.mission_group, id)
-        {
-            continue;
+    // Just like the native confirmation endpoint, use the standard public
+    // task vector and owned/operator prerequisites. Only the fresh template
+    // receives a completed starting vector; no run aggregates are fabricated.
+    loop {
+        let mut advanced = false;
+        for id in draft.object_keys(&["mission", "missions", TRAINING]).unwrap_or_default() {
+            let id = id.as_ref();
+            let Some(meta) = mission_progress::special_operator_mission(package, id) else { continue };
+            let phase = ["mission", "missions", TRAINING, id, "state"];
+            if meta.ty != TRAINING
+                || draft.get_i64(&phase) != Some(MISSION_STATE_ACTIVE)
+                || catalog::owned_instance(&mut draft, &meta.mission_group).is_none()
+            {
+                continue;
+            }
+            let mut claim = draft.fork();
+            if !mission_progress::special_training_completed(&mut claim, package, &meta.mission_group, id) {
+                let target = target_of(&meta);
+                if target <= 0 { continue; }
+                claim.set_value(
+                    &["mission", "missions", TRAINING, id],
+                    mission_node(MISSION_STATE_ACTIVE, target, target),
+                )?;
+            }
+            // Native training confirmation grants no XP; it verifies the vector
+            // and conditions and records the actual state transition.
+            let receipt = mission::confirm_mission(&mut claim, package, now, id)?;
+            if receipt.changed && claim.get_i64(&phase) == Some(MISSION_STATE_CLAIMED) {
+                draft = claim;
+                advanced = true;
+            }
         }
-        // The native training claim marks a proven task; it does not mint XP.
-        mission::confirm_mission(&mut draft, package, now, id)?;
+        if !advanced { break; }
+        mission_progress::sync_special_training(&mut draft, package)?;
     }
 
     for operator in package.keys(TABLE, "OperatorBasicData").unwrap_or_default() {
