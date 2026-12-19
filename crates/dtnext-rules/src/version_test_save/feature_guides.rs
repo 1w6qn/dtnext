@@ -13,6 +13,8 @@ struct Capabilities {
     upgraded_module: bool,
     furniture: bool,
     credit: bool,
+    mainline: bool,
+    episode_ten: bool,
     rooms: std::collections::BTreeMap<String, i64>,
 }
 
@@ -52,6 +54,10 @@ impl Capabilities {
             upgraded_module,
             furniture: state.object_keys(&["building", "furniture"]).is_some_and(|keys| !keys.is_empty()),
             credit: state.get_i64(&["status", "socialPoint"]).is_some() && rooms.get("DORMITORY").is_some(),
+            mainline: state.get_i64(&["dungeon", "stages", "main_01-10", "state"])
+                .is_some_and(|state| state >= 2),
+            episode_ten: state.get_i64(&["dungeon", "stages", "main_10-01", "state"])
+                .is_some_and(|state| state >= 2),
             rooms,
         }
     }
@@ -85,12 +91,32 @@ impl Capabilities {
                 "building_enter_workshop" => self.room("WORKSHOP", 1),
                 "building_enter_recycle" => self.room("RECYCLE", 1),
                 "building_touch_hr" => self.room("HIRE", 1),
+                "building_touch_meeting" => matches!(id,
+                    "obt/guide/bd/meeting_intro_v2_np" | "obt/guide/bd/meeting_intro_v2_op")
+                    && self.room("MEETING", 1),
+                "building_in_private" => self.room("PRIVATE", 1),
+                "building_control_lv4_upgrade_or_building" => self.room("CONTROL", 4),
                 "building_enter_trade_lv3" => self.room("TRADING", 3),
                 "building_control_lv3_enter_manu" => self.room("CONTROL", 3) && self.room("MANUFACTURE", 1),
                 _ => false,
             };
         }
-        false
+        if id.starts_with("obt/guide/train/") {
+            return (trigger, key) == ("CUSTOM_OPERATION", "squad_allow_modify");
+        }
+        if id.starts_with("obt/guide/misc/") && trigger == "CUSTOM_OPERATION" {
+            return matches!((id, key),
+                ("obt/guide/misc/assist_char", "squad_allow_assist")
+                | ("obt/guide/misc/auto_battle", "stage_allow_autobattle"));
+        }
+        if id.starts_with("obt/guide/stage/") && trigger == "CUSTOM_OPERATION" {
+            return self.mainline && matches!((id, key),
+                ("obt/guide/stage/stagepage_v2_intro", "stagepage_intro")
+                | ("obt/guide/stage/chapter3in1", "mix_story_intro")
+                | ("obt/guide/stage/stage_mainline_intro", "six_star_stage_intro"));
+        }
+        self.episode_ten && (id, trigger, key) ==
+            ("obt/guide/l10-0/battle_notebook_intro", "CUSTOM_OPERATION", "mainline_ep10")
     }
 }
 
@@ -101,8 +127,13 @@ fn eligible(row: &Record<'_>, id: &str, package: &Package, capabilities: &Capabi
         return false;
     }
     if row.table("Condition").is_none_or(|condition| {
-        condition.i64("MaxProgress") != Some(-1)
-            || condition.list("ExcludedFlags").is_some_and(|flags| !flags.is_empty())
+        let exact_training_dependency = id.strip_prefix("obt/guide/train/").is_none_or(|stage| {
+            condition.list("RequiredStages").is_some_and(|stages| stages.records()
+                .any(|row| row.str("StageId") == Some(stage) && row.i64("MinState").is_some_and(|n| n >= 2)))
+        });
+        !exact_training_dependency || condition.i64("MaxProgress") != Some(-1)
+            || (id != "obt/guide/bd/meeting_intro_v2_np"
+                && condition.list("ExcludedFlags").is_some_and(|flags| !flags.is_empty()))
     }) {
         return false;
     }
@@ -157,11 +188,18 @@ mod tests {
             let data = json!({
                 "status":{"level":120,"progress":30000,"flags":{"keep":1},"socialPoint":300},
                 "troop":{"chars":{"1":profile}},
+                "dungeon":{"stages":{
+                    "tr_01":{"state":3},"tr_03":{"state":3},"tr_04":{"state":3},
+                    "tr_05":{"state":3},"tr_06":{"state":3},
+                    "main_01-10":{"state":3},"main_10-01":{"state":3}
+                }},
                 "building":{"roomSlots":{
                     "c":{"roomId":"CONTROL","state":2,"level":5},
                     "t":{"roomId":"TRADING","state":2,"level":3},
                     "w":{"roomId":"WORKSHOP","state":2,"level":3},
                     "m":{"roomId":"MANUFACTURE","state":2,"level":3},
+                    "p":{"roomId":"PRIVATE","state":2,"level":3},
+                    "a":{"roomId":"MEETING","state":2,"level":3},
                     "d":{"roomId":"DORMITORY","state":2,"level":5}
                 },"furniture":{"furn_test":{"count":1}}}
             });
@@ -174,11 +212,17 @@ mod tests {
             "obt/guide/shop/0_main_and_extraqc", "obt/guide/shop/1_furni", "obt/guide/shop/2_social",
             "obt/guide/bd/control_intro", "obt/guide/bd/dorm_intro", "obt/guide/bd/workshop_op",
             "obt/guide/bd/trade_lv3", "obt/guide/bd/drone_accel",
+            "obt/guide/bd/meeting_intro_v2_np", "obt/guide/bd/private_intro",
+            "obt/guide/bd/drone_exchange", "obt/guide/misc/assist_char", "obt/guide/misc/auto_battle",
+            "obt/guide/stage/stagepage_v2_intro", "obt/guide/stage/chapter3in1",
+            "obt/guide/stage/stage_mainline_intro", "obt/guide/l10-0/battle_notebook_intro",
+            "obt/guide/train/tr_01", "obt/guide/train/tr_03", "obt/guide/train/tr_04",
+            "obt/guide/train/tr_05", "obt/guide/train/tr_06",
         ] {
             assert_eq!(state.get_i64(&["status", "flags", id]), Some(1), "{id}");
         }
-        for id in ["Obt/Guide/LEGION/legion_tr03_end", "obt/guide/bd/meeting_intro_v2_np",
-            "obt/guide/bd/drone_exchange", "obt/guide/misc/auto_battle"] {
+        for id in ["Obt/Guide/LEGION/legion_tr03_end", "obt/guide/bd/meeting_intro_v2_op",
+            "obt/guide/bd/private_owner", "obt/guide/stage/chapter3in1_retro"] {
             assert!(!state.contains(&["status","flags", id]), "{id}");
         }
         assert_eq!(state.get_i64(&["status","progress"]), Some(30000));
@@ -190,7 +234,12 @@ mod tests {
         assert_eq!(state.storage_bytes(), settled);
 
         let mut no_module = progress(json!({"charId":"char_010_chen","equip":{}}));
+        let mut stage = no_module.dungeon_stage_entry("tr_05").unwrap().unwrap();
+        stage.set(dtnext_state::DungeonStageField::State, 1);
+        no_module.put_dungeon_stage_entry(stage).unwrap();
         seed(&mut no_module, &package, now).unwrap();
+        assert!(!no_module.contains(&["status","flags","obt/guide/misc/assist_char"]));
+        assert!(!no_module.contains(&["status","flags","obt/guide/train/tr_05"]));
         assert!(!no_module.contains(&["status","flags","obt/guide/equip/uniequip_intro"]));
         assert!(!no_module.contains(&["status","flags","obt/guide/equip/uniequip_upgrade"]));
         assert_eq!(no_module.inventory_count("mod_unlock_token"), 0);
