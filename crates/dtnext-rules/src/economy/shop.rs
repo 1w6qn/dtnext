@@ -15,6 +15,8 @@ use serde_json::{json, Map, Value};
 use crate::gacha::GachaTables;
 use crate::{ConfigBlobs, RuleError};
 
+mod low_local;
+
 /// 皮肤表/容器（过滤 SkinGoodList 中不存在的 skinId）。
 pub use dtnext_rules_core::character::{SKIN_TABLE, SKINS_CONTAINER as SKIN_CONTAINER};
 /// GP 礼包目录（内容包 `shop_client_table`）：只提供 goodId/展示名/条件类型，无价格/items。
@@ -55,6 +57,7 @@ pub(crate) fn store_key(kind: ShopListKind) -> &'static str {
 #[derive(Debug, Clone, Default)]
 pub struct ShopTables {
     low: Value,
+    low_local: Value,
     high: Value,
     classic: Value,
     extra: Value,
@@ -78,6 +81,7 @@ impl ShopTables {
         let schedule = load_schedule(src)?;
         Ok(Self {
             low: load_source(src, FILE_LOW)?,
+            low_local: load_source(src, low_local::FILE)?,
             high: load_source(src, FILE_HIGH)?,
             classic: load_source(src, FILE_CLASSIC)?,
             extra: load_source(src, FILE_EXTRA)?,
@@ -226,7 +230,7 @@ impl ShopTables {
         let mut out = match kind {
             ShopListKind::Low => {
                 // LS 的分组与截止时间来自官服载荷，期次由 refresh_ls_shop 切换。
-                let mut out = self.low.clone();
+                let mut out = self.low_at(now).into_owned();
                 ensure_array(&mut out, "groups");
                 ensure_array(&mut out, "goodList");
                 ensure_array(&mut out, "groupsInfo");
@@ -332,8 +336,16 @@ impl ShopTables {
         out
     }
 
+    pub(crate) fn low_at(&self, now: i64) -> std::borrow::Cow<'_, Value> {
+        if !shop_window_ended(&self.low, now) && self.low["groups"].as_array().is_some_and(|groups| !groups.is_empty()) {
+            return std::borrow::Cow::Borrowed(&self.low);
+        }
+        low_local::catalog(&self.low_local, now)
+            .map_or(std::borrow::Cow::Borrowed(&self.low), std::borrow::Cow::Owned)
+    }
+
     pub(crate) fn low_shop_ended(&self, now: i64) -> bool {
-        shop_window_ended(&self.low, now)
+        shop_window_ended(self.low_at(now).as_ref(), now)
     }
 
     fn apply_list_window(
@@ -798,7 +810,7 @@ pub fn refresh_gp_shop(
 }
 
 pub(crate) fn active_unlocked_low_groups(state: &mut PlayerState, tables: &ShopTables, now: i64) -> Vec<String> {
-    let low = &tables.low;
+    let low = tables.low_at(now);
     let end = low.get("shopEndTime").and_then(value_i64).unwrap_or(-1);
     if end > 0 && now > end { return Vec::new() }
     let Some(group) = state.get_str(&["shop","LS","curGroupId"]) else { return Vec::new() };
@@ -814,7 +826,8 @@ pub fn refresh_ls_shop(
     tables: &ShopTables,
     now: i64,
 ) -> Result<bool, RuleError> {
-    let Some(low) = tables.low.as_object() else {
+    let effective = tables.low_at(now);
+    let Some(low) = effective.as_object() else {
         return Ok(false);
     };
     let Some(group_id) = low
@@ -832,7 +845,7 @@ pub fn refresh_ls_shop(
     if shop_id.is_empty() {
         return Ok(false);
     }
-    if tables.low_shop_ended(now) {
+    if shop_window_ended(&effective, now) {
         return Ok(false);
     }
     let cur_shop = state

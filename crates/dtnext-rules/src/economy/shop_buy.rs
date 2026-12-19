@@ -515,6 +515,9 @@ fn buy_store_good(
         // 展示与合法兑换使用同一份已验证目录，不从寻访资料推测商品。
         generated = crate::limited_shop::list_body(tables, gacha, now);
         &generated
+    } else if kind == ShopListKind::Low {
+        generated = tables.low_at(now).into_owned();
+        &generated
     } else if kind == ShopListKind::Rep {
         generated = tables.rep_list_at(now);
         &generated
