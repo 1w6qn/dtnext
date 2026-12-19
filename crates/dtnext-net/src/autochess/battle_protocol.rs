@@ -993,6 +993,19 @@ pub(super) fn encode_beacon_gift(
     Ok(writer.into_inner())
 }
 
+pub(super) fn encode_golden_char(
+    seat: u8, code: i16, chess_identifier: i32, positions: &[i32],
+) -> io::Result<Vec<u8>> {
+    let mut writer = Writer::new();
+    writer.write_u8(wire_player_index(seat, false)).write_i16(code);
+    write_strings(&mut writer, &[])?;
+    // GoldenChar uses the upgraded piece identifier, its kept tile, then the
+    // consumed tiles (PC 2.8.01 _EmmitChessUpgradeEffect). These are not instance IDs.
+    let ints: Vec<_> = std::iter::once(chess_identifier).chain(positions.iter().copied()).collect();
+    write_ints(&mut writer, &ints)?;
+    Ok(writer.into_inner())
+}
+
 fn write_strings(writer: &mut Writer, strings: &[&str]) -> io::Result<()> {
     writer.write_list2(strings, |writer, value| {
         writer.write_string2(value)?;

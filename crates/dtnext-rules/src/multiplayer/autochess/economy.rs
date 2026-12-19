@@ -114,6 +114,11 @@ pub struct Position {
     pub chess_type: u8,
 }
 
+pub(crate) struct CharacterMerge {
+    pub(crate) chess_identifier: i32,
+    pub(crate) positions: Vec<i32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BondStatus {
@@ -628,7 +633,7 @@ impl Economy {
         }
     }
 
-    pub fn apply(
+    pub(crate) fn apply(
         &mut self,
         data: &AutoChessData,
         season: &Value,
@@ -636,9 +641,10 @@ impl Economy {
         squad: &Value,
         action: &str,
         args: &Value,
-    ) -> Result<(), RuleError> {
+    ) -> Result<Option<CharacterMerge>, RuleError> {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let mut next = self.clone();
+        let mut merge = None;
         match action {
             "shopRefresh" => {
                 next.check_regular_shop()?;
@@ -657,7 +663,7 @@ impl Economy {
             "shopBuy" => {
                 let slot = argument(args, "slotId")?;
                 let special = flag(args, "isSpecial")?;
-                next.buy(&shop, slot, special)?;
+                merge = next.buy(&shop, slot, special)?;
             }
             "shopFrozen" => {
                 next.check_regular_shop()?;
@@ -694,7 +700,7 @@ impl Economy {
         next.fill_bench();
         next.refresh_bonds(shop.data, shop.season, shop.mode)?;
         *self = next;
-        Ok(())
+        Ok(merge)
     }
 
     pub(super) fn receive_selected_equipment(
@@ -982,7 +988,7 @@ impl Economy {
             .get(&inst_id)
             .ok_or_else(|| RuleError::bad_request("卫戍协议复制目标不存在"))?;
         let mut next = self.clone();
-        let acquired_id = next.acquire_character(&shop, &source.chess_id)?;
+        let (acquired_id, _) = next.acquire_character(&shop, &source.chess_id)?;
         let mut copied_equipment = Vec::with_capacity(source.equip_inst_ids.len());
         for id in &source.equip_inst_ids {
             let mut equipment = self
@@ -1556,7 +1562,9 @@ impl Economy {
         Ok(())
     }
 
-    fn buy(&mut self, shop: &Shop<'_>, slot: i32, special: bool) -> Result<(), RuleError> {
+    fn buy(
+        &mut self, shop: &Shop<'_>, slot: i32, special: bool,
+    ) -> Result<Option<CharacterMerge>, RuleError> {
         if !special {
             self.check_regular_shop()?;
         }
@@ -1580,12 +1588,12 @@ impl Economy {
                 let row = &shop.season["charChessDataDict"][&good.chess_id];
                 let upgrade = text_opt(row, "upgradeChessId")
                     .filter(|_| !special && self.pending_character_upgrades > 0);
-                self.acquire_character(shop, upgrade.unwrap_or(&good.chess_id))?;
+                let (_, merge) = self.acquire_character(shop, upgrade.unwrap_or(&good.chess_id))?;
                 if upgrade.is_some() {
                     self.reward_promotion(shop)?;
                     self.pending_character_upgrades -= 1;
                 }
-                Ok(())
+                Ok(merge)
             }
             EQUIP => {
                 let row = &shop.season["trapChessDataDict"][&good.chess_id];
@@ -1596,13 +1604,15 @@ impl Economy {
                     self.reward_equipment_promotion(shop.season)?;
                     self.pending_equipment_upgrades -= 1;
                 }
-                Ok(())
+                Ok(None)
             }
             _ => Err(RuleError::internal("未支持的卫戍协议商店商品类型")),
         }
     }
 
-    fn acquire_character(&mut self, shop: &Shop<'_>, chess_id: &str) -> Result<i32, RuleError> {
+    fn acquire_character(
+        &mut self, shop: &Shop<'_>, chess_id: &str,
+    ) -> Result<(i32, Option<CharacterMerge>), RuleError> {
         let acquired = chess_id;
         let mut chess_id = chess_id;
         let row = &shop.season["charChessDataDict"][chess_id];
@@ -1615,6 +1625,7 @@ impl Economy {
             .collect();
         duplicates.sort_by_key(|id| (!self.is_deployed(*id), *id));
         let mut placement = None;
+        let mut materials = Vec::new();
         let promotion = text_opt(row, "upgradeChessId")
             .filter(|_| copies > 0 && duplicates.len() >= copies);
         if let Some(upgrade) = promotion {
@@ -1622,7 +1633,9 @@ impl Economy {
             placement = self.positions.get(&duplicates[0]).copied();
             for id in duplicates.into_iter().take(copies) {
                 self.characters.remove(&id);
-                self.positions.remove(&id);
+                if let Some(position) = self.positions.remove(&id) {
+                    materials.push(position.position);
+                }
             }
         } else if self.reserve_count(shop.season) >= limit(shop.season, "maxDeckChessCnt")? {
             return Err(RuleError::bad_request(CHARACTER_RESERVE_FULL));
@@ -1640,6 +1653,7 @@ impl Economy {
             position.inst_id = inst_id;
             self.positions.insert(inst_id, position);
         }
+        let chess_identifier = unit.chess_identifier;
         self.characters.insert(inst_id, unit);
         if let Some(counters) = &mut self.title_counters {
             for bond in self.intrinsic.ids(shop.season, acquired) {
@@ -1651,7 +1665,9 @@ impl Economy {
         if promotion.is_some() {
             self.reward_promotion(shop)?;
         }
-        Ok(inst_id)
+        let merge = (copies >= 2 && materials.len() == copies)
+            .then_some(CharacterMerge { chess_identifier, positions: materials });
+        Ok((inst_id, merge))
     }
 
     fn reward_promotion(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {

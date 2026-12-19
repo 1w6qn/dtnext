@@ -2,7 +2,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::{json, Value};
 
 use super::super::economy::{
-    Economy, ShopGood, CHARACTER_RESERVE_FULL, EQUIPMENT_RESERVE_FULL,
+    CharacterMerge, Economy, ShopGood, CHARACTER_RESERVE_FULL, EQUIPMENT_RESERVE_FULL,
 };
 use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
@@ -32,7 +32,7 @@ impl EffectState {
         economy: &mut Economy,
         action: &str,
         args: &Value,
-    ) -> Result<(), RuleError> {
+    ) -> Result<Option<CharacterMerge>, RuleError> {
         self.operate_economy_with_beacon(context, economy, action, args, false)
     }
 
@@ -48,7 +48,8 @@ impl EffectState {
         economy: &mut Economy,
         args: &Value,
     ) -> Result<(), RuleError> {
-        self.operate_economy_with_beacon(context, economy, "useEquip", args, true)
+        self.operate_economy_with_beacon(context, economy, "useEquip", args, true)?;
+        Ok(())
     }
 
     fn operate_economy_with_beacon(
@@ -58,7 +59,7 @@ impl EffectState {
         action: &str,
         args: &Value,
         team_beacon: bool,
-    ) -> Result<(), RuleError> {
+    ) -> Result<Option<CharacterMerge>, RuleError> {
         let mut next = economy.clone();
         let mut effects = self.clone();
         effects.settle_shop_bonds(context, &mut next)?;
@@ -71,7 +72,7 @@ impl EffectState {
         let swapped = action == "destroyChess"
             && args["chessType"].as_i64() == Some(0)
             && effects.try_sale_swap(context, &mut next, args)?;
-        if !swapped
+        let merge = if !swapped
             && (action != "useEquip" || !effects.use_consumable(context, &mut next, args, team_beacon)?)
         {
             next.apply(
@@ -81,8 +82,10 @@ impl EffectState {
                 context.squad,
                 action,
                 args,
-            )?;
-        }
+            )?
+        } else {
+            None
+        };
 
         if matches!(action, "shopBuy" | "shopRefresh" | "shopUpgrade") {
             effects.round_coin_cost = effects
@@ -118,7 +121,7 @@ impl EffectState {
         effects.settle_shop_bonds(context, &mut next)?;
         *economy = next;
         *self = effects;
-        Ok(())
+        Ok(merge)
     }
 
     pub(super) fn resolve_reserve_rewards(

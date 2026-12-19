@@ -573,6 +573,8 @@ async fn connection(
                         snapshot = updated;
                         continue;
                     }
+                    let golden_char = updated.as_object_mut()
+                        .and_then(|row| row.remove("goldenCharBroadcast"));
                     let changed = updated != snapshot;
                     let was_boss = ticket.boss_active(&snapshot);
                     let old = std::mem::replace(&mut snapshot, updated);
@@ -692,11 +694,20 @@ async fn connection(
                                 ticket.legacy_season,
                             )?)
                         }
-                        Reply::Purchase(id) => Some(projection::battle_status(
-                            &snapshot,
-                            BattleProjection::Purchase(id),
-                            ticket.legacy_season,
-                        )?),
+                        Reply::Purchase(id) => {
+                            let response = projection::battle_status(
+                                &snapshot, BattleProjection::Purchase(id), ticket.legacy_season,
+                            )?;
+                            if let Some(event) = golden_char.as_ref()
+                                .filter(|_| !ticket.cooperative && !ticket.legacy_season)
+                            {
+                                if let Some(frame) = golden_char_frame(&snapshot, event)? {
+                                    // Emit while the client's two old pieces are still present.
+                                    send(&mut writer, frame).await?;
+                                }
+                            }
+                            Some(response)
+                        }
                         Reply::Frozen(frozen) => Some(projection::battle_status(
                             &snapshot,
                             BattleProjection::Frozen(frozen),
@@ -913,6 +924,29 @@ async fn send_update(
     } else {
         Ok(())
     }
+}
+
+fn golden_char_frame(snapshot: &Value, event: &Value) -> io::Result<Option<Frame>> {
+    let Some(code) = event["code"].as_i64()
+        .and_then(|code| i16::try_from(code).ok()).filter(|&code| code > 0) else {
+        return Ok(None);
+    };
+    let Some(chess_identifier) = event["chessIdentifier"].as_i64()
+        .and_then(|id| i32::try_from(id).ok()).filter(|&id| id >= 0) else {
+        return Ok(None);
+    };
+    let Some(positions) = event["positions"].as_array().and_then(|positions| {
+        positions.iter().map(|position| i32::try_from(position.as_i64()?).ok()).collect::<Option<Vec<_>>>()
+    }).filter(|positions| positions.len() >= 2) else {
+        return Ok(None);
+    };
+    let Ok(seat) = u8::try_from(number(snapshot, "seat")) else {
+        return Ok(None);
+    };
+    Ok(Some(Frame {
+        message_id: wire::BATTLE_SCENE_BROADCAST_DN,
+        body: battle_protocol::encode_golden_char(seat, code, chess_identifier, &positions)?,
+    }))
 }
 
 fn gift_key(gift: &Value) -> Option<(u8, i32)> {

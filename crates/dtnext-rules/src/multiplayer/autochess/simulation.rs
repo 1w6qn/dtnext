@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::{
     boss::{BossSimulation, StepAction},
     data::REGULATION_EXPANSION_ID,
-    economy::{BondStatus, Economy, SOLO_BOSS_MOVE_OFFSET},
+    economy::{BondStatus, CharacterMerge, Economy, SOLO_BOSS_MOVE_OFFSET},
     equipment_stock::EquipmentStock,
     effects::{mystery_customer, BondLayerChange, EffectContext, EffectState, MysteryCustomer},
     season,
@@ -1758,6 +1758,7 @@ pub fn socket_command(
             return Ok(view);
         }
     }
+    let mut merge = None;
     let changed = match (team, action, run.phase) {
         (true, "connect", Phase::Briefing) if run.deadline == 0 && run.opening_bonds.is_some() => {
             run.deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
@@ -1957,7 +1958,7 @@ pub fn socket_command(
         }
         (false, "bossAdvance", _) => false,
         (false, action, Phase::Preparation) if ECONOMY_ACTIONS.contains(&action) => {
-            operate_economy(&mut run, package, data, season, action, args)?;
+            merge = operate_economy(&mut run, package, data, season, action, args)?;
             true
         }
         _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
@@ -1976,7 +1977,20 @@ pub fn socket_command(
     if changed || corrected_boss_board {
         run.save(state)?;
     }
-    Ok(solo_view(&run, team, package, data, season))
+    let mut view = solo_view(&run, team, package, data, season);
+    if let Some(merge) = merge.filter(|_| !data.is_legacy()) {
+        if let Some(code) = data.shared["broadcastList"].as_array().into_iter().flatten()
+            .find(|row| row["id"] == "comment_golden_char" && row["type"] == 1)
+            .and_then(|row| row["idCode"].as_i64())
+            .and_then(|code| i16::try_from(code).ok())
+        {
+            // A response-only effect, not something to replay on reconnect or save.
+            view["goldenCharBroadcast"] = json!({
+                "code": code, "chessIdentifier": merge.chess_identifier, "positions": merge.positions,
+            });
+        }
+    }
+    Ok(view)
 }
 
 fn solo_view(run: &Run, team: bool, package: &Package, data: &AutoChessData, season: &Value) -> Value {
@@ -2037,7 +2051,7 @@ fn operate_economy(
     season: &Value,
     action: &str,
     args: &Value,
-) -> Result<(), RuleError> {
+) -> Result<Option<CharacterMerge>, RuleError> {
     let mut specialist = false;
     if action == "shopBuy" {
         let request_id = i32::try_from(int(args, "requestId"))
@@ -2049,7 +2063,7 @@ fn operate_economy(
         };
         if let Some(previous) = run.purchases.get(&request_id) {
             if previous.slot_id == purchase.slot_id && previous.is_special == purchase.is_special {
-                return Ok(());
+                return Ok(None);
             }
             return Err(RuleError::bad_request("重复卫戍购买请求不一致"));
         }
@@ -2078,12 +2092,12 @@ fn operate_economy(
         band_id: &run.band_id,
         round: run.round,
     };
-    run.effects
+    let merge = run.effects
         .operate_economy(&context, &mut run.economy, action, args)?;
     if specialist {
         run.specialist_acquisitions = run.specialist_acquisitions.saturating_add(1);
     }
-    Ok(())
+    Ok(merge)
 }
 
 fn apply_boss_bonds(run: &mut Run, season: &Value, actions: &[StepAction]) -> Result<(), RuleError> {
