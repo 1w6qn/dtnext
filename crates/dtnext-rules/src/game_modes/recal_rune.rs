@@ -135,6 +135,25 @@ impl RecalStage {
         Ok((normalized, score))
     }
 
+    fn maximum_selection(&self) -> Result<(Vec<String>, i64), RuleError> {
+        let mut selected = Vec::new();
+        let mut groups = BTreeMap::<&str, (&str, &RecalRune)>::new();
+        for (id, rune) in &self.runes {
+            if let Some(group) = rune.group.as_deref() {
+                let prefer = groups.get(group).is_none_or(|(_, current)| {
+                    (rune.essential, rune.score) > (current.essential, current.score)
+                });
+                if prefer { groups.insert(group, (id, rune)); }
+            } else if rune.essential || rune.score > 0 {
+                selected.push(id.clone());
+            }
+        }
+        for (id, rune) in groups.into_values() {
+            if rune.essential || rune.score > 0 { selected.push(id.to_owned()); }
+        }
+        self.selection(&selected)
+    }
+
     /// 该关登记的符文条数（诊断用）。
     pub fn rune_count(&self) -> usize {
         self.runes.len()
@@ -291,6 +310,36 @@ impl RecalRuneTables {
             return Err(RuleError::bad_request("尚未通关全息作战矩阵的解锁关卡"));
         }
         Ok(season)
+    }
+
+    /// Full-score managed-template targets, not battle results or claim eligibility.
+    /// The returned slate is safe to put in a private/diagnostic display: it never
+    /// sets an ordinary record, equips a loadout, grants a medal, or changes a save.
+    pub fn managed_score_presets(&self, state: &PlayerState, now: i64) -> Value {
+        let mut view = state.fork();
+        if !crate::is_managed_maxed_sandbox(&mut view) {
+            return Value::Null;
+        }
+        let seasons = self.seasons.values().filter_map(|season| {
+            if self.playable_season(&mut view, &season.season_id, now).is_err() { return None; }
+            let stages = season.stages().filter_map(|(id, stage)| {
+                if stage.rune_count() == 0 { return None; }
+                let (runes, score) = stage.maximum_selection().ok()?;
+                let earned = view.get_i64(&[ROOT, "seasons", &season.season_id, "stage", id, "record"]);
+                Some(json!({
+                    "stageId": id, "presetScore": score, "presetRunes": runes, "earnedScore": earned,
+                    "juniorThreshold": stage.junior_medal_score,
+                    "seniorThreshold": stage.senior_medal_score,
+                    "juniorPreset": stage.junior_medal_score > 0 && score >= stage.junior_medal_score,
+                    "seniorPreset": stage.senior_medal_score > 0 && score >= stage.senior_medal_score,
+                }))
+            }).collect::<Vec<_>>();
+            if stages.is_empty() { return None; }
+            Some(json!({"seasonId":season.season_id,"stages":stages,
+                "juniorMedalsRequired":self.junior_reward_medals,
+                "seniorMedalsRequired":self.senior_reward_medals}))
+        }).collect::<Vec<_>>();
+        json!({"kind":"managed-preset","awardsGranted":false,"seasons":seasons})
     }
 
     pub fn junior_reward_medals(&self) -> i64 {
