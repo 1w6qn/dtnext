@@ -19,6 +19,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     let mut draft = state.fork();
 
     settle_welcome_check_in(&mut draft, package, now)?;
+    super::base_entitlements::seed(&mut draft, package, now)?;
     // Use the same server day, registration cohort, and availability windows
     // as first login. In particular, daily refresh can open today's check-in,
     // and initializing other sign-in systems never settles them.

@@ -13,6 +13,7 @@ use crate::RuleError;
 
 mod advanced_completion;
 mod base;
+mod base_entitlements;
 mod collections;
 mod medal_seed;
 mod modes;
@@ -264,6 +265,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, Rul
 }
 
 fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
+    let base_ready_at = base_entitlements::scenario_start(now);
     let mut chars = Map::new();
     let mut dex = Map::new();
     for (id, mut operator) in maxed_roster(package, now)? {
@@ -302,7 +304,7 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
         .map_err(|err| RuleError::internal(err.to_string()))?;
     save["status"].as_object_mut().expect("minimal seed status").extend(
         json!({"nickName":"版本测试博士","level":doctor_level,"exp":0,"maxAp":max_ap,"ap":max_ap,
-            "registerTs":now,"lastRefreshTs":0,"lastApAddTime":now,"currentTs":now,
+            "registerTs":base_ready_at,"lastRefreshTs":0,"lastApAddTime":now,"currentTs":now,
             "secretary":secretary,"secretarySkinId":format!("{secretary}#1"),
             "gold":100_000_000,"diamondShard":1_000_000,"androidDiamond":10_000,"iosDiamond":10_000,
             "gachaTicket":1000,"tenGachaTicket":1000,"recruitLicense":9999,"instantFinishTicket":9999,
@@ -322,7 +324,7 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
         &serde_json::to_vec(&save).map_err(|err| RuleError::internal(err.to_string()))?,
     )?;
     progress::seed_stage_access(&mut state, package, now)?;
-    base::seed(&mut state, package, now)?;
+    base::seed(&mut state, package, base_ready_at)?;
     modes::seed_standard_access(&mut state, package, now)?;
     advanced_completion::seed(&mut state, package, now)?;
     collections::seed_standard_entitlements(&mut state, package, now)?;
