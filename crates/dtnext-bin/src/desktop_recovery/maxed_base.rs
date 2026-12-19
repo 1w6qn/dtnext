@@ -3,7 +3,7 @@ use dtnext_config::{Config, ShardDatabase};
 use dtnext_data::{Package, resources::OpenedRelease};
 use dtnext_rules::construction::{
     ManagedBasePreview, ManagedBasePreviewSource, prepare_managed_base_office_and_meeting,
-    preview_managed_base_office_and_meeting, preview_managed_full_base,
+    prepare_managed_full_base, preview_managed_base_office_and_meeting, preview_managed_full_base,
 };
 use dtnext_shard::{ControlRequest, PlayerSeed, ShardOptions, ShardRouter};
 use std::sync::Arc;
@@ -200,15 +200,27 @@ pub(super) fn preview_full(work: &Path, slot: &str) -> Result<Value> {
         Ok(
             json!({"snapshotSequence":base.sequence,"release":base.release,
             "package":base.package.content_hash,"previewAt":checked_at,
-            "readOnly":true,"fullLayout":report}),
+            "readOnly":true,"applyToken":base.token(),"fullLayout":report}),
         )
     })
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Scope {
+    Prerequisites,
+    FullLayout { enroll_legacy: bool },
 }
 
 /// Use only the actual selected launcher slot and its normal shared single-player
 /// store. This path never starts any network listener, auth, payment, template
 /// bootstrap, or configuration import.
-pub(crate) async fn apply(slot: &str, config: &Path, release: &str, expected: &str) -> Result<()> {
+pub(crate) async fn apply(
+    slot: &str,
+    config: &Path,
+    release: &str,
+    expected: &str,
+    scope: Scope,
+) -> Result<()> {
     ensure!(
         expected
             .split_once(':')
@@ -262,22 +274,37 @@ pub(crate) async fn apply(slot: &str, config: &Path, release: &str, expected: &s
         "Committed save or content changed; preview the latest stopped save"
     );
     let checked_at = checked_time()?;
-    let (plan, predicted) = prepare_managed_base_office_and_meeting(
-        &base.state,
-        &base.package,
-        ManagedBasePreviewSource::VerifiedLauncherSelection {
-            package_hash: &base.package.content_hash,
-        },
-        None,
-        checked_at,
-    )?;
-    let mut response = projection(&base, checked_at, &plan);
-    if plan.blocker.is_some() || predicted.is_none() {
-        response["outcome"] = json!(if plan.blocker.is_some() {
-            "blocked"
-        } else {
-            "already-ready"
-        });
+    let source = ManagedBasePreviewSource::VerifiedLauncherSelection {
+        package_hash: &base.package.content_hash,
+    };
+    let (mut response, mut predicted, blocked) = match scope {
+        Scope::Prerequisites => {
+            let (plan, candidate) = prepare_managed_base_office_and_meeting(
+                &base.state, &base.package, source, None, checked_at,
+            )?;
+            (projection(&base, checked_at, &plan), candidate, plan.blocker.is_some())
+        }
+        Scope::FullLayout { enroll_legacy } => {
+            let (report, mut candidate) = prepare_managed_full_base(
+                &base.state, &base.package, source, checked_at,
+            )?;
+            let status = report["candidateStatus"].as_str();
+            let blocked = !matches!(status, Some("ready" | "partial" | "already_ready"));
+            if !blocked && enroll_legacy {
+                let mut state = candidate.take().unwrap_or_else(|| base.state.fork());
+                let changed = dtnext_rules::mark_verified_local_sandbox(&mut state)?;
+                if changed || status != Some("already_ready") {
+                    candidate = Some(state);
+                }
+            }
+            let output = json!({"snapshotSequence":base.sequence,
+                "release":base.release,"package":base.package.content_hash,
+                "previewAt":checked_at,"fullLayout":report,"applied":false});
+            (output, candidate, blocked)
+        }
+    };
+    if blocked || predicted.is_none() {
+        response["outcome"] = json!(if blocked { "blocked" } else { "already-ready" });
         host.record("stopped.json")?;
         println!("{response}");
         return Ok(());
@@ -307,7 +334,7 @@ pub(crate) async fn apply(slot: &str, config: &Path, release: &str, expected: &s
     for (i, b) in digest.iter_mut().enumerate() {
         *b = u8::from_str_radix(&base.checksum[2 * i..2 * i + 2], 16)?;
     }
-    let mut predicted = predicted.context("Managed base candidate unexpectedly missing")?;
+    let predicted = predicted.as_mut().context("Managed base candidate unexpectedly missing")?;
     let expected_state: Value = dtnext_json::from_slice(&predicted.storage_bytes())?;
     let backup = write_backup(&work, &work.join(MAXED_DB))?;
     response["backup"] = backup["id"].clone();
@@ -327,17 +354,28 @@ pub(crate) async fn apply(slot: &str, config: &Path, release: &str, expected: &s
     )
     .context("Open verified existing desktop shard for base application")?;
     let (reply, answer) = tokio::sync::oneshot::channel();
-    let request = router
-        .control_router()
-        .handle_for("1")
-        .try_send(ControlRequest::PrepareManagedBaseOfficeMeeting {
+    let operation = match scope {
+        Scope::Prerequisites => ControlRequest::PrepareManagedBaseOfficeMeeting {
             uid: "1".into(),
             now: checked_at,
             expected_storage_sha256: digest,
             expected_content_hash: expected_content_hash.clone(),
             office_slot: None,
             reply,
-        })
+        },
+        Scope::FullLayout { enroll_legacy } => ControlRequest::PrepareManagedFullBase {
+            uid: "1".into(),
+            now: checked_at,
+            expected_storage_sha256: digest,
+            expected_content_hash: expected_content_hash.clone(),
+            mark_local_sandbox: enroll_legacy,
+            reply,
+        },
+    };
+    let request = router
+        .control_router()
+        .handle_for("1")
+        .try_send(operation)
         .map_err(anyhow::Error::msg);
     let outcome = match request {
         Ok(()) => answer

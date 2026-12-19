@@ -191,6 +191,15 @@ struct Args {
         "save_display_catalog", "preview_maxed_save", "asset_conflicts",
     ])]
     launcher_apply_maxed_base: Option<String>,
+    /// Apply only the verified production layout candidate of a stopped local managed save.
+    #[arg(long, requires_all = ["launcher_slot", "config", "resource_release"], conflicts_with_all = [
+        "launcher_apply_maxed_base", "history_activity", "history_list", "provision_account",
+        "inspect_save_snapshot", "save_display_catalog", "preview_maxed_save", "asset_conflicts",
+    ])]
+    launcher_apply_maxed_layout: Option<String>,
+    /// Explicit authorization to enroll a known legacy maxed save in sandbox defaults.
+    #[arg(long, requires = "launcher_apply_maxed_layout")]
+    launcher_enroll_maxed_sandbox: bool,
     /// 准备并检查候选资源发布，输出 JSON；不切 current、不启动服务。
     #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
     prepare_resources: bool,
@@ -267,12 +276,18 @@ impl std::fmt::Display for LoggedFailure {
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
     if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
-    if let Some(expected) = args.launcher_apply_maxed_base.as_deref() {
+    use desktop_recovery::MaxedBaseScope;
+    let apply_managed = args.launcher_apply_maxed_base.as_deref().map(|token| (token, MaxedBaseScope::Prerequisites))
+        .or_else(|| args.launcher_apply_maxed_layout.as_deref().map(|token| (
+            token, MaxedBaseScope::FullLayout { enroll_legacy: args.launcher_enroll_maxed_sandbox },
+        )));
+    if let Some((expected, scope)) = apply_managed {
         return desktop_recovery::apply_maxed_base(
             args.launcher_slot.as_deref().context("Missing desktop slot")?,
             std::path::Path::new(args.config.as_deref().context("Missing desktop config")?),
             args.resource_release.as_deref().context("Missing desktop release")?,
             expected,
+            scope,
         ).await;
     }
     let desktop_host = args.launcher_slot.as_deref().map(|slot| -> anyhow::Result<_> {
