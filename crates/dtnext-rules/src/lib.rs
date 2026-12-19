@@ -120,7 +120,7 @@ pub use account::{
 pub use business_card::{edit_name_card, NameCardKind};
 pub use char_grant::{grant_char, seed_history_roster, CharGetOutcome, CharPotent};
 pub use version_test_save::{
-    save_template, save_template_with_shop, SaveTemplate,
+    save_template, save_template_with_shop, save_template_with_shop_tables, SaveTemplate,
 };
 pub use char_growth::{
     evolve_char, evolve_char_use_item, upgrade_char, upgrade_char_level_max_use_item,

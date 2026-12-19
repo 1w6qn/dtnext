@@ -14,6 +14,7 @@
 //!   无活动映射的店使用目录窗口。
 //! - 离解复合缺外置货单时按公开活动货单补齐；三期主线活动商店按来源期限发小样。
 
+mod authored;
 mod act13side;
 mod act19side;
 mod act25side;

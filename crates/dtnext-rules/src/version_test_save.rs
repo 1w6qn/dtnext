@@ -263,6 +263,14 @@ pub fn save_template(
 pub fn save_template_with_shop(
     kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>, now: i64,
 ) -> Result<PlayerState, RuleError> {
+    save_template_with_shop_tables(kind, package, shop, None, now)
+}
+
+/// Generate using the currently loaded release's ordinary and event shop catalogs.
+pub fn save_template_with_shop_tables(
+    kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>,
+    event_shop: Option<&crate::TemplateShopTables>, now: i64,
+) -> Result<PlayerState, RuleError> {
     let mut state = match kind {
         SaveTemplate::NewPlayer => {
             let mut state = PlayerState::default_minimal();
@@ -271,13 +279,16 @@ pub fn save_template_with_shop(
             state
         }
         SaveTemplate::Maxed => maxed_seed(package
-            .ok_or_else(|| RuleError::bad_request("Maxed template requires a content package"))?, shop, now)?,
+            .ok_or_else(|| RuleError::bad_request("Maxed template requires a content package"))?, shop, event_shop, now)?,
     };
     crate::story_review::ensure_initialized(&mut state)?;
     Ok(state)
 }
 
-fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> Result<PlayerState, RuleError> {
+fn maxed_seed(
+    package: &Package, shop: Option<&crate::ShopTables>,
+    event_shop: Option<&crate::TemplateShopTables>, now: i64,
+) -> Result<PlayerState, RuleError> {
     let base_ready_at = base_entitlements::scenario_start(now);
     let registered_at = standard_completion::registration_start(package, now, base_ready_at);
     let mut chars = Map::new();
@@ -352,6 +363,9 @@ fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> 
     story_completion::seed(&mut state, package, now)?;
     standard_completion::seed(&mut state, package, shop, now)?;
     activity_completion::seed(&mut state, package, now)?;
+    if let Some(shops) = event_shop {
+        shops.seed_authored_event_exchanges(&mut state, package, now)?;
+    }
     special_operator_completion::seed(&mut state, package, now)?;
     medal_seed::seed(&mut state, package, now)?;
     Ok(state)

@@ -464,18 +464,21 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
         path.to_owned()
     };
     let package = dtnext_data::Package::open(&package_path)?;
-    let shop = release.as_ref().map(|release| {
+    let shop_sources = release.as_ref().map(|release| {
         let mut source = dtnext_rules::ConfigBlobs::new();
         for (key, bytes) in &release.configs {
             if let Some(key) = key.strip_prefix("shop/") {
                 source.insert(key.to_owned(), bytes.clone());
             }
         }
-        dtnext_rules::ShopTables::from_source(&source)
-    }).transpose()?;
+        source
+    });
+    let shop = shop_sources.as_ref().map(dtnext_rules::ShopTables::from_source).transpose()?;
+    let activity_shop = shop_sources.as_ref()
+        .map(dtnext_rules::TemplateShopTables::from_source).transpose()?;
     let now = dtnext_config::clock::Clock::new(None).server_time_seconds();
-    let mut state = dtnext_rules::save_template_with_shop(
-        dtnext_rules::SaveTemplate::Maxed, Some(&package), shop.as_ref(), now,
+    let mut state = dtnext_rules::save_template_with_shop_tables(
+        dtnext_rules::SaveTemplate::Maxed, Some(&package), shop.as_ref(), activity_shop.as_ref(), now,
     )?;
     let seed: Value = dtnext_json::from_slice(&state.to_bytes())?;
     let mut overview = project(
@@ -492,6 +495,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     overview["templateProgress"] = template_progress(&seed, &package);
     overview["templateProgress"]["verifiedShopConfig"] = json!(shop.is_some());
     overview["shopStatus"] = json!(seed["shop"].as_object());
+    overview["activityShopStatus"] = json!(seed["tshop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
     overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], Some(&package));
     overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(
