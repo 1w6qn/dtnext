@@ -186,6 +186,15 @@ pub enum ControlRequest {
         office_slot: Option<String>,
         reply: oneshot::Sender<anyhow::Result<bool>>,
     },
+    /// Startup-only full-base operation for an explicitly approved local slot.
+    PrepareManagedFullBase {
+        uid: String,
+        now: i64,
+        expected_storage_sha256: [u8; 32],
+        expected_content_hash: String,
+        mark_local_sandbox: bool,
+        reply: oneshot::Sender<anyhow::Result<bool>>,
+    },
     PrepareVersionTestSave {
         uid: String,
         now: i64,

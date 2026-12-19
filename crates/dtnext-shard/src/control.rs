@@ -111,6 +111,15 @@ impl ShardWorker {
                     ));
                 }
             }
+            ControlRequest::PrepareManagedFullBase {
+                uid, now, expected_storage_sha256, expected_content_hash, mark_local_sandbox, reply,
+            } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_prepare_managed_full_base(
+                        &uid, now, expected_storage_sha256, &expected_content_hash, mark_local_sandbox,
+                    ));
+                }
+            }
             ControlRequest::PrepareVersionTestSave { uid, now, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.control_prepare_version_test_save(&uid, now));

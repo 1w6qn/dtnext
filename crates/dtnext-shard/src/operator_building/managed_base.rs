@@ -58,4 +58,74 @@ impl ShardWorker {
         })
         .map_err(|err| anyhow::anyhow!("managed base setup rejected ({}): {}", err.status, String::from_utf8_lossy(&err.body)))
     }
+
+    pub(crate) fn control_prepare_managed_full_base(
+        &mut self,
+        uid: &str,
+        now: i64,
+        expected_storage_sha256: [u8; 32],
+        expected_content_hash: &str,
+        mark_local_sandbox: bool,
+    ) -> anyhow::Result<bool> {
+        ensure!(
+            !uid.is_empty() && uid.len() <= 64 && !uid.chars().any(char::is_control),
+            "invalid managed base player identifier"
+        );
+        ensure!(self.store.is_some(), "managed full base setup requires a persistent store");
+        ensure!(
+            expected_content_hash.len() == 64
+                && expected_content_hash.bytes().all(|c| c.is_ascii_hexdigit()),
+            "invalid managed base resource hash"
+        );
+        ensure!(self.known_player(uid)?, "managed full base setup requires an existing player");
+
+        self.commit_user_request_checked(uid, now, persist::OP_MANAGED_FULL_BASE_PREPARE, |staged, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable("managed base resources unavailable"))?;
+            if package.content_hash != expected_content_hash {
+                return Err(ShardError::unavailable("managed base resource changed; prepare a new preview"));
+            }
+            let original = staged.player.storage_bytes();
+            let actual: [u8; 32] = Sha256::digest(&original).into();
+            if actual != expected_storage_sha256 {
+                return Err(ShardError::unavailable("managed base save changed; prepare a new preview"));
+            }
+            let (report, candidate) = dtnext_rules::construction::prepare_managed_full_base(
+                &staged.player, package,
+                ManagedBasePreviewSource::VerifiedLauncherSelection { package_hash: expected_content_hash },
+                now,
+            )?;
+            if let Some(blocker) = report.get("blocker") {
+                return Err(ShardError::unavailable(
+                    blocker.as_str().unwrap_or("invalid managed full base blocker"),
+                ));
+            }
+
+            let status = report.get("candidateStatus").and_then(serde_json::Value::as_str);
+            let phases = report.get("validatedPhaseSteps").and_then(serde_json::Value::as_u64);
+            let applied_rooms = report.get("appliedRoomLevels").and_then(serde_json::Value::as_array);
+            let mut candidate = match (status, candidate) {
+                (Some("ready"), Some(candidate))
+                    if phases.is_some_and(|n| n > 0)
+                        && applied_rooms.is_some_and(|rooms| !rooms.is_empty()) => candidate,
+                (Some("already_ready"), None)
+                    if phases == Some(0) && applied_rooms.is_some_and(Vec::is_empty) =>
+                {
+                    if !mark_local_sandbox {
+                        return Ok(false);
+                    }
+                    staged.player.fork()
+                }
+                _ => return Err(ShardError::unavailable("managed full base plan is incomplete or invalid")),
+            };
+            if mark_local_sandbox {
+                dtnext_rules::mark_verified_local_sandbox(&mut candidate)?;
+            }
+            if candidate.storage_bytes() == original {
+                return Ok(false);
+            }
+            staged.player = candidate;
+            Ok(true)
+        })
+        .map_err(|err| anyhow::anyhow!("managed full base setup rejected ({}): {}", err.status, String::from_utf8_lossy(&err.body)))
+    }
 }
