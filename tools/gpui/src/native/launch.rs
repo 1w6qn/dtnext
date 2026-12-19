@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const MANAGED_DISPLAY_ENV: &str = "DTNEXT_MANAGED_MAXED_DISPLAY_V1";
 pub(super) const VERSION: &str = "/config/prod/official/Windows/version";
 
 pub(super) fn http(seconds: u64) -> Result<reqwest::blocking::Client> {
@@ -74,7 +75,8 @@ fn game_command(game: &Path) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .env_remove("DTNEXT_REMOTE_SERVER_ORIGIN_V1");
+        .env_remove("DTNEXT_REMOTE_SERVER_ORIGIN_V1")
+        .env_remove(MANAGED_DISPLAY_ENV);
     cmd
 }
 
@@ -249,6 +251,18 @@ pub(super) fn switch(
     history: bool,
     configure: bool,
 ) -> Result<Session> {
+    switch_bound(repo, game, work, port, history, configure, None)
+}
+
+fn switch_bound(
+    repo: &Path,
+    game: &Path,
+    work: &Path,
+    port: Option<u16>,
+    history: bool,
+    configure: bool,
+    managed_display: Option<&dyn Fn() -> Option<String>>,
+) -> Result<Session> {
     let file = game.join("dtnext-plugins.json");
     if let Some(custom) = std::env::var_os("DTNEXT_PLUGIN_CONFIG").filter(|s| !s.is_empty()) {
         ensure!(
@@ -271,7 +285,11 @@ pub(super) fn switch(
                 read_config(&file)?.as_deref().map(digest) == change.after,
                 "连接配置已变化，未启动游戏。"
             );
-            Ok(game_command(game).spawn()?)
+            let mut command = game_command(game);
+            if let Some(binding) = managed_display.and_then(|bind| bind()) {
+                command.env(MANAGED_DISPLAY_ENV, binding);
+            }
+            Ok(command.spawn()?)
         });
         match result {
             Ok(process) => Some(process),
@@ -382,6 +400,57 @@ fn incompatible(log: &Path) -> bool {
         .any(|s| s.contains("存档目录格式不兼容"))
 }
 
+// This scope is only for read-only presentation in this launched client. It
+// neither grants game/server capabilities nor outlives its concrete host.
+fn managed_display_launch(
+    args: &Args, work: &Path, port: u16, server: &os::Process,
+) -> Option<String> {
+    let check = || -> Result<String> {
+        let repo = args.repo();
+        let native = repo.join("run/native-gpui");
+        let catalog = native.join("save-library.json");
+        ensure!(os::plain(&catalog) && catalog.canonicalize()? == catalog,
+            "No current trusted launcher catalog");
+        let profiles = crate::save_profiles::Profiles::load(repo, false)?;
+        let slot = profiles.active();
+        ensure!(slot.local_maxed_display_source() && work == slot.work_dir(repo)
+            && os::plain(work) && work.canonicalize()? == work, "Different launcher save");
+        let log = backend::local(args.req("ServiceLog")?)?;
+        let run = log.parent().context("Missing managed launcher run")?;
+        let tag = run.file_name().and_then(|s| s.to_str()).context("Invalid launcher run")?;
+        ensure!(log == run.join("service.log") && run.parent() == Some(native.join("reports").as_path())
+            && os::plain(run) && run.canonicalize()? == run
+            && tag.strip_prefix("service-").and_then(|tag| tag.split_once('-')).is_some_and(
+                |(nonce, parent)| nonce.parse::<u128>().is_ok() && parent.parse::<u32>().is_ok()),
+            "Wrong managed launcher receipt location");
+        ensure!(!run.join("stop.request").try_exists()? && !run.join("stopped.json").try_exists()?,
+            "Launcher host is stopping");
+        let host = run.join("host.json");
+        ensure!(os::plain(&host) && host.canonicalize()? == host, "Untrusted launcher receipt");
+        let host = backend::read_json(&host, 2048)?;
+        let pid: u32 = args.req("ServiceId")?.parse()?;
+        let release = host["release"].as_str().filter(|id|backend::hex64(id))
+            .context("Missing launcher release")?;
+        ensure!(host["schema"] == 1 && host["pid"] == pid && host["slot"] == slot.id
+            && host["run"] == tag && args.get("ManagedDisplayRelease") == Some(release)
+            && server.running() && os::listening(port, pid),
+            "Launcher host identity changed");
+        ensure!(super::manage::managed_maxed_display(args)?, "Save is not a managed sandbox");
+        // .NET DateTime start ticks are converted to a seven-digit UTC string
+        // so Lua never rounds a 64-bit timestamp through its number type.
+        let unix = server.start_ticks()?.checked_sub(621_355_968_000_000_000)
+            .context("Invalid process birth time")?;
+        let seconds = i64::try_from(unix / 10_000_000)?;
+        let dt = chrono::DateTime::<chrono::Utc>::from_timestamp(
+            seconds, ((unix % 10_000_000) * 100) as u32,
+        ).context("Invalid process birth time")?;
+        let birth = format!("{}.{:07}Z", dt.format("%Y-%m-%dT%H:%M:%S"), unix % 10_000_000);
+        // UID 1 is only a required equality at consumption, not proof by itself.
+        Ok(format!("1|{pid}|{birth}|{port}|{}|{release}", slot.id))
+    };
+    check().ok()
+}
+
 pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
     let game = client::game(args)?;
     let status = client::bridge_status(args.repo(), &game);
@@ -421,7 +490,10 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
             None,
         ),
     };
-    let session = switch(args.repo(), &game, &work, port, false, configure)?;
+    let profile = || service.as_ref().and_then(|(work, port, host)| {
+        managed_display_launch(args, work, *port, host)
+    });
+    let session = switch_bound(args.repo(), &game, &work, port, false, configure, Some(&profile))?;
     Ok(
         json!({"action":action,"gamePid":session.game.as_ref().map(Child::id),"gameLaunchRequested":!configure,"changed":session.change.changed}),
     )

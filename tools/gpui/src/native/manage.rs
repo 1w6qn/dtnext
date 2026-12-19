@@ -90,6 +90,12 @@ struct Session {
     trace: Option<(String, Mutex<Value>)>,
 }
 
+
+// Launcher-only projection; the admin bearer stays in the desktop process.
+pub(super) fn managed_maxed_display(args: &Args) -> Result<bool> {
+    let session = Session::open(args, false)?;
+    Ok(session.partition("managedMaxedDisplay")? == true)
+}
 impl Session {
     fn open(args: &Args, wait: bool) -> Result<Self> {
         let port: u16 = args.req("ManagePort")?.parse()?;

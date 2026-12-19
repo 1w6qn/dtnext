@@ -112,6 +112,7 @@ function S:change(key,value,reset)
   -- credentials; reset the idle networker's counters to their constructor
   -- values explicitly. Keep PlayerData and its Lua listener bound until the
   -- next native syncData replaces the model, as in the native relogin flow.
+  if DTNEXT_CONTEXT and DTNEXT_CONTEXT.revokeManagedMaxedDisplay then DTNEXT_CONTEXT.revokeManagedMaxedDisplay() end
   mgr:Suspend('local-service')
   local switched,reason=pcall(function()
     CS.Torappu.UI.Login.LoginViewController._ResetBeforeLoginStart()
