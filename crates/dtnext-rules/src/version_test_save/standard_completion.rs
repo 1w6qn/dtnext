@@ -462,6 +462,16 @@ fn seed_private_counter(
     // assist visit, troop load-out, or other record from the presence of a task.
     let branch = meta.param.first().map(String::as_str).unwrap_or("");
     let periodic = matches!(meta.ty.as_str(), "DAILY" | "WEEKLY");
+    let campaign_kills =
+        if meta.ty == "SUB" && meta.template == "BattleWithEnemyKill" && branch == "0" {
+            meta.param.get(1).and_then(|ids| {
+                ids.split('^')
+                    .filter_map(|id| template_campaign_kills(state, package, now, id))
+                    .max()
+            })
+        } else {
+            None
+        };
     let local_counter = match (meta.template.as_str(), branch) {
         // Native CompleteMainStage accepts an exact ordinary stage ID,
         // including tutorials; CompleteStage branch 0 accepts a listed ID.
@@ -484,6 +494,7 @@ fn seed_private_counter(
         // not also a seed for any of those separate domains.
         ("CompleteStageAnyType" | "EnemyKillInAnyStage" | "StageWithAssistChar", _) => periodic,
         ("StageWithEnemyKill", _) => periodic && meta.param.len() == 2,
+        ("BattleWithEnemyKill", "0") => campaign_kills.is_some(),
         ("VisitBuilding", "0")
         | ("BuyShopItem", "0" | "1" | "3")
         | ("ReceiveSocialPoint", "0" | "1") => periodic,
@@ -532,12 +543,13 @@ fn seed_private_counter(
         return Ok(());
     }
     let required = MissionTarget::new(meta, target).required();
+    let initialized = campaign_kills.unwrap_or(required).min(required);
     if row
         .get("value")
         .and_then(Value::as_i64)
-        .is_some_and(|value| value >= 0 && value < required)
+        .is_some_and(|value| value >= 0 && value < initialized)
     {
-        set_node(state, meta, MISSION_STATE_ACTIVE, target, required)?;
+        set_node(state, meta, MISSION_STATE_ACTIVE, target, initialized)?;
     }
     Ok(())
 }
@@ -734,4 +746,19 @@ fn current_calendar_month(package: &Package, now: i64) -> Option<(i64, dtnext_da
             let end = row.i64("SignEndTime")?;
             (start > 0 && start <= now && now <= end).then_some((start, row))
         })
+}
+
+fn template_campaign_kills(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage: &str,
+) -> Option<i64> {
+    // Reuse the already authored standard personal best, not a battle
+    // completion count, weekly contribution or reward receipt.
+    crate::campaign::validate_campaign_stage(state, package, now, stage).ok()?;
+    let max = crate::campaign::campaign_max_kills(package, stage).ok()?;
+    state
+        .get_i64(&["campaignsV2", "instances", stage, "maxKills"])
+        .filter(|&kills| kills > 0 && kills <= max)
 }
