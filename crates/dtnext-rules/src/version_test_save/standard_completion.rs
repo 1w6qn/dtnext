@@ -288,11 +288,11 @@ fn run_needed_public_recruitments(
     now: i64,
 ) -> Result<(), RuleError> {
     use dtnext_rules_core::{
-        mission::{MissionTarget, first_progress, target_of},
+        mission::{MissionTarget, conditions_met, first_progress, target_of},
         tables::{GACHA_CLASS, GACHA_TABLE},
     };
 
-    fn remaining(state: &mut PlayerState, package: &Package, now: i64) -> i64 {
+    fn remaining(state: &mut PlayerState, package: &Package) -> i64 {
         let index = mission_index(package);
         ["GUIDE", "MAIN", "SUB", "DAILY", "WEEKLY"]
             .into_iter()
@@ -328,7 +328,7 @@ fn run_needed_public_recruitments(
     const MAX_REQUESTS: i64 = 64;
     const TEMPLATE_SEED: u64 = 0x4454_4E45_5854_0001;
     crate::sync_normal_gacha(state, Some(package), now, TEMPLATE_SEED)?;
-    if remaining(state, package, now) <= 0 {
+    if remaining(state, package) <= 0 {
         return Ok(());
     }
     let Some(pool) = package
@@ -368,7 +368,7 @@ fn run_needed_public_recruitments(
     };
 
     while count < MAX_REQUESTS {
-        let deficit = remaining(state, package, now);
+        let deficit = remaining(state, package);
         if deficit <= 0 {
             break;
         }
