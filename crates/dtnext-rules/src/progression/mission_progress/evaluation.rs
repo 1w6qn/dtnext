@@ -23,19 +23,6 @@ fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
     }
 }
 
-fn char_profession(pkg: &Package, char_id: &str) -> String {
-    let Some(rec) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id) else {
-        return String::new();
-    };
-    if let Some(value) = rec.i64("Profession") {
-        return pkg
-            .enum_name(PROFESSION_ENUM, value)
-            .unwrap_or("")
-            .to_string();
-    }
-    rec.str("Profession").unwrap_or("").to_string()
-}
-
 /// HasChar：Param = [分支, 需要数量, 精英阶段(evolvePhase), 需要等级, 需要星级(-1/0=不限), 职业(ALL=不限)]。
 /// 官服档 `sub_15` 为 3/1、`sub_11` 为 2/1，按实际人数计数。
 /// `sub_10025` 的 `1,1,1,10,-1,PIONEER` 要求先锋同时满足精一和 10 级。
@@ -73,7 +60,7 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         if need_rarity > 0 && char_rarity(pkg, &char_id) != need_rarity {
             continue;
         }
-        if profession != "ALL" && char_profession(pkg, &char_id) != profession {
+        if profession != "ALL" && dtnext_rules_core::character::char_profession(pkg, &char_id).as_deref() != Some(profession.as_str()) {
             continue;
         }
         matched += 1;
@@ -277,4 +264,46 @@ fn mastery_attained(state: &mut PlayerState, meta: &MissionDef) -> i64 {
         }
         row.get_value("skills").as_ref().is_some_and(reached)
     }))
+}
+
+#[cfg(test)]
+mod profession_state_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the installed e79 resource package"]
+    fn e79_five_level_ten_missions_use_actual_profession_and_phase() {
+        let pkg = Package::open_tables(
+            std::env::var_os("DTNEXT_MISSION_TEST_PACKAGE").unwrap(),
+            &["mission_table", CHARACTER_TABLE],
+        ).unwrap();
+        let chars = pkg.keys(CHARACTER_TABLE, CHARACTER_CONTAINER).unwrap();
+        for (task, profession) in [
+            ("sub_21", "PIONEER"), ("sub_24", "TANK"), ("sub_10002", "CASTER"),
+            ("sub_10003", "SUPPORT"), ("sub_10004", "SPECIAL"),
+        ] {
+            let meta = dtnext_rules_core::mission::meta_of(&pkg, task).unwrap();
+            assert_eq!(meta.template, "HasChar");
+            assert_eq!(meta.param, ["1", "1", "0", "10", "-1", profession]);
+            let matched = chars.iter().find(|id| {
+                dtnext_rules_core::character::char_profession(&pkg, id).as_deref() == Some(profession)
+            }).unwrap();
+            let other = chars.iter().find(|id| {
+                dtnext_rules_core::character::char_profession(&pkg, id)
+                    .is_some_and(|job| job != profession)
+            }).unwrap();
+            let mut state = PlayerState::default_minimal();
+            let path = &["troop", "chars", "1"];
+            for (id, phase, level, expected) in [
+                (matched, 0, 9, 0), (other, 0, 10, 0), (matched, 0, 10, 1), (matched, 1, 1, 1),
+            ] {
+                state.set_value(path, serde_json::json!({"charId":id,"evolvePhase":phase,"level":level})).unwrap();
+                assert_eq!(evaluate_value(&mut state, &pkg, &meta), expected, "{task}");
+            }
+            set_node(&mut state, &meta, MISSION_STATE_ACTIVE, 1, 0).unwrap();
+            assert!(super::super::refresh_mission(&mut state, &pkg, &meta).unwrap());
+            assert_eq!(state_of(&mut state, &meta.ty, &meta.id), MISSION_STATE_ACTIVE);
+            assert!(!super::super::refresh_mission(&mut state, &pkg, &meta).unwrap());
+        }
+    }
 }

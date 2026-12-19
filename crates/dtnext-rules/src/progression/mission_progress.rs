@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use dtnext_rules_core::reward::{merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
 use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER, PROFESSION_ENUM,
+    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER,
 };
 
 mod battle;
