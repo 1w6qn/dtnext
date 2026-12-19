@@ -48,7 +48,48 @@ pub(super) fn seed(
         // the claim. Unread archive flags are not rewritten as viewing records.
         story_review::reward_group(state, Some(package), now, group)?;
     }
+    settle_mainline_archives(state, package, now, &groups)?;
     story_review::settle_template_collection_archives(state, package, now)?;
+    Ok(())
+}
+
+/// Mainline archive entries are enterable, not display-only mini-activity
+/// entries. Only read those whose authored prerequisites and actual saved
+/// stage clears allow the normal archive command to unlock them.
+fn settle_mainline_archives(
+    state: &mut PlayerState, package: &Package, now: i64, groups: &[String],
+) -> Result<(), RuleError> {
+    for group in groups {
+        let Some(row) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group) else { continue; };
+        if package.enum_name("enum__Torappu_StoryReviewEntryType", row.i64("EntryType").unwrap_or_default()) != Some("MAINLINE") {
+            continue;
+        }
+        let Some(stories) = row.list("InfoUnlockDatas") else { continue; };
+        for story in stories.records() {
+            let Some(id) = story.str("StoryId") else { continue; };
+            if story.i64("StoryCanEnter") != Some(1) { continue; }
+            let needed = story.i64("StageCount").unwrap_or(0);
+            let eligible = if needed > 0 {
+                story.list("RequiredStages").is_some_and(|stages| {
+                    let count = stages.records().filter(|stage| {
+                        let Some(id) = stage.str("StageId") else { return false; };
+                        let clear = state.get_i64(&["dungeon", "stages", id, "state"]).unwrap_or(0);
+                        clear >= 2 && clear >= stage.i64("MinState").unwrap_or(0)
+                            && clear <= stage.i64("MaxState").unwrap_or(0)
+                    }).count();
+                    usize::try_from(needed).is_ok_and(|needed| count >= needed)
+                })
+            } else {
+                story.str("StoryTxt").is_some_and(|script| script.starts_with("obt/guide/beg/"))
+                    && state.get_i64(&["dungeon", "stages", "main_00-01", "state"])
+                        .is_some_and(|clear| clear >= 2)
+            };
+            if eligible {
+                story_review::read_template_archive_once(state, package, now, group, id)?;
+            }
+        }
+        story_review::reward_group(state, Some(package), now, group)?;
+    }
     Ok(())
 }
 
