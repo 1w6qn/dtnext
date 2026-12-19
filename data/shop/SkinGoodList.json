@@ -2251,21 +2251,6 @@
 			"currencyUnit": "DIAMOND"
 		},
 		{
-			"charId": "char_452_bstalk",
-			"skinName": "未完成的礼物",
-			"discount": 0,
-			"skinId": "char_452_bstalk@snow#4",
-			"goodId": "SS_char_452_bstalk@snow#4",
-			"originPrice": 18,
-			"endDateTime": -1,
-			"desc1": null,
-			"desc2": null,
-			"startDateTime": -1,
-			"price": 18,
-			"slotId": 31,
-			"currencyUnit": "DIAMOND"
-		},
-		{
 			"charId": "char_1011_lava2",
 			"skinName": "暮影藤萝",
 			"discount": 0,
@@ -2353,21 +2338,6 @@
 			"startDateTime": -1,
 			"price": 18,
 			"slotId": 49,
-			"currencyUnit": "DIAMOND"
-		},
-		{
-			"charId": "char_347_jaksel",
-			"skinName": "纵身一跃",
-			"discount": 0,
-			"skinId": "char_347_jaksel@whirlwind#2",
-			"goodId": "SS_char_347_jaksel@whirlwind#2",
-			"originPrice": 18,
-			"endDateTime": -1,
-			"desc1": null,
-			"desc2": null,
-			"startDateTime": -1,
-			"price": 18,
-			"slotId": 50,
 			"currencyUnit": "DIAMOND"
 		}
     ]
