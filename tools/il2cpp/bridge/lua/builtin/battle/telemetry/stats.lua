@@ -104,19 +104,21 @@ function M:headScope(c)
   local context=DTNEXT_CONTEXT
   if not c or not context or not context.localSession or not context.localSession()
     or get(c,'isPlaying')~=true or get(c,'isFinished')~=false
-    or get(c,'isOnline')~=false or get(c,'isMultiActivePlayers')~=false
-    or get(c,'isAutoReplayOn')~=false then return false end
+    or get(c,'isMultiActivePlayers')~=false or get(c,'isAutoReplayOn')~=false then return false end
   if get(c,'isAutoChessMode')==true then
     local source=DTNEXT_STRONGHOLD_SOURCE
     local ok,current=pcall(function() return source and source.context() end)
     if not ok or not current or current.controller~=c then return false end
     local center=current.center
     local own=number(get(center,'selfPlayerIndex'))
-    return own~=nil and own==number(get(center,'playerViewIndex'))
+    local mode=get(center,'modeId')
+    -- Even a native Regulation solo battle uses the loopback game transport.
+    return type(mode)=='string' and mode:match('^mode_single_[%w_]+$')~=nil
+      and own~=nil and own==number(get(center,'playerViewIndex'))
       and get(center,'inObMode')==false and get(center,'isMultiPlayerHelp')==false
       and get(current.phase,'inSelfBattleState')==true
   end
-  return get(c,'isAutoChessMode')==false
+  return get(c,'isAutoChessMode')==false and get(c,'isOnline')==false
 end
 function M:headDps(c,unit,now)
   local s=self.battle
