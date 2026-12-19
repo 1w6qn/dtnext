@@ -1936,6 +1936,18 @@ pub fn socket_command(
             run.phase = run.paused_preparation_phase.take().unwrap_or(Phase::Preparation);
             true
         }
+        (false, "resume", Phase::Preparation | Phase::SpecialPreparation)
+            if !data.is_legacy()
+                && super::data::is_regulation_version(&run.version_id)
+                && run.mode_id.starts_with("mode_single_")
+                && run.resume_check.as_ref().is_some_and(|check| {
+                    check.round == run.round && check.unchanged.is_some()
+                }) =>
+        {
+            // Another connection may already have resumed this same round.
+            // Return the persisted view rather than its peer's paused cache.
+            false
+        }
         (false, "selfBattleFinish", Phase::Battle) if run.boss.is_none() => {
             if int(args, "round") < i64::from(run.round) {
                 false

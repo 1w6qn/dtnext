@@ -577,6 +577,23 @@ fn local_round_editor_updates_only_paused_owned_round() {
         (Some("preparation"), Some(11), Some(12), Some(hp)));
     assert_eq!(resumed["economy"]["positions"]["202"]["position"], board_cell);
     assert_eq!(resumed["economy"]["positions"]["201"]["position"], bench_cell);
+
+    // An overlapping rejoin may still cache paused R11. The second native
+    // request must return the committed preparation and leave storage alone.
+    let accepted = state.storage_bytes();
+    let args = json!({"serverId":"test-s","serverToken":"test-token-2"});
+    let repeated = socket_command(&mut state, &package, &data, now + 2, "resume", &args).unwrap();
+    assert_eq!(repeated, resumed);
+    assert_eq!(state.storage_bytes(), accepted, "resume replay is read-only");
+    let wrong_ticket = json!({"serverId":"test-s","serverToken":"different"});
+    assert!(socket_command(&mut state, &package, &data, now + 2, "resume", &wrong_ticket).is_err());
+    assert_eq!(state.storage_bytes(), accepted);
+    let mut unrelated = state.fork();
+    unrelated.set_i64(&[ROOT[0],ROOT[1],ROOT[2],activity,"resumeCheck","round"], 10).unwrap();
+    let before = unrelated.storage_bytes();
+    assert!(socket_command(&mut unrelated, &package, &data, now + 2, "resume", &args).is_err());
+    assert_eq!(unrelated.storage_bytes(), before, "an older round is not a replay");
+
     let persisted = decode(&state.get(&Run::path(activity)).unwrap()).unwrap();
     assert_eq!(persisted.economy.positions[&202].position, board_cell);
     assert_eq!(persisted.economy.positions[&201].position, bench_cell);

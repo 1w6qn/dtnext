@@ -658,6 +658,12 @@ async fn connection(
                                 body: vec![battle_protocol::SCENE_END_QUIT],
                             }).await;
                         }
+                        // 已生效的单人续局可重传。回实际整备，哪怕此连接已缓存同一视图。
+                        Reply::Phase if command == "resume" && !ticket.cooperative && !ticket.legacy_season
+                            && matches!(string(&snapshot, "phase"), "preparation" | "specialPreparation") =>
+                        {
+                            Some(ticket.project(&snapshot, false)?)
+                        }
                         // 终局重传没有状态差异，仍需补发结算视图。
                         Reply::Phase if changed || (snapshot["phase"] == "finished"
                             && matches!(command, "selfBattleFinish" | "helpBattleFinish" | "quit")) =>
