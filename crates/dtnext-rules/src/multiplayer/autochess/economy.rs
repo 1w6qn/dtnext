@@ -2074,6 +2074,7 @@ impl Economy {
         }
         let mut token_counts = BTreeMap::new();
         let mut token_positions = Vec::new();
+        let mut token_deployment_volume = 0;
         for token in tokens {
             let host = self.characters.get(&token.inst_id)
                 .ok_or_else(|| RuleError::bad_request("卫戍协议召唤物的干员不存在"))?;
@@ -2083,10 +2084,11 @@ impl Economy {
             }
             let count = token_counts.entry(token.inst_id).or_insert(0);
             let status = &season["charChessDataDict"][&host.chess_id]["status"];
-            let limit = shop.squad.get(shop.normal_id(&host.chess_id))
-                .and_then(|slot| shop.data.devices.limit(slot, status));
+            let allowance = shop.squad.get(shop.normal_id(&host.chess_id))
+                .and_then(|slot| shop.data.devices.allowance(slot, status))
+                .ok_or_else(|| RuleError::bad_request("卫戍协议支援装置或站位不可用"))?;
             if !self.is_deployed(token.inst_id)
-                || limit.is_none_or(|limit| *count >= limit)
+                || *count >= allowance.capacity
                 || !self.board_cells.battlefield.contains(&token.position)
                 || token.direction >= 4
                 || !cells.insert((CHAR, token.position))
@@ -2094,9 +2096,10 @@ impl Economy {
                 return Err(RuleError::bad_request("卫戍协议支援装置或站位不可用"));
             }
             *count += 1;
+            token_deployment_volume += allowance.deployment_volume;
             token_positions.push(token);
         }
-        let deployed = self.deployed_character_count() + token_positions.len();
+        let deployed = self.deployed_character_count() + token_deployment_volume;
         let reported = argument(args, "deployCount")?;
         if deployed > max_deployed || i32::try_from(deployed).ok() != Some(reported) {
             return Err(RuleError::bad_request("卫戍协议部署数量不符或超限"));

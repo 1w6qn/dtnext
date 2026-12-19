@@ -108,6 +108,8 @@ fn regulation_bonus_path(activity: &str) -> [&str; 4] {
 struct RegulationRules {
     cooperative: Vec<RegulationCoopGate>,
     challenge: RegulationChallenge,
+    #[serde(default)]
+    token_deployment_volumes: BTreeMap<String, BTreeMap<String, u8>>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -135,8 +137,11 @@ impl RegulationRules {
             || rules.challenge.hidden_from_level == 0
             || rules.challenge.hidden_from_level >= rules.challenge.max_unlock_level
             || rules.challenge.minimum_remaining_hp.is_some_and(|hp| hp <= 0)
+            || rules.token_deployment_volumes.iter().any(|(package, volumes)| {
+                package.is_empty() || volumes.iter().any(|(id, &volume)| id.is_empty() || volume > 1)
+            })
         {
-            return Err(RuleError::internal("invalid stronghold-regulation tier or challenge advancement"));
+            return Err(RuleError::internal("invalid stronghold-regulation progression or token volumes"));
         }
         Ok(rules)
     }
@@ -147,6 +152,12 @@ impl RegulationRules {
             Self::decode(package.rule_data("stronghold-regulation").unwrap_or(AUDITED)).map(Arc::new)
         }).as_ref().clone()
     }
+}
+
+pub(super) fn token_deployment_volumes(package: &Package) -> BTreeMap<String, u8> {
+    RegulationRules::load(package).ok()
+        .and_then(|rules| rules.token_deployment_volumes.get(&package.content_hash).cloned())
+        .unwrap_or_default()
 }
 
 /// Store a progression watermark, not an extra clear in the native mode counters.

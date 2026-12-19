@@ -15,6 +15,12 @@ pub(super) struct DeviceCatalog {
     templates: BTreeMap<String, CharacterTokens>,
     equipment: BTreeMap<String, BTreeMap<i64, EquipTokens>>,
     limits: BTreeMap<String, Vec<usize>>,
+    deployment_volumes: BTreeMap<String, u8>,
+}
+
+pub(super) struct DeviceAllowance {
+    pub capacity: usize,
+    pub deployment_volume: usize,
 }
 
 #[derive(Debug)]
@@ -102,10 +108,11 @@ impl DeviceCatalog {
             templates,
             equipment,
             limits,
+            deployment_volumes: super::season::token_deployment_volumes(package),
         }
     }
 
-    pub(super) fn limit(&self, slot: &Value, status: &Value) -> Option<usize> {
+    pub(super) fn allowance(&self, slot: &Value, status: &Value) -> Option<DeviceAllowance> {
         let character_id = slot["charId"].as_str()?;
         let template_id = slot["tmplId"].as_str().unwrap_or_default();
         let character = if template_id.is_empty() || template_id == character_id {
@@ -158,7 +165,13 @@ impl DeviceCatalog {
             .copied()
             .unwrap_or_default();
         let limit = base.checked_add_signed(isize::try_from(bonus).ok()?)?;
-        (limit > 0).then_some(limit)
+        (limit > 0).then_some(DeviceAllowance {
+            capacity: limit,
+            // The official token table describes visibility and summon capacity,
+            // not the deployment volume of the native prefab. Only audited
+            // values for this content package may grant a zero-slot placement.
+            deployment_volume: usize::from(self.deployment_volumes.get(key).copied().unwrap_or(1)),
+        })
     }
 }
 

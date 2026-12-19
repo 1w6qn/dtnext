@@ -4,5 +4,10 @@
     {"difficulty": 3, "previousWins": 1},
     {"difficulty": 4, "previousWins": 3}
   ],
-  "challenge": {"hiddenFromLevel": 5, "maxUnlockLevel": 15, "minimumRemainingHp": null}
+  "challenge": {"hiddenFromLevel": 5, "maxUnlockLevel": 15, "minimumRemainingHp": null},
+  "tokenDeploymentVolumes": {
+    "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf": {
+      "token_10003_cgbird_bird": 0
+    }
+  }
 }
