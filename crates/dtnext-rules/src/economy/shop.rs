@@ -7,6 +7,7 @@ use std::collections::HashMap;
 pub use dtnext_data::shop_schedule::ShopListKind;
 
 mod sandbox;
+pub(crate) mod local_green;
 pub(crate) use sandbox::provided_store_good;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_data::shop_schedule::{ListWindowPolicy, ShopGenerator, ShopSchedule};
@@ -71,7 +72,6 @@ pub struct ShopTables {
     social: Value,
     rows: crate::credit_shop::CreditRows,
     schedule: Option<ShopSchedule>,
-    green_archive: Option<GreenArchiveConfig>,
 }
 
 impl ShopTables {
@@ -80,15 +80,6 @@ impl ShopTables {
         let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
         let schedule = load_schedule(src)?;
-        let green_archive = src.get("green-shelf-local-archive.json").and_then(|bytes|
-            match dtnext_json::from_slice::<GreenArchiveConfig>(bytes) {
-                Ok(config) => Some(config),
-                Err(_) => {
-                    tracing::warn!("invalid local green shelf archive configuration; archive disabled");
-                    None
-                }
-            }
-        );
         Ok(Self {
             low: load_source(src, FILE_LOW)?,
             high: load_source(src, FILE_HIGH)?,
@@ -104,7 +95,6 @@ impl ShopTables {
             social: load_source(src, FILE_SOCIAL)?,
             rows: crate::credit_shop::CreditRows::from_source(src)?,
             schedule,
-            green_archive,
         })
     }
 
@@ -240,15 +230,14 @@ impl ShopTables {
         let mut out = match kind {
             ShopListKind::Low => {
                 // LS 的分组与截止时间来自官服载荷，期次由 refresh_ls_shop 切换。
+                if crate::is_managed_maxed_sandbox(state) {
+                    return local_green::list(&self.low, now);
+                }
                 let mut out = self.low.clone();
                 ensure_array(&mut out, "groups");
                 ensure_array(&mut out, "goodList");
                 ensure_array(&mut out, "groupsInfo");
                 ensure_array(&mut out, "newFlag");
-                if let GreenShelfPolicy::SandboxArchive91 { end } = self.green_shelf_policy(state, now) {
-                    set_field(&mut out, "shopEndTime", json!(end));
-                    retain_open_goods(&mut out, now);
-                }
                 out
             }
             ShopListKind::High | ShopListKind::Classic => {
@@ -351,36 +340,12 @@ impl ShopTables {
         out
     }
 
-    fn green_shelf_policy(&self, state: &mut PlayerState, now: i64) -> GreenShelfPolicy {
-        if !self.low_shop_ended(now) {
-            return GreenShelfPolicy::Current;
-        }
-        let original_end = self.low.get("shopEndTime").and_then(value_i64).unwrap_or(0);
-        let Some(end) = self.green_archive.as_ref().filter(|config|
-            config.archive_id == "lggShdShopnumber91" && config.end >= now && config.end > original_end
-        ).map(|config| config.end) else {
-            return GreenShelfPolicy::Closed;
-        };
-        let authored91 = self.low.get("groups").and_then(Value::as_array)
-            .is_some_and(|groups| groups.len() == 3 && groups.iter().enumerate()
-                .all(|(i, id)| id.as_str() == Some(format!("lggShdShopnumber91_Group_{}", i + 1).as_str())));
-        if !authored91 || !crate::is_managed_maxed_sandbox(state) {
-            return GreenShelfPolicy::Closed;
-        }
-        let shop = state.get_str(&["shop", "LS", "curShopId"]).unwrap_or_default();
-        let compatible_history = shop == "lggShdShopnumber91"
-            && state.get_str(&["shop","LS","curGroupId"]).is_some_and(|id|
-                matches!(id.as_str(),
-                    "lggShdShopnumber91_Group_1" | "lggShdShopnumber91_Group_2" | "lggShdShopnumber91_Group_3"))
-            || shop.is_empty()
-                && state.get_str(&["shop", "LS", "curGroupId"]).is_none_or(|id| id.is_empty())
-                && state.get(&["shop", "LS", "info"]).is_none_or(|info| info.as_array().is_some_and(Vec::is_empty))
-                && state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0) == 0;
-        if compatible_history { GreenShelfPolicy::SandboxArchive91 { end } } else { GreenShelfPolicy::Closed }
+    pub fn local_green_view(&self, state: &mut PlayerState, now: i64) -> Option<Value> {
+        crate::is_managed_maxed_sandbox(state).then(|| local_green::wire_state(state, now))
     }
 
-    pub(crate) fn low_shop_closed_for_player(&self, state: &mut PlayerState, now: i64) -> bool {
-        matches!(self.green_shelf_policy(state, now), GreenShelfPolicy::Closed)
+    pub(crate) fn local_green_list(&self, now: i64) -> Value {
+        local_green::list(&self.low, now)
     }
 
     pub(crate) fn low_shop_ended(&self, now: i64) -> bool {
@@ -549,12 +514,16 @@ impl ShopTables {
     }
 
     /// `getGoodPurchaseState`：按请求 goodIdMap 的 7 个桶逐 goodId 判 1（可买）/-1（已购/限购）。
-    pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: Option<&Value>) -> Value {
+    pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: Option<&Value>, now: i64) -> Value {
         let mut result = Map::new();
         if let Some(map) = good_id_map.and_then(Value::as_object) {
             for (store, ids) in map {
                 let Some(ids) = ids.as_array() else { continue };
-                let history = state.get(&["shop", store]);
+                let history = if store == "LS" {
+                    self.local_green_view(state, now).or_else(|| state.get(&["shop", store]))
+                } else {
+                    state.get(&["shop", store])
+                };
                 let mut purchased = purchase_counts(history.as_ref());
                 let catalog = match store.as_str() {
                     "HS" => Some(&self.high),
@@ -667,22 +636,6 @@ fn load_schedule(src: &ConfigBlobs) -> Result<Option<ShopSchedule>, RuleError> {
     dtnext_json::from_slice(bytes).map(Some).map_err(|err| {
         RuleError::internal(format!("解析商店窗口配置失败 {FILE_SCHEDULE}: {err}"))
     })
-}
-
-/// Optional config key shop/green-shelf-local-archive.json, omitted from stock releases.
-/// Example: {"archiveId":"lggShdShopnumber91","end":1799000000}; end is a Unix second.
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct GreenArchiveConfig {
-    archive_id: String,
-    end: i64,
-}
-
-enum GreenShelfPolicy {
-    Current,
-    Closed,
-    /// Explicitly configured local archive, not an official new season.
-    SandboxArchive91 { end: i64 },
 }
 
 fn shop_window_ended(value: &Value, now: i64) -> bool {
@@ -863,8 +816,11 @@ pub fn refresh_gp_shop(
 }
 
 pub(crate) fn active_unlocked_low_groups(state: &mut PlayerState, tables: &ShopTables, now: i64) -> Vec<String> {
+    if crate::is_managed_maxed_sandbox(state) {
+        return Vec::new(); // No unopened tiers in the supported local catalog.
+    }
     let low = &tables.low;
-    if tables.low_shop_closed_for_player(state, now) { return Vec::new() }
+    if tables.low_shop_ended(now) { return Vec::new() }
     let Some(group) = state.get_str(&["shop","LS","curGroupId"]) else { return Vec::new() };
     let Some(groups) = low.get("groups").and_then(Value::as_array) else { return Vec::new() };
     let Some(end) = groups.iter().position(|id| id.as_str() == Some(group.as_str())) else { return Vec::new() };
@@ -878,6 +834,9 @@ pub fn refresh_ls_shop(
     tables: &ShopTables,
     now: i64,
 ) -> Result<bool, RuleError> {
+    if crate::is_managed_maxed_sandbox(state) {
+        return Ok(false);
+    }
     let Some(low) = tables.low.as_object() else {
         return Ok(false);
     };
@@ -896,7 +855,7 @@ pub fn refresh_ls_shop(
     if shop_id.is_empty() {
         return Ok(false);
     }
-    if tables.low_shop_closed_for_player(state, now) {
+    if tables.low_shop_ended(now) {
         return Ok(false);
     }
     let cur_shop = state

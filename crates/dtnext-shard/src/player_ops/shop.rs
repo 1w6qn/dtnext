@@ -7,7 +7,7 @@ player_operation! {
 
 player_operation! {
     ShopPurchaseState { good_id_map: Option<serde_json::Value> }
-    [Skip] |worker, uid, _now| worker.shop_purchase_state(uid, good_id_map)
+    [Skip] |worker, uid, now| worker.shop_purchase_state(uid, good_id_map, now)
 }
 
 player_operation! {

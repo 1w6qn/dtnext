@@ -467,7 +467,8 @@ pub fn refresh_monthly_shop(
         return Ok(true);
     }
     // 已结束的 LS 仍需购买记录展示售罄，等 refresh_ls_shop 切换期次再清空。
-    if !tables.low_shop_ended(now) && state.get(&["shop", "LS", "info"]).is_some() {
+    if !crate::is_managed_maxed_sandbox(state)
+        && !tables.low_shop_ended(now) && state.get(&["shop", "LS", "info"]).is_some() {
         state.set_value(&["shop", "LS", "info"], json!([]))?;
     }
     reset_voucher_month(state, tables, ShopListKind::High, month)?;
@@ -493,6 +494,9 @@ fn buy_store_good(
     ) {
         refresh_monthly_shop(state, tables, now)?;
     }
+    if kind == ShopListKind::Low && crate::is_managed_maxed_sandbox(state) {
+        return purchase_local_green(state, tables, package, voucher, now, good_id, count);
+    }
     if kind == ShopListKind::Low {
         // 先切换期次，避免旧账本误判新商品已购。
         crate::shop::refresh_ls_shop(state, tables, now)?;
@@ -516,7 +520,7 @@ fn buy_store_good(
     };
     if kind == ShopListKind::Low {
         // 期次截止后不再售卖（官方 getLowGoodList 的 shopEndTime）。
-        if tables.low_shop_closed_for_player(state, now) {
+        if tables.low_shop_ended(now) {
             return Ok(BuyOutcome::rejected());
         }
     }
@@ -792,6 +796,51 @@ fn grant_single_shop_reward(
     let mut outcome = BuyOutcome::accepted(granted.items);
     outcome.reward_items = granted.reward_items;
     Ok(outcome)
+}
+
+fn purchase_local_green(
+    state: &mut PlayerState, tables: &ShopTables, package: Option<&Package>,
+    voucher: Option<&crate::VoucherTable>, now: i64, good_id: &str, count: i64,
+) -> Result<BuyOutcome, RuleError> {
+    use crate::shop::local_green;
+    let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
+    let table = tables.local_green_list(now);
+    let Some(good) = find_good_list_good(&table, "goodList", good_id) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let Some((item_id, item_ty, unit_count)) = good_item(&good) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let price = checked_product(field_i64(&good, "price").unwrap_or(-1), count)?;
+    let qty = checked_product(unit_count, count)?;
+    let max = field_i64(&good, "availCount").unwrap_or(0);
+    if qty <= 0 || qty > i64::from(i32::MAX) || count > max {
+        return Ok(BuyOutcome::rejected());
+    }
+    let ledger = local_green::ledger(state, now);
+    let Some(mut info) = ledger["info"].as_array().cloned() else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let row = info.iter().position(|entry| field_str(entry, "id") == Some(good_id));
+    let bought = row.and_then(|i| field_i64(&info[i], "count")).unwrap_or(0);
+    let Some(after) = bought.checked_add(count).filter(|value| bought >= 0 && *value <= max) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let total = ledger["lggCostTotal"].as_i64().unwrap_or(0).checked_add(price)
+        .filter(|value| *value <= i64::from(i32::MAX))
+        .ok_or_else(|| RuleError::internal("Local green shelf spending overflow"))?;
+    let entry = json!({"id":good_id,"count":after});
+    if let Some(i) = row { info[i] = entry; } else { info.push(entry); }
+    let id = local_green::ledger_id(now);
+    atomic_purchase(state, |candidate| {
+        if !charge(candidate, Some(package), now, &Currency::item("4005", Some("LGG_SHD")), price)? {
+            return Ok(BuyOutcome::rejected());
+        }
+        let outcome = grant_single_shop_reward(candidate, Some(package), voucher, now,
+            RewardBundle::new(item_id, qty, item_ty))?;
+        candidate.set_value(&["dnExt","shop","localGreen",&id], json!({"info":info,"lggCostTotal":total}))?;
+        Ok(outcome)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
