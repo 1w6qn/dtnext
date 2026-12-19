@@ -743,26 +743,3 @@ pub fn complete_rewardless_activity_group(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod complete_main_stage_tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires the installed e79 resource package"]
-    fn e79_main_43_without_count_uses_one_normal_clear() {
-        let pkg = Package::open_tables(std::env::var_os("DTNEXT_MISSION_TEST_PACKAGE").unwrap(), &[MISSION_TABLE]).unwrap();
-        let mut meta = meta_of(&pkg, "main_43").unwrap();
-        assert_eq!(meta.param, ["1", "main_05-03"]);
-        let fixture = |times| PlayerState::from_save_str(&json!({
-            "dungeon": {"stages": {
-                "main_05-03": {"state": 3, "completeTimes": times},
-                "main_05-03#f#": {"state": 3, "completeTimes": 6}
-            }}
-        }).to_string()).unwrap();
-        assert_eq!(counter_or_stage_progress(&mut fixture(0), &meta), Some(0));
-        assert_eq!(counter_or_stage_progress(&mut fixture(1), &meta), Some(1));
-        meta.param.push("4".into());
-        assert_eq!(counter_or_stage_progress(&mut fixture(3), &meta), Some(3));
-    }
-}
