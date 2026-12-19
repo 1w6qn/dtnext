@@ -19,6 +19,7 @@ impl ShardWorker {
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, persist::OP_BUILDING_ELAPSED_RECYCLE, |staged, package| {
             let version = staged.player.version();
+            dtnext_rules::construction::repair_empty_training_room(&mut staged.player)?;
             let advanced = building::tick_elapsed(&mut staged.player, building::BuildingTickResources {
                 formulas: &resources.manufact_formulas, constants: &resources.building_constants,
                 trading: &resources.trading, clue: &resources.clue, package,

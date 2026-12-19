@@ -108,6 +108,9 @@ impl ShardWorker {
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_SYNC_DATA, |player, package| {
             let state = &mut player.player;
+            if matches!(kind, AccountSync::Data { .. } | AccountSync::Status) {
+                dtnext_rules::construction::repair_empty_training_room(state)?;
+            }
             if !matches!(kind, AccountSync::Push) {
                 dtnext_rules::refresh_ap_clock(state, package, ts)?;
             }

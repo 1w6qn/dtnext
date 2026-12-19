@@ -372,7 +372,7 @@ fn project_prepared_room(
         {
             return Ok(false);
         }
-        json!({"state":1})
+        if room == "TRAINING" { empty_training_runtime() } else { json!({"state":1}) }
     } else {
         let Some(old) = old.filter(Value::is_object) else { return Ok(false) };
         if before["state"] != 2 || before["level"] != previous || before["roomId"] != room {

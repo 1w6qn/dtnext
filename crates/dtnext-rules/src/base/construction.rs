@@ -1069,11 +1069,46 @@ fn touch_max_level(state: &mut PlayerState, room_id: &str, level: i64) -> Result
 /// 确保 building.rooms[roomId][roomSlotId] 存在（客户端按房间类型查房间对象）。
 ///
 /// 参考实现只在 rooms[roomId] 容器已存在时补条目（缺容器时跳过），这里保持一致。
+fn empty_training_runtime() -> Value {
+    serde_json::json!({
+        "state": 1,
+        "trainer": {"charInstId": -1, "state": 0},
+        "trainee": {"charInstId": -1, "processPoint": -1, "speed": 1, "state": 0, "targetSkill": -1},
+        "buff": {"speed": 0, "reduceTimeBd": {"activated": false, "cnt": 0}}
+    })
+}
+
+/// Repair only a fully built, unoccupied training room with a known empty shell.
+pub fn repair_empty_training_room(state: &mut PlayerState) -> Result<bool, RuleError> {
+    let layout = slots(state);
+    let mut matches = layout.iter().filter(|(_, room)| room["roomId"] == "TRAINING");
+    let Some((slot, row)) = matches.next() else { return Ok(false) };
+    if matches.next().is_some() || row["state"] != 2
+        || !row["level"].as_i64().is_some_and(|level| level > 0)
+        || !row["charInstIds"].as_array().is_some_and(|ids| ids.iter().all(|id| id.as_i64() == Some(-1)))
+    {
+        return Ok(false);
+    }
+    let path = ["building", "rooms", "TRAINING", slot.as_str()];
+    if state.get(&path) != Some(serde_json::json!({"state": 1})) {
+        return Ok(false);
+    }
+    Ok(state.set_value(&path, empty_training_runtime())?)
+}
+
 fn ensure_room_object(
     state: &mut PlayerState,
     room_id: &str,
     room_slot_id: &str,
 ) -> Result<(), RuleError> {
+    if room_id == "TRAINING" {
+        let path = ["building", "rooms", room_id, room_slot_id];
+        let before = state.get(&path);
+        if before.is_none() || before == Some(serde_json::json!({"state": 1})) {
+            state.set_value(&path, empty_training_runtime())?;
+        }
+        return Ok(());
+    }
     let exists = state
         .get(&["building", "rooms", room_id])
         .and_then(|value| {
