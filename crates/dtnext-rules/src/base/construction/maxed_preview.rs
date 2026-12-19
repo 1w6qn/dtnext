@@ -124,6 +124,7 @@ pub fn preview_managed_base_office_and_meeting(
                             && !blueprint_allows(&mut draft, package, id, "TRADING"))
                             .then_some(id.clone())
                     }).collect();
+                    report.office_slot_choices.sort_unstable();
                     let selected = office_slot.filter(|id| report.office_slot_choices.iter().any(|v| v == id))
                         .or_else(|| {
                             (office_slot.is_none() && report.office_slot_choices.len() == 1)
