@@ -37,15 +37,9 @@ impl ShardWorker {
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
                 None => {
-                    let mut state = self
-                        .seed
+                    self.seed
                         .load()
-                        .with_context(|| format!("load player state for uid {uid}"))?;
-                    if matches!(self.seed, PlayerSeed::Minimal) {
-                        dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut state)?;
-                        dtnext_rules::onboarding::mark_new(&mut state)?;
-                    }
-                    state
+                        .with_context(|| format!("load player state for uid {uid}"))?
                 }
             };
             if self.store.is_none() {

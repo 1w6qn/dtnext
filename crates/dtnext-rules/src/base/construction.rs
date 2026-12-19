@@ -866,12 +866,6 @@ fn plan_maxed_base_layout(
     Ok(plan)
 }
 
-mod full_maxed_preview;
-pub use full_maxed_preview::{prepare_managed_full_base, preview_managed_full_base};
-
-mod maxed_preview;
-pub use maxed_preview::{ManagedBasePreview, ManagedBasePreviewSource, ManagedBaseSlotStep, prepare_managed_base_office_and_meeting, preview_managed_base_office_and_meeting};
-
 fn slots(state: &mut PlayerState) -> serde_json::Map<String, Value> {
     state
         .get(&["building", "roomSlots"])
@@ -1130,6 +1124,15 @@ fn ensure_room_object(
         let before = state.get(&path);
         if before.is_none() || before == Some(serde_json::json!({"state": 1})) {
             state.set_value(&path, empty_training_runtime())?;
+        }
+        return Ok(());
+    }
+    if room_id == "TRADING" {
+        let path = ["building", "rooms", room_id, room_slot_id];
+        let previous = state.get(&path);
+        if previous.is_none() || previous == Some(serde_json::json!({"state": 1})) {
+            // A newly built post starts in the ordinary gold order strategy.
+            state.set_value(&path, serde_json::json!({"state": 1, "strategy": "O_GOLD"}))?;
         }
         return Ok(());
     }

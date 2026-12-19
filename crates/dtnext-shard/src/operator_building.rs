@@ -1,4 +1,3 @@
-mod managed_base;
 mod room_management;
 
 use crate::{building, persist, ShardError, ShardWorker};

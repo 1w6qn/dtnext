@@ -148,7 +148,7 @@ impl PlayerSeed {
     /// 加载一个全新的玩家状态。
     pub fn load(&self) -> Result<PlayerState> {
         match self {
-            PlayerSeed::Minimal => Ok(PlayerState::default_minimal()),
+            PlayerSeed::Minimal => Ok(dtnext_rules::save_template(dtnext_rules::SaveTemplate::NewPlayer, None, 0)?),
             // 分区字节与种子缓冲共享（零拷贝）：每个玩家只解析自己碰到的分区。
             PlayerSeed::Json(bytes) => PlayerState::from_save_shared(Arc::clone(bytes)),
         }

@@ -185,22 +185,10 @@ struct Args {
         "frozen_time", "package",
     ])]
     launcher_slot: Option<String>,
-    /// Explicit one-shot prerequisite repair of a stopped local managed desktop save.
-    #[arg(long, requires_all = ["launcher_slot", "config", "resource_release"], conflicts_with_all = [
-        "history_activity", "history_list", "provision_account", "inspect_save_snapshot",
-        "save_display_catalog", "preview_maxed_save", "asset_conflicts",
-    ])]
-    launcher_apply_maxed_base: Option<String>,
-    /// Apply only the verified production layout candidate of a stopped local managed save.
-    #[arg(long, requires_all = ["launcher_slot", "config", "resource_release"], conflicts_with_all = [
-        "launcher_apply_maxed_base", "history_activity", "history_list", "provision_account",
-        "inspect_save_snapshot", "save_display_catalog", "preview_maxed_save", "asset_conflicts",
-    ])]
-    launcher_apply_maxed_layout: Option<String>,
-    /// Explicit authorization to enroll a known legacy maxed save in sandbox defaults.
-    #[arg(long, requires = "launcher_apply_maxed_layout")]
-    launcher_enroll_maxed_sandbox: bool,
-    /// 准备并检查候选资源发布，输出 JSON；不切 current、不启动服务。
+    /// Materialize the selected local template only if this numbered player has no saved data.
+    #[arg(long, value_enum, requires = "launcher_slot")]
+    launcher_template: Option<LauncherTemplate>,
+    /// Prepare a matching resource release without running the server.
     #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
     prepare_resources: bool,
     /// 准备时锁定 resVersion，拒绝意外的上游换版。
@@ -273,23 +261,21 @@ impl std::fmt::Display for LoggedFailure {
     }
 }
 #[tokio::main]
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum LauncherTemplate { NewPlayer, Maxed }
+
+impl From<LauncherTemplate> for dtnext_rules::SaveTemplate {
+    fn from(value: LauncherTemplate) -> Self {
+        match value {
+            LauncherTemplate::NewPlayer => Self::NewPlayer,
+            LauncherTemplate::Maxed => Self::Maxed,
+        }
+    }
+}
+
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
     if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
-    use desktop_recovery::MaxedBaseScope;
-    let apply_managed = args.launcher_apply_maxed_base.as_deref().map(|token| (token, MaxedBaseScope::Prerequisites))
-        .or_else(|| args.launcher_apply_maxed_layout.as_deref().map(|token| (
-            token, MaxedBaseScope::FullLayout { enroll_legacy: args.launcher_enroll_maxed_sandbox },
-        )));
-    if let Some((expected, scope)) = apply_managed {
-        return desktop_recovery::apply_maxed_base(
-            args.launcher_slot.as_deref().context("Missing desktop slot")?,
-            std::path::Path::new(args.config.as_deref().context("Missing desktop config")?),
-            args.resource_release.as_deref().context("Missing desktop release")?,
-            expected,
-            scope,
-        ).await;
-    }
     let desktop_host = args.launcher_slot.as_deref().map(|slot| -> anyhow::Result<_> {
         launcher_host::Host::start(slot,
             args.config.as_deref().context("missing desktop config")?.as_ref(),
@@ -447,6 +433,23 @@ async fn run_server() -> anyhow::Result<()> {
     let mut frozen = args.frozen_time.or(cfg.frozen_time);
     let auth_mode = validate_auth(&cfg)?;
     let test_root = cfg.version_test_account_dir.clone();
+    if args.launcher_template.is_some() {
+        let slot = args.launcher_slot.as_deref().context("Missing desktop slot")?;
+        let work = std::env::current_dir()?.canonicalize()?;
+        let listen: std::net::SocketAddr = listen.parse().context("Invalid local template listener")?;
+        anyhow::ensure!(slot.starts_with("slot-") && test_root.is_none()
+            && listen.ip().is_loopback() && auth_mode == dtnext_net::AuthMode::Single
+            && cfg.server_uid == "1" && cfg.external_pay.is_none() && !cfg.shop_free_cash_purchase
+            && cfg.seed_save.is_none() && cfg.package.is_none() && custom_content_path.is_none()
+            && cfg.log_dir.as_deref() == Some("state/logs"),
+            "Desktop templates require the normal isolated numbered local player store");
+        // The normal relative paths must not be redirected before first materialization.
+        for rel in ["state", "state/logs"] {
+            let expected = work.join(rel);
+            anyhow::ensure!(!expected.try_exists()? || expected.canonicalize()? == expected,
+                "Local player state directory is redirected");
+        }
+    }
     if let Some(root) = &test_root {
         let addr: std::net::SocketAddr = listen.parse().context("版本测试服需要数字回环监听地址")?;
         anyhow::ensure!(addr.ip().is_loopback() && auth_mode == dtnext_net::AuthMode::Single,
@@ -527,6 +530,14 @@ async fn run_server() -> anyhow::Result<()> {
         )?,
     };
     let resource_release = opened_release.map(|value| value.release);
+    if args.launcher_template.is_some() {
+        let release = resource_release.as_ref().context("Missing verified resource release for local template")?;
+        let resource = release.manifest.res_version.as_deref().filter(|v| !v.is_empty())
+            .context("Local template release missing res_version")?;
+        anyhow::ensure!(release.manifest.package.is_some()
+            && assets.as_ref().is_some_and(|dist| dist.active == resource && dist.patched == 0),
+            "Local templates require the matching installed resource distribution and package");
+    }
     if let Some(root) = &test_root {
         let release = resource_release.as_ref().context("版本测试账号需要已验证的完整资源发布")?;
         let res_version = release.manifest.res_version.as_deref().filter(|v| !v.is_empty())
@@ -684,11 +695,14 @@ async fn run_server() -> anyhow::Result<()> {
     let router = Arc::new(
         dtnext_shard::ShardRouter::spawn(shards, seed, options).context("spawn shard runtime")?,
     );
-    if test_root.is_some() {
-        let release = resource_release.as_ref().context("版本测试发布未加载")?;
-        let created = version_test_account::prepare(&router, &cfg.server_uid,
-            Clock::new(frozen).server_time_seconds()).await.context("准备版本测试账号")?;
-        tracing::info!(release = %release.id, uid = %cfg.server_uid, created, "版本测试账号就绪");
+    let template = args.launcher_template.map(dtnext_rules::SaveTemplate::from)
+        // Compatibility for explicitly configured dedicated roots. Existing data is immutable
+        // during template initialization.
+        .or_else(|| test_root.as_ref().map(|_| dtnext_rules::SaveTemplate::Maxed));
+    if let Some(template) = template {
+        let created = version_test_account::prepare(&router, &cfg.server_uid, template,
+            Clock::new(frozen).server_time_seconds()).await.context("Initialize local player template")?;
+        tracing::info!(created, "Local template initialization checked");
     }
     tracing::info!(
         shards,

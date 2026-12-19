@@ -44,37 +44,29 @@ fn valid_save_uid(uid: &str) -> bool {
 }
 
 impl ShardWorker {
-    pub(super) fn control_prepare_version_test_save(
+    /// Apply a standard template once. Existing accounts always load their persisted state.
+    pub(super) fn control_prepare_player_template(
         &mut self,
         uid: &str,
+        template: dtnext_rules::SaveTemplate,
         now: i64,
     ) -> anyhow::Result<bool> {
         ensure!(valid_save_uid(uid), INVALID_SAVE_UID);
-        ensure!(self.store.is_some(), "满配测试档需要启用持久化");
-        let package = self.resources.package.clone().context("测试档缺少内容包")?;
-        if !self.known_player(uid)? {
-            let mut state = dtnext_rules::version_test_save(&package, now)?;
-            let repair = dtnext_rules::save_repair::prepare(&mut state, Some(&package), uid)?;
-            repair.apply(&mut state)?;
-            self.store.as_mut().expect("persistent store")
-                .append_save_import(uid, state.storage_bytes(), false)?;
-            self.social_directory.observe_name(
-                self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut state),
-            );
-            return Ok(true);
+        ensure!(self.store.is_some(), "A desktop player template requires persistent storage");
+        if self.known_player(uid)? {
+            return Ok(false);
         }
 
-        let mut state = self.player_mut(uid)?.player.fork();
-        let before = state.version();
-        dtnext_rules::complete_version_test_save(&mut state, &package, now)?;
-        if state.version() != before {
-            self.append_player_result_durable(uid, now, crate::persist::OP_VERSION_TEST_UNLOCKS,
-                &mut state, AppendDurability::Sync)
-                .map_err(|error| anyhow::anyhow!("{}", String::from_utf8_lossy(&error.body)))?;
-            state.clear_dirty();
-            self.players.get_mut(uid).expect("loaded test player").publish_state(state);
-        }
-        Ok(false)
+        let package = self.resources.package.as_deref();
+        let mut state = dtnext_rules::save_template(template, package, now)?;
+        let repair = dtnext_rules::save_repair::prepare(&mut state, package, uid)?;
+        repair.apply(&mut state)?;
+        self.store.as_mut().expect("persistent store")
+            .append_save_import(uid, state.storage_bytes(), false)?;
+        self.social_directory.observe_name(
+            self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut state),
+        );
+        Ok(true)
     }
 
     pub(super) fn control_import_save(

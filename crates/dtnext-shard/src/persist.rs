@@ -49,9 +49,6 @@ pub const OP_OPERATOR_DEMOLISH_ROOM: u16 = 384;
 pub const OP_OPERATOR_STRONGHOLD_SAVE: u16 = 385;
 /// 首次初始化可玩角色。
 pub const OP_NEW_ROLE_SYNC: u16 = 386;
-pub const OP_VERSION_TEST_UNLOCKS: u16 = 387;
-pub const OP_MANAGED_BASE_PREPARE: u16 = 389;
-pub const OP_MANAGED_FULL_BASE_PREPARE: u16 = 390;
 
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;
 

@@ -177,26 +177,9 @@ pub enum ControlRequest {
         mode: SaveImportMode,
         reply: oneshot::Sender<std::result::Result<SaveImport, SaveImportError>>,
     },
-    // Startup opt-in only: no HTTP or operator request maps to this command.
-    PrepareManagedBaseOfficeMeeting {
+    PreparePlayerTemplate {
         uid: String,
-        now: i64,
-        expected_storage_sha256: [u8; 32],
-        expected_content_hash: String,
-        office_slot: Option<String>,
-        reply: oneshot::Sender<anyhow::Result<bool>>,
-    },
-    /// Startup-only full-base operation for an explicitly approved local slot.
-    PrepareManagedFullBase {
-        uid: String,
-        now: i64,
-        expected_storage_sha256: [u8; 32],
-        expected_content_hash: String,
-        mark_local_sandbox: bool,
-        reply: oneshot::Sender<anyhow::Result<bool>>,
-    },
-    PrepareVersionTestSave {
-        uid: String,
+        template: dtnext_rules::SaveTemplate,
         now: i64,
         reply: oneshot::Sender<anyhow::Result<bool>>,
     },

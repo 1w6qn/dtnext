@@ -543,10 +543,6 @@ impl ShardStore {
             }
         }
         let mut initial = seed.load().with_context(|| format!("load initial seed for uid {uid}"))?;
-        if matches!(seed, PlayerSeed::Minimal) {
-            dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut initial)?;
-            dtnext_rules::onboarding::mark_new(&mut initial)?;
-        }
         let repaired = dtnext_rules::save_repair::initial_snapshot(
             &mut initial, context.initial_package(), uid,
         )?;

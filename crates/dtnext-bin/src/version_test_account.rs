@@ -36,13 +36,16 @@ pub fn configure(cfg: &mut Config, root: &Path, release: &Release) -> Result<()>
     Ok(())
 }
 
-pub async fn prepare(router: &ShardRouter, uid: &str, now: i64) -> Result<bool> {
+pub async fn prepare(
+    router: &ShardRouter, uid: &str, template: dtnext_rules::SaveTemplate, now: i64,
+) -> Result<bool> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     router
         .control_router()
         .handle_for(uid)
-        .try_send(ControlRequest::PrepareVersionTestSave {
+        .try_send(ControlRequest::PreparePlayerTemplate {
             uid: uid.to_owned(),
+            template,
             now,
             reply: tx,
         })
