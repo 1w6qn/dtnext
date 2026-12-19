@@ -770,6 +770,44 @@ pub(crate) fn build_new_maxed_base(
     let Some(meeting) = root.str("MeetingSlotId") else {
         return Err(RuleError::internal("满配基建缺少会客室布局锚点"));
     };
+    let plan = plan_maxed_base_layout(state, package, meeting)?;
+
+    // New synthetic template only. Model separate construction days with regenerated drones;
+    // each purchase still deducts its real materials and cannot exceed the authored drone cap.
+    let labor = ["building", "status", "labor", "value"];
+    let max_labor = state.get_i64(&["building", "status", "labor", "maxValue"]).unwrap_or(0);
+    for (room, slot) in plan {
+        for level in 1..=room_max_level(package, room) {
+            let phase = room_phase(package, room, level)
+                .ok_or_else(|| RuleError::internal(format!("满配基建缺少房间阶段：{room} {level}")))?;
+            state.set_i64(&labor, max_labor)?;
+            let started = now.saturating_sub(phase.build_cost.time.max(1));
+            let rejected = if level == 1 {
+                let outcome = build_room(state, Some(package), &slot, room, started)?;
+                if outcome.built { None } else { Some(format!("{:?}", outcome.reject)) }
+            } else {
+                let outcome = upgrade_room(state, Some(package), started, &slot, level)?;
+                if outcome.upgraded { None } else { Some(format!("{:?}", outcome.reject)) }
+            };
+            if let Some(rejected) = rejected {
+                return Err(RuleError::internal(format!(
+                    "满配基建不能建造 {slot}/{room} Lv.{level}：{rejected}"
+                )));
+            }
+            if complete_upgrade_room_targeted(state, Some(package), &slot, level, now)?.completed.len() != 1 {
+                return Err(RuleError::internal(format!("满配基建未完工 {slot}/{room} Lv.{level}")));
+            }
+        }
+    }
+    state.set_i64(&labor, max_labor)?;
+    Ok(())
+}
+
+fn plan_maxed_base_layout(
+    state: &mut PlayerState,
+    package: &Package,
+    meeting: &str,
+) -> Result<Vec<(&'static str, String)>, RuleError> {
     let mut empty: Vec<_> = slots(state).into_iter().filter_map(|(id, slot)| {
         (slot["state"].as_i64() == Some(0) && slot["roomId"].as_str() == Some("NONE"))
             .then_some(id)
@@ -825,36 +863,7 @@ pub(crate) fn build_new_maxed_base(
         }
         for id in entries { plan.push((room, id)); }
     }
-
-    // New synthetic template only. Model separate construction days with regenerated drones;
-    // each purchase still deducts its real materials and cannot exceed the authored drone cap.
-    let labor = ["building", "status", "labor", "value"];
-    let max_labor = state.get_i64(&["building", "status", "labor", "maxValue"]).unwrap_or(0);
-    for (room, slot) in plan {
-        for level in 1..=room_max_level(package, room) {
-            let phase = room_phase(package, room, level)
-                .ok_or_else(|| RuleError::internal(format!("满配基建缺少房间阶段：{room} {level}")))?;
-            state.set_i64(&labor, max_labor)?;
-            let started = now.saturating_sub(phase.build_cost.time.max(1));
-            let rejected = if level == 1 {
-                let outcome = build_room(state, Some(package), &slot, room, started)?;
-                if outcome.built { None } else { Some(format!("{:?}", outcome.reject)) }
-            } else {
-                let outcome = upgrade_room(state, Some(package), started, &slot, level)?;
-                if outcome.upgraded { None } else { Some(format!("{:?}", outcome.reject)) }
-            };
-            if let Some(rejected) = rejected {
-                return Err(RuleError::internal(format!(
-                    "满配基建不能建造 {slot}/{room} Lv.{level}：{rejected}"
-                )));
-            }
-            if complete_upgrade_room_targeted(state, Some(package), &slot, level, now)?.completed.len() != 1 {
-                return Err(RuleError::internal(format!("满配基建未完工 {slot}/{room} Lv.{level}")));
-            }
-        }
-    }
-    state.set_i64(&labor, max_labor)?;
-    Ok(())
+    Ok(plan)
 }
 
 mod maxed_preview;

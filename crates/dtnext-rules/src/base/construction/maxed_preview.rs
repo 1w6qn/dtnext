@@ -11,6 +11,7 @@ pub struct ManagedBaseSlotStep {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ManagedBasePreview {
     pub steps: Vec<ManagedBaseSlotStep>,
+    pub validated_steps: usize,
     pub office_slot_choices: Vec<String>,
     pub current_free_power: Option<i64>,
     pub final_free_power: Option<i64>,
@@ -125,13 +126,32 @@ pub fn preview_managed_base_office_and_meeting(
                             .then_some(id.clone())
                     }).collect();
                     report.office_slot_choices.sort_unstable();
-                    let selected = office_slot.filter(|id| report.office_slot_choices.iter().any(|v| v == id))
-                        .or_else(|| {
-                            (office_slot.is_none() && report.office_slot_choices.len() == 1)
-                                .then(|| report.office_slot_choices[0].as_str())
-                        });
+                    let mut baseline = PlayerState::default_minimal();
+                    if let Some(layout) = draft.get_str(&["building", "layout"]) {
+                        baseline.set_value(&["building", "layout"], Value::String(layout))?;
+                    }
+                    seed_maxed_slots(&mut baseline, package, now)?;
+                    let standard = plan_maxed_base_layout(&mut baseline, package, meeting)?;
+                    let standard_office = standard.iter().find_map(|(kind, id)| {
+                        (*kind == "HIRE").then_some(id.as_str())
+                    });
+                    let Some(standard_office) = standard_office else {
+                        report.blocker = Some("同版满配布局没有可验证的办公室位置".into());
+                        return Ok(report);
+                    };
+                    let valid = |id: &str| report.office_slot_choices.iter().any(|v| v == id);
+                    let reserved = |id: &str| {
+                        standard.iter().any(|(kind, slot)| *kind != "HIRE" && slot == id)
+                    };
+                    let selected = if let Some(selected) = office_slot {
+                        (valid(selected) && !reserved(selected)).then_some(selected)
+                    } else if valid(standard_office) {
+                        Some(standard_office)
+                    } else {
+                        report.office_slot_choices.iter().map(String::as_str).find(|id| !reserved(id))
+                    };
                     let Some(selected) = selected else {
-                        report.blocker = Some("Office requires an explicitly selected compatible empty function slot".into());
+                        report.blocker = Some("No compatible office slot outside the occupied or otherwise reserved layout".into());
                         return Ok(report);
                     };
                     (selected, 0)
@@ -167,10 +187,10 @@ pub fn preview_managed_base_office_and_meeting(
         }
     }
     report.final_free_power = Some(final_free);
-    if final_free < 0 {
-        report.blocker = Some(format!("Power shortfall: {}", -final_free));
-        return Ok(report);
-    }
+    // Check both entry phases first. If the layout cannot accommodate all upgrades,
+    // the reported prefix still distinguishes immediately reachable prerequisites
+    // from later phases which must not be entered.
+    report.steps.sort_by_key(|step| step.target_level);
 
     // Simulate ordinary sequential prices on the fork. The same recorded drone
     // balance is available after natural regeneration between independent works;
@@ -208,6 +228,7 @@ pub fn preview_managed_base_office_and_meeting(
             report.blocker = Some(format!("{} cannot be completed with the normal construction rule", step.room));
             return Ok(report);
         }
+        report.validated_steps += 1;
     }
     Ok(report)
 }

@@ -116,6 +116,6 @@ pub(super) fn preview(work: &Path, slot: &str, args: &Value) -> Result<Value> {
         json!({"snapshotSequence":seq,"release":release_id,"package":package_hash,
         "previewAt":checked_at,"officeSlotChoices":report.office_slot_choices,
         "currentFreePower":report.current_free_power,"finalFreePower":report.final_free_power,
-        "blocker":report.blocker,"steps":steps,"applied":false}),
+        "blocker":report.blocker,"validatedSteps":report.validated_steps,"steps":steps,"applied":false}),
     )
 }
