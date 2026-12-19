@@ -172,7 +172,6 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
             .filter(|(id, _)| !state.contains(&["gallery", "leafMap", id]))
             .map(|(id, _)| RewardBundle::new(id.to_owned(), 1, "MAGAZINE_LEAF"))
             .collect::<Vec<_>>();
-        // Do not invoke first_rewards or mark collection-set prizes claimed.
         crate::grant::gallery::grant_bundles(state, package, now, &pages)?;
     }
     if let Some(data) = root.table("EmoticonData") {
@@ -187,7 +186,60 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
             }
         }
     }
-    Ok(())
+    settle_gallery_rewards(state, package, root, now)
+}
+
+
+fn settle_gallery_rewards(
+    state: &mut PlayerState,
+    package: &Package,
+    root: Record<'_>,
+    now: i64,
+) -> Result<(), RuleError> {
+    use crate::progression::gallery::{collection_rewards, first_rewards};
+
+    if root
+        .table("MagazineLeafData")
+        .and_then(|data| data.table("ConstData"))
+        .and_then(|data| data.list("SysUnlockRewards"))
+        .is_some_and(|list| !list.is_empty())
+    {
+        let mut draft = state.fork();
+        first_rewards(&mut draft, package, now)?;
+        *state = draft;
+    }
+
+    let Some(collect) = root.table("ArtGalleryCollectData") else {
+        return Ok(());
+    };
+    let mut pending: BTreeSet<_> = dict_entries(collect.list("CollectionSets"))
+        .filter(|(_, set)| set.i64("StartTime").unwrap_or(0) <= now)
+        .flat_map(|(set_id, set)| {
+            dict_entries(set.list("MissionList")).map(move |(mission_id, _)| (set_id, mission_id))
+        })
+        .collect();
+    // A normal collection prize may itself satisfy another open set.
+    loop {
+        let mut waiting = BTreeSet::new();
+        let mut settled = false;
+        for (set_id, mission_id) in pending {
+            let mut draft = state.fork();
+            match collection_rewards(&mut draft, package, now, Some(set_id), Some(mission_id)) {
+                Ok(result) => {
+                    settled |= result["rewards"].as_array().is_some_and(|items| !items.is_empty());
+                    *state = draft;
+                }
+                Err(RuleError::BadRequest(_)) => {
+                    waiting.insert((set_id, mission_id));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if !settled || waiting.is_empty() {
+            return Ok(());
+        }
+        pending = waiting;
+    }
 }
 
 fn seed_operator_archives(
@@ -251,4 +303,29 @@ pub(super) fn seed_standard_entitlements(
     complete_furniture(state, package)?;
     seed_enemy_handbook(state, package)?;
     complete_display(state, package, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with the real CN 2.8.01 e79 data"]
+    fn maxed_template_settles_eligible_gallery_rewards_once() {
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("real e79 package");
+        let package = Package::open(path).unwrap();
+        let now = 1_797_650_000;
+        let root = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS).unwrap();
+        let mut full = crate::save_template(crate::SaveTemplate::Maxed, Some(&package), now).unwrap();
+        let mut beginner = crate::save_template(crate::SaveTemplate::NewPlayer, Some(&package), now).unwrap();
+        assert_eq!(full.get(&["gallery", "firstRewards"]), Some(json!(true)));
+        let collected = full.object_keys(&["gallery", "collectionRewards"]).unwrap();
+        assert!(!collected.is_empty());
+        assert_ne!(beginner.get(&["gallery", "firstRewards"]), Some(json!(true)));
+        assert!(beginner.object_keys(&["gallery", "collectionRewards"]).unwrap_or_default().is_empty());
+        let before = full.storage_bytes();
+        settle_gallery_rewards(&mut full, &package, root, now).unwrap();
+        assert_eq!(full.storage_bytes(), before);
+        println!("native gallery mission rewards: {}", collected.len());
+    }
 }
