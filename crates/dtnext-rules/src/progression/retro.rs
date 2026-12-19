@@ -296,7 +296,7 @@ fn trail_reward_bundles(
 
 /// A no-op grant is only settled if the entire authoritative reward is
 /// already owned. Missing or malformed contents are not a receipt.
-fn restore_already_owned(state: &mut PlayerState, package: &Package, reward: &RewardBundle) -> bool {
+pub(crate) fn restore_already_owned(state: &mut PlayerState, package: &Package, reward: &RewardBundle) -> bool {
     match reward.item_type.as_str() {
         "CHAR" => owns_char(state, &reward.id),
         "CHAR_SKIN" => flag(state, &["skin", "characterSkins", &reward.id]),

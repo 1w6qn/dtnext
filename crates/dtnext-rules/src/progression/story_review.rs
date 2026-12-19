@@ -36,7 +36,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::grant::grant_rewards;
-use crate::retro::{RestoreRewardOutcome, grant_restore_reward};
+use crate::retro::{RestoreRewardOutcome, grant_restore_reward, restore_already_owned};
 use crate::{GrantedItem, RuleError};
 
 pub const STORY_REVIEW_TABLE: &str = "story_review_table";
@@ -1125,15 +1125,17 @@ pub fn trail_reward(
         .expect("trial reward records were validated");
     let mut prepared = state.fork();
     let mut outcome = RestoreRewardOutcome::default();
+    let mut settled = false;
     for (id, reward) in pending {
-        let applied = grant_restore_reward(&mut prepared, package, now, reward)?;
-        if !applied.items.is_empty() {
+        let applied = grant_restore_reward(&mut prepared, package, now, reward.clone())?;
+        if !applied.items.is_empty() || restore_already_owned(&mut prepared, package, &reward) {
+            settled = true;
             claimed.push(json!(id));
             merge_items(&mut outcome.items, applied.items);
             outcome.push_messages.extend(applied.push_messages);
         }
     }
-    if !outcome.items.is_empty() {
+    if settled {
         write_review(&mut prepared, review)?;
         *state = prepared;
     }
