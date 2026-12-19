@@ -493,6 +493,20 @@ pub fn unlocked_assist_slots(state: &mut PlayerState) -> usize {
         .unwrap_or(0)
 }
 
+/// Strict completed-room gate for writing or materializing the player’s assist slots.
+pub fn completed_friend_assist_slots(state: &mut PlayerState) -> usize {
+    let Some(Value::Object(slots)) = state.get(&["building", "roomSlots"]) else { return 0 };
+    let mut meeting = slots.values().filter(|slot| slot["roomId"].as_str() == Some("MEETING"));
+    let Some(slot) = meeting.next() else { return 0 };
+    if meeting.next().is_some() {
+        return 0;
+    }
+    match (slot["state"].as_i64(), slot["level"].as_i64()) {
+        (Some(phase), Some(level)) => usize::try_from(crate::construction::completed_slot_level(phase, level)).unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// 好友位以内容包的基础上限和已建会客室的当前相位为准。
 pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> usize {
     const BASE: usize = 115;

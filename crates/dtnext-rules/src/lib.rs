@@ -143,7 +143,7 @@ pub use settings::{
     ChangeBgmReject, SetAssistOutcome,
 };
 pub use social_ops::{
-    receive_social_point, set_assist_char_list, set_card_show_medal, AssistOutcome, MedalOutcome,
+    initialize_friend_assist_slots, receive_social_point, set_assist_char_list, set_card_show_medal, AssistOutcome, MedalOutcome,
     set_card_show_medals, MedalBoardChoice, SocialPointOutcome,
 };
 pub use social_profile::social_profile;

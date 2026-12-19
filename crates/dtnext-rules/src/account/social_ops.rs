@@ -25,6 +25,44 @@ pub struct AssistOutcome {
     pub count: usize,
 }
 
+/// Fill only missing positions already unlocked by a completed meeting room.
+pub fn initialize_friend_assist_slots(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+) -> Result<bool, RuleError> {
+    let Some(width) = friend_assist_write_width(state, package) else { return Ok(false) };
+    if width == 0 {
+        return Ok(false);
+    }
+    const PATH: &[&str] = &["social", "assistCharList"];
+    if state.get(&["social"]).is_some_and(|v| !v.is_object()) {
+        return Ok(false);
+    }
+    let mut entries = match state.get(PATH) {
+        None => Vec::new(),
+        Some(Value::Array(entries)) if entries.iter().all(|v| {
+            v.is_null() || v.get("charInstId").and_then(Value::as_i64).is_some_and(|id| id > 0)
+        }) => entries,
+        _ => return Ok(false),
+    };
+    if entries.len() >= width {
+        return Ok(false);
+    }
+    entries.resize(width, Value::Null);
+    Ok(state.set_value(PATH, Value::Array(entries))?)
+}
+
+fn friend_assist_write_width(state: &mut PlayerState, package: Option<&Package>) -> Option<usize> {
+    let Some(slots) = package
+        .and_then(|p| p.root_record(dtnext_rules_core::character::GAME_DATA_TABLE, dtnext_rules_core::character::GAME_DATA_CLASS))
+        .and_then(|root| root.list("FriendAssistRarityLimit"))
+    else { return None };
+    if slots.len() == 0 || (0..slots.len()).any(|i| slots.i64(i).is_none()) {
+        return None;
+    }
+    Some(crate::meeting_board::completed_friend_assist_slots(state).min(slots.len()))
+}
+
 /// 客户端 FriendAssistState.OverrideCharSelect 同样按 FriendAssistRarityLimit 下标限制每槽星级。
 pub fn set_assist_char_list(
     state: &mut PlayerState,
@@ -42,7 +80,8 @@ pub fn set_assist_char_list(
             rarity_limit.len()
         )));
     }
-    let unlocked = crate::meeting_board::unlocked_assist_slots(state);
+    let known_width = friend_assist_write_width(state, package);
+    let unlocked = known_width.unwrap_or_else(|| crate::meeting_board::unlocked_assist_slots(state));
     let mut seen: HashSet<i64> = HashSet::with_capacity(assist_char_list.len());
     for (slot, entry) in assist_char_list.iter().enumerate() {
         // 原生列表按槽位读取；删除助战不能压缩后续槽位、绕过第一槽稀有度限制。
@@ -86,10 +125,37 @@ pub fn set_assist_char_list(
             }
         }
     }
-    state.set_value(
-        &["social", "assistCharList"],
-        Value::Array(assist_char_list.to_vec()),
-    )?;
+    let path = &["social", "assistCharList"];
+    if known_width.is_none() {
+        state.set_value(path, Value::Array(assist_char_list.to_vec()))?;
+        if let Some(package) = package {
+            state.assist_list_changed(package)?;
+        }
+        return Ok(AssistOutcome { count: seen.len() });
+    }
+    let prior = state.get(path);
+    let old = prior.as_ref().and_then(Value::as_array);
+    if old.into_iter().flatten().skip(unlocked).any(|entry| {
+        entry.get("charInstId").and_then(Value::as_i64).is_some_and(|id| seen.contains(&id))
+    }) {
+        return Err(RuleError::bad_request("duplicate friend assist selection"));
+    }
+    let width = unlocked.max(old.map_or(0, Vec::len));
+    let entries = (0..width).map(|i| {
+        if i < unlocked {
+            assist_char_list.get(i).cloned().unwrap_or(Value::Null)
+        } else {
+            old.and_then(|v| v.get(i)).cloned().unwrap_or(Value::Null)
+        }
+    }).collect::<Vec<_>>();
+    if prior.as_ref().is_some_and(|v| !v.is_array()) {
+        return Err(RuleError::bad_request("invalid stored friend assist list"));
+    }
+    let next = Value::Array(entries);
+    if prior.as_ref() == Some(&next) || (prior.is_none() && width == 0) {
+        return Ok(AssistOutcome { count: seen.len() });
+    }
+    state.set_value(path, next)?;
     if let Some(package) = package {
         state.assist_list_changed(package)?;
     }
@@ -554,4 +620,58 @@ fn receive_social_point_inner(
         }
     }
     Ok(SocialPointOutcome { point })
+}
+
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the current installed resource package"]
+fn friend_assist_empty_width_tracks_completed_meeting() {
+    let path = std::env::var_os("DTNEXT_ASSIST_TEST_PACKAGE").unwrap();
+    let pkg = Package::open_tables(path, &[dtnext_rules_core::character::GAME_DATA_TABLE]).unwrap();
+    let package = Some(&pkg);
+    assert_eq!(assist_rarity_limit(package), [4,-1,-1]);
+    const PATH: &[&str] = &["social","assistCharList"];
+    let existing = json!({"charInstId":7,"skillIndex":0});
+    for level in 0..=3i64 {
+        let mut state = PlayerState::default_minimal();
+        state.set_value(&["social"], json!({"assistCharList":[],"unrelated":17})).unwrap();
+        state.set_value(&["building","roomSlots","slot"], json!({"roomId":"MEETING","level":level+1,"state":1})).unwrap();
+        assert!(!initialize_friend_assist_slots(&mut state, None).unwrap());
+        assert_eq!(state.get(PATH), Some(json!([])));
+        assert_eq!(initialize_friend_assist_slots(&mut state, package).unwrap(), level > 0);
+        assert_eq!(state.get(PATH), Some(json!(vec![Value::Null; level as usize])));
+        assert!(!initialize_friend_assist_slots(&mut state, package).unwrap());
+        let mut rejected = vec![Value::Null; level as usize];
+        rejected.push(existing.clone());
+        assert!(set_assist_char_list(&mut state, package, &rejected).is_err());
+        assert_eq!(state.get(PATH), Some(json!(vec![Value::Null; level as usize])));
+        if level > 0 {
+            state.set_value(PATH, json!([existing])).unwrap();
+            assert_eq!(initialize_friend_assist_slots(&mut state, package).unwrap(), level > 1);
+            assert_eq!(state.get(PATH).unwrap()[0], existing);
+        }
+        set_assist_char_list(&mut state, package, &[]).unwrap();
+        set_assist_char_list(&mut state, package, &vec![Value::Null; 3]).unwrap();
+        assert_eq!(state.get(PATH), Some(json!(vec![Value::Null; level as usize])));
+        assert_eq!(state.get(&["social","unrelated"]), Some(json!(17)));
+    }
+    let mut old = PlayerState::default_minimal();
+    old.set_value(&["building","roomSlots","slot"], json!({"roomId":"MEETING","level":1,"state":1,"completeConstructTime":100})).unwrap();
+    old.set_value(PATH, json!([])).unwrap();
+    assert!(crate::construction::complete_upgrade_room_targeted(&mut old, package, "slot", 1, 99).unwrap().completed.is_empty());
+    assert!(!initialize_friend_assist_slots(&mut old, package).unwrap());
+    old.take_delta_json();
+    assert_eq!(crate::construction::complete_upgrade_room_targeted(&mut old, package, "slot", 1, 100).unwrap().completed.len(), 1);
+    assert!(initialize_friend_assist_slots(&mut old, package).unwrap());
+    assert_eq!(old.get(PATH), Some(json!([null])));
+    let delta: Value = serde_json::from_str(&old.take_delta_json().unwrap()).unwrap();
+    assert_eq!(delta["playerDataDelta"]["modified"]["social"]["assistCharList"], json!([null]));
+    assert_eq!(delta["playerDataDelta"]["modified"]["building"]["roomSlots"]["slot"]["state"], 2);
+    let mut old = PlayerState::from_parts(old.snapshot_partitions(true)).unwrap();
+    assert_eq!(old.get(PATH), Some(json!([null])));
+    old.set_value(PATH, json!([null,null,existing])).unwrap();
+    assert!(!initialize_friend_assist_slots(&mut old, package).unwrap());
+    set_assist_char_list(&mut old, package, &[]).unwrap();
+    assert_eq!(old.get(PATH), Some(json!([null,null,existing])));
 }

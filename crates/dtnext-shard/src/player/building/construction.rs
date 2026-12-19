@@ -123,6 +123,11 @@ impl PlayerWorker {
                 )?;
                 if !outcome.completed.is_empty() {
                     dtnext_rules::diy::reproject_dorm_comfort(state, furniture, package, room_slot_id)?;
+                    if state.get(&["building", "roomSlots", room_slot_id, "roomId"])
+                        .as_ref().and_then(serde_json::Value::as_str) == Some("MEETING")
+                    {
+                        dtnext_rules::initialize_friend_assist_slots(state, package)?;
+                    }
                 }
                 Ok(outcome)
             },
