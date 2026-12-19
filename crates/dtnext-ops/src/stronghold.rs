@@ -69,7 +69,7 @@ pub struct SaveEdit {
 
 impl SaveEdit {
     pub fn edits_round(&self) -> bool {
-        matches!(self.field.as_str(), "roundCoin" | "roundHp")
+        matches!(self.field.as_str(), "roundCoin" | "roundHp" | "roundSwap")
     }
 }
 

@@ -86,7 +86,7 @@ impl ShardWorker {
                             view["roundEditor"] = json!({
                                 "activity": activity, "version": version, "round": values.round,
                                 "revision": values.revision, "coin": values.coin, "hp": values.hp,
-                                "maxHp": values.max_hp,
+                                "maxHp": values.max_hp, "lineup": values.lineup,
                             });
                         }
                     }

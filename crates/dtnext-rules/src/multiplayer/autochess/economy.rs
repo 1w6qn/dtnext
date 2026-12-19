@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use super::{
     AutoChessData,
@@ -2021,6 +2021,60 @@ impl Economy {
             counters.equipment_uses = counters.equipment_uses.saturating_add(1);
         }
         Ok(())
+    }
+
+    pub(super) fn swap_local_owned_lineup(
+        &mut self, data: &AutoChessData, season: &Value, mode: &str, squad: &Value,
+        board: i32, reserve: i32,
+    ) -> Result<(), RuleError> {
+        if !self.has_local_lineup_board() || self.token_positions.iter().any(|p| p.inst_id == board) {
+            return Err(RuleError::bad_request("lineup swap requires an ordinary field unit without active tokens"));
+        }
+        let board_pos = self.positions.get(&board).copied()
+            .filter(|p| p.chess_type == CHAR && self.board_cells.battlefield.contains(&p.position)
+                && p.direction < 4 && self.characters.contains_key(&board));
+        let reserve_pos = self.positions.get(&reserve).copied()
+            .filter(|p| p.chess_type == CHAR && self.board_cells.character_bench.contains(&p.position)
+                && self.characters.contains_key(&reserve));
+        let (Some(a), Some(b)) = (board_pos, reserve_pos) else {
+            return Err(RuleError::bad_request("invalid owned lineup swap"));
+        };
+        let mut positions = self.token_positions.clone();
+        positions.push(Position { inst_id: reserve, ..a });
+        positions.push(Position { inst_id: board, ..b });
+        let mut candidate = self.clone();
+        candidate.apply(data, season, mode, squad, "changePosition", &json!({"positions": positions}))?;
+        if !self.positions.keys().eq(candidate.positions.keys()) {
+            return Err(RuleError::bad_request("lineup swap requires a complete native layout"));
+        }
+        *self = candidate;
+        Ok(())
+    }
+
+    fn has_local_lineup_board(&self) -> bool {
+        let normal = BoardCells::single_normal();
+        self.board_cells.battlefield == normal.battlefield
+            && self.board_cells.character_bench == normal.character_bench
+    }
+
+    pub(super) fn local_lineup(&self, season: &Value, package: &dtnext_data::Package) -> Vec<Value> {
+        if !self.has_local_lineup_board() { return Vec::new(); }
+        self.characters.values().filter_map(|unit| {
+            let position = self.positions.get(&unit.inst_id).filter(|p| p.chess_type == CHAR)?;
+            let deployed = self.board_cells.battlefield.contains(&position.position);
+            if deployed && (position.direction >= 4 || self.token_positions.iter().any(|p| p.inst_id == unit.inst_id)) {
+                return None;
+            }
+            (deployed || self.board_cells.character_bench.contains(&position.position)).then(|| {
+                let row = &season["charChessDataDict"][&unit.chess_id];
+                let name = row["charId"].as_str()
+                    .and_then(|id| package.record("character_table", "Characters", id))
+                    .and_then(|record| record.str("Name"))
+                    .or_else(|| row["name"].as_str())
+                    .unwrap_or(&unit.chess_id);
+                json!({"id":unit.inst_id,"label":name,"deployed":deployed})
+            })
+        }).collect()
     }
 
     fn change_positions(

@@ -11,6 +11,7 @@ pub(super) struct StrongholdView {
     draft: Option<Draft>,
     notice: Option<(bool, String)>,
     leave: Option<LeaveIntent>,
+    lineup_pick: Option<(String, i64)>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -44,6 +45,16 @@ struct RoundEditor {
     coin: i64,
     hp: i64,
     max_hp: i64,
+    #[serde(default)]
+    lineup: Vec<RoundUnit>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoundUnit {
+    id: i64,
+    label: String,
+    deployed: bool,
 }
 
 #[derive(Deserialize)]
@@ -509,9 +520,53 @@ impl Desktop {
             output = output.child(
                 div().flex().flex_col().gap_2().p_2()
                     .child(format!("本机单人休整编辑 · 第 {} 回合", edit.round))
-                    .child(div().text_sm().text_color(p.muted).child("只编辑当前暂离记录；断线重连后从游戏查看新值。不会推进回合或修改阵容。"))
+                    .child(div().text_sm().text_color(p.muted).child("只编辑当前暂离记录；断线重连后从游戏查看变更。不会推进回合或添加干员。"))
                     .child(div().flex().gap_2().children(buttons)),
             );
+            let selected = view.lineup_pick.as_ref().and_then(|(revision, id)| {
+                if *revision != edit.revision { return None; }
+                edit.lineup.iter().find(|row| row.deployed && row.id == *id)
+            });
+            if edit.lineup.iter().any(|row| row.deployed)
+                && edit.lineup.iter().any(|row| !row.deployed)
+            {
+                let battle = edit.lineup.iter().filter(|unit| unit.deployed).map(|unit| {
+                    let pick = (edit.revision.clone(), unit.id);
+                    let button = Button::new(("select-deployed", unit.id as usize))
+                        .label(format!("{} #{}", unit.label, unit.id));
+                    let button = if selected.is_some_and(|row| row.id == unit.id) {
+                        button.primary()
+                    } else { button };
+                    button.on_click(cx.listener(move |ui, _, _, cx| {
+                        if !ui.tasks.busy() {
+                            ui.saves.library.stronghold.lineup_pick = Some(pick.clone());
+                            cx.notify();
+                        }
+                    }))
+                });
+                let reserve = edit.lineup.iter().filter(|unit| !unit.deployed).filter_map(|unit| {
+                    let board = selected?;
+                    let draft = Draft {
+                        activity: edit.activity.clone(), version: edit.version.clone(),
+                        field: "roundSwap".into(), name: format!("{} 下场，{} 上场", board.label, unit.label),
+                        old: board.id, value: Some(unit.id), round_revision: Some(edit.revision.clone()),
+                        bounds: (0, 0),
+                    };
+                    Some(Button::new(("select-reserve", unit.id as usize))
+                        .label(format!("{} #{}", unit.label, unit.id))
+                        .on_click(cx.listener(move |ui, _, _, cx| {
+                            if !ui.tasks.busy() {
+                                ui.saves.library.stronghold.draft = Some(draft.clone());
+                                ui.saves.library.stronghold.notice = None;
+                                cx.notify();
+                            }
+                        })))
+                });
+                output = output.child(div().flex().flex_col().gap_2().p_2()
+                    .child("调整阵容：先选下场干员，再选上场干员")
+                    .child(div().flex().flex_wrap().gap_2().children(battle))
+                    .child(div().flex().flex_wrap().gap_2().children(reserve)));
+            }
         }
         output = output.child(
             div().flex().flex_wrap().gap_2().children(
@@ -706,6 +761,8 @@ impl Desktop {
             .filter(|n| (draft.bounds.0..=draft.bounds.1).contains(n));
         let preview = if draft.field.starts_with("strategy:") {
             format!("解锁「{}」？不会补发奖励或增加通关次数。", draft.name)
+        } else if draft.field == "roundSwap" {
+            draft.name.clone()
         } else if let Some(next) = draft.value {
             format!("{}：{} → {}", draft.name, draft.old, next)
         } else {

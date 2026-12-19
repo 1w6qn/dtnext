@@ -222,6 +222,7 @@ pub struct PausedRoundValues {
     pub coin: i64,
     pub hp: i64,
     pub max_hp: i64,
+    pub lineup: Vec<Value>,
 }
 
 fn editable_round(
@@ -262,6 +263,7 @@ fn editable_round(
     let values = PausedRoundValues {
         round: run.round, revision: digest(&raw)?, coin, hp: run.hp,
         max_hp: base_hp.max(run.hp),
+        lineup: run.economy.local_lineup(season, package),
     };
     Ok((run, values))
 }
@@ -278,9 +280,35 @@ pub fn edit_paused_round(
     uid: &str, activity: &str, version: &str, revision: &str,
     field: &str, expected: i64, value: i64, now: i64,
 ) -> Result<(), CoinEditError> {
-    let (run, current) = editable_round(state, package, data, uid, activity, now)?;
+    let (mut run, current) = editable_round(state, package, data, uid, activity, now)?;
     if run.version_id != version || current.revision != revision || value == expected {
         return Err(CoinEditError::Stale);
+    }
+    if field == "roundSwap" {
+        let deployed = i32::try_from(expected).map_err(|_| CoinEditError::InvalidCoin)?;
+        let reserve = i32::try_from(value).map_err(|_| CoinEditError::InvalidCoin)?;
+        let season = data.season(activity, version).ok_or(CoinEditError::WrongContent)?;
+        run.refresh_solo_diy_bonds(package, data, season);
+        run.economy.swap_local_owned_lineup(data, season, &run.mode_id, &run.squad, deployed, reserve)
+            .map_err(|_| CoinEditError::InvalidCoin)?;
+        let [a,b,c,d] = Run::path(activity);
+        let mut staged = state.fork();
+        for id in [deployed, reserve] {
+            let key = id.to_string();
+            let position = run.economy.positions.get(&id).ok_or(CoinEditError::Missing)?;
+            staged.set_i64(&[a,b,c,d,"economy","positions",&key,"position"], i64::from(position.position))
+                .map_err(|_| CoinEditError::Missing)?;
+            staged.set_i64(&[a,b,c,d,"economy","positions",&key,"direction"], i64::from(position.direction))
+                .map_err(|_| CoinEditError::Missing)?;
+        }
+        staged.set_value(&[a,b,c,d,"economy","bonds"], json!(run.economy.bonds))
+            .map_err(|_| CoinEditError::Missing)?;
+        staged.set_value(&["dnExt","autochess","lastLocalRoundEdit"], json!({
+            "activity": activity, "version": version, "round": current.round, "at": now,
+            "field": field, "deployed": deployed, "reserve": reserve,
+        })).map_err(|_| CoinEditError::Missing)?;
+        *state = staged;
+        return Ok(());
     }
     let (before, bounds) = match field {
         "roundCoin" => (current.coin, 0..=i64::from(u8::MAX)),
@@ -487,6 +515,19 @@ fn local_round_editor_updates_only_paused_owned_round() {
     run.pause_remaining = -1;
     run.hp = hp - 2;
     run.economy.coin = 10;
+    run.economy.use_solo_normal_board(false);
+    let board_cell = *run.economy.board_cells.battlefield.iter().next().unwrap();
+    let bench_cell = *run.economy.board_cells.character_bench.iter().next().unwrap();
+    let units: Vec<_> = season["charChessDataDict"].as_object().unwrap().keys().take(2).cloned().collect();
+    let [a,b] = units.as_slice() else { panic!("missing regulation chess data") };
+    for (id, chess, pos) in [(201, a, board_cell), (202, b, bench_cell)] {
+        run.economy.characters.insert(id, serde_json::from_value(json!({
+            "instId":id,"chessId":chess,"chessIdentifier":id,"equipInstIds":[],"soldPrice":1,
+        })).unwrap());
+        run.economy.positions.insert(id, serde_json::from_value(json!({
+            "instId":id,"position":pos,"chessType":0,"direction":1,
+        })).unwrap());
+    }
     run.resume_check = Some(ResumeCheck {
         round: run.round, fingerprint: run.resume_fingerprint().unwrap(), unchanged: None,
     });
@@ -511,11 +552,34 @@ fn local_round_editor_updates_only_paused_owned_round() {
     expected["hp"] = json!(hp);
     expected["economy"]["coin"] = json!(12);
     assert_eq!(saved, expected);
+    let updated = paused_round_values(&mut state, &package, &data, "1", activity, now).unwrap();
+    assert_eq!(updated.lineup.len(), 2);
+    for (board, reserve) in [(201, 999), (202, 201)] {
+        assert_eq!(edit_paused_round(&mut state, &package, &data, "1", activity, version,
+            &updated.revision, "roundSwap", board, reserve, now), Err(CoinEditError::InvalidCoin));
+    }
+    assert_eq!(state.get(&Run::path(activity)).unwrap(), saved);
+    edit_paused_round(&mut state, &package, &data, "1", activity, version,
+        &updated.revision, "roundSwap", 201, 202, now).unwrap();
+    assert_eq!(edit_paused_round(&mut state, &package, &data, "1", activity, version,
+        &updated.revision, "roundSwap", 202, 201, now), Err(CoinEditError::Stale));
+    let arranged = state.get(&Run::path(activity)).unwrap();
+    assert_eq!(arranged["economy"]["positions"]["201"]["position"], bench_cell);
+    assert_eq!(arranged["economy"]["positions"]["202"]["position"], board_cell);
+    let mut comparison = saved.clone();
+    comparison["economy"]["positions"] = arranged["economy"]["positions"].clone();
+    comparison["economy"]["bonds"] = arranged["economy"]["bonds"].clone();
+    assert_eq!(arranged, comparison);
     let resumed = socket_command(&mut state, &package, &data, now, "resume",
         &json!({"serverId":"test-s","serverToken":"test-token-2"})).unwrap();
     assert_eq!((resumed["phase"].as_str(), resumed["round"].as_u64(),
         resumed["economy"]["coin"].as_i64(), resumed["hp"].as_i64()),
         (Some("preparation"), Some(11), Some(12), Some(hp)));
+    assert_eq!(resumed["economy"]["positions"]["202"]["position"], board_cell);
+    assert_eq!(resumed["economy"]["positions"]["201"]["position"], bench_cell);
+    let persisted = decode(&state.get(&Run::path(activity)).unwrap()).unwrap();
+    assert_eq!(persisted.economy.positions[&202].position, board_cell);
+    assert_eq!(persisted.economy.positions[&201].position, bench_cell);
     assert!(matches!(paused_round_values(&mut state, &package, &data, "1", activity, now),
         Err(CoinEditError::UnsafePhase)));
 }
