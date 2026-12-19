@@ -4,8 +4,7 @@ use dtnext_data::record::rows as entries;
 use dtnext_data::{List, Package, Record};
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
 use dtnext_rules_core::tables::{
-    BUILDING_TABLE, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE, DISPLAY_META_CLASS,
-    DISPLAY_META_TABLE, MEDAL_CONTAINER, MEDAL_TABLE,
+    BUILDING_TABLE, DISPLAY_META_CLASS, DISPLAY_META_TABLE,
 };
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -19,66 +18,6 @@ fn dict_entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_
         let id = entry.str("Key").filter(|id| !id.is_empty())?;
         Some((id, entry.table("Value")?))
     })
-}
-
-fn complete_operator_addons(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    owned: &BTreeSet<&str>,
-) -> Result<(), RuleError> {
-    for &character in owned {
-        if let Some(handbook) = package.record(HANDBOOK_TABLE, "HandbookDict", character) {
-            for group in entries(handbook.list("HandbookAvgList")) {
-                let Some(id) = group.str("StorySetId").filter(|id| !id.is_empty()) else {
-                    continue;
-                };
-                if group.i64("StoryGetTime").unwrap_or(0) > now {
-                    continue;
-                }
-                let path = ["troop", "addon", character, "story", id];
-                let mut story = state
-                    .get(&path)
-                    .filter(Value::is_object)
-                    .unwrap_or_else(|| json!({}));
-                if story["fts"].as_i64().unwrap_or(0) <= 0 {
-                    story["fts"] = json!(now);
-                }
-                if story.get("rts").is_none() {
-                    story["rts"] = json!(now);
-                }
-                state.set_value(&path, story)?;
-            }
-        }
-
-        let Some(stage) = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, character)
-        else {
-            continue;
-        };
-        let Some(id) = stage.str("StageId").filter(|id| !id.is_empty()) else {
-            continue;
-        };
-        if stage.i64("StageGetTime").unwrap_or(0) > now {
-            continue;
-        }
-        let path = ["troop", "addon", character, "stage", id];
-        let mut progress = state
-            .get(&path)
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({}));
-        for (field, minimum) in [("state", 3), ("startTimes", 1), ("completeTimes", 1)] {
-            if progress[field].as_i64().unwrap_or(0) < minimum {
-                progress[field] = json!(minimum);
-            }
-        }
-        for (field, fallback) in [("fts", now), ("rts", now), ("startTime", 2)] {
-            if progress[field].as_i64().is_none() {
-                progress[field] = json!(fallback);
-            }
-        }
-        state.set_value(&path, progress)?;
-    }
-    Ok(())
 }
 
 fn complete_costumes(
@@ -236,21 +175,17 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
     Ok(())
 }
 
-fn complete_medals(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
-    let mut keys = package
-        .keys(MEDAL_TABLE, MEDAL_CONTAINER)
-        .unwrap_or_default();
-    keys.sort();
-    for id in keys {
-        let path = ["medal", "medals", &id];
-        let finished = ["medal", "medals", &id, "fts"];
-        if state.get_i64(&finished).unwrap_or(0) > 0 {
-            continue;
-        }
-        if state.get(&path).is_some_and(|entry| entry.is_object()) {
-            state.set_i64(&finished, now)?;
-        } else {
-            state.set_value(&path, json!({"id":id,"val":[],"fts":now,"rts":-1}))?;
+fn seed_enemy_handbook(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+    // The handbook flag marks an enemy as known independently of kills and
+    // per-stage encounters. Do not synthesize either form of battle history.
+    for id in package.keys("enemy_handbook_table", "EnemyData").unwrap_or_default() {
+        let path = ["dexNav", "enemy", "enemies", &id];
+        if !state.contains(&path)
+            && package
+                .record("enemy_handbook_table", "EnemyData", &id)
+                .is_some_and(|enemy| enemy.bool("HideInHandbook") != Some(true))
+        {
+            state.set_i64(&path, 1)?;
         }
     }
     Ok(())
@@ -264,117 +199,6 @@ pub(super) fn seed_standard_entitlements(
         .filter_map(|character| character.get("charId")?.as_str()).collect();
     complete_costumes(state, package, now, &owned)?;
     complete_furniture(state, package, now)?;
+    seed_enemy_handbook(state, package)?;
     complete_display(state, package, now)
-}
-
-pub(super) fn complete_collections(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    let now = now.max(1);
-    let characters = state.get(&["troop", "chars"]).unwrap_or_default();
-    let owned = characters
-        .as_object()
-        .into_iter()
-        .flat_map(|characters| characters.values())
-        .filter_map(|character| character.get("charId")?.as_str())
-        .collect();
-    complete_operator_addons(state, package, now, &owned)?;
-    complete_costumes(state, package, now, &owned)?;
-    complete_furniture(state, package, now)?;
-    complete_display(state, package, now)?;
-    for id in package
-        .keys("enemy_handbook_table", "EnemyData")
-        .unwrap_or_default()
-    {
-        let path = ["dexNav", "enemy", "enemies", &id];
-        if !state.contains(&path)
-            && package
-                .record("enemy_handbook_table", "EnemyData", &id)
-                .is_some_and(|enemy| enemy.bool("HideInHandbook") != Some(true))
-        {
-            state.set_i64(&path, 1)?;
-        }
-    }
-    complete_medals(state, package, now)
-}
-
-
-/// Explicit local-maintenance only. It raises owned operators' legal numerical
-/// growth without changing assignments, favorites, selected equipment, trust,
-/// records, or ongoing specialty work.
-pub(super) fn max_owned_growth(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<usize, RuleError> {
-    if !crate::is_managed_maxed_sandbox(state) {
-        return Err(RuleError::bad_request("Only a verified managed sandbox can use growth maintenance"));
-    }
-    let desired = super::maxed_roster(package, now)?
-        .into_iter().collect::<std::collections::BTreeMap<_,_>>();
-    let mut draft = state.fork();
-    let Some(Value::Object(chars)) = draft.get(&["troop","chars"]) else {
-        return Err(RuleError::internal("Missing owned roster"));
-    };
-    let mut changed = 0;
-    for (inst, old) in chars {
-        let Some(target) = old["charId"].as_str().and_then(|id| desired.get(id)) else { continue };
-        let mut next = old.clone();
-        // Growth rank is lexicographic: promotion resets the ordinary level scale.
-        let grade = |x: &Value| Some((x["evolvePhase"].as_i64()?,x["level"].as_i64()?));
-        if let (Some(have), Some(want)) = (grade(&old),grade(target)) {
-            if have < want {
-                next["evolvePhase"] = target["evolvePhase"].clone();
-                next["level"] = target["level"].clone();
-                next["exp"] = target["exp"].clone();
-            }
-        }
-        for key in ["potentialRank","mainSkillLvl"] { raise_growth_number(&mut next,target,key); }
-        max_growth_profile(&mut next,target);
-        if let (Some(existing),Some(additions)) = (next["tmpl"].as_object_mut(),target["tmpl"].as_object()) {
-            for (id,profile) in existing {
-                if let Some(limit)=additions.get(id) { max_growth_profile(profile,limit); }
-            }
-        }
-        if next != old {
-            draft.set_value(&["troop","chars",&inst],next)?;
-            changed+=1;
-        }
-    }
-    if changed > 0 { *state=draft; }
-    Ok(changed)
-}
-
-fn raise_growth_number(row: &mut Value, desired: &Value, key: &str) {
-    if let Some(value)=desired[key].as_i64() {
-        if row[key].as_i64().is_some_and(|old|old<value) { row[key]=json!(value); }
-    }
-}
-
-fn max_growth_profile(profile: &mut Value, desired: &Value) {
-    if let (Some(known),Some(limits))=(profile["skills"].as_array_mut(),desired["skills"].as_array()) {
-        for skill in known {
-            let Some(id)=skill["skillId"].as_str() else { continue };
-            let Some(limit)=limits.iter().find(|x|x["skillId"]==id) else { continue };
-            if skill["state"]==0 && skill["completeUpgradeTime"].as_i64().is_some_and(|time| time<=0) {
-                raise_growth_number(skill,limit,"unlock");
-                raise_growth_number(skill,limit,"specializeLevel");
-            }
-        }
-    }
-    if let (Some(known),Some(limits))=(profile["equip"].as_object_mut(),desired["equip"].as_object()) {
-        for (id,want) in limits {
-            let Some(have)=known.get_mut(id) else {
-                known.insert(id.clone(),want.clone());
-                continue;
-            };
-            if have.is_object() && want["locked"]==0 {
-                if have["hide"]==1 && want["hide"]==0 {have["hide"]=json!(0);}
-                if have["locked"]==1 {have["locked"]=json!(0);}
-                raise_growth_number(have,want,"level");
-            }
-        }
-    }
 }

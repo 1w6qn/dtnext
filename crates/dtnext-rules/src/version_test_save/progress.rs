@@ -1,28 +1,14 @@
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_STAGE_LIST, RETRO_TABLE};
+use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use crate::{performance_story, story_review, RuleError};
-
-pub(super) fn complete_stages(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    fill_stage_access(state, package, now, true)
-}
+use crate::RuleError;
 
 pub(super) fn seed_stage_access(
     state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<(), RuleError> {
-    fill_stage_access(state, package, now, false)
-}
-
-fn fill_stage_access(
-    state: &mut PlayerState, package: &Package, now: i64, with_history: bool,
 ) -> Result<(), RuleError> {
     let main_stages = package
         .keys(STAGE_TABLE, STAGES_CONTAINER)
@@ -70,14 +56,6 @@ fn fill_stage_access(
                 .dungeon_stage_entry(&id)?
                 .unwrap_or_else(|| DungeonStageEntry::new(&id));
             entry.set(DungeonStageField::State, COMPLETE_STATE);
-            if with_history && stage.bool("IsStoryOnly") != Some(true) {
-                for field in [
-                    DungeonStageField::CompleteTimes,
-                    DungeonStageField::StartTimes,
-                ] {
-                    entry.set(field, entry.get(field).unwrap_or(0).max(1));
-                }
-            }
             entry.set(DungeonStageField::NoCostCount, 0);
             state.put_dungeon_stage_entry(entry)?;
         }
@@ -96,63 +74,5 @@ fn fill_stage_access(
         }
     }
 
-    if !with_history {
-        return Ok(());
-    }
-
-    for id in package
-        .keys(ACTIVITY_TABLE, "HiddenStageData")
-        .unwrap_or_default()
-    {
-        if state
-            .dungeon_stage(&id, DungeonStageField::State)
-            .unwrap_or(0)
-            < COMPLETE_STATE
-        {
-            continue;
-        }
-        let Some(missions) = package
-            .record(ACTIVITY_TABLE, "HiddenStageData", &id)
-            .and_then(|definition| definition.list("Missions"))
-        else {
-            continue;
-        };
-        let path = ["dungeon", "hideStages", &id];
-        let mut hidden = state.get(&path).unwrap_or_else(|| json!({}));
-        if hidden["unlock"].as_i64().unwrap_or(0) > 0 {
-            continue;
-        }
-        let mut completed = hidden["missions"].as_array().cloned().unwrap_or_default();
-        completed.resize_with(completed.len().max(missions.len()), || json!({}));
-        for mission in &mut completed[..missions.len()] {
-            let target = mission["target"].as_i64().unwrap_or(1).max(1);
-            let value = mission["value"].as_i64().unwrap_or(0).max(target);
-            if !mission.is_object() {
-                *mission = json!({});
-            }
-            mission["target"] = json!(target);
-            mission["value"] = json!(value);
-        }
-        if !hidden.is_object() {
-            hidden = json!({});
-        }
-        hidden["missions"] = Value::Array(completed);
-        hidden["unlock"] = json!(1);
-        state.set_value(&path, hidden)?;
-    }
-    Ok(())
-}
-
-pub(super) fn complete_stories(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    story_review::complete_test_stories(state, package, now)?;
-    for id in performance_story::performance_story_ids(Some(package)) {
-        if !state.contains(&["performanceStory", "unlock", &id]) {
-            performance_story::replay_start_story(state, &id)?;
-        }
-    }
     Ok(())
 }

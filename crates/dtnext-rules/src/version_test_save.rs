@@ -16,7 +16,6 @@ mod collections;
 mod modes;
 mod progress;
 mod standard_completion;
-mod rogue;
 
 const MATERIAL_STOCK: i64 = 9_999;
 
@@ -346,109 +345,6 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
     Ok(state)
 }
 
-fn add_modules(existing: &mut Value, full: &Value) {
-    let Some(modules) = full["equip"].as_object().filter(|map| !map.is_empty()) else {
-        return;
-    };
-    if existing["equip"].is_null() {
-        existing["equip"] = json!({});
-    }
-    if let Some(equip) = existing["equip"].as_object_mut() {
-        for (id, module) in modules {
-            equip.entry(id).or_insert_with(|| module.clone());
-        }
-    }
-}
-
-fn add_profiles(existing: &mut Value, id: &str, full: &Value) -> Result<(), RuleError> {
-    add_modules(existing, full);
-    let Some(templates) = full["tmpl"].as_object() else {
-        return Ok(());
-    };
-    // 旧版只有本体时，首次升变应继承玩家选定的外观、技能、专精和模组。
-    if existing["tmpl"].is_null() {
-        existing["tmpl"] = json!({});
-    }
-    let base = existing["tmpl"].get(id).is_none().then(|| json!({
-        "skinId":existing["skin"],"skills":existing["skills"],
-        "defaultSkillIndex":existing["defaultSkillIndex"],
-        "equip":existing["equip"],"currentEquip":existing["currentEquip"]
-    }));
-    if existing["currentTmpl"].is_null() {
-        existing["currentTmpl"] = json!(id);
-    }
-    let profiles = existing["tmpl"].as_object_mut()
-        .ok_or_else(|| RuleError::internal("满配档职业模板记录损坏"))?;
-    if let Some(base) = base {
-        profiles.insert(id.to_owned(), base);
-    }
-    for (key, profile) in templates {
-        if let Some(old) = profiles.get_mut(key) {
-            if !old.is_object() {
-                return Err(RuleError::internal("满配档职业模板节点损坏"));
-            }
-            add_modules(old, profile);
-        } else {
-            profiles.insert(key.clone(), profile.clone());
-        }
-    }
-    Ok(())
-}
-
-fn update_roster(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
-    let Some(Value::Object(mut chars)) = state.get(&["troop", "chars"]) else {
-        return Err(RuleError::internal("满配档干员列表损坏"));
-    };
-    let mut owned = std::collections::BTreeMap::new();
-    let mut next = state.get_i64(&["troop", "curCharInstId"]).unwrap_or(1).max(1);
-    let overflow = || RuleError::internal("满配档干员实例编号超限");
-    for (key, character) in &chars {
-        let inst = key.parse::<i64>().ok().filter(|inst| *inst > 0)
-            .ok_or_else(|| RuleError::internal("满配档干员实例编号无效"))?;
-        next = next.max(inst.checked_add(1).ok_or_else(overflow)?);
-        if let Some(id) = character["charId"].as_str() {
-            owned.insert(id.to_owned(), key.clone());
-        }
-    }
-    for (id, mut full) in maxed_roster(package, now)? {
-        if let Some(key) = owned.get(&id) {
-            add_profiles(&mut chars[key], &id, &full)?;
-            continue;
-        }
-        let inst = next;
-        next = next.checked_add(1).ok_or_else(overflow)?;
-        full["instId"] = json!(inst);
-        chars.insert(inst.to_string(), full);
-        state.set_i64(&["dexNav", "character", &id, "charInstId"], inst)?;
-        state.set_if_missing(&["dexNav", "character", &id, "count"], || json!(1))?;
-    }
-    state.set_i64(&["troop", "curCharInstId"], next)?;
-    state.set_value(&["troop", "chars"], Value::Object(chars))?;
-    Ok(())
-}
-
-/// 只在满配测试档启动时调用。调用方准备候选态并提交变更。
-pub fn complete_version_test_save(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    // 普通导入会剥离 dnExt；未标记的存档只沿用原有解锁规则，不托管干员。
-    if state.get_str(MANAGED_ROSTER)
-        .is_some_and(|hash| !hash.is_empty() && hash != package.content_hash)
-    {
-        update_roster(state, package, now)?;
-        state.set_value(MANAGED_ROSTER, json!(package.content_hash))?;
-    }
-    progress::complete_stages(state, package, now)?;
-    modes::complete_modes(state, package, now)?;
-    rogue::complete_roguelike(state, package, now)?;
-    collections::complete_collections(state, package, now)?;
-    progress::complete_stories(state, package, now)?;
-    crate::construction::repair_empty_training_room(state)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod ordinary_default_equip_tests {
     use super::*;
@@ -481,20 +377,6 @@ mod ordinary_default_equip_tests {
         let row = package.record(UNIEQUIP_TABLE, "EquipDict", normal).unwrap();
         assert_eq!(package.enum_name("enum__Torappu_UniEquipType", row.i64("Type").unwrap()), Some("ADVANCED"));
         assert_ne!(row.bool("IsSpecialEquip"), Some(true));
-        Ok(())
-    }
-
-    #[test]
-    fn version_update_retains_equipped_module_of_an_existing_test_operator() -> Result<(), RuleError> {
-        let id = "synthetic_base";
-        let mut existing = json!({"currentEquip":"previous",
-            "equip":{"previous":{"locked":0,"level":3}}});
-        let full = json!({"currentEquip":null,"equip":{"new_special":{"locked":0,"level":3}},
-            "tmpl":{"synthetic_base":{"currentEquip":null},"synthetic_next":{"currentEquip":null}}});
-        add_profiles(&mut existing, id, &full)?;
-        assert_eq!(existing["currentEquip"], "previous");
-        assert_eq!(existing["tmpl"][id]["currentEquip"], "previous");
-        assert_eq!(existing["equip"]["new_special"]["locked"], 0);
         Ok(())
     }
 }
