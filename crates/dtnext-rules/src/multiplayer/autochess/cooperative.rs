@@ -2736,6 +2736,16 @@ impl Room {
             view["sceneLost"] = json!(true);
         }
         view["deadline"] = json!(self.deadline);
+        if !team && self.phase == RoomPhase::Battle
+            && super::super::data::is_regulation_version(&own.version_id)
+        {
+            if let Some(end) = self.boss.as_ref()
+                .and_then(|boss| boss.normal_deadline(self.boss_started_at))
+                .and_then(|deadline| boss_force_end_ts(data, &own.mode_id, view_round, deadline))
+            {
+                view["bossForceEndTs"] = json!(end);
+            }
+        }
         view["round"] = json!(view_round);
         view["current"] = json!(own.rounds.get(&view_round));
         view["seat"] = json!(index);

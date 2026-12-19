@@ -82,10 +82,14 @@ impl BossSimulation {
         self.last_rule_step
     }
 
+    pub(super) fn normal_deadline(&self, started_at: i64) -> Option<i64> {
+        (started_at > 0 && self.reduce_time_seconds > 0)
+            .then(|| started_at.saturating_add(self.reduce_time_seconds))
+    }
+
     pub(super) fn expires_at(&self, started_at: i64) -> Option<i64> {
-        (started_at > 0 && self.reduce_time_seconds > 0).then(|| {
-            started_at.saturating_add(self.reduce_time_seconds)
-                .saturating_add(self.overtime_hp_lost)
+        self.normal_deadline(started_at).map(|deadline| {
+            deadline.saturating_add(self.overtime_hp_lost)
                 .saturating_add(i64::from(self.team_hp))
         })
     }

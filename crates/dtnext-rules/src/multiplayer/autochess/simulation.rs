@@ -42,7 +42,7 @@ const ECONOMY_ACTIONS: &[&str] = &[
     "changePosition",
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Phase {
     Briefing,
@@ -401,6 +401,14 @@ impl Run {
             })),
             "maxDeployment": season.map_or(0, |row| self.economy.max_deployment(row)),
         });
+        if !team && self.phase == Phase::Battle && self.boss.is_some()
+            && self.mode_id.starts_with("mode_single_")
+            && super::data::is_regulation_version(&self.version_id)
+        {
+            if let Some(end) = boss_force_end_ts(data, &self.mode_id, self.round, self.deadline) {
+                view["bossForceEndTs"] = json!(end);
+            }
+        }
         if let Some(progress) = promotion_progress {
             view["effectProgress"] = progress;
         }
@@ -1224,6 +1232,15 @@ fn combat_limit(package: &Package, version: &str, fast: bool, round: u8, boss: b
     Ok(usable.get(index).map(|seconds| i64::from(seconds.get())))
 }
 
+
+// PC subtracts the authored HP-decay segment from the wire deadline to
+// display the end of normal combat. Do not use this as a simulation deadline.
+fn boss_force_end_ts(data: &AutoChessData, mode: &str, round: u8, normal_end: i64) -> Option<i64> {
+    let decay_seconds = data.shared["turnInfoDataDict"][mode][round.to_string()]["bossTurnHpReduceTime"]
+        .as_i64()
+        .filter(|&seconds| seconds > 0)?;
+    (normal_end > 0).then(|| normal_end.saturating_add(decay_seconds))
+}
 
 fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> Result<(), RuleError> {
     end_preparation(run, season)?;
@@ -2335,6 +2352,7 @@ pub fn http_command(
         }
         "multiBattleFinish" => {
             if run.scene_id != text(args, "sceneId") || run.phase.is_lobby() {
+                tracing::warn!(round = run.round, phase = ?run.phase, "卫戍战报拒绝：场景或阶段不匹配");
                 return Err(RuleError::bad_request("卫戍协议战报场景不匹配"));
             }
             // The native pause exit closes the battle scene without completing a run.
@@ -2345,7 +2363,12 @@ pub fn http_command(
             {
                 return Ok(finish_report_response());
             }
-            validate_finish_report(&run, args)?;
+            if let Err(error) = validate_finish_report(&run, args) {
+                // Only the validator's fixed error message; never log the
+                // report body, scene identifiers, or account/session data.
+                tracing::warn!(round = run.round, phase = ?run.phase, reason = %error, "卫戍战报拒绝");
+                return Err(error);
+            }
             if !run.finished_log {
                 run.finished_log = true;
                 run.save(state)?;

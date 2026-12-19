@@ -863,11 +863,16 @@ pub(super) fn battle_status(
         .filter_map(Value::as_str)
         .map(|id| SpecialEffect { id, parameter: 0 })
         .collect();
+    let deadline = if phase == ScenePhase::BossBattle && !legacy_season {
+        view["bossForceEndTs"].as_i64().unwrap_or_else(|| number(view, "deadline"))
+    } else {
+        number(view, "deadline")
+    };
     let scene = SceneStatus {
         observer_index: view["observer"].as_i64().unwrap_or(-1) as i8,
         phase,
         round,
-        deadline: number(view, "deadline"),
+        deadline,
         players: &runtime,
         round_enemies: &enemy_plan,
         special_preparation: (phase == ScenePhase::SpecialPreparation && !special.is_null())
