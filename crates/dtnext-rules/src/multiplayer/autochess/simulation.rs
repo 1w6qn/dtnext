@@ -393,7 +393,6 @@ impl Run {
                 "count":row.effect.count,"coin":row.effect.coin,"fixedPosition":row.fixed_position.unwrap_or(-1)
             })).collect::<Vec<_>>(),
             "playerSkill": season.map(|season| self.effects.skill_status(season, &self.band_id, &self.mode_id, self.round, &self.economy)),
-            "effectProgress": promotion_progress,
             "skillBondMaxAdd": self.effects.skill_bond_max_add(),
             "battleSpecialEffects": self.effects.battle_skill_effects(),
             "roundCoinCost": self.effects.round_coin_cost(),
@@ -402,6 +401,9 @@ impl Run {
             })),
             "maxDeployment": season.map_or(0, |row| self.economy.max_deployment(row)),
         });
+        if let Some(progress) = promotion_progress {
+            view["effectProgress"] = progress;
+        }
         view["streak"] = json!(self.unchanged_rounds);
         view["hpNotChangedStreak"] = json!(self.unchanged_rounds);
         view["hpChangedStreak"] = json!(self.damaged_rounds);
