@@ -103,11 +103,22 @@ impl ShardWorker {
             let status = report.get("candidateStatus").and_then(serde_json::Value::as_str);
             let phases = report.get("validatedPhaseSteps").and_then(serde_json::Value::as_u64);
             let applied_rooms = report.get("appliedRoomLevels").and_then(serde_json::Value::as_array);
-            let mut candidate = match (status, candidate) {
-                (Some("ready"), Some(candidate))
+            let deferred = report.get("deferredRoomPhases").and_then(serde_json::Value::as_array);
+            let shortfall = report.get("roomTypeShortfall").and_then(serde_json::Value::as_object);
+            let incomplete = match (deferred, shortfall) {
+                (Some(deferred), Some(shortfall)) => !deferred.is_empty() || !shortfall.is_empty(),
+                _ => return Err(ShardError::unavailable("managed full base report lacks plan coverage")),
+            };
+            if report.get("applied").and_then(serde_json::Value::as_bool) != Some(false) {
+                return Err(ShardError::unavailable("managed full base report is not an unapplied plan"));
+            }
+            let mut candidate = match (status, candidate, incomplete) {
+                (Some("ready"), Some(mut candidate), false)
+                | (Some("partial"), Some(mut candidate), true)
                     if phases.is_some_and(|n| n > 0)
-                        && applied_rooms.is_some_and(|rooms| !rooms.is_empty()) => candidate,
-                (Some("already_ready"), None)
+                        && applied_rooms.is_some_and(|rooms| !rooms.is_empty())
+                        => { if candidate.storage_bytes() == original { return Err(ShardError::unavailable("managed full base candidate has no changes")); } candidate },
+                (Some("already_ready"), None, false)
                     if phases == Some(0) && applied_rooms.is_some_and(Vec::is_empty) =>
                 {
                     if !mark_local_sandbox {
@@ -115,7 +126,7 @@ impl ShardWorker {
                     }
                     staged.player.fork()
                 }
-                _ => return Err(ShardError::unavailable("managed full base plan is incomplete or invalid")),
+                _ => return Err(ShardError::unavailable("managed full base plan is blocked or invalid")),
             };
             if mark_local_sandbox {
                 dtnext_rules::mark_verified_local_sandbox(&mut candidate)?;
