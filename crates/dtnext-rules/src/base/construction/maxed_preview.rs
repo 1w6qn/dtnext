@@ -292,12 +292,15 @@ fn simulate_managed_base(
     // from later phases which must not be entered.
     report.steps.sort_by_key(|step| step.target_level);
 
-    // Simulate ordinary sequential prices on the fork. The same recorded drone
-    // balance is available after natural regeneration between independent works;
-    // a phase may not consume more drones than that checked balance. Materials
-    // and currency, unlike drone regeneration, are checked cumulatively.
-    let labor_path = ["building", "status", "labor", "value"];
-    let labor = draft.get_i64(&labor_path).unwrap_or(0).max(0);
+    // The preset does not purchase a room with the player's balance.
+    // Feed ordinary construction its exact same-content prices privately;
+    // the physical drone limit is still computed from actual unlocked slots.
+    let Some(labor_capacity) = managed_layout_labor_capacity(draft, package, &occupied) else {
+        if !report.steps.is_empty() {
+            report.blocker = Some("Cannot verify drone capacity for the existing layout".into());
+        }
+        return Ok(report);
+    };
     let mut safe_free = free;
     for step in &report.steps {
         let previous = room_phase(package, step.room, step.target_level - 1).map_or(0, |p| p.electricity);
@@ -309,7 +312,10 @@ fn simulate_managed_base(
                 step.room, step.target_level, -safe_free));
             return Ok(report);
         }
-        draft.set_i64(&labor_path, labor)?;
+        if let Some(reason) = supply_managed_quote(draft, package, &step.ordinary_cost, labor_capacity)? {
+            report.blocker = Some(format!("{} Lv.{}: {reason}", step.room, step.target_level));
+            return Ok(report);
+        }
         let start = now.saturating_sub(step.ordinary_cost.time.max(1));
         let reject = if step.target_level == 1 {
             let result = build_room(draft, Some(package), &step.slot, step.room, start)?;
@@ -331,4 +337,67 @@ fn simulate_managed_base(
         report.validated_steps += 1;
     }
     Ok(report)
+}
+
+fn managed_layout_labor_capacity(
+    draft: &mut PlayerState,
+    package: &Package,
+    occupied: &serde_json::Map<String, Value>,
+) -> Option<i64> {
+    let root = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")?;
+    let control = root.str("ControlSlotId")?;
+    let mut capacity = root.i64("InitMaxLabor")?.max(0);
+    let layout = draft.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into());
+    let definitions = package.record(BUILDING_TABLE, "Layouts", &layout)?.list("Slots")?;
+    let mut seen = std::collections::HashSet::new();
+    for i in 0..definitions.len() {
+        let definition = definitions.table(i)?.table("Value")?;
+        let slot = definition.str("Id")?;
+        if !seen.insert(slot) {
+            return None;
+        }
+        if slot != control && occupied.contains_key(slot) {
+            capacity = capacity.checked_add(definition.i64("ProvideLabor").unwrap_or(0).max(0))?;
+        }
+    }
+    Some(capacity)
+}
+
+fn supply_managed_quote(
+    draft: &mut PlayerState,
+    package: &Package,
+    cost: &BuildCost,
+    labor_capacity: i64,
+) -> Result<Option<&'static str>, RuleError> {
+    use dtnext_rules_core::item::{Resource, item_type_name};
+    use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+    if cost.labor < 0 || cost.labor > labor_capacity {
+        return Ok(Some("phase exceeds the legal drone capacity of the existing layout"));
+    }
+    for item in &cost.items {
+        let ty = package.enum_name(ITEM_TYPE_ENUM, item.ty);
+        let metadata = item_type_name(package, &item.id);
+        let ordinary = match ty {
+            Some("GOLD") => item.ty == ITEM_TYPE_GOLD && metadata.as_deref() == Some("GOLD"),
+            Some("MATERIAL") => metadata.as_deref() == Some("MATERIAL"),
+            _ => false,
+        };
+        if item.count <= 0 || !ordinary {
+            return Ok(Some("phase has an unsupported ordinary construction cost"));
+        }
+    }
+    let Some(totals) = Resource::totals(cost.items.iter().map(|item| {
+        (Resource::material(&item.id, item.ty == ITEM_TYPE_GOLD), item.count)
+    })) else {
+        return Ok(Some("phase construction cost is too large"));
+    };
+    for (resource, count) in totals {
+        match resource {
+            Resource::Wallet(currency) => { draft.wallet_set(currency, count)?; }
+            Resource::Inventory(id) => { draft.inventory_set(id, count)?; }
+            Resource::Consumable(_, _) => return Ok(Some("consumables are not valid construction costs")),
+        }
+    }
+    draft.set_i64(&["building", "status", "labor", "value"], cost.labor)?;
+    Ok(None)
 }
