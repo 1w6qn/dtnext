@@ -1,21 +1,27 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::{activities::missions, RuleError};
+use dtnext_rules_core::{
+    mission::{
+        MISSION_STATE_ACTIVE, RewardPeriod, load_group, mission_index, period_rewards_for_group,
+        progress_full,
+    },
+    reset::{game_day_key, game_day_start_from_key},
+};
+use serde_json::Value;
+
+use crate::{RuleError, activities::missions, mission, open_server::v3};
 
 /// Initialize ordinary eligibility and reconcile only progress proven by the
 /// freshly generated template. Run after roster, stages, and base are seeded.
-/// No settlement, attendance claim, or reward-confirmation command is called.
-pub(super) fn seed(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+/// Reward receipts are created only by the ordinary grant paths, with their items.
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut draft = state.fork();
 
+    settle_welcome_check_in(&mut draft, package, now)?;
     // Use the same server day, registration cohort, and availability windows
     // as first login. In particular, daily refresh can open today's check-in,
-    // but does not simulate sign-in on other days or issue a reward.
+    // and initializing other sign-in systems never settles them.
     crate::checkin::refresh_daily(&mut draft, package, now)?;
     crate::open_server::refresh_daily(&mut draft, package, now)?;
     crate::open_server::v3::refresh_daily(&mut draft, package, now)?;
@@ -39,6 +45,181 @@ pub(super) fn seed(
     missions::refresh_firework_missions(&mut draft, package, now)?;
     missions::refresh_act46side_missions(&mut draft, package, now)?;
 
+    settle_standard_missions(&mut draft, package, now)?;
+    settle_welcome_milestones(&mut draft, package, now)?;
+
     *state = draft;
+    Ok(())
+}
+
+// The new cohort is selected by the normal rule. Do not cross into the older
+// cohort to get more days, or borrow future dates to fill a short window.
+fn settle_welcome_check_in(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let mut probe = state.fork();
+    v3::refresh_daily(&mut probe, package, now)?;
+    let Some(data) = v3::available_data(&mut probe, package, now) else {
+        return Ok(());
+    };
+    let Some(group) = probe.get(&["openServerV3", "checkIn", "groupId"]) else {
+        return Ok(());
+    };
+    let size = group
+        .as_str()
+        .and_then(|id| v3::lookup(data, "CheckInData", id))
+        .and_then(|row| row.list("CheckInItemList"))
+        .map_or(0, |items| items.len());
+    if size == 0 {
+        return Ok(());
+    }
+    if size > 64 {
+        return Err(RuleError::internal(
+            "Welcome template schedule exceeds the replay bound",
+        ));
+    }
+    // This function runs once on the newly built seed, never on an existing save.
+    let day = game_day_key(now);
+    let first = day.saturating_sub(size as i64 - 1);
+    let unlock_start = package
+        .record("stage_table", "StageValidInfo", v3::UNLOCK_STAGE)
+        .and_then(|row| row.i64("StartTs"))
+        .unwrap_or(0);
+    let mut adopted_registration = false;
+    for key in first..=day {
+        let time = if key == day {
+            now
+        } else {
+            game_day_start_from_key(key).max(unlock_start)
+        };
+        // If a required stage only opens in a later day, skip that whole day.
+        if time > now
+            || game_day_key(time) != key
+            || v3::available_data(state, package, time).is_none()
+        {
+            continue;
+        }
+        if !adopted_registration {
+            state.set_i64(&["status", "registerTs"], time)?;
+            adopted_registration = true;
+        }
+        v3::refresh_daily(state, package, time)?;
+        let Some(history) = state.get(&["openServerV3", "checkIn", "history"]) else {
+            continue;
+        };
+        if let Some((index, _)) = history.as_array().and_then(|rows| {
+            rows.iter()
+                .enumerate()
+                .find(|(_, slot)| slot.as_i64() == Some(1))
+        }) {
+            v3::check_in_reward(state, package, time, index as i64)?;
+        }
+    }
+    Ok(())
+}
+
+fn settle_standard_missions(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    const BUCKETS: &[&str] = &[
+        "GUIDE", "GUIDE_V3", "MAIN", "SUB", "DAILY", "WEEKLY", "RETRO",
+    ];
+    let index = mission_index(package);
+    for _ in 0..64 {
+        let mut changed = false;
+        let mut groups = std::collections::BTreeSet::new();
+        for &bucket in BUCKETS {
+            let Some(mut ids) = state.object_keys(&["mission", "missions", bucket]) else {
+                continue;
+            };
+            ids.sort_unstable();
+            for id in ids {
+                let scope = ["mission", "missions", bucket, &id];
+                let meta = index.definition(&id).filter(|meta| meta.ty == bucket);
+                if let Some(meta) = &meta {
+                    if !meta.mission_group.is_empty() {
+                        groups.insert(meta.mission_group.clone());
+                    }
+                }
+                let ready = state.get_i64(&[scope[0], scope[1], scope[2], scope[3], "state"])
+                    == Some(MISSION_STATE_ACTIVE)
+                    && if bucket == "GUIDE_V3" {
+                        state.get(&scope).and_then(|node| {
+                            node.pointer("/progress/0/value").and_then(Value::as_i64)
+                        }) == Some(1)
+                    } else {
+                        meta.as_ref().is_some_and(|meta| progress_full(state, meta))
+                    };
+                if ready {
+                    let mut grant = state.fork();
+                    if mission::confirm_mission(&mut grant, package, now, &id)?.changed {
+                        *state = grant;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        for group in groups {
+            if !load_group(package, &group).is_some_and(|def| def.is_open(now)) {
+                continue;
+            }
+            let mut grant = state.fork();
+            if mission::confirm_mission_group(&mut grant, package, now, &group)?.changed {
+                *state = grant;
+                changed = true;
+            }
+        }
+        if !changed {
+            for weekly in [false, true] {
+                let period = RewardPeriod::current(package, now, weekly);
+                for (_, tier) in period_rewards_for_group(package, weekly, &period.group, now) {
+                    let claimed = [
+                        "mission",
+                        "missionRewards",
+                        "rewards",
+                        period.bucket,
+                        &tier.id,
+                    ];
+                    if state.get_i64(&claimed).unwrap_or(0) != 0 {
+                        continue;
+                    }
+                    if state.get_i64(&period.balance()).unwrap_or(0) < tier.cost {
+                        break;
+                    }
+                    mission::exchange_mission_rewards(state, package, now, &tier.id)?;
+                }
+            }
+            return Ok(());
+        }
+        mission::refresh_missions(state, package, now)?;
+    }
+    Err(RuleError::internal(
+        "Template mission claim chain exceeds the convergence bound",
+    ))
+}
+
+fn settle_welcome_milestones(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(data) = v3::available_data(state, package, now) else {
+        return Ok(());
+    };
+    let group = state.get(&["openServerV3", "mission", "milestone", "groupId"]);
+    let Some(items) = group
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(|id| v3::lookup(data, "MilestoneGroupData", id))
+        .and_then(|row| row.list("ItemList"))
+    else {
+        return Ok(());
+    };
+    let levels: Vec<_> = items.records().filter_map(|row| row.i64("Level")).collect();
+    v3::milestone_reward(state, package, now, &levels)?;
     Ok(())
 }

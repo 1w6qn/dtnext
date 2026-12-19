@@ -300,7 +300,7 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
         .map_err(|err| RuleError::internal(err.to_string()))?;
     save["status"].as_object_mut().expect("minimal seed status").extend(
         json!({"nickName":"版本测试博士","level":doctor_level,"exp":0,"maxAp":max_ap,"ap":max_ap,
-            "registerTs":now,"lastRefreshTs":now,"lastApAddTime":now,"currentTs":now,
+            "registerTs":now,"lastRefreshTs":0,"lastApAddTime":now,"currentTs":now,
             "secretary":secretary,"secretarySkinId":format!("{secretary}#1"),
             "gold":100_000_000,"diamondShard":1_000_000,"androidDiamond":10_000,"iosDiamond":10_000,
             "gachaTicket":1000,"tenGachaTicket":1000,"recruitLicense":9999,"instantFinishTicket":9999,
