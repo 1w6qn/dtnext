@@ -88,6 +88,77 @@ fn sole_safe_reward_group(package: &Package, definition: Record<'_>) -> Option<S
     Some(id.to_owned())
 }
 
+
+fn run_ordinary_recruitments(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    first_count: i64,
+    target: i64,
+) -> Result<(), RuleError> {
+    use dtnext_rules_core::tables::{GACHA_CLASS, GACHA_TABLE};
+    use dtnext_state::WalletCurrency;
+
+    let count = target.saturating_sub(first_count);
+    if count <= 0
+        || state.wallet_balance(WalletCurrency::RecruitLicense) < count
+        || state.wallet_balance(WalletCurrency::InstantFinishTicket) < count
+    {
+        return Ok(());
+    }
+    const SEED: u64 = 0x4454_4E45_5854_0001;
+    let Some(pool) = package.root_record(GACHA_TABLE, GACHA_CLASS)
+        .and_then(|root| root.table("RecruitPool")) else { return Ok(()); };
+    let max_minutes = pool.table("RecruitConstants")
+        .and_then(|rules| rules.i64("MaxRecruitTime")).unwrap_or(0);
+    let Some(duration) = pool.list("RecruitTimeTable").and_then(|times| {
+        times.records().filter_map(|row| row.i64("TimeLength"))
+            .filter(|minutes| (60..=max_minutes).contains(minutes))
+            .min().and_then(|minutes| minutes.checked_mul(60))
+    }) else { return Ok(()); };
+
+    crate::sync_normal_gacha(state, Some(package), now, SEED)?;
+    let Some(slot) = state.object_keys(&["recruit", "normal", "slots"]).unwrap_or_default()
+        .into_iter()
+        .filter(|id| state.get_i64(&["recruit", "normal", "slots", id, "state"]) == Some(1))
+        .filter_map(|id| id.parse::<i64>().ok())
+        .min() else { return Ok(()); };
+
+    for completed in first_count..target {
+        let nonce = SEED.wrapping_add(((completed as u64) + 1) << 1);
+        crate::normal_gacha(state, package, now, slot, &[], duration, nonce, None)?;
+        crate::boost_normal_gacha(state, Some(package), now, slot)?;
+        crate::finish_normal_gacha(state, package, now, slot, nonce.rotate_left(11), None)?;
+    }
+    Ok(())
+}
+
+fn complete_reward_bearing_recruitment_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    ids: &[String],
+    links: &ActivityLinks,
+    now: i64,
+) -> Result<(), RuleError> {
+    use dtnext_rules_core::medal::counter_value;
+
+    // Bound template generation even if a future release raises its targets.
+    const MAX_TEMPLATE_RECRUITMENTS: i64 = 1_000;
+    let target = ids.iter().filter_map(|id| {
+        let def = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?;
+        if def.str("Template") != Some("RecruitCount")
+            || !visible_and_available(package, id, def, links, now)
+            || sole_safe_reward_group(package, def).is_none()
+        {
+            return None;
+        }
+        str_list(&def, "UnlockParam").first()?.parse::<i64>().ok()
+    }).filter(|target| (1..=MAX_TEMPLATE_RECRUITMENTS).contains(target))
+        .max().unwrap_or(0);
+    let completed = counter_value(state, "RecruitCount");
+    run_ordinary_recruitments(state, package, now, completed, target)
+}
+
 /// Run the existing medal evaluator against real, already generated template
 /// state. Import only proven medal rows, not its counters, pending push items,
 /// or other data. No battle/receipt simulation or front-door runtime identity.
@@ -95,6 +166,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     let Some(ids) = package.keys(MEDAL_TABLE, MEDAL_CONTAINER) else { return Ok(()); };
     let links = activity_links(package);
     let mut draft = state.fork();
+    complete_reward_bearing_recruitment_medals(&mut draft, package, &ids, &links, now)?;
     // Completion and a reward may affect predicates for another medal. The
     // universe is finite; only merges of new medal ids or receipts continue.
     loop {
@@ -291,4 +363,48 @@ fn seed_public_collection(
     }
     tracing::debug!(granted, "loaded published medal collection in fresh maxed template; no reward receipt");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with the real CN 2.8.01 e79 data"]
+    fn full_recruitment_milestones_through_standard_transactions() {
+        use dtnext_state::{DungeonStageField, WalletCurrency};
+
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("real e79 package");
+        let package = Package::open(path).unwrap();
+        let now = 1_797_650_000;
+        let mut state = PlayerState::default_minimal();
+        // A legitimate main-story prerequisite in this isolated fixture,
+        // without pre-seeding recruitment counters or claim receipts.
+        state.set_dungeon_stage("main_00-02", DungeonStageField::State, 3).unwrap();
+        state.wallet_set(WalletCurrency::Gold, 100_000_000).unwrap();
+        state.wallet_set(WalletCurrency::RecruitLicense, 9_999).unwrap();
+        state.wallet_set(WalletCurrency::InstantFinishTicket, 9_999).unwrap();
+        let started = std::time::Instant::now();
+        let ids = package.keys(MEDAL_TABLE, MEDAL_CONTAINER).unwrap();
+        complete_reward_bearing_recruitment_medals(&mut state, &package, &ids, &activity_links(&package), now).unwrap();
+        println!("normal recruitment transactions: 1000 in {:?}", started.elapsed());
+        assert_eq!(state.get_i64(&["status", "recruitLicense"]), Some(8_999));
+        assert_eq!(state.get_i64(&["status", "instantFinishTicket"]), Some(8_999));
+        assert!(state.wallet_balance(WalletCurrency::Gold) < 100_000_000);
+        seed(&mut state, &package, now).unwrap();
+        assert_eq!(state.get_i64(&["status", "recruitLicense"]), Some(8_999));
+        for id in ["medal_player_recruitcount_03", "medal_player_recruitcount_05"] {
+            assert_eq!(state.get_i64(&["medal", "medals", id, "fts"]), Some(now));
+            assert_eq!(state.get_i64(&["medal", "medals", id, "rts"]), Some(now));
+            assert_eq!(state.get_str(&["medal", "medals", id, "reward"]).as_deref(), Some("default"));
+            assert!(reward_medal_v2(&mut state, &package, now, id, "default").unwrap().items.is_empty());
+        }
+        let id = "voucher_recruitR5_pick2";
+        let total: i64 = state.object_keys(&["consumable", id]).unwrap().into_iter().map(|instance| {
+            assert!(instance.parse::<i32>().unwrap() > 0);
+            assert_eq!(state.get_i64(&["consumable", id, &instance, "ts"]), Some(-1));
+            state.get_i64(&["consumable", id, &instance, "count"]).unwrap()
+        }).sum();
+        assert_eq!(total, 2);
+    }
 }
