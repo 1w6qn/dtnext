@@ -252,7 +252,71 @@ function H:open(key)
   self:toggle(key)
   return true
 end
+-- Visually mute just the two native OpenServer badge graphics. Keeping their
+-- active state untouched lets the native binding continue to track eligibility.
+local function isDescendant(child,parent)
+  if not child or not parent then return false end
+  local t=get(child,'parent')
+  for _=1,16 do
+    if not t then return false end
+    if t==parent then return true end
+    t=get(t,'parent')
+  end
+  return false
+end
+function H:restoreQuietOpenServer()
+  for _,group in pairs(self._quietOpenServerGroups or {}) do
+    if B.alive(group) then
+      pcall(function() group.alpha=1; CS.UnityEngine.Object.Destroy(group) end)
+    end
+  end
+  self._quietOpenServerGroups=nil
+end
+function H:quietOpenServer(home)
+  if not B.alive(home) or not Context.managedMaxedDisplay or Context.managedMaxedDisplay()~=true then
+    self:restoreQuietOpenServer()
+    return
+  end
+  local normal=get(get(home,'_openServerEntry'),'transform')
+  local compact=get(get(home,'_openServerEntryLittle'),'transform')
+  if not normal or not compact then self:restoreQuietOpenServer(); return end
+  if not self.quietOpenServerAccess then
+    local ok=pcall(function() B.privateAccess(CS.Torappu.UI.UIHomeThemeTrackPoint) end)
+    if not ok then self:restoreQuietOpenServer(); return end
+    self.quietOpenServerAccess=true
+  end
+  self._quietOpenServerGroups=self._quietOpenServerGroups or {}
+  local seen={}
+  for _,key in ipairs({'_OpenServerTrackPoint','_openServerLittleTrackPoint'}) do
+    local badge=get(home,key)
+    local injected=get(badge,'m_useInjectTrackPoint')
+    local go=get(badge,injected==true and 'm_injectTrackPoint' or 'm_trackPoint')
+    local t=get(go,'transform')
+    local container=get(badge,'_pointContainer')
+    if B.alive(go) and t~=normal and t~=compact and isDescendant(t,container)
+      and not isDescendant(normal,t) and not isDescendant(compact,t) then
+      seen[go]=true
+      if not B.alive(self._quietOpenServerGroups[go]) then
+        local ok,group=pcall(function()
+          local kind=typeof(CS.UnityEngine.CanvasGroup)
+          if B.alive(go:GetComponent(kind)) then return end
+          local visual=go:AddComponent(kind)
+          visual.alpha=0
+          return visual
+        end)
+        if ok and B.alive(group) then self._quietOpenServerGroups[go]=group end
+      end
+    end
+  end
+  for go,group in pairs(self._quietOpenServerGroups) do
+    if not seen[go] then
+      if B.alive(group) then pcall(function() group.alpha=1; CS.UnityEngine.Object.Destroy(group) end) end
+      self._quietOpenServerGroups[go]=nil
+    end
+  end
+end
 function H:changeScope(ctx)
+  self:restoreQuietOpenServer()
   self.layout:destroy()
   self.lastRound=nil;self.scope=ctx and ctx.id
   self.kind=ctx and ctx.kind
@@ -1004,16 +1068,20 @@ function H:settings()
   return true
 end
 function H:update(stamp)
-  if stamp<self.next or not B.alive(self.M.font) then return end
+  if not B.alive(self.M.font) then self:restoreQuietOpenServer(); return end
+  if stamp<self.next then return end
   self.next=stamp+.18;self.error=nil
   self.layout:begin();self.view={};self.avoid={}
   if self:settings() then
+    self:restoreQuietOpenServer()
     self.kind='settings';self.scope=nil
     if self.M.visible then self.view[self.M.selected]=true end
   else
     local ctx=self:selectContext()
     if self.scope~=(ctx and ctx.id) or self.kind~=(ctx and ctx.kind) then self:changeScope(ctx) end
-    if ctx and self:valid(ctx) and (self.enabled or ctx.kind=='home' and self.M.touchEnabled) then
+    local valid=ctx and self:valid(ctx)
+    self:quietOpenServer(valid and ctx.kind=='home' and ctx.home or nil)
+    if valid and (self.enabled or ctx.kind=='home' and self.M.touchEnabled) then
       self[ctx.kind](self,ctx)
     end
   end
