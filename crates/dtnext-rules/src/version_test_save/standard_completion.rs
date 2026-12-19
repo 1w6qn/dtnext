@@ -15,7 +15,12 @@ use crate::{RuleError, activities::missions, mission, open_server::v3};
 /// Initialize ordinary eligibility and reconcile only progress proven by the
 /// freshly generated template. Run after roster, stages, and base are seeded.
 /// Reward receipts are created only by the ordinary grant paths, with their items.
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(
+    state: &mut PlayerState,
+    package: &Package,
+    shop: Option<&crate::ShopTables>,
+    now: i64,
+) -> Result<(), RuleError> {
     let mut draft = state.fork();
 
     settle_welcome_check_in(&mut draft, package, now)?;
@@ -49,6 +54,10 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     settle_standard_missions(&mut draft, package, now, false)?;
     run_needed_public_recruitments(&mut draft, package, now)?;
     settle_standard_missions(&mut draft, package, now, true)?;
+    if let Some(shop) = shop {
+        settle_welcome_voucher_exchange(&mut draft, package, shop, now)?;
+        settle_standard_missions(&mut draft, package, now, true)?;
+    }
     settle_welcome_milestones(&mut draft, package, now)?;
     settle_open_activity_missions(&mut draft, package, now)?;
 
@@ -512,6 +521,103 @@ fn seed_private_counter(
         .is_some_and(|value| value >= 0 && value < required)
     {
         set_node(state, meta, MISSION_STATE_ACTIVE, target, required)?;
+    }
+    Ok(())
+}
+
+fn settle_welcome_voucher_exchange(
+    state: &mut PlayerState,
+    package: &Package,
+    shop: &crate::ShopTables,
+    now: i64,
+) -> Result<(), RuleError> {
+    use crate::{PlayerEdit, ShopInputs, ShopListKind, ShopPurchase, purchase_shop_good};
+    use dtnext_rules_core::item::item_type_name;
+
+    let Some(data) = v3::available_data(state, package, now) else {
+        return Ok(());
+    };
+    let pending: Vec<_> = state
+        .object_keys(&["mission", "missions", "GUIDE_V3"])
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| {
+            v3::lookup(data, "MissionData", id).is_some_and(|row| {
+                row.i64("JumpType") == Some(4) && row.str("JumpPlace") == Some("LQCSHOP")
+            }) && state.get_i64(&["mission", "missions", "GUIDE_V3", id, "state"])
+                == Some(MISSION_STATE_ACTIVE)
+                && state
+                    .get(&["mission", "missions", "GUIDE_V3", id])
+                    .and_then(|node| node.pointer("/progress/0/value").and_then(Value::as_i64))
+                    == Some(0)
+        })
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    // No cash, packs, characters, skins, special contract goods, or unlock
+    // purchases. Select a cheap genuine flat voucher good from the same release.
+    for kind in [
+        ShopListKind::Extra,
+        ShopListKind::High,
+        ShopListKind::Low,
+        ShopListKind::Classic,
+    ] {
+        let listing = shop.list_body(kind, Some(package), state, now, None);
+        let mut eligible: Vec<_> = listing["goodList"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let price = row["price"].as_i64().filter(|price| *price > 0)?;
+                let id = row["goodId"].as_str().filter(|id| !id.is_empty())?;
+                let item = row["item"]["id"].as_str()?;
+                let ty = row["item"]["type"].as_str()?;
+                (matches!(ty, "MATERIAL" | "CARD_EXP")
+                    && item_type_name(package, item).as_deref() == Some(ty)
+                    && row["item"]["count"].as_i64().is_some_and(|qty| qty > 0)
+                    && row["progressGoodId"].as_str().is_none_or(str::is_empty)
+                    && row["availCount"].as_i64() != Some(0)
+                    && crate::shop::good_window_open(row, now))
+                .then_some((price, id))
+            })
+            .collect();
+        eligible.sort_unstable();
+        for (_, id) in eligible.into_iter().take(8) {
+            let mut purchase = state.fork();
+            let inputs = ShopInputs {
+                package: Some(package),
+                shop,
+                gacha: None,
+                voucher: None,
+                free_cash: false,
+                gacha_skin_seed: None,
+            };
+            let request = ShopPurchase::Store {
+                kind,
+                good_id: id.to_owned(),
+                count: 1,
+            };
+            match purchase_shop_good(PlayerEdit::new(&mut purchase), inputs, now, &request) {
+                Ok(_) => {
+                    mission::refresh_missions(&mut purchase, package, now)?;
+                    if pending.iter().any(|id| {
+                        purchase
+                            .get(&["mission", "missions", "GUIDE_V3", id])
+                            .and_then(|node| {
+                                node.pointer("/progress/0/value").and_then(Value::as_i64)
+                            })
+                            == Some(1)
+                    }) {
+                        *state = purchase;
+                        return Ok(());
+                    }
+                }
+                Err(RuleError::BadRequest(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
     }
     Ok(())
 }
