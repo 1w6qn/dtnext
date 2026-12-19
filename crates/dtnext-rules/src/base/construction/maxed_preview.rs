@@ -346,13 +346,18 @@ fn managed_layout_labor_capacity(
 ) -> Option<i64> {
     let root = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")?;
     let control = root.str("ControlSlotId")?;
-    let mut capacity = root.i64("InitMaxLabor")?.max(0);
+    // FlatBuffers omits the ordinary zero default, as in seed_maxed_slots.
+    let mut capacity = root.i64("InitMaxLabor").unwrap_or(0).max(0);
     let layout = draft.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into());
     let definitions = package.record(BUILDING_TABLE, "Layouts", &layout)?.list("Slots")?;
     let mut seen = std::collections::HashSet::new();
     for i in 0..definitions.len() {
-        let definition = definitions.table(i)?.table("Value")?;
-        let slot = definition.str("Id")?;
+        let Some(definition) = definitions.table(i).and_then(|row| row.table("Value")) else {
+            continue;
+        };
+        let Some(slot) = definition.str("Id").filter(|id| !id.is_empty()) else {
+            continue;
+        };
         if !seen.insert(slot) {
             return None;
         }
