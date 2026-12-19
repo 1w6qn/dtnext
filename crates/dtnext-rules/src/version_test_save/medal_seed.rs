@@ -149,6 +149,141 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
         }
         if !changed { break; }
     }
+    seed_public_collection(&mut draft, package, &ids, &links, now)?;
     *state = draft;
+    Ok(())
+}
+
+#[derive(Default)]
+struct PublicMedalIndex {
+    categories: BTreeSet<String>,
+    group_dates: BTreeMap<String, i64>,
+}
+
+/// The public collection definition differs from the currently earnable set.
+/// An expired event can still have medals an older player legally displays.
+fn public_medal_index(package: &Package) -> PublicMedalIndex {
+    let mut index = PublicMedalIndex::default();
+    let Some(types) = package
+        .root_record(MEDAL_TABLE, "clz_Torappu_MedalData")
+        .and_then(|root| root.list("MedalTypeData"))
+    else { return index };
+    for entry in (0..types.len()).filter_map(|i| types.table(i)) {
+        if let Some(category) = entry.str("Key").filter(|category| !category.is_empty()) {
+            index.categories.insert(category.to_owned());
+        }
+        let Some(groups) = entry.table("Value").and_then(|row| row.list("GroupData")) else { continue };
+        for group in (0..groups.len()).filter_map(|i| groups.table(i)) {
+            let Some(published) = group.i64("GroupGetTime").filter(|&time| time > 0) else { continue };
+            for medal in str_list(&group, "MedalId") {
+                index.group_dates.entry(medal)
+                    .and_modify(|date| *date = (*date).min(published)).or_insert(published);
+            }
+        }
+    }
+    index
+}
+
+fn historical_event_status(
+    package: &Package, id: &str, definition: Record<'_>, links: &ActivityLinks, now: i64,
+) -> Option<bool> {
+    use dtnext_rules_core::activity::window::ActivityWindow;
+    let started = |activity: &str| -> Option<bool> {
+        let record = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)?;
+        Some(ActivityWindow::validated(record).is_some_and(|window| window.bounds().0 <= now))
+    };
+    if let Some(linked) = links.get(id).filter(|activities| !activities.is_empty()) {
+        return Some(linked.iter().any(|id| started(id) == Some(true)));
+    }
+    let short = id.strip_prefix("medal_activity_").and_then(|name| {
+        let (source, suffix) = name.rsplit_once('_')?;
+        suffix.bytes().all(|c| c.is_ascii_digit()).then_some(source)
+    });
+    let mut observed = false;
+    for activity in str_list(&definition, "UnlockParam").into_iter()
+        .chain(short.into_iter().flat_map(|id| [id.to_owned(), format!("act{id}")]))
+    {
+        match started(&activity) {
+            Some(true) => return Some(true),
+            Some(false) => observed = true,
+            None => {}
+        }
+    }
+    observed.then_some(false)
+}
+
+fn historically_collectible(
+    package: &Package,
+    id: &str,
+    definition: Record<'_>,
+    links: &ActivityLinks,
+    public: &PublicMedalIndex,
+    now: i64,
+) -> bool {
+    let Some(category) = definition.str("MedalType").filter(|category| public.categories.contains(*category)) else {
+        return false;
+    };
+    // Names plus an obtain/description/collection condition are sourced in
+    // the native catalogue; generic internal records are not entitlements.
+    if definition.str("MedalName").is_none_or(|name| name.trim().is_empty())
+        || (definition.str("GetMethod").is_none_or(|value| value.trim().is_empty())
+            && definition.str("Description").is_none_or(|value| value.trim().is_empty())
+            && str_list(&definition, "PreMedalIdList").is_empty())
+    {
+        return false;
+    }
+    let display = definition.i64("DisplayTime").unwrap_or(0);
+    let group_date = public.group_dates.get(id).copied().unwrap_or(0);
+    if display > now || group_date > now { return false; }
+    if category != "activityMedal" { return true; }
+    if let Some(published) = historical_event_status(package, id, definition, links, now) {
+        return published;
+    }
+    // Older event groups may have no ActivityBasicInfo row in this package.
+    // A public group's release or an already elapsed native expiry window
+    // still proves historic publication; unknown or exclusively future does not.
+    if display > 0 || group_date > 0 { return true; }
+    definition.list("ExpireTimes").is_some_and(|ranges| {
+        (0..ranges.len()).filter_map(|i| ranges.table(i)).any(|range| {
+            let start = range.i64("Start").unwrap_or(0);
+            let end = range.i64("End").unwrap_or(0);
+            (0 < start && start <= now) || (0 < end && end <= now)
+        })
+    })
+}
+
+fn seed_public_collection(
+    state: &mut PlayerState, package: &Package, ids: &[String], links: &ActivityLinks, now: i64,
+) -> Result<(), RuleError> {
+    let public = public_medal_index(package);
+    let mut pending: Vec<_> = ids.iter().filter_map(|id| {
+        let def = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?;
+        historically_collectible(package, id, def, links, &public, now)
+            .then(|| (id, str_list(&def, "PreMedalIdList")))
+    }).filter(|(id, _)| state.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) <= 0).collect();
+    let mut granted = 0;
+    loop {
+        let mut remaining = Vec::new();
+        let mut added = false;
+        for (id, pre) in pending {
+            if pre.iter().any(|id| state.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) <= 0) {
+                remaining.push((id, pre));
+                continue;
+            }
+            let path = ["medal", "medals", id];
+            // fts is the ordinary collection ownership timestamp. This is the
+            // template's preload time, not a historic player accomplishment.
+            // Preserve any actual receipt and never create a claimed reward.
+            let mut row = state.get(&path).filter(serde_json::Value::is_object)
+                .unwrap_or_else(|| serde_json::json!({"id":id,"val":[],"rts":-1}));
+            row["fts"] = serde_json::json!(now.max(1));
+            state.set_value(&path, row)?;
+            added = true;
+            granted += 1;
+        }
+        if !added { break; }
+        pending = remaining;
+    }
+    tracing::debug!(granted, "loaded published medal collection in fresh maxed template; no reward receipt");
     Ok(())
 }
