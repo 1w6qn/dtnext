@@ -258,6 +258,11 @@ fn seed_public_collection(
     let public = public_medal_index(package);
     let mut pending: Vec<_> = ids.iter().filter_map(|id| {
         let def = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?;
+        // Preloaded catalogue ownership is not an earned claim. Reward-bearing
+        // medals must come through the evaluator above, not historical preload.
+        if def.list("MedalRewardGroup").is_some_and(|groups| !groups.is_empty()) {
+            return None;
+        }
         historically_collectible(package, id, def, links, &public, now)
             .then(|| (id, str_list(&def, "PreMedalIdList")))
     }).filter(|(id, _)| state.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) <= 0).collect();
