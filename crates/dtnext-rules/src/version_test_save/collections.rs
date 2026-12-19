@@ -288,3 +288,82 @@ pub(super) fn complete_collections(
     }
     complete_medals(state, package, now)
 }
+
+
+/// Explicit local-maintenance only. It raises owned operators' legal numerical
+/// growth without changing assignments, favorites, selected equipment, trust,
+/// records, or ongoing specialty work.
+pub(super) fn max_owned_growth(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<usize, RuleError> {
+    if !crate::is_managed_maxed_sandbox(state) {
+        return Err(RuleError::bad_request("Only a verified managed sandbox can use growth maintenance"));
+    }
+    let desired = super::maxed_roster(package, now)?
+        .into_iter().collect::<std::collections::BTreeMap<_,_>>();
+    let mut draft = state.fork();
+    let Some(Value::Object(chars)) = draft.get(&["troop","chars"]) else {
+        return Err(RuleError::internal("Missing owned roster"));
+    };
+    let mut changed = 0;
+    for (inst, old) in chars {
+        let Some(target) = old["charId"].as_str().and_then(|id| desired.get(id)) else { continue };
+        let mut next = old.clone();
+        // Growth rank is lexicographic: promotion resets the ordinary level scale.
+        let grade = |x: &Value| Some((x["evolvePhase"].as_i64()?,x["level"].as_i64()?));
+        if let (Some(have), Some(want)) = (grade(&old),grade(target)) {
+            if have < want {
+                next["evolvePhase"] = target["evolvePhase"].clone();
+                next["level"] = target["level"].clone();
+                next["exp"] = target["exp"].clone();
+            }
+        }
+        for key in ["potentialRank","mainSkillLvl"] { raise_growth_number(&mut next,target,key); }
+        max_growth_profile(&mut next,target);
+        if let (Some(existing),Some(additions)) = (next["tmpl"].as_object_mut(),target["tmpl"].as_object()) {
+            for (id,profile) in existing {
+                if let Some(limit)=additions.get(id) { max_growth_profile(profile,limit); }
+            }
+        }
+        if next != old {
+            draft.set_value(&["troop","chars",&inst],next)?;
+            changed+=1;
+        }
+    }
+    if changed > 0 { *state=draft; }
+    Ok(changed)
+}
+
+fn raise_growth_number(row: &mut Value, desired: &Value, key: &str) {
+    if let Some(value)=desired[key].as_i64() {
+        if row[key].as_i64().is_some_and(|old|old<value) { row[key]=json!(value); }
+    }
+}
+
+fn max_growth_profile(profile: &mut Value, desired: &Value) {
+    if let (Some(known),Some(limits))=(profile["skills"].as_array_mut(),desired["skills"].as_array()) {
+        for skill in known {
+            let Some(id)=skill["skillId"].as_str() else { continue };
+            let Some(limit)=limits.iter().find(|x|x["skillId"]==id) else { continue };
+            if skill["state"]==0 && skill["completeUpgradeTime"].as_i64().is_some_and(|time| time<=0) {
+                raise_growth_number(skill,limit,"unlock");
+                raise_growth_number(skill,limit,"specializeLevel");
+            }
+        }
+    }
+    if let (Some(known),Some(limits))=(profile["equip"].as_object_mut(),desired["equip"].as_object()) {
+        for (id,want) in limits {
+            let Some(have)=known.get_mut(id) else {
+                known.insert(id.clone(),want.clone());
+                continue;
+            };
+            if have.is_object() && want["locked"]==0 {
+                if have["hide"]==1 && want["hide"]==0 {have["hide"]=json!(0);}
+                if have["locked"]==1 {have["locked"]=json!(0);}
+                raise_growth_number(have,want,"level");
+            }
+        }
+    }
+}
