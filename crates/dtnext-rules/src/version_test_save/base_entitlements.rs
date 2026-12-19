@@ -1,17 +1,24 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::{reset::{game_day_key, game_day_start_from_key}, social_credit, social_ops, RuleError};
+use crate::{reset::{game_day_key, game_day_start_from_key, game_week_start_day}, social_credit, social_ops, RuleError};
 
-const TEMPLATE_DAYS: i64 = 3;
+const MINIMUM_BASE_DAYS: i64 = 3;
+
+fn elapsed_template_days(now: i64) -> i64 {
+    // Where the current native week already has time for more qualifying
+    // collections, let the same daily business path realize that progress.
+    game_day_key(now).saturating_sub(game_week_start_day(now))
+        .clamp(0, 6).max(MINIMUM_BASE_DAYS)
+}
 
 /// Opening time of the authored, disposable full-progress scenario, not a
 /// login time and never applied to an existing account.
 pub(super) fn scenario_start(now: i64) -> i64 {
-    game_day_start_from_key(game_day_key(now).saturating_sub(TEMPLATE_DAYS))
+    game_day_start_from_key(game_day_key(now).saturating_sub(elapsed_template_days(now)))
 }
 
-/// Let the ordinary credit clock advance three complete consecutive base
+/// Let the ordinary credit clock advance consecutive elapsed base
 /// days. The day marker, pending reward and credit are produced only by
 /// ordinary rules; no friends, assist usage, furniture or order is injected.
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
@@ -38,7 +45,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     if !opening.initialized || opening.generated {
         return Err(fail("must begin with the ordinary first baseline"));
     }
-    for offset in 1..=TEMPLATE_DAYS {
+    for offset in 1..=elapsed_template_days(now) {
         let day = game_day_key(start).saturating_add(offset);
         let boundary = game_day_start_from_key(day);
         if boundary > now { return Err(fail("future day")); }
