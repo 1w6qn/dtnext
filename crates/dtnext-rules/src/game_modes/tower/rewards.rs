@@ -301,6 +301,49 @@ fn cleared_layers(root: &Value) -> i64 {
     })
 }
 
+/// Personal bests and their authored first-clear rewards for a fresh template.
+/// No run, battle report, squad conditions, or no-assist record is created.
+pub(crate) fn seed_template_milestones(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let pkg = Some(package);
+    let Some(season) = current_season(pkg, now) else { return Ok(()) };
+    if !tower_unlocked(state, package, &detail_const(pkg)) {
+        return Ok(());
+    }
+    let mut root = read_tower(state);
+    if current_state(&root) != STATE_NONE {
+        return Ok(());
+    }
+    ensure_period(state, pkg, &mut root, now)?;
+    let mut claimable = Vec::new();
+    for tower in &season.towers {
+        let normal = tower_levels(pkg, tower, false).len() as i64;
+        if normal == 0 {
+            continue;
+        }
+        update_records(state, pkg, &mut root, &season, tower, false, normal, now)?;
+        if at_bool(&root["outer"]["towers"][tower], "unlockHard") {
+            let hard = tower_levels(pkg, tower, true).len() as i64;
+            if hard > 0 {
+                update_records(state, pkg, &mut root, &season, tower, true, hard, now)?;
+            }
+        }
+        // A full authored normal floor count establishes only the matching
+        // unconditional clear objective, not a card/team/recruit condition.
+        advance_full_clear_missions(pkg, &mut root["season"], tower, "", &[]);
+        claimable.push(tower);
+    }
+    store_tower(state, root)?;
+    for tower in claimable {
+        layer_reward(state, pkg, Some(tower), None, now)?;
+    }
+    season_mission_award(state, pkg, None, now)?;
+    Ok(())
+}
+
 pub fn layer_reward(
     state: &mut PlayerState,
     package: Option<&Package>,

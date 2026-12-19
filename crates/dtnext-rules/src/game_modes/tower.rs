@@ -4,6 +4,7 @@ mod rewards;
 mod roster;
 
 use rewards::{advance_battle_missions, advance_recruit_mission, ensure_period};
+pub(crate) use rewards::seed_template_milestones;
 pub use rewards::{layer_reward, refresh_period, season_mission_award, settle_game, sweep_game};
 use roster::{begin_halftime, refresh_owned_cards};
 pub use roster::{init_card, recruit};

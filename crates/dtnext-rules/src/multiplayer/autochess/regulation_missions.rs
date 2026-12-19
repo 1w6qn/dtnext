@@ -141,6 +141,36 @@ pub(crate) fn confirm(
     Ok(out)
 }
 
+/// Fill the active season's ordinary personal point track for a new
+/// template. Its tier grants use the same function as an ordinary claim.
+pub(crate) fn seed_template_points(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(season) = open_season(package, now) else { return Ok(()) };
+    let path = state_path(ACTIVITY_ID, &["missionPoint"]);
+    let Some(mut points) = state.get(&path) else { return Ok(()) };
+    let previous = points["point"].as_i64()
+        .filter(|point| *point >= 0)
+        .ok_or_else(|| RuleError::internal("Invalid AutoChess mission point track"))?;
+    let invalid = || RuleError::internal("Invalid AutoChess mission point tier");
+    let mut target = 0;
+    for pair in season.records("PeriodicalRewards") {
+        let cost = pair.table("Value").and_then(|row| row.i64("PeriodicalPointCost"))
+            .ok_or_else(invalid)?;
+        target = add_count(target, cost)?;
+    }
+    if target == 0 {
+        return Ok(());
+    }
+    points["point"] = json!(previous.max(target));
+    let mut out = MissionOutcome::default();
+    grant_tiers(state, package, season, &mut points, &mut out)?;
+    state.set_value(&path, points)?;
+    Ok(())
+}
+
 fn grant_tiers(
     state: &mut PlayerState,
     package: &Package,

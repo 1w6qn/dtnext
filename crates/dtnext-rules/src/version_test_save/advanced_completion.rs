@@ -17,6 +17,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     seed_hologram(&mut draft, package, now)?;
     seed_campaign(&mut draft, package, now)?;
     tower::seed_maxed_unlocks(&mut draft, package, now)?;
+    tower::seed_template_milestones(&mut draft, package, now)?;
     seed_stronghold_access(&mut draft, package, now)?;
     seed_integrated_strategies(&mut draft, package, now)?;
     *state = draft;
@@ -183,6 +184,8 @@ fn seed_stronghold_access(
             state.set_i64(&path, 1)?;
         }
     }
+    autochess::season::refresh_version(state, package, &data, activity, version, now)?;
+    autochess::regulation_missions::seed_template_points(state, package, now)?;
     Ok(())
 }
 
