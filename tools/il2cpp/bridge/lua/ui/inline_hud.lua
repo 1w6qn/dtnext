@@ -799,6 +799,27 @@ function H:home(ctx)
     self:dock(ctx,'home',mission,rows,buttons,{w=daily and 336 or (#text>0 and 278 or 138),where={'below','above','left'},state=#text>0 and 'warn' or 'normal'})
   end
 end
+-- The round plan is only evidence for the same sampled round, not a forecast.
+local function strongholdBrief(d,s,wantedRound)
+  if d.stale then return '数据已过期',nil,nil end
+  local phase='阶段待确认'
+  local status=s.roundStatus or {}
+  if s.spectating==true then phase='观战'
+  elseif s.helping==true then phase='协战'
+  elseif s.finished==true then phase='对局已结束'
+  elseif s.selfBattle==true and s.playing==true and status.finished==false then phase='交战'
+  elseif s.selfBattle==false then phase='非交战 · 整备/休整' end
+  local waves=d.waves or {}
+  if not waves.available or type(s.round)~='number' or waves.currentRound~=s.round
+    or waves.playerViewIndex~=s.playerViewIndex then return phase,nil,nil end
+  local current,nextWave
+  for _,wave in ipairs(waves.rounds or {}) do
+    if wave.round==s.round then current=wave
+    elseif wave.round==s.round+1 then nextWave=wave end
+  end
+  if wantedRound==s.round+1 and nextWave then return phase,nextWave,current end
+  return phase,current or nextWave,current and nextWave or nil
+end
 function H:stronghold(ctx)
   local rect=self.layout.transform
   local round,info=rect(ctx.round),rect(ctx.info)
@@ -817,20 +838,35 @@ function H:stronghold(ctx)
     elseif not d.available or not s then rows[1]='卫戍协议  /  '..clean(d.reason or '等待回合数据',70)
     else
       local e=s.economy or {}
-      rows[1]=string.format('回合 %s   ·   金币 %s   ·   生命 %s%s',value(s.round),value(e.coins),value(e.hp),d.stale and '   上次' or '')
-      if self.lastRound~=s.round then self.waveGroup=1;self.lastRound=s.round end
+      if self.lastStrongholdScene~=ctx.id or self.lastRound~=s.round then
+        self.waveRound=nil; self.lastRound=s.round; self.lastStrongholdScene=ctx.id
+      end
+      local phase,wave,otherWave=strongholdBrief(d,s,self.waveRound)
+      if d.stale then
+        rows[1]='卫戍协议  /  '..phase
+      else
+        rows[1]=string.format('R%s · %s  |  金币 %s  生命 %s',value(s.round),phase,value(e.coins),value(e.hp))
+      end
       if expanded then
-        local waves=d.waves or {};local list=waves.rounds or {}
-        local index=math.min(self.waveGroup or 1,#list)
-        local wave=list[index]
-        if waves.available and wave then
-          rows[2]=string.format('第 %d 回合敌波  ·  %d 敌人',wave.round,wave.total)
+        if not d.stale and (e.shopLevel~=nil or e.deploymentLimit~=nil) then
+          rows[#rows+1]=string.format('商店 Lv.%s  |  部署上限 %s',value(e.shopLevel),value(e.deploymentLimit))
+        end
+        local waves=d.waves or {}
+        if wave then
+          local timing=wave.round==s.round and '本回合' or '下一回合'
+          rows[#rows+1]=string.format('%s R%d · 敌方编成 %s',timing,wave.round,value(wave.total))
           for i=1,math.min(2,#(wave.actions or {})) do
             local row=wave.actions[i]
             rows[#rows+1]=clean(row.name or row.enemyKey,46)..'  ×'..value(row.count)
           end
-          if #list>1 then buttons[1]={'下一回合',function() self.waveGroup=index%#list+1 end} end
-        else rows[2]=waves.reason or '暂无本局敌波数据' end
+          if otherWave then
+            buttons[1]={otherWave.round==s.round and '本回合' or '下一回合',function()
+              self.waveRound=otherWave.round; self.next=0
+            end}
+          end
+        elseif not d.stale then
+          rows[#rows+1]=waves.reason or '暂无已核实的本回合/下一回合编成'
+        end
         if info and round then
           local t=method(p,'teammates',false)
           local names={}
@@ -844,9 +880,9 @@ function H:stronghold(ctx)
       end
     end
     if expanded or self.M.touchEnabled then
-      buttons[#buttons+1]={expanded and '收起' or '回合信息',function() self:toggle('quickStronghold') end}
+      buttons[#buttons+1]={expanded and '收起' or '卫戍信息',function() self:toggle('quickStronghold') end}
     end
-    local opts={w=expanded and 340 or 266,where={'below','right','left'},state=d.available and 'live' or 'normal'}
+    local opts={w=expanded and 340 or 304,where={'below','right','left'},state=d.available and not d.stale and 'live' or 'normal'}
     if not self:dock(ctx,'stronghold-helper',round,rows,buttons,opts) then
       self:dock(ctx,'stronghold-helper',info,rows,buttons,opts)
     end
