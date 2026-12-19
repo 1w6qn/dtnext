@@ -173,7 +173,7 @@ pub fn refresh_sync(
 }
 
 /// Fill display defaults without treating them as player rename events.
-fn fill_managed_default_squad_names(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn fill_managed_default_squad_names(state: &mut PlayerState) -> Result<(), RuleError> {
     if !crate::is_managed_maxed_sandbox(state) {
         return Ok(());
     }
