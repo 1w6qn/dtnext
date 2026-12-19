@@ -395,6 +395,17 @@ fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
     let medals = seed.pointer("/medal/medals").and_then(Value::as_object);
     let positive_times = |key: &str| medals.map(|rows| rows.values()
         .filter(|row| row[key].as_i64().is_some_and(|ts| ts > 0)).count());
+    let dorm_comfort = seed.pointer("/building/rooms/DORMITORY")
+        .and_then(Value::as_object).map(|rooms| rooms.iter().filter_map(|(id, room)| {
+            let score = room["comfort"].as_i64()?;
+            Some((id.clone(), json!({"score": score, "furnished": room["diySolution"].is_object()})))
+        }).collect::<BTreeMap<_, _>>());
+    let rlv2_samples = seed.pointer("/rlv2/outer")
+        .and_then(Value::as_object).map(|themes| themes.iter().map(|(id, theme)| {
+            let rewards = theme["bp"]["reward"].as_object().map(|records| records.values()
+                .filter(|state| state.as_i64() == Some(1) || state.as_bool() == Some(true)).count());
+            (id.clone(), json!({"points": theme["bp"]["point"], "tiersSettled": rewards}))
+        }).collect::<BTreeMap<_, _>>());
     let mut holograph = BTreeMap::new();
     if let Some(seasons) = seed.pointer("/recalRune/seasons").and_then(Value::as_object) {
         for (id, season) in seasons {
@@ -414,6 +425,12 @@ fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
         "outfits": object_size("/skin/characterSkins"),
         "furniture": object_size("/building/furniture"),
         "enemyHandbook": object_size("/dexNav/enemy/enemies"),
+        "galleryPages": object_size("/gallery/leafMap"),
+        "operatorArchives": seed.pointer("/troop/addon").and_then(Value::as_object).map(|addons| {
+            addons.values().filter_map(|addon| addon["story"].as_object()).map(|entries| entries.len()).sum::<usize>()
+        }),
+        "nameCardComponents": seed.pointer("/nameCardStyle/componentOrder").is_some()
+            && seed.pointer("/nameCardStyle/skin/tmpl").is_some() && seed.pointer("/nameCardStyle/misc").is_some(),
         "medalsEarned": positive_times("fts"),
         "medalsRewardsSettled": positive_times("rts"),
         "stageStates": states(&seed["dungeon"]["stages"], "state"),
@@ -422,6 +439,8 @@ fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
         "welcomeSignInDays": welcome.map(|days| days.len()),
         "welcomeSignInSettled": welcome.map(|days| days.iter().filter(|status| status.as_i64() == Some(0)).count()),
         "campaignRecordedStages": object_size("/campaignsV2/instances"),
+        "dormComfort": dorm_comfort,
+        "integratedStrategiesSamples": rlv2_samples,
         "holographPositiveRecords": holograph,
         "sandboxProgress": sandbox,
     })
