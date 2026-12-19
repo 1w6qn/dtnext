@@ -27,7 +27,7 @@ fn cap(detail: &Record<'_>, now: i64) -> Option<i64> {
     )
 }
 
-pub(crate) fn sample_cap(pkg: &Package, theme: &str, now: i64) -> Option<i64> {
+pub fn sample_cap(pkg: &Package, theme: &str, now: i64) -> Option<i64> {
     if pkg
         .record(RLV2_TABLE, "Topics", theme)
         .and_then(|topic| topic.i64("StartTime"))

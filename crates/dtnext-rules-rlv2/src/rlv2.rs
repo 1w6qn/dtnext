@@ -143,7 +143,7 @@ use scene::{
 
 mod battle;
 mod battle_pass;
-pub(crate) use battle_pass::sample_cap;
+pub use battle_pass::sample_cap;
 pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
 pub(crate) mod collection;
