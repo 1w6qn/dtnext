@@ -37,7 +37,7 @@ pub mod social;
 pub mod social_events;
 mod version_test_save;
 pub mod sync_refresh;
-pub use sync_refresh::{fill_managed_default_squad_names, refresh_sync, SyncRefresh};
+pub use sync_refresh::{refresh_sync, SyncRefresh};
 pub mod system_push;
 pub mod push_refresh;
 
