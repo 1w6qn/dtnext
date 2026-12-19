@@ -186,17 +186,17 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
             }
         }
     }
-    settle_gallery_rewards(state, package, root, now)
+    settle_gallery_first_rewards(state, package, root, now)
 }
 
 
-fn settle_gallery_rewards(
+fn settle_gallery_first_rewards(
     state: &mut PlayerState,
     package: &Package,
     root: Record<'_>,
     now: i64,
 ) -> Result<(), RuleError> {
-    use crate::progression::gallery::{collection_rewards, first_rewards};
+    use crate::progression::gallery::first_rewards;
 
     if root
         .table("MagazineLeafData")
@@ -209,9 +209,21 @@ fn settle_gallery_rewards(
         *state = draft;
     }
 
+    Ok(())
+}
+
+fn settle_gallery_rewards(
+    state: &mut PlayerState,
+    package: &Package,
+    root: Record<'_>,
+    now: i64,
+) -> Result<usize, RuleError> {
+    use crate::progression::gallery::collection_rewards;
+
     let Some(collect) = root.table("ArtGalleryCollectData") else {
-        return Ok(());
+        return Ok(0);
     };
+    let mut count = 0;
     let mut pending: BTreeSet<_> = dict_entries(collect.list("CollectionSets"))
         .filter(|(_, set)| set.i64("StartTime").unwrap_or(0) <= now)
         .flat_map(|(set_id, set)| {
@@ -226,7 +238,10 @@ fn settle_gallery_rewards(
             let mut draft = state.fork();
             match collection_rewards(&mut draft, package, now, Some(set_id), Some(mission_id)) {
                 Ok(result) => {
-                    settled |= result["rewards"].as_array().is_some_and(|items| !items.is_empty());
+                    if result["rewards"].as_array().is_some_and(|items| !items.is_empty()) {
+                        count += 1;
+                        settled = true;
+                    }
                     *state = draft;
                 }
                 Err(RuleError::BadRequest(_)) => {
@@ -236,7 +251,7 @@ fn settle_gallery_rewards(
             }
         }
         if !settled || waiting.is_empty() {
-            return Ok(());
+            return Ok(count);
         }
         pending = waiting;
     }
@@ -297,17 +312,38 @@ fn settle_team_collection_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<usize, RuleError> {
     use crate::account::checkin::{HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER, team_collection_reward};
 
     let mut ids = package.keys(HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER).unwrap_or_default();
     ids.sort_unstable();
+    let mut count = 0;
     for id in ids {
         // The ordinary rule counts only actual roster favor and writes an
         // ordinary claim receipt only after successfully granting the reward.
-        team_collection_reward(state, package, now, &id)?;
+        if !team_collection_reward(state, package, now, &id)?.is_empty() {
+            count += 1;
+        }
     }
-    Ok(())
+    Ok(count)
+}
+
+/// Reuse the ordinary claim routes without granting starter entitlements or
+/// touching the underlying collection or favor progress.
+pub(crate) fn settle_earned_collection_rewards(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(usize, usize), RuleError> {
+    let mut draft = state.fork();
+    let gallery_count = if let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) {
+        settle_gallery_rewards(&mut draft, package, root, now)?
+    } else {
+        0
+    };
+    let team_count = settle_team_collection_rewards(&mut draft, package, now)?;
+    *state = draft;
+    Ok((gallery_count, team_count))
 }
 
 pub(super) fn seed_standard_entitlements(
@@ -321,7 +357,7 @@ pub(super) fn seed_standard_entitlements(
     complete_furniture(state, package)?;
     seed_enemy_handbook(state, package)?;
     complete_display(state, package, now)?;
-    settle_team_collection_rewards(state, package, now)
+    settle_earned_collection_rewards(state, package, now).map(|_| ())
 }
 
 #[cfg(test)]
@@ -334,7 +370,6 @@ mod tests {
         let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("real e79 package");
         let package = Package::open(path).unwrap();
         let now = 1_797_650_000;
-        let root = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS).unwrap();
         let mut full = crate::save_template(crate::SaveTemplate::Maxed, Some(&package), now).unwrap();
         let mut beginner = crate::save_template(crate::SaveTemplate::NewPlayer, Some(&package), now).unwrap();
         assert_eq!(full.get(&["gallery", "firstRewards"]), Some(json!(true)));
@@ -346,8 +381,7 @@ mod tests {
         assert!(!team.is_empty());
         assert!(beginner.object_keys(&["collectionReward", "team"]).unwrap_or_default().is_empty());
         let before = full.storage_bytes();
-        settle_gallery_rewards(&mut full, &package, root, now).unwrap();
-        settle_team_collection_rewards(&mut full, &package, now).unwrap();
+        assert_eq!(settle_earned_collection_rewards(&mut full, &package, now).unwrap(), (0, 0));
         assert_eq!(full.storage_bytes(), before);
         println!("native collection rewards: gallery={} team={}", collected.len(), team.len());
     }

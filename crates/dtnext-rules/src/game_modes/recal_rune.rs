@@ -651,6 +651,54 @@ fn apply_finish(
     })
 }
 
+fn earned_season_medals(root: &Value, season: &RecalSeason, senior: bool) -> i64 {
+    let mut earned = 0i64;
+    for (stage_id, stage) in season.stages() {
+        let entry = &root["seasons"][&season.season_id]["stage"][stage_id];
+        let record = entry.get("record").and_then(Value::as_i64).unwrap_or(0);
+        let threshold = if senior {
+            stage.senior_medal_score
+        } else {
+            stage.junior_medal_score
+        };
+        if threshold > 0 && entry["state"].as_i64() == Some(1) && record >= threshold {
+            earned += 1;
+        }
+    }
+    earned
+}
+
+/// Claim only actually earned current season tiers. No match, score or unlock
+/// state is created by this operation.
+pub(crate) fn settle_earned_season_rewards(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<usize, RuleError> {
+    let tables = RecalRuneTables::load(package);
+    let root = read_root(state);
+    let mut staged = state.fork();
+    let mut claims = 0;
+    for season in tables.playable_seasons(&mut staged, now) {
+        for (tier, senior, need) in [
+            (0, false, tables.junior_reward_medals()),
+            (1, true, tables.senior_reward_medals()),
+        ] {
+            if need <= 0 || season.reward(senior).is_none()
+                || earned_season_medals(&root, season, senior) < need
+            {
+                continue;
+            }
+            let outcome = gain_season_reward(
+                &mut staged, &tables, Some(package), now, &season.season_id, tier,
+            )?;
+            claims += usize::from(outcome.changed);
+        }
+    }
+    *state = staged;
+    Ok(claims)
+}
+
 pub fn gain_season_reward(
     state: &mut PlayerState,
     tables: &RecalRuneTables,
@@ -684,19 +732,7 @@ pub fn gain_season_reward(
             changed: false,
         });
     }
-    let mut earned = 0i64;
-    for (stage_id, stage) in season.stages() {
-        let entry = &root["seasons"][season_id]["stage"][stage_id];
-        let record = entry.get("record").and_then(Value::as_i64).unwrap_or(0);
-        let threshold = if senior {
-            stage.senior_medal_score
-        } else {
-            stage.junior_medal_score
-        };
-        if threshold > 0 && entry["state"].as_i64() == Some(1) && record >= threshold {
-            earned += 1;
-        }
-    }
+    let earned = earned_season_medals(&root, season, senior);
     if earned < need {
         return Err(RuleError::bad_request(format!(
             "重构符文赛季奖励未达成：已获 {earned} / 需 {need} 枚奖章"
