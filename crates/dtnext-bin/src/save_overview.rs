@@ -358,7 +358,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     );
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
-    overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], None);
+    overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], Some(&package));
     overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(
         &seed["autochessPerm"], None, 0, &Value::Null, Some(false),
     );
