@@ -1,7 +1,9 @@
 //! Complete eligible permanent feature introductions in the authored full template.
 
+use std::collections::BTreeMap;
+
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::tables::UNIEQUIP_TABLE;
+use dtnext_rules_core::tables::{RLV2_TABLE, SANDBOX_TABLE, UNIEQUIP_TABLE};
 use dtnext_state::PlayerState;
 
 use crate::{story_review, RuleError};
@@ -19,6 +21,7 @@ struct Capabilities {
     stronghold: bool,
     contingency: bool,
     annihilation_sweep: bool,
+    mode_entries: BTreeMap<String, String>,
     rooms: std::collections::BTreeMap<String, i64>,
 }
 
@@ -77,6 +80,7 @@ impl Capabilities {
             stronghold,
             contingency,
             annihilation_sweep,
+            mode_entries: published_mode_entries(state, package, now),
             advanced_module,
             upgraded_module,
             furniture: state.object_keys(&["building", "furniture"]).is_some_and(|keys| !keys.is_empty()),
@@ -94,6 +98,11 @@ impl Capabilities {
     }
 
     fn supports(&self, id: &str, trigger: &str, key: &str) -> bool {
+        if trigger == "CUSTOM_OPERATION"
+            && self.mode_entries.get(id).is_some_and(|expected| expected == key)
+        {
+            return true;
+        }
         // Use the stable trigger and scope together: an unrelated activity
         // sharing a key must not be treated as an account feature guide.
         if id.starts_with("obt/guide/equip/") && trigger == "CUSTOM_OPERATION" {
@@ -157,6 +166,49 @@ impl Capabilities {
         self.episode_ten && (id, trigger, key) ==
             ("obt/guide/l10-0/battle_notebook_intro", "CUSTOM_OPERATION", "mainline_ep10")
     }
+}
+
+// Only the exact first-entry cutscenes of already accessible modes qualify.
+fn published_mode_entries(state: &mut PlayerState, package: &Package, now: i64) -> BTreeMap<String, String> {
+    let mut result = BTreeMap::new();
+    let released = |value: Option<i64>| value.is_some_and(|start| start > 0 && start <= now);
+    let rogue_unlocked = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        .and_then(|root| root.table("Constant")?.str("RogueSystemUnlockStage"))
+        .is_some_and(|stage| {
+            state.get_i64(&["dungeon", "stages", stage, "state"]).is_some_and(|rank| rank >= 2)
+        });
+    if rogue_unlocked {
+        for topic in package.keys(RLV2_TABLE, "Topics").unwrap_or_default() {
+            let Some(number) = topic.strip_prefix("rogue_").filter(|n| {
+                !n.is_empty() && !n.starts_with('0') && n.bytes().all(|byte| byte.is_ascii_digit())
+            }) else { continue; };
+            if !released(package.record(RLV2_TABLE, "Topics", &topic).and_then(|row| row.i64("StartTime")))
+                || package.record(RLV2_TABLE, "Details", &topic).is_none()
+            {
+                continue;
+            }
+            result.insert(format!("Obt/Roguelike/RO{number}/level_rogue{number}_entry"),
+                format!("{topic}_ro_entry"));
+        }
+    }
+    if let Some(root) = package.root_record(SANDBOX_TABLE, "clz_Torappu_SandboxPermTable") {
+        for topic in package.keys(SANDBOX_TABLE, "BasicInfo").unwrap_or_default() {
+            let Some(number) = topic.strip_prefix("sandbox_").filter(|n| {
+                !n.is_empty() && !n.starts_with('0') && n.bytes().all(|byte| byte.is_ascii_digit())
+            }) else { continue; };
+            let mode_initialized = ["SANDBOX_V2", "SANDBOX_V3"].into_iter().any(|version| {
+                state.get(&["sandboxPerm", "template", version, &topic]).is_some_and(|save| save.is_object())
+            });
+            if !mode_initialized || !released(root.dict_record("BasicInfo", &topic)
+                .and_then(|row| row.i64("TopicStartTime")))
+            {
+                continue;
+            }
+            result.insert(format!("Obt/SandboxPerm/{topic}/sandbox_{number}_entry"),
+                format!("{topic}_ra_entry"));
+        }
+    }
+    result
 }
 
 fn eligible(row: &Record<'_>, id: &str, package: &Package, capabilities: &Capabilities) -> bool {
@@ -232,6 +284,53 @@ mod tests {
     use super::*;
     use crate::version_test_save::maxed_roster;
     use serde_json::{json, Value};
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real CN 2.8.01 data"]
+    fn only_published_accessible_mode_entry_cutscenes_are_finished() {
+        let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").unwrap()).unwrap();
+        let now = 1797616500;
+        let unlock = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+            .unwrap().table("Constant").unwrap().str("RogueSystemUnlockStage").unwrap();
+        let mut profile = PlayerState::default_minimal();
+        let introductions = (1..=6).map(|n| format!("Obt/Roguelike/RO{n}/level_rogue{n}_entry"))
+            .collect::<Vec<_>>();
+        let sandbox_first = "Obt/SandboxPerm/sandbox_1/sandbox_1_entry";
+        let sandbox_second = "Obt/SandboxPerm/sandbox_2/sandbox_2_entry";
+        let read = |state: &mut PlayerState, story: &str| state.get_i64(&["status", "flags", story]) == Some(1);
+        settle(&mut profile, &package, now).unwrap();
+        assert!(introductions.iter().all(|story| !read(&mut profile, story)));
+        assert!(!read(&mut profile, sandbox_first));
+        assert!(!read(&mut profile, sandbox_second));
+        profile.set_dungeon_stage(unlock, dtnext_state::DungeonStageField::State, 3).unwrap();
+        profile.set_value(&["sandboxPerm","template","SANDBOX_V2","sandbox_1"], json!({})).unwrap();
+        settle(&mut profile, &package, 0).unwrap();
+        assert!(introductions.iter().all(|story| !read(&mut profile, story)));
+        assert!(!read(&mut profile, sandbox_first));
+        let before_mode = profile.get(&["sandboxPerm"]);
+        let before_runs = profile.get(&["rlv2", "current"]);
+        let before_stages = profile.get(&["dungeon","stages"]);
+        settle(&mut profile, &package, now).unwrap();
+        for story in introductions { assert!(read(&mut profile, &story), "{story}"); }
+        assert!(read(&mut profile, sandbox_first));
+        assert!(!read(&mut profile, sandbox_second));
+        for optional in [
+            "Obt/Roguelike/RO1/level_rogue1_ending_1",
+            "Obt/Roguelike/RO4/tutorial_rogue4_d-tr",
+            "Obt/SandboxPerm/sandbox_1/sandbox_1_ending_1",
+            "Obt/Guide/SANDBOX_PERM/sandbox_1/sandbox_1_training_1",
+            "activities/act1vautochess/level_act1vautochess_entry",
+        ] { assert!(!read(&mut profile, optional), "{optional}"); }
+        assert_eq!(profile.get(&["sandboxPerm"]), before_mode);
+        assert_eq!(profile.get(&["rlv2", "current"]), before_runs);
+        assert_eq!(profile.get(&["dungeon","stages"]), before_stages);
+        profile.set_value(&["sandboxPerm","template","SANDBOX_V3","sandbox_2"], json!({})).unwrap();
+        settle(&mut profile, &package, now).unwrap();
+        assert!(read(&mut profile, sandbox_second));
+        let done = profile.storage_bytes();
+        assert_eq!(settle(&mut profile, &package, now + 1).unwrap(), 0);
+        assert_eq!(profile.storage_bytes(), done);
+    }
 
     #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real CN 2.8.01 data"]
