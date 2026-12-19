@@ -273,6 +273,7 @@ pub fn save_template_with_shop(
 
 fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> Result<PlayerState, RuleError> {
     let base_ready_at = base_entitlements::scenario_start(now);
+    let registered_at = standard_completion::registration_start(package, now, base_ready_at);
     let mut chars = Map::new();
     let mut dex = Map::new();
     for (id, mut operator) in maxed_roster(package, now)? {
@@ -311,7 +312,7 @@ fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> 
         .map_err(|err| RuleError::internal(err.to_string()))?;
     save["status"].as_object_mut().expect("minimal seed status").extend(
         json!({"nickName":"版本测试博士","level":doctor_level,"exp":0,"maxAp":max_ap,"ap":max_ap,
-            "registerTs":base_ready_at,"lastRefreshTs":0,"lastApAddTime":now,"currentTs":now,
+            "registerTs":registered_at,"lastRefreshTs":0,"lastApAddTime":now,"currentTs":now,
             "secretary":secretary,"secretarySkinId":format!("{secretary}#1"),
             "gold":100_000_000,"diamondShard":1_000_000,"androidDiamond":10_000,"iosDiamond":10_000,
             "gachaTicket":1000,"tenGachaTicket":1000,"recruitLicense":9999,"instantFinishTicket":9999,

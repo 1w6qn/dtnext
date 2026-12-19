@@ -407,6 +407,9 @@ fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
     json!({
         "partitions": seed.as_object().map(|root| root.keys().collect::<Vec<_>>()),
         "tutorialProgress": seed.pointer("/status/progress"),
+        "ordinaryMonthlySignInSettled": seed.pointer("/checkIn/checkInHistory").and_then(Value::as_array)
+            .map(|rows| rows.iter().filter(|row| row.as_i64() == Some(0)).count()),
+        "ordinarySignInTotal": seed.pointer("/checkIn/showCount"),
         "roster": object_size("/troop/chars"),
         "outfits": object_size("/skin/characterSkins"),
         "furniture": object_size("/building/furniture"),

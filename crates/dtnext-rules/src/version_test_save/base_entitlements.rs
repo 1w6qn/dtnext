@@ -21,7 +21,7 @@ pub(super) fn scenario_start(now: i64) -> i64 {
 /// Let the ordinary credit clock advance consecutive elapsed base
 /// days. The day marker, pending reward and credit are produced only by
 /// ordinary rules; no friends, assist usage, furniture or order is injected.
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<i64, RuleError> {
     let fail = |reason: &str| RuleError::internal(format!("Template base credit: {reason}"));
     let start = scenario_start(now);
     let Some(registered) = state.get_i64(&["status", "registerTs"]) else {
@@ -45,6 +45,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     if !opening.initialized || opening.generated {
         return Err(fail("must begin with the ordinary first baseline"));
     }
+    let mut settled_credit = 0_i64;
     for offset in 1..=elapsed_template_days(now) {
         let day = game_day_key(start).saturating_add(offset);
         let boundary = game_day_start_from_key(day);
@@ -60,7 +61,8 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
         if collected.point!=refresh.comfort_amount || repeated.point!=0 {
             return Err(fail("credit receipt did not match its native entitlement"));
         }
+        settled_credit = settled_credit.checked_add(collected.point).ok_or_else(|| fail("credit total overflow"))?;
     }
     *state = draft;
-    Ok(())
+    Ok(settled_credit)
 }
