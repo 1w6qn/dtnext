@@ -306,4 +306,62 @@ mod profession_state_tests {
             assert!(!super::super::refresh_mission(&mut state, &pkg, &meta).unwrap());
         }
     }
+
+    #[test]
+    #[ignore = "requires the installed e79 resource package"]
+    fn e79_full_sync_reconciles_legacy_mission_progress_without_claiming() {
+        let pkg = std::sync::Arc::new(Package::open(
+            std::env::var_os("DTNEXT_MISSION_TEST_PACKAGE").unwrap(),
+
+        ).unwrap());
+        // Only the observed standard clear is taken from the seq453 shape.
+        // Task rows, prerequisites and representative operators below are synthetic.
+        let mut state = PlayerState::from_save_str(r#"{
+            "dungeon":{"stages":{"main_05-03":{"state":3,"completeTimes":1}}},
+            "status":{"gold":17,"diamondShard":19,"diamond":2},
+            "inventory":{"2002":23}
+        }"#).unwrap();
+        let cases = [
+            ("main_43", None), ("sub_21", Some("PIONEER")), ("sub_24", Some("TANK")),
+            ("sub_10002", Some("CASTER")), ("sub_10003", Some("SUPPORT")),
+            ("sub_10004", Some("SPECIAL")),
+        ];
+        let chars = pkg.keys(CHARACTER_TABLE, CHARACTER_CONTAINER).unwrap();
+        let mut metas = Vec::new();
+        for (idx, (task, job)) in cases.iter().enumerate() {
+            let meta = meta_of(&pkg, task).unwrap();
+            if let Some(dep) = dtnext_rules_core::mission::group_dependency(&pkg, &meta.mission_group) {
+                state.set_i64(&["mission","missionGroups",dep], 1).unwrap();
+            }
+            for id in &meta.pre_mission_ids {
+                let pre = meta_of(&pkg, id).unwrap();
+                set_node(&mut state, &pre, MISSION_STATE_CLAIMED, target_of(&pre), target_of(&pre)).unwrap();
+            }
+            if let Some(job) = job {
+                let id = chars.iter().find(|id| {
+                    dtnext_rules_core::character::char_profession(&pkg, id).as_deref() == Some(*job)
+                }).unwrap();
+                state.set_value(&["troop","chars",&(idx+1).to_string()],
+                    serde_json::json!({"charId":id,"level":10,"evolvePhase":0})).unwrap();
+            }
+            set_node(&mut state, &meta, MISSION_STATE_ACTIVE, 1, 0).unwrap();
+            assert!(conditions_met(&mut state, &pkg, &meta), "{task}");
+            metas.push(meta);
+        }
+        for meta in &metas { assert_eq!(first_progress(&mut state, meta), Some((1, 0))); }
+        let wallet_and_battle = [
+            &["status","gold"][..], &["status","diamondShard"][..], &["status","diamond"][..],
+            &["inventory"][..], &["dungeon","stages"][..],
+        ];
+        let before = wallet_and_battle.map(|p| state.get(p));
+        let mut cache = crate::sync_refresh::SyncCache::default();
+        for now in [1_797_625_300, 1_797_625_301] {
+            crate::sync_refresh::refresh_sync(&mut state, &pkg, now, &mut cache).unwrap();
+            for meta in &metas {
+                assert_eq!(first_progress(&mut state, meta), Some((1, 1)), "{}", meta.id);
+                assert_eq!(state_of(&mut state, &meta.ty, &meta.id), MISSION_STATE_ACTIVE);
+            }
+            assert_eq!(wallet_and_battle.map(|p| state.get(p)), before);
+        }
+    }
 }
