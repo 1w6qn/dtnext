@@ -85,6 +85,10 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
     let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) else {
         return Ok(());
     };
+    // Materialize the complete ordinary layout before creating its skin
+    // children; an existing partial card would skip default initialization.
+    crate::home::initialize_starter_appearance(state, package, now)?;
+    crate::business_card::initialize_default(state, package, now)?;
     if let Some(data) = root.table("HomeBackgroundData") {
         for (list, id_field, time_field, section, key) in [
             ("HomeBgDataList", "BgId", "BgStartTime", "background", "bgs"),
@@ -157,6 +161,20 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
             }
         }
     }
+    if let Some(data) = root.table("MagazineLeafData") {
+        let pages = dict_entries(data.list("LeafMap"))
+            .filter(|(id, leaf)| {
+                leaf.str("LeafId") == Some(*id)
+                    && leaf.str("Name").is_some_and(|name| !name.trim().is_empty())
+                    && leaf.str("Approach").is_some_and(|text| !text.trim().is_empty())
+                    && leaf.i64("StartTime").unwrap_or(0) <= now
+            })
+            .filter(|(id, _)| !state.contains(&["gallery", "leafMap", id]))
+            .map(|(id, _)| RewardBundle::new(id.to_owned(), 1, "MAGAZINE_LEAF"))
+            .collect::<Vec<_>>();
+        // Do not invoke first_rewards or mark collection-set prizes claimed.
+        crate::grant::gallery::grant_bundles(state, package, now, &pages)?;
+    }
     if let Some(data) = root.table("EmoticonData") {
         for (_, theme) in dict_entries(data.list("EmoticonThemeTypeDict")) {
             if let Some(id) = theme.str("ItemId").filter(|id| !id.is_empty()) {
@@ -166,6 +184,40 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
                     now,
                     &RewardBundle::new(id, 1, "EMOTICON_SET"),
                 )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn seed_operator_archives(
+    state: &mut PlayerState, package: &Package, now: i64, owned: &BTreeSet<&str>,
+) -> Result<(), RuleError> {
+    use dtnext_rules_core::tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_TABLE};
+    for character in owned {
+        let Some(handbook) = package.record(HANDBOOK_TABLE, "HandbookDict", character) else { continue };
+        for group in entries(handbook.list("HandbookAvgList")) {
+            let Some(id) = group.str("StorySetId").filter(|id| !id.is_empty()) else { continue };
+            if group.i64("StoryGetTime").is_some_and(|time| time > now) { continue; }
+            if entries(group.list("UnlockParam")).any(|condition| {
+                !condition.i64("UnlockType").and_then(|kind| package.enum_name(DATA_UNLOCK_TYPE_ENUM, kind))
+                    .is_some_and(|kind| matches!(kind, "NONE" | "AWAKE" | "FAVOR"))
+            }) {
+                continue;
+            }
+            let path = ["troop", "addon", character, "story", id];
+            if state.contains(&path) { continue; }
+            let mut unlock = state.fork();
+            match crate::addon_story_unlock(&mut unlock, package, now, character, id) {
+                Ok(_) => {
+                    // Keep only the normal archive unlock. Do not enqueue
+                    // its optional notification or synthesize story playback.
+                    if let Some(record) = unlock.get(&path) {
+                        state.set_value(&path, record)?;
+                    }
+                }
+                Err(RuleError::BadRequest(_)) => {}
+                Err(error) => return Err(error),
             }
         }
     }
@@ -195,6 +247,7 @@ pub(super) fn seed_standard_entitlements(
     let owned = characters.as_object().into_iter().flat_map(|rows| rows.values())
         .filter_map(|character| character.get("charId")?.as_str()).collect();
     complete_costumes(state, package, now, &owned)?;
+    seed_operator_archives(state, package, now, &owned)?;
     complete_furniture(state, package)?;
     seed_enemy_handbook(state, package)?;
     complete_display(state, package, now)
