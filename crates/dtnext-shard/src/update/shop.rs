@@ -49,7 +49,7 @@ impl ShardWorker {
             let paid = match &command {
                 ShopPurchase::Cash { good_id } => Some((good_id, true)),
                 ShopPurchase::Gp { good_id } if !self.resources.shop.as_deref().is_some_and(
-                    |tables| dtnext_rules::shop_buy::gp_good_is_free(tables, good_id),
+                    |tables| dtnext_rules::shop_buy::gp_good_can_buy_without_payment(tables, good_id),
                 ) => Some((good_id, false)),
                 _ => None,
             };
@@ -69,20 +69,6 @@ impl ShardWorker {
         let gacha = self.resources.gacha.clone();
         let voucher = self.resources.voucher.clone();
         let gacha_skin_seed = matches!(command, ShopPurchase::GachaSkin { .. }).then(rand::random);
-        if matches!(&command, ShopPurchase::Store { kind: dtnext_rules::ShopListKind::Low, .. }) {
-            return self.commit_event_request(uid, now, operation, |candidate, package| {
-                let inputs = ShopInputs {
-                    package, shop: &shop, gacha: gacha.as_deref(), voucher: voucher.as_deref(),
-                    free_cash, gacha_skin_seed,
-                };
-                let outcome = dtnext_rules::purchase_shop_good(
-                    dtnext_rules::PlayerEdit::new(&mut candidate.player), inputs, now, &command,
-                )?;
-                let local = shop.local_green_view(&mut candidate.player, now);
-                let delta = Self::project_local_green_part(candidate.take_delta_part(), local)?;
-                project_reply(project, outcome, delta.as_bytes())
-            });
-        }
         self.commit_update(uid, now, operation, project, |player, package| {
             let inputs = ShopInputs {
                 package,

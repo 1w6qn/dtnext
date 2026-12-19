@@ -467,8 +467,7 @@ pub fn refresh_monthly_shop(
         return Ok(true);
     }
     // 已结束的 LS 仍需购买记录展示售罄，等 refresh_ls_shop 切换期次再清空。
-    if !crate::is_managed_maxed_sandbox(state)
-        && !tables.low_shop_ended(now) && state.get(&["shop", "LS", "info"]).is_some() {
+    if !tables.low_shop_ended(now) && state.get(&["shop", "LS", "info"]).is_some() {
         state.set_value(&["shop", "LS", "info"], json!([]))?;
     }
     reset_voucher_month(state, tables, ShopListKind::High, month)?;
@@ -493,9 +492,6 @@ fn buy_store_good(
         ShopListKind::Low | ShopListKind::High | ShopListKind::Classic | ShopListKind::Extra
     ) {
         refresh_monthly_shop(state, tables, now)?;
-    }
-    if kind == ShopListKind::Low && crate::is_managed_maxed_sandbox(state) {
-        return purchase_local_green(state, tables, package, voucher, now, good_id, count);
     }
     if kind == ShopListKind::Low {
         // 先切换期次，避免旧账本误判新商品已购。
@@ -796,51 +792,6 @@ fn grant_single_shop_reward(
     let mut outcome = BuyOutcome::accepted(granted.items);
     outcome.reward_items = granted.reward_items;
     Ok(outcome)
-}
-
-fn purchase_local_green(
-    state: &mut PlayerState, tables: &ShopTables, package: Option<&Package>,
-    voucher: Option<&crate::VoucherTable>, now: i64, good_id: &str, count: i64,
-) -> Result<BuyOutcome, RuleError> {
-    use crate::shop::local_green;
-    let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
-    let table = tables.local_green_list(now);
-    let Some(good) = find_good_list_good(&table, "goodList", good_id) else {
-        return Ok(BuyOutcome::rejected());
-    };
-    let Some((item_id, item_ty, unit_count)) = good_item(&good) else {
-        return Ok(BuyOutcome::rejected());
-    };
-    let price = checked_product(field_i64(&good, "price").unwrap_or(-1), count)?;
-    let qty = checked_product(unit_count, count)?;
-    let max = field_i64(&good, "availCount").unwrap_or(0);
-    if qty <= 0 || qty > i64::from(i32::MAX) || count > max {
-        return Ok(BuyOutcome::rejected());
-    }
-    let ledger = local_green::ledger(state, now);
-    let Some(mut info) = ledger["info"].as_array().cloned() else {
-        return Ok(BuyOutcome::rejected());
-    };
-    let row = info.iter().position(|entry| field_str(entry, "id") == Some(good_id));
-    let bought = row.and_then(|i| field_i64(&info[i], "count")).unwrap_or(0);
-    let Some(after) = bought.checked_add(count).filter(|value| bought >= 0 && *value <= max) else {
-        return Ok(BuyOutcome::rejected());
-    };
-    let total = ledger["lggCostTotal"].as_i64().unwrap_or(0).checked_add(price)
-        .filter(|value| *value <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::internal("Local green shelf spending overflow"))?;
-    let entry = json!({"id":good_id,"count":after});
-    if let Some(i) = row { info[i] = entry; } else { info.push(entry); }
-    let id = local_green::ledger_id(now);
-    atomic_purchase(state, |candidate| {
-        if !charge(candidate, Some(package), now, &Currency::item("4005", Some("LGG_SHD")), price)? {
-            return Ok(BuyOutcome::rejected());
-        }
-        let outcome = grant_single_shop_reward(candidate, Some(package), voucher, now,
-            RewardBundle::new(item_id, qty, item_ty))?;
-        candidate.set_value(&["dnExt","shop","localGreen",&id], json!({"info":info,"lggCostTotal":total}))?;
-        Ok(outcome)
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1434,9 +1385,26 @@ fn buy_gacha_skin_good(
 }
 
 /// 仅显式零价、有限购的非月卡礼包可免收据领取。
-pub fn gp_good_is_free(tables: &ShopTables, good_id: &str) -> bool {
+pub fn gp_good_can_buy_without_payment(tables: &ShopTables, good_id: &str) -> bool {
     find_gp_pack(tables.table(ShopListKind::Gp), good_id)
-        .is_some_and(|(pack, sub)| sub != "monthlySub" && is_free_gp(&pack))
+        .is_some_and(|(pack, sub)| sub != "monthlySub"
+            && (is_free_gp(&pack) || diamond_level_gp_price(&pack, &sub).is_some()))
+}
+
+/// Only the native single-purchase level-pack shape explicitly priced solely in
+/// in-game Originite Prime. A numeric price alone never identifies currency.
+pub(super) fn diamond_level_gp_price(pack: &Value, sub: &str) -> Option<i64> {
+    if sub != "level"
+        || pack["currencyUnit"].as_str() != Some("DIAMOND")
+        || pack["currencyAvailableList"].as_array().is_none_or(|units| {
+            units.len() != 1 || units[0].as_str() != Some("DIAMOND")
+        })
+        || pack["availCount"].as_i64() != Some(1)
+        || !pack["playerLevel"].as_i64().is_some_and(|level| level > 0)
+    {
+        return None;
+    }
+    pack["price"].as_i64().filter(|&price| price > 0)
 }
 
 pub(super) fn is_free_gp(pack: &Value) -> bool {
@@ -1458,7 +1426,10 @@ pub(super) fn buy_gp_good(
         return Ok(BuyOutcome::rejected());
     };
     // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
-    if sub == "monthlySub" || (!paid_or_developer && !is_free_gp(&pack)) {
+    let diamond_price = diamond_level_gp_price(&pack, &sub);
+    if sub == "monthlySub"
+        || (!paid_or_developer && !is_free_gp(&pack) && diamond_price.is_none())
+    {
         return Ok(BuyOutcome::rejected());
     }
     if !tables.gp_pack_sellable(package, state, now, good_id, &pack, &sub) {
@@ -1491,6 +1462,11 @@ pub(super) fn buy_gp_good(
     if rewards.is_empty() {
         return Ok(BuyOutcome::rejected());
     }
+    if let Some(price) = diamond_price {
+        if !charge(state, package, now, &Currency::item(DIAMOND, Some("DIAMOND")), price)? {
+            return Ok(BuyOutcome::rejected());
+        }
+    }
     if avail > 0 {
         record_gp_purchase(state, &sub, good_id)?;
     }
@@ -1516,7 +1492,9 @@ fn buy_gp_good_with_ticket(
     let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
         return Ok(BuyOutcome::rejected());
     };
-    if matches!(sub.as_str(), "monthlySub" | "backflow") {
+    if matches!(sub.as_str(), "monthlySub" | "backflow")
+        || (pack["currencyUnit"].as_str() == Some("DIAMOND") && !is_free_gp(&pack))
+    {
         return Ok(BuyOutcome::rejected());
     }
     if !tables.gp_pack_sellable(Some(package), state, now, good_id, &pack, &sub) {

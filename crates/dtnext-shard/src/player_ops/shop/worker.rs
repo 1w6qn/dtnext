@@ -27,9 +27,7 @@ impl ShardWorker {
             if payment_unavailable {
                 dtnext_rules::shop::project_shop_without_payment(kind, &mut body, package.as_deref(), &mut player.player);
             }
-            let local = if kind == Kind::Low { tables.local_green_view(&mut player.player, now) } else { None };
-            let part = Self::project_local_green_part(player.take_delta_part(), local)?;
-            let bytes = Self::depot_merged_body(body, &part)?;
+            let bytes = Self::depot_merged_body(body, &player.take_delta_part())?;
             Ok(ShardReply::plain(bytes))
         };
         use dtnext_rules::ShopListKind as Kind;
@@ -40,8 +38,7 @@ impl ShardWorker {
         let operation = if kind == Kind::Gp { OP_SHOP_REFRESH_GP } else { OP_SHOP_REFRESH_MONTHLY };
         self.commit_user_request_checked(uid, now, operation, |player, _| {
             let state = &mut player.player;
-            let only_local_green = kind == Kind::Low && dtnext_rules::is_managed_maxed_sandbox(state);
-            if !only_local_green && matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra) {
+            if matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra) {
                 dtnext_rules::refresh_monthly_shop(state, &tables, now)?;
             }
             match kind {
@@ -55,25 +52,14 @@ impl ShardWorker {
         })
     }
 
-    pub(crate) fn project_local_green_part(
-        part: String, local: Option<serde_json::Value>,
-    ) -> Result<String, ShardError> {
-        let Some(local) = local else { return Ok(part); };
-        let mut delta: serde_json::Value = serde_json::from_str(&format!("{{{part}}}"))?;
-        delta["modified"]["shop"]["LS"] = local;
-        let wrapped = serde_json::to_string(&delta)?;
-        Ok(wrapped[1..wrapped.len()-1].to_owned())
-    }
-
     pub(super) fn shop_purchase_state(
         &mut self,
         uid: &str,
         good_id_map: Option<serde_json::Value>,
-        now: i64,
     ) -> ShardResult {
         let tables = self.resources.shop.clone().unwrap_or_default();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = tables.purchase_state(&mut player.player, good_id_map.as_ref(), now);
+        let body = tables.purchase_state(&mut player.player, good_id_map.as_ref());
         let count = body
             .get("result")
             .and_then(serde_json::Value::as_object)

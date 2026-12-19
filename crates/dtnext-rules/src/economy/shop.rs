@@ -5,10 +5,6 @@
 use std::collections::HashMap;
 
 pub use dtnext_data::shop_schedule::ShopListKind;
-
-mod sandbox;
-pub(crate) mod local_green;
-pub(crate) use sandbox::provided_store_good;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_data::shop_schedule::{ListWindowPolicy, ShopGenerator, ShopSchedule};
 use dtnext_data::Package;
@@ -230,9 +226,6 @@ impl ShopTables {
         let mut out = match kind {
             ShopListKind::Low => {
                 // LS 的分组与截止时间来自官服载荷，期次由 refresh_ls_shop 切换。
-                if crate::is_managed_maxed_sandbox(state) {
-                    return local_green::list(&self.low, now);
-                }
                 let mut out = self.low.clone();
                 ensure_array(&mut out, "groups");
                 ensure_array(&mut out, "goodList");
@@ -336,16 +329,7 @@ impl ShopTables {
             }
         };
         self.apply_list_window(kind, &mut out, state, now);
-        sandbox::project_owned_collectibles(kind, package, state, &mut out);
         out
-    }
-
-    pub fn local_green_view(&self, state: &mut PlayerState, now: i64) -> Option<Value> {
-        crate::is_managed_maxed_sandbox(state).then(|| local_green::wire_state(state, now))
-    }
-
-    pub(crate) fn local_green_list(&self, now: i64) -> Value {
-        local_green::list(&self.low, now)
     }
 
     pub(crate) fn low_shop_ended(&self, now: i64) -> bool {
@@ -514,16 +498,12 @@ impl ShopTables {
     }
 
     /// `getGoodPurchaseState`：按请求 goodIdMap 的 7 个桶逐 goodId 判 1（可买）/-1（已购/限购）。
-    pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: Option<&Value>, now: i64) -> Value {
+    pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: Option<&Value>) -> Value {
         let mut result = Map::new();
         if let Some(map) = good_id_map.and_then(Value::as_object) {
             for (store, ids) in map {
                 let Some(ids) = ids.as_array() else { continue };
-                let history = if store == "LS" {
-                    self.local_green_view(state, now).or_else(|| state.get(&["shop", store]))
-                } else {
-                    state.get(&["shop", store])
-                };
+                let history = state.get(&["shop", store]);
                 let mut purchased = purchase_counts(history.as_ref());
                 let catalog = match store.as_str() {
                     "HS" => Some(&self.high),
@@ -816,11 +796,9 @@ pub fn refresh_gp_shop(
 }
 
 pub(crate) fn active_unlocked_low_groups(state: &mut PlayerState, tables: &ShopTables, now: i64) -> Vec<String> {
-    if crate::is_managed_maxed_sandbox(state) {
-        return Vec::new(); // No unopened tiers in the supported local catalog.
-    }
     let low = &tables.low;
-    if tables.low_shop_ended(now) { return Vec::new() }
+    let end = low.get("shopEndTime").and_then(value_i64).unwrap_or(-1);
+    if end > 0 && now > end { return Vec::new() }
     let Some(group) = state.get_str(&["shop","LS","curGroupId"]) else { return Vec::new() };
     let Some(groups) = low.get("groups").and_then(Value::as_array) else { return Vec::new() };
     let Some(end) = groups.iter().position(|id| id.as_str() == Some(group.as_str())) else { return Vec::new() };
@@ -834,9 +812,6 @@ pub fn refresh_ls_shop(
     tables: &ShopTables,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if crate::is_managed_maxed_sandbox(state) {
-        return Ok(false);
-    }
     let Some(low) = tables.low.as_object() else {
         return Ok(false);
     };
@@ -1032,7 +1007,8 @@ pub fn project_shop_without_payment(
 fn retain_local_gp(body: &mut Value, prices: &std::collections::BTreeSet<i64>) {
     let allowed = |pack: &Value, tickets: bool| {
         crate::shop_buy::is_free_gp(pack)
-            || (tickets && pack["price"].as_i64().is_some_and(|p| prices.contains(&p)))
+            || (tickets && pack["currencyUnit"].as_str() != Some("DIAMOND")
+                && pack["price"].as_i64().is_some_and(|p| prices.contains(&p)))
     };
     for key in ["weeklyGroup", "monthlyGroup"] {
         if let Some(packs) = body.get_mut(key).and_then(|g| g.get_mut("packages"))
@@ -1043,7 +1019,9 @@ fn retain_local_gp(body: &mut Value, prices: &std::collections::BTreeSet<i64>) {
     }
     for (key, tickets) in [("levelGP", true), ("oneTimeGP", true), ("chooseGroup", true), ("condtionTriggerGroup", false)] {
         if let Some(packs) = body.get_mut(key).and_then(Value::as_array_mut) {
-            packs.retain(|pack| allowed(pack, tickets));
+            packs.retain(|pack| allowed(pack, tickets)
+                || (key == "levelGP"
+                    && crate::shop_buy::diamond_level_gp_price(pack, "level").is_some()));
         }
     }
     set_field(body, "conditionChooseGroup", json!([]));
