@@ -333,6 +333,39 @@ pub fn claim_mainline_clue_rewards(
     Ok(items)
 }
 
+/// Settle only clues that the authored template has already earned, through
+/// the same unlock and reward commands available in the client.
+pub(crate) fn settle_authored_template(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(data) = config(package) else {
+        return Ok(());
+    };
+    let notices = crate::system_push::RequestNotices::capture(state);
+    refresh(state, package)?;
+    if !terminal_unlocked(state) {
+        return Ok(());
+    }
+
+    let eligible: Vec<_> = clues(data)
+        .filter_map(|row| row.str("ClueId"))
+        .filter(|id| state.get_i64(&["mainline", "clue", "state", id]) == Some(CLUE_LOCK))
+        .collect();
+    for id in eligible {
+        unlock_mainline_clue(state, package, id)?;
+    }
+    let rewards: Vec<_> = data.list("ClueRewardData").into_iter()
+        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+        .filter_map(|row| row.str("ClueRecordId").map(str::to_owned))
+        .collect();
+    claim_mainline_clue_rewards(state, package, now, &rewards)?;
+    // These are the seed's own historical notices, not a player's new events.
+    notices.take(state)?;
+    Ok(())
+}
+
 /// 当前已解锁线索数（供响应/调试复用）。
 pub fn unlocked_clue_count(state: &mut PlayerState) -> i64 {
     if !terminal_unlocked(state) {

@@ -44,6 +44,7 @@ pub(super) fn seed(
     // are not covered by the generic mission reconciler.
     crate::mainss::refresh(&mut draft, package, now)?;
     crate::mainline_bp::refresh(&mut draft, package, now)?;
+    crate::mainline_clue::settle_authored_template(&mut draft, package, now)?;
 
     // These normal rules read real event windows, entry eligibility, and
     // saved stage facts. They do not convert battle counters into receipts.
