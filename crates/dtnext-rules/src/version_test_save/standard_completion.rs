@@ -287,7 +287,7 @@ fn run_needed_public_recruitments(
     now: i64,
 ) -> Result<(), RuleError> {
     use dtnext_rules_core::{
-        mission::{MissionTarget, conditions_met, first_progress, target_of},
+        mission::{MissionTarget, first_progress, target_of},
         tables::{GACHA_CLASS, GACHA_TABLE},
     };
 

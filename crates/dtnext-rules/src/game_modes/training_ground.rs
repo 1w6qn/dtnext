@@ -113,10 +113,6 @@ impl TrainingGroundTables {
         self.stages.get(stage_id)
     }
 
-    pub(crate) fn stage_ids(&self) -> impl Iterator<Item = &str> {
-        self.stages.keys().map(String::as_str)
-    }
-
     /// 首通奖励配置。
     pub fn reward(&self) -> Option<&RewardBundle> {
         self.reward.as_ref()
