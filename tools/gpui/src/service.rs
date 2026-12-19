@@ -96,6 +96,7 @@ pub struct LocalService {
     pub slot: String,
     run: PathBuf,
     _lease: File,
+    initial_materialization: bool,
     pub work: PathBuf,
     pub log: PathBuf,
     pub manage_port: u16,
@@ -145,6 +146,11 @@ impl LocalService {
             .open(work.join("launcher.lock"))
             .context("同一个 GPUI 存档目录已由其他窗口使用")?;
         selected.ensure_not_hosted(repo)?;
+        // The shard may open an empty database before creating the player, so
+        // capture absence under the slot lease before spawning the service.
+        let initial_materialization = !selected.legacy() && selected.trial.is_none()
+            && selected.last_played.is_none() && selected.imported_at("1").is_none()
+            && matches!(selected.snapshot_path(repo).try_exists(), Ok(false));
         let run = backend::report_dir(repo, "service")?;
         let config = run.join("server.toml");
         let log = run.join("service.log");
@@ -227,6 +233,7 @@ health_public = true
             slot: profile.to_owned(),
             run,
             _lease: lease,
+            initial_materialization,
             work,
             log,
             manage_port: manage,
@@ -261,6 +268,10 @@ health_public = true
             .arg(self.manage_port.to_string())
             .arg("-ServiceWork")
             .arg(crate::path_text(&self.work));
+    }
+
+    pub(crate) fn initial_materialization_pending(&self) -> bool {
+        self.initial_materialization && matches!(self.run.join("host.json").try_exists(), Ok(false))
     }
 
     pub(crate) fn status_probe(&self) -> crate::service_status::Probe {
@@ -342,6 +353,7 @@ health_public = true
             process: ManagedProcess::Reconnected { pid: external.pid, probe },
             slot: selected.id.clone(),
             log: run.join("service.log"), run, _lease: lease, work,
+            initial_materialization: false,
             manage_port: external.manage, game_port: external.game, stopping: false, writable: false,
             release_id: release.id.clone(), client_version: release.client.clone(),
             resource_version: release.assets.clone(),

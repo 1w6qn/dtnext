@@ -174,6 +174,9 @@ impl Desktop {
                 .arg(path_text(&s.work))
                 .arg("-ServiceLog")
                 .arg(path_text(&s.log));
+                if s.initial_materialization_pending() {
+                    cmd.arg("-InitialMaterialization");
+                }
                 if !self.launch.resource_pinned {
                     cmd.arg("-RequireInstalledResourceMatch");
                 }

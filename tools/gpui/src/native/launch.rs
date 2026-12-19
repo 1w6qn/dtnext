@@ -307,6 +307,26 @@ pub(super) fn switch(
     })
 }
 
+const SERVICE_READY_LIMIT: Duration = Duration::from_secs(45);
+const INITIAL_MATERIALIZATION_LIMIT: Duration = Duration::from_secs(300);
+
+#[derive(Debug, PartialEq, Eq)]
+enum ServiceStartupProgress {
+    Waiting,
+    Materializing,
+    Expired,
+}
+
+fn service_startup_progress(initial: bool, elapsed: Duration) -> ServiceStartupProgress {
+    if elapsed >= if initial { INITIAL_MATERIALIZATION_LIMIT } else { SERVICE_READY_LIMIT } {
+        ServiceStartupProgress::Expired
+    } else if elapsed >= SERVICE_READY_LIMIT {
+        ServiceStartupProgress::Materializing
+    } else {
+        ServiceStartupProgress::Waiting
+    }
+}
+
 fn local_service(args: &Args, game: &Path) -> Result<(PathBuf, u16, os::Process)> {
     let work = backend::local(args.req("ServiceWork")?)?;
     let pid = args.req("ServiceId")?.parse()?;
@@ -323,7 +343,9 @@ fn local_service(args: &Args, game: &Path) -> Result<(PathBuf, u16, os::Process)
     let resource = args.req("ResourceVersion")?;
     let server = os::Process::server(args.repo(), pid)
         .context("本机服务已退出或身份已变化，请检查服务日志。")?;
-    let deadline = Instant::now() + Duration::from_secs(45);
+    let started = Instant::now();
+    let initial = args.flag("InitialMaterialization");
+    let mut announced = false;
     let web = http(2)?;
     eprintln!("DTNEXT-PHASE 正在等待本机服务就绪并核对资源版本…");
     loop {
@@ -348,10 +370,17 @@ fn local_service(args: &Args, game: &Path) -> Result<(PathBuf, u16, os::Process)
             );
             break;
         }
-        ensure!(
-            Instant::now() < deadline,
-            "本机服务未就绪，请检查游戏端口 {port}。"
-        );
+        match service_startup_progress(initial, started.elapsed()) {
+            ServiceStartupProgress::Expired if initial =>
+                bail!("首次初始化存档等待超时（5分钟）。本机服务可能仍在运行，请查看服务器日志。"),
+            ServiceStartupProgress::Expired =>
+                bail!("本机服务未就绪，请检查游戏端口 {port}。"),
+            ServiceStartupProgress::Materializing if !announced => {
+                eprintln!("DTNEXT-PHASE 正在首次初始化存档，进程仍在运行（最长等待5分钟）…");
+                announced = true;
+            }
+            _ => {}
+        }
         sleep(Duration::from_millis(250));
     }
     if args.flag("RequireInstalledResourceMatch") {
@@ -425,4 +454,24 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
     Ok(
         json!({"action":action,"gamePid":session.game.as_ref().map(Child::id),"gameLaunchRequested":!configure,"changed":session.change.changed}),
     )
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::{ServiceStartupProgress::*, service_startup_progress};
+    use std::time::Duration;
+
+    #[test]
+    fn existing_service_keeps_short_ready_timeout() {
+        assert_eq!(service_startup_progress(false, Duration::from_secs(44)), Waiting);
+        assert_eq!(service_startup_progress(false, Duration::from_secs(45)), Expired);
+    }
+
+    #[test]
+    fn first_materialization_reports_progress_with_a_firm_limit() {
+        assert_eq!(service_startup_progress(true, Duration::from_secs(44)), Waiting);
+        assert_eq!(service_startup_progress(true, Duration::from_secs(45)), Materializing);
+        assert_eq!(service_startup_progress(true, Duration::from_secs(299)), Materializing);
+        assert_eq!(service_startup_progress(true, Duration::from_secs(300)), Expired);
+    }
 }

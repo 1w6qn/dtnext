@@ -45,6 +45,7 @@ impl Args {
                 | "connectiononly"
                 | "checkonly"
                 | "requireinstalledresourcematch"
+                | "initialmaterialization"
                 | "rewards"
                 | "usestartingroster" => None,
                 _ => Some(args.next().with_context(|| format!("缺少 {token} 的值"))?),
