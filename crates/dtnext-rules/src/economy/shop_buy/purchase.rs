@@ -77,6 +77,9 @@ pub fn purchase_shop_good(
     } = inputs;
     let outcome = match purchase {
         ShopPurchase::Store { kind, good_id, count } => {
+            if crate::shop::provided_store_good(shop, *kind, package, inputs.gacha, state, now, good_id) {
+                return BuyOutcome::rejected().require_accepted();
+            }
             buy_store_good(state, &inputs, now, *kind, good_id, *count)
         }
         ShopPurchase::FurniGood { good_id, buy_count, cost_type } => {

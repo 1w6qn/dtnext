@@ -5,6 +5,9 @@
 use std::collections::HashMap;
 
 pub use dtnext_data::shop_schedule::ShopListKind;
+
+mod sandbox;
+pub(crate) use sandbox::provided_store_good;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_data::shop_schedule::{ListWindowPolicy, ShopGenerator, ShopSchedule};
 use dtnext_data::Package;
@@ -329,6 +332,7 @@ impl ShopTables {
             }
         };
         self.apply_list_window(kind, &mut out, state, now);
+        sandbox::project_owned_collectibles(kind, package, state, &mut out);
         out
     }
 

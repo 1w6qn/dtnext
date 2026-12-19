@@ -294,24 +294,28 @@ fn supplied_contracts<'a>(
         return Default::default();
     };
     tiers.iter().map(|tier| tier.char_id.as_str())
-        .collect::<std::collections::BTreeSet<_>>().into_iter().filter(|id| {
-            let Some(row) = package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, id) else {
-                return false;
-            };
-            if row.bool("IsNotObtainable") == Some(true) {
-                return false;
-            }
-            let limit = row.i64("MaxPotentialLevel").unwrap_or(5);
-            if !(1..=5).contains(&limit) {
-                return false;
-            }
-            let Some(inst) = state.find_map_str_field(&["troop", "chars"], "charId", |key, char_id| {
-                (char_id == *id).then(|| key.to_owned())
-            }) else {
-                return false;
-            };
-            state.get_i64(&["troop", "chars", &inst, "potentialRank"]) == Some(limit)
-        }).collect()
+        .collect::<std::collections::BTreeSet<_>>().into_iter()
+        .filter(|id| has_full_potential(state, package, id))
+        .collect()
+}
+
+pub(crate) fn has_full_potential(state: &mut PlayerState, package: &Package, id: &str) -> bool {
+    let Some(row) = package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, id) else {
+        return false;
+    };
+    if row.bool("IsNotObtainable") == Some(true) {
+        return false;
+    }
+    let limit = row.i64("MaxPotentialLevel").unwrap_or(5);
+    if !(1..=5).contains(&limit) {
+        return false;
+    }
+    let Some(inst) = state.find_map_str_field(&["troop", "chars"], "charId", |key, char_id| {
+        (char_id == id).then(|| key.to_owned())
+    }) else {
+        return false;
+    };
+    state.get_i64(&["troop", "chars", &inst, "potentialRank"]) == Some(limit)
 }
 
 fn char_purchase(state: &mut PlayerState) -> Map<String, Value> {
