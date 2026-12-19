@@ -309,7 +309,9 @@ fn run_needed_public_recruitments(
             })
             .filter_map(|meta| {
                 (state.get_i64(&["mission", "missions", &meta.ty, &meta.id, "state"])
-                    == Some(MISSION_STATE_ACTIVE))
+                    == Some(MISSION_STATE_ACTIVE)
+                    && (meta.count_end_ts <= 0 || now <= meta.count_end_ts)
+                    && conditions_met(state, package, &meta))
                 .then(|| {
                     let (target, value) =
                         first_progress(state, &meta).unwrap_or((target_of(&meta), 0));
