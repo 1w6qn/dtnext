@@ -119,7 +119,6 @@ pub use account::{
 pub use business_card::{edit_name_card, NameCardKind};
 pub use char_grant::{grant_char, seed_history_roster, CharGetOutcome, CharPotent};
 pub use version_test_save::{
-    is_managed_maxed_sandbox, mark_verified_local_sandbox,
     save_template, version_test_save, SaveTemplate,
 };
 pub use char_growth::{

@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
+mod advanced_completion;
 mod base;
 mod collections;
 mod modes;
@@ -124,25 +125,6 @@ fn profile(
         );
     }
     json!({"skinId":skin,"defaultSkillIndex":default,"skills":skills,"equip":equip,"currentEquip":current_equip})
-}
-
-pub(crate) const MANAGED_ROSTER: &[&str] = &["dnExt", "versionTest", "rosterPackage"];
-const LOCAL_SANDBOX: &[&str] = &["dnExt", "versionTest", "localSandbox"];
-
-/// Only a generated roster or an explicit desktop maintenance enrollment
-/// qualifies; character level, nickname and the UI catalog alone do not.
-pub fn is_managed_maxed_sandbox(state: &mut PlayerState) -> bool {
-    state.get(LOCAL_SANDBOX) == Some(json!(true))
-        || state.get_str(MANAGED_ROSTER).is_some_and(|hash| {
-            hash.len() == 64
-                && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        })
-}
-
-/// For an already verified, user-authorized local desktop snapshot only. Do
-/// not add a roster-upgrade marker to a pre-marker legacy save.
-pub fn mark_verified_local_sandbox(state: &mut PlayerState) -> Result<bool, RuleError> {
-    Ok(state.set_value(LOCAL_SANDBOX, json!(true))?)
 }
 
 fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, RuleError> {
@@ -340,6 +322,7 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
     progress::seed_stage_access(&mut state, package, now)?;
     base::seed(&mut state, package, now)?;
     modes::seed_standard_access(&mut state, package, now)?;
+    advanced_completion::seed(&mut state, package, now)?;
     collections::seed_standard_entitlements(&mut state, package, now)?;
     standard_completion::seed(&mut state, package, now)?;
     Ok(state)
