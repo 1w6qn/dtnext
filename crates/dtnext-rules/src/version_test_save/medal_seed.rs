@@ -390,7 +390,8 @@ mod tests {
         println!("normal recruitment transactions: 1000 in {:?}", started.elapsed());
         assert_eq!(state.get_i64(&["status", "recruitLicense"]), Some(8_999));
         assert_eq!(state.get_i64(&["status", "instantFinishTicket"]), Some(8_999));
-        assert!(state.wallet_balance(WalletCurrency::Gold) < 100_000_000);
+        // This e79 one-hour, no-tag format has a native zero gold fee.
+        assert_eq!(state.wallet_balance(WalletCurrency::Gold), 100_000_000);
         seed(&mut state, &package, now).unwrap();
         assert_eq!(state.get_i64(&["status", "recruitLicense"]), Some(8_999));
         for id in ["medal_player_recruitcount_03", "medal_player_recruitcount_05"] {
