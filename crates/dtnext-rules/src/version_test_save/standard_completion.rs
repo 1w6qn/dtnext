@@ -20,7 +20,17 @@ pub(super) fn seed(
     crate::open_server::refresh_daily(&mut draft, package, now)?;
     crate::open_server::v3::refresh_daily(&mut draft, package, now)?;
 
+    // Native campaign ladders award eligibility (not rewardStatus) from
+    // existing best annihilation counts. Ordinary daily/weekly task rows
+    // and their actual refresh anchor must be initialized by their owner.
+    crate::campaign::refresh(&mut draft, package, now)?;
     crate::mission::refresh_missions(&mut draft, package, now)?;
+    crate::equipment_mission::seed_owned_missions(&mut draft, package)?;
+
+    // Side-story permanent mission data and the mainline support track
+    // are not covered by the generic mission reconciler.
+    crate::mainss::refresh(&mut draft, package, now)?;
+    crate::mainline_bp::refresh(&mut draft, package, now)?;
 
     // These normal rules read real event windows, entry eligibility, and
     // saved stage facts. They do not convert battle counters into receipts.
