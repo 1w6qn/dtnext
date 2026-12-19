@@ -580,7 +580,7 @@ fn buy_store_good(
                 Ok(outcome)
             });
         }
-        let Some(items) = settle_flat_good(
+        let Some(outcome) = settle_flat_good(
             state,
             package,
             None,
@@ -596,7 +596,7 @@ fn buy_store_good(
         else {
             return Ok(BuyOutcome::rejected());
         };
-        return Ok(BuyOutcome::accepted(items));
+        return Ok(outcome);
     }
 
     let Some(good) = find_good_list_good(table, "goodList", good_id) else {
@@ -665,39 +665,7 @@ fn buy_store_good(
             )));
         }
     };
-    // The native operator acquisition screen reads one actual charGet per grant.
-    // Material rewards continue through the flat shop pipeline unchanged.
-    if kind == ShopListKind::Extra && item_ty == "CHAR" {
-        if exceeds_avail(state, store, good_id, count, avail) {
-            return Ok(BuyOutcome::rejected());
-        }
-        let package = package.ok_or_else(|| RuleError::internal("missing shop character content"))?;
-        let quantity = checked_product(item_count, count)?;
-        if !(1..=8).contains(&quantity)
-            || package.record(dtnext_rules_core::character::CHARACTER_TABLE,
-                dtnext_rules_core::character::CHARS_CONTAINER, &item_id).is_none()
-        {
-            return Err(RuleError::internal("invalid shop character reward"));
-        }
-        let total = checked_product(price, count)?;
-        return atomic_purchase(state, |candidate| {
-            if !charge(candidate, Some(package), now, &currency, total)? {
-                return Ok(BuyOutcome::rejected());
-            }
-            record_purchase(candidate, store, good_id, count)?;
-            let granted = crate::grant::grant_rewards_with_chars(
-                candidate, package, now, &[RewardBundle::new(&item_id, quantity, "CHAR")],
-            )?;
-            if granted.reward_items.len() != quantity as usize {
-                return Err(RuleError::internal("incomplete shop character reward"));
-            }
-            record_voucher_mission(candidate, Some(package), now, store, total)?;
-            let mut outcome = BuyOutcome::accepted(granted.items);
-            outcome.reward_items = granted.reward_items;
-            Ok(outcome)
-        });
-    }
-    let Some(items) = settle_flat_good(
+    let Some(outcome) = settle_flat_good(
         state,
         package,
         voucher.filter(|_| kind == ShopListKind::Low),
@@ -753,7 +721,7 @@ fn buy_store_good(
     if let (ShopListKind::Social, Some(pkg)) = (kind, package) {
         dtnext_rules_core::mission::on_shop_purchase(state, pkg, now, store, price.saturating_mul(count))?;
     }
-    Ok(BuyOutcome::accepted(items))
+    Ok(outcome)
 }
 
 /// 对齐客户端：同包占位物关联指定中坚甄选池，兑换对应已锁定档位的第一位。
@@ -796,6 +764,36 @@ fn chosen_festival_shop_char(
     (crate::gacha::char_rarity(package, char_id) == Some(rank)).then(|| char_id.to_owned())
 }
 
+/// A direct, single reward: retain the native receipt from the same actual grant.
+/// Mixed goods and festival contracts use their existing settlement paths.
+fn grant_single_shop_reward(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    voucher: Option<&crate::VoucherTable>,
+    now: i64,
+    reward: RewardBundle,
+) -> Result<BuyOutcome, RuleError> {
+    if reward.item_type != "CHAR" {
+        return Ok(BuyOutcome::accepted(super::shop_items::grant_rewards_with_voucher(
+            state, package, voucher, now, &[reward],
+        )?));
+    }
+    let package = package.ok_or_else(|| RuleError::internal("missing shop character content"))?;
+    if !(1..=8).contains(&reward.count)
+        || package.record(CHAR_TABLE, CHAR_CONTAINER, &reward.id).is_none()
+    {
+        return Err(RuleError::internal("invalid shop character reward"));
+    }
+    let expected = reward.count as usize;
+    let granted = crate::grant::grant_rewards_with_chars(state, package, now, &[reward])?;
+    if granted.reward_items.len() != expected {
+        return Err(RuleError::internal("incomplete shop character reward"));
+    }
+    let mut outcome = BuyOutcome::accepted(granted.items);
+    outcome.reward_items = granted.reward_items;
+    Ok(outcome)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn settle_flat_good(
     state: &mut PlayerState,
@@ -809,7 +807,7 @@ fn settle_flat_good(
     avail: i64,
     currency: &Currency,
     item: (&str, &str, i64),
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+) -> Result<Option<BuyOutcome>, RuleError> {
     if exceeds_avail(state, store, good_id, count, avail) {
         return Ok(None);
     }
@@ -818,20 +816,19 @@ fn settle_flat_good(
     if qty <= 0 || qty > i64::from(i32::MAX) {
         return Err(RuleError::internal("商品奖励数量无效或超出 Int32"));
     }
-    if !charge(state, package, now, currency, total)? {
-        return Ok(None);
-    }
-    record_purchase(state, store, good_id, count)?;
-    let (item_id, item_ty, _) = item;
-    let items = super::shop_items::grant_rewards_with_voucher(
-        state,
-        package,
-        voucher,
-        now,
-        &[RewardBundle::new(item_id, qty, item_ty)],
-    )?;
-    record_voucher_mission(state, package, now, store, total)?;
-    Ok(Some(items))
+    let outcome = atomic_purchase(state, |candidate| {
+        if !charge(candidate, package, now, currency, total)? {
+            return Ok(BuyOutcome::rejected());
+        }
+        record_purchase(candidate, store, good_id, count)?;
+        let (item_id, item_ty, _) = item;
+        let outcome = grant_single_shop_reward(
+            candidate, package, voucher, now, RewardBundle::new(item_id, qty, item_ty),
+        )?;
+        record_voucher_mission(candidate, package, now, store, total)?;
+        Ok(outcome)
+    })?;
+    Ok(outcome.accepted.then_some(outcome))
 }
 
 // 普通商品、阶梯和自选合同均在实际扣费且发货成功后计一次，不按购买份数计。
@@ -939,34 +936,30 @@ fn buy_progress_tier(
         ShopListKind::High => Currency::item("4004", Some("HGG_SHD")),
         _ => Currency::item("classic_normal_ticket", Some("CLASSIC_SHD")),
     };
-    if !charge(state, package, now, &currency, price)? {
-        return Ok(BuyOutcome::rejected());
-    }
-    let next = if (order as usize) < tiers.len() {
-        json!({ "order": order + 1, "count": bought_times })
-    } else {
-        json!({ "order": order, "count": bought_times + 1 })
-    };
-    if !progress.is_object() {
-        progress = json!({});
-    }
-    progress[progress_good_id] = next;
-    state.set_value(&["shop", store, "progressInfo"], progress)?;
-    let items = if item_count > 0 {
-        grant_rewards(
-            state,
-            package,
-            now,
-            &[RewardBundle::new(item_id, item_count, item_ty)],
-        )?
-    } else {
-        Vec::new()
-    };
-    if erato {
-        firework_exchange::refresh_firework_exchange(state)?;
-    }
-    record_voucher_mission(state, package, now, store, price)?;
-    Ok(BuyOutcome::accepted(items))
+    atomic_purchase(state, |candidate| {
+        if !charge(candidate, package, now, &currency, price)? {
+            return Ok(BuyOutcome::rejected());
+        }
+        let next = if (order as usize) < tiers.len() {
+            json!({ "order": order + 1, "count": bought_times })
+        } else {
+            json!({ "order": order, "count": bought_times + 1 })
+        };
+        progress[progress_good_id] = next;
+        candidate.set_value(&["shop", store, "progressInfo"], progress)?;
+        let outcome = if item_count > 0 {
+            grant_single_shop_reward(
+                candidate, package, None, now, RewardBundle::new(item_id, item_count, item_ty),
+            )?
+        } else {
+            BuyOutcome::accepted(Vec::new())
+        };
+        if erato {
+            firework_exchange::refresh_firework_exchange(candidate)?;
+        }
+        record_voucher_mission(candidate, package, now, store, price)?;
+        Ok(outcome)
+    })
 }
 
 /// 源石充值只在分片已确认支付或允许开发直购时发货。
@@ -1089,7 +1082,7 @@ fn buy_furni_good(
         .filter(|id| !id.is_empty())
         .ok_or_else(|| RuleError::internal("家具商品缺少家具定义"))?;
     let (currency, price) = furniture_price(&good, cost_type)?;
-    let Some(items) = settle_flat_good(
+    let Some(outcome) = settle_flat_good(
         state,
         package,
         None,
@@ -1105,7 +1098,7 @@ fn buy_furni_good(
     else {
         return Ok(BuyOutcome::rejected());
     };
-    Ok(BuyOutcome::accepted(items))
+    Ok(outcome)
 }
 
 /// 家具组购买：同一商品先聚合；组归属、窗口、限购与整单余额全部满足后结算。
