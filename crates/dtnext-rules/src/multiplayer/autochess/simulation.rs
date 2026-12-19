@@ -28,6 +28,9 @@ mod settlement;
 #[path = "cooperative.rs"]
 pub mod cooperative;
 
+#[path = "solo_coin_preview.rs"]
+pub mod solo_coin_preview;
+
 const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];
 const ECONOMY_ACTIONS: &[&str] = &[
     "shopRefresh",
