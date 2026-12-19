@@ -96,7 +96,10 @@ pub(crate) fn available_data<'a>(
     package: &'a Package,
     now: i64,
 ) -> Option<Record<'a>> {
-    if now < START_TS
+    // Managed sandbox profiles do not participate in the welcome program.
+    // ResourceRules is checked independently; existing welcome history stays intact.
+    if crate::is_managed_maxed_sandbox(state)
+        || now < START_TS
         || !passed(state, UNLOCK_STAGE)
         || ext_get_i64(state, REFRESH_DAY).is_some_and(|previous| previous > game_day_key(now))
     {
