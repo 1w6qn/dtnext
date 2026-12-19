@@ -368,7 +368,9 @@ fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
                     .map(|(id, row)| {
                         let def = package.record("mission_table", "Missions", id);
                         let template = def.as_ref().and_then(|def| def.str("Template"));
-                        json!({"id": id, "template": template, "progress": row["progress"]})
+                        let params = def.as_ref().and_then(|def| def.list("Param"))
+                            .map(|list| (0..list.len()).filter_map(|i| list.str(i)).collect::<Vec<_>>());
+                        json!({"id": id, "template": template, "params": params, "progress": row["progress"]})
                     }).collect::<Vec<_>>();
                 pending.insert(kind.clone(), rows);
             }
