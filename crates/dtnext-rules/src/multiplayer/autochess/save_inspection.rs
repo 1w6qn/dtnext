@@ -19,6 +19,61 @@ pub(super) fn bond_name(data: Option<&AutoChessData>, id: &str) -> String {
         .filter(|s| !s.is_empty()).unwrap_or(id).chars().take(80).collect()
 }
 
+
+/// Split pool restrictions from activation. This projection uses the saved
+/// server status without attempting to recalculate a client's headcount.
+fn bond_diagnostics(
+    run: &Value, data: Option<&AutoChessData>, season: Option<&Value>,
+    mode: Option<&Value>, matching: bool,
+) -> Option<Value> {
+    let season = season.filter(|_| matching)?;
+    let mode = mode?;
+    let catalogue = season["bondInfoDict"].as_object()?;
+    let contains = |list: &Value, id: &str| {
+        list.as_array().map(|rows| rows.iter().any(|item| item.as_str() == Some(id)))
+    };
+    let draft = &run["openingBonds"];
+    let excluded = draft["selected"].as_u64().filter(|index| *index < 2)
+        .zip(draft["lockedIds"].as_array().filter(|rows| rows.len() == 2))
+        .and_then(|(index, rows)| rows[index as usize].as_object());
+    let economy = &run["economy"];
+    let rows: Vec<_> = catalogue.iter().take(96).map(|(id, rule)| {
+        let required = rule["activeCount"].as_i64().filter(|n| *n >= 0);
+        let mode_disabled = contains(&mode["inactiveBondIdList"], id);
+        let opening_pool_restricted = contains(&economy["openingBans"], id)
+            .map(|restricted| restricted && mode_disabled != Some(true));
+        let value = &economy["bonds"][id];
+        let has_observation = rule["identifier"].as_i64().is_some()
+            && value["bondIdentifier"] == rule["identifier"];
+        let reported_members = has_observation.then(|| value["charCnt"].as_i64()
+            .filter(|count| *count >= 0)).flatten();
+        let reported_active = has_observation.then(|| value["isActive"].as_bool()).flatten();
+        let exclusive_limit = (rule["activeConditionTemplate"] == "count_threshold_downward")
+            .then(|| rule["activeParamList"][1].as_str().and_then(|limit| limit.parse::<i64>().ok()))
+            .flatten();
+        let (effect_state, reason) = match (mode_disabled, reported_active, reported_members, required) {
+            (Some(true), _, _, _) => (Some("disabled_by_mode"), "mode_rule"),
+            (_, Some(true), _, _) => (Some("active"), "saved_server_active"),
+            (_, Some(false), Some(count), Some(need)) if count < need => {
+                (Some("missing_members"), "below_threshold")
+            }
+            (_, Some(false), Some(count), _) if exclusive_limit.is_some_and(|max| count >= max) => {
+                (None, "above_exclusive_member_limit")
+            }
+            (_, Some(false), _, _) => (None, "saved_server_inactive"),
+            _ if opening_pool_restricted == Some(true) => (None, "opening_pool_restricted_no_server_status"),
+            _ => (None, "no_saved_server_status"),
+        };
+        json!({"id":id, "name":bond_name(data,id), "effectState":effect_state,
+            "reason":reason, "modeDisabled":mode_disabled, "openingPoolRestricted":opening_pool_restricted,
+            "reportedMembers":reported_members, "requiredMembers":required,
+            "reportedActive":reported_active, "exclusiveMemberLimit":exclusive_limit,
+            "excludedChessCount":excluded.and_then(|rows| rows.get(id))
+                .and_then(Value::as_array).map(Vec::len)})
+    }).collect();
+    Some(json!({"schema":1, "source":"saved_server_state", "rows":rows}))
+}
+
 fn solo_progress(run: &Value, activity: &str, data: Option<&AutoChessData>) -> Option<Value> {
     if run["activityId"].as_str()? != activity {
         return None;
@@ -49,6 +104,7 @@ fn solo_progress(run: &Value, activity: &str, data: Option<&AutoChessData>) -> O
         "version": version,
         "matching": matching,
         "modeBans": mode_bans,
+        "bondDiagnostics": bond_diagnostics(run, data, season, mode, matching == Some(true)),
         "globalBans": names(&draft["addon"]),
         "personalBans": selected.map(|index| names(&draft["core"][1-index])),
         "selectedGroup": selected.map(|index| names(&draft["core"][index])),
