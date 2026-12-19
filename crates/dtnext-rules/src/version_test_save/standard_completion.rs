@@ -101,8 +101,8 @@ fn settle_level_gifts(
     Ok(())
 }
 
-// The new cohort is selected by the normal rule. Do not cross into the older
-// cohort to get more days, or borrow future dates to fill a short window.
+// The authored registration date selects the normal welcome cohort.
+// Do not change cohorts or borrow future dates to fill a short window.
 fn settle_welcome_check_in(
     state: &mut PlayerState,
     package: &Package,
@@ -731,28 +731,11 @@ fn settle_ordinary_check_in(
     {
         return Ok(());
     }
-    let active = current_calendar_month(package, now);
-    if let Some((month_start, row)) = active {
-        if let Some(items) = row.list("Items") {
-            let start = registered.max(month_start);
-            let today = game_day_key(now);
-            let first = game_day_key(start);
-            // The ordinary row is one slot per game day. Do not skip forward
-            // just to bypass a malformed or unexpectedly large month catalogue.
-            if today.saturating_sub(first) > 31 || items.len() > 31 {
-                return Err(RuleError::internal(
-                    "Invalid monthly check-in template window",
-                ));
-            }
-            for day in (first..=today).take(items.len()) {
-                let time = if day == today {
-                    now
-                } else {
-                    game_day_start_from_key(day).max(start)
-                };
-                check_in(state, package, time)?;
-            }
-        }
+    // The current calendar is only one month. History available in this
+    // package can contribute to the lifetime count via the same normal reward
+    // transaction; an old registration date alone is not proof of past claims.
+    for time in ordinary_calendar_dates(package, registered, now)? {
+        check_in(state, package, time)?;
     }
 
     let groups = package
@@ -767,27 +750,47 @@ fn settle_ordinary_check_in(
     Ok(())
 }
 
-/// Choose the authored template opening once, within the normal monthly
-/// calendar and V3 new-registration cohort. Never move the base scenario.
-pub(super) fn registration_start(package: &Package, now: i64, base_ready_at: i64) -> i64 {
-    current_calendar_month(package, now)
-        .map(|(month_start, _)| month_start.max(v3::START_TS))
-        .filter(|&start| start <= base_ready_at && start <= now)
-        .unwrap_or(base_ready_at)
+/// The fictional full-template doctorate began on 2019-05-01 in UTC+8.
+/// This is its real in-world registration date, not a UI override or the
+/// construction scenario clock. It must not be applied to ordinary saves.
+pub(super) fn registration_start(base_ready_at: i64) -> i64 {
+    const FULL_TEMPLATE_REGISTRATION: i64 = 1_556_640_000;
+    FULL_TEMPLATE_REGISTRATION.min(base_ready_at)
 }
 
-fn current_calendar_month(package: &Package, now: i64) -> Option<(i64, dtnext_data::Record<'_>)> {
+fn ordinary_calendar_dates(package: &Package, registered: i64, now: i64) -> Result<Vec<i64>, RuleError> {
     use crate::checkin::{CHECKIN_GROUPS, CHECKIN_TABLE};
+    use std::collections::BTreeMap;
 
-    package
-        .keys(CHECKIN_TABLE, CHECKIN_GROUPS)?
-        .into_iter()
-        .find_map(|id| {
-            let row = package.record(CHECKIN_TABLE, CHECKIN_GROUPS, &id)?;
-            let start = row.i64("SignStartTime")?;
-            let end = row.i64("SignEndTime")?;
-            (start > 0 && start <= now && now <= end).then_some((start, row))
-        })
+    let mut dates = BTreeMap::<i64, i64>::new();
+    let today = game_day_key(now);
+    for id in package.keys(CHECKIN_TABLE, CHECKIN_GROUPS).into_iter().flatten() {
+        let Some(row) = package.record(CHECKIN_TABLE, CHECKIN_GROUPS, &id) else { continue };
+        let (Some(start), Some(end), Some(items)) =
+            (row.i64("SignStartTime"), row.i64("SignEndTime"), row.list("Items"))
+        else { continue };
+        let first = start.max(registered);
+        let last = end.min(now);
+        if start <= 0 || first > last || items.is_empty() {
+            continue;
+        }
+        let first_day = game_day_key(first);
+        let last_day = game_day_key(last);
+        if last_day.saturating_sub(first_day) > 31 || items.len() > 31 {
+            return Err(RuleError::internal("Invalid monthly check-in template window"));
+        }
+        for day in (first_day..=last_day).take(items.len()) {
+            let time = if day == today && now <= end {
+                now
+            } else {
+                game_day_start_from_key(day).max(first)
+            };
+            if time <= last {
+                dates.entry(day).and_modify(|prior| *prior = (*prior).max(time)).or_insert(time);
+            }
+        }
+    }
+    Ok(dates.into_values().collect())
 }
 
 fn template_campaign_kills(
@@ -803,4 +806,49 @@ fn template_campaign_kills(
     state
         .get_i64(&["campaignsV2", "instances", stage, "maxKills"])
         .filter(|&kills| kills > 0 && kills <= max)
+}
+
+#[cfg(test)]
+mod full_attendance_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with the real CN 2.8.01 e79 data"]
+    fn old_template_native_attendance_keeps_calendar_and_total_separate() -> Result<(), RuleError> {
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("real e79 package");
+        let package = Package::open(path)?;
+        let now = 1_797_650_000;
+        let registered = registration_start(super::super::base_entitlements::scenario_start(now));
+        assert_eq!(registered, 1_556_640_000);
+        let dates = ordinary_calendar_dates(&package, registered, now)?;
+        assert!(dates.iter().all(|&date| (registered..=now).contains(&date)));
+        assert!(dates.windows(2).all(|days| game_day_key(days[0]) < game_day_key(days[1])));
+        let mut full = PlayerState::default_minimal();
+        full.set_value(&["status", "registerTs"], Value::from(registered))?;
+        full.set_value(&["status", "level"], Value::from(120))?;
+        let mut stage = full.dungeon_stage_entry_with_defaults(v3::UNLOCK_STAGE);
+        stage.set(dtnext_state::DungeonStageField::State, 3);
+        full.put_dungeon_stage_entry(stage)?;
+        settle_welcome_check_in(&mut full, &package, now)?;
+        assert_eq!(full.get(&["openServerV3", "checkIn", "groupId"]), Some(Value::from("new_login_g_1")));
+        let welcome = full.get(&["openServerV3", "checkIn", "history"]).expect("old welcome schedule");
+        let welcome = welcome.as_array().expect("old welcome slots");
+        assert!(!welcome.is_empty() && welcome.iter().all(|day| day.as_i64() == Some(0)), "{welcome:?}");
+        settle_ordinary_check_in(&mut full, &package, now)?;
+        let month = full.get(&["checkIn", "checkInHistory"]).expect("current calendar");
+        let month_days = month.as_array().unwrap().len();
+        let lifetime = full.get_i64(&["checkIn", "showCount"]).expect("actual cumulative sign-ins");
+        assert_eq!(month_days, 19);
+        assert_eq!(lifetime as usize, dates.len());
+        assert!(lifetime >= month_days as i64);
+        assert!(!crate::checkin::check_in(&mut full, &package, now)?.changed);
+        let earned = full.get(&["checkIn", "longTermRecvRecord"]);
+        let earned = earned.as_ref().and_then(Value::as_object).map_or(0, |obj| obj.len());
+        let mut newborn = crate::save_template(crate::SaveTemplate::NewPlayer, Some(&package), now)?;
+        crate::onboarding::initialize(&mut newborn, &package, now)?;
+        assert_eq!(newborn.get_i64(&["status", "registerTs"]), Some(now));
+        assert_eq!(newborn.get_i64(&["checkIn", "showCount"]).unwrap_or(0), 0);
+        println!("month={month_days} lifetime={lifetime} lifetime reward groups={earned}, old welcome slots={}", welcome.len());
+        Ok(())
+    }
 }

@@ -290,7 +290,7 @@ fn maxed_seed(
     event_shop: Option<&crate::TemplateShopTables>, now: i64,
 ) -> Result<PlayerState, RuleError> {
     let base_ready_at = base_entitlements::scenario_start(now);
-    let registered_at = standard_completion::registration_start(package, now, base_ready_at);
+    let registered_at = standard_completion::registration_start(base_ready_at);
     let mut chars = Map::new();
     let mut dex = Map::new();
     for (id, mut operator) in maxed_roster(package, now)? {
