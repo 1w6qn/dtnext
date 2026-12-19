@@ -190,6 +190,7 @@ enum Next {
     PickGame,
     Maintenance,
     SaveLibrary,
+    CreateSave,
     PickResources,
     ClientStatus,
     ExistingServer,
@@ -529,6 +530,10 @@ impl Desktop {
     }
 
     fn launch_decision(&self, cx: &App) -> (Next, &'static str, String) {
+        if self.connections.target == LaunchTarget::Local && self.profile_error.is_none()
+            && self.profiles.active_slot().is_none() && self.external_server.is_none() {
+            return (Next::CreateSave, "新建首个存档", "请选择新手模板或满配模板。".into());
+        }
         let input = self.value(Field::GameDir, cx);
         let client = match self.launch.inspection(&input) {
             Some(Inspection::Found(client)) => client,
@@ -819,6 +824,7 @@ impl Desktop {
                 cx.notify();
             }
             Next::SaveLibrary => self.open_save_overview(cx),
+            Next::CreateSave => self.open_first_save_editor(cx),
             Next::PickResources if self.automatic_resources(cx) => {
                 self.launch_pending(Guided::Preparing, cx);
             }

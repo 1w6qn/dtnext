@@ -12,7 +12,11 @@ use crate::{
 impl Desktop {
     fn launch_save_row(&self, cx: &Context<Self>) -> Div {
         let p = self.appearance.palette();
-        let slot = self.profiles.active();
+        let Some(slot) = self.profiles.active_slot() else {
+            return div().child(button("home-first-save", "新建首个存档", true,
+                self.profile_error.is_none() && !self.tasks.busy() && self.service.is_none())
+                .on_click(cx.listener(|ui, _, _, cx| ui.open_first_save_editor(cx))));
+        };
         let caption = slot.summary();
         let lock = self.service.is_some();
         div().flex().flex_col().gap_1().min_w_0()
@@ -59,6 +63,7 @@ impl Desktop {
             Some(_) => "已登记",
         };
         let slot = if self.profile_error.is_some() { "目录异常" }
+            else if self.profiles.active_slot().is_none() { "未创建" }
             else if self.service.as_ref().is_some_and(|s| s.work != self.profiles.active().work_dir(&self.repo)) {
                 "服务占用其他档"
             } else { "已选" };
@@ -120,7 +125,7 @@ impl Desktop {
             || (matches!(next, Next::PickGame) && self.connections.target != LaunchTarget::Official
                 && client.is_some_and(|c| c.bridge_status == Bridge::Clean));
         let blocked = matches!(next, Next::PickGame | Next::Maintenance | Next::PickResources
-            | Next::SaveLibrary | Next::StopService | Next::ExistingServer)
+            | Next::SaveLibrary | Next::CreateSave | Next::StopService | Next::ExistingServer)
             || matches!(next, Next::Detect) && client.is_some();
         let feedback = if self.launch.startup_inspecting {
             div().text_sm().child("正在查找并校验游戏安装…")

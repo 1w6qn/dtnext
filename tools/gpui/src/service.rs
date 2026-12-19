@@ -120,8 +120,9 @@ impl LocalService {
             ensure!(release.package.file_name().and_then(|n| n.to_str()) == Some(&trial.package),
                 "测试副本仅可在原内容包使用：{}", trial.package);
         }
-        let maxed = selected.template.maxed();
         let profile = selected.id.as_str();
+        ensure!(!profile.is_empty() && !selected.removed, "请先创建或选择存档");
+        let legacy_maxed = selected.legacy_maxed_storage(repo)?;
         ensure!(
             game >= 1024 && manage >= 1024 && game != manage,
             "请输入互不相同的 1024–65535 端口。"
@@ -132,19 +133,8 @@ impl LocalService {
         }
         let mut command = backend::tool_command(repo, "server", &["tmp", "gpui-build"])?;
         let slot = selected.work_dir(repo);
-        if selected.legacy() && !slot.is_dir() {
-            let mut migration = backend::desktop_job(repo, "profile-copy")?;
-            migration.arg("-Auto").arg("-InitializeEmpty");
-            if maxed {
-                migration.arg("-Maxed");
-            }
-            let result = migration.output().context("无法准备共用存档")?;
-            ensure!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr).trim()
-            );
-        }
+        ensure!(!selected.legacy() || selected.snapshot_path(repo).is_file(),
+            "旧档目录未找到；请在存档库新建编号存档");
         let work = backend::subdirs(repo, &["run", "native-gpui", "service", "shared", profile])?;
         ensure!(work == slot, "共用存档目录指向了其他位置，拒绝启动");
         let mut opts = fs::OpenOptions::new();
@@ -165,7 +155,7 @@ impl LocalService {
             .context("资源发布目录层级不完整")?;
         let path =
             |p: &Path| -> Result<String> { Ok(serde_json::to_string(&crate::path_text(p))?) };
-        let account = if maxed {
+        let account = if legacy_maxed {
             format!(
                 "version_test_account_dir = {}\nversion_test_account_shared = true\n",
                 path(&work.join("accounts"))?
@@ -216,6 +206,9 @@ health_public = true
         );
         fs::write(&config, text)?;
         let output = File::create(&log)?;
+        if !legacy_maxed && !selected.legacy() {
+            command.arg("--launcher-template").arg(if selected.template.maxed() { "maxed" } else { "new-player" });
+        }
         let process = command
             .current_dir(&work)
             .arg("--config")
@@ -322,7 +315,8 @@ health_public = true
         external: &crate::service_status::External, sample: &crate::service_status::Sample,
     ) -> Result<Self> {
         use crate::service_status::State;
-        ensure!(external.slot.as_deref() == Some(selected.id.as_str())
+        ensure!(!selected.id.is_empty() && !selected.removed
+            && external.slot.as_deref() == Some(selected.id.as_str())
             && external.release.as_deref() == Some(release.id.as_str()),
             "请先选回此实例使用的档位和资源版本");
         ensure!(sample.checked.elapsed().as_secs() < 12 && sample.state == State::Ready

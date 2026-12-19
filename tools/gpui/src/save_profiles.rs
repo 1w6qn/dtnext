@@ -8,7 +8,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use redb::{ReadOnlyDatabase, ReadableDatabase, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 const MAX_CATALOG_BYTES: u64 = 128 * 1024;
@@ -92,10 +91,23 @@ impl Slot {
         matches!(self.id.as_str(), "normal" | "maxed")
     }
     pub(crate) fn work_dir(&self, repo: &Path) -> PathBuf {
-        repo.join("run/native-gpui/service/shared").join(&self.id)
+        repo.join("run/native-gpui/service/shared").join(if self.id.is_empty() { "unselected" } else { &self.id })
     }
+    pub(crate) fn legacy_maxed_storage(&self, repo: &Path) -> Result<bool> {
+        if !self.template.maxed() || self.id.is_empty() { return Ok(false); }
+        let path = self.work_dir(repo).join("accounts/players/shard-0/state.redb");
+        match path.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+            Ok(meta) => {
+                ensure!(meta.is_file() && path.canonicalize()? == path, "旧存档数据库路径异常");
+                Ok(true)
+            }
+        }
+    }
+
     pub(crate) fn snapshot_path(&self, repo: &Path) -> PathBuf {
-        self.work_dir(repo).join(if self.template.maxed() {
+        self.work_dir(repo).join(if self.legacy_maxed_storage(repo).unwrap_or(false) {
             "accounts/players/shard-0/state.redb"
         } else {
             "state/logs/shard-0/state.redb"
@@ -132,33 +144,6 @@ impl Slot {
     }
 }
 
-fn is_legacy_snapshot(path: &Path) -> Result<bool> {
-    for marker in [
-        path.with_extension("redb.format"),
-        path.with_extension("redb.format.new"),
-    ] {
-        if !matches!(marker.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-            return Ok(false);
-        }
-    }
-    if path.canonicalize()? != path {
-        return Ok(false);
-    }
-    let db = ReadOnlyDatabase::open(path)?;
-    let tx = db.begin_read()?;
-    let meta = tx.open_table(TableDefinition::<&str, &[u8]>::new("shard_meta"))?;
-    if meta.get("player_store_format")?.is_some() {
-        return Ok(false);
-    }
-    tx.open_table(TableDefinition::<&str, &[u8]>::new("aux"))?;
-    tx.open_table(TableDefinition::<&str, &[u8]>::new("parts"))?;
-    let players = tx.open_table(TableDefinition::<&str, &[u8]>::new("player_meta"))?;
-    // A v2 initialization interrupted before writing its marker can have empty tables.
-    // Only recycle a store with evidence that it had already committed player state.
-    let has_snapshot = meta.get("snapshot_seq")?.is_some_and(|row| row.value().len() == 8);
-    Ok(has_snapshot || !players.is_empty()?)
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Profiles {
     revision: u64,
@@ -167,34 +152,22 @@ pub(crate) struct Profiles {
 }
 
 impl Profiles {
-    pub(crate) fn defaults(maxed: bool) -> Self {
-        Self {
-            revision: 0,
-            selected: if maxed { "maxed" } else { "normal" }.into(),
-            slots: [
-                (Template::Normal, "normal", "普通档"),
-                (Template::Maxed, "maxed", "满配测试档"),
-            ]
-            .into_iter()
-            .map(|(template, id, name)| Slot {
-                id: id.into(),
-                name: name.into(),
-                template,
-                removed: false,
-                last_played: None,
-                chapter: None,
-                trial: None,
-                official_origins: Default::default(), imported: BTreeMap::new(),
-            })
-            .collect(),
-        }
+    pub(crate) fn empty() -> Self {
+        Self { revision: 0, selected: String::new(), slots: Vec::new() }
     }
 
+    pub(crate) fn active_slot(&self) -> Option<&Slot> {
+        self.slots.iter().find(|slot| slot.id == self.selected && !slot.removed)
+    }
+
+    // Display-only placeholder. No backend call may use it as a selected slot.
     pub(crate) fn active(&self) -> &Slot {
-        self.slots
-            .iter()
-            .find(|slot| slot.id == self.selected && !slot.removed)
-            .expect("active save validated")
+        static EMPTY: std::sync::LazyLock<Slot> = std::sync::LazyLock::new(|| Slot {
+            id: String::new(), name: "未选择存档".into(), template: Template::Normal,
+            removed: false, last_played: None, chapter: None, trial: None,
+            official_origins: BTreeMap::new(), imported: BTreeMap::new(),
+        });
+        self.active_slot().unwrap_or(&EMPTY)
     }
 
     fn valid_name(name: &str) -> bool {
@@ -207,10 +180,8 @@ impl Profiles {
     fn valid(&self) -> bool {
         let mut ids = std::collections::HashSet::new();
         self.slots.len() <= 128
-            && self
-                .slots
-                .iter()
-                .any(|s| s.id == self.selected && !s.removed)
+            && (self.active_slot().is_some()
+                || (self.selected.is_empty() && self.slots.iter().all(|slot| slot.removed)))
             && self.slots.iter().all(|s| {
                 let valid_id = match s.id.as_str() {
                     "normal" => s.template == Template::Normal,
@@ -238,14 +209,13 @@ impl Profiles {
                             && crate::pages::official::official_uid(source)
                     })
             })
-            && ids.contains(&"normal".to_owned())
-            && ids.contains(&"maxed".to_owned())
+
     }
 
-    pub(crate) fn load(repo: &Path, maxed: bool) -> Result<Self> {
+    pub(crate) fn load(repo: &Path) -> Result<Self> {
         let path = repo.join("run/native-gpui/save-library.json");
         let file = match path.symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::defaults(maxed)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::empty()),
             other => other?,
         };
         ensure!(
@@ -290,7 +260,7 @@ impl Profiles {
     ) -> Result<()> {
         let root = repo.join("run/native-gpui");
         ensure!(
-            Self::load(repo, false)?.revision == self.revision,
+            Self::load(repo)?.revision == self.revision,
             "另一个窗口修改了存档库，请重新打开应用"
         );
         let mut next = self.clone();
@@ -322,45 +292,6 @@ impl Profiles {
         Ok(())
     }
 
-    pub(crate) fn recycle_legacy(&mut self, repo: &Path) -> Result<usize> {
-        let mut candidates = self.slots.iter()
-            .filter(|slot| !slot.removed)
-            .filter_map(|slot| {
-                let path = slot.snapshot_path(repo);
-                (path.is_file() && !path.with_extension("redb.format").exists()).then_some((slot, path))
-            })
-            .peekable();
-        if candidates.peek().is_none() {
-            return Ok(0);
-        }
-        let _catalog_lease = Self::catalog_lock(repo)?;
-        let retired: BTreeMap<_, _> = candidates.filter_map(|(slot, path)| {
-            let lease = slot.idle_lease(repo).ok()?;
-            matches!(is_legacy_snapshot(&path), Ok(true)).then(|| (slot.id.clone(), lease))
-        }).collect();
-        if retired.is_empty() {
-            return Ok(0);
-        }
-
-        self.update_locked(repo, |next| {
-            let template = next.active().template;
-            for slot in &mut next.slots {
-                if retired.contains_key(&slot.id) {
-                    slot.removed = true;
-                }
-            }
-            if retired.contains_key(&next.selected) {
-                if let Some(slot) = next.slots.iter().find(|slot| !slot.removed && slot.template == template) {
-                    next.selected = slot.id.clone();
-                } else {
-                    next.create(repo, template)?;
-                }
-            }
-            Ok(())
-        })?;
-        Ok(retired.len())
-    }
-
     pub(crate) fn set_official_origin(
         &mut self,
         profile: &str,
@@ -385,6 +316,7 @@ impl Profiles {
     /// Record only evidence for the selected local player. Merely switching slots
     /// or viewing a template is never a play event. Changes stay in the catalog.
     pub(crate) fn record_progress(&mut self, repo: &Path, stage: Option<&str>, played: bool) -> Result<()> {
+        if self.active_slot().is_none() { return Ok(()); }
         let now = chrono::Local::now().timestamp();
         let stage = stage.filter(|s| Self::valid_name(s));
         let played = played && self.active().last_played.is_none_or(|t| now.saturating_sub(t) >= 60);
@@ -488,7 +420,7 @@ impl Profiles {
         self.slots
             .iter_mut()
             .find(|s| s.id == self.selected)
-            .unwrap()
+            .context("未选择存档")?
             .name = name.into();
         Ok(())
     }

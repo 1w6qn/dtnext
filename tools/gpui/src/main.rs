@@ -202,17 +202,9 @@ impl Desktop {
         let releases = resources.registry.root.clone().unwrap_or_else(|| repo.join("data/resources"));
         let empty = String::new();
         let game_directory = pages::connection::preferred_game_directory(&repo);
-        let prefer_maxed = launch_value("MAXED") == "1";
-        let (profiles, profile_error, profile_cleanup) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
-            Ok(mut profiles) => {
-                let notice = match profiles.recycle_legacy(&repo) {
-                    Ok(0) => None,
-                    Ok(count) => Some(format!("已将 {count} 个旧格式存档移入回收区。")),
-                    Err(error) => Some(format!("自动回收旧存档失败：{error:#}")),
-                };
-                (profiles, None, notice)
-            }
-            Err(error) => (save_profiles::Profiles::defaults(prefer_maxed), Some(format!("{error:#}")), None),
+        let (profiles, profile_error) = match save_profiles::Profiles::load(&repo) {
+            Ok(profiles) => (profiles, None),
+            Err(error) => (save_profiles::Profiles::empty(), Some(format!("{error:#}"))),
         };
         let this = Self {
             workspace_focus: cx.focus_handle(),
@@ -251,7 +243,7 @@ impl Desktop {
             server_watch: Default::default(),
             profiles,
             profile_error,
-            profile_cleanup,
+            profile_cleanup: None,
             allow_save_writes: false,
             saves: pages::saves::SavesPage::new(window, cx),
             game_port: input(
@@ -728,10 +720,10 @@ impl Desktop {
                 .transpose()?;
             ensure!(self.profile_error.is_none(), "存档库未能加载，请先查看存档页");
             ensure!(self.external_server.is_none(), "已有本机服务正在运行；请在启动它的窗口停服，或继续当前游戏");
-            let slot = self.profiles.active();
+            let slot = self.profiles.active_slot().context("请先创建或选择存档")?;
             let _catalog_lease = save_profiles::Profiles::catalog_lock(&self.repo)?;
-            let disk = save_profiles::Profiles::load(&self.repo, slot.template.maxed())?;
-            ensure!(disk.slots.iter().any(|s| s.id == slot.id && !s.removed),
+            let disk = save_profiles::Profiles::load(&self.repo)?;
+            ensure!(disk.active_slot().is_some_and(|s| s.id == slot.id && s.template == slot.template),
                 "此存档已从列表移除，请重新打开控制台");
             service::LocalService::start(
                 &self.repo,

@@ -128,6 +128,10 @@ impl Desktop {
             return;
         }
         let private = matches!(action, "private" | "configure-private");
+        if private && self.profiles.active_slot().is_none() {
+            self.open_first_save_editor(cx);
+            return;
+        }
         let game = self.require_game_directory(cx);
         self.launch.starting(action);
         let result = (|| -> Result<_> {

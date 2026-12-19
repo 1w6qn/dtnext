@@ -639,6 +639,14 @@ impl Desktop {
         true
     }
 
+    pub(crate) fn open_first_save_editor(&mut self, cx: &mut Context<Self>) {
+        self.open_save_overview(cx);
+        if self.profile_error.is_none() && self.profiles.active_slot().is_none() {
+            self.saves.library.edit = Edit::Add;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn open_save_overview(&mut self, cx: &mut Context<Self>) {
         if self.page != Page::SaveLibrary {
             self.saves.library.edit = Edit::None;
@@ -871,13 +879,15 @@ impl Desktop {
     }
 
     fn matches_save_source(&self) -> bool {
-        self.saves.library.source.as_ref() == Some(&self.save_overview_source())
+        self.profiles.active_slot().is_some()
+            && self.saves.library.source.as_ref() == Some(&self.save_overview_source())
             && self.service.as_ref().is_none_or(|s| {
                 !s.stopping && s.work == self.profiles.active().work_dir(&self.repo)
             })
     }
 
     fn read_save_overview(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        if self.profiles.active_slot().is_none() { return; }
         let planning = self.page == Page::Solve
             && self.connections.target == crate::pages::remote_launch::LaunchTarget::Local;
         let home = self.page == Page::Launch
@@ -1050,14 +1060,14 @@ impl Desktop {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            button("save-new-normal", "普通开局", true, can_edit).on_click(
+                            button("save-new-normal", "新手模板", true, can_edit).on_click(
                                 cx.listener(|ui, _, window, cx| {
                                     ui.edit_profiles(window, cx, |p, repo| p.create(repo, Template::Normal))
                                 }),
                             ),
                         )
                         .child(
-                            button("save-new-maxed", "演习 · 满配测试档", false, can_edit).on_click(
+                            button("save-new-maxed", "满配模板", false, can_edit).on_click(
                                 cx.listener(|ui, _, window, cx| {
                                     ui.edit_profiles(window, cx, |p, repo| p.create(repo, Template::Maxed))
                                 }),
@@ -1225,6 +1235,12 @@ impl Desktop {
         let busy = self.tasks.busy();
         let stopping = self.service.as_ref().is_some_and(|s| s.stopping);
         let can_edit = !busy && self.service.is_none();
+        if self.profiles.active_slot().is_none() {
+            return card(cx, "存档库为空", "创建存档时选择模板；首次启动才生成玩家数据。")
+                .child(button("create-first-save", "新建首个存档", true, can_edit)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_first_save_editor(cx))))
+                .child(self.render_library_editor(can_edit, cx));
+        }
         let active = self.profiles.active();
         let lib = &self.saves.library;
         let trace = lib.reader.trace.as_ref().filter(|_| self.matches_save_source() && lib.edit == Edit::None);
