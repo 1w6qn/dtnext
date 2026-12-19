@@ -16,6 +16,7 @@ const WEEKLY: &str = "SPECIAL_OPERATOR_WEEKLY";
 /// no run, battles, AP debits or receiving operator are synthesized.
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut draft = state.fork();
+    seed_paradox_progress(&mut draft, package, now)?;
     mission_progress::sync_special_training(&mut draft, package)?;
     mission_progress::sync_special_weekly(&mut draft, package, now)?;
 
@@ -199,4 +200,177 @@ fn claim_weekly(state: &mut PlayerState, package: &Package, now: i64, id: &str) 
         return Ok(amount);
     }
     Ok(0)
+}
+
+/// The full template authors unlock/clear state, just like main story stages.
+/// Handbooks use a second native progress row. Keep both in sync so the
+/// published first-clear award is already accounted for in any later play.
+/// Neither row asserts battle counters, timestamps, a ticket or a replay.
+fn seed_paradox_progress(state: &mut PlayerState, package: &Package, now: i64) -> Result<usize, RuleError> {
+    use dtnext_rules_core::{
+        stage::{paradox_meta, COMPLETE_STATE},
+        tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE},
+    };
+    use dtnext_state::{DungeonStageEntry, DungeonStageField};
+    use serde_json::{json, Value};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut keys = package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER).unwrap_or_default();
+    keys.sort_unstable();
+    let mut candidates = BTreeMap::new();
+    let mut duplicates = BTreeSet::new();
+    for character in &keys {
+        let Some(row) = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, character)
+            else { continue; };
+        let Some(stage) = row.str("StageId").filter(|id| id.starts_with("mem_")) else { continue; };
+        if candidates.insert(stage, character).is_some() {
+            duplicates.insert(stage);
+        }
+    }
+    let mut draft = state.fork();
+    let mut seeded = 0;
+    for (stage, character) in candidates {
+        if duplicates.contains(stage) { continue; }
+        let Some(record) = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, character)
+            else { continue; };
+        if record.str("CharId") != Some(character.as_str())
+            || record.str("LevelId").is_none_or(str::is_empty)
+            || record.i64("StageGetTime").is_some_and(|time| time > now)
+        {
+            continue;
+        }
+        if record.list("UnlockParam").is_some_and(|conditions| (0..conditions.len()).any(|index| {
+            conditions.table(index).is_none_or(|condition| {
+                let kind = condition.i64("UnlockType")
+                    .and_then(|ty| package.enum_name(DATA_UNLOCK_TYPE_ENUM, ty));
+                kind != Some("AWAKE") || !["UnlockParam1", "UnlockParam2"].iter().all(|field| {
+                    condition.str(field).and_then(|value| value.trim().parse::<i64>().ok())
+                        .is_some_and(|value| value >= 0)
+                })
+            })
+        })) {
+            continue;
+        }
+
+        let Some(meta) = paradox_meta(package, stage) else { continue; };
+        if meta.char_id.as_str() != character.as_str() { continue; }
+        let Some(instance) = catalog::owned_instance(&mut draft, character) else { continue; };
+        let char_path = ["troop", "chars", &instance];
+        let Some(profile) = draft.get(&char_path) else { continue; };
+        if profile["charId"].as_str() != Some(character.as_str())
+            || profile["evolvePhase"].as_i64().is_none_or(|phase| phase < meta.unlock_phase)
+            || profile["level"].as_i64().is_none_or(|level| level < meta.unlock_level)
+        {
+            continue;
+        }
+        if record.list("RewardItem").is_some_and(|items| items.len() != meta.rewards.len()) {
+            continue;
+        }
+
+        let path = ["troop", "addon", character.as_str(), "stage", stage];
+        let addon = draft.get(&path);
+        let addon_complete = addon.as_ref().and_then(|value| value["state"].as_i64())
+            .is_some_and(|value| value >= COMPLETE_STATE);
+        let existing = draft.dungeon_stage_entry(stage)?;
+        let stage_complete = existing.as_ref().and_then(|entry| entry.get(DungeonStageField::State))
+            .is_some_and(|value| value >= COMPLETE_STATE);
+        if addon_complete && stage_complete { continue; }
+        if !addon_complete && !stage_complete {
+            crate::grant_rewards(&mut draft, Some(package), now, &meta.rewards)?;
+        }
+        if !addon_complete {
+            let mut row = addon.unwrap_or_else(|| json!({
+                "fts": -1, "rts": -1, "startTimes": 0, "completeTimes": 0,
+                "state": 0, "startTime": 2
+            }));
+            let object = row.as_object_mut().ok_or_else(||
+                RuleError::internal("invalid native handbook stage in full template"))?;
+            object.insert("state".into(), Value::from(COMPLETE_STATE));
+            draft.set_value(&path, row)?;
+        }
+        if !stage_complete {
+            let mut entry = existing.unwrap_or_else(|| DungeonStageEntry::new(stage));
+            entry.set(DungeonStageField::State, COMPLETE_STATE);
+            draft.put_dungeon_stage_entry(entry)?;
+        }
+        seeded += 1;
+    }
+    *state = draft;
+    Ok(seeded)
+}
+
+#[cfg(test)]
+mod paradox_tests {
+    use super::*;
+    use dtnext_rules_core::{
+        stage::paradox_meta,
+        tables::{HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE},
+    };
+    use dtnext_state::{DungeonStageField, WalletCurrency};
+    use serde_json::{json, Map, Value};
+
+    #[test]
+    #[ignore = "requires the real CN 2.8.01 content package"]
+    fn authored_paradox_completes_eligible_handbooks_without_faking_battles() -> Result<(), RuleError> {
+        let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").unwrap())?;
+        let now = 1_797_664_200;
+        let mut full = PlayerState::default_minimal();
+        let roster = super::super::maxed_roster(&package, now)?;
+        let chars: Map<_,_> = roster.into_iter().enumerate().map(|(index, (_, profile))| {
+            ((index+1).to_string(), profile)
+        }).collect();
+        full.set_value(&["troop","chars"], Value::Object(chars))?;
+        let before = full.wallet_balance(WalletCurrency::DiamondShard);
+        let mut eligible = 0usize;
+        let mut reward = 0i64;
+        let mut locked = None;
+        for character in package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER).unwrap() {
+            let row = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, &character).unwrap();
+            let Some(stage) = row.str("StageId") else { continue; };
+            let Some(meta) = paradox_meta(&package, stage) else { continue; };
+            let owned = catalog::owned_instance(&mut full, &character).and_then(|id|{
+                full.get(&["troop","chars",&id])
+            });
+            if meta.unlock_ts > now || !owned.is_some_and(|profile| {
+                profile["evolvePhase"].as_i64().unwrap_or(0) >= meta.unlock_phase &&
+                    profile["level"].as_i64().unwrap_or(0) >= meta.unlock_level
+            }) {
+                if locked.is_none() { locked = Some((character, stage.to_owned())); }
+                continue;
+            }
+            assert!(!full.contains(&["troop","addon",&character,"stage",stage]));
+            eligible += 1;
+            reward += meta.rewards.iter().filter(|item| item.item_type == "DIAMOND_SHD")
+                .map(|item| item.count).sum::<i64>();
+        }
+        let actual = seed_paradox_progress(&mut full, &package, now)?;
+        eprintln!("e79 paradox eligible={eligible}; authored={actual}; first-clear currency={reward}");
+        assert!(eligible > 300);
+        assert_eq!(actual, eligible);
+        assert_eq!(full.wallet_balance(WalletCurrency::DiamondShard), before+reward);
+        let mut shown = 0;
+        for character in package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER).unwrap() {
+            let row = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, &character).unwrap();
+            let Some(stage) = row.str("StageId") else { continue; };
+            let Some(entry) = full.get(&["troop","addon",&character,"stage",stage]) else { continue; };
+            assert_eq!(entry["state"], json!(3));
+            assert_eq!(entry["completeTimes"], json!(0));
+            assert_eq!(full.dungeon_stage(stage, DungeonStageField::State), Some(3));
+            assert_eq!(full.dungeon_stage(stage, DungeonStageField::HasBattleReplay), Some(0));
+            assert_eq!(full.dungeon_stage(stage, DungeonStageField::CompleteTimes), Some(0));
+            shown += 1;
+        }
+        assert_eq!(shown, eligible);
+        assert!(!full.contains(&["dnExt","battle","pendingBattle"]));
+        if let Some((character, stage)) = locked {
+            assert!(!full.contains(&["troop","addon",&character,"stage",&stage]));
+        }
+        let snapshot = full.to_bytes();
+        assert_eq!(seed_paradox_progress(&mut full, &package, now)?, 0);
+        assert_eq!(full.to_bytes(), snapshot);
+        let mut beginner = super::super::save_template(super::super::SaveTemplate::NewPlayer, Some(&package), now)?;
+        assert_eq!(seed_paradox_progress(&mut beginner, &package, now)?, 0);
+        assert!(beginner.object_keys(&["troop","addon"]).unwrap_or_default().is_empty());
+        Ok(())
+    }
 }
