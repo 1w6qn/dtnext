@@ -867,7 +867,7 @@ fn plan_maxed_base_layout(
 }
 
 mod maxed_preview;
-pub use maxed_preview::{ManagedBasePreview, ManagedBasePreviewSource, ManagedBaseSlotStep, preview_managed_base_office_and_meeting};
+pub use maxed_preview::{ManagedBasePreview, ManagedBasePreviewSource, ManagedBaseSlotStep, prepare_managed_base_office_and_meeting, preview_managed_base_office_and_meeting};
 
 fn slots(state: &mut PlayerState) -> serde_json::Map<String, Value> {
     state

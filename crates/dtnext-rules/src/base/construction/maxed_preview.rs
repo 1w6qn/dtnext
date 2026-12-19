@@ -36,7 +36,107 @@ pub fn preview_managed_base_office_and_meeting(
     office_slot: Option<&str>,
     now: i64,
 ) -> Result<ManagedBasePreview, RuleError> {
-    let mut draft = source.fork();
+    simulate_managed_base(&mut source.fork(), package, eligibility, office_slot, now)
+}
+
+/// Prepare an all-or-nothing, offline managed-template change. The outer
+/// launcher must establish eligibility and hold the committed-save lease.
+/// Ordinary construction on the scratch fork validates the plan; no debit,
+/// event, timer, or unrelated change produced by that simulation is applied.
+pub fn prepare_managed_base_office_and_meeting(
+    source: &PlayerState,
+    package: &Package,
+    eligibility: ManagedBasePreviewSource<'_>,
+    office_slot: Option<&str>,
+    now: i64,
+) -> Result<(ManagedBasePreview, Option<PlayerState>), RuleError> {
+    let mut simulation = source.fork();
+    let mut report = simulate_managed_base(&mut simulation, package, eligibility, office_slot, now)?;
+    if report.blocker.is_some() || report.steps.is_empty() {
+        return Ok((report, None));
+    }
+    if report.validated_steps != report.steps.len() {
+        return Err(RuleError::internal("Managed base simulation did not validate every phase"));
+    }
+    let mut staged = source.fork();
+    for room in ["MEETING", "HIRE"] {
+        let Some(last) = report.steps.iter().rfind(|step| step.room == room) else {
+            continue;
+        };
+        if let Err(reason) = stage_managed_room(source, &mut simulation, &mut staged, last)? {
+            report.blocker = Some(reason);
+            return Ok((report, None));
+        }
+    }
+    Ok((report, Some(staged)))
+}
+
+fn stage_managed_room(
+    source: &PlayerState,
+    simulation: &mut PlayerState,
+    staged: &mut PlayerState,
+    step: &ManagedBaseSlotStep,
+) -> Result<Result<(), String>, RuleError> {
+    // PlayerState::get may decode lazy partitions; only read from a private fork.
+    let mut original = source.fork();
+    let room = step.room;
+    let slot = step.slot.as_str();
+    let slot_path = ["building", "roomSlots", slot];
+    let runtime_path = ["building", "rooms", room, slot];
+    let before = original.get(&slot_path);
+    let after = simulation.get(&slot_path);
+    let runtime_before = original.get(&runtime_path);
+    let runtime_after = simulation.get(&runtime_path);
+    let reject = || format!("{room} {slot} has incompatible or conflicting runtime data");
+    let Some((before, after)) = before.zip(after) else {
+        return Ok(Err(reject()));
+    };
+    if after["state"] != 2 || after["roomId"] != room || after["level"] != step.target_level {
+        return Ok(Err(reject()));
+    }
+    if before["roomId"] == "NONE" {
+        if before["state"] != 0
+            || before["level"] != 0
+            || !before["completeConstructTime"].as_i64().is_some_and(|time| time <= 0)
+            || !before["charInstIds"].as_array().is_some_and(Vec::is_empty)
+            || runtime_before.is_some()
+            || runtime_after.as_ref() != Some(&serde_json::json!({"state":1}))
+        {
+            return Ok(Err(reject()));
+        }
+        let Some(rooms) = original.get(&["building", "rooms"]) else {
+            return Ok(Err(reject()));
+        };
+        if !rooms.as_object().is_some_and(|types| types.values().all(|rows| {
+            rows.as_object().is_some_and(|rows| !rows.contains_key(slot))
+        })) {
+            return Ok(Err(reject()));
+        }
+        staged.set_i64(&["building", "rooms", room, slot, "state"], 1)?;
+        staged.set_value(&["building", "roomSlots", slot, "roomId"], Value::from(room))?;
+        staged.set_i64(&["building", "roomSlots", slot, "state"], 2)?;
+    } else if before["roomId"] != room || before["state"] != 2
+        || !runtime_before.as_ref().is_some_and(Value::is_object)
+        || runtime_before != runtime_after
+    {
+        return Ok(Err(reject()));
+    }
+    staged.set_i64(&["building", "roomSlots", slot, "level"], step.target_level)?;
+    let history_path = ["building", "maxLevelReached", room];
+    if ext_get(staged, &history_path).is_some_and(|value| !value.is_i64()) {
+        return Ok(Err(reject()));
+    }
+    touch_max_level(staged, room, step.target_level)?;
+    Ok(Ok(()))
+}
+
+fn simulate_managed_base(
+    draft: &mut PlayerState,
+    package: &Package,
+    eligibility: ManagedBasePreviewSource<'_>,
+    office_slot: Option<&str>,
+    now: i64,
+) -> Result<ManagedBasePreview, RuleError> {
     let mut report = ManagedBasePreview::default();
     let matches = match eligibility {
         ManagedBasePreviewSource::StoredManagedTemplate => {
@@ -51,7 +151,7 @@ pub fn preview_managed_base_office_and_meeting(
         report.blocker = Some("仅可预览对应此资源包的已核实托管满配档".into());
         return Ok(report);
     }
-    let occupied = slots(&mut draft);
+    let occupied = slots(draft);
     let Some(meeting) = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
         .and_then(|root| root.str("MeetingSlotId"))
     else {
@@ -120,9 +220,9 @@ pub fn preview_managed_base_office_and_meeting(
                     report.office_slot_choices = occupied.iter().filter_map(|(id, v)| {
                         (id != meeting && v["state"].as_i64() == Some(0)
                             && v["roomId"].as_str() == Some("NONE")
-                            && blueprint_allows(&mut draft, package, id, room)
-                            && !blueprint_allows(&mut draft, package, id, "MANUFACTURE")
-                            && !blueprint_allows(&mut draft, package, id, "TRADING"))
+                            && blueprint_allows(draft, package, id, room)
+                            && !blueprint_allows(draft, package, id, "MANUFACTURE")
+                            && !blueprint_allows(draft, package, id, "TRADING"))
                             .then_some(id.clone())
                     }).collect();
                     report.office_slot_choices.sort_unstable();
@@ -162,7 +262,7 @@ pub fn preview_managed_base_office_and_meeting(
                 return Ok(report);
             }
         };
-        if !blueprint_allows(&mut draft, package, slot, room)
+        if !blueprint_allows(draft, package, slot, room)
             || level == 0 && !occupied.get(slot).is_some_and(|v| v["state"] == 0 && v["roomId"] == "NONE")
             || !existing.is_empty() && level < 1
         {
@@ -212,17 +312,17 @@ pub fn preview_managed_base_office_and_meeting(
         draft.set_i64(&labor_path, labor)?;
         let start = now.saturating_sub(step.ordinary_cost.time.max(1));
         let reject = if step.target_level == 1 {
-            let result = build_room(&mut draft, Some(package), &step.slot, step.room, start)?;
+            let result = build_room(draft, Some(package), &step.slot, step.room, start)?;
             (!result.built).then(|| format!("{:?}", result.reject))
         } else {
-            let result = upgrade_room(&mut draft, Some(package), start, &step.slot, step.target_level)?;
+            let result = upgrade_room(draft, Some(package), start, &step.slot, step.target_level)?;
             (!result.upgraded).then(|| format!("{:?}", result.reject))
         };
         if let Some(reason) = reject {
             report.blocker = Some(format!("{} Lv.{}: {reason}", step.room, step.target_level));
             return Ok(report);
         }
-        if complete_upgrade_room_targeted(&mut draft, Some(package), &step.slot, step.target_level, now)?
+        if complete_upgrade_room_targeted(draft, Some(package), &step.slot, step.target_level, now)?
             .completed.len() != 1
         {
             report.blocker = Some(format!("{} cannot be completed with the normal construction rule", step.room));
