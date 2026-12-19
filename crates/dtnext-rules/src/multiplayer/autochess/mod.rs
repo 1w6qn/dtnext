@@ -18,6 +18,9 @@ pub mod shop;
 mod titles;
 mod training;
 
+#[cfg(any(test, feature = "stronghold-npc-lab"))]
+pub mod npc_battle;
+
 pub use data::AutoChessData;
 pub use legacy::{claim_milestones, LegacyMilestoneClaim};
 pub(crate) use legacy::confirm_missions as confirm_legacy_missions;
