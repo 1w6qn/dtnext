@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
+mod activity_completion;
 mod advanced_completion;
 mod base;
 mod base_entitlements;
@@ -340,6 +341,7 @@ fn maxed_seed(package: &Package, shop: Option<&crate::ShopTables>, now: i64) -> 
     collections::seed_standard_entitlements(&mut state, package, now)?;
     story_completion::seed(&mut state, package, now)?;
     standard_completion::seed(&mut state, package, shop, now)?;
+    activity_completion::seed(&mut state, package, now)?;
     medal_seed::seed(&mut state, package, now)?;
     Ok(state)
 }
