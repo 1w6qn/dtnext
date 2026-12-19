@@ -538,6 +538,32 @@ pub(crate) fn settle_template_collection_archives(
     Ok(())
 }
 
+/// An existing unlocked archive may qualify for its ordinary rewards without
+/// buying story fragments, changing read counters, or opening a closed group.
+pub(crate) fn settle_open_archive_rewards(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> Result<(usize, usize), RuleError> {
+    let ids = state.object_keys(&["storyreview", "groups"]).unwrap_or_default();
+    let mut groups = 0;
+    let mut trials_claimed = 0;
+    for id in ids {
+        if !reward_group(state, Some(package), now, &id)?.is_empty() {
+            groups += 1;
+        }
+        let Some(trials) = trial_group(package, &id).and_then(|row| row.list("RewardList")) else {
+            continue;
+        };
+        let configured: Vec<_> = trials.records().filter_map(|row| row.str("TrialRewardId"))
+            .map(str::to_owned).collect();
+        let claimed = |current: &mut PlayerState| current.get(&["storyreview", "groups", &id, "trailRewards"])
+            .and_then(|value| value.as_array().map(Vec::len)).unwrap_or(0);
+        let before = claimed(state);
+        trail_reward(state, Some(package), now, &id, &configured)?;
+        trials_claimed += claimed(state).saturating_sub(before);
+    }
+    Ok((groups, trials_claimed))
+}
+
 pub(crate) fn read_template_archive_once(
     state: &mut PlayerState, package: &Package, now: i64, group_id: &str, story_id: &str,
 ) -> Result<(), RuleError> {

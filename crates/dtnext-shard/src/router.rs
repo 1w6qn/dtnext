@@ -145,6 +145,12 @@ pub enum ControlRequest {
         edit: dtnext_ops::squad::EditSquad,
         reply: oneshot::Sender<dtnext_ops::squad::EditResult>,
     },
+    EarnedProgress {
+        uid: String,
+        now: i64,
+        input: Option<dtnext_ops::earned_progress::Claim>,
+        reply: oneshot::Sender<dtnext_ops::earned_progress::Result>,
+    },
     EditBuildingRoom {
         uid: String,
         now: i64,

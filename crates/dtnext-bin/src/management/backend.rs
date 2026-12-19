@@ -272,6 +272,19 @@ impl Backend for RouterBackend {
         Ok(view)
     }
 
+    async fn earned_progress(
+        &self, uid: &str, now: i64, input: Option<dtnext_ops::earned_progress::Claim>,
+    ) -> dtnext_ops::earned_progress::Result {
+        use dtnext_ops::earned_progress::Error;
+        // Same DesktopHost and selected local player gate as maintenance edits.
+        if !self.local_round_editor || uid != "1" {
+            return Err(Error::Unavailable);
+        }
+        control(self.controls.handle_for(uid), |reply| ControlRequest::EarnedProgress {
+            uid: uid.to_owned(), now, input, reply,
+        }).await.map_err(|_| Error::Unavailable)?
+    }
+
     async fn edit_building_room(
         &self, uid: &str, now: i64, edit: dtnext_ops::building_room::EditRoom,
     ) -> dtnext_ops::building_room::EditResult {

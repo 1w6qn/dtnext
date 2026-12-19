@@ -49,6 +49,7 @@ pub const OP_OPERATOR_DEMOLISH_ROOM: u16 = 384;
 pub const OP_OPERATOR_STRONGHOLD_SAVE: u16 = 385;
 /// 首次初始化可玩角色。
 pub const OP_NEW_ROLE_SYNC: u16 = 386;
+pub const OP_OPERATOR_EARNED_PROGRESS: u16 = 387;
 
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;
 

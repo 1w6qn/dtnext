@@ -351,6 +351,36 @@ async fn route<B: Backend>(
                     .map_err(ApiError::invalid_param)?;
                 Ok(json_ok(rid, json!({"saved": true})))
             }
+            ("players", uid, "progress") if d == "earned" => {
+                use dtnext_ops::earned_progress::Error;
+                let (caller, input) = if method == Method::GET {
+                    (require_read(state, &headers)?, None)
+                } else {
+                    only_post(&method)?;
+                    let caller = require_write(state, &headers)?;
+                    let claim = dtnext_json::from_slice(&body)
+                        .map_err(|_| ApiError::invalid_param("需要提交预览返回的存档版本"))?;
+                    (caller, Some(claim))
+                };
+                if !state.local_listener || (!caller.bearer && !caller.session.is_some_and(|s| s.role == Role::Operator)) {
+                    return Err(ApiError::new(
+                        StatusCode::FORBIDDEN, "ADMIN_EARNED_LOCAL_ONLY", "仅本机管理员可结算已达成进度",
+                    ));
+                }
+                let result = timed(state.ctx.backend.earned_progress(
+                    uid, state.ctx.clock.server_time_seconds(), input,
+                )).await?.map_err(|err| match err {
+                    Error::Missing => ApiError::not_found("当前本机玩家不存在"),
+                    Error::Conflict => ApiError::new(
+                        StatusCode::CONFLICT, "ADMIN_EARNED_STALE", "存档已更新，请重新预览",
+                    ),
+                    Error::Unavailable => ApiError::new(
+                        StatusCode::SERVICE_UNAVAILABLE, "ADMIN_EARNED_UNAVAILABLE",
+                        "未能确认结算，请先读取存档结果，不要重复提交",
+                    ),
+                })?;
+                Ok(json_ok(rid, result))
+            }
             ("players", uid, "squads") => {
                 use dtnext_ops::squad::EditError;
                 only_post(&method)?;

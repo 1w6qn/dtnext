@@ -36,6 +36,7 @@ pub mod mail;
 pub mod social;
 pub mod social_events;
 mod version_test_save;
+pub mod earned_progress;
 pub mod sync_refresh;
 pub use sync_refresh::{refresh_sync, SyncRefresh};
 pub mod system_push;

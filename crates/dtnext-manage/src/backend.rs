@@ -156,6 +156,13 @@ pub trait Backend: Send + Sync {
         edit: dtnext_ops::squad::EditSquad,
     ) -> dtnext_ops::squad::EditResult;
 
+    async fn earned_progress(
+        &self, uid: &str, now: i64, input: Option<dtnext_ops::earned_progress::Claim>,
+    ) -> dtnext_ops::earned_progress::Result {
+        let _ = (uid, now, input);
+        Err(dtnext_ops::earned_progress::Error::Unavailable)
+    }
+
     async fn edit_building_room(
         &self, uid: &str, now: i64, edit: dtnext_ops::building_room::EditRoom,
     ) -> dtnext_ops::building_room::EditResult {

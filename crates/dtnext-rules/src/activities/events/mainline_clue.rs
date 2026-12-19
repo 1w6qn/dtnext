@@ -340,30 +340,44 @@ pub(crate) fn settle_authored_template(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    let Some(data) = config(package) else {
-        return Ok(());
-    };
     let notices = crate::system_push::RequestNotices::capture(state);
-    refresh(state, package)?;
-    if !terminal_unlocked(state) {
-        return Ok(());
-    }
+    settle_eligible_clues(state, package, now)?;
+    // These are the seed's own historical notices, not a player's new events.
+    notices.take(state)?;
+    Ok(())
+}
+
+/// Claim only legitimately available clues through their ordinary commands.
+pub(crate) fn settle_eligible_clues(
+    state: &mut PlayerState, package: &Package, now: i64,
+) -> Result<(usize, usize), RuleError> {
+    let Some(data) = config(package) else { return Ok((0, 0)); };
+    let mut staged = state.fork();
+    let before_unlocks = unlocked_clue_count(&mut staged);
+    refresh(&mut staged, package)?;
+    if !terminal_unlocked(&mut staged) { return Ok((0, 0)); }
 
     let eligible: Vec<_> = clues(data)
         .filter_map(|row| row.str("ClueId"))
-        .filter(|id| state.get_i64(&["mainline", "clue", "state", id]) == Some(CLUE_LOCK))
+        .filter(|id| staged.get_i64(&["mainline", "clue", "state", id]) == Some(CLUE_LOCK))
         .collect();
     for id in eligible {
-        unlock_mainline_clue(state, package, id)?;
+        unlock_mainline_clue(&mut staged, package, id)?;
     }
     let rewards: Vec<_> = data.list("ClueRewardData").into_iter()
         .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
         .filter_map(|row| row.str("ClueRecordId").map(str::to_owned))
         .collect();
-    claim_mainline_clue_rewards(state, package, now, &rewards)?;
-    // These are the seed's own historical notices, not a player's new events.
-    notices.take(state)?;
-    Ok(())
+    let pending: Vec<_> = rewards.into_iter().filter(|id| {
+        staged.get_i64(&["mainline", "clue", "reward", id]).unwrap_or(0) == 0
+    }).collect();
+    claim_mainline_clue_rewards(&mut staged, package, now, &pending)?;
+    let claims = pending.into_iter().filter(|id| {
+        staged.get_i64(&["mainline", "clue", "reward", id]) == Some(1)
+    }).count();
+    let unlocks = unlocked_clue_count(&mut staged).saturating_sub(before_unlocks).max(0) as usize;
+    if unlocks > 0 || claims > 0 { *state = staged; }
+    Ok((unlocks, claims))
 }
 
 /// 当前已解锁线索数（供响应/调试复用）。

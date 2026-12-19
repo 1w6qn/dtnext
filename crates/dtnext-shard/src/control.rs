@@ -77,6 +77,11 @@ impl ShardWorker {
             ControlRequest::EditSquad { uid, now, squad_id, edit, reply } => {
                 let _ = reply.send(self.control_edit_squad(&uid, now, squad_id, edit));
             }
+            ControlRequest::EarnedProgress { uid, now, input, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_earned_progress(&uid, now, input));
+                }
+            }
             ControlRequest::EditBuildingRoom { uid, now, edit, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.control_edit_building_room(&uid, now, edit));

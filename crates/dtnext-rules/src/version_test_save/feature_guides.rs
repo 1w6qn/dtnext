@@ -147,6 +147,11 @@ fn eligible(row: &Record<'_>, id: &str, package: &Package, capabilities: &Capabi
 /// Invoke ordinary story completion, including its configured rewards and
 /// prerequisite checks. This is seed-time data, not a sync or UI override.
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+    settle(state, package, now).map(drop)
+}
+
+/// Complete only permanent introductions whose ordinary prerequisites are met.
+pub(crate) fn settle(state: &mut PlayerState, package: &Package, now: i64) -> Result<usize, RuleError> {
     let capabilities = Capabilities::read(state, package);
     let mut pending = package.keys(story_review::STORY_TABLE, story_review::STORIES_CONTAINER)
         .unwrap_or_default().into_iter().filter(|id| {
@@ -155,19 +160,21 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
         }).collect::<Vec<_>>();
     pending.sort_unstable();
     let complete = |state: &mut PlayerState, id: &str| state.get_i64(&["status", "flags", id]).is_some_and(|flag| flag > 0);
+    let mut settled = 0;
     loop {
         let before = pending.len();
         let mut blocked = Vec::new();
         for id in pending {
             if !complete(state, &id) {
                 story_review::finish_story(state, Some(package), now, &id)?;
-                if !complete(state, &id) { blocked.push(id); }
+                if complete(state, &id) { settled += 1; }
+                else { blocked.push(id); }
             }
         }
         if blocked.is_empty() || blocked.len() == before { break; }
         pending = blocked;
     }
-    Ok(())
+    Ok(settled)
 }
 
 #[cfg(test)]

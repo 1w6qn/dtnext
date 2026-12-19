@@ -9,3 +9,4 @@ pub mod read_timing;
 pub mod squad;
 pub mod building_room;
 pub mod stronghold;
+pub mod earned_progress;
