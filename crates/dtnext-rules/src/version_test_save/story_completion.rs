@@ -34,6 +34,7 @@ pub(super) fn seed(
         for (group, id) in pending {
             if story_review::seed_authored_template_plot(state, package, now, group, id)? {
                 progress = true;
+                story_review::read_template_archive_once(state, package, now, group, id)?;
                 seeded_groups.insert(group);
             } else {
                 next.push((group, id));
@@ -47,6 +48,7 @@ pub(super) fn seed(
         // the claim. Unread archive flags are not rewritten as viewing records.
         story_review::reward_group(state, Some(package), now, group)?;
     }
+    story_review::settle_template_collection_archives(state, package, now)?;
     Ok(())
 }
 

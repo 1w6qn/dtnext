@@ -477,6 +477,80 @@ pub(crate) fn seed_authored_template_plot(
     Ok(added)
 }
 
+/// Reconcile archived collections only during full-template generation.
+/// Exchange real template currency and settle normal rewards without recording
+/// a battle or opening a closed archive.
+pub(crate) fn settle_template_collection_archives(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let mut ids = package.keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER).unwrap_or_default();
+    ids.sort_unstable();
+    for group_id in ids {
+        let Some(group) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &group_id) else {
+            continue;
+        };
+        if !is_story_collection(&group, package)
+            || !collection_archive_open(&group_id, &group, now)
+            || !review_exchange_available(state, package, &group_id, &group, now)
+        {
+            continue;
+        }
+        if let Some(stories) = group.list("InfoUnlockDatas") {
+            for row in stories.records() {
+                let Some(id) = row.str("StoryId").filter(|id| !id.is_empty()) else { continue; };
+                // Archived mini-activities advertise only StoryCanShow;
+                // the exchange itself is what makes the story enterable.
+                if row.i64("StoryCanShow") != Some(1) {
+                    continue;
+                }
+                let unlock = row.i64("UnLockType").and_then(|n| {
+                    package.enum_name(STORY_REVIEW_UNLOCK_ENUM, n)
+                });
+                match unlock {
+                    Some("USE_ITEM") => {
+                        let Some(cost) = coin_story(package, &group_id, id) else { continue; };
+                        if state.inventory_count(&cost.item_id) >= cost.count {
+                            unlock_story_by_coin(state, Some(package), now, id)?;
+                        }
+                        let mut review = review_value(state);
+                        if !story_is_unlocked(groups_mut(&mut review), &group_id, id) {
+                            continue;
+                        }
+                    }
+                    Some("BY_START_TIME" | "NOTHING") => {}
+                    // A historical battle-based unlock is not a coin exchange.
+                    _ => continue,
+                }
+                read_template_archive_once(state, package, now, &group_id, id)?;
+            }
+        }
+        reward_group(state, Some(package), now, &group_id)?;
+        if let Some(trials) = trial_group(package, &group_id)
+            .and_then(|row| row.list("RewardList"))
+        {
+            let ids: Vec<_> = trials.records().filter_map(|row| row.str("TrialRewardId"))
+                .map(str::to_owned).collect();
+            trail_reward(state, Some(package), now, &group_id, &ids)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read_template_archive_once(
+    state: &mut PlayerState, package: &Package, now: i64, group_id: &str, story_id: &str,
+) -> Result<(), RuleError> {
+    let already_read = state.get(&["storyreview", "groups", group_id, "stories"])
+        .as_ref().and_then(Value::as_array).is_some_and(|rows| rows.iter().any(|row| {
+            row["id"].as_str() == Some(story_id) && row["rc"].as_i64().is_some_and(|count| count > 0)
+        }));
+    if !already_read {
+        read_story(state, Some(package), now, story_id)?;
+    }
+    Ok(())
+}
+
 fn settle_story_medals(
     state: &mut PlayerState,
     package: &Package,
