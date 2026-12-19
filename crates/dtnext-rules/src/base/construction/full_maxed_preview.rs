@@ -234,11 +234,10 @@ pub fn prepare_managed_full_base(
             row["level"].as_i64(), row["suggestedLevel"].as_i64(),
         ) else { continue };
         let natural = row["awaitNaturalCompletion"] == true;
-        let busy = row["requiresProductionCoordination"] == true;
-        if natural || busy {
+        if natural {
             deferred.push(json!({"slot":slot,"roomId":room,"currentLevel":level,
                 "targetLevel":if natural { room_max_level(package, room).max(level) } else { target },
-                "reason":if natural { "await_natural_completion" } else { "preserve_running_production_or_trade" }}));
+                "reason":"await_natural_completion"}));
         } else if target > level {
             todo.push((slot.to_owned(), room.to_owned(), level, target, level, None));
         }
@@ -297,6 +296,12 @@ pub fn prepare_managed_full_base(
             if !project_prepared_room(&mut proposed, &mut scratch, package, slot, room, *level, next)? {
                 *blocked = Some("incompatible_or_busy_room_runtime".into());
                 continue;
+            }
+            if *level > 0 && matches!(room.as_str(), "MANUFACTURE" | "TRADING") {
+                if let Some(reason) = verify_busy_room_continuity(&staged, &proposed, package, room, slot)? {
+                    *blocked = Some(reason.into());
+                    continue;
+                }
             }
             staged = proposed;
             free = power_after;
@@ -372,7 +377,11 @@ fn project_prepared_room(
         {
             return Ok(false);
         }
-        if room == "TRAINING" { empty_training_runtime() } else { json!({"state":1}) }
+        match room {
+            "TRAINING" => empty_training_runtime(),
+            "TRADING" => json!({"state":1,"strategy":"O_GOLD"}),
+            _ => json!({"state":1}),
+        }
     } else {
         let Some(old) = old.filter(Value::is_object) else { return Ok(false) };
         if before["state"] != 2 || before["level"] != previous || before["roomId"] != room {
@@ -398,4 +407,69 @@ fn project_prepared_room(
     }
     candidate.set_i64(&["building","roomSlots",slot,"level"],level)?;
     Ok(true)
+}
+
+/// Before changing an existing live room's phase, validate the pending operation
+/// using the production clock on two throwaway forks. No projected queue is
+/// persisted, and the scope is the named room and its already-running item.
+fn verify_busy_room_continuity(
+    original: &PlayerState, proposed: &PlayerState, package: &Package, room: &str, slot: &str,
+) -> Result<Option<&'static str>, RuleError> {
+    let mut before = original.fork();
+    let mut after = proposed.fork();
+    let path = ["building","rooms",room,slot];
+    let Some(initial) = before.get(&path) else { return Ok(Some("production_runtime_missing")); };
+    let manufacture = room == "MANUFACTURE";
+    let active = if manufacture {
+        initial["formulaId"].as_str().is_some_and(|v| !v.is_empty())
+            && (initial["remainSolutionCnt"].as_i64().unwrap_or(0) > 0
+                || initial["outputSolutionCnt"].as_i64().unwrap_or(0) > 0)
+    } else {
+        initial["next"].as_object().is_some_and(|v| !v.is_empty())
+            || initial["stock"].as_array().is_some_and(|v| !v.is_empty())
+    };
+    if !active { return Ok(None); }
+    let Some(clock) = crate::accrue::building_clock(&mut before) else {
+        return Ok(Some("production_clock_missing"));
+    };
+    let Some(finish) = initial["completeWorkTime"].as_i64()
+        .filter(|ts| *ts > clock && ts.saturating_sub(clock) <= 86_400)
+    else { return Ok(Some("await_natural_production_boundary")); };
+    let same_context = |a: &mut PlayerState, b: &mut PlayerState| {
+        [["building","chars"].as_slice(),["inventory"].as_slice(),["status"].as_slice()]
+            .into_iter().all(|path| a.get(path)==b.get(path))
+    };
+    let stock = initial["stock"].as_array().cloned();
+    let output = initial["outputSolutionCnt"].as_i64();
+    for when in [finish-1,finish,finish+1,finish+1] {
+        crate::accrue::accrue_building_outputs_to(&mut before, Some(package), when)?;
+        crate::accrue::accrue_building_outputs_to(&mut after, Some(package), when)?;
+        let Some(a) = before.get(&path) else { return Ok(Some("production_runtime_missing")); };
+        let Some(mut b) = after.get(&path) else { return Ok(Some("production_runtime_missing")); };
+        if !same_context(&mut before, &mut after) { return Ok(Some("production_context_changed")); }
+        let derived = if manufacture { "capacity" } else { "stockLimit" };
+        if a.get(derived).is_some() && b.get(derived).is_some() { b[derived]=a[derived].clone(); }
+        if manufacture {
+            let Some(expected)=output.and_then(|count|count.checked_add(i64::from(when>=finish)))
+            else { return Ok(Some("manufacture_count_unknown")); };
+            if a["outputSolutionCnt"]!=expected || a!=b {
+                return Ok(Some("manufacture_completion_changed"));
+            }
+        } else {
+            let Some(initial_stock)=stock.as_ref() else { return Ok(Some("trade_stock_unknown")); };
+            let Some(a_stock)=a["stock"].as_array() else { return Ok(Some("trade_stock_unknown")); };
+            if a_stock.len()!=initial_stock.len()+usize::from(when>=finish)
+                || !a_stock.starts_with(initial_stock) || a["stock"]!=b["stock"] {
+                return Ok(Some("pending_trade_completion_changed"));
+            }
+            // Only after the original order has settled may the following
+            // newly-started order use its new-level duration or payload.
+            if when>=finish { b["next"]=a["next"].clone(); }
+            if a!=b { return Ok(Some("pending_trade_runtime_changed")); }
+        }
+        if a["completeWorkTime"]!=finish {
+            return Ok(Some("production_watcher_changed"));
+        }
+    }
+    Ok(None)
 }
