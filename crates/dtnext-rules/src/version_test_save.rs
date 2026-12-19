@@ -411,6 +411,7 @@ pub fn complete_version_test_save(
     rogue::complete_roguelike(state, package, now)?;
     collections::complete_collections(state, package, now)?;
     progress::complete_stories(state, package, now)?;
+    crate::construction::repair_empty_training_room(state)?;
     Ok(())
 }
 
