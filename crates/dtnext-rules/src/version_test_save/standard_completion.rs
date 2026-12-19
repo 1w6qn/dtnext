@@ -150,11 +150,10 @@ fn settle_standard_missions(
                         groups.insert(meta.mission_group.clone());
                     }
                 }
-                if initialize_counters
-                    && let Some(meta) = &meta
-                    && counter_window_open(package, meta, now)
-                {
-                    seed_private_counter(state, package, meta, now)?;
+                if initialize_counters {
+                    if let Some(meta) = meta.as_ref().filter(|meta| counter_window_open(package, meta, now)) {
+                        seed_private_counter(state, package, meta, now)?;
+                    }
                 }
                 let ready = state.get_i64(&[scope[0], scope[1], scope[2], scope[3], "state"])
                     == Some(MISSION_STATE_ACTIVE)
