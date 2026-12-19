@@ -151,7 +151,10 @@ fn settle_standard_missions(
                     }
                 }
                 if initialize_counters {
-                    if let Some(meta) = meta.as_ref().filter(|meta| counter_window_open(package, meta, now)) {
+                    if let Some(meta) = meta
+                        .as_ref()
+                        .filter(|meta| counter_window_open(package, meta, now))
+                    {
                         seed_private_counter(state, package, meta, now)?;
                     }
                 }
@@ -435,7 +438,29 @@ fn seed_private_counter(
     // native refresh path. Do not infer a companion purchase, reward, replay,
     // assist visit, troop load-out, or other record from the presence of a task.
     let branch = meta.param.first().map(String::as_str).unwrap_or("");
+    let periodic = matches!(meta.ty.as_str(), "DAILY" | "WEEKLY");
     let local_counter = match (meta.template.as_str(), branch) {
+        // The seeded save already has canonical main stage ranks. This
+        // proves a one-clear task, but not a repeat-play count.
+        ("CompleteMainStage", _) if meta.ty == "MAIN" && target_of(meta) == 1 => {
+            meta.param.get(1).is_some_and(|id| {
+                use dtnext_rules_core::stage::{COMPLETE_STATE, STAGE_TABLE, STAGES_CONTAINER};
+                id.starts_with("main_")
+                    && package.record(STAGE_TABLE, STAGES_CONTAINER, id).is_some()
+                    && state
+                        .get_i64(&["dungeon", "stages", id, "state"])
+                        .unwrap_or(0)
+                        >= COMPLETE_STATE
+            })
+        }
+        // Their native periodic claim consults the ordinary mission vector,
+        // not a battle record, a friend row, or a purchase receipt. This is
+        // not also a seed for any of those separate domains.
+        ("CompleteStageAnyType" | "EnemyKillInAnyStage" | "StageWithAssistChar", _) => periodic,
+        ("StageWithEnemyKill", _) => periodic && meta.param.len() == 2,
+        ("VisitBuilding", "0")
+        | ("BuyShopItem", "0" | "1" | "3")
+        | ("ReceiveSocialPoint", "0" | "1") => periodic,
         ("ManufactureItem", "0" | "2") | ("DeliveryOrder" | "WorkshopSynthesis", "0") => meta
             .param
             .get(2)
