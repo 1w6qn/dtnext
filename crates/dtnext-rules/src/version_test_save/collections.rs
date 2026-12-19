@@ -58,7 +58,6 @@ fn complete_costumes(
 fn complete_furniture(
     state: &mut PlayerState,
     package: &Package,
-    now: i64,
 ) -> Result<(), RuleError> {
     let catalog = package
         .root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
@@ -76,10 +75,8 @@ fn complete_furniture(
         if !state.contains(&in_use) {
             state.set_i64(&in_use, 0)?;
         }
-        let timestamp = ["building", "solution", "furnitureTs", id];
-        if !state.contains(&timestamp) {
-            state.set_i64(&timestamp, now)?;
-        }
+        // Template ownership is not a timed purchase or activity receipt.
+        // Normal acquisitions remain the source of furnitureTs for medals.
     }
     Ok(())
 }
@@ -198,7 +195,7 @@ pub(super) fn seed_standard_entitlements(
     let owned = characters.as_object().into_iter().flat_map(|rows| rows.values())
         .filter_map(|character| character.get("charId")?.as_str()).collect();
     complete_costumes(state, package, now, &owned)?;
-    complete_furniture(state, package, now)?;
+    complete_furniture(state, package)?;
     seed_enemy_handbook(state, package)?;
     complete_display(state, package, now)
 }
