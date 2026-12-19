@@ -46,8 +46,9 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     missions::refresh_firework_missions(&mut draft, package, now)?;
     missions::refresh_act46side_missions(&mut draft, package, now)?;
 
-    settle_standard_missions(&mut draft, package, now)?;
+    settle_standard_missions(&mut draft, package, now, false)?;
     run_needed_public_recruitments(&mut draft, package, now)?;
+    settle_standard_missions(&mut draft, package, now, true)?;
     settle_welcome_milestones(&mut draft, package, now)?;
     settle_open_activity_missions(&mut draft, package, now)?;
 
@@ -127,6 +128,7 @@ fn settle_standard_missions(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
+    initialize_counters: bool,
 ) -> Result<(), RuleError> {
     const BUCKETS: &[&str] = &[
         "GUIDE", "GUIDE_V3", "MAIN", "SUB", "DAILY", "WEEKLY", "RETRO",
@@ -147,6 +149,12 @@ fn settle_standard_missions(
                     if !meta.mission_group.is_empty() {
                         groups.insert(meta.mission_group.clone());
                     }
+                }
+                if initialize_counters
+                    && let Some(meta) = &meta
+                    && counter_window_open(package, meta, now)
+                {
+                    seed_private_counter(state, package, meta, now)?;
                 }
                 let ready = state.get_i64(&[scope[0], scope[1], scope[2], scope[3], "state"])
                     == Some(MISSION_STATE_ACTIVE)
@@ -254,6 +262,7 @@ fn settle_open_activity_missions(
         for _ in 0..=definitions.len() {
             let mut changed = false;
             for meta in &definitions {
+                seed_private_counter(state, package, meta, now)?;
                 if state.get_i64(&["mission", "missions", &meta.ty, &meta.id, "state"])
                     != Some(MISSION_STATE_ACTIVE)
                     || !progress_full(state, meta)
@@ -389,7 +398,96 @@ fn run_needed_public_recruitments(
             *state = recruit;
             count += 1;
         }
-        settle_standard_missions(state, package, now)?;
+        settle_standard_missions(state, package, now, false)?;
+    }
+    Ok(())
+}
+
+fn counter_window_open(
+    package: &Package,
+    meta: &dtnext_rules_core::mission::MissionDef,
+    now: i64,
+) -> bool {
+    use dtnext_rules_core::mission::daily_mission_group;
+    let group = &meta.mission_group;
+    match meta.ty.as_str() {
+        "DAILY" => {
+            !group.is_empty()
+                && group == &daily_mission_group(package, now)
+                && load_group(package, group).is_some_and(|row| row.is_open(now))
+        }
+        "WEEKLY" | "GUIDE" | "MAIN" | "SUB" | "RETRO" => {
+            group.is_empty() || load_group(package, group).is_some_and(|row| row.is_open(now))
+        }
+        // Activity windows are resolved by the edition-specific caller.
+        _ => false,
+    }
+}
+
+fn seed_private_counter(
+    state: &mut PlayerState,
+    package: &Package,
+    meta: &dtnext_rules_core::mission::MissionDef,
+    now: i64,
+) -> Result<(), RuleError> {
+    use dtnext_rules_core::mission::{MissionTarget, conditions_met, set_node, target_of};
+
+    // These local, single-number counters retain their saved value on the
+    // native refresh path. Do not infer a companion purchase, reward, replay,
+    // assist visit, troop load-out, or other record from the presence of a task.
+    let branch = meta.param.first().map(String::as_str).unwrap_or("");
+    let local_counter = match (meta.template.as_str(), branch) {
+        ("ManufactureItem", "0" | "2") | ("DeliveryOrder" | "WorkshopSynthesis", "0") => meta
+            .param
+            .get(2)
+            .is_some_and(|item| !item.trim().is_empty()),
+        ("ManufactureItem" | "DeliveryOrder", "1")
+        | (
+            "RecoverCharBaseAp"
+            | "GainIntimacy"
+            | "ChangeSquadName"
+            | "EditBusinessCard"
+            | "SetBuildingAssist"
+            | "BoostPotential"
+            | "UpgradeSkill"
+            | "UpgradeSpecialization"
+            | "UpgradeChar"
+            | "EvolveChar",
+            "0",
+        )
+        | ("AccelerateOrder" | "WorkshopExBonus" | "CostAp", _) => true,
+        _ => false,
+    };
+    if !local_counter
+        || (meta.count_end_ts > 0 && now > meta.count_end_ts)
+        || !conditions_met(state, package, meta)
+    {
+        return Ok(());
+    }
+    if state.get_i64(&["mission", "missions", &meta.ty, &meta.id, "state"])
+        != Some(MISSION_STATE_ACTIVE)
+    {
+        return Ok(());
+    }
+    let Some(progress) = state.get(&["mission", "missions", &meta.ty, &meta.id, "progress"]) else {
+        return Ok(());
+    };
+    let Some([row]) = progress.as_array().map(Vec::as_slice) else {
+        return Ok(());
+    };
+    let Some(target) = row.get("target").and_then(Value::as_i64) else {
+        return Ok(());
+    };
+    if target <= 0 || target != target_of(meta) {
+        return Ok(());
+    }
+    let required = MissionTarget::new(meta, target).required();
+    if row
+        .get("value")
+        .and_then(Value::as_i64)
+        .is_some_and(|value| value >= 0 && value < required)
+    {
+        set_node(state, meta, MISSION_STATE_ACTIVE, target, required)?;
     }
     Ok(())
 }
