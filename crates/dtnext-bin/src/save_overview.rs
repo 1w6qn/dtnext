@@ -340,6 +340,59 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
     Ok(())
 }
 
+// Report raw standard-partition progress for this in-memory template, without
+// materializing a player database or producing a separate template file.
+fn template_progress(seed: &Value) -> Value {
+    let object_size = |pointer: &str| {
+        seed.pointer(pointer).and_then(Value::as_object).map(|rows| rows.len())
+    };
+    let states = |section: &Value, key: &str| {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        if let Some(rows) = section.as_object() {
+            for row in rows.values() {
+                let state = row[key].as_i64()
+                    .map(|n| n.to_string()).unwrap_or_else(|| "unspecified".to_owned());
+                *counts.entry(state).or_default() += 1;
+            }
+        }
+        counts
+    };
+    let mut missions = serde_json::Map::new();
+    if let Some(groups) = seed.pointer("/mission/missions").and_then(Value::as_object) {
+        for (kind, records) in groups {
+            missions.insert(kind.clone(), json!(states(records, "state")));
+        }
+    }
+    let welcome = seed.pointer("/openServerV3/checkIn/history").and_then(Value::as_array);
+    let medals = seed.pointer("/medal/medals").and_then(Value::as_object);
+    let positive_times = |key: &str| medals.map(|rows| rows.values()
+        .filter(|row| row[key].as_i64().is_some_and(|ts| ts > 0)).count());
+    let mut holograph = BTreeMap::new();
+    if let Some(seasons) = seed.pointer("/recalRune/seasons").and_then(Value::as_object) {
+        for (id, season) in seasons {
+            let records = season["stage"].as_object().into_iter()
+                .flat_map(|stages| stages.values()).filter_map(|stage| stage["record"].as_i64())
+                .filter(|record| *record > 0).collect::<Vec<_>>();
+            holograph.insert(id, records);
+        }
+    }
+    json!({
+        "partitions": seed.as_object().map(|root| root.keys().collect::<Vec<_>>()),
+        "roster": object_size("/troop/chars"),
+        "outfits": object_size("/skin/characterSkins"),
+        "furniture": object_size("/building/furniture"),
+        "enemyHandbook": object_size("/dexNav/enemy/enemies"),
+        "medalsEarned": positive_times("fts"),
+        "medalsRewardsSettled": positive_times("rts"),
+        "stageStates": states(&seed["dungeon"]["stages"], "state"),
+        "missionsByKindAndState": missions,
+        "welcomeSignInDays": welcome.map(|days| days.len()),
+        "welcomeSignInSettled": welcome.map(|days| days.iter().filter(|status| status.as_i64() == Some(0)).count()),
+        "campaignRecordedStages": object_size("/campaignsV2/instances"),
+        "holographPositiveRecords": holograph,
+    })
+}
+
 pub fn print_maxed_template(path: &Path) -> Result<()> {
     let package = dtnext_data::Package::open(path)?;
     let now = dtnext_config::clock::Clock::new(None).server_time_seconds();
@@ -356,6 +409,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     overview["journey"] = dtnext_rules::battle::journey::project(
         &seed["status"], Some(&seed["dungeon"]), Some(&seed["dnExt"]), None,
     );
+    overview["templateProgress"] = template_progress(&seed);
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
     overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], Some(&package));

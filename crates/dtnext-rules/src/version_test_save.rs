@@ -14,9 +14,11 @@ use crate::RuleError;
 mod advanced_completion;
 mod base;
 mod collections;
+mod medal_seed;
 mod modes;
 mod progress;
 mod standard_completion;
+mod story_completion;
 
 const MATERIAL_STOCK: i64 = 9_999;
 
@@ -324,7 +326,9 @@ fn maxed_seed(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
     modes::seed_standard_access(&mut state, package, now)?;
     advanced_completion::seed(&mut state, package, now)?;
     collections::seed_standard_entitlements(&mut state, package, now)?;
+    story_completion::seed(&mut state, package, now)?;
     standard_completion::seed(&mut state, package, now)?;
+    medal_seed::seed(&mut state, package, now)?;
     Ok(state)
 }
 
