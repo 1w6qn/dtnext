@@ -9,6 +9,65 @@ pub const MAX_STAR_FRIENDS: usize = 5;
 /// 旧包没有该字段时，保留既有的每日不同申请对象上限。
 const LEGACY_FRIEND_ADD_UID_LIMIT: usize = 100;
 
+/// An explicitly non-player loan roster for the local service's empty directory.
+#[derive(Default)]
+pub struct LocalQuestAssistCatalog {
+    pub display_limit: usize,
+    pub professions: BTreeMap<String, Vec<serde_json::Value>>,
+}
+
+pub const LOCAL_QUEST_ASSIST_PREFIX: &str = "dtnext-quest-assist:";
+
+pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssistCatalog {
+    use dtnext_rules_core::character::{
+        CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE,
+        assist_char_profession, initial_template_profile,
+    };
+    use dtnext_rules_core::tables::RARITY_ENUM;
+    use serde_json::{Map, Value, json};
+
+    let Some(package) = package else { return LocalQuestAssistCatalog::default(); };
+    let display_limit = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+        .and_then(|root| root.i64("MaxSquadAssistDisplayNum"))
+        .and_then(|limit| usize::try_from(limit).ok())
+        .unwrap_or(0);
+    if display_limit == 0 { return LocalQuestAssistCatalog::default(); }
+    let mut catalog = LocalQuestAssistCatalog { display_limit, professions: BTreeMap::new() };
+    let mut ids = package.keys(CHARACTER_TABLE, CHARS_CONTAINER).unwrap_or_default();
+    ids.sort_unstable();
+    for id in ids.into_iter().filter(|id| id.starts_with("char_")) {
+        let Some(definition) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else { continue; };
+        if definition.bool("IsNotObtainable") == Some(true)
+            || definition.i64("Rarity").and_then(|n| package.enum_name(RARITY_ENUM, n)) != Some("TIER_4")
+        {
+            continue;
+        }
+        let Some(level) = definition.list("Phases").and_then(|phases| phases.table(1))
+            .and_then(|phase| phase.i64("MaxLevel")).filter(|&level| level > 0) else { continue; };
+        let Some(profession) = assist_char_profession(package, &id) else { continue; };
+        // Keep these loans at the first promotion, with a normal initial skill
+        // and without a module. They are not copies of any player's build.
+        let grade = Map::from_iter([("evolvePhase".to_owned(), json!(1)), ("level".to_owned(), json!(level))]);
+        let Some(build) = initial_template_profile(package, &grade, &id, &id) else { continue; };
+        let Some(index) = build.get("defaultSkillIndex").and_then(Value::as_i64)
+            .filter(|&index| index >= 0) else { continue; };
+        let skin = build.get("skinId").cloned().unwrap_or(Value::Null);
+        let unit = json!({
+            "charId":id, "skinId":skin, "skills":build.get("skills"), "mainSkillLvl":1,
+            "skillIndex":index, "evolvePhase":1, "level":level, "favorPoint":0, "potentialRank":0,
+            "crisisRecord":{}, "crisisV2Record":{}, "currentEquip":null, "equip":build.get("equip"),
+        });
+        catalog.professions.entry(profession).or_default().push(json!({
+            "uid":format!("{LOCAL_QUEST_ASSIST_PREFIX}{id}"), "nickName":"DTNext 本机演练助战",
+            "nickNumber":"", "serverName":"", "level":1, "avatar":null, "secretary":id,
+            "secretarySkinId":skin, "secretarySkinSp":false, "lastOnlineTime":0,
+            "recentVisited":false, "isFriend":false, "isStarFriend":false, "canRequestFriend":false,
+            "assistSlotIndex":0, "assistCharList":[unit],
+        }));
+    }
+    catalog
+}
+
 pub fn friend_add_uid_limit(package: Option<&Package>) -> usize {
     use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
     const FIELD: &str = "FriendAddUidLimit";

@@ -66,14 +66,21 @@ pub(in crate::server) async fn resolve_battle_assist(
     use sha2::{Digest, Sha256};
 
     let identity = parse_native_assist(uid, friend)?;
-    let build = match load_assist_snapshot(state, now, &identity).await {
+    let local = identity.uid.starts_with(dtnext_rules::social::LOCAL_QUEST_ASSIST_PREFIX);
+    let offered = if local {
+        load_local_quest_assist(state, uid, &identity)
+    } else {
+        load_assist_snapshot(state, now, &identity).await
+    };
+    let build = match offered {
         Ok(offered) => dtnext_rules::battle::journey::BorrowedOperator::checked(&offered, &friend["assistChar"]),
         Err(reply) if reply.status() == StatusCode::BAD_REQUEST => None,
         Err(reply) => return Err(reply),
     };
     // Keep the original request fingerprint, including selected skills and modules.
     let request = serde_json::to_vec(friend).map_err(|_| bad_request())?;
-    let provider_uid = battle_provider_uid(friend);
+    // A system training loan is never a recipient of player social credit.
+    let provider_uid = if local { None } else { battle_provider_uid(friend) };
     let provider_is_friend = provider_uid
         .as_ref()
         .is_some_and(|provider| state.social().read(|social| social.has_friend(uid, provider)));
@@ -149,6 +156,23 @@ fn parse_native_assist<'a>(
         _ => return Err(bad_request()),
     };
     Ok(NativeAssistIdentity { uid: provider_uid, slot, char_id, template: current_tmpl })
+}
+
+fn load_local_quest_assist(
+    state: &ServerState,
+    uid: &str,
+    identity: &NativeAssistIdentity<'_>,
+) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+    if identity.slot != 0 || !identity.template.is_empty()
+        || identity.uid.strip_prefix(dtnext_rules::social::LOCAL_QUEST_ASSIST_PREFIX) != Some(identity.char_id)
+    {
+        return Err(bad_request());
+    }
+    let catalog = state.local_quest_assists(uid).ok_or_else(bad_request)?;
+    catalog.professions.values().flatten()
+        .find(|profile| profile["uid"].as_str() == Some(identity.uid))
+        .map(|profile| profile["assistCharList"][0].clone())
+        .ok_or_else(bad_request)
 }
 
 async fn load_assist_snapshot(

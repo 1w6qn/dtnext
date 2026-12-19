@@ -191,6 +191,20 @@ pub(super) async fn quest_list(
             list.push(profile);
         }
     }
+    if normal.is_empty() && stars.is_empty() {
+        if let Some(catalog) = state.local_quest_assists(uid) {
+            if let Some(offers) = catalog.professions.get(profession) {
+                let available: Vec<_> = offers.iter()
+                    .filter(|offer| slots(offer).next().is_some_and(|(_, base, _)| !excluded.contains(base)))
+                    .collect();
+                if !available.is_empty() {
+                    normal.extend(available.iter().cycle().skip(rotation % available.len())
+                        .take(available.len().min(catalog.display_limit))
+                        .map(|&profile| profile.clone()));
+                }
+            }
+        }
+    }
     let response = json_ok(
         dtnext_contract::response::quest_get_assist_list_body(
             &allow_ask.to_string().into_bytes(),

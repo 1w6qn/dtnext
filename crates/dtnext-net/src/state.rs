@@ -39,6 +39,7 @@ pub struct ServerState {
     router: Arc<ShardRouter>,
     social: SocialStore,
     pub(crate) assist_refresh: crate::server::assist::AssistRefresh,
+    local_quest_assists: dtnext_rules::social::LocalQuestAssistCatalog,
     capture: Arc<Capture>,
     pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,
@@ -76,6 +77,7 @@ impl ServerState {
             router,
             social,
             assist_refresh: Default::default(),
+            local_quest_assists: Default::default(),
             capture,
             external_pay: None,
             survey_urls: Default::default(),
@@ -91,6 +93,23 @@ impl ServerState {
             multiplay_client_logs: None,
             multiplay_v3: crate::multiplay_v3::Gateway::default(),
         }
+    }
+
+    pub fn with_local_quest_assists(
+        mut self,
+        catalog: dtnext_rules::social::LocalQuestAssistCatalog,
+    ) -> Self {
+        self.local_quest_assists = catalog;
+        self
+    }
+
+    pub(crate) fn local_quest_assists(&self, uid: &str) -> Option<&dtnext_rules::social::LocalQuestAssistCatalog> {
+        let catalog = &self.local_quest_assists;
+        if self.auth_mode != AuthMode::Single || catalog.display_limit == 0 {
+            return None;
+        }
+        let registered = self.registered_social_ids()?;
+        (registered.len() == 1 && registered[0] == uid).then_some(catalog)
     }
 
     pub fn with_user_accounts(

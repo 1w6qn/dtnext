@@ -746,6 +746,11 @@ async fn run_server() -> anyhow::Result<()> {
         .with_arkhub_pixel_review(cfg.arkhub_pixel_review_token_env.as_deref(), cfg.arkhub_pixel_public_origin.as_deref())?
         .with_multiplay_policy(cfg.multiplay_policy)
         .context("open configured multiplayer diagnostic directory")?
+    let state = if game_address.ip().is_loopback() && auth_mode == dtnext_net::AuthMode::Single && history.is_none() {
+        state.with_local_quest_assists(dtnext_rules::social::local_quest_assist_catalog(manage_package.as_deref()))
+    } else {
+        state
+    };
         .with_multiplay_outbox(cfg.log_dir.as_deref().map(|root| {
             std::path::Path::new(root).join("multiplay-outbox.redb")
         }).as_deref()).context("open multiplayer result outbox")?
