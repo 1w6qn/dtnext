@@ -116,6 +116,7 @@ impl ShardWorker {
             // Reconcile the same completed-room slots in its normal status delta.
             let project_friend_assist = if matches!(kind, AccountSync::Status) {
                 dtnext_rules::initialize_friend_assist_slots(state, package)?;
+                dtnext_rules::fill_managed_default_squad_names(state)?;
                 let contract = package
                     .and_then(|p| p.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
                     .and_then(|row| row.list("FriendAssistRarityLimit"))
