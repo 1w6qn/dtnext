@@ -382,6 +382,14 @@ pub fn grant(
             )?;
             Ok(())
         }
+        _ if is_consumable_type(item_type) => {
+            if qty == 0 {
+                return Ok(());
+            }
+            // This fallback has no expiry payload; dated grants use the
+            // existing source-specific entry points.
+            consumable::grant(state, item_id, qty, -1, consumable::GrantSource::General)
+        }
         _ => Resource::of(item_type, item_id, None).credit(state, qty).map(|_| ()),
     }
 }

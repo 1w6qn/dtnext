@@ -544,13 +544,9 @@ pub fn boost_potential(
     let mut prepared = state.fork();
     if record.str("ActivityPotentialItemId") == Some(item_id)
         && dtnext_rules_core::item::item_type_name(package, item_id).as_deref() == Some("ACTIVITY_POTENTIAL")
-        && prepared
-            .get_i64(&["consumable", item_id, "", "count"])
-            .unwrap_or(0)
-            >= count
+        && dtnext_rules_core::item::consumable::permanent_count(&mut prepared, item_id) >= count
     {
-        dtnext_rules_core::item::Resource::of("ACTIVITY_POTENTIAL", item_id, None)
-            .debit(&mut prepared, Some((package, now)), item_id, count)?;
+        dtnext_rules_core::item::consumable::debit_permanent(&mut prepared, item_id, count)?;
     } else if prepared.inventory_count(item_id) >= count {
         dtnext_rules_core::item::Resource::Inventory(item_id).debit(&mut prepared, Some((package, now)), item_id, count)?;
     } else {
@@ -563,12 +559,9 @@ pub fn boost_potential(
             if count > 0 {
                 dtnext_rules_core::item::Resource::Inventory(token).debit(&mut prepared, Some((package, now)), token, count)?;
             }
-            let count = prepared
-                .get_i64(&["consumable", token, "", "count"])
-                .unwrap_or(0);
+            let count = dtnext_rules_core::item::consumable::permanent_count(&mut prepared, token);
             if count > 0 {
-                dtnext_rules_core::item::Resource::of("ACTIVITY_POTENTIAL", token, None)
-                    .debit(&mut prepared, Some((package, now)), token, count)?;
+                dtnext_rules_core::item::consumable::debit_permanent(&mut prepared, token, count)?;
             }
         }
     }

@@ -309,6 +309,7 @@ pub use gacha::{
 };
 pub use grant::{grant_reward, grant_rewards};
 pub use dtnext_rules_core::item::{ap_regeneration_summary, refresh_ap_clock};
+pub use item::repair_legacy_empty_instances;
 pub use item::{check_use_item, grant_ap, use_item, use_items, UseItemOutcome, UseItemRequest};
 pub use pay::{
     confirm_order as pay_confirm_order, create_order as pay_create_order, gen_order_id,

@@ -178,3 +178,25 @@ pub(crate) fn auto_use_expired_ap(state: &mut PlayerState, package: &Package, no
 fn ap_supply_value(pkg: &Package, item_id: &str) -> Option<i64> {
     pkg.record(ITEM_TABLE, "ApSupplies", item_id)?.i64("Ap")
 }
+
+/// Repair the old count-only consumable grants before a normal full sync.
+pub fn repair_legacy_empty_instances(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+) -> Result<usize, RuleError> {
+    consumable::repair_legacy_empty_instances(state, |id| {
+        let Some(package) = package else { return false };
+        let Some(ty) = dtnext_rules_core::item::item_type_name(package, id) else { return false };
+        if !package.keys(ITEM_TABLE, "ItemTimeLimit")
+            .is_some_and(|items| items.iter().all(|item| item != id))
+        {
+            return false;
+        }
+        match ty.as_str() {
+            "ITEM_PACK" => dtnext_rules_core::item::pack_content(package, id, 1).is_ok(),
+            "AP_SUPPLY" => package.record(ITEM_TABLE, "ApSupplies", id)
+                .is_some_and(|item| item.bool("HasTs") == Some(false)),
+            _ => crate::economy::shop_items::verified_permanent_type(id) == Some(ty.as_str()),
+        }
+    })
+}

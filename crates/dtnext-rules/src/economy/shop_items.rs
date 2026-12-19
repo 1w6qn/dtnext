@@ -66,7 +66,7 @@ pub(crate) fn charge_consumable(
 
 /// 官服导入种子 databases/1.json 的 consumable 中，这些具体物品已有 ts=-1 实例。
 /// 不能把其它同类型物品、名字带 perm 的新物品或缺少 ItemTimeLimit 的物品推断为永久。
-fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
+pub(crate) fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
     Some(match item_id {
         "voucher_skin_2" => "VOUCHER_SKIN_V2",
         "randomMaterial_1"

@@ -621,11 +621,7 @@ fn grant_voucher_rewards(
         let current = if let Some(field) = status_field(&ty) {
             Some(state.get_i64(&["status", field]).unwrap_or(0))
         } else if is_consumable_type(&ty) {
-            Some(
-                state
-                    .get_i64(&["consumable", &id, "", "count"])
-                    .unwrap_or(0),
-            )
+            Some(dtnext_rules_core::item::consumable::permanent_count(state, &id))
         } else if ty == "FURN" {
             Some(
                 state
