@@ -1257,10 +1257,13 @@ impl Economy {
                 || scope.as_str() == Some("BOARD_ALL_CHESS")
                 || scope.as_i64() == Some(3);
             let downward = template == "count_threshold_downward";
+            let board_and_deck =
+                scope.as_str() == Some("BOARD_AND_DECK") || scope.as_i64() == Some(1);
+            // Regulation data encodes bench membership in the scope even when
+            // isActiveInDeck is false. Preserve legacy precedence for the flag.
             let include_bench = !(downward || golden)
-                && record["isActiveInDeck"].as_bool().unwrap_or_else(|| {
-                    scope.as_str() == Some("BOARD_AND_DECK") || scope.as_i64() == Some(1)
-                });
+                && ((!data.is_legacy() && board_and_deck)
+                    || record["isActiveInDeck"].as_bool().unwrap_or(board_and_deck));
             let counted = self.characters.values().filter(|unit| {
                 if !self.is_deployed(unit.inst_id)
                     && !(include_bench
