@@ -404,10 +404,15 @@ impl<'a> SeatBoard<'a> {
         Ok(next_offset)
     }
 
-    fn preparation<'b>(&'b self, characters: &'b [CharacterChess<'b>]) -> PreparationStatus<'b> {
+    fn preparation<'b>(
+        &'b self,
+        characters: &'b [CharacterChess<'b>],
+        legacy_season: bool,
+    ) -> PreparationStatus<'b> {
         let economy = &self.view["economy"];
         let special = special_goods(economy);
         let skill = &self.view["playerSkill"];
+        let free_refreshes = number(economy, "freeRefreshCnt") as i8;
         PreparationStatus {
             player_index: self.index,
             hp: number(self.view, "hp") as i16,
@@ -416,9 +421,15 @@ impl<'a> SeatBoard<'a> {
                 level: number(economy, "shopLevel") as u8,
                 coin: number(economy, "coin") as u8,
                 upgrade_price: number(economy, "upgradePrice") as u8,
-                refresh_price: number(economy, "refreshPrice") as u8,
+                // The Regulation button compares this cost directly to the balance;
+                // the separately displayed free count does not change that check.
+                refresh_price: if !legacy_season && free_refreshes > 0 {
+                    0
+                } else {
+                    number(economy, "refreshPrice") as u8
+                },
                 goods_type: u8::from(special),
-                free_refreshes: number(economy, "freeRefreshCnt") as i8,
+                free_refreshes,
                 special_refresh: special
                     || list(&economy["bondRefreshes"]).next().is_some()
                     || list(&economy["preferentialRefreshes"]).next().is_some(),
@@ -589,14 +600,14 @@ pub(super) fn battle_status(
 
     let board = SeatBoard::read(selected, observed as u8);
     let characters = board.characters();
-    let preparation = board.preparation(&characters);
+    let preparation = board.preparation(&characters, legacy_season);
     match kind {
         BattleProjection::OwnPreparation => {
             let own_board = SeatBoard::read(own_view, own as u8);
             let own_characters = own_board.characters();
             return Ok(frame(
                 codec::message_id::BATTLE_PREPARATION_STATUS_DN,
-                own_board.preparation(&own_characters).encode(legacy_season)?,
+                own_board.preparation(&own_characters, legacy_season).encode(legacy_season)?,
             ));
         }
         BattleProjection::Preparation => {
@@ -640,7 +651,7 @@ pub(super) fn battle_status(
             let body = PreparationStatus::encode_purchase_response(
                 id,
                 PurchaseResult::Success,
-                Some(&own_board.preparation(&own_characters)),
+                Some(&own_board.preparation(&own_characters, legacy_season)),
                 legacy_season,
             )?;
             return Ok(frame(codec::message_id::BATTLE_SHOP_BUY_DN, body));
@@ -839,7 +850,7 @@ pub(super) fn battle_status(
         .iter()
         .zip(&defender_characters)
         .chain(boss_boards.iter().zip(&boss_characters))
-        .map(|(board, characters)| board.preparation(characters))
+        .map(|(board, characters)| board.preparation(characters, legacy_season))
         .collect();
     if phase != ScenePhase::Loading
         && !preparations
@@ -932,11 +943,11 @@ fn solo_preparation_resume_projects_authoritative_coin() {
     let original = battle_status(&projection, BattleProjection::Phase, false).unwrap();
     let board = SeatBoard::read(&projection, 0);
     let characters = board.characters();
-    assert_eq!(board.preparation(&characters).store.coin, 10);
+    assert_eq!(board.preparation(&characters, false).store.coin, 10);
     projection["economy"]["coin"] = serde_json::json!(12);
     let board = SeatBoard::read(&projection, 0);
     let characters = board.characters();
-    assert_eq!(board.preparation(&characters).store.coin, 12);
+    assert_eq!(board.preparation(&characters, false).store.coin, 12);
     let edited = battle_status(&projection, BattleProjection::Phase, false).unwrap();
     assert_eq!(original.message_id, codec::message_id::BATTLE_CHANGE_STATUS_DN);
     assert_eq!(edited.message_id, original.message_id);
