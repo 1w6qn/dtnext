@@ -247,7 +247,7 @@ struct SeatBoard<'a> {
     bonds: Vec<ChessBond>,
     effect_enemies: Vec<EffectEnemy<'a>>,
     directive_slots: Vec<PreparationSlot<'a>>,
-    effect_progress: Option<EffectProgress<'a>>,
+    effect_progress: Vec<EffectProgress<'a>>,
     battle_effects: Vec<SpecialEffect<'a>>,
 }
 
@@ -309,7 +309,7 @@ impl<'a> SeatBoard<'a> {
                 coin: number(bounty, "coin") as u8,
             })
             .collect();
-        let effect_progress = (|| {
+        let directive_progress = (|| {
             let current = view.get("effectProgress")?;
             let tag = current["tag"].as_str().filter(|tag| *tag == "value_target")?;
             let used = i32::try_from(current["used"].as_i64()?).ok()?;
@@ -326,6 +326,18 @@ impl<'a> SeatBoard<'a> {
                 values: vec![used, limit],
             })
         })();
+        let effect_progress = directive_progress.into_iter()
+            .chain(list(&view["roundRefreshGarrisonProgress"]).filter_map(|progress| {
+                let instance_id = i32::try_from(progress["instanceId"].as_i64()?).ok()?;
+                let tag = progress["tag"].as_str().filter(|tag| *tag == "single")?;
+                let count = i32::try_from(progress["count"].as_i64()?).ok()?;
+                (instance_id >= 0 && count >= 0).then(|| EffectProgress {
+                    instance_id,
+                    instance_type: 2, // Native GARRISON tooltip, not the directive HUD.
+                    tag,
+                    values: vec![count],
+                })
+            })).collect();
         let battle_effects = list(&view["battleSpecialEffects"])
             .map(|value| SpecialEffect {
                 id: string(value, "effectId"),
@@ -446,7 +458,7 @@ impl<'a> SeatBoard<'a> {
                 options: &self.directive_slots,
                 id: string(&self.view["selfChoice"], "id"),
             }),
-            effect_progress: self.effect_progress.as_slice(),
+            effect_progress: &self.effect_progress,
             effects: &self.battle_effects,
             coin_cost: number(self.view, "roundCoinCost").clamp(0, i64::from(u8::MAX)) as u8,
             player_skill: PlayerSkill {
@@ -962,4 +974,26 @@ fn solo_preparation_resume_projects_authoritative_coin() {
             .filter(|(a,b)| a != b).collect::<Vec<_>>(),
         [(10,12)],
     );
+}
+
+#[cfg(test)]
+#[test]
+fn stronghold_refresh_garrison_projects_single_counter_without_replacing_directive() {
+    let view = serde_json::json!({
+        "effectProgress":{"tag":"value_target","used":1,"limit":2},
+        "roundRefreshGarrisonProgress":[
+            {"instanceId":17,"tag":"single","count":0},
+            {"instanceId":18,"tag":"single","count":5},
+            {"instanceId":19,"tag":"single","count":-1}
+        ]
+    });
+    let board = SeatBoard::read(&view, 0);
+    let rows = &board.effect_progress;
+    assert_eq!(rows.len(), 3);
+    assert_eq!((rows[0].instance_id, rows[0].instance_type, rows[0].tag), (-1, 0, "value_target"));
+    assert_eq!(rows[0].values, [1, 2]);
+    assert_eq!((rows[1].instance_id, rows[1].instance_type, rows[1].tag), (17, 2, "single"));
+    assert_eq!(rows[1].values, [0]);
+    assert_eq!((rows[2].instance_id, rows[2].instance_type, rows[2].tag), (18, 2, "single"));
+    assert_eq!(rows[2].values, [5]);
 }

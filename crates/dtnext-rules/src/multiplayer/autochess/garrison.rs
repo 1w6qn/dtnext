@@ -711,6 +711,24 @@ fn garrison_rows<'a>(
         })
 }
 
+pub(super) fn round_refresh_progress(
+    season: &Value, economy: &Economy, refreshes: u32,
+) -> Vec<Value> {
+    let Ok(count) = i32::try_from(refreshes) else { return Vec::new() };
+    economy.characters.values().filter_map(|unit| {
+        // Character tooltips use the piece definition's tag and the live
+        // instance ID. The actual counter is per round, not the store's
+        // revision, and both copies of a multi-bond effect use the same value.
+        let tag = season["charChessDataDict"][&unit.chess_id]["showTag"]
+            .as_str().filter(|tag| *tag == "single")?;
+        garrison_rows(season, &unit.chess_id, "SERVER_PREP_FIN").any(|(_, row)| {
+            row["effectType"] == "SERVER_ADD_REFRESH_CNT_MULTIPLIER_BOND_LAYER"
+        }).then(|| serde_json::json!({
+            "instanceId": unit.inst_id, "tag": tag, "count": count,
+        }))
+    }).collect()
+}
+
 fn is_in_reserve(economy: &Economy, unit: &Character) -> bool {
     economy
         .positions

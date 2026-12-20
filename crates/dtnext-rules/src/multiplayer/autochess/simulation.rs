@@ -409,6 +409,12 @@ impl Run {
                 view["bossForceEndTs"] = json!(end);
             }
         }
+        if let Some(season) = season.filter(|_| !data.is_legacy()) {
+            let progress = self.effects.round_refresh_garrison_progress(season, &self.economy);
+            if !progress.is_empty() {
+                view["roundRefreshGarrisonProgress"] = json!(progress);
+            }
+        }
         if let Some(progress) = promotion_progress {
             view["effectProgress"] = progress;
         }
