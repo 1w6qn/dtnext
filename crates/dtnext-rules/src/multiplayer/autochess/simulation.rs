@@ -1433,6 +1433,11 @@ fn preparation_deadline(run: &Run, now: i64, seconds: i64) -> i64 {
     }
 }
 
+fn is_perfect_report(args: &Value, no_leaks: bool) -> bool {
+    no_leaks && args["fromRejoin"] != true
+        && args["escapedTokens"].as_array().is_none_or(Vec::is_empty)
+}
+
 fn credit_bounties(run: &mut Run, args: &Value, no_leaks: bool) -> Result<(), RuleError> {
     let reported = |key: &str| {
         args[key]
@@ -1448,8 +1453,7 @@ fn credit_bounties(run: &mut Run, args: &Value, no_leaks: bool) -> Result<(), Ru
     // 漏怪仍可能进入联防，不能在各自行动阶段重复领取击杀赏金。
     killed.retain(|id| !escaped.contains(id));
     settle_treasures(run, |id| killed.contains(&id) || escaped.contains(&id))?;
-    let perfect = no_leaks && args["fromRejoin"] != true
-        && args["escapedTokens"].as_array().is_none_or(Vec::is_empty);
+    let perfect = is_perfect_report(args, no_leaks);
     let mut rewarded = BTreeSet::new();
     for (instances, spawn) in round_enemy_ranges(&run.enemy_plan, run.round) {
         let Some(effect) = spawn.bounty(&run.bounties) else {
@@ -1588,7 +1592,7 @@ fn end_round(
     season: &Value,
     args: &Value,
     time: RunTime,
-) -> Result<(), RuleError> {
+) -> Result<bool, RuleError> {
     let now = time.phase;
     let round = u8::try_from(int(args, "round"))
         .ok()
@@ -1627,6 +1631,7 @@ fn end_round(
         life_loss
     };
     run.charge_round(charged);
+    let perfect = count > 0 && is_perfect_report(args, life_loss == 0);
     credit_bounties(run, args, life_loss == 0)?;
     run.effects
         .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
@@ -1637,13 +1642,14 @@ fn end_round(
             run.terminal_self_report = Some(battle_report_key(args)?);
         }
         finish(run, time, 2);
-        return Ok(());
+        return Ok(false);
     }
     run.pass_round = round;
     run.round = round
         .checked_add(1)
         .ok_or_else(|| RuleError::internal("AutoChess round overflow"))?;
-    begin_round(run, data, season, now)
+    begin_round(run, data, season, now)?;
+    Ok(perfect)
 }
 
 fn record_boss_outcome(
@@ -1776,6 +1782,7 @@ pub fn socket_command(
         }
     }
     let mut merge = None;
+    let mut notice = None;
     let changed = match (team, action, run.phase) {
         (true, "connect", Phase::Briefing) if run.deadline == 0 && run.opening_bonds.is_some() => {
             run.deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
@@ -1952,7 +1959,9 @@ pub fn socket_command(
             if int(args, "round") < i64::from(run.round) {
                 false
             } else {
-                end_round(&mut run, data, season, args, time)?;
+                if end_round(&mut run, data, season, args, time)? {
+                    notice = Some(SceneNotice::PerfectBattle);
+                }
                 true
             }
         }
@@ -1976,7 +1985,10 @@ pub fn socket_command(
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖动作序号无效"))?;
                 let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖动作无效"))?;
+                let before = boss.initial_hp.saturating_sub(boss.hp).max(0) as u64;
                 if let Some(applied) = boss.apply(player_index, sequence, step, &actions, |_| true)? {
+                    let after = boss.initial_hp.saturating_sub(boss.hp).max(0) as u64;
+                    notice = Some(SceneNotice::BossDamage { before, after, total: boss.initial_hp });
                     apply_boss_bonds(&mut run, season, &actions[..applied])?;
                 }
             } else {
@@ -1987,7 +1999,11 @@ pub fn socket_command(
         }
         (false, "bossAdvance", _) => false,
         (false, action, Phase::Preparation) if ECONOMY_ACTIONS.contains(&action) => {
+            let before = run.economy.shop_level;
             merge = operate_economy(&mut run, package, data, season, action, args)?;
+            if action == "shopUpgrade" && run.economy.shop_level > before {
+                notice = Some(SceneNotice::ShopLevel(i64::from(run.economy.shop_level)));
+            }
             true
         }
         _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
@@ -2008,7 +2024,55 @@ pub fn socket_command(
     }
     let mut view = solo_view(&run, team, package, data, season);
     attach_golden_char_broadcast(&mut view, data, merge);
+    attach_scene_notice(&mut view, data, notice);
     Ok(view)
+}
+
+#[derive(Clone, Copy)]
+enum SceneNotice {
+    ShopLevel(i64),
+    BossDamage { before: u64, after: u64, total: i32 },
+    PerfectBattle,
+}
+
+fn scene_notice_code(shared: &Value, notice: SceneNotice) -> Option<i16> {
+    shared["broadcastList"].as_array()?.iter().filter_map(|row| {
+        let id = row["id"].as_str()?;
+        let kind = row["type"].as_i64()?;
+        let code = i16::try_from(row["idCode"].as_i64()?).ok().filter(|code| *code > 0)?;
+        let param = row["paramList"][0].as_str();
+        let priority = match notice {
+            SceneNotice::ShopLevel(level) if kind == 2 && id.starts_with("comment_shop_level_")
+                && param.and_then(|x| x.parse::<i64>().ok()) == Some(level) => 0.0,
+            SceneNotice::BossDamage { before, after, total } if kind == 3
+                && id.starts_with("comment_boss_hit_") && total > 0 && after > before =>
+            {
+                let threshold = param?.parse::<f64>().ok()
+                    .filter(|x| *x > 0.0 && *x < 1.0)?;
+                let hp = threshold * f64::from(total);
+                if ((before as f64) > hp) || ((after as f64) <= hp) {
+                    return None;
+                }
+                threshold
+            }
+            SceneNotice::PerfectBattle if kind == 8 && id == "comment_perfect_battle" => 0.0,
+            _ => return None,
+        };
+        Some((priority, code))
+    }).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, code)| code)
+}
+
+fn attach_scene_notice(view: &mut Value, data: &AutoChessData, notice: Option<SceneNotice>) {
+    let Some(notice) = notice.filter(|_| !data.is_legacy()) else { return; };
+    if let Some(code) = scene_notice_code(&data.shared, notice) {
+        let (kind, level) = match notice {
+            SceneNotice::ShopLevel(level) => ("shopLevel", Some(level)),
+            SceneNotice::BossDamage { .. } => ("bossDamage", None),
+            SceneNotice::PerfectBattle => ("perfectBattle", None),
+        };
+        // Transient response, not persisted or returned by sync/rejoin.
+        view["sceneNotice"] = json!({"code": code, "kind": kind, "level": level});
+    }
 }
 
 fn attach_golden_char_broadcast(
@@ -2453,4 +2517,30 @@ fn finish_report_response() -> Value {
         "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
         "diamondMaterialRewards": [], "furnitureRewards": [],
     })
+}
+
+#[cfg(test)]
+#[test]
+fn scene_notice_uses_table_levels_threshold_crossing_and_perfect_code() {
+    let shared = json!({"broadcastList": [
+        {"type":2,"id":"comment_shop_level_1","idCode":2,"paramList":["2"]},
+        {"type":2,"id":"comment_shop_level_2","idCode":3,"paramList":["3"]},
+        {"type":3,"id":"comment_boss_hit_1","idCode":7,"paramList":["0.2"]},
+        {"type":3,"id":"comment_boss_hit_2","idCode":8,"paramList":["0.5"]},
+        {"type":8,"id":"comment_perfect_battle","idCode":18,"paramList":[]}
+    ]});
+    assert_eq!(scene_notice_code(&shared, SceneNotice::ShopLevel(3)), Some(3));
+    assert_eq!(scene_notice_code(&shared, SceneNotice::ShopLevel(1)), None);
+    let damage = |before, after| {
+        scene_notice_code(&shared, SceneNotice::BossDamage { before, after, total: 100 })
+    };
+    assert_eq!(damage(10, 20), None);
+    assert_eq!(damage(20, 21), Some(7));
+    assert_eq!(damage(21, 25), None);
+    assert_eq!(damage(10, 51), Some(8));
+    assert_eq!(scene_notice_code(&shared, SceneNotice::PerfectBattle), Some(18));
+    assert!(is_perfect_report(&json!({}), true));
+    assert!(!is_perfect_report(&json!({}), false));
+    assert!(!is_perfect_report(&json!({"fromRejoin":true}), true));
+    assert!(!is_perfect_report(&json!({"escapedTokens":[1]}), true));
 }

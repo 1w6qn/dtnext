@@ -993,6 +993,14 @@ pub(super) fn encode_beacon_gift(
     Ok(writer.into_inner())
 }
 
+pub(super) fn encode_table_scene_notice(seat: u8, code: i16, ints: &[i32]) -> io::Result<Vec<u8>> {
+    let mut writer = Writer::new();
+    writer.write_u8(wire_player_index(seat, false)).write_i16(code);
+    write_strings(&mut writer, &[])?;
+    write_ints(&mut writer, ints)?;
+    Ok(writer.into_inner())
+}
+
 pub(super) fn encode_golden_char(
     seat: u8, code: i16, chess_identifier: i32, positions: &[i32],
 ) -> io::Result<Vec<u8>> {

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
-    sync::Semaphore,
+    sync::{Semaphore, broadcast},
     task::JoinSet,
     time,
 };
@@ -78,7 +78,40 @@ async fn send(writer: &mut (impl AsyncWrite + Unpin), frame: Frame) -> io::Resul
 }
 
 // 队伍和场景使用不同的 serverId。重连时旧连接可能尚未退出。
-type Subscriptions = Mutex<BTreeMap<String, BTreeMap<String, usize>>>;
+type Subscriptions = Mutex<BTreeMap<String, SceneSubscribers>>;
+
+struct SceneSubscribers {
+    members: BTreeMap<String, usize>,
+    notices: broadcast::Sender<PeerSceneNotice>,
+}
+
+impl Default for SceneSubscribers {
+    fn default() -> Self {
+        Self { members: BTreeMap::new(), notices: broadcast::channel(64).0 }
+    }
+}
+
+#[derive(Clone)]
+struct PeerSceneNotice {
+    uid: String,
+    round: i64,
+    frame: Frame,
+}
+
+async fn next_peer_notice(
+    receiver: &mut Option<broadcast::Receiver<PeerSceneNotice>>,
+) -> Option<PeerSceneNotice> {
+    loop {
+        match receiver.as_mut()?.recv().await {
+            Ok(notice) => return Some(notice),
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => {
+                *receiver = None;
+                return None;
+            }
+        }
+    }
+}
 
 struct Ticket<'a> {
     business_clock: Clock,
@@ -99,13 +132,13 @@ impl Drop for Ticket<'_> {
         }
         let mut rooms = self.subscriptions.lock().unwrap();
         if let Some(members) = rooms.get_mut(self.join.server_id) {
-            if let Some(count) = members.get_mut(self.join.uid) {
+            if let Some(count) = members.members.get_mut(self.join.uid) {
                 *count -= 1;
                 if *count == 0 {
-                    members.remove(self.join.uid);
+                    members.members.remove(self.join.uid);
                 }
             }
-            if members.is_empty() {
+            if members.members.is_empty() {
                 rooms.remove(self.join.server_id);
             }
         }
@@ -117,8 +150,23 @@ impl Ticket<'_> {
         if self.cooperative {
             let mut rooms = self.subscriptions.lock().unwrap();
             let members = rooms.entry(self.join.server_id.to_owned()).or_default();
-            *members.entry(self.join.uid.to_owned()).or_default() += 1;
+            *members.members.entry(self.join.uid.to_owned()).or_default() += 1;
             self.subscribed = true;
+        }
+    }
+
+    fn notice_receiver(&self) -> Option<broadcast::Receiver<PeerSceneNotice>> {
+        if self.team || !self.cooperative || self.legacy_season { return None; }
+        self.subscriptions.lock().unwrap().get(self.join.server_id)
+            .map(|row| row.notices.subscribe())
+    }
+
+    fn share_scene_notice(&self, round: i64, frame: &Frame) {
+        if self.team || !self.cooperative || self.legacy_season { return; }
+        if let Some(row) = self.subscriptions.lock().unwrap().get(self.join.server_id) {
+            let _ = row.notices.send(PeerSceneNotice {
+                uid: self.join.uid.to_owned(), round, frame: frame.clone(),
+            });
         }
     }
 
@@ -132,7 +180,7 @@ impl Ticket<'_> {
         };
         let mut changed = false;
         for seat in seats {
-            let state = if members.contains_key(string(seat, "uid")) {
+            let state = if members.members.contains_key(string(seat, "uid")) {
                 connection_state::ONLINE
             } else {
                 connection_state::OFFLINE
@@ -359,6 +407,7 @@ async fn connection(
     let mut seen_gifts: BTreeSet<_> = snapshot["beaconGifts"].as_array()
         .into_iter().flatten().filter_map(gift_key).collect();
 
+    let mut peer_notices = ticket.notice_receiver();
     let mut ticks = time::interval(Duration::from_secs(1));
     ticks.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut boss_tick = time::interval(Duration::from_millis(BOSS_STEP_MS));
@@ -375,6 +424,13 @@ async fn connection(
             loop {
                 tokio::select! {
                     result = &mut read => break result??,
+                    notice = next_peer_notice(&mut peer_notices), if peer_notices.is_some() => {
+                        if let Some(notice) = notice.filter(|notice| {
+                            notice.uid != ticket.join.uid && notice.round == number(&snapshot, "round")
+                        }) {
+                            send(&mut writer, notice.frame).await?;
+                        }
+                    }
                     _ = boss_tick.tick(), if ticket.boss_active(&snapshot) => {
                         let frame_round = number(&snapshot, "round");
                         if ticket.cooperative {
@@ -589,6 +645,17 @@ async fn connection(
                     }
                     let golden_char = updated.as_object_mut()
                         .and_then(|row| row.remove("goldenCharBroadcast"));
+                    let scene_notice = updated.as_object_mut()
+                        .and_then(|row| row.remove("sceneNotice"));
+                    let scene_notice = scene_notice.as_ref()
+                        .and_then(|value| scene_notice_frame(&updated, value, ticket.legacy_season))
+                        .transpose()?;
+                    let late_notice = command == "shopUpgrade";
+                    let mut scene_notice = scene_notice;
+                    if let Some(frame) = scene_notice.take_if(|_| !late_notice) {
+                        ticket.share_scene_notice(number(&snapshot, "round"), &frame);
+                        send(&mut writer, frame).await?;
+                    }
                     let changed = updated != snapshot;
                     let was_boss = ticket.boss_active(&snapshot);
                     let old = std::mem::replace(&mut snapshot, updated);
@@ -734,6 +801,11 @@ async fn connection(
                         )?),
                     };
                     if let Some(frame) = frame {
+                        send(&mut writer, frame).await?;
+                    }
+                    // Shop notifications validate against the new shop level.
+                    if let Some(frame) = scene_notice {
+                        ticket.share_scene_notice(number(&snapshot, "round"), &frame);
                         send(&mut writer, frame).await?;
                     }
                     if changed {
@@ -943,6 +1015,22 @@ async fn send_update(
     } else {
         Ok(())
     }
+}
+
+fn scene_notice_frame(snapshot: &Value, event: &Value, legacy: bool) -> Option<io::Result<Frame>> {
+    if legacy { return None; }
+    let code = i16::try_from(event["code"].as_i64()?).ok().filter(|code| *code > 0)?;
+    let seat = u8::try_from(number(snapshot, "seat")).ok()?;
+    let ints = match event["kind"].as_str()? {
+        "shopLevel" => vec![i32::try_from(event["level"].as_i64()?).ok().filter(|lvl| *lvl > 0)?],
+        "bossDamage" => vec![],
+        // The native perfect-battle bubble routes by intParams[0], not just uIdx.
+        "perfectBattle" => vec![i32::from(seat.checked_add(1)?)],
+        _ => return None,
+    };
+    Some(battle_protocol::encode_table_scene_notice(seat, code, &ints).map(|body| Frame {
+        message_id: wire::BATTLE_SCENE_BROADCAST_DN, body,
+    }))
 }
 
 fn purchase_golden_char_frame(
@@ -1378,6 +1466,29 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
 #[cfg(test)]
 mod golden_char_purchase_tests {
     use super::*;
+
+    #[test]
+    fn native_table_notices_carry_the_expected_payloads() {
+        use super::codec::Reader;
+        for (event, expected) in [
+            (json!({"code": 3, "kind": "shopLevel", "level": 3}), vec![3]),
+            (json!({"code": 7, "kind": "bossDamage"}), vec![]),
+            (json!({"code": 18, "kind": "perfectBattle"}), vec![2]),
+        ] {
+            let view = json!({"seat": 1});
+            let frame = scene_notice_frame(&view, &event, false).unwrap().unwrap();
+            let mut reader = Reader::new(&frame.body);
+            assert_eq!(frame.message_id, wire::BATTLE_SCENE_BROADCAST_DN);
+            assert_eq!(reader.read_u8().unwrap(), 2);
+            assert_eq!(i64::from(reader.read_i16().unwrap()), event["code"].as_i64().unwrap());
+            assert!(reader.read_list2(Reader::read_string2).unwrap().is_empty());
+            assert_eq!(reader.read_list2(Reader::read_i32).unwrap(), expected);
+            assert!(scene_notice_frame(&view, &event, true).is_none());
+        }
+        assert!(scene_notice_frame(
+            &json!({"seat": 1}), &json!({"code": 2, "kind": "shopLevel"}), false,
+        ).is_none());
+    }
 
     #[test]
     fn sends_merge_effect_on_buy_for_the_own_seat() {

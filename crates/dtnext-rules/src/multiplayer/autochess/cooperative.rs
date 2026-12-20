@@ -2080,6 +2080,7 @@ impl Room {
             return Ok(self.view_observing(index, team, data, observation(args)));
         }
         let mut merge = None;
+        let mut notice = None;
         match (team, action, self.phase) {
             (false, "connect", _) => {
                 if self.phase == RoomPhase::Battle {
@@ -2302,6 +2303,9 @@ impl Room {
                     })
                     .cloned()
                     .collect();
+                if max > 0 && is_perfect_report(args, no_leaks) {
+                    notice = Some(SceneNotice::PerfectBattle);
+                }
                 credit_bounties(&mut seat.run, args, no_leaks)?;
                 seat.run.effects.record_self_battle_survivors(
                     season,
@@ -2349,11 +2353,15 @@ impl Room {
                     .map_err(|_| RuleError::bad_request("无效的卫戍协议动作序号"))?;
                 let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
                     .map_err(|_| RuleError::bad_request("无效的卫戍协议领袖动作"))?;
+                let before = boss.damage_by_seat(index as u8);
                 let Some(applied) = boss.apply(index as u8, sequence, step, &actions, |seat| {
                     self.seats.get(usize::from(seat)).is_some_and(Seat::alive)
                 })? else {
                     return Ok(self.view_observing(index, team, data, observation(args)));
                 };
+                notice = Some(SceneNotice::BossDamage {
+                    before, after: boss.damage_by_seat(index as u8), total: boss.initial_hp,
+                });
                 apply_boss_bonds(&mut self.seats[index].run, season, &actions[..applied])?;
                 if boss.finished() {
                     self.finish_boss(data, time)?;
@@ -2375,7 +2383,12 @@ impl Room {
                 if let Some(source_item) = beacon {
                     self.queue_beacon_gift(index, source_item, data, season, args)?;
                 } else {
-                    merge = operate_economy(&mut self.seats[index].run, package, data, season, action, args)?;
+                    let run = &mut self.seats[index].run;
+                    let before = run.economy.shop_level;
+                    merge = operate_economy(run, package, data, season, action, args)?;
+                    if action == "shopUpgrade" && run.economy.shop_level > before {
+                        notice = Some(SceneNotice::ShopLevel(i64::from(run.economy.shop_level)));
+                    }
                 }
                 if action != "shopFrozen" {
                     self.retry_beacon_gifts(data, season, Some(index))?;
@@ -2411,6 +2424,7 @@ impl Room {
         self.changed();
         let mut view = self.view_observing(self.index(uid)?, team, data, observation(args));
         attach_golden_char_broadcast(&mut view, data, merge);
+        attach_scene_notice(&mut view, data, notice);
         Ok(view)
     }
 
