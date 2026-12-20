@@ -455,6 +455,50 @@ pub fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
     }
 }
 
+/// Give a fresh full template the authored growth budget and consume it via
+/// the normal unlock operation. No exploration, clear, or reward is fabricated.
+pub(super) fn seed_template_growth(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(list) = theme_developments(pkg, theme) else { return Ok(()); };
+    let path = ["rlv2", "outer", theme, "buff"];
+    let Some(before) = state.get(&path).filter(Value::is_object) else { return Ok(()); };
+    let mut ids: Vec<_> = nodes(list)
+        .filter(|(_, node)| open(pkg, theme, node, now))
+        .filter_map(|(id, node)| growth_cost(theme, id, &node).map(|cost| (id, cost)))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup_by_key(|(id, _)| *id);
+
+    let mut draft = state.fork();
+    loop {
+        let mut progressed = false;
+        for &(id, cost) in &ids {
+            let buff = draft.get(&path).unwrap_or_default();
+            if buff_unlocked(buff.get("unlocked"), id) { continue; }
+            let owned = buff["pointOwned"].as_i64().unwrap_or(0);
+            let mut attempt = draft.fork();
+            // Top up only the cost of this node. A gated node never consumes
+            // or leaves a balance; already-owned points are not discarded.
+            if owned < cost {
+                attempt.set_i64(&["rlv2", "outer", theme, "buff", "pointOwned"], cost)?;
+            }
+            if unlock_buff(&mut attempt, pkg, theme, id, now)? {
+                draft = attempt;
+                progressed = true;
+            }
+        }
+        if !progressed { break; }
+    }
+    if draft.get(&path).as_ref() != Some(&before) {
+        *state = draft;
+    }
+    Ok(())
+}
+
 pub fn unlock_buff(
     state: &mut PlayerState,
     pkg: &Package,

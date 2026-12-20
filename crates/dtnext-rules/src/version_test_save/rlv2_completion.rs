@@ -11,7 +11,7 @@ use crate::{RuleError, rlv2};
 /// ordinary earned ladder. Do not purchase levels or make a run/ending record.
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut draft = state.fork();
-    let mut themes = draft.object_keys(&["rlv2", "outer"]).unwrap_or_default();
+    let mut themes = package.keys(RLV2_TABLE, "Topics").unwrap_or_default();
     themes.sort_unstable();
     let context = rlv2::context(package);
     for theme in themes {
@@ -25,6 +25,10 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
         let Some(detail) = package.record(RLV2_TABLE, "Details", &theme) else {
             continue;
         };
+        let Some(init) = detail.records("Init").find(|row| row.i64("ModeId") == Some(2)) else {
+            continue;
+        };
+        rlv2::ensure_outer_theme(&mut draft, package, &theme, &detail, &init)?;
         let Some(cap) = rlv2::sample_cap(package, &theme, now).filter(|&cap| cap > 0) else {
             continue;
         };

@@ -217,7 +217,11 @@ pub(in crate::rlv2) fn check_entry(
     if mode == "NORMAL" && !normal_available(&outer, grade) {
         return Err(RuleError::bad_request("请先完成上一级挑战自然"));
     }
-    if mode != "NORMAL" && !normal_played(state, &outer) {
+    // A previously projected native unlock is permanent, including when
+    // importing a save whose detailed old run journal was not retained.
+    if mode != "NORMAL" && !normal_played(state, &outer)
+        && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64() != Some(2)
+    {
         return Err(RuleError::bad_request("请先完成一次常规行动"));
     }
     super::super::sami_modes::check_entry(

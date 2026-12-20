@@ -66,7 +66,8 @@ fn challenge_rows<'a>(detail: &Record<'a>) -> Vec<Record<'a>> {
 }
 
 fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
-    if !normal_cleared(outer) || !difficulty_open(detail, "CHALLENGE", 0, now) {
+    let has_saved_access = outer["collect"]["mode"]["CHALLENGE"]["state"].as_i64() == Some(1);
+    if !(normal_cleared(outer) || has_saved_access) || !difficulty_open(detail, "CHALLENGE", 0, now) {
         return;
     }
     let mut completed_groups = std::collections::BTreeSet::new();

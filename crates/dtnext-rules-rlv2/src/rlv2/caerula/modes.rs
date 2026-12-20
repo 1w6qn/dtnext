@@ -50,7 +50,8 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
             .pointer("/collect/mode/MONTH_TEAM/state")
             .and_then(Value::as_i64)
             == Some(1);
-    let challenge_open = normal_ending
+    let has_saved_access = outer["collect"]["mode"][CHALLENGE]["state"].as_i64() == Some(1);
+    let challenge_open = (normal_ending || has_saved_access)
         && detail.list("Difficulties").is_some_and(|rows| {
             rows.records().any(|row| {
                 row.i64("ModeDifficulty") == Some(mode_id(CHALLENGE))
