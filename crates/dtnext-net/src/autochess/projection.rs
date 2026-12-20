@@ -978,6 +978,40 @@ fn solo_preparation_resume_projects_authoritative_coin() {
 
 #[cfg(test)]
 #[test]
+fn regulation_global_effect_projection_preserves_order_and_repeated_ids() {
+    // Actual V3_1_1 catalogue IDs; this fixture tests wire shape, not their
+    // activation by mode/round or whether Unity stacks duplicate runes.
+    let mut view = serde_json::json!({
+        "phase":"preparation","round":4,"modeId":"mode_multi_abyss","hp":18
+    });
+    let ids = ["aceffect_enemy_9", "aceffect_enemy_7", "aceffect_enemy_2", "aceffect_enemy_7"];
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&(ids.len() as u16).to_be_bytes());
+    for id in ids {
+        expected.extend_from_slice(&(id.len() as u16).to_be_bytes());
+        expected.extend_from_slice(id.as_bytes());
+        expected.extend_from_slice(&0_i32.to_be_bytes());
+    }
+
+    // Both a phase transition and a returning client must get the same list.
+    let no_phase = battle_status(&view, BattleProjection::Phase, false).unwrap();
+    let no_initial = battle_status(&view, BattleProjection::Initial, false).unwrap();
+    view["globalBattleEffects"] = serde_json::json!(ids);
+    let verify = |empty: Frame, full: Frame, trailing: usize| {
+        let prefix = empty.body.len() - trailing - 2;
+        assert_eq!(full.message_id, empty.message_id);
+        assert_eq!(&empty.body[prefix..prefix + 2], &[0, 0]);
+        assert_eq!(&full.body[..prefix], &empty.body[..prefix]);
+        assert_eq!(&full.body[prefix..prefix + expected.len()], expected);
+        assert_eq!(&full.body[prefix + expected.len()..], &empty.body[prefix + 2..]);
+    };
+    verify(no_phase, battle_status(&view, BattleProjection::Phase, false).unwrap(), 0);
+    // Initial has the empty enemy-type list following SceneStatus.
+    verify(no_initial, battle_status(&view, BattleProjection::Initial, false).unwrap(), 2);
+}
+
+#[cfg(test)]
+#[test]
 fn stronghold_refresh_garrison_projects_single_counter_without_replacing_directive() {
     let view = serde_json::json!({
         "effectProgress":{"tag":"value_target","used":1,"limit":2},
