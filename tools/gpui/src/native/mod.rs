@@ -76,7 +76,7 @@ fn execute() -> Result<Value> {
     if name == "desktop-update" {
         return update::run(tokens);
     }
-    let args = Args::parse(crate::find_repo()?.0, tokens)?;
+    let args = Args::parse(crate::find_repo()?, tokens)?;
     let op = name.as_str();
     match op {
         "client-action" | "client-remote" => launch::run(op, &args),

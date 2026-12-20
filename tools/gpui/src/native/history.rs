@@ -1,5 +1,5 @@
 use super::{Args, client, launch, manage, os};
-use crate::{backend, features::history::history_server, history_key, path_text};
+use crate::{backend, history_key, path_text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -198,7 +198,11 @@ fn stop(server: &mut Child) -> Result<()> {
 
 pub(super) fn run(args: &Args) -> Result<Value> {
     let _lock = os::mutex(r"Local\DoctorateNext.HistoryLauncher", 0)?;
-    let server = history_server(args.repo())?;
+    let server = match std::env::var("DTNEXT_GUI_SERVEREXE") {
+        Ok(path) if !path.is_empty() => backend::local(&path)?,
+        _ => backend::tool_binary(args.repo(), "server")?,
+    };
+    ensure!(server.is_file(), "缺少 dtnext.exe，请先构建服务");
     let plan = check(args, &server)?;
     let game = client::game(args)?;
     let install = args

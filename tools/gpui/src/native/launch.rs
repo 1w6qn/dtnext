@@ -82,8 +82,57 @@ fn game_command(game: &Path) -> Command {
     cmd
 }
 
+fn checked_origin(input: &str) -> Result<String> {
+    let error = "请输入第三方服 HTTPS 域名，可带端口，不要带路径、账号或密钥";
+    let authority = input.trim().strip_prefix("https://").context(error)?;
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => {
+            ensure!(
+                !port.starts_with('0') && port.bytes().all(|b| b.is_ascii_digit()),
+                "{error}"
+            );
+            (
+                host,
+                Some(
+                    port.parse::<u16>()
+                        .ok()
+                        .filter(|p| *p != 0)
+                        .context(error)?,
+                ),
+            )
+        }
+        None => (authority, None),
+    };
+    let host = host.to_ascii_lowercase();
+    ensure!(
+        host.len() <= 253
+            && host.contains('.')
+            && host.bytes().any(|b| b.is_ascii_alphabetic())
+            && host.split('.').all(|part| !part.is_empty()
+                && part.len() <= 63
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')),
+        "{error}"
+    );
+    ensure!(
+        !["hypergryph.com", "hycdn.cn", "localhost"]
+            .into_iter()
+            .any(|domain| host == domain
+                || host.strip_suffix(domain).is_some_and(|p| p.ends_with('.'))),
+        "官服请用内置配置，第三方服不接受官服域名或 localhost"
+    );
+    let origin = match port {
+        Some(p) if p != 443 => format!("https://{host}:{p}"),
+        _ => format!("https://{host}"),
+    };
+    ensure!(reqwest::Url::parse(&origin)?.domain() == Some(host.as_str()), "{error}");
+    Ok(origin)
+}
+
 fn remote(args: &Args, game: &Path) -> Result<Value> {
-    let origin = crate::pages::remote_launch::checked_origin(args.req("Origin")?)?;
+    let origin = checked_origin(args.req("Origin")?)?;
     supported(game, b"DTNEXT_REMOTE_SERVER_ORIGIN_V1", 512 << 20)?;
     closed(args.repo())?;
     let pc = client::version(game)?;

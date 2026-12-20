@@ -62,15 +62,7 @@ fn runtime(stage: &Path, commit: &str, management: bool) -> Result<()> {
     };
     let mut text = format!("DoctorateNext · {title}\r\n\r\n");
     for line in body.lines() {
-        let line = line.trim_start_matches("## ").replace("**", "");
-        if management && line.starts_with("- 开始游戏") {
-            continue;
-        }
-        text.push_str(if management && line.starts_with("- 本机资源") {
-            "- 本机资源：选择含完整发布的本机资源库，或导入匹配版本的完整发布。"
-        } else {
-            &line
-        });
+        text.push_str(&line.trim_start_matches("## ").replace("**", ""));
         text.push_str("\r\n");
     }
     fs::write(stage.join("README.txt"), text)?;

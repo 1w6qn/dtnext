@@ -6,17 +6,6 @@ use std::{
 };
 
 const TARGET: &str = "x86_64-pc-windows-msvc";
-const PATH_FLAGS: &[&str] = &[
-    "--game-dir",
-    "--install-state-path",
-    "--package",
-    "--server-exe",
-    "--asset-root",
-    "--history-root",
-    "--main-work-dir",
-    "--release-root",
-    "--regulation-path",
-];
 
 pub(crate) fn executable() -> PathBuf {
     crate::tool_catalog::required("gui").windows.to_path_buf()
@@ -132,61 +121,21 @@ pub(crate) fn check(offline: bool, plan: bool) -> Result<()> {
     crate::execute(&mut cargo("check", offline, plan)?, plan)
 }
 
-fn path_key(flag: &str) -> String {
-    format!("DTNEXT_GUI_{}", flag.replace('-', "").to_ascii_uppercase())
-}
-
 pub(crate) fn run(args: &[String]) -> Result<()> {
     let mut build_only = false;
     let mut check_only = false;
     let mut offline = false;
     let mut plan = false;
-    let mut history = false;
-    let mut maxed = true;
-    let mut timeout = 45;
-    let mut game_port = 18443;
-    let mut manage_port = 18444;
-    let mut paths = Vec::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        let mut value = || {
-            args.next()
-                .filter(|v| !v.starts_with("--"))
-                .with_context(|| format!("{arg} 需要参数值"))
-        };
+    for arg in args {
         match arg.as_str() {
             "--help" | "-h" => {
-                println!(
-                    "cargo xtask gui [--check | --build-only] [--offline] [--plan] [--history]
-    [--maxed | --no-maxed] [--startup-timeout-seconds 5..180]
-    [--game-port 1024..65535] [--manage-port 1024..65535]
-以下参数后接已存在的非 C 盘本机路径：\n    {}",
-                    PATH_FLAGS.join(" ")
-                );
+                println!("cargo xtask gui [--check | --build-only] [--offline] [--plan]");
                 return Ok(());
             }
             "--build-only" => build_only = true,
             "--check" => check_only = true,
             "--offline" => offline = true,
             "--plan" => plan = true,
-            "--history" => history = true,
-            "--maxed" => maxed = true,
-            "--no-maxed" => maxed = false,
-            "--startup-timeout-seconds" | "--game-port" | "--manage-port" => {
-                let (dest, min, max) = match arg.as_str() {
-                    "--game-port" => (&mut game_port, 1024, 65535),
-                    "--manage-port" => (&mut manage_port, 1024, 65535),
-                    _ => (&mut timeout, 5, 180),
-                };
-                *dest = value()?
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|n| (min..=max).contains(n))
-                    .with_context(|| format!("{arg} 需要 {min} 到 {max} 之间的整数"))?;
-            }
-            flag if PATH_FLAGS.contains(&flag) => {
-                paths.push((path_key(flag), local_path(Path::new(value()?), flag)?));
-            }
             _ => bail!("未知的 GUI 参数：{arg}。运行 cargo xtask gui --help 查看用法。"),
         }
     }
@@ -207,17 +156,5 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     if build_only {
         return Ok(());
     }
-    let mut cmd = Command::new(bin);
-    for flag in PATH_FLAGS {
-        cmd.env_remove(path_key(flag));
-    }
-    cmd.envs(paths)
-        .env("DTNEXT_GUI_STARTUPTIMEOUTSECONDS", timeout.to_string())
-        .env("DTNEXT_GUI_GAMEPORT", game_port.to_string())
-        .env("DTNEXT_GUI_MANAGEPORT", manage_port.to_string())
-        .env("DTNEXT_GUI_MAXED", if maxed { "1" } else { "0" });
-    if history {
-        cmd.arg("--history");
-    }
-    crate::execute(&mut cmd, plan)
+    crate::execute(&mut Command::new(bin), plan)
 }

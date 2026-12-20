@@ -444,7 +444,7 @@ pub(super) fn run(tokens: impl Iterator<Item = String>) -> Result<Value> {
                 .context("无法定位安装目录")?
                 .to_owned()
         } else {
-            crate::find_repo()?.0
+            crate::find_repo()?
         };
         let args = Args::parse(root, tokens)?;
         let root = args.repo();

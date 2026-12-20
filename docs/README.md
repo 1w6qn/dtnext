@@ -8,7 +8,7 @@
 | --- | --- |
 | 配置或部署服务 | [主配置字段](configuration.md) · [生产构建与启动](operations/production.md) · [可选的外部支付](operations/external-pay.md) |
 | 启动 PC 客户端、选存档或进入历史活动 | [客户端接入](client-service-2026-11-16.md) · [官服／私服切换](client-server-switching.md) |
-| 查找工具、固定常用入口、切换游戏和存档 | [桌面快速开始](../README.md#怎么玩) · [桌面操作与限制](gui-design.md#windows-原生桌面控制台) |
+| 构建桌面空窗口 | [从源码运行](../README.md#从源码运行) · [窗口与主题](gui-design.md#windows-原生桌面控制台) |
 | 规划一关、调整部署、复核结果 | [本机离线规划](../tools/battle-plan/README.md) · [客户端独立演习](../tools/il2cpp/bridge/docs/client-solver.md) |
 | 更新和发布游戏资源 | [资源更新、校验与回退](resource-updates.md) |
 | 构建并发布服务器与工具 | [GitHub Actions 自动构建和标签发布](operations/github-release.md) |

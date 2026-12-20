@@ -10,6 +10,21 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+fn official_uid(uid: &str) -> bool {
+    (1..=64).contains(&uid.len()) && uid.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn masked_uid(uid: &str) -> String {
+    let tail = uid
+        .char_indices()
+        .rev()
+        .take(4)
+        .last()
+        .map(|(index, _)| &uid[index..])
+        .unwrap_or(uid);
+    format!("…{tail}")
+}
+
 const MAX_CATALOG_BYTES: u64 = 128 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +92,7 @@ impl Slot {
 
     pub(crate) fn summary(&self) -> String {
         let origin = if self.trial.is_some() { "测试恢复副本".to_owned() } else { self.official_origin("1").map(|uid|
-            format!("官服副本 {}", crate::pages::official::masked_uid(uid))
+            format!("官服副本 {}", masked_uid(uid))
         ).unwrap_or_else(|| "本机".into()) };
         let at = self.last_played_label().unwrap_or_else(|| "暂无记录".into());
         let chapter = self.chapter.as_deref().unwrap_or("待同步");
@@ -215,7 +230,7 @@ impl Profiles {
                     && s.official_origins.iter().all(|(local, source)| {
                         local.len() <= 64
                             && crate::history_key(local)
-                            && crate::pages::official::official_uid(source)
+                            && official_uid(source)
                     })
             })
 

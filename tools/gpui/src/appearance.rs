@@ -1,13 +1,9 @@
 use gpui::{App, Hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{
-    fs,
-    io::{self, Read},
-    path::{Path, PathBuf},
-};
+use serde::Deserialize;
+use std::{fs, io::Read, path::Path};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Appearance {
     #[default]
@@ -17,7 +13,7 @@ pub(crate) enum Appearance {
     Custom(CustomColors),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct CustomColors {
     pub background: u32,
     pub panel: u32,
@@ -65,14 +61,6 @@ fn luminance(color: u32) -> f64 {
 fn contrast(a: u32, b: u32) -> f64 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-pub(crate) fn parse_color(text: &str) -> Option<u32> {
-    let text = text.strip_prefix('#').unwrap_or(text);
-    if text.len() != 6 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    u32::from_str_radix(text, 16).ok()
 }
 
 impl CustomColors {
@@ -155,12 +143,6 @@ pub(crate) struct Palette {
 }
 
 impl Appearance {
-    pub const OPTIONS: [(&'static str, Self); 3] = [
-        ("深海", Self::DeepSea),
-        ("日光", Self::Daylight),
-        ("高对比", Self::HighContrast),
-    ];
-
     pub fn is_light(self) -> bool {
         match self {
             Self::Daylight => true,
@@ -257,12 +239,12 @@ impl Appearance {
         let emphasis = rgb(if p.on_primary.l > 0.5 { 0x000000 } else { 0xffffff });
         t.primary_hover = p.primary.blend(Hsla::from(emphasis).opacity(0.16));
         t.primary_active = p.primary.blend(Hsla::from(emphasis).opacity(0.32));
-        t.secondary = p.surface;
-        t.secondary_foreground = p.accent;
+        t.secondary = p.secondary_container;
+        t.secondary_foreground = p.on_secondary_container;
         t.secondary_hover = p.selected;
         t.secondary_active = p.surface.blend(p.accent.opacity(0.17));
-        t.accent = p.selected;
-        t.accent_foreground = p.text;
+        t.accent = p.tertiary_container;
+        t.accent_foreground = p.on_tertiary_container;
         t.popover = p.panel;
         t.popover_foreground = p.text;
         t.list_hover = p.surface;
@@ -271,65 +253,28 @@ impl Appearance {
         t.scrollbar_thumb = p.border;
         t.scrollbar_thumb_hover = p.muted;
         t.chart_1 = p.accent;
-        t.chart_2 = p.muted;
+        t.chart_2 = p.secondary_container;
+        t.chart_3 = p.tertiary_container;
+        t.success = p.good;
+        t.warning = p.warning;
+        t.danger = p.danger;
     }
 }
 
 pub(crate) fn load(repo: &Path) -> Appearance {
-    read_preference(repo.join("run/native-gpui/appearance.json"))
+    let read = || -> Option<Appearance> {
+        let mut bytes = Vec::new();
+        fs::File::open(repo.join("run/native-gpui/appearance.json"))
+            .ok()?
+            .take(256)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() >= 256 {
+            return None;
+        }
+        dtnext_json::from_slice(&bytes).ok()
+    };
+    read()
         .filter(|t| !matches!(t, Appearance::Custom(c) if !c.valid()))
         .unwrap_or_default()
-}
-
-pub(crate) fn load_custom(repo: &Path) -> CustomColors {
-    read_preference::<CustomColors>(repo.join("run/native-gpui/appearance-custom.json"))
-        .filter(|c| c.valid())
-        .unwrap_or_else(|| match load(repo) {
-            Appearance::Custom(colors) => colors,
-            _ => CustomColors::default(),
-        })
-}
-
-pub(crate) fn save(repo: &Path, appearance: Appearance) -> io::Result<()> {
-    write_preference(repo.join("run/native-gpui/appearance.json"), &appearance)
-}
-
-pub(crate) fn save_custom(repo: &Path, colors: CustomColors) -> io::Result<()> {
-    write_preference(repo.join("run/native-gpui/appearance-custom.json"), &colors)
-}
-
-pub(crate) fn read_preference<T: DeserializeOwned + 'static>(path: PathBuf) -> Option<T> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take(256)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() >= 256 {
-        return None;
-    }
-    dtnext_json::from_slice(&bytes).ok()
-}
-
-pub(crate) fn write_preference(path: PathBuf, value: &impl Serialize) -> io::Result<()> {
-    fs::create_dir_all(path.parent().expect("appearance has parent"))?;
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let tmp = path.with_extension(format!("{}.{nonce}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)?;
-    let result = (|| {
-        serde_json::to_writer(&mut file, value).map_err(io::Error::other)?;
-        file.sync_all()
-    })();
-    drop(file);
-    let result = result.and_then(|()| fs::rename(&tmp, &path));
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
 }
