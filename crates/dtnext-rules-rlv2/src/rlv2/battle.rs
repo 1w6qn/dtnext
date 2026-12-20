@@ -96,7 +96,7 @@ pub(super) struct LevelRow {
 
 /// 移动到目标节点并开战。
 ///
-/// 官方口径（docs/research/rlv2-combat-loop.md §2.1）：
+/// 官服开战请求与响应符合以下约束。
 /// - to 是权威输入：按坐标找当前层节点，取节点 stage 为实际关卡；
 /// - 响应顶层额外回 battleId，目标节点补 fts=now；
 /// - cursor=to、trace 追加一条、state=PENDING，pending 前插 BATTLE；

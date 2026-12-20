@@ -72,22 +72,8 @@ fn entries(platform: &str) -> Result<BTreeMap<String, String>> {
 }
 
 fn names(platform: &str) -> Result<BTreeSet<String>> {
-    let mut names = BTreeSet::from(
-        [
-            MANIFEST,
-            SUMS,
-            "README.txt",
-            "LICENSE",
-            "NOTICE.md",
-            "THIRD_PARTY.md",
-            "tools/gpui/vendor/proc-macro-error2/DTNEXT-PATCH.md",
-            "tools/gpui/vendor/proc-macro-error2/LICENSE-APACHE",
-            "tools/gpui/vendor/proc-macro-error2/LICENSE-MIT",
-            "config/dtnext.toml",
-            "config/resources.toml",
-        ]
-        .map(str::to_owned),
-    );
+    let mut names = BTreeSet::from([MANIFEST.to_owned(), SUMS.to_owned()]);
+    names.extend(crate::tool_catalog::DESKTOP_STATIC_FILES.iter().copied().map(str::to_owned));
     for file in entries(platform)?.into_values() {
         names.insert(format!("{file}.version.json"));
         names.insert(file);

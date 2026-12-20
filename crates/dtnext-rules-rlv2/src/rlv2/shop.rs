@@ -97,7 +97,7 @@ pub(super) fn build_shop_content(
     } else {
         format!("zone_{zone}_shop")
     };
-    // 半价店按主题抓包（docs/research/rlv2-shop-data.md §3.3/§3.4）：
+    // 半价店规则按各主题抓包核对。
     // r3 = 惊讶协同/第六层/商店异变，r4 = zone_6_shop；r2 不按店半价，由每件的 rd 决定；
     // r1 没有抓包，沿用旧口径（default_shop 半价）并标 WEAK。
     let theme_no = theme_number(theme);

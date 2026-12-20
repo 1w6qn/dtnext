@@ -1,8 +1,5 @@
 //! 用户显式提供官服会话时获取只读资源快照，不执行登录或账号写操作。
 //!
-//! 协议依据：DoctorateTs/scripts/official-api.ts 与
-//! app/ops/admin/official-ops.ts 的 OfficialSession；商店字段依据
-//! docs/research/official-shop-payloads.md 和 shop-read-spec.md。
 //! 返回的是抓取账号当时可见的商品快照，不声称是官方完整商品配置。
 //! REP/Social/GP 的库存或可见性依赖账号，LMTGS 由本地规则生成，均不导入。
 //! AllProductList 属于 U8 认证域，不能使用这里的 GS secret 获取。

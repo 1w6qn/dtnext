@@ -2,7 +2,7 @@
 //!
 //! 证据优先级：
 //! 1. 官服抓包 D:/develop/DoctorateTs/reference/tmp/rlv2_gameSettle_res_*.json +
-//!    rlv2_gameSettle_response{264,706}.json（6 对 pre→settle，逐字段复算，见 tmp/s186/NOTES.md）；
+//!    rlv2_gameSettle_response{264,706}.json（6 对 pre→settle，逐字段复算）；
 //! 2. 2.7.71 真实存档 D:/develop/DoctorateTs/data/user/databases/1.json（outer 各节形状与上限）；
 //! 3. 参考实现 D:/develop/DoctorateTs/app/game/modules/roguelike/settle.ts（exploreBreakdown 口径）；
 //! 4. 内容包 roguelike_topic_table（Details.<theme>.Difficulties 的 ScoreFactor、Milestones 的
@@ -1144,7 +1144,7 @@ impl SettleSummary {
 /// dnExt.rlv2.battle.zone（终战所在层）与 dnExt.rlv2.run.*（战斗/击杀等计数）；
 /// 同一 state 和业务时间下结算结果确定。
 ///
-/// 口径证据（官服 6 对抓包逐字段复算，见 tmp/s186/NOTES.md）：
+/// 以下规则按 6 对官服抓包逐字段复算。
 /// - cntZone / zones / cntArrivedNode 由 player.trace 推导（6/6）；
 /// - cntRecruitChar / cntRecruitFree / cntRecruitAssist / cntRecruitNpc /
 ///   cntRecruitProfession 由 troop.chars 推导（6/6）；

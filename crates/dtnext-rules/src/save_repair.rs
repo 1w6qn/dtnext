@@ -14,7 +14,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 /// 经核对的必要结构。空字典不携带条目模板，不能凭空生成资产/任务/通关记录。
-/// 形状依据 docs/data/02-player-state.md 与真实官服存档；可空业务字段不登记。
+/// 结构按官服存档核对，可空业务字段不登记。
 const DEFAULTS: &str = r#"{
   "status": {
     "nickName":"Doctor", "nickNumber":"0001", "level":1, "exp":0,

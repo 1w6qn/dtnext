@@ -1,9 +1,6 @@
 //! 外部进程内存访问（Windows）：不注入，用 `OpenProcess` + `ReadProcessMemory` /
 //! `WriteProcessMemory` 直接读写目标进程。
 //!
-//! 这是运行时桥的第一种形态：先在「进程外」验证「模块基址 → RVA → 内存」这条链
-//! 是通的，再决定要不要把同一套结构编进 DLL 注入（ACE 环境见 README 的风险说明）。
-//!
 //! 面向的典型用法：
 //! - `ProcessMemory::open(pid)` 打开进程并枚举模块；
 //! - `game_module("GameAssembly.dll")` 拿运行时基址；

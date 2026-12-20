@@ -5,6 +5,14 @@ use anyhow::{Result, ensure};
 // 启动器只随发行包构建，不注册为开发工具。
 pub const LAUNCHER: &str = "DoctorateNext.exe";
 
+pub const DESKTOP_STATIC_FILES: &[&str] = &[
+    "LICENSE",
+    "config/dtnext.toml",
+    "config/resources.toml",
+    "tools/gpui/vendor/proc-macro-error2/LICENSE-APACHE",
+    "tools/gpui/vendor/proc-macro-error2/LICENSE-MIT",
+];
+
 pub struct Tool {
     pub id: &'static str,
     pub package: &'static str,

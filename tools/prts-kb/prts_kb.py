@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""PRTS Wiki 机制知识库的本地同步与检索工具。
-
-只使用标准库。页面清单见同目录 pages.json；快照写入 data/prts/，
-索引生成到 docs/kb/index.md。用法见 README.md。
-"""
+"""同步和检索 PRTS Wiki 机制快照。"""
 
 from __future__ import annotations
 
@@ -27,7 +23,6 @@ CONFIG_PATH = Path(__file__).with_name("pages.json")
 DATA_DIR = ROOT / "data" / "prts"
 PAGES_DIR = DATA_DIR / "pages"
 INDEX_PATH = DATA_DIR / "index.json"
-DOC_INDEX = ROOT / "docs" / "kb" / "index.md"
 
 SITE = "https://prts.wiki"
 API = SITE + "/api.php"
@@ -505,10 +500,9 @@ def cmd_sync(args: argparse.Namespace) -> int:
         }
     )
     save_json(INDEX_PATH, index, pretty=True)
-    write_doc_index(index, config)
     print(
         f"完成：抓取 {fetched}，跳过 {skipped}，失败 {failed}，缺失 {len(missing)}；"
-        f"清单 {INDEX_PATH.relative_to(ROOT)}，索引 {DOC_INDEX.relative_to(ROOT)}"
+        f"索引 {INDEX_PATH.relative_to(ROOT)}"
     )
     return 0 if failed == 0 else 1
 
@@ -673,100 +667,6 @@ def cmd_search(args: argparse.Namespace) -> int:
     return 0
 
 
-def write_doc_index(index: dict, config: dict) -> None:
-    pages = index.get("pages", {})
-    aliases = index.get("aliases", {})
-    missing = set(index.get("missing", []))
-    updated = index.get("generated_at", "")
-    total = len(pages)
-    out: list[str] = []
-
-    def add(*lines: str) -> None:
-        out.extend(lines)
-
-    add(
-        "# PRTS 机制知识库",
-        "",
-        "> 数据来源：[PRTS Wiki](https://prts.wiki/)，按 "
-        f"[{LICENSE_NAME}]({LICENSE_URL}) 使用并署名。页面由社区维护，"
-        "本快照固定到抓取时的修订号；机制结论仍需与官方内容包、当期公告及游戏内实测交叉核对。",
-        "",
-        f"> 同步时间：{updated} · 页面数：{total} · "
-        "检查更新：`python tools/prts-kb/prts_kb.py status`",
-        "",
-        "## 用法",
-        "",
-        "```sh",
-        "python tools/prts-kb/prts_kb.py sync                 # 增量抓取清单中的页面",
-        "python tools/prts-kb/prts_kb.py status               # 比对远端修订",
-        "python tools/prts-kb/prts_kb.py list                 # 查看本地收录",
-        "python tools/prts-kb/prts_kb.py show 作战机制 --section 2.8",
-        "python tools/prts-kb/prts_kb.py search 仇恨 --context 1",
-        "python tools/prts-kb/prts_kb.py index                # 重新生成本页",
-        "```",
-        "",
-        "页面清单与主题在 [tools/prts-kb/pages.json](../../tools/prts-kb/pages.json)；"
-        "原始快照（wikitext + 渲染文本）保存在 [data/prts/pages/](../../data/prts/pages/)。",
-        "",
-        "## 主题",
-        "",
-        "| 主题 | 页面 | 说明 |",
-        "| --- | ---: | --- |",
-    )
-    for topic in config["topics"]:
-        count = sum(1 for title in topic["pages"] if resolve_alias(aliases, title) in pages)
-        add(f"| [{topic['title']}](#{topic['id']}) | {count}/{len(topic['pages'])} | {topic['note']} |")
-    add("")
-
-    for topic in config["topics"]:
-        add(f'<a id="{topic["id"]}"></a>', "", f"## {topic['title']}", "", f"> {topic['note']}", "")
-        add("| 页面 | 修订 | 更新时间 | 章节 | 本地文件 |", "| --- | ---: | --- | ---: | --- |")
-        for title in topic["pages"]:
-            resolved = resolve_alias(aliases, title)
-            entry = pages.get(resolved)
-            if not entry:
-                state = "远端缺失" if resolved in missing else "未抓取"
-                add(f"| {title} | — | — | — | {state} |")
-                continue
-            label = title if resolved == title else f"{title} → {resolved}"
-            local = f"[{entry['file']}](../../data/prts/pages/{entry['file']})"
-            add(
-                f"| [{label}]({wiki_url(resolved, entry.get('revid'))}) | "
-                f"r{entry.get('revid')} | {(entry.get('timestamp') or '')[:10]} | "
-                f"{entry.get('section_count', 0)} | {local} |"
-            )
-        add("")
-
-    redirects = {k: v for k, v in aliases.items() if k != v}
-    if redirects:
-        add("## 重定向", "", "| 清单中的页面 | 实际落盘页面 |", "| --- | --- |")
-        for src, dst in sorted(redirects.items()):
-            add(f"| {src} | {dst} |")
-        add("")
-
-    add(
-        "## 维护约定",
-        "",
-        "- 本页由 `prts_kb.py index` 生成，不要手工编辑；改主题或页面清单请改 `pages.json` 后重新 `sync`。",
-        "- 快照用于离线检索规则与公式；引用结论时同时给出页面标题与修订号，便于回溯。",
-        "- 活动、关卡与商店数值变化快，以内容包和当期公告为准，PRTS 仅作机制与历史依据。",
-        "- 只抓取公开页面，不绕过登录、权限或验证码；请求间隔默认 1 秒。",
-        "",
-    )
-    atomic_write(DOC_INDEX, "\n".join(out))
-
-
-def cmd_index(args: argparse.Namespace) -> int:
-    config = load_config()
-    index = load_index()
-    if not index.get("pages"):
-        eprint("缺少本地索引。请先运行 cargo xtask kb rebuild-index 从快照重建；现有文档未修改。")
-        return 2
-    write_doc_index(index, config)
-    print(f"已生成 {DOC_INDEX.relative_to(ROOT)}")
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="PRTS Wiki 机制知识库同步与检索")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -799,9 +699,6 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--context", type=int, default=1, help="上下文行数")
     search.add_argument("--limit", type=int, default=40, help="最多命中条数")
     search.set_defaults(func=cmd_search)
-
-    index = sub.add_parser("index", help="重新生成 docs/kb/index.md")
-    index.set_defaults(func=cmd_index)
 
     return parser
 

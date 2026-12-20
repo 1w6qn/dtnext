@@ -1,6 +1,4 @@
-//! 内容包加载器（M0）：mmap manifest 里登记的表与索引，提供按主键取记录。
-//!
-//! 包目录、schema 与容器索引见 docs/data/01-tables.md。
+//! 内容包加载器按 manifest 映射表与索引，支持按主键读取记录。
 //! 运行期不解析 FBO、不复制数据；索引记录的是记录表在 FBO 内的绝对字节偏移。
 
 use std::collections::HashMap;

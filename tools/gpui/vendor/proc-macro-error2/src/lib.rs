@@ -274,6 +274,7 @@
 #![cfg_attr(feature = "nightly", feature(proc_macro_diagnostic))]
 #![forbid(unsafe_code)]
 
+// DoctorateNext: expose the crate to match its public re-export (rust-lang/rust#127909).
 pub extern crate proc_macro;
 
 pub use crate::{

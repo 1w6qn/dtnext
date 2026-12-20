@@ -818,7 +818,7 @@ pub(super) fn grant_reward_item(
 
 /// 领取一组战斗奖励。
 ///
-/// 官方语义（docs/research/rlv2-combat-loop.md §2.3 + 76 份 choose 抓包）：
+/// 以下行为依据 76 份 choose 抓包核对。
 /// - 请求 {index,sub}：index 选组、sub 选组内子项（同组多子项只在「多张券二选一」出现）；
 /// - 只把该组 done 置 1 并发该子项 items；已选组/未知组按参考实现静默返回（不改档，返回 false）；
 /// - 返回值表示是否改档。

@@ -309,7 +309,7 @@ pub struct FinishStoryOutcome {
 /// - `StageData.IsStoryOnly == true`：客户端 `SpecialStoryStageRewardRequest`（特殊剧情关卡
 ///   奖励）只对剧情关发起；208 关带该标记（`st_*` 43 + `act*_st0x` 活动剧情关 + `spst_*`
 ///   特殊关 + `a003_st*`），旧实现只查「关卡存在于 StageTable」，于是任意一关都能被
-///   finishStoryStage 直接置 state=3 并白拿源石（battle.md DEV-6）。**不用 `st_` 前缀判定**：
+///   finishStoryStage 直接置 state=3 并白拿源石。**不用 `st_` 前缀判定**：
 ///   带标记的 208 关里只有 43 关以 `st_` 开头，按前缀会误杀活动剧情关；
 /// - 开放窗口：窗口整段在未来的剧情关同样拒绝（与 battleStart 同口径）。
 ///

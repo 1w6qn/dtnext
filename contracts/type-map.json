@@ -20369,7 +20369,7 @@
         ]
       },
       "envelope": "delta",
-      "evidence": "客户端 Torappu/StoryReviewGetTrialRewardRequest.cs（groupId/rewardIdList）与 StoryReviewGetTrialRewardResponse.cs（items + 基类 PlayerDeltaResponse）。官方类名把 Trail 写成 Trial；原启发式按 trailReward 后缀误配到 retro 的 RetroTrailReward*（storyreview.md R5 记录），此处纠正。"
+      "evidence": "客户端 Torappu/StoryReviewGetTrialRewardRequest.cs（groupId/rewardIdList）与 StoryReviewGetTrialRewardResponse.cs（items + 基类 PlayerDeltaResponse）。客户端类名将 Trail 写作 Trial，按 trailReward 后缀匹配会误用 retro 的 RetroTrailReward*。"
     },
     {
       "path": "/storyreview/unlockStoryByCoin",

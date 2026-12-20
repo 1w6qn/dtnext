@@ -449,7 +449,7 @@ pub fn reroll_node(
 
 /// 普通移动（/rlv2/moveTo）。
 ///
-/// 官方口径（docs/research/rlv2-move-scene.md §1）：
+/// 官服移动请求与响应符合以下约束。
 /// - 只有 WAIT_MOVE 且 pending 为空时客户端才发；响应是标准 delta，只写
 ///   `rlv2.current.player` 与 `rlv2.current.map`；
 /// - 同层推进：to 必须在当前节点 next 内；key=true 的竖边要扣

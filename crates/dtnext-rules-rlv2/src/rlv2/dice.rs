@@ -2,7 +2,7 @@ use super::*;
 
 /// 对待处理的 DICE 事件选择离开或重掷。
 ///
-/// 官方抓包（docs/research/rlv2-dice-choice.md §3-§4）：
+/// 官服抓包覆盖两种选择。
 /// - LEAVE：把 result.mutation 写进 troop.chars[instId].charBuff、result.reward 逐件发放，
 ///   按事件 index 移除 DICE；剩余 pending 非空 → PENDING，否则 WAIT_MOVE。
 /// - REROLL：仅 rerollCount>0 且 module.dice.count>0；count-1、旧 result 进 _history、

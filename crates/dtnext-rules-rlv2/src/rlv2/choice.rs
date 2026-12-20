@@ -1417,7 +1417,7 @@ fn advance_after_exit(
 
 /// 结算场景选项（/rlv2/selectChoice）。
 ///
-/// 官方语义（89 组抓包重建，见 tmp/s183/NOTES.md）：消费当前 SCENE 事件
+/// 按 89 组官服抓包重建，消费当前 SCENE 事件
 /// （GAME_INIT_SUPPORT 开局支援走同一端点），按选项发奖并决定后续 pending：
 /// - LEAVE：非层终点 → WAIT_MOVE；层终点 → 进下一层 + 主题入口事件（rogue_3 PREDICT、
 ///   rogue_2 DICE 理智检定，其余 WAIT_MOVE）；

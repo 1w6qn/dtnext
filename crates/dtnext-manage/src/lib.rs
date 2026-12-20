@@ -1,8 +1,7 @@
 //! 管理面（Manage API / Web 控制台）。
 //!
-//! 设计见 docs/gui-design.md §5/§6：独立监听（默认 127.0.0.1:8444）、token 鉴权、
-//! 只读默认，玩家读写走分片控制通道。本 crate 不依赖 dtnext-shard：后端由 dtnext-bin
-//! 以 Backend trait 注入。
+//! 管理面独立监听，默认只读。dtnext-bin 通过 Backend 注入分片控制通道，
+//! 管理面无需直接依赖 dtnext-shard。
 
 pub mod auth;
 pub mod backend;

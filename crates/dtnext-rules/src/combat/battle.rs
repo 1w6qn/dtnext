@@ -203,9 +203,8 @@ pub struct StartWrites<'a> {
 
 /// OccurPercent 档位 → 命中百分比。
 ///
-/// 枚举本身只给「频度词」（ALWAYS/ALMOST/USUAL/OFTEN/SOMETIMES/NEVER），具体数值取社区参考
-/// 实现（DoctoratePy quest.py dropReward / DoctorateTs battle.ts dropReward）的同一套口径：
-/// 75/40/15/3 与这些频度词吻合，但**不是官服证据**（见 tmp/s153/NOTES.md）。
+/// 枚举只表示频度。命中百分比沿用 DoctoratePy 和 DoctorateTs 的 dropReward，
+/// 官服数值尚未确认。
 fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
     match occ_percent {
         0 => 100,

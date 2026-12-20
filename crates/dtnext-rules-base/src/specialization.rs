@@ -8,7 +8,7 @@
 //! - trainee 恒为对象（置 null 会让客户端读 trainee.charInstId 崩溃 → 存档破坏），
 //!   复位只改字段（state=3 WAITING、targetSkill=-1）。
 //!
-//! 状态写入约定（见 docs/design.md §5）：PlayerState 的 Raw 叶子不能再往下写子路径，
+//! PlayerState 的 Raw 叶子不能再往下写子路径，
 //! 因此这里对 training 房间只写标量叶子（trainee.xxx / trainer.xxx / lastUpdateTime），
 //! 技能表则整体读改写当前职业的 skills（数组在该模型里本来就是 Raw 叶子）。
 //!

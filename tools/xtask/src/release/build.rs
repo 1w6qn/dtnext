@@ -11,7 +11,7 @@ use chrono::Utc;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::{Component, archive, components, provenance};
+use super::{Component, archive, components, licenses, provenance};
 
 fn rust_command(program: &str, toolchain: &str, installed: bool, gpui: bool) -> Result<Command> {
     if !installed {
@@ -250,7 +250,7 @@ pub(super) fn build(
     ensure!(!ci || !dirty, "CI 发布需要干净的工作区");
     let metadata: Value = serde_json::from_str(&output(
         command("cargo")?
-            .args(["metadata", "--format-version", "1", "--no-deps"])
+            .args(["metadata", "--format-version", "1", "--filter-platform", target])
             .args(common),
     )?)?;
     let packages = metadata["packages"]
@@ -266,7 +266,9 @@ pub(super) fn build(
     };
     let mut artifacts = Vec::new();
     for rule in &matrix {
-        let mut matches = packages.iter().filter(|p| p["name"] == rule.package);
+        let mut matches = packages
+            .iter()
+            .filter(|p| p["source"].is_null() && p["name"] == rule.package);
         let version = matches
             .next()
             .and_then(|p| p["version"].as_str())
@@ -293,7 +295,8 @@ pub(super) fn build(
 
     let mut manifest = json!({
         "schema":1, "release":label, "commit":commit, "dirty":dirty, "platform":platform,
-        "target":target, "profile":profile, "rustc":rustc, "builtAt":Utc::now().to_rfc3339(), "components":[]
+        "target":target, "profile":profile, "rustc":rustc, "builtAt":Utc::now().to_rfc3339(), "components":[],
+        "thirdPartyLicenses": licenses::third_party(packages)?
     });
     archive::write(&mut manifest, |stage, manifest| {
         let mut stamps = Vec::new();
@@ -301,9 +304,7 @@ pub(super) fn build(
             stamps.push(stage_component(stage, manifest, rule, &source, version)?);
         }
         manifest["components"] = Value::Array(stamps);
-        for file in ["LICENSE", "NOTICE.md", "THIRD_PARTY.md"] {
-            fs::copy(file, stage.join(file))?;
-        }
+        fs::copy("LICENSE", stage.join("LICENSE"))?;
         Ok(())
     })
 }

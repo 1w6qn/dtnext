@@ -1,4 +1,4 @@
-# DoctorateNext 本机开发样例。说明见 docs/configuration.md。
+# DoctorateNext 本机开发样例。
 # 从仓库根目录启动。个人实例请另存 config/dtnext.local.toml；相对路径按服务工作目录解析。
 # 顶层键必须放在第一个 [表名] 之前。删掉可选段可关闭对应功能。
 

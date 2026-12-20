@@ -1,6 +1,5 @@
 //! 管理面 HTTP：路由、鉴权、信封、错误码与内置控制台。
 //!
-//! 契约（docs/gui-design.md §5/§6）：
 //! - 成功 \`{"ok":true,"requestId":"<16hex>","data":...}\`
 //! - 失败 \`{"ok":false,"requestId":...,"error":{"code":"ADMIN_*","msg":"中文简述"}}\`
 //! - Bearer token = operator（全部端点）；浏览器走 ticket → 会话 Cookie，写端点另需 CSRF。

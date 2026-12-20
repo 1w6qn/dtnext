@@ -431,7 +431,7 @@ pub(super) fn evaluate_progress(
         "CrisisStageScoreBeforeTime" => {
             // param = [赛季 id, 关卡 id, 分数门槛, 截止时间戳]：赛季历史最高单场风险等级
             // >= 门槛且当前时刻不晚于截止时间即达成（deadline <= 0 表示不限时）。
-            // 不校验关卡：存档只有赛季永久点数，没有逐关记录（slice120 风险 §8）。
+            // 存档只有赛季永久点数，没有逐关记录，无法校验关卡。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let threshold = param_num(param, 2, 0);
             let deadline = param

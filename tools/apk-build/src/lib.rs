@@ -2,7 +2,7 @@
 //! local CA, redirects its network-security-config and loads an injected
 //! module, without recompiling the game.
 //!
-//! Pipeline (mirrors LocalArk `build.py` r49, see `docs/apk-workflow.md`):
+//! Pipeline (mirrors LocalArk `build.py` r49):
 //!
 //! ```text
 //! official APK (2.7.91 / versionCode 210)

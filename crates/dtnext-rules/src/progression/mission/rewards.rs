@@ -40,7 +40,7 @@ fn consumable_expiry(
             }
         }
         // 周常补给、日常代理卡：领取后至下个自然周结束，即下下周一 04:00 前一秒。
-        // 期限规则的证据及官服存档交叉核对见本轮审计报告，不从 HasTs 推断天数。
+        // 官服存档已核对过到期时间，HasTs 本身无法确定有效天数。
         // 与任务重置共用 UTC+8 周一 04:00 游戏周，而非领取时间简单加 14 天。
         return crate::reset::game_week_start_day(now)
             .checked_add(14)

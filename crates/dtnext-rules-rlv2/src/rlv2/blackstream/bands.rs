@@ -672,8 +672,8 @@ pub(in crate::rlv2) fn geology_stacks(state: &mut PlayerState, pkg: &Package, cu
         .map_or(0, |max| geology_node_types(state).len().min(max as usize))
 }
 
-/// 内容包只有 drop_extra_pool 的计数来源。暂沿用仓库调研 §4.2 的参考概率，
-/// 改用实际种类数而非步数；池也复用现有藏品池，并过滤已持有与剧情藏品。
+/// 内容包只给出 drop_extra_pool 的计数来源，概率暂用参考值。
+/// 按实际种类数计数，从现有藏品池中排除已持有与剧情藏品。
 pub(in crate::rlv2) fn geology_battle_reward(
     state: &mut PlayerState,
     pkg: &Package,

@@ -1,4 +1,4 @@
-# data-package 资源更新器配置。说明见 docs/resource-updates.md。
+# data-package 资源更新器配置。
 # 相对路径以本文件所在目录为基准（与 dtnext.toml 的工作目录规则不同）。
 
 # 本地输出与缓存

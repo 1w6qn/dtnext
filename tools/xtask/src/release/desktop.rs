@@ -1,5 +1,6 @@
 use super::{archive, components, git, provenance};
 use crate::artifacts::digest;
+use crate::tool_catalog::DESKTOP_STATIC_FILES;
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -22,50 +23,15 @@ fn copy_entry(zip: &mut ZipArchive<File>, stage: &Path, path: &str) -> Result<()
     Ok(())
 }
 
-const STATIC_FILES: &[&str] = &[
-    "LICENSE",
-    "NOTICE.md",
-    "THIRD_PARTY.md",
-    "config/dtnext.toml",
-    "config/resources.toml",
-    "tools/gpui/vendor/proc-macro-error2/DTNEXT-PATCH.md",
-    "tools/gpui/vendor/proc-macro-error2/LICENSE-APACHE",
-    "tools/gpui/vendor/proc-macro-error2/LICENSE-MIT",
-];
-
-fn runtime(stage: &Path, commit: &str, management: bool) -> Result<()> {
+fn runtime(stage: &Path, commit: &str) -> Result<()> {
     // 固定到同一提交，避免把开发机的本地配置、存档或缓存打进包里。
-    for file in STATIC_FILES {
+    for file in DESKTOP_STATIC_FILES {
         let bytes = git(&["cat-file", "blob", &format!("{commit}:{file}")])?;
         ensure!(!bytes.is_empty(), "缺少桌面运行文件 {file}");
         let dest = stage.join(file);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, bytes)?;
     }
-    let readme = String::from_utf8(git(&["cat-file", "blob", &format!("{commit}:README.md")])?)?;
-    let start = "<!-- desktop:start -->";
-    let end = "<!-- desktop:end -->";
-    ensure!(
-        readme.matches(start).count() == 1 && readme.matches(end).count() == 1,
-        "README.md 缺少唯一的桌面使用说明"
-    );
-    let body = readme
-        .split_once(start)
-        .and_then(|(_, rest)| rest.split_once(end))
-        .map(|(section, _)| section.trim())
-        .filter(|s| !s.is_empty())
-        .context("桌面使用说明为空或标记顺序错误")?;
-    let title = if management {
-        "本机管理版（不支持启动游戏）"
-    } else {
-        "Windows 桌面完整版"
-    };
-    let mut text = format!("DoctorateNext · {title}\r\n\r\n");
-    for line in body.lines() {
-        text.push_str(&line.trim_start_matches("## ").replace("**", ""));
-        text.push_str("\r\n");
-    }
-    fs::write(stage.join("README.txt"), text)?;
     Ok(())
 }
 
@@ -81,11 +47,11 @@ pub(super) fn verify_inventory(manifest: &Value, mut files: Vec<String>) -> Resu
         .as_array()
         .context("缺少桌面组件清单")?;
     ensure!(rows.len() == expected.len(), "桌面组件数量不符");
-    let mut paths = STATIC_FILES
+    let mut paths = DESKTOP_STATIC_FILES
         .iter()
         .map(|s| s.to_string())
         .collect::<Vec<_>>();
-    paths.extend(["build-manifest.json", "SHA256SUMS.txt", "README.txt"].map(String::from));
+    paths.extend(["build-manifest.json", "SHA256SUMS.txt"].map(String::from));
     for component in expected {
         ensure!(
             rows.iter()
@@ -121,8 +87,11 @@ pub(super) fn assemble(dir: &Path, management: bool, from_core: bool) -> Result<
     archive::write(&mut manifest, |stage, manifest| {
         for platform in [core, "windows-x64-gpui"] {
             let part = archive::read(dir, platform, &label, &commit)?;
-            manifest["sources"][platform] =
-                json!({"sha256":part.sha256,"rustc":part.manifest["rustc"]});
+            manifest["sources"][platform] = json!({
+                "sha256": part.sha256,
+                "rustc": part.manifest["rustc"],
+                "thirdPartyLicenses": part.manifest["thirdPartyLicenses"]
+            });
             let mut zip = ZipArchive::new(File::open(&part.path)?)?;
             let rows = part.manifest["components"]
                 .as_array()
@@ -172,6 +141,6 @@ pub(super) fn assemble(dir: &Path, management: bool, from_core: bool) -> Result<
                     .push(row.clone());
             }
         }
-        runtime(stage, &commit, management)
+        runtime(stage, &commit)
     })
 }

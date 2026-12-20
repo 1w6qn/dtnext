@@ -49,7 +49,7 @@ pub struct MedalRefresh {
     /// 本轮首次点亮、且内容包里带非空 MedalRewardGroup 的勋章 id（syncData 据此推 medalFinish）。
     ///
     /// 这是本仓沿用的保守推送范围；客户端可消费任意勋章 id 的 medalFinish，
-    /// 官服完整推送时机尚未抓包确认，见 docs/research/medal-finish-push-spec.md。
+    /// 官服完整推送时机尚未抓包确认。
     pub finished_ids: Vec<String>,
 }
 
@@ -422,7 +422,7 @@ pub fn finish_refresh(
     full: bool,
     mut out: MedalRefresh,
 ) -> Result<MedalRefresh, RuleError> {
-    // 不补发仅有历史前置的集齐章，见官服 stage_complete_02（docs/research/activity-medal-spec.md §2.3/§5）。
+    // 官服 stage_complete_02 样本中，仅有历史前置时未补发集齐章。
     let mut event_finished: Vec<String> = if !full {
         newly_finished.iter().cloned().collect()
     } else {

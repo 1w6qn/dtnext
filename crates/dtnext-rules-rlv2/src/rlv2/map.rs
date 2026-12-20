@@ -1,16 +1,16 @@
 //! 集成战略 V2 地图生成。
 //!
 //! 证据优先级：
-//! 1. 官服抓包 tmp/rlv2/zone1-captures.md（2023-07..2024-05，12 份 finishEvent）：zone_1 的
+//! 1. 官服抓包（2023-07..2024-05，12 份 finishEvent）：zone_1 的
 //!    map.zones 键为字符串 "1"、zone.index=1；节点 index 为字符串 x*100+y；生成时节点字段只有
 //!    index/pos/next/type + 可选 stage/visibility/zone_end；zone 体只有 {id,index,nodes,variation}。
 //!    rogue_6 构造、节点抽取及其起点/AP 由 rogue6.rs 处理。
-//! 2. 参考实现语义 tmp/rlv2/zone1-algorithm.md：六主题列数/类型权重/边规则/rogue_6 构造模板。
+//! 2. 六主题列数、类型权重、边规则和 rogue_6 构造模板取自参考实现。
 //! 3. 内容包 roguelike_topic_table：Stages 的 Key 向量顺序是关卡池的唯一权威来源（禁止排序）。
 //!
 //! 固定键与 seed 驱动 splitmix64，同一 (theme, zone, seed) 生成相同地图。
 //!
-//! 已知偏差（抓包无法确定，详见 tmp/s177/NOTES.md）：
+//! 已知偏差与样本限制：
 //! - rogue_4/5/6 缺少足量官服地图快照；rogue_6 使用已溯源的构造表。
 //! - rogue_3 初始只揭示起点列。抓包 res_1061 的 x1 已揭示与 module.vision 有关。
 //! - rogue_2 variation 局按抓包补
@@ -1101,7 +1101,7 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
 //   （tmp/movescene/pairs.json，51 份全量 zones 快照：rogue_2 zone_2..5/7、rogue_3 zone_2..5）；
 // - rogue_4 取参考实现 sarkaz-layout.ts:69-177（PRTS「区域」表），无官方抓包；
 //
-// 与参考实现的已知偏差（见 tmp/s180/NOTES.md）：
+// 与参考实现的已知偏差：
 // - 节点 index 仍为 x*100+y；参考实现第 1 层之外的「同列不连续 y（分支间隔）」不模拟；
 // - 层尾 BOSS 不参与层内类型权重（参考实现给 BOSS 权重 10，但抓包 rogue_2 zone_2..5 共 11 份
 //   样本里没有层中 BOSS，故按抓包剔除）；

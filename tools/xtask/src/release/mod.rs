@@ -68,11 +68,6 @@ enum Action {
         #[arg(long)]
         tag: String,
     },
-    /// 根据主工作区与 GPUI 的锁文件更新 THIRD_PARTY.md
-    ThirdParty {
-        #[arg(long)]
-        offline: bool,
-    },
 }
 
 struct Component {
@@ -234,14 +229,17 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             );
             validate_tag(&tag)?;
             let base = format!("https://github.com/{repository}/releases/download/{tag}");
-            println!(
-                include_str!("notes.md"),
-                base = base,
-                tag = tag,
-                repository = repository
-            );
+            for (title, file) in [
+                ("Windows 桌面版", "windows-x64-desktop.zip"),
+                ("Windows 本机管理版", "windows-x64-management.zip"),
+                ("Windows CLI", "windows-x64-core.zip"),
+                ("Linux CLI", "linux-x64.tar.gz"),
+                ("Windows 桌面开发组件", "windows-x64-gpui.zip"),
+            ] {
+                println!("- [{title}]({base}/dtnext-{tag}-{file})");
+            }
+            println!("- [SHA-256]({base}/SHA256SUMS.txt)");
             Ok(())
         }
-        Action::ThirdParty { offline } => licenses::write(offline),
     }
 }

@@ -31,7 +31,7 @@ fn help() {
   contract [--check | --report | --route-index]  默认重新生成契约
   contract type-map [--reference 目录] [--check]  默认读取 ARKNIGHTS_REF
   bench-multi | autochess-schema          使用 --help 查看参数
-  release <build|desktop|management|third-party|verify-assets> [参数 ...]
+  release <build|desktop|management|notes|verify-assets> [参数 ...]
 构建和运行支持 --plan 预览与 --offline 离线构建。发布参数见 cargo xtask release --help。
 工具  {}",
         tools()
