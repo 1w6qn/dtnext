@@ -9,6 +9,8 @@
 pub mod empty_board;
 #[cfg(feature = "stronghold-npc-lab")]
 pub mod native_geometry;
+#[cfg(feature = "stronghold-npc-lab")]
+pub mod first_contact;
 
 use std::{collections::{BTreeMap, BTreeSet}, fmt};
 
