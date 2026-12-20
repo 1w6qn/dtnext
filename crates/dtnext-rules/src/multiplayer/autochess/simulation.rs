@@ -2007,19 +2007,24 @@ pub fn socket_command(
         run.save(state)?;
     }
     let mut view = solo_view(&run, team, package, data, season);
-    if let Some(merge) = merge.filter(|_| !data.is_legacy()) {
-        if let Some(code) = data.shared["broadcastList"].as_array().into_iter().flatten()
-            .find(|row| row["id"] == "comment_golden_char" && row["type"] == 1)
-            .and_then(|row| row["idCode"].as_i64())
-            .and_then(|code| i16::try_from(code).ok())
-        {
-            // A response-only effect, not something to replay on reconnect or save.
-            view["goldenCharBroadcast"] = json!({
-                "code": code, "chessIdentifier": merge.chess_identifier, "positions": merge.positions,
-            });
-        }
-    }
+    attach_golden_char_broadcast(&mut view, data, merge);
     Ok(view)
+}
+
+fn attach_golden_char_broadcast(
+    view: &mut Value, data: &AutoChessData, merge: Option<CharacterMerge>,
+) {
+    let Some(merge) = merge.filter(|_| !data.is_legacy()) else { return; };
+    if let Some(code) = data.shared["broadcastList"].as_array().into_iter().flatten()
+        .find(|row| row["id"] == "comment_golden_char" && row["type"] == 1)
+        .and_then(|row| row["idCode"].as_i64())
+        .and_then(|code| i16::try_from(code).ok())
+    {
+        // This response-only effect is never persisted or replayed on reconnect.
+        view["goldenCharBroadcast"] = json!({
+            "code": code, "chessIdentifier": merge.chess_identifier, "positions": merge.positions,
+        });
+    }
 }
 
 fn solo_view(run: &Run, team: bool, package: &Package, data: &AutoChessData, season: &Value) -> Value {

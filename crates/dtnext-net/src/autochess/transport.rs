@@ -612,6 +612,12 @@ async fn connection(
                             continue;
                         }
                     }
+                    if let Some(frame) = purchase_golden_char_frame(
+                        &snapshot, golden_char.as_ref(), &kind, ticket.legacy_season,
+                    )? {
+                        // Play the merge before any board update consumes the old pieces.
+                        send(&mut writer, frame).await?;
+                    }
                     if ticket.cooperative && !boss_ended && !matches!(kind, Reply::Phase)
                         && (old["observer"] != snapshot["observer"]
                             || old["phase"] != snapshot["phase"]
@@ -718,14 +724,7 @@ async fn connection(
                             let response = projection::battle_status(
                                 &snapshot, BattleProjection::Purchase(id), ticket.legacy_season,
                             )?;
-                            if let Some(event) = golden_char.as_ref()
-                                .filter(|_| !ticket.cooperative && !ticket.legacy_season)
-                            {
-                                if let Some(frame) = golden_char_frame(&snapshot, event)? {
-                                    // Emit while the client's two old pieces are still present.
-                                    send(&mut writer, frame).await?;
-                                }
-                            }
+
                             Some(response)
                         }
                         Reply::Frozen(frozen) => Some(projection::battle_status(
@@ -944,6 +943,15 @@ async fn send_update(
     } else {
         Ok(())
     }
+}
+
+fn purchase_golden_char_frame(
+    snapshot: &Value, event: Option<&Value>, kind: &Reply, legacy_season: bool,
+) -> io::Result<Option<Frame>> {
+    if legacy_season || !matches!(kind, Reply::Purchase(_)) {
+        return Ok(None);
+    }
+    event.map_or(Ok(None), |event| golden_char_frame(snapshot, event))
 }
 
 fn golden_char_frame(snapshot: &Value, event: &Value) -> io::Result<Option<Frame>> {
@@ -1364,5 +1372,26 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
         BattleRequest::Pause => ("pause", json!({}), Reply::Phase),
         BattleRequest::Resume => ("resume", json!({}), Reply::Phase),
         BattleRequest::Quit => ("quit", json!({}), Reply::Phase),
+    }
+}
+
+#[cfg(test)]
+mod golden_char_purchase_tests {
+    use super::*;
+
+    #[test]
+    fn sends_merge_effect_on_buy_for_the_own_seat() {
+        let snapshot = json!({"seat": 1, "observer": -1});
+        let event = json!({"code": 55, "chessIdentifier": 102, "positions": [1, 2]});
+        let frame = purchase_golden_char_frame(&snapshot, Some(&event), &Reply::Purchase(3), false)
+            .unwrap().unwrap();
+        assert_eq!(frame.message_id, wire::BATTLE_SCENE_BROADCAST_DN);
+        assert_eq!(&frame.body[..3], &[2, 0, 55]);
+        assert!(purchase_golden_char_frame(&snapshot, None, &Reply::Purchase(3), false)
+            .unwrap().is_none());
+        assert!(purchase_golden_char_frame(&snapshot, Some(&event), &Reply::Preparation, false)
+            .unwrap().is_none());
+        assert!(purchase_golden_char_frame(&snapshot, Some(&event), &Reply::Purchase(3), true)
+            .unwrap().is_none());
     }
 }

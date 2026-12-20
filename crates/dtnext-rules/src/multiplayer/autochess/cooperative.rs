@@ -2079,6 +2079,7 @@ impl Room {
             }
             return Ok(self.view_observing(index, team, data, observation(args)));
         }
+        let mut merge = None;
         match (team, action, self.phase) {
             (false, "connect", _) => {
                 if self.phase == RoomPhase::Battle {
@@ -2374,7 +2375,7 @@ impl Room {
                 if let Some(source_item) = beacon {
                     self.queue_beacon_gift(index, source_item, data, season, args)?;
                 } else {
-                    operate_economy(&mut self.seats[index].run, package, data, season, action, args)?;
+                    merge = operate_economy(&mut self.seats[index].run, package, data, season, action, args)?;
                 }
                 if action != "shopFrozen" {
                     self.retry_beacon_gifts(data, season, Some(index))?;
@@ -2408,7 +2409,9 @@ impl Room {
             _ => return Err(RuleError::bad_request("当前卫戍协议联合相位不接受该操作")),
         }
         self.changed();
-        Ok(self.view_observing(self.index(uid)?, team, data, observation(args)))
+        let mut view = self.view_observing(self.index(uid)?, team, data, observation(args));
+        attach_golden_char_broadcast(&mut view, data, merge);
+        Ok(view)
     }
 
     fn change_mode(
